@@ -133,12 +133,12 @@ cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` ro
 | # | Slice | Status |
 |---|---|---|
 | 0 | Record this split + mark the partial surfaces | 🟢 this entry |
-| 1 | **Simplified super-admin banner authoring** — one page: pick surface → image → title/subtitle/CTA/link → schedule → publish; writes the SDUI hero widget. No JSON, no slot map, no version/epoch controls | 🟢 `/admin/super/banners` (`src/lib/sdui/banners.ts` + 14 unit tests) |
-| 2 | Show the **live SDUI banner** (current widget, schedule, fallback) on that same page so the admin sees what ships | 🟢 "Live now" card reads the `isLive` version |
+| 1 | **Simplified super-admin banner authoring** — one page: pick surface → upload any poster (auto-cropped to 16:10) → optional schedule → publish; writes the SDUI hero widget. Image-only, no CTA/coupon, no JSON, no slot map, no version/epoch controls | 🟢 `/admin/super/banners` (`src/lib/sdui/banners.ts` + unit tests) |
+| 2 | Show the **live SDUI banner** (current widget + schedule) on that same page so the admin sees what ships | 🟢 "Live now" card reads the `isLive` version |
 | 2a | Retire the seller **Shop-page ads** playlist (`StorefrontPlaylist` + `saveShopAd`/`updateShopAd`/`deleteShopAd`/`reorderShopAds`) | 🟢 deleted; `shop-page-ads.md` marked Removed |
 | 2b | **Delete `CATEGORY_TOP` + `STORE_TOP`** end-to-end: customer app (5 hosts), seller wizard, gateway allow-list, `POST /ads/campaigns/reorder` + its repo methods, `ads.placements` rows deactivated. DB columns kept as dead columns | 🟢 `0152`; `db-schema.md` §12.14a |
 | 3 | Render the SDUI banner on Home / Mart / Pharma (Food already did), replacing the `CampaignHero` fill | 🟢 `0153` — `SduiHeroBand` on all four screens; `CampaignHero` deleted |
-| 3a | Unify the two SDUI authors (control plane vs Mongo `sdui_layouts`) into one storage | 🟡 still open — one publish writes both, so they cannot disagree on the visible creative |
+| 3a | Unify the two SDUI authors (control plane vs Mongo `sdui_layouts`) into one storage | 🟢 banners publish only to the control plane; the house-fallback mirror write is removed |
 | 4 | Seed `ads.placements` rows for the three rail placements + build the seller rail-create UI (`requestAdSlot`) | ⬜ |
 | 5 | Retire the seller `CampaignWizard` hero path | 🟢 `0153` — wizard, `heroCampaigns` slice and all `/ads/campaigns*` routes deleted |
 | 6 | Update `caching-cloudflare-valkey.md` §5b ✅, `mobile-app.md` ✅, `web-portal.md` ✅, `db-schema.md` ✅, `mvp-backend.md` ✅, `monolith-breakdown.md` ✅, the workflow pages ✅ and `FAAZIO_USER_FLOW_GUIDE.md` (v1.29) ✅ | 🟢 done |

@@ -33,55 +33,52 @@ compete with an authored banner.
 
 2. Read the summary strip: where the banner appears, which apps it reaches, and whether a banner is
    live on that surface.
-3. **Upload poster** (converted to WebP in-browser, then a presigned R2 PUT via
-   `POST /admin/sdui/media/upload-url`) or paste an `https://` CDN URL. External hosts are rejected.
-   The upload is refused before it starts when the file is smaller than **1600×1000** or not **16:10**
-   (`src/lib/sdui/poster.ts`) — the Home hero draws it full-bleed and art-only, so the copy has to be
-   baked into the artwork at that ratio.
-4. Fill **Headline** (max 60), **Subtitle** (max 120), pick a **Call to action** (`Shop Now` / `Order Now` /
-   `Explore`), and optionally a **Coupon code**. A coupon makes the banner tappable at
-   `faazio://food/offers/<CODE>` — the only coupon deep link the app resolves; blank leaves it
-   non-tappable rather than rendering a dead button.
-5. Optionally set **Starts** / **Ends**. Both dates make the widget carry a schedule with
+3. **Upload poster** or paste an `https://` CDN URL. Any picture is accepted: `preparePoster`
+   (`src/lib/sdui/poster.ts`) centre-crops and scales it to the hero's single frame (**16:10**,
+   1600×1000) and encodes a WebP in-browser, then a presigned R2 PUT via
+   `POST /admin/sdui/media/upload-url` stores it. Small, large and off-ratio images all work — the
+   poster itself carries any text, so there is no separate copy to configure.
+4. There is **no call to action and no coupon code**: the banner is a non-tappable poster. (Legacy
+   widgets that already carry copy/CTA still render; new publishes are image-only.)
+5. **Starts** / **Ends** are **optional** and independent of a publish. Leave both blank and the
+   poster stays live **until you replace it**; set both for a scheduled banner with
    `on_expire_action: LOCK_OVERLAY`, so the app dims it with "Offer ended" at the closing second.
 6. **Publish banner** / **Update banner**. Inline `bannerIssues()` validation blocks the write before
    it leaves the browser; `validateLayout()` (Zod, schema 1.2) re-checks the whole payload.
 7. **Remove** drops this surface's widget (refused when it is the layout's only widget — the schema
    forbids an empty widget list).
-8. The **Live now** card shows the compiled widget the app will actually receive: poster, copy, CTA,
-   coupon, resolved route, window, version and publish time.
+8. The **Live now** card shows the compiled widget the app will actually receive: poster, window,
+   version and publish time.
 
 ## State
 
 - Form draft is page-local (`useState<BannerDraft>`), seeded from the live widget on every surface
   switch, so editing never starts blank. `dirty` is a JSON comparison against the live draft.
-- The SDUI house-fallback sections come from `useSduiLayouts({ layoutId: "home" })` (portal store,
-  hydrated by `sync.ts` from `GET /admin/sdui/home`).
 
 ## Data path
 
 - Read live layout: `listSduiVersions({vertical, screen, districtId: ""})` →
   `GET /admin/sdui/versions` → `admins.sdui_layout_versions`; the `isLive` row's payload is the draft
   source and the "Live now" card.
-- Poster upload: `signSduiMediaUpload()` → `POST /admin/sdui/media/upload-url` → presigned R2 PUT
-  (bytes never transit the gateway) → public CDN URL.
+- Poster upload: `preparePoster()` (centre-crop to 16:10 + WebP) → `signSduiMediaUpload()` →
+  `POST /admin/sdui/media/upload-url` → presigned R2 PUT (bytes never transit the gateway) → public
+  CDN URL.
 - Publish: `withBanner(layout, surface, draft)` → `publishSduiLayout()` →
   `POST /admin/sdui/layouts/publish` → `admins.sdui_layout_versions` + pointer bump + `sdui:screen:*`
   Valkey flush. The app reads it from `GET /sdui/layout?vertical=&screen=&district_id=`.
-- House fallback mirror: `withHouseBanner(sections, surface, draft)` → `saveSduiLayoutHome()` →
-  `PUT /admin/sdui/home` → Mongo `sdui_layouts` (served by `GET /sdui/home|mart|food|pharma`). Only
-  for surfaces with a `houseSectionId` (Home `adBanner`, Mart `martHero`, Food `foodHero`, Pharma
-  `pharmaHero`).
+- No fallback write: a publish touches only the control plane. There is no Mongo `sdui_layouts`
+  mirror, so an unpublished surface simply has no hero (the band is absent, never a stand-in).
 - Client render: `components/sdui/SduiHeroBand` → `SduiHeroCard` on all four screens, polling
-  `GET /sdui/layout` every 60 s and on foreground.
+  `GET /sdui/layout` every 60 s and on foreground. With no copy the card takes its art-only path and
+  draws the poster full-bleed at 16:10.
 
 ## Success / error / empty
 
 - **Success:** toast with the new version number — "The app picks it up on its next layout poll (60 s)".
 - **Error:** the publish rejects, the toast carries the gateway message, the draft is kept, nothing is
   optimistically applied.
-- **Empty:** a surface with no widget shows "No banner on this surface" — the app renders its editorial
-  fallback or collapses the band. No placeholder banner is fabricated.
+- **Empty:** a surface with no widget shows "No banner on this surface" — the app collapses the band.
+  No placeholder banner, fixture or editorial stand-in is fabricated.
 - **Guards:** **Publish** is disabled while the draft has issues or matches the live banner; **Remove**
   explains why it refuses when it would empty the layout.
 
@@ -90,12 +87,8 @@ compete with an authored banner.
 - **No banner on category or shop pages.** `CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29
   (migration `0152`) — see [`shop-page-ads.md`](./shop-page-ads.md). A per-category or per-store band
   would need a new SDUI surface with its own picker; the `ads.campaigns` columns they used are dead.
-- **Only coupon and catalog deep links resolve.** `resolveHeroTarget` understands
-  `faazio://food/offers/<CODE>`, `faazio://product/<id>` and `faazio://store|venue/<id>`; any other
-  route renders a non-tappable banner.
-- **Two SDUI stores still coexist for one publish.** The control plane is the authority; the Mongo
-  `sdui_layouts` leaf is written only so the house fallback matches. Unifying the storage is the
-  remaining step (`PENDING_WORK.md`).
+- **One poster per surface.** The page authors a single image with no copy/CTA/coupon; a tappable or
+  scheduled-copy hero would need new fields (and a client renderer) added back deliberately.
 
 ## Linked docs
 

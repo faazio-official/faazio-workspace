@@ -277,16 +277,13 @@ The Home tab is the single entry point to everything. It is a collapsing header 
 flowchart TD
   HOME["Home Tab"]
 
-  HOME --> HLOC["Location row<br/>pin + address, change delivery address"]
-  HOME --> HICONS["Account and wallet icons"]
-  HOME --> HSECT["Mart / Food / Pharma<br/>image tiles"]
+  HOME --> HLOC["Location row<br/>white filled pin + address, change delivery address"]
   HOME --> HSEARCH["Search bar"]
+  HOME --> HSECT["Mart / Food / Pharma<br/>image tiles (below search)"]
   HOME --> HRAIL["Category chips rail"]
   HOME --> HFEED["Scrolling feed"]
 
   HLOC -->|"Tap"| LOCATION["Location picker"]
-  HICONS -->|"Tap account"| YOU["You tab"]
-  HICONS -->|"Tap wallet"| REWARDS["FaazioRewards"]
   HSECT -->|"Tap Mart"| MART["Mart sub-app"]
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
@@ -1037,7 +1034,7 @@ flowchart TD
 | Inventory | Inventory → product → update stock |
 | Pricing | Pricing → product → update price |
 | Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
-| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → poster + copy → optional window → **Publish** — the only banner pipeline (`GET /sdui/layout`) |
+| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster (auto-cropped to 16:10) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
 ## 3.5 District admin console
@@ -1429,6 +1426,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.36 | 29 Nov 2026 | **Banner upload takes any picture.** The super-admin **Banners** page (Home · Mart · Food · Pharma) is now image-only: upload any size or shape and it is centre-cropped and scaled to the hero's 16:10 frame (1600×1000 WebP) before upload — no minimum-size or ratio rejection. The **Headline/Subtitle**, **Call to action** and **Coupon code** fields are removed; a banner is a non-tappable poster. **Starts/Ends** are optional — leave both blank and the poster stays live until it is replaced. Publishing writes only the SDUI control plane: the Mongo house-fallback mirror is gone, so an unpublished surface has no hero at all. |
+| 1.35 | 29 Nov 2026 | **Home header simplified, sector row moved below search.** The location chip is now larger/bolder with a white filled pin; the **account** and **wallet** icons on the right of the location row are removed (both stay reachable via the **You** tab). The **Mart / Food / Pharma** tiles now sit **below** the search bar instead of above it. Routes are unchanged. |
 | 1.34 | 29 Nov 2026 | **No fallback banners in the app.** The editorial house-banner layer is gone: `SduiHeroBand` renders only a published `GET /sdui/layout` promo widget and otherwise nothing, and `HouseHero` is deleted with the `heroBanners` / `heroCouponCode` feed fields. Home, Mart, Food and Pharma behave the same (no stand-in poster), and the super-admin **Banners** page is the only place a hero is authored. |
 | 1.33 | 29 Nov 2026 | **Payment Options is stripped to the money and the methods.** The pale-blue "to pay" card becomes a plain white card with only **Total**, **GST** (included) and **Discount** (`-` when none applied) — ordered-value, delivery-fee, surge rows and the fee/secure explanatory copy are removed. The address card drops the "Delivery in / Ready for pickup in" ETA line. The floating bottom navigation is hidden on the PAYMENT step. |
 | 1.32 | 29 Nov 2026 | **The fulfilment step asks one question.** All prices, fee sentences, per-row order totals, the "Your delivery bill" statement and the footer total are removed from the delivery-or-pickup step — it shows only the headline, the two rows and **Continue to payment**, now the same green as the bag's Continue. The floating tab bar is hidden on the BAG and FULFILMENT steps and returns afterwards. |

@@ -10,21 +10,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
-import { saveSduiLayoutHome } from "@/lib/api";
+import { usePortalLoading } from "@/lib/api/hooks";
 import { listSduiVersions, publishSduiLayout, signSduiMediaUpload, uploadToR2, type SduiLayoutVersion } from "@/lib/api/sduiLayouts";
-import { toWebp } from "@/lib/sdui/webp";
-import { posterProblem } from "@/lib/sdui/poster";
+import { preparePoster } from "@/lib/sdui/poster";
 import { validateLayout, type SduiLayoutPayload } from "@/lib/sdui/layoutSchema";
 import {
   BANNER_SURFACES,
-  CTA_PRESETS,
   EMPTY_BANNER_DRAFT,
   bannerIssues,
   draftFromWidget,
   surfaceByKey,
   withBanner,
-  withHouseBanner,
   withoutBanner,
   type BannerDraft,
   type BannerSurface,
@@ -44,8 +40,6 @@ const EMPTY_SCOPE: ScopeState = { layout: null, versionNum: null, publishedAt: n
 
 export default function BannersPage() {
   const portalLoading = usePortalLoading();
-  const homeLayout = useSduiLayouts({ layoutId: "home" })[0];
-  const sections = useMemo(() => homeLayout?.sections ?? [], [homeLayout]);
   const [surfaceKey, setSurfaceKey] = useState<BannerSurfaceKey>("HOME");
   const surface = surfaceByKey(surfaceKey);
   const [scope, setScope] = useState<ScopeState>(EMPTY_SCOPE);
@@ -109,14 +103,10 @@ export default function BannersPage() {
     if (!file) return;
     setUploading(true);
     try {
-      const problem = await posterProblem(file);
-      if (problem) {
-        toast.error(problem);
-        return;
-      }
-      const webp = await toWebp(file);
-      const ticket = await signSduiMediaUpload({ filename: webp.name, contentType: webp.type, kind: "image" });
-      const url = await uploadToR2(ticket, webp, webp.type);
+      // Any picture is accepted: it is centre-cropped to the hero's 16:10 frame before upload.
+      const poster = await preparePoster(file);
+      const ticket = await signSduiMediaUpload({ filename: poster.name, contentType: poster.type, kind: "image" });
+      const url = await uploadToR2(ticket, poster, poster.type);
       patch({ imageUrl: url });
       toast.success("Poster uploaded to the CDN");
     } catch (err) {
@@ -126,11 +116,6 @@ export default function BannersPage() {
     }
   }, [patch]);
 
-  /**
-   * Publishes the banner into the control plane (the compiled widget the app reads from
-   * `GET /sdui/layout`) and, for surfaces that have one, mirrors it into the SDUI house fallback
-   * shown when no live banner fills the slot. Both writes are real; neither is optimistic.
-   */
   const publish = useCallback(async () => {
     if (issues.length > 0) {
       toast.error("Fix the highlighted fields before publishing");
@@ -151,9 +136,6 @@ export default function BannersPage() {
         payload: check.data,
         note: `${surface.label} banner`,
       });
-      if (surface.houseSectionId && sections.length > 0) {
-        saveSduiLayoutHome(withHouseBanner(sections, surface, draft));
-      }
       toast.success(`Banner published as v${row.versionNum}`, {
         description: "The app picks it up on its next layout poll (60 s).",
       });
@@ -163,7 +145,7 @@ export default function BannersPage() {
     } finally {
       setPublishing(false);
     }
-  }, [draft, issues, scope.layout, sections, surface]);
+  }, [draft, issues, scope.layout, surface]);
 
   const clear = useCallback(async () => {
     if (!scope.layout) return;
@@ -181,9 +163,6 @@ export default function BannersPage() {
         payload: next,
         note: `${surface.label} banner removed`,
       });
-      if (surface.houseSectionId && sections.length > 0) {
-        saveSduiLayoutHome(withHouseBanner(sections, surface, null));
-      }
       toast.success(`Banner removed as v${row.versionNum}`);
       setReloadTick((n) => n + 1);
     } catch (err) {
@@ -191,13 +170,13 @@ export default function BannersPage() {
     } finally {
       setPublishing(false);
     }
-  }, [scope.layout, sections, surface]);
+  }, [scope.layout, surface]);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Banners"
-        description="One poster per surface. Sellers no longer run banners — they buy product rails only."
+        description="One poster per surface. Upload any picture — it is cropped to the hero frame automatically."
       />
 
       <div className="no-scrollbar flex gap-2 overflow-x-auto">
@@ -225,7 +204,7 @@ export default function BannersPage() {
         <SectionCard title="Creative">
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label>Poster (16:9)</Label>
+              <Label>Poster</Label>
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
@@ -255,79 +234,23 @@ export default function BannersPage() {
                 placeholder="https://img.faazio.in/hero.webp"
                 aria-label="Poster URL"
               />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Headline</Label>
-              <Input
-                maxLength={60}
-                value={draft.headline}
-                onChange={(e) => patch({ headline: e.target.value })}
-                placeholder="Weekend sale"
-              />
-              <p className="num text-[11px] text-muted-foreground">{draft.headline.length}/60</p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Subtitle</Label>
-              <Input
-                maxLength={120}
-                value={draft.subtitle}
-                onChange={(e) => patch({ subtitle: e.target.value })}
-                placeholder="Up to 40% off"
-              />
-              <p className="num text-[11px] text-muted-foreground">{draft.subtitle.length}/120</p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Call to action</Label>
-              <div className="flex flex-wrap gap-2">
-                {CTA_PRESETS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => patch({ cta: c })}
-                    aria-pressed={draft.cta === c}
-                    className={cn(
-                      "rounded-md px-3 py-1.5 text-[12px] font-medium ring-1 transition-colors",
-                      draft.cta === c
-                        ? "bg-primary text-primary-foreground ring-primary"
-                        : "bg-secondary text-muted-foreground ring-border",
-                    )}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Coupon code (optional)</Label>
-              <Input
-                maxLength={24}
-                value={draft.couponCode}
-                onChange={(e) => patch({ couponCode: e.target.value.toUpperCase() })}
-                placeholder="SAVE40"
-              />
               <p className="text-[11px] text-muted-foreground">
-                {draft.couponCode.trim()
-                  ? `Tapping the banner opens faazio://food/offers/${draft.couponCode.trim()} — the only deep link the app resolves today.`
-                  : "Leave blank for a non-tappable banner. Only the food-offer deep link is resolvable."}
+                Any size or shape is accepted — it is centre-cropped to 16:10 (1600×1000) before upload.
               </p>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Starts</Label>
+                <Label>Starts (optional)</Label>
                 <Input type="date" value={draft.startsAt} onChange={(e) => patch({ startsAt: e.target.value })} />
               </div>
               <div className="space-y-1.5">
-                <Label>Ends</Label>
+                <Label>Ends (optional)</Label>
                 <Input type="date" value={draft.endsAt} onChange={(e) => patch({ endsAt: e.target.value })} />
               </div>
               <p className="text-[11px] text-muted-foreground sm:col-span-2">
-                Set both dates for a scheduled banner; the app dims it with “Offer ended” when the window
-                closes. Leave both blank to run until replaced.
+                Leave both blank and the poster stays live until you replace it. Set both for a scheduled
+                banner; the app dims it with “Offer ended” when the window closes.
               </p>
             </div>
 
@@ -360,20 +283,9 @@ export default function BannersPage() {
         <div className="space-y-4">
           <SectionCard title="Preview">
             <div className="mx-auto w-full max-w-[280px] overflow-hidden rounded-2xl border border-border bg-card p-2">
-              <div className="relative aspect-video overflow-hidden rounded-lg bg-muted">
+              <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-muted">
                 {draft.imageUrl ? (
                   <img src={draft.imageUrl} alt="" className="size-full object-cover" />
-                ) : null}
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-2 pt-6">
-                  <p className="text-[13px] font-medium leading-tight text-white">
-                    {draft.headline || "Your headline"}
-                  </p>
-                  {draft.subtitle ? <p className="text-[11px] text-white/80">{draft.subtitle}</p> : null}
-                </div>
-                {draft.couponCode.trim() ? (
-                  <span className="absolute left-2 top-2 rounded border border-dashed border-white/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                    {draft.couponCode.trim()}
-                  </span>
                 ) : null}
               </div>
             </div>
@@ -388,7 +300,7 @@ export default function BannersPage() {
               empty={
                 <EmptyState
                   title="No banner on this surface"
-                  description="The slot renders its editorial fallback, or collapses when there is none."
+                  description="Publish a poster to fill it; until then the band stays absent."
                 />
               }
             >
@@ -397,11 +309,6 @@ export default function BannersPage() {
                   {liveWidget.media?.url ? (
                     <img src={liveWidget.media.url} alt="" className="w-full rounded-md object-cover" />
                   ) : null}
-                  <Row label="Headline" value={liveWidget.copy?.headline || "—"} />
-                  <Row label="Subtitle" value={liveWidget.copy?.body || "—"} />
-                  <Row label="CTA" value={liveWidget.copy?.cta || "—"} />
-                  <Row label="Coupon" value={liveWidget.copy?.code || "—"} />
-                  <Row label="Target" value={liveWidget.action?.route || "Not tappable"} />
                   <Row
                     label="Window"
                     value={

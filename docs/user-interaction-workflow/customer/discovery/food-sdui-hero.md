@@ -19,13 +19,15 @@
    hero with `SWAP_TO_FALLBACK` follows the pre-delivered `fallback_widget_id` chain (no extra
    network call); `LOCK_OVERLAY` keeps it so the banner dims with "Offer ended" and the tap is
    disabled; a not-yet-started hero never blocks a live one.
-4. `SduiHeroCard` draws the 16:9 poster (`media.url`), the authored copy (eyebrow, headline, body,
-   coupon) and one action. A countdown shows only while the window is open, computed against the
-   server clock — a changed device clock cannot keep an ended offer up.
-5. Tap: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` → root `Cart` with `couponCode`,
-   `faazio://product/<id>` → the PDP (resolved through the gateway first), `faazio://store|venue/<id>`
-   → the vendor / medical-shop / restaurant page. Any other route or `NONE` renders the copy with
-   **no CTA** — never a dead button.
+4. `SduiHeroCard` draws the poster (`media.url`). A new-style banner is image-only, so it takes the
+   **art-only** path: the poster fills the frame at 16:10 with no scrim, copy column or CTA. Legacy
+   widgets that still carry copy (eyebrow, headline, body, coupon) render that copy over a scrim and
+   one action. A countdown shows only while the window is open, computed against the server clock —
+   a changed device clock cannot keep an ended offer up.
+5. Tap (legacy action only): `resolveHeroTarget` maps `faazio://food/offers/<CODE>` → root `Cart` with
+   `couponCode`, `faazio://product/<id>` → the PDP (resolved through the gateway first),
+   `faazio://store|venue/<id>` → the vendor / medical-shop / restaurant page. Any other route or
+   `NONE` renders the copy with **no CTA** — never a dead button. Image-only banners are non-tappable.
 6. No renderable hero → the band collapses (the `HouseHero` editorial leaf was removed); there is
    never a blank 16:9 box.
 
@@ -46,7 +48,7 @@
 
 ## Success / error / empty
 
-- **Success:** poster + copy + countdown from the server clock (the device clock is never trusted).
+- **Success:** poster (image-only by default) from `GET /sdui/layout`; any countdown uses the server clock.
 - **Expired with fallback:** cross-fades to the fallback hero already in the payload.
 - **Expired with lock:** dim overlay, "Offer ended", tap disabled.
 - **Error / no layout / no hero:** nothing (no house-banner fallback). A layout failure is never surfaced
@@ -58,9 +60,8 @@
 - `faazio://food/offers/<CODE>` lands on the central Cart (empty-cart state if the cart is empty);
   there is no dedicated food-offers screen yet.
 - The route table is fixed; a new target type needs a `resolveHeroTarget` entry plus a host handler.
-- Two SDUI stores still coexist: the control plane is the authority, and the Mongo `sdui_layouts`
-  `banners[]` leaf is written by the same publish so the fallback matches. Unifying them is tracked
-  in `PENDING_WORK.md`.
+- Banners publish only to the control plane — there is no Mongo `sdui_layouts` mirror, so an
+  unpublished surface has no hero. Image-only banners have no tap target by design.
 
 ## Linked docs
 

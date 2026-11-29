@@ -269,11 +269,12 @@ func (p *Payload) Validate() *ValidationError {
 					add(base+".copy."+field, fmt.Sprintf("must be %d characters or fewer", limit))
 				}
 			}
-			if w.Copy.CTA == "" && (w.Type == "HERO_PROMO_BANNER" || w.Type == "OFFER_STRIP") {
-				add(base+".copy.cta", "required for "+w.Type)
-			}
-		} else if w.Type == "HERO_PROMO_BANNER" {
-			add(base+".copy", "HERO_PROMO_BANNER needs copy (eyebrow, headline and cta)")
+		}
+		// A hero is authored as a single poster image (copy/CTA/coupon optional, carried by the
+		// artwork). Legacy code-only heroes with copy and no media are still accepted, but an empty
+		// widget with neither has nothing to render.
+		if w.Type == "HERO_PROMO_BANNER" && (w.Media == nil || w.Media.URL == "") && w.Copy == nil {
+			add(base+".media", "HERO_PROMO_BANNER needs a poster image or copy")
 		}
 	}
 

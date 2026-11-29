@@ -181,8 +181,8 @@ Banner heroes are **not** ad-server fill. Since `0153` they come from the SDUI c
 | Food feed hero | `FOOD_HERO` (retired) | `food/screens/FoodHomeScreen` |
 | Pharma top band | `PHARMA_HERO` (retired) | `pharma/PharmaScreen` |
 
-No promo published for a surface → the SDUI doc's editorial `banners[]` leaf renders as the house
-fallback; with neither, the band collapses rather than leaving a blank 16:9 box.
+No promo published for a surface → the band collapses; there is no editorial stand-in and no Mongo
+`sdui_layouts` mirror.
 
 ~~`CATEGORY_TOP`~~ and ~~`STORE_TOP`~~ were **removed on 2026-11-29** (migration `0152`): no customer
 surface renders them, no seller or admin form offers them, the gateway `validHeroPlacement` allow-list
@@ -190,8 +190,8 @@ rejects them, and their `ads.placements` rows are inactive. Historical rows rema
 with `status = 'REJECTED'`; see `db-schema.md` §12.14a for the retained dead columns.
 
 The super-admin **Banners** page (`/admin/super/banners`) is the only authoring surface: it publishes
-the `HERO_PROMO_BANNER` widget through the schema-1.2 control plane and mirrors the creative into the
-Mongo `sdui_layouts` house fallback, in the same publish.
+an image-only `HERO_PROMO_BANNER` widget through the schema-1.2 control plane. No Mongo
+`sdui_layouts` house fallback is written.
 
 Seed (`0001_seed.sql`) carries one LIVE demo slot per rail placement only (`ad-demo-home-*`,
 `ad-demo-showcase-1`, `ad-demo-sector-1`). Banner layouts are seeded by migration `0153`, not by the
