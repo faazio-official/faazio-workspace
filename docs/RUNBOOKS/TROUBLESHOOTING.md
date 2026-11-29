@@ -688,10 +688,14 @@ Conventions that keep the Home feed smooth (see `docs/architecture/mobile-app.md
   header's `height` (a per-frame layout pass on the whole list is the source of the old lag +
   "violent jumping"). Don't reintroduce a `y <= 0` teleport in the scroll handler: rubber-band
   deltas already decay `clamp` smoothly to 0, and a hard `clamp = 0` slams the header open in one
-  frame. If residual jitter persists on the New Architecture, the
-  `preventShadowTreeCommitExhaustion` feature flag is enabled in `MainApplication.kt` (via
-  `ReactNativeFeatureFlags.override`) — the Reanimated-documented fix for
-  `useAnimatedScrollHandler` headers; keep it enabled and note it requires a native rebuild.
+  frame. **Do not call `ReactNativeFeatureFlags.override(...)` in `MainApplication.kt`.** RN 0.86's
+  `loadReactNative(this)` already performs the single allowed override
+  (`DefaultNewArchitectureEntryPoint.load()` → `RNOSS_Stable`), so a manual override either crashes
+  at launch with `SoLoader.init() not yet called` (if called first) or
+  `Feature flags cannot be overridden more than once` (if called after). The
+  `preventShadowTreeCommitExhaustion` flag is only on in RN's `EXPERIMENTAL` release level
+  (`DefaultNewArchitectureEntryPoint.releaseLevel`), which flips many other flags and is not for
+  production — solve residual header jitter in the scroll/render code instead.
 
 ### Perf baseline harness (Phase 0)
 
