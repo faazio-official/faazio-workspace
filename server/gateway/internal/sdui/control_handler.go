@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -15,9 +18,11 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/sync/singleflight"
 )
 
 // ControlStore is the persistence surface the control-plane handler needs (implemented by *Store;
@@ -32,6 +37,22 @@ type ControlStore interface {
 	Districts(ctx context.Context) ([]District, error)
 }
 
+// EdgePurger drops absolute URLs from the Cloudflare zone (implemented by *cloudflare.Purger).
+type EdgePurger interface {
+	Enabled() bool
+	PurgeURLs(ctx context.Context, urls []string) error
+}
+
+// ControlOptions carries the edge-cache wiring. The zero value means origin-only: a publish flushes
+// Valkey and the edge converges on its own short TTL.
+type ControlOptions struct {
+	// PublicBaseURL is the gateway's own public origin (e.g. https://gateway.faazio.com). The edge
+	// URLs a publish purges are built from it, so it must match what clients request.
+	PublicBaseURL string
+	// Edge purges those URLs on publish. Nil disables purging (local dev, no CF credentials).
+	Edge EdgePurger
+}
+
 // ControlHandler is the SDUI layout control plane: a public compiled-layout read for the apps and a
 // SUPER_ADMIN surface for publishing, rollback, history and R2 upload signing.
 type ControlHandler struct {
@@ -39,11 +60,14 @@ type ControlHandler struct {
 	cache  *cache.Cache
 	signer *r2.Signer
 	audit  contracts.AuditWriter
+	opts   ControlOptions
+	// inflight collapses concurrent cold-key reads into one origin compile (see compiledLayout).
+	inflight singleflight.Group
 }
 
 // NewControlHandler builds the control-plane handler. cache/signer/audit may be nil.
-func NewControlHandler(store ControlStore, c *cache.Cache, signer *r2.Signer, audit contracts.AuditWriter) *ControlHandler {
-	return &ControlHandler{store: store, cache: c, signer: signer, audit: audit}
+func NewControlHandler(store ControlStore, c *cache.Cache, signer *r2.Signer, audit contracts.AuditWriter, opts ControlOptions) *ControlHandler {
+	return &ControlHandler{store: store, cache: c, signer: signer, audit: audit, opts: opts}
 }
 
 // Register mounts the SDUI control-plane routes.
@@ -106,44 +130,35 @@ func districtLookupOK(d string) bool { return d == "" || districtRe.MatchString(
 
 // publicLayout serves the compiled layout for one screen + district, PAN_INDIA as fallback.
 //
-// `no-cache` lets a client (or an edge) store the payload but forces revalidation on every read, so a
-// publish is visible on the next poll instead of after a TTL. The version+epoch ETag turns that
-// revalidation into a bodyless 304, which keeps the frequent poll cheap on low-end devices.
+// Three tiers, one source of truth. Valkey holds the compiled layout (the origin copy), the device
+// holds a body it revalidates by ETag, and Cloudflare holds a short edge copy that a publish purges.
+// `Cache-Control: no-cache` keeps the device honest (its poll becomes a bodyless 304) while
+// `Cloudflare-CDN-Cache-Control` lets the edge answer that poll without waking the gateway — so a
+// 30 s poll from every app is not a Valkey+Postgres round trip per device.
+//
+// The 304 deliberately forbids edge storage: a cold client with no ETag must never receive a cached
+// 304, which would leave it with an empty layout and a blank hero.
 func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-cache")
 	vertical, screen, district, ok := scopeParams(r)
 	if !ok {
+		edgecache.NoStore(w)
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
 		return
 	}
-	key := layoutCacheKey(vertical, screen, district)
-	var compiled Compiled
-	if h.cache == nil || !h.cache.GetJSON(r.Context(), key, &compiled) {
-		live, err := h.store.Resolve(r.Context(), vertical, screen, district)
-		if errors.Is(err, ErrVersionNotFound) {
-			httpx.Fail(w, http.StatusNotFound, "sdui_layout_missing", "no layout is published for this screen")
-			return
-		}
-		if err != nil {
-			httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout unavailable")
-			return
-		}
-		var payload Payload
-		if err := json.Unmarshal(live.Payload, &payload); err != nil {
+	compiled, err := h.compiledLayout(r.Context(), vertical, screen, district)
+	if errors.Is(err, ErrVersionNotFound) {
+		edgecache.NoStore(w)
+		httpx.Fail(w, http.StatusNotFound, "sdui_layout_missing", "no layout is published for this screen")
+		return
+	}
+	if err != nil {
+		edgecache.NoStore(w)
+		if errors.Is(err, errPayloadUnreadable) {
 			httpx.Fail(w, http.StatusServiceUnavailable, "sdui_payload_invalid", "stored layout is not readable")
 			return
 		}
-		compiled = Compiled{
-			SchemaVersion: payload.SchemaVersion,
-			HeaderTheme:   payload.HeaderTheme,
-			Widgets:       payload.Widgets,
-			VersionNum:    live.VersionNum,
-			SduiEpoch:     live.Epoch,
-			DistrictID:    live.DistrictID,
-		}
-		if h.cache != nil {
-			h.cache.SetJSON(r.Context(), key, compiled, LayoutTTLSeconds*time.Second)
-		}
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout unavailable")
+		return
 	}
 	districtLabel := district
 	if districtLabel == "" {
@@ -152,14 +167,84 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 	etag := fmt.Sprintf(`"sdui-%s-%s-%s-v%d-e%d"`, vertical, screen, districtLabel, compiled.VersionNum, compiled.SduiEpoch)
 	w.Header().Set("ETag", etag)
 	if ifNoneMatch(r.Header.Get("If-None-Match"), etag) {
+		edgecache.NotModified(w)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	edgecache.Public(w, EdgeLayoutTTL, EdgeLayoutStaleWhileRevalidate)
 	httpx.JSON(w, http.StatusOK, LayoutResponse{
 		Compiled:           compiled,
 		ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		TTLSeconds:         LayoutTTLSeconds,
 	})
+}
+
+// errPayloadUnreadable marks a stored layout that will not decode (a data fault, not an outage).
+var errPayloadUnreadable = errors.New("sdui: stored layout is not readable")
+
+// compiledLayout reads the compiled layout through Valkey, compiling from Postgres on a miss.
+//
+// A miss under load (publish flush, deploy, cache restart) is exactly when every device polls at
+// once; singleflight makes the burst compile once instead of once per device. The flight runs on a
+// cancellation-detached context so the first client hanging up cannot fail the waiters behind it.
+func (h *ControlHandler) compiledLayout(ctx context.Context, vertical, screen, district string) (Compiled, error) {
+	key := layoutCacheKey(vertical, screen, district)
+	if h.cache != nil {
+		var cached Compiled
+		if h.cache.GetJSON(ctx, key, &cached) {
+			return cached, nil
+		}
+	}
+	res, err, _ := h.inflight.Do(key, func() (any, error) {
+		flightCtx := context.WithoutCancel(ctx)
+		if h.cache != nil {
+			// A waiter may have filled the key between our miss and joining the flight.
+			var fresh Compiled
+			if h.cache.GetJSON(flightCtx, key, &fresh) {
+				return fresh, nil
+			}
+		}
+		loaded, err := h.loadCompiled(flightCtx, vertical, screen, district)
+		if err != nil {
+			return Compiled{}, err
+		}
+		if h.cache != nil {
+			h.cache.SetJSON(flightCtx, key, loaded, layoutCacheTTL())
+		}
+		return loaded, nil
+	})
+	if err != nil {
+		return Compiled{}, err
+	}
+	return res.(Compiled), nil
+}
+
+// loadCompiled resolves the published pointer and decodes the stored payload.
+func (h *ControlHandler) loadCompiled(ctx context.Context, vertical, screen, district string) (Compiled, error) {
+	live, err := h.store.Resolve(ctx, vertical, screen, district)
+	if err != nil {
+		return Compiled{}, err
+	}
+	var payload Payload
+	if err := json.Unmarshal(live.Payload, &payload); err != nil {
+		return Compiled{}, fmt.Errorf("%w: %w", errPayloadUnreadable, err)
+	}
+	return Compiled{
+		SchemaVersion: payload.SchemaVersion,
+		HeaderTheme:   payload.HeaderTheme,
+		Widgets:       payload.Widgets,
+		VersionNum:    live.VersionNum,
+		SduiEpoch:     live.Epoch,
+		DistrictID:    live.DistrictID,
+	}, nil
+}
+
+// layoutCacheTTL spreads Valkey expiries over a quarter of the base TTL. Without the spread every
+// layout flushed by one publish would also expire together and the next poll wave would stampede
+// Postgres for no reason.
+func layoutCacheTTL() time.Duration {
+	base := LayoutTTLSeconds * time.Second
+	return base + rand.N(base/4)
 }
 
 // publicEpoch is the cheap kill-switch probe: clients compare it with the epoch they hold and
@@ -289,7 +374,7 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_publish_failed", "could not publish the layout")
 		return
 	}
-	h.flush(r.Context(), vertical, screen)
+	h.flush(r.Context(), vertical, screen, district)
 	h.auditEvent(r.Context(), "SDUI_LAYOUT_PUBLISH", vertical+"/"+screen+"/"+scopeLabel(district),
 		map[string]any{"versionNum": row.VersionNum, "schemaVersion": row.SchemaVersion})
 	httpx.JSON(w, http.StatusCreated, row)
@@ -329,18 +414,79 @@ func (h *ControlHandler) rollback(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_rollback_failed", "could not roll back the layout")
 		return
 	}
-	h.flush(r.Context(), vertical, screen)
+	h.flush(r.Context(), vertical, screen, district)
 	h.auditEvent(r.Context(), "SDUI_LAYOUT_ROLLBACK", vertical+"/"+screen+"/"+scopeLabel(district),
 		map[string]any{"versionId": versionID, "epoch": ptr.Epoch})
 	httpx.JSON(w, http.StatusOK, ptr)
 }
 
-// flush deletes every compiled layout for the screen so the next request recompiles from Postgres.
-func (h *ControlHandler) flush(ctx context.Context, vertical, screen string) {
-	if h.cache == nil {
+// flush deletes every compiled layout for the screen so the next request recompiles from Postgres,
+// then drops the Cloudflare copies built from those layouts.
+func (h *ControlHandler) flush(ctx context.Context, vertical, screen, district string) {
+	if h.cache != nil {
+		h.cache.DelPrefix(ctx, fmt.Sprintf("sdui:screen:%s:%s:", vertical, screen))
+	}
+	h.purgeEdge(ctx, vertical, screen, district)
+}
+
+// purgeEdge drops the edge copies one publish invalidates: the PAN_INDIA layout (the fallback every
+// district read can land on) plus every active district, because the edge key includes district_id.
+// Purging only the published scope would leave the remaining districts on the old poster until
+// their TTL lapsed.
+//
+// It runs detached with its own deadline: the publish contract is a <50 ms Valkey flush, so the
+// Cloudflare API round trip must not hold the admin response. A missed purge still converges within
+// EdgeLayoutTTL + EdgeLayoutStaleWhileRevalidate, and the origin copy is already correct.
+func (h *ControlHandler) purgeEdge(ctx context.Context, vertical, screen, district string) {
+	if h.opts.Edge == nil || !h.opts.Edge.Enabled() || h.opts.PublicBaseURL == "" {
 		return
 	}
-	h.cache.DelPrefix(ctx, fmt.Sprintf("sdui:screen:%s:%s:", vertical, screen))
+	base := context.WithoutCancel(ctx)
+	go func() {
+		ctx, cancel := context.WithTimeout(base, 10*time.Second)
+		defer cancel()
+		urls := h.edgeLayoutURLs(ctx, vertical, screen, district)
+		if err := h.opts.Edge.PurgeURLs(ctx, urls); err != nil {
+			slog.WarnContext(ctx, "sdui: edge purge failed",
+				"vertical", vertical, "screen", screen, "district", district, "urls", len(urls), "err", err)
+		}
+	}()
+}
+
+// edgeLayoutURLs is the exact set of URLs a publish must purge. The query order matches what the
+// client requests (vertical, screen, district_id) so the purge hits the cached entry.
+func (h *ControlHandler) edgeLayoutURLs(ctx context.Context, vertical, screen, district string) []string {
+	codes := []string{""}
+	if district != "" && district != "PAN_INDIA" {
+		codes = append(codes, district)
+	}
+	if rows, err := h.store.Districts(ctx); err == nil {
+		for _, d := range rows {
+			codes = append(codes, d.Code)
+		}
+	} else {
+		slog.WarnContext(ctx, "sdui: edge purge district list unavailable", "vertical", vertical, "screen", screen, "err", err)
+	}
+	seen := make(map[string]struct{}, len(codes))
+	urls := make([]string, 0, len(codes))
+	for _, code := range codes {
+		u := h.edgeLayoutURL(vertical, screen, code)
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		urls = append(urls, u)
+	}
+	return urls
+}
+
+func (h *ControlHandler) edgeLayoutURL(vertical, screen, district string) string {
+	u := fmt.Sprintf("%s/sdui/layout?vertical=%s&screen=%s",
+		strings.TrimSuffix(h.opts.PublicBaseURL, "/"), url.QueryEscape(vertical), url.QueryEscape(screen))
+	if district != "" {
+		u += "&district_id=" + url.QueryEscape(district)
+	}
+	return u
 }
 
 type presignRequest struct {

@@ -109,7 +109,7 @@ Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:sdui:
 | SDUI Food projection (`/sdui/food`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | SDUI Pharma projection (`/sdui/pharma`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | Editorial campaigns (`/home/campaigns(/{id})`) | 600 s | `public, max-age=600, swr=60` | `layout.updated` / version bump (namespace purged by prefix on publish) |
-| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s | `no-cache` + version/epoch `ETag` (revalidated, bodyless 304) | `DelPrefix(sdui:screen:{vertical}:{screen}:*)` on every publish/rollback |
+| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s (+25 % expiry jitter) | device `no-cache` + version/epoch `ETag` (revalidated, bodyless 304); edge `Cloudflare-CDN-Cache-Control: public, max-age=30, swr=30, stale-if-error=86400` (edgecache package; 304 and errors are edge-`no-store`) | Valkey `DelPrefix(sdui:screen:{vertical}:{screen}:*)` + Cloudflare URL purge (PAN_INDIA + every active district; `ControlOptions.Edge`) on every publish/rollback; cold-key reads collapse via `singleflight` |
 | Search top-query results | 600 s | `public, max-age=600` | TTL-bounded (600 s); **not** purged per edit — a `search:q:*` namespace purge on every product edit would cold-start every query (the 600 s window is the accepted bound) |
 | Product detail | 86400 s (24 h) | `public, max-age=86400, immutable` | `catalog.updated` · `order.placed` (product detail embeds stock, so a sale purges `product:{id}` too) |
 | Stock (per product) | 30–60 s | — | stock decrement / reservation commit |
@@ -184,10 +184,23 @@ Banner heroes are **not** ad-server fill. Since `0153` they come from the SDUI c
 No promo published for a surface → the band collapses; there is no editorial stand-in and no Mongo
 `sdui_layouts` mirror.
 
-The read is **revalidated, not blindly cached**: `GET /sdui/layout` sends `Cache-Control: no-cache`
-plus a version+epoch `ETag`, and answers `If-None-Match` with a bodyless `304`. The app polls only
-while the screen is focused and the app is foregrounded (~30 s); every unchanged poll is a 304, and a
-publish lands on the next tick (or immediately on screen focus / foreground). The
+The read is **revalidated, not blindly cached — by the device; edge-cached with an explicit override**:
+`GET /sdui/layout` sends the device `Cache-Control: no-cache` plus a version+epoch `ETag`, and answers
+`If-None-Match` with a bodyless `304` that is itself marked `Cloudflare-CDN-Cache-Control: no-store`
+(a cold client served a cached 304 would render a blank hero). The device-facing `no-cache` alone told
+Cloudflare "store, but revalidate on every request", which made the §2a `/sdui/*` edge rule dead code
+and sent every 30 s poll to the origin; the companion
+`Cloudflare-CDN-Cache-Control: public, max-age=30, stale-while-revalidate=30, stale-if-error=86400`
+(`internal/platform/edgecache`) lets the edge answer those polls instead. A publish/rollback flushes
+Valkey **and** purges the Cloudflare URLs (PAN_INDIA + every active district — the edge key includes
+`district_id`, and district-less reads fall back to PAN_INDIA), so the two tiers are dropped by the
+same event, not by racing TTLs. A cold Valkey key under load compiles once via `singleflight`
+(waiters share one Postgres compile; the flight runs on a cancellation-detached context), and Valkey
+expiries carry a 25 % random spread so flushed layouts do not re-miss together. The app additionally
+persists the last validated layout per scope (`services/api/sduiLayoutCache.ts`, 24 h max age) and
+hydrates it on cold start before the network answer, so the poster paints on the first frame. Polls
+run only while the screen is focused and the app is foregrounded (~30 s); every unchanged poll is a
+304, and a publish lands on the next tick (or immediately on screen focus / foreground). The
 `GET /sdui/epoch` probe remains the cheaper per-scope check for any client that wants it.
 
 ~~`CATEGORY_TOP`~~ and ~~`STORE_TOP`~~ were **removed on 2026-11-29** (migration `0152`): no customer

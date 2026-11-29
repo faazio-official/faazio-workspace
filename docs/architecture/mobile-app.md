@@ -483,12 +483,16 @@ its right** (auto-focused, title query pre-applied), a compact profile block, an
 product list reusing `SearchMartProductCard`/`SearchPharmaProductCard` (per-app), plus a
 results-count line and a "No matches" empty state.
 
-The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **fixed-height
- overlay that collapses via transform only**. `headerOuter` is `position:absolute` with a static
- `height = expandedHeaderH(top)` and is never animated; the inner `headerSlid` stack slides up with
- a `translateY` (`headerSlideStyle`), so the header never triggers a per-frame layout pass. The
- list container is full-screen with `contentContainerStyle.paddingTop = expandedHeaderH(top)`, so at
- rest the first section sits flush below the expanded header and, as the header slides up, the
+The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **transform-only
+ overlay** — nothing in the collapse re-runs layout, so scrolling stays smooth on low-end devices.
+ `headerOuter` is `position:absolute` with a **static** `height = stackH` (`overflow: hidden`); the
+ solid blue backdrop (`HubGradient`) is a full-height field inside it, scaled from the top with
+ `transform: [{ scaleY: (stackH − SECTOR_ART_H·clampProgress − clamp) / stackH }]`
+ (`blueScaleStyle`, `transformOrigin: 'top'`). Scaling the blue (rather than animating its height)
+ keeps the band ending exactly where the pinned rows end, so the sliding rows can never leave an
+ uncovered clear/white band under them. The inner `headerSlid` stack slides up with a `translateY`
+ (`headerSlideStyle`). The list container is full-screen with `contentContainerStyle.paddingTop = stackH`, so
+ at rest the first section sits flush below the expanded header and, as the header slides up, the
   freed area simply reveals already-laid-out content. It pins a compact **category rail**
   (`components/shared/HeaderCategoryRail.tsx`) below the search bar, fed by `usePagedRail` from the
    **server-backed** taxonomy (`GET /categories/rail`, superadmin-owned `taxonomy.categories` filtered
@@ -506,16 +510,18 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
    `CategoryDrillIn`) scoped to that category/app (see below). On scroll the header
  **shrinks**: the `headerSlid` stack translates up by `min(clamp, collapseCap)`, and the two blocks
  that would otherwise be hard-clipped fade out **on the UI thread** (Reanimated, reading only
- shared values — no JS work per frame):
+ shared values — no JS work and no layout per frame):
  - **Top block** (location row + the location nudge, above the search bar) — `fadeTopBlockStyle`,
    opacity `1 → 0` across `clampProgress 0 → 0.5·cap`. The Mart/Food/Pharma sector **art** uses the
-   same curve (`ExploreSectorsSection`), collapsing its height to `0` so the labels rise into the
-   reclaimed space; the header's own height shrinks by `SECTOR_ART_H` in step, so no empty band is
-   left behind.
+   same curve (`ExploreSectorsSection`): its image is a fixed-slot `Animated.Image` that slides up
+   with `translateY` + `opacity` (never a `height` collapse, which would relayout every frame and
+   clip the art to its upper half), while the label and the category rail rise by `SECTOR_ART_H` on
+   the same curve so the reclaimed space closes up. The blue band's `scaleY` subtracts
+   `SECTOR_ART_H·clampProgress` in step, so no empty band is left behind.
  - **Top block** fades (see above); the **rail block does not** — the category rail stays fully
-   visible and interactive on collapse, mirroring the search bar. It renders at constant opacity
-   (plain `View`, no `useAnimatedStyle`, no ghost-touch guard) so the chips remain tappable at all
-   times. `collapseCap` is exactly the top block's height (`HEADER_TOP_GAP + topBlockH +
+   visible and interactive on collapse, mirroring the search bar. It only rises (`translateY`) with
+   the sector labels so the art gap closes; its opacity stays at `1`, so the chips remain tappable at
+   all times. `collapseCap` is exactly the top block's height (`HEADER_TOP_GAP + topBlockH +
    HEADER_ROW_GAP`), so the search bar + rail zone stay on-screen regardless of the sector row.
  The top block uses `renderToHardwareTextureAndroid` (safe because the elevated search-bar shadow
  was removed). `clampProgress = clamp / collapseCap` (guarded when the measured cap is `0`);
@@ -529,15 +535,17 @@ The rail itself is a **plain horizontal `ScrollView`** (not a FlashList) — thi
  array), so a `ScrollView` with a right-edge `loadMore` scroll handler is sufficient; the same
  pattern lives in `features/home/cards/FilterChipsRail.tsx`.
 
-Visually, the header blends into the `#f1f5f9` content below: the **gradient is fully opaque**
- (`HubGradient` — all stops `stopOpacity: 1`; no 15% bleed-through that would ghost scrolling
- content under the overlay), has a square bottom edge (no rounded corners) and no drop shadow, the
- rail renders as plain inline black text chips (no pill background/border), and a soft band
- feathers from the vertical middle of the search bar into the `#f1f5f9` background, completing
- just below the search bar (`HEADER_BOTTOM_PAD` under it) — everything below reads as slate
- padding that merges with the list background, so the collapsed header shows only the search
- bar + padding rather than a tall blue slab. The search bar is **de-elevated**: no `shadow*`/`elevation`, replaced with a
- `borderWidth: 1` + `borderColor: rgba(0,0,0,0.05)` — elevation inside a clipped, transformed,
+Visually, `HubGradient` is a **solid, fully opaque Faazio-blue field** filling the header box (square
+ bottom edge, no rounded corners, no drop shadow, no bleed-through that would ghost scrolling
+ content under the overlay), so the collapsed header is a clean blue band over the pinned rows.
+ The Home hero band (`features/home/sections/AdBannerSection.tsx`) paints a **Faazio-blue → white
+ SVG gradient** (`AppGradient`) behind the SDUI poster: solid blue over the top ~62% of the band (so
+ it meets the header seamlessly wherever the collage has scrolled) and a gentle fade to the white
+ feed through the lower band. The band is padded up by `SECTOR_ART_H` and pulled back with a matching
+ negative margin, so its top is always tucked under the opaque header — no white or blue gap appears
+ between the shrinking header and the banner. The rail renders as plain inline black text chips
+ (no pill background/border). The search bar is **de-elevated**: no `shadow*`/`elevation`, replaced
+ with a `borderWidth: 1` + `borderColor: rgba(0,0,0,0.05)` — elevation inside a clipped, transformed,
  opacity-animated overlay is a documented Android artifact source (RN issues #32078 / #25093 /
  #23090), so it must not coexist with the fades.
 
@@ -1806,7 +1814,12 @@ rather than printing a fake figure. When a district-targeted
 layout is published through the control plane (`0148`), `FoodHomeScreen` renders that instead: the
 header takes `header_theme` and the `hero_banner` slot is filled by `components/sdui/SduiHeroBand`
 (`useSduiScreenLayout` → `GET /sdui/layout`, server clock offset, `heroResolver.selectHeroWidget` for
-priority + `SWAP_TO_FALLBACK`/`LOCK_OVERLAY`). All four surfaces now use that same component (`0153`
+priority + `SWAP_TO_FALLBACK`/`LOCK_OVERLAY`). The hook hydrates the device-persisted last layout
+(`services/api/sduiLayoutCache.ts`, per-scope key, 24 h max age) on cold start before the network
+answer, prefetches every hero media URL as soon as the layout parses, and the ETag turns each
+revalidation into a 304 (the gateway edge-caches the layout; see
+`caching-cloudflare-valkey.md` §5b). Home renders the hero row before the feed resolves
+(`HomeView` puts `adBanner` first while `loading`). All four surfaces now use that same component (`0153`
 retired the ad-server hero fill). The "Today's Special" rail
 is built from the server-joined `foodSpecials.products` (server money/image/rating); the "What's on
 your mind?" and snack rails render empty because no server feed backs them (no bundled fixture).

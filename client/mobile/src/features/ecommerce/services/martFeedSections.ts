@@ -7,8 +7,9 @@
  * classification in one place means no future section can be added as "paid" without a placement,
  * and the docs (`PAGE_CATALOG.md` §2, `mobile-app.md`) have a single source to point at.
  *
- * The hero is **organic**: since migration `0153` the SDUI control plane owns every customer banner
- * (`SduiHeroBand` → `GET /sdui/layout`), so there is no `MART_HERO` ad placement left to buy.
+ * The hero is **organic** and now lives in the sub-app header band (`SduiHeroBand` inside
+ * `SubAppHeader`, fed by the SDUI control plane via `GET /sdui/layout`), not in this scroll list —
+ * so there is no `MART_HERO` ad placement left to buy and no feed slot for it here.
  *
  * The footer ("Local Vendors Near You") is part of the registry for documentation completeness but
  * is rendered as the list footer, not a scrollable section — hence it is excluded from
@@ -25,9 +26,8 @@ export interface MartFeedSection {
   label: string;
 }
 
-/** Ordered feed sections: the SDUI hero, then the paid shelf, then the organic rails + footer. */
+/** Ordered feed sections: the paid shelf, then the organic rails + footer. */
 export const MART_FEED_SECTIONS: readonly MartFeedSection[] = [
-  { id: 'hero', kind: 'organic', label: 'Hero banner' },
   {
     id: 'sponsoredShowcase',
     kind: 'paid',

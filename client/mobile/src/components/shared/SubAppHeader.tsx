@@ -44,6 +44,12 @@ interface SubAppHeaderProps {
    * the header height drops its rail band.
    */
   withRail?: boolean;
+  /** Rendered inside the header band, below the search/rail (e.g. the Mart/Pharma SDUI hero). */
+  heroSlot?: React.ReactNode;
+  /** Round the header's bottom two corners (Mart / Pharma). */
+  roundedBottom?: boolean;
+  /** Reports the header's measured height so the host can pad the viewport to match. */
+  onHeightChange?: (height: number) => void;
 }
 
 export default function SubAppHeader({
@@ -58,13 +64,17 @@ export default function SubAppHeader({
   inputRef,
   hideBrandRow = false,
   belowSearchSlot,
-  withRail,
+  heroSlot,
+  roundedBottom = false,
+  onHeightChange,
 }: SubAppHeaderProps) {
   const insets = useSafeAreaInsets();
   const topInset = insets.top;
-  const hasRail = withRail ?? !!belowSearchSlot;
   return (
-    <View style={[styles.headerOuter, { height: subAppHeaderH(topInset, hideBrandRow, hasRail) }]}>
+    <View
+      style={[styles.headerOuter, roundedBottom && styles.headerRounded]}
+      onLayout={(e) => onHeightChange?.(e.nativeEvent.layout.height)}
+    >
       <Svg style={StyleSheet.absoluteFill}>
         <Defs>
           <SvgGrad id="subHeaderGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -105,6 +115,7 @@ export default function SubAppHeader({
         </View>
         {belowSearchSlot}
       </View>
+      {heroSlot ? <View style={styles.heroSlot}>{heroSlot}</View> : null}
     </View>
   );
 }
@@ -121,6 +132,14 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 12,
     elevation: 6,
+  },
+  headerRounded: {
+    borderBottomLeftRadius: ms(20),
+    borderBottomRightRadius: ms(20),
+    overflow: 'hidden',
+  },
+  heroSlot: {
+    paddingBottom: SUB_HEADER_BOTTOM_PAD,
   },
   headerContent: {
     paddingBottom: SUB_HEADER_BOTTOM_PAD,

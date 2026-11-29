@@ -1,5 +1,5 @@
 import React, { memo, useCallback } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { gateway } from '@/services/api/GatewayClient';
 import type { StoreProfile } from '@data/types';
@@ -27,6 +27,16 @@ interface Props extends SduiHeroHandlers {
   layout?: SduiScreenLayout | null;
   clockOffset?: number;
   style?: StyleProp<ViewStyle>;
+  /**
+   * Remove the poster's built-in top gap so it sits flush against whatever is above it (the Home
+   * header). Default keeps the `vs(8)` breathing room.
+   */
+  flushTop?: boolean;
+  /**
+   * Optional surface painted behind the hero card (e.g. the Home blue→white fade). It renders only
+   * when a hero is actually present, so an empty slot never shows a coloured band.
+   */
+  backdrop?: React.ReactNode;
 }
 
 /**
@@ -44,6 +54,8 @@ const SduiHeroBand = memo(function SduiHeroBand({
   onStore,
   onVenue,
   style,
+  flushTop,
+  backdrop,
 }: Props) {
   const owns = hostLayout === undefined;
   const own = useSduiScreenLayout(owns ? vertical : null, 'home', districtId);
@@ -86,7 +98,12 @@ const SduiHeroBand = memo(function SduiHeroBand({
   if (!hero) return null;
   return (
     <View style={style}>
-      <SduiHeroCard widget={hero} now={now} onPress={handlePress} />
+      {backdrop ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          {backdrop}
+        </View>
+      ) : null}
+      <SduiHeroCard widget={hero} now={now} onPress={handlePress} flushTop={flushTop} />
     </View>
   );
 });

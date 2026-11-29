@@ -31,7 +31,6 @@ import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
 import DailyEssentialsRail from './components/mart-home/DailyEssentialsRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
 import SponsoredRail from '@/components/shared/SponsoredRail';
-import { SduiHeroBand } from '@/components/sdui';
 import { VendorProfileView } from './components/vendor';
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -210,21 +209,6 @@ export function FaMartScreen({
     [onProductClick],
   );
 
-  // SDUI hero tap-through — the store/product deep-link target is resolved server-side.
-  const handleHeroProduct = useCallback(
-    (product: unknown) => onProductClick?.(product),
-    [onProductClick],
-  );
-  const handleHeroStore = useCallback(
-    (store: StoreProfile) => onVendorPress?.(store as unknown as StoreProfile),
-    [onVendorPress],
-  );
-  const handleHeroCoupon = useCallback(
-    (code: string) =>
-      navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('Cart', { couponCode: code }),
-    [navigation],
-  );
-
   // Passive impressions for the two Mart feed rails (deduped per session by trackProductView).
   const handleDealView = useCallback((deal: MartDeal) => trackProductView(deal.id), []);
   const handleEssentialView = useCallback((item: MartEssential) => trackProductView(item.id), []);
@@ -270,14 +254,6 @@ export function FaMartScreen({
   // Section nodes keyed by the registry id; the paid/organic order comes from MART_FEED_SECTIONS
   // (martFeedSections.ts) so the contract has one source. The footer ("vendors") is rendered below.
   const sectionNodes: Record<string, React.ReactNode> = {
-    hero: (
-      <SduiHeroBand
-        vertical="mart"
-        onProduct={handleHeroProduct}
-        onStore={handleHeroStore}
-        onCoupon={handleHeroCoupon}
-      />
-    ),
     // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses
     // to nothing when there is no LIVE fill.
     sponsoredShowcase: (

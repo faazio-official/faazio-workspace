@@ -23,6 +23,15 @@ const SchemaVersion = "1.2"
 // LayoutTTLSeconds is the Valkey/cache TTL for a compiled screen layout.
 const LayoutTTLSeconds = 60
 
+// EdgeLayoutTTL is how long Cloudflare may answer GET /sdui/layout without the gateway, and
+// EdgeLayoutStaleWhileRevalidate how long past that it may keep serving the copy while refreshing
+// in the background. Both are safety nets, not the invalidation mechanism: a publish purges the
+// edge. Worst case with a missed purge is TTL+SWR (60 s) of a stale poster, never a blank one.
+const (
+	EdgeLayoutTTL                  = 30 * time.Second
+	EdgeLayoutStaleWhileRevalidate = 30 * time.Second
+)
+
 // MaxPayloadBytes caps a stored payload (jsonb).
 const MaxPayloadBytes = 256 * 1024
 

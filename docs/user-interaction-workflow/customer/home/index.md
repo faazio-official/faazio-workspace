@@ -16,10 +16,16 @@
 - Collapsing header: one solid **Faazio-blue** band (no white fade into the feed) carrying the
   location chip (white filled pin + address, pushes `Location`), the search entry (`Search` route),
   then the **Mart / Food / Pharma** tiles below the search, then the header category rail.
-- Top hero: when a promo is published, the SDUI banner sits on the same Faazio blue as the header,
-  so the header + hero read as one blue band above **Hot Brand Deals**. With no promo the band is
-  absent (no blue strip, no empty box).
+- Top hero: when a promo is published, the SDUI banner sits on the header's Faazio blue and fades to
+  white at its bottom, so the header + hero read as one blue band above **Hot Brand Deals**. The
+  blue top is tucked under the header, so while scrolling the banner emerges/slides exactly at the
+  header bottom with no white or blue gap and scrolls under the header. With no promo the band is
+  absent (no coloured strip, no empty box).
 - Sub-app launcher tiles: Mart (`SubApp`), Food (`FoodApp`), Pharma (`SubApp`).
+- Cold start: the last published promo is painted from the device before the network answers (per
+  screen + district, dropped after 24 h), the hero row renders while the feed is still loading, and
+  the gateway answers the poll from the Cloudflare edge (30 s) unless a publish/rollback purged it —
+  so a new poster lands on the next focused poll, not on the next app start.
 - Ordered SDUI sections from `GET /sdui/home` (`useHomeFeed`).
 - Filter-feed chips and paginated pools.
 - An explicit offline shell (`homeSections` registry + authored fixtures) only when the gateway is

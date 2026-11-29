@@ -11,18 +11,29 @@ import { parentRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 
 interface ExploreSectorsProps extends SectionProps {
-  /** 0 expanded → 1 collapsed. Collapses the tile art (and its space); the label and dash stay. */
+  /** 0 expanded → 1 collapsed. Slides the tile art up out of its slot while the label rises. */
   collapseProgress?: SharedValue<number>;
 }
 
 function ExploreSectorsSection({ onLaunchSubApp, collapseProgress }: ExploreSectorsProps) {
-  // Matches the location row's fade: the art dissolves AND its height drops to 0 so the label
-  // rises into the reclaimed space instead of leaving a gap behind.
+  // Transform + opacity only (both run on the UI thread, no layout). The art slides up inside a
+  // fixed-height clipped slot so its aspect is preserved, and the label rises by the same distance
+  // to fill the reclaimed space — without the per-frame `height` re-layout that made scrolling janky
+  // and could leave the art showing only its upper half.
   const artStyle = useAnimatedStyle(() => {
     const p = collapseProgress
       ? interpolate(collapseProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP)
       : 0;
-    return { height: SECTOR_ART_H * (1 - p), opacity: 1 - p };
+    return {
+      opacity: 1 - p,
+      transform: [{ translateY: -SECTOR_ART_H * p }],
+    };
+  });
+  const labelStyle = useAnimatedStyle(() => {
+    const p = collapseProgress
+      ? interpolate(collapseProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP)
+      : 0;
+    return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });
 
   return (
@@ -38,13 +49,19 @@ function ExploreSectorsSection({ onLaunchSubApp, collapseProgress }: ExploreSect
             accessibilityRole="button"
             accessibilityLabel={`Open ${sector.name}`}
           >
-            <Animated.View style={[styles.artWrap, artStyle]}>
-              <Image source={SECTOR_ART[sector.app]} style={styles.art} resizeMode="contain" />
+            <View style={styles.artWrap}>
+              <Animated.Image
+                source={SECTOR_ART[sector.app]}
+                style={[styles.art, artStyle]}
+                resizeMode="contain"
+              />
+            </View>
+            <Animated.View style={[styles.labelBlock, labelStyle]}>
+              <AppText style={styles.name} numberOfLines={1}>
+                {sector.name}
+              </AppText>
+              <View style={styles.dash} />
             </Animated.View>
-            <AppText style={styles.name} numberOfLines={1}>
-              {sector.name}
-            </AppText>
-            <View style={styles.dash} />
           </TouchableOpacity>
         </React.Fragment>
       ))}
@@ -69,7 +86,7 @@ const styles = StyleSheet.create({
   tile: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     gap: vs(2),
     paddingVertical: vs(2),
   },
@@ -81,6 +98,10 @@ const styles = StyleSheet.create({
   art: {
     width: '100%',
     height: SECTOR_ART_H,
+  },
+  labelBlock: {
+    alignItems: 'center',
+    gap: vs(2),
   },
   name: {
     fontSize: ms(12),

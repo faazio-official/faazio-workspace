@@ -152,12 +152,25 @@ export function HomeTabScreen({ navigation }: Props) {
       1 - interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // Shrink the whole header by the sector-art height as it collapses, so no empty band is left
-  // under the labels. The feed keeps its own padding (stackH), so content does not shift.
-  const headerHeightStyle = useAnimatedStyle(() => ({
-    height:
-      stackH - SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
-  }), [stackH]);
+  // Shrink the blue band with a top-anchored scaleY instead of an animated height: a scale is a
+  // UI-thread transform (no per-frame layout), so the collapse stays smooth even while the feed
+  // scrolls. The band ends exactly where the pinned rows end, keeping the banner tucked flush.
+  const blueScaleStyle = useAnimatedStyle(() => {
+    const art = SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP);
+    const visible = Math.max(0, stackH - art - Math.min(clamp.value, collapseCap.value));
+    return { transform: [{ scaleY: stackH > 0 ? visible / stackH : 1 }] };
+  }, [stackH]);
+
+  // The category rail rises with the sector labels as the art collapses, so the reclaimed art
+  // height never leaves a blank band between the labels and the rail.
+  const railRiseStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY:
+          -SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
+      },
+    ],
+  }));
 
   // Slide exactly the top block (location row + its gaps) out of view; the pinned search bar then
   // sits at the status-bar inset. Independent of the sector row, so it stays correct as the art
@@ -172,9 +185,8 @@ export function HomeTabScreen({ navigation }: Props) {
   }, []);
 
   const onStackLayout = useCallback((e: any) => {
-    // The sector art collapses its height mid-scroll; ignore those transient measurements so the
-    // expanded measurement (feed padding + gradient) stays stable. It is taken while the header
-    // rests at the top.
+    // The stack's layout height is constant now (all collapse motion is transform-only), so this
+    // only needs to settle the expanded measurement once, while the header rests at the top.
     if (clamp.value > 4) return;
     const h = e.nativeEvent.layout.height;
     setStackH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
@@ -182,9 +194,16 @@ export function HomeTabScreen({ navigation }: Props) {
 
   return (
     <View style={styles.container} onLayout={(e) => { viewportH.value = e.nativeEvent.layout.height; }}>
-      <Animated.View style={[styles.headerOuter, headerHeightStyle]} collapsable={false} pointerEvents="box-none">
-        <Animated.View style={[styles.headerSlid, headerHeightStyle, headerSlideStyle]} collapsable={false}>
+      <Animated.View style={[styles.headerOuter, { height: stackH }]} collapsable={false} pointerEvents="box-none">
+        {/* The blue is a static full-height field scaled from the top. Scaling never re-lays-out the
+            rows, and because it is behind the sliding stack no white band can appear under them. */}
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { transformOrigin: 'top' }, blueScaleStyle]}
+        >
           <HubGradient />
+        </Animated.View>
+        <Animated.View style={[styles.headerSlid, headerSlideStyle]} collapsable={false}>
           <View style={[styles.headerStack, { paddingTop: headerTopInset(insets.top) }]} onLayout={onStackLayout}>
             <Animated.View style={[styles.fadeBlock, fadeTopBlockStyle]} renderToHardwareTextureAndroid>
               <View style={styles.topBlock} onLayout={onTopBlockLayout}>
@@ -271,7 +290,9 @@ export function HomeTabScreen({ navigation }: Props) {
               />
             </View>
 
-            <HeaderCategoryRail onCategoryPress={handleRailCategoryPress} />
+            <Animated.View style={railRiseStyle}>
+              <HeaderCategoryRail onCategoryPress={handleRailCategoryPress} />
+            </Animated.View>
           </View>
         </Animated.View>
       </Animated.View>

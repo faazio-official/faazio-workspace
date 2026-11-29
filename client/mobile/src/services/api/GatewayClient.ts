@@ -38,6 +38,12 @@ import type { DeliveryFeeBreakdown } from '@/features/cart/utils';
 import type { Coordinates } from '../location';
 
 const REMOTE_ENABLED = GATEWAY_URL.length > 0 && USE_GATEWAY;
+
+/**
+ * Cap on GET /sdui/layout. The layout gates the home hero, so a stalled radio must surface as an
+ * error the caller can retry rather than a request that stays open for the platform's default.
+ */
+const SDUI_LAYOUT_TIMEOUT_MS = 8_000;
 /**
  * Legacy strict flag (`STRICT`). Reads and writes are now unconditionally server-only, so this
  * value no longer changes behavior; it is retained only so the generated config stays backward
@@ -1057,35 +1063,45 @@ export class GatewayClient {
       districtId ? `&district_id=${encodeURIComponent(districtId)}` : ''
     }`;
     return this.serverOnly(async () => {
-      const send = async (): Promise<Response> => {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(await this.authHeader()),
+      // A hung read holds the hero blank, so cap it: the caller retries on the next poll/focus.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), SDUI_LAYOUT_TIMEOUT_MS);
+      try {
+        const send = async (): Promise<Response> => {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            ...(await this.authHeader()),
+          };
+          if (etag) headers['If-None-Match'] = etag;
+          return fetch(`${GATEWAY_URL}/sdui/layout?${query}`, { headers, signal: controller.signal });
         };
-        if (etag) headers['If-None-Match'] = etag;
-        return fetch(`${GATEWAY_URL}/sdui/layout?${query}`, { headers });
-      };
-      let res = await send();
-      if (res.status === 401 && (await this.recoverSession())) res = await send();
-      if (res.status === 304) return { notModified: true, layout: null, etag: etag ?? null };
-      if (!res.ok) {
-        let code: string | undefined;
-        let message: string | undefined;
-        try {
-          const text = await res.text();
-          if (text) {
-            const body = JSON.parse(text) as { code?: string; error?: string };
-            code = body.code;
-            message = body.error;
+        let res = await send();
+        if (res.status === 401 && (await this.recoverSession())) res = await send();
+        if (res.status === 304) return { notModified: true, layout: null, etag: etag ?? null };
+        if (!res.ok) {
+          let code: string | undefined;
+          let message: string | undefined;
+          try {
+            const text = await res.text();
+            if (text) {
+              const body = JSON.parse(text) as { code?: string; error?: string };
+              code = body.code;
+              message = body.error;
+            }
+          } catch {
+            // non-JSON error body — fall through to the status-only error
           }
-        } catch {
-          // non-JSON error body — fall through to the status-only error
+          throw new GatewayHttpError(res.status, code, message);
         }
-        throw new GatewayHttpError(res.status, code, message);
+        const body = await res.text();
+        const layout = (body ? JSON.parse(body) : undefined) as SduiScreenLayout | undefined;
+        return { notModified: false, layout: layout ?? null, etag: res.headers.get('ETag') };
+      } catch (err) {
+        if (controller.signal.aborted) throw new Error('sdui_layout_timeout');
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      const body = await res.text();
-      const layout = (body ? JSON.parse(body) : undefined) as SduiScreenLayout | undefined;
-      return { notModified: false, layout: layout ?? null, etag: res.headers.get('ETag') };
     });
   }
 

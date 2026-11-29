@@ -8,7 +8,7 @@ import { parentRamp } from '@/theme/brandTokens';
  * blue band, and the first feed section (the SDUI hero) carries the same blue so the two join.
  */
 export function HubGradient() {
-  return <View style={styles.wrap} renderToHardwareTextureAndroid />;
+  return <View style={styles.wrap} />;
 }
 
 const styles = StyleSheet.create({

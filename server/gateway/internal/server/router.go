@@ -32,6 +32,7 @@ import (
 	"github.com/faazio/server/gateway/internal/pharma"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/cloudflare"
 	"github.com/faazio/server/gateway/internal/platform/config"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/geo"
@@ -220,7 +221,16 @@ func NewRouter(d Deps) http.Handler {
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	sdui.NewHandler(sduiService, adminsRepo).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.
-	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo).Register(r)
+	// A publish flushes Valkey and purges the matching Cloudflare URLs (purge disabled when the CF
+	// zone credentials are unset), so the edge copy can never outlive a publish.
+	var edgePurger sdui.EdgePurger
+	if p := cloudflare.New(cloudflare.Config{ZoneID: d.Config.CFZoneID, APIToken: d.Config.CFAPIToken}); p != nil {
+		edgePurger = p
+	}
+	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
+		PublicBaseURL: d.Config.PublicBaseURL,
+		Edge:          edgePurger,
+	}).Register(r)
 	admins.NewHandler(adminsRepo, admins.NewProvisioner(d.Pool, portal.NewHasher(d.Config.PortalPepper)), d.AuditPurger).Register(r)
 	portal.NewHandler(portalRepo, d.Cache, adminsRepo, d.Config.PortalJWTSecret, d.Config.PortalPepper).Register(r)
 	// Central remote config (0059): public GET /app-config for the mobile apps + SUPER_ADMIN control

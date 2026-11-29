@@ -3,17 +3,22 @@ package sdui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/authtest"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -315,6 +320,7 @@ type fakeControlStore struct {
 	published []PublishInput
 	rollback  string
 	versions  []VersionRow
+	districts []District
 }
 
 func (f *fakeControlStore) Resolve(context.Context, string, string, string) (LiveLayout, error) {
@@ -349,12 +355,12 @@ func (f *fakeControlStore) Rollback(_ context.Context, _, _, _, versionID, _ str
 	return PointerRow{VersionID: versionID, Epoch: 4}, nil
 }
 
-func (f *fakeControlStore) Districts(context.Context) ([]District, error) { return nil, nil }
+func (f *fakeControlStore) Districts(context.Context) ([]District, error) { return f.districts, nil }
 
 func newControlRouter(store ControlStore) http.Handler {
 	r := chi.NewRouter()
 	r.Use(authtest.Middleware())
-	NewControlHandler(store, nil, nil, nil).Register(r)
+	NewControlHandler(store, nil, nil, nil, ControlOptions{}).Register(r)
 	return r
 }
 
@@ -531,5 +537,234 @@ func TestControlStorePublishResolveRollback(t *testing.T) {
 	}
 	if _, err := store.Rollback(ctx, vertical, screen, "", "00000000-0000-0000-0000-000000000000", "test"); err != ErrVersionNotFound {
 		t.Fatalf("foreign rollback err = %v, want ErrVersionNotFound", err)
+	}
+}
+
+// seededControlStore is a published layout for the header/edge tests below.
+func seededControlStore() *fakeControlStore {
+	return &fakeControlStore{live: LiveLayout{
+		VersionID: "v-1", VersionNum: 3, Epoch: 2,
+		Payload: json.RawMessage(seedLayoutJSON),
+	}}
+}
+
+// Regression: GET /sdui/layout must be answerable by the Cloudflare edge without waking the gateway,
+// while the device keeps revalidating on every poll. Before this the response carried only
+// `Cache-Control: no-cache`, which Cloudflare reads as "store, but revalidate on every request" — so
+// the documented edge hold never happened and every 30 s poll from every app cost a Valkey +
+// Postgres round trip.
+func TestControlPublicLayoutIsEdgeCacheable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newControlRouter(seededControlStore()).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food&screen=home&district_id=CHN", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("device Cache-Control = %q, want %q", got, "no-cache")
+	}
+	edge := rec.Header().Get("Cloudflare-CDN-Cache-Control")
+	for _, want := range []string{
+		"public",
+		fmt.Sprintf("max-age=%d", int(EdgeLayoutTTL.Seconds())),
+		fmt.Sprintf("stale-while-revalidate=%d", int(EdgeLayoutStaleWhileRevalidate.Seconds())),
+		fmt.Sprintf("stale-if-error=%d", edgecache.StaleIfErrorSeconds),
+	} {
+		if !strings.Contains(edge, want) {
+			t.Fatalf("edge directive %q missing from %q", want, edge)
+		}
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Fatal("missing ETag")
+	}
+}
+
+// Regression: a 304 must never be storeable at the edge. A cold client (no ETag, no body) served a
+// cached 304 would keep an empty layout and render a blank hero.
+func TestControlPublicLayout304IsNotEdgeStoreable(t *testing.T) {
+	router := newControlRouter(seededControlStore())
+	path := "/sdui/layout?vertical=food&screen=home"
+
+	first := httptest.NewRecorder()
+	router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, path, nil))
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("first read carried no ETag")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("If-None-Match", etag)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("status = %d, want 304", rec.Code)
+	}
+	if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
+		t.Fatalf("304 edge directive = %q, want no-store", got)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("304 carried a body of %d bytes", rec.Body.Len())
+	}
+}
+
+// Regression: a transient miss or a bad request must not be pinned at the edge for the
+// stale-if-error window.
+func TestControlPublicLayoutErrorsAreNoStore(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newControlRouter(&fakeControlStore{}).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
+		t.Fatalf("404 edge directive = %q, want no-store", got)
+	}
+
+	rec = httptest.NewRecorder()
+	newControlRouter(&fakeControlStore{}).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food&district_id=bad!", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("400 Cache-Control = %q, want no-store", got)
+	}
+}
+
+// countingControlStore counts origin resolves so the stampede test can prove the collapse.
+type countingControlStore struct {
+	*fakeControlStore
+	resolves atomic.Int32
+	delay    time.Duration
+}
+
+func (c *countingControlStore) Resolve(ctx context.Context, vertical, screen, district string) (LiveLayout, error) {
+	c.resolves.Add(1)
+	time.Sleep(c.delay)
+	return c.fakeControlStore.Resolve(ctx, vertical, screen, district)
+}
+
+// Regression: a cold key under load (publish flush, deploy, cache restart) is exactly when every
+// device polls at once. The burst must compile once, not once per device.
+func TestControlPublicLayoutCollapsesConcurrentMisses(t *testing.T) {
+	store := &countingControlStore{fakeControlStore: seededControlStore(), delay: 150 * time.Millisecond}
+	router := newControlRouter(store)
+
+	const readers = 16
+	start := make(chan struct{})
+	codes := make([]int, readers)
+	var wg sync.WaitGroup
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food&screen=home", nil))
+			codes[i] = rec.Code
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("reader %d status = %d, want 200", i, code)
+		}
+	}
+	if got := store.resolves.Load(); got != 1 {
+		t.Fatalf("origin resolves = %d for %d concurrent cold reads, want 1", got, readers)
+	}
+}
+
+// recordingPurger captures the URLs a publish asks Cloudflare to drop.
+type recordingPurger struct {
+	mu   sync.Mutex
+	urls []string
+	done chan struct{}
+}
+
+func (p *recordingPurger) Enabled() bool { return true }
+
+func (p *recordingPurger) PurgeURLs(_ context.Context, urls []string) error {
+	p.mu.Lock()
+	p.urls = append(p.urls, urls...)
+	p.mu.Unlock()
+	select {
+	case p.done <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (p *recordingPurger) purged() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.urls...)
+}
+
+// Regression: the edge key includes district_id, and a district-less read falls back to PAN_INDIA, so
+// a publish has to drop both — otherwise the other districts keep the old poster until their TTL.
+func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
+	store := &fakeControlStore{districts: []District{{Code: "CHN"}, {Code: "HYD"}}}
+	purger := &recordingPurger{done: make(chan struct{}, 1)}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewControlHandler(store, nil, nil, nil, ControlOptions{
+		PublicBaseURL: "https://gateway.faazio.com/",
+		Edge:          purger,
+	}).Register(r)
+
+	body := `{"vertical":"food","screen":"home","district_id":"","note":"festive","payload":` + seedLayoutJSON + `}`
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", strings.NewReader(body))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish status = %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	select {
+	case <-purger.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("publish did not purge the edge")
+	}
+
+	const origin = "https://gateway.faazio.com/sdui/layout?vertical=food&screen=home"
+	want := []string{origin, origin + "&district_id=CHN", origin + "&district_id=HYD"}
+	got := purger.purged()
+	if len(got) != len(want) {
+		t.Fatalf("purged %d urls, want %d: %v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("purged[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// A rollback must invalidate the edge the same way a publish does.
+func TestControlRollbackPurgesEdge(t *testing.T) {
+	store := &fakeControlStore{}
+	purger := &recordingPurger{done: make(chan struct{}, 1)}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewControlHandler(store, nil, nil, nil, ControlOptions{
+		PublicBaseURL: "https://gateway.faazio.com",
+		Edge:          purger,
+	}).Register(r)
+
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/rollback",
+		strings.NewReader(`{"vertical":"food","screen":"home","version_id":"v-1"}`))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rollback status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-purger.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("rollback did not purge the edge")
 	}
 }

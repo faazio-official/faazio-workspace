@@ -23,7 +23,6 @@ import { runAuthGate } from '@/services/authGate';
 import type { PharmaPopularMedicine, PharmaQuickReorderItem } from './types';
 import { quickReorderToProduct } from './services/pharmaService';
 
-import { SduiHeroBand } from '@/components/sdui';
 import { gateway, type ProductView } from '@/services/api/GatewayClient';
 import { effectivePrice, useActiveDiscounts, withActiveDiscounts } from '@/services/pricing';
 import QuickReorderRail from './components/pharma-home/QuickReorderRail';
@@ -343,15 +342,6 @@ export function PharmaScreen({
           <AppRefreshControl refreshing={refreshing} onRefresh={refresh} />
         }
       >
-        <SduiHeroBand
-          vertical="pharma"
-          onProduct={(product) => {
-            if (onProductClick) onProductClick(product);
-            else navigation.navigate('ProductDetail', { product });
-          }}
-          onStore={(store) => navigation.navigate('MedicalShopDetails', { storeId: (store as { id: string }).id })}
-          onVenue={(venue) => navigation.navigate('MedicalShopDetails', { storeId: (venue as { id: string }).id })}
-        />
         {feed.quickReorder.length > 0 ? (
           <QuickReorderRail
             items={feed.quickReorder}

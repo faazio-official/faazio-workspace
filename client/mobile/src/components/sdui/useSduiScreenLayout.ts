@@ -3,6 +3,12 @@ import { AppState } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { gateway } from '@/services/api/GatewayClient';
 import { parseScreenLayout, type SduiScreenLayout } from '@/services/api/sduiLayout';
+import {
+  layoutStorageKey,
+  prefetchLayoutImages,
+  readCachedLayout,
+  writeCachedLayout,
+} from '@/services/api/sduiLayoutCache';
 
 /**
  * Poll cadence while the host screen is focused and the app is in the foreground. Each tick is a
@@ -81,6 +87,10 @@ export function useSduiScreenLayout(
           setLayout(parsed);
           setError(null);
         }
+        // Overlap the poster download with the render, and keep the validated copy for the next
+        // cold start (both best-effort; neither can fail the read).
+        prefetchLayoutImages(parsed);
+        void writeCachedLayout(layoutStorageKey(vertical, screen, districtId), parsed, etag.current);
       } catch (err) {
         if (mounted.current) setError(err instanceof Error ? err.message : 'layout_unavailable');
       } finally {
@@ -90,6 +100,24 @@ export function useSduiScreenLayout(
     },
     [vertical, screen, districtId],
   );
+
+  // Cold start: paint the last validated layout from disk immediately, then revalidate in the
+  // background. The stored ETag makes that revalidation a bodyless 304 when nothing was published.
+  useEffect(() => {
+    if (vertical === null) return;
+    const key = layoutStorageKey(vertical, screen, districtId);
+    let cancelled = false;
+    void readCachedLayout(key).then((cached) => {
+      if (cancelled || !cached) return;
+      // Never let a disk copy overwrite a fresher network read that already landed.
+      setLayout((current) => current ?? cached.layout);
+      if (!etag.current) etag.current = cached.etag;
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [vertical, screen, districtId]);
 
   useEffect(() => {
     if (vertical === null) {

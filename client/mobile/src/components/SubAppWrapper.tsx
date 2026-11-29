@@ -34,6 +34,7 @@ import EnterpriseIcon from '@/components/EnterpriseIcon';
 import SubAppHeader from './shared/SubAppHeader';
 import { subAppHeaderH } from './shared/SubAppHeader';
 import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
+import { SduiHeroBand } from '@/components/sdui';
 import type { CategoryRailItem } from '@/services/categoryRail';
 import { brandTokens } from '@/theme/brandTokens';
 import type { AppBrand, StoreProfile } from '@data/types';
@@ -134,6 +135,9 @@ export default function SubAppWrapper({
   // Whether the Mart header category rail has chips — an empty rail (no superadmin-curated
   // categories) closes its band instead of leaving a blank strip. Optimistic until it settles.
   const [martRailAvailable, setMartRailAvailable] = useState(true);
+  // Measured height of the sub-app header (which now owns the SDUI hero band). The viewport is
+  // padded by this so the feed starts below the header; `null` until the first layout pass.
+  const [measuredHeaderH, setMeasuredHeaderH] = useState<number | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
@@ -248,6 +252,43 @@ export default function SubAppWrapper({
   // this flag; the navbar + paddingBottom keep using `isChromeHidden`.
   const donorRegistered = useBloodDonorStore((s) => s.registration !== null);
   const hideAppHeader = isChromeHidden || (subAppId === 'PHARMA' && activeTab === 'Donor' && donorRegistered);
+
+  // Mart / Pharma show their SDUI hero inside the header band (below the search + rail) on the
+  // Home tab, except while the vendor drill-in or a search is open. Food keeps its own FoodHeader.
+  const showHeaderHero =
+    !hideAppHeader &&
+    activeTab === 'Home' &&
+    !searchQuery.trim() &&
+    (subAppId === 'FA_MART' || subAppId === 'PHARMA');
+
+  const baseHeaderH = subAppHeaderH(insets.top, compactHeader, subHeaderWithRail);
+  const headerH = hideAppHeader ? 0 : measuredHeaderH ?? baseHeaderH;
+
+  const handleHeaderHeroProduct = useCallback(
+    (product: unknown) => {
+      if (onProductClick) onProductClick(product);
+      else navigation.navigate('ProductDetail', { product });
+    },
+    [onProductClick, navigation],
+  );
+  const handleHeaderHeroCoupon = useCallback(
+    (code: string) => navigation.navigate('Cart', { couponCode: code }),
+    [navigation],
+  );
+  const handleHeaderHeroStore = useCallback(
+    (store: StoreProfile) => {
+      if (subAppId === 'FA_MART') setMartVendor(store);
+      else navigation.navigate('MedicalShopDetails', { storeId: store.id });
+    },
+    [subAppId, navigation],
+  );
+  const handleHeaderHeroVenue = useCallback(
+    (venue: unknown) => {
+      const id = (venue as { id?: string } | null)?.id;
+      if (id) navigation.navigate('MedicalShopDetails', { storeId: id });
+    },
+    [navigation],
+  );
 
   if (!SUPPORTED_SUB_APPS.includes(subAppId)) {
     return (
@@ -381,6 +422,19 @@ export default function SubAppWrapper({
           inputRef={searchInputRef}
           hideBrandRow={compactHeader}
           withRail={subHeaderWithRail}
+          roundedBottom={compactHeader}
+          onHeightChange={setMeasuredHeaderH}
+          heroSlot={
+            showHeaderHero ? (
+              <SduiHeroBand
+                vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
+                onProduct={handleHeaderHeroProduct}
+                onStore={handleHeaderHeroStore}
+                onVenue={handleHeaderHeroVenue}
+                onCoupon={handleHeaderHeroCoupon}
+              />
+            ) : undefined
+          }
           belowSearchSlot={
             subAppId === 'FA_MART' ? (
               <HeaderCategoryRail
@@ -396,11 +450,7 @@ export default function SubAppWrapper({
       <Animated.View
         style={[
           styles.viewport,
-          {
-            paddingTop: hideAppHeader
-              ? 0
-              : subAppHeaderH(insets.top, compactHeader, subHeaderWithRail),
-          },
+          { paddingTop: headerH },
           viewportReserveStyle,
         ]}
       >

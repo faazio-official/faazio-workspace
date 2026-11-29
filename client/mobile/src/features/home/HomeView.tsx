@@ -59,7 +59,7 @@ interface HomeViewProps {
 }
 
 interface HomeRow {
-  id: HomeSectionKind;
+  id: HomeSectionKind | 'feedLoading';
   products?: Product[];
   stores?: StoreRecord[];
   chipProducts?: Record<string, string[]>;
@@ -126,7 +126,12 @@ export default function HomeView({
     if (offline) {
       return homeSections.map((s): HomeRow => ({ id: s.id }));
     }
-    if (!feed) return [];
+    if (!feed) {
+      // The hero owns its own read (persisted layout + edge-cached GET /sdui/layout), so it must not
+      // wait for the feed: rendering it here puts the published poster on the first frame while the
+      // rails are still loading. When the feed lands, the server row order takes over.
+      return loading ? [{ id: 'adBanner' }, { id: 'feedLoading' }] : [];
+    }
     return feed.map((s): HomeRow => ({
       id: s.id,
       products: s.products as unknown as Product[],
@@ -137,7 +142,7 @@ export default function HomeView({
         ? Object.fromEntries(s.chips.map((c) => [c.id, c.productIds]))
         : undefined,
     }));
-  }, [feed, offline]);
+  }, [feed, offline, loading]);
 
   // 1:1 with finger scroll — matches native collapsing toolbars. Damping below 1
   // made content travel faster than the finger (the "surge" while panning down).
@@ -169,6 +174,12 @@ export default function HomeView({
       const hasRail = (fallback: Product[]) => offline || (products?.length ?? 0) > 0;
       switch (id) {
         case 'adBanner': return <AdBannerSection {...sectionProps} />;
+        case 'feedLoading':
+          return (
+            <View style={styles.emptyWrap}>
+              <AppText style={styles.emptyTitle}>Loading your feed…</AppText>
+            </View>
+          );
         case 'hotBrandDeals': return <BrandCampaignsSection {...sectionProps} campaigns={campaigns} />;
         case 'dealsOfDay': return <DealsOfDaySection {...sectionProps} products={products} />;
         case 'sponsoredRail': return <SponsoredRailSection {...sectionProps} />;

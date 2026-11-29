@@ -12,6 +12,8 @@ interface Props {
   /** Server-adjusted epoch millis — never the device clock. */
   now: number;
   onPress: (widget: SduiWidget) => void;
+  /** Drop the poster's top gap so it sits flush under the header. */
+  flushTop?: boolean;
 }
 
 function mmss(remainingMs: number): string {
@@ -31,7 +33,7 @@ function mmss(remainingMs: number): string {
  * Expiry is judged against the server clock, so a changed device time cannot
  * keep an ended offer on screen.
  */
-const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress }: Props) {
+const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop }: Props) {
   const copy = widget.copy ?? {};
   const target = resolveHeroTarget(widget);
   const expired = heroExpired(widget, now);
@@ -78,7 +80,7 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress }: Props)
   );
 
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, flushTop && styles.wrapFlush]}>
       <Pressable
         onPress={() => onPress(widget)}
         disabled={expired || !target}
@@ -130,6 +132,7 @@ export default SduiHeroCard;
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: hs(16), paddingTop: vs(8) },
+  wrapFlush: { paddingTop: 0 },
   card: { borderRadius: ms(14), overflow: 'hidden', backgroundColor: neutral.ink },
   cardPressed: { opacity: 0.92 },
   cardImage: { borderRadius: ms(14) },
