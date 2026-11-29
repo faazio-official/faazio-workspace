@@ -12,6 +12,8 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsDefaults
+import com.facebook.react.soloader.OpenSourceMergedSoMapping
+import com.facebook.soloader.SoLoader
 
 class MainApplication : Application(), ReactApplication {
 
@@ -38,6 +40,11 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // SoLoader must be initialised before any React Native C++ interop is touched.
+    // `ReactNativeFeatureFlags.override(...)` binds the JNI feature-flag bridge
+    // (`react_featureflagsjni`), and calling it before `loadReactNative` (which inits
+    // SoLoader internally) crashes with `SoLoader.init() not yet called`. Init it here.
+    SoLoader.init(this, OpenSourceMergedSoMapping)
     // Reanimated-recommended fix for a `useAnimatedScrollHandler`-driven collapsing Home header on
     // the New Architecture: without it the shadow tree re-commits every scroll frame and the header
     // jitters/steps instead of tracking the finger. Must be set before `loadReactNative`.
