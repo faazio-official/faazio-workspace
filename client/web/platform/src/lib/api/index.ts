@@ -2223,11 +2223,11 @@ export interface SellerStoreSummary {
    */
   latitude?: number;
   longitude?: number;
-  /** Per-shop restock defaults (0123) applied when a retail SKU is turned back on. */
-  restockQty: number;
-  restockEtaMinutes: number;
-  /** Saved legal-metrology defaults used to prefill a new listing (0137). */
-  complianceDefaults?: LegalMetrology;
+  /** Per-shop active hours (0155) — the window the shop accepts orders in, IST clock. */
+  openTime: string;
+  closeTime: string;
+  /** Whether that window is open right now (computed server-side). */
+  isOpen: boolean;
 }
 
 /**
@@ -2264,9 +2264,9 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
       drugLicenseCertAssetId?: string;
       latitude?: number | null;
       longitude?: number | null;
-      restockQty?: number;
-      restockEtaMinutes?: number;
-      complianceDefaults?: LegalMetrology;
+      openTime?: string;
+      closeTime?: string;
+      isOpen?: boolean;
     }[]
   >("/seller/stores");
   return rows.map((row) => ({
@@ -2295,9 +2295,9 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
     ...(row.drugLicenseCertAssetId ? { drugLicenseCertAssetId: row.drugLicenseCertAssetId } : {}),
     ...(typeof row.latitude === "number" ? { latitude: row.latitude } : {}),
     ...(typeof row.longitude === "number" ? { longitude: row.longitude } : {}),
-    restockQty: row.restockQty ?? 10,
-    restockEtaMinutes: row.restockEtaMinutes ?? 30,
-    ...(row.complianceDefaults ? { complianceDefaults: row.complianceDefaults } : {}),
+    openTime: row.openTime ?? "09:00",
+    closeTime: row.closeTime ?? "21:00",
+    isOpen: row.isOpen !== false,
   }));
 }
 
@@ -2469,8 +2469,9 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
     drugLicenseCertAssetId?: string;
     latitude?: number | null;
     longitude?: number | null;
-    restockQty?: number;
-    restockEtaMinutes?: number;
+    openTime?: string;
+    closeTime?: string;
+    isOpen?: boolean;
   }>("/seller/stores", {
     name: input.name,
     ...(input.nameTa ? { nameTa: input.nameTa } : {}),
@@ -2521,8 +2522,9 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
     ...(row.drugLicenseCertAssetId ? { drugLicenseCertAssetId: row.drugLicenseCertAssetId } : {}),
     ...(typeof row.latitude === "number" ? { latitude: row.latitude } : {}),
     ...(typeof row.longitude === "number" ? { longitude: row.longitude } : {}),
-    restockQty: row.restockQty ?? 10,
-    restockEtaMinutes: row.restockEtaMinutes ?? 30,
+    openTime: row.openTime ?? "09:00",
+    closeTime: row.closeTime ?? "21:00",
+    isOpen: row.isOpen !== false,
   };
 }
 
@@ -2553,11 +2555,9 @@ export async function updateSellerStore(
     /** The shop's pin. Both or neither; omitted keeps the current pin. */
     latitude?: number;
     longitude?: number;
-    /** Per-shop restock defaults (0123). Omitted keeps the current values. */
-    restockQty?: number;
-    restockEtaMinutes?: number;
-    /** Saved legal-metrology defaults (0137). Omitted keeps the stored profile. */
-    complianceDefaults?: LegalMetrology;
+    /** Active hours (0155). Both clocks or neither — the gateway rejects a half pair. */
+    openTime?: string;
+    closeTime?: string;
   },
 ): Promise<void> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");

@@ -242,15 +242,58 @@ export function getCoarsePosition(): Promise<Coordinates> {
   });
 }
 
-/** Best-effort reverse geocode; resolves `null` when unavailable. */
+// Reverse-geocode cache, shared by every screen that geocodes. Results are bucketed into ~500 m
+// cells so two fixes a few hundred metres apart reuse one lookup instead of burning two calls.
+// A positive hit lives for a day (a building does not move); a failure is retried after a minute.
+const GEOCODE_CELL_DEGREES = 0.0045;
+const GEOCODE_HIT_TTL_MS = 24 * 60 * 60 * 1000;
+const GEOCODE_MISS_TTL_MS = 60 * 1000;
+const GEOCODE_CACHE_MAX = 300;
+
+type GeocodeCacheEntry = { place: ReverseGeocodeResult | null; at: number };
+const geocodeCache = new Map<string, GeocodeCacheEntry>();
+
+function geocodeCell(latitude: number, longitude: number): string {
+  return `${Math.round(latitude / GEOCODE_CELL_DEGREES)}:${Math.round(longitude / GEOCODE_CELL_DEGREES)}`;
+}
+
+function readGeocodeCache(key: string): ReverseGeocodeResult | null | undefined {
+  const hit = geocodeCache.get(key);
+  if (!hit) return undefined;
+  const ttl = hit.place ? GEOCODE_HIT_TTL_MS : GEOCODE_MISS_TTL_MS;
+  if (Date.now() - hit.at > ttl) {
+    geocodeCache.delete(key);
+    return undefined;
+  }
+  // Re-insert to mark it most recently used.
+  geocodeCache.delete(key);
+  geocodeCache.set(key, hit);
+  return hit.place;
+}
+
+function writeGeocodeCache(key: string, place: ReverseGeocodeResult | null): void {
+  geocodeCache.set(key, { place, at: Date.now() });
+  if (geocodeCache.size > GEOCODE_CACHE_MAX) {
+    const oldest = geocodeCache.keys().next().value;
+    if (oldest) geocodeCache.delete(oldest);
+  }
+}
+
+/** Best-effort reverse geocode; resolves `null` when unavailable. Cached per ~500 m cell. */
 export async function reverseGeocode(
   latitude: number,
   longitude: number,
 ): Promise<ReverseGeocodeResult | null> {
   if (!nativeGeocoder?.reverseGeocode) return null;
+  const key = geocodeCell(latitude, longitude);
+  const cached = readGeocodeCache(key);
+  if (cached !== undefined) return cached;
   try {
-    return await nativeGeocoder.reverseGeocode(latitude, longitude);
+    const place = await nativeGeocoder.reverseGeocode(latitude, longitude);
+    writeGeocodeCache(key, place);
+    return place;
   } catch {
+    writeGeocodeCache(key, null);
     return null;
   }
 }

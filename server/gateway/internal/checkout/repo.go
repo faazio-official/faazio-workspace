@@ -1337,6 +1337,10 @@ type StoreFeeProfile struct {
 	StoreID        string
 	SellerID       string
 	PlatformFeePct int
+	// Active hours (0155). An order placed outside them is refused — the seller's window is the
+	// authority, not the UI that greyed the cards out.
+	OpenTime  string
+	CloseTime string
 }
 
 // StoreFeeProfiles returns the platform fee for each vendor store, keyed by store id. A store with no
@@ -1350,7 +1354,8 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 		return out, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-		select id, seller_id, platform_fee_pct
+		select id, seller_id, platform_fee_pct,
+		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00')
 		  from directory.stores
 		 where id = any($1) and seller_id is not null and seller_id <> ''`, storeIDs)
 	if err != nil {
@@ -1359,7 +1364,7 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	defer rows.Close()
 	for rows.Next() {
 		var p StoreFeeProfile
-		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct); err != nil {
+		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct, &p.OpenTime, &p.CloseTime); err != nil {
 			return nil, err
 		}
 		out[p.StoreID] = p

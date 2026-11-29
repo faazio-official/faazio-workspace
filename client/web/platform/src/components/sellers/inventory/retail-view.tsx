@@ -15,10 +15,9 @@ import { cn } from "@/lib/utils";
 import type { Sector } from "@/data/types";
 
 /**
- * Fallbacks used only when the active shop has no restock defaults on the wire (an older gateway, or
- * a shop created before 0123). The real values come from `directory.stores.restock_qty` /
- * `restock_eta_minutes`, because a mart restocking a sack and a pharmacy restocking a strip do not
- * share a unit count.
+ * The inventory console's own restock values (0155 removed the per-shop overrides from
+ * `directory.stores`: no stock quantity is ever persisted, so the shop-level defaults configured
+ * nothing). A mart restocking a sack and a pharmacy restocking a strip still share these defaults.
  */
 const FALLBACK_RESTOCK_QTY = 10;
 const FALLBACK_RESTOCK_ETA = 30;
@@ -220,15 +219,10 @@ export function RetailStockInventoryView({
   sellerId,
   storeId,
   sector,
-  restockQty,
-  restockEtaMinutes,
 }: {
   sellerId: string;
   storeId: string;
   sector: Sector;
-  /** Per-shop restock defaults (0123); falls back to 10 units / 30 min when the shop has none. */
-  restockQty?: number | undefined;
-  restockEtaMinutes?: number | undefined;
 }) {
   const rows = useStock(sellerId, storeId);
   const [q, setQ] = useState("");
@@ -237,11 +231,8 @@ export function RetailStockInventoryView({
   const [lot, setLot] = useState<LotItem>(null);
   const [jump, setJump] = useState(false);
   const ql = q.toLowerCase();
-  const restockQtyValue = restockQty && restockQty > 0 ? restockQty : FALLBACK_RESTOCK_QTY;
-  const restockEtaValue =
-    typeof restockEtaMinutes === "number" && restockEtaMinutes >= 0
-      ? restockEtaMinutes
-      : FALLBACK_RESTOCK_ETA;
+  const restockQtyValue = FALLBACK_RESTOCK_QTY;
+  const restockEtaValue = FALLBACK_RESTOCK_ETA;
 
   const lowCount = rows.filter((r) => r.quantity <= r.lowStockThreshold).length;
 

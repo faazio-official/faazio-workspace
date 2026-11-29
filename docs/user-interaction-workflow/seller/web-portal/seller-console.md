@@ -132,12 +132,18 @@ table:
 
 `/seller/stores` and the org-level analytics views stay deliberately cross-store.
 
-**Store profile + order availability (`/seller/stores`).** Each vendor card edits name/Tamil name,
-opening hours, pin, live/veg flags and licences. FOOD vendors additionally set **Instant delivery**
-and **Schedule / pre-order** availability (`0142`): a minimum-notice minutes field and optional HH:MM
-time slots. Saving calls `PUT /seller/stores/{id}`; the gateway validates the slots and mirrors the
-values to the matching `directory.dining_venues` row so the customer Food **Pre-order** filter sees
-the change immediately.
+**Store profile + order availability (`/seller/stores`).** Each vendor card edits name/Tamil name
+(typing transliterates English into Tamil with a suggestion dropdown), description/Tamil description,
+open/close times, pin, live/veg flags and licences. The **platform fee %** and **Pure vegetarian**
+controls are FOOD-only — MART and PHARMA cards never render them (the fee stays in the DB because
+settlement still uses it). Under the **Vendor live in the app** toggle the page explains the state
+("Visible to customers" / "Hidden from customers") and shows the derived **Open/Closed** badge plus
+the open–close window, which is enforced at order time (`CreateOrder` → `409 store_closed`). FOOD
+vendors additionally set **Instant delivery** and **Schedule / pre-order** availability (`0142`): a
+minimum-notice minutes field and optional HH:MM time slots. Saving calls `PUT /seller/stores/{id}`;
+the gateway validates the clock pair and mirrors the values to the matching `directory.dining_venues`
+row so the customer Food **Pre-order** filter sees the change immediately. The retired **Restock
+defaults** and **Compliance defaults** blocks are removed (`0155`/`0156`).
 
 ## Known gaps
 

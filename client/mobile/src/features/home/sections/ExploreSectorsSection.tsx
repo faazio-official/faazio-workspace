@@ -1,38 +1,36 @@
 import React, { memo } from 'react';
 import { View, TouchableOpacity, Image, StyleSheet } from 'react-native';
-import Animated, { type SharedValue, useAnimatedStyle, interpolate, Extrapolation } from 'react-native-reanimated';
+import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { hs, vs, ms } from '@/utils/responsive';
 import { portalSectors } from '@data/home/rails';
 import { subAppIdFor } from './common';
 import type { SectionProps } from './common';
 import { SECTOR_ART } from '@/theme/sectorArt';
-import { SECTOR_ART_H, SECTOR_ART_COLLAPSE_STOP } from '@/features/home/hubHeader';
+import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { parentRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 
 interface ExploreSectorsProps extends SectionProps {
-  /** 0 expanded → 1 collapsed. Slides the tile art up out of its slot while the label rises. */
-  collapseProgress?: SharedValue<number>;
+  /** 0 while the feed rests at the top → 1 once scrolled past the tiny top threshold. */
+  artProgress?: SharedValue<number>;
 }
 
-function ExploreSectorsSection({ onLaunchSubApp, collapseProgress }: ExploreSectorsProps) {
-  // Transform + opacity only (both run on the UI thread, no layout). The sector art is shown only
-  // while the feed is at the very top: the moment the user scrolls past `SECTOR_ART_COLLAPSE_STOP`
-  // it has vanished, and the label rises by the same distance so the reclaimed space never leaves a
-  // blank band. Using transforms (not a per-frame `height`) keeps scrolling jank-free.
+function ExploreSectorsSection({ onLaunchSubApp, artProgress }: ExploreSectorsProps) {
+  // Transform + opacity only (both run on the UI thread, no layout). `artProgress` is driven by the
+  // raw scroll offset, so the art is visible only while the feed truly rests at the top: it vanishes
+  // on the first scroll and cannot re-appear merely because the header `clamp` accumulator dropped
+  // while the feed is still scrolled down. The label rises by the same distance so the reclaimed
+  // space never leaves a blank band. Using transforms (not a per-frame `height`) keeps scrolling
+  // jank-free.
   const artStyle = useAnimatedStyle(() => {
-    const p = collapseProgress
-      ? interpolate(collapseProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP)
-      : 0;
+    const p = artProgress ? artProgress.value : 0;
     return {
       opacity: 1 - p,
       transform: [{ translateY: -SECTOR_ART_H * p }],
     };
   });
   const labelStyle = useAnimatedStyle(() => {
-    const p = collapseProgress
-      ? interpolate(collapseProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP)
-      : 0;
+    const p = artProgress ? artProgress.value : 0;
     return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });
 

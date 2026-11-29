@@ -15,7 +15,6 @@ import {
   NET_UNITS,
   PACK_TYPES,
   RETURN_POLICIES,
-  complianceFromStore,
   deriveUnit,
   lockedNetUnit,
 } from "@/lib/productOptions";
@@ -125,7 +124,6 @@ function NewProduct() {
   const [variantOf, setVariantOf] = useState("");
   const [variantLabel, setVariantLabel] = useState("");
   const sourceProduct = useProduct(variantOf);
-  const prefilledStore = useRef(false);
   const prefilledVariant = useRef(false);
 
   // Read `?variantOf=` without useSearchParams (keeps this page a plain client component).
@@ -133,26 +131,6 @@ function NewProduct() {
     const id = new URLSearchParams(window.location.search).get("variantOf") ?? "";
     setVariantOf(id);
   }, []);
-
-  // Prefill the shop's saved compliance profile once.
-  useEffect(() => {
-    if (!activeStore || prefilledStore.current) return;
-    prefilledStore.current = true;
-    const defaults = complianceFromStore(
-      activeStore.name,
-      activeStore.address ?? "",
-      activeStore.complianceDefaults,
-    );
-    setCountryOfOrigin(defaults.countryOfOrigin ?? "India");
-    setManufacturerName(defaults.manufacturerName ?? "");
-    setManufacturerAddress(defaults.manufacturerAddress ?? "");
-    setPackerName(defaults.packerName ?? "");
-    setPackerAddress(defaults.packerAddress ?? "");
-    setReturnPolicy(defaults.returnPolicy ?? RETURN_POLICIES[0]!.value);
-    if (defaults.shelfLifeDays) setShelfLifeDays(String(defaults.shelfLifeDays));
-    if (defaults.storage) setStorage(defaults.storage);
-    if (activeStore.sector === "MART") setBrand((b) => b || activeStore.name);
-  }, [activeStore]);
 
   // Prefill from the product the seller chose to duplicate as a variant.
   useEffect(() => {

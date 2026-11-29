@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Plus, Store, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { PageHeader, Card, TextField, Toggle, EmptyState, SectorBadge } from "@/components/sellers/kit";
+import { PageHeader, Card, TextField, Toggle, EmptyState, SectorBadge, TamilTextField } from "@/components/sellers/kit";
 import { StorePinPicker, type PinValue } from "@/components/sellers/StorePinPicker";
 import { updateSellerStore } from "@/lib/api";
 import { useSellerStores } from "@/lib/api/hooks";
@@ -13,7 +13,6 @@ import { RETURN_POLICIES } from "@/lib/productOptions";
 import type { LegalMetrology } from "@/data/types";
 
 type VendorDraft = {
-  hours: string;
   /** Instant vs Schedule / pre-order availability (0142). */
   instantDelivery: boolean;
   acceptsScheduledOrders: boolean;
@@ -24,22 +23,14 @@ type VendorDraft = {
   drugLicenseNumber: string;
   drugLicenseFileKey: string;
   drugLicenseAssetId: string;
-  /** Restock defaults (0123) — retail only; kept as strings so a half-typed field is not a 0. */
-  restockQty: string;
-  restockEtaMinutes: string;
-  /** Saved legal-metrology profile (0137). */
-  countryOfOrigin: string;
-  manufacturerName: string;
-  manufacturerAddress: string;
-  packerName: string;
-  packerAddress: string;
-  shelfLifeDays: string;
-  storage: string;
-  returnPolicy: string;
+  /** Active hours (0155) — the two clocks the shop accepts orders in, IST. */
+  openTime: string;
+  closeTime: string;
 };
 
 function draftFor(store: {
-  hours?: string | undefined;
+  openTime?: string | undefined;
+  closeTime?: string | undefined;
   instantDelivery?: boolean | undefined;
   acceptsScheduledOrders?: boolean | undefined;
   scheduleLeadTimeMinutes?: number | undefined;
@@ -49,13 +40,10 @@ function draftFor(store: {
   drugLicenseNumber?: string | undefined;
   drugLicenseCertKey?: string | undefined;
   drugLicenseCertAssetId?: string | undefined;
-  restockQty: number;
-  restockEtaMinutes: number;
-  complianceDefaults?: LegalMetrology | undefined;
 }): VendorDraft {
-  const lm = store.complianceDefaults;
   return {
-    hours: store.hours ?? "",
+    openTime: store.openTime ?? "09:00",
+    closeTime: store.closeTime ?? "21:00",
     instantDelivery: store.instantDelivery ?? true,
     acceptsScheduledOrders: store.acceptsScheduledOrders ?? false,
     scheduleLeadTimeMinutes: String(store.scheduleLeadTimeMinutes ?? 60),
@@ -65,16 +53,6 @@ function draftFor(store: {
     drugLicenseNumber: store.drugLicenseNumber ?? "",
     drugLicenseFileKey: store.drugLicenseCertKey ?? "",
     drugLicenseAssetId: store.drugLicenseCertAssetId ?? "",
-    restockQty: String(store.restockQty),
-    restockEtaMinutes: String(store.restockEtaMinutes),
-    countryOfOrigin: lm?.countryOfOrigin ?? "India",
-    manufacturerName: lm?.manufacturerName ?? "",
-    manufacturerAddress: lm?.manufacturerAddress ?? "",
-    packerName: lm?.packerName ?? "",
-    packerAddress: lm?.packerAddress ?? "",
-    shelfLifeDays: lm?.shelfLifeDays ? String(lm.shelfLifeDays) : "",
-    storage: lm?.storage ?? "",
-    returnPolicy: lm?.returnPolicy ?? RETURN_POLICIES[0]!.value,
   };
 }
 
@@ -100,7 +78,8 @@ function SellerStores() {
   const save = async (
     storeId: string,
     patch: {
-      hours?: string;
+      openTime?: string;
+      closeTime?: string;
       instantDelivery?: boolean;
       acceptsScheduledOrders?: boolean;
       scheduleLeadTimeMinutes?: number;
@@ -114,9 +93,6 @@ function SellerStores() {
       drugLicenseAssetId?: string;
       latitude?: number;
       longitude?: number;
-      restockQty?: number;
-      restockEtaMinutes?: number;
-      complianceDefaults?: LegalMetrology;
     },
   ) => {
     try {
@@ -207,7 +183,8 @@ function SellerStores() {
                       </p>
                     ) : null}
                     <p className="truncate text-[11px] text-muted-foreground">
-                      {store.address || "Address not set"} · {store.platformFeePct}% platform fee
+                      {store.address || "Address not set"}
+                      {store.sector === "FOOD" ? ` · ${store.platformFeePct}% platform fee` : ""}
                     </p>
                     {store.latitude === undefined || store.longitude === undefined ? (
                       <p className="mt-1 text-[11px] font-semibold text-destructive">
@@ -215,51 +192,79 @@ function SellerStores() {
                         base delivery fee. Set it below.
                       </p>
                     ) : null}
-                    <Link
-                      href="/seller/fee-change-request"
-                      className="mt-1 inline-block text-[11px] font-semibold text-info"
-                    >
-                      Request a fee change
-                    </Link>
+                    {store.sector === "FOOD" ? (
+                      <Link
+                        href="/seller/fee-change-request"
+                        className="mt-1 inline-block text-[11px] font-semibold text-info"
+                      >
+                        Request a fee change
+                      </Link>
+                    ) : null}
                   </div>
                   <span className="shrink-0">
                     <SectorBadge sector={store.sector} />
                   </span>
                 </div>
                 <div className="mt-3 border-t border-border pt-3">
-                  <div className="flex items-center justify-between border-b border-border py-3">
-                    <span className="text-sm font-medium">Vendor live in the app</span>
-                    <Toggle
-                      label="Vendor live"
-                      checked={store.isLive}
-                      onChange={(v) => void save(store.storeId, { isLive: v })}
-                    />
+                  <div className="border-b border-border py-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium">Vendor live in the app</span>
+                      <Toggle
+                        label="Vendor live"
+                        checked={store.isLive}
+                        onChange={(v) => void save(store.storeId, { isLive: v })}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {store.isLive
+                        ? "On — customers can see this shop and its items."
+                        : "Off — this shop is hidden from customers."}
+                    </p>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px]">
+                      <span
+                        className={store.isOpen ? "font-semibold text-success" : "font-semibold text-muted-foreground"}
+                      >
+                        {store.isOpen ? "Open now" : "Closed now"}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {draft.openTime} – {draft.closeTime} · orders are accepted only in these hours
+                      </span>
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between border-b border-border py-3">
-                    <span className="text-sm font-medium">Pure vegetarian</span>
-                    <Toggle
-                      label="Pure vegetarian"
-                      checked={store.isVeg}
-                      onChange={(v) => void save(store.storeId, { isVeg: v })}
-                    />
-                  </div>
+                  {store.sector === "FOOD" ? (
+                    <div className="flex items-center justify-between border-b border-border py-3">
+                      <span className="text-sm font-medium">Pure vegetarian</span>
+                      <Toggle
+                        label="Pure vegetarian"
+                        checked={store.isVeg}
+                        onChange={(v) => void save(store.storeId, { isVeg: v })}
+                      />
+                    </div>
+                  ) : null}
                   <div className="pt-2">
-                    <TextField
-                      label="Opening hours"
-                      value={draft.hours}
-                      onChange={(v) => updateDraft(store.storeId, { hours: v })}
-                    />
-                    <TextField
+                    <div className="flex gap-2">
+                      <TextField
+                        label="Opens at"
+                        value={draft.openTime}
+                        placeholder="09:00"
+                        onChange={(v) => updateDraft(store.storeId, { openTime: v })}
+                      />
+                      <TextField
+                        label="Closes at"
+                        value={draft.closeTime}
+                        placeholder="21:00"
+                        onChange={(v) => updateDraft(store.storeId, { closeTime: v })}
+                      />
+                    </div>
+                    <TamilTextField
                       label="Tamil shop name (optional)"
                       value={draft.nameTa}
-                      lang="ta"
                       placeholder="தமிழில் கடை பெயர்"
                       onChange={(v) => updateDraft(store.storeId, { nameTa: v })}
                     />
-                    <TextField
+                    <TamilTextField
                       label="Tamil description (optional)"
                       value={draft.descTa}
-                      lang="ta"
                       placeholder="தமிழில் விவரம்"
                       onChange={(v) => updateDraft(store.storeId, { descTa: v })}
                     />
@@ -308,122 +313,6 @@ function SellerStores() {
                       </div>
                     ) : null}
                   </div>
-                  {store.sector !== "FOOD" && (
-                    <div className="border-t border-border pt-3">
-                      <p className="text-[11px] font-semibold">Restock defaults</p>
-                      <p className="mb-2 text-[11px] text-muted-foreground">
-                        What Inventory applies when you turn a SKU back on.
-                      </p>
-                      <div className="flex gap-2">
-                        <TextField
-                          label="Units"
-                          value={draft.restockQty}
-                          onChange={(v) =>
-                            updateDraft(store.storeId, { restockQty: v.replace(/[^0-9]/g, "") })
-                          }
-                        />
-                        <TextField
-                          label="ETA (min)"
-                          value={draft.restockEtaMinutes}
-                          onChange={(v) =>
-                            updateDraft(store.storeId, {
-                              restockEtaMinutes: v.replace(/[^0-9]/g, ""),
-                            })
-                          }
-                        />
-                      </div>
-                      <button
-                        onClick={() => {
-                          const qty = Number(draft.restockQty);
-                          const eta = Number(draft.restockEtaMinutes);
-                          if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
-                            toast.error("Units must be between 1 and 100000");
-                            return;
-                          }
-                          if (!Number.isInteger(eta) || eta < 0 || eta > 600) {
-                            toast.error("ETA must be between 0 and 600 minutes");
-                            return;
-                          }
-                          void save(store.storeId, { restockQty: qty, restockEtaMinutes: eta });
-                        }}
-                        className="mt-1 w-full rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold"
-                      >
-                        Save restock defaults
-                      </button>
-                    </div>
-                  )}
-                  <div className="border-t border-border pt-3">
-                    <p className="text-[11px] font-semibold">Compliance defaults</p>
-                    <p className="mb-2 text-[11px] text-muted-foreground">
-                      Prefilled into every new listing so you are not retyping legal metrology.
-                    </p>
-                    <TextField
-                      label="Country of origin"
-                      value={draft.countryOfOrigin}
-                      onChange={(v) => updateDraft(store.storeId, { countryOfOrigin: v })}
-                    />
-                    <TextField
-                      label="Manufacturer name"
-                      value={draft.manufacturerName}
-                      onChange={(v) => updateDraft(store.storeId, { manufacturerName: v })}
-                    />
-                    <TextField
-                      label="Manufacturer address"
-                      value={draft.manufacturerAddress}
-                      onChange={(v) => updateDraft(store.storeId, { manufacturerAddress: v })}
-                    />
-                    <TextField
-                      label="Packer name"
-                      value={draft.packerName}
-                      onChange={(v) => updateDraft(store.storeId, { packerName: v })}
-                    />
-                    <TextField
-                      label="Packer address"
-                      value={draft.packerAddress}
-                      onChange={(v) => updateDraft(store.storeId, { packerAddress: v })}
-                    />
-                    <div className="flex gap-2">
-                      <TextField
-                        label="Shelf life (days)"
-                        value={draft.shelfLifeDays}
-                        onChange={(v) => updateDraft(store.storeId, { shelfLifeDays: v.replace(/[^0-9]/g, "") })}
-                      />
-                      <TextField
-                        label="Return policy"
-                        value={draft.returnPolicy}
-                        onChange={(v) => updateDraft(store.storeId, { returnPolicy: v })}
-                      />
-                    </div>
-                    <TextField
-                      label="Storage instructions"
-                      value={draft.storage}
-                      onChange={(v) => updateDraft(store.storeId, { storage: v })}
-                    />
-                    <button
-                      onClick={() => {
-                        const days = draft.shelfLifeDays ? Number(draft.shelfLifeDays) : undefined;
-                        if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650)) {
-                          toast.error("Shelf life must be between 1 and 3650 days");
-                          return;
-                        }
-                        void save(store.storeId, {
-                          complianceDefaults: {
-                            countryOfOrigin: draft.countryOfOrigin.trim(),
-                            ...(draft.manufacturerName.trim() ? { manufacturerName: draft.manufacturerName.trim() } : {}),
-                            ...(draft.manufacturerAddress.trim() ? { manufacturerAddress: draft.manufacturerAddress.trim() } : {}),
-                            ...(draft.packerName.trim() ? { packerName: draft.packerName.trim() } : {}),
-                            ...(draft.packerAddress.trim() ? { packerAddress: draft.packerAddress.trim() } : {}),
-                            ...(days ? { shelfLifeDays: days } : {}),
-                            ...(draft.storage.trim() ? { storage: draft.storage.trim() } : {}),
-                            returnPolicy: draft.returnPolicy,
-                          },
-                        });
-                      }}
-                      className="mt-1 w-full rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold"
-                    >
-                      Save compliance defaults
-                    </button>
-                  </div>
                   <button
                     onClick={() => {
                       const nameTaError = tamilFieldError(draft.nameTa, 160, "Tamil shop name");
@@ -436,8 +325,18 @@ function SellerStores() {
                         toast.error(descTaError);
                         return;
                       }
+                      const clock = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+                      if (!clock.test(draft.openTime) || !clock.test(draft.closeTime)) {
+                        toast.error("Opening and closing times must be HH:MM (24-hour)");
+                        return;
+                      }
+                      if (draft.openTime === draft.closeTime) {
+                        toast.error("Opening and closing times must differ");
+                        return;
+                      }
                       void save(store.storeId, {
-                        hours: draft.hours,
+                        openTime: draft.openTime,
+                        closeTime: draft.closeTime,
                         nameTa: draft.nameTa.trim(),
                         descTa: draft.descTa.trim(),
                         ...(store.sector === "FOOD"

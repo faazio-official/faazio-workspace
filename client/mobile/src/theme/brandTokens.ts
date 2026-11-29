@@ -59,7 +59,7 @@ export const brandTokens: Record<AppBrand, BrandTokens> = {
     headerGradient: ['#F97316', '#FBA468'],
     headerTextColor: '#0F172A',
     tabActiveColor: '#622B05', // deep, 11.25 on the white tab bar
-    priceColor: '#622B05', // deep, 11.25 on white
+    priceColor: '#0A6B33', // PRICE_COLOR — money is green in every app
     pillBg: '#FCE9D8', // tint
   },
   MART: {
@@ -75,7 +75,7 @@ export const brandTokens: Record<AppBrand, BrandTokens> = {
     headerGradient: ['#FFC107', '#FFD75E'],
     headerTextColor: '#0F172A',
     tabActiveColor: '#614902', // deep, 8.53 on the white tab bar
-    priceColor: '#614902', // deep, 8.53 on white
+    priceColor: '#0A6B33', // PRICE_COLOR — money is green in every app
     pillBg: '#FFFAE0', // tint
   },
   PHARMA: {
@@ -92,10 +92,17 @@ export const brandTokens: Record<AppBrand, BrandTokens> = {
     headerGradient: ['#14B8A6', '#66D1C5'],
     headerTextColor: '#0F172A',
     tabActiveColor: '#09443E', // deep, 11.01 on the white tab bar
-    priceColor: '#09443E', // deep, 11.01 on white
+    priceColor: '#0A6B33', // PRICE_COLOR — money is green in every app
     pillBg: '#E9FBF9', // tint
   },
 };
+
+/**
+ * Money is green in every app (owner decision): one shared price colour so a price reads the same
+ * on Home, a card rail and a product page, whatever the sector tint is. #0A6B33 carries 6.1:1 on
+ * white and on every sector tint used behind a price.
+ */
+export const PRICE_COLOR = '#0A6B33';
 
 /* -------------------------------------------------------------------------
  * Four-role brand ramp

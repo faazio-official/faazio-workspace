@@ -41,8 +41,9 @@
 8. The Home header is a collapsing overlay: while the feed scrolls, the **Mart/Food/Pharma sector
    row, the search bar and the category rail stay pinned**; only the logo/location row (and the
    location nudge) above them slide up and fade out. The Mart/Food/Pharma **sector images** are shown
-   only while the feed rests at the very top and disappear on the first scroll (the labels and rail
-   reclaim the space in the same beat). The Mart sub-app header pins its rail the same
+   only while the feed truly rests at the very top (visibility follows the real scroll offset, so
+   scrolling part-way back up never re-shows them) and disappear on the first scroll (the labels and
+   rail reclaim the space in the same beat). The Mart sub-app header pins its rail the same
    way. On the same gesture the floating **bottom nav slides down on scroll-down and back in on
    scroll-up** (`hooks/useAutoHideNavBar.ts`); the sub-app (Mart/Pharma/Food) navs do the same, and
    every nav re-shows on mount/focus/tab change.
@@ -128,6 +129,11 @@
   slot entirely — the header shrinks and no blank band/margin is left. Only a failed fetch keeps the
   slot (Retry chip).
 - **Empty:** a section with no rows is omitted or shows an honest empty note.
+- **Closed shop (0155):** the gateway's store/venue rows carry `openTime`/`closeTime` (IST window).
+  The API client registers them in `state/storeHoursStore`; when a shop is outside its window its
+  vendor card and every item card greys (`filter: [{grayscale: 1}]`), shows a **Closed** chip and a
+  `Closed · 09:00 – 21:00` note, and the add control is hidden. `CreateOrder` still enforces the
+  window server-side (`409 store_closed`).
 
 ## Known gaps
 

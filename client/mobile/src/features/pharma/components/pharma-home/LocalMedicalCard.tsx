@@ -8,6 +8,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import type { StoreProfile } from '@data/types';
 import { PHARMA_TEAL } from '@/theme/pharmaTokens';
 import PharmaImage from './PharmaImage';
+import { isStoreOpenNow, storeHoursLabel } from '@/utils/storeHours';
 import { formatRating } from '@/components/shared/format';
 
 const IMG_SIZE = 96;
@@ -20,6 +21,8 @@ interface LocalMedicalCardProps {
 const LocalMedicalCard = memo(function LocalMedicalCard({ store, onPress }: LocalMedicalCardProps) {
   const language = useLanguageStore((s) => s.language);
   const storeName = localizedName(store, language);
+  const closed = !isStoreOpenNow(store);
+  const hoursLabel = storeHoursLabel(store);
 
   return (
     <TouchableOpacity
@@ -27,18 +30,27 @@ const LocalMedicalCard = memo(function LocalMedicalCard({ store, onPress }: Loca
       onPress={() => onPress?.(store)}
       activeOpacity={0.94}
       accessibilityRole="button"
-      accessibilityLabel={`${storeName}, ${store.distance}`}
+      accessibilityLabel={`${storeName}, ${store.distance}${closed ? ', closed' : ''}`}
     >
       <View style={styles.imageWrap}>
-        <PharmaImage uri={store.coverImage} style={styles.image} contentFit="cover" />
+        <PharmaImage
+          uri={store.coverImage}
+          style={closed ? [styles.image, styles.imageClosed] : styles.image}
+          contentFit="cover"
+        />
         <View style={styles.distanceBadge}>
           <MapPin size={ms(9)} color="#FFFFFF" strokeWidth={2.4} />
           <AppText style={styles.distanceText}>{store.distance}</AppText>
         </View>
+        {closed ? (
+          <View style={styles.closedBadge}>
+            <AppText style={styles.closedBadgeText}>Closed</AppText>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.body}>
-        <AppText style={styles.name} numberOfLines={1}>{storeName}</AppText>
+        <AppText style={[styles.name, closed ? styles.textClosed : null]} numberOfLines={1}>{storeName}</AppText>
         <View style={styles.metaRow}>
           <View style={styles.ratingBadge}>
             <Star size={ms(10)} color="#FFFFFF" fill="#FFFFFF" strokeWidth={1.5} />
@@ -53,8 +65,16 @@ const LocalMedicalCard = memo(function LocalMedicalCard({ store, onPress }: Loca
           <AppText style={styles.offerText} numberOfLines={1}>{store.offerTag}</AppText>
         ) : null}
         <View style={styles.ctaRow}>
-          <AppText style={styles.ctaText}>Visit Store</AppText>
-          <ChevronRight size={ms(14)} color={PHARMA_TEAL} strokeWidth={2.6} />
+          {closed ? (
+            <AppText style={styles.closedNote} numberOfLines={1}>
+              {hoursLabel ? `Closed · ${hoursLabel}` : 'Closed now'}
+            </AppText>
+          ) : (
+            <>
+              <AppText style={styles.ctaText}>Visit Store</AppText>
+              <ChevronRight size={ms(14)} color={PHARMA_TEAL} strokeWidth={2.6} />
+            </>
+          )}
         </View>
       </View>
     </TouchableOpacity>
@@ -83,6 +103,23 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   image: { width: '100%', height: '100%' },
+  /** Closed outlet: true greyscale (RN `filter`, New Architecture) plus a dim for older devices. */
+  imageClosed: {
+    filter: [{ grayscale: 1 }],
+    opacity: 0.6,
+  },
+  closedBadge: {
+    position: 'absolute',
+    top: vs(6),
+    right: hs(6),
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
+  },
+  closedBadgeText: { fontSize: ms(9), fontWeight: '700', color: '#FFFFFF', letterSpacing: 0.3 },
+  closedNote: { fontSize: ms(10), fontWeight: '600', color: '#8A8A8A' },
+  textClosed: { color: '#8A8A8A' },
   distanceBadge: {
     position: 'absolute',
     bottom: vs(6),

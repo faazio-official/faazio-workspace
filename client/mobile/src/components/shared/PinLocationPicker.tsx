@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -6,7 +6,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocateFixed, MapPin, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
@@ -66,6 +66,9 @@ export default function PinLocationPicker({
   // A pin only counts once it is real — an existing point, or a deliberate tap/drag. The fallback
   // is a viewport centre for orientation and must never be confirmed as the delivery point.
   const [picked, setPicked] = useState(initial != null || stored != null);
+  // Stale-guard + debounce handle for the settle-then-geocode cycle (useRef survives re-renders).
+  const resolveSeq = useRef(0);
+  const resolveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -80,14 +83,26 @@ export default function PinLocationPicker({
   }, [visible]);
 
   const resolve = async (point: Coordinates) => {
+    const requestId = ++resolveSeq.current;
     setResolving(true);
     const place = await reverseGeocode(point.latitude, point.longitude);
+    if (requestId !== resolveSeq.current) return; // a newer drag superseded this lookup
     const formatted =
       [place?.name, place?.street, place?.district, place?.city, place?.region]
         .filter(Boolean)
         .join(', ') || `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`;
     setAddress(formatted);
     setResolving(false);
+  };
+
+  // Reverse geocoding runs only after the map stops moving, and never while the user is still
+  // dragging — each settle restarts a short timer so a pinch-zoom chain fires one lookup, not six.
+  const scheduleResolve = (point: Coordinates) => {
+    setPin(point);
+    setPicked(true);
+    setResolving(true);
+    if (resolveTimer.current) clearTimeout(resolveTimer.current);
+    resolveTimer.current = setTimeout(() => void resolve(point), 400);
   };
 
   const moveTo = (point: Coordinates) => {
@@ -106,6 +121,14 @@ export default function PinLocationPicker({
     moveTo({ latitude: fix.latitude, longitude: fix.longitude });
   };
 
+  // Pending timer must not resolve after the sheet closes.
+  useEffect(
+    () => () => {
+      if (resolveTimer.current) clearTimeout(resolveTimer.current);
+    },
+    [],
+  );
+
   return (
     <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
       <View style={styles.container}>
@@ -117,24 +140,26 @@ export default function PinLocationPicker({
           <View style={styles.iconBtn} />
         </View>
 
-        <MapView
-          style={styles.map}
-          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
-          initialRegion={{
-            latitude: pin.latitude,
-            longitude: pin.longitude,
-            latitudeDelta: 0.012,
-            longitudeDelta: 0.012,
-          }}
-          onPress={(event) => moveTo(event.nativeEvent.coordinate)}
-        >
-          <Marker
-            coordinate={pin}
-            draggable
-            onDragEnd={(event) => moveTo(event.nativeEvent.coordinate)}
-            title="Delivery point"
+        <View style={styles.mapWrap}>
+          <MapView
+            style={styles.map}
+            provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+            initialRegion={{
+              latitude: pin.latitude,
+              longitude: pin.longitude,
+              latitudeDelta: 0.012,
+              longitudeDelta: 0.012,
+            }}
+            onRegionChangeComplete={(region) =>
+              scheduleResolve({ latitude: region.latitude, longitude: region.longitude })
+            }
           />
-        </MapView>
+          {/* The pin is fixed at the visual centre; the map moves under it. The address resolves
+              only when the map settles (onRegionChangeComplete), debounced above. */}
+          <View pointerEvents="none" style={styles.centrePin}>
+            <MapPin size={ms(30)} color={semantic.success} />
+          </View>
+        </View>
 
         <View style={[styles.sheet, { paddingBottom: insets.bottom + vs(14) }]}>
           <View style={styles.pinRow}>
@@ -201,6 +226,18 @@ const styles = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: ms(15), fontWeight: '600', color: neutral.ink },
   map: { flex: 1 },
+  mapWrap: { flex: 1 },
+  centrePin: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Lift the glyph above the pin tip so the tip sits on the exact centre point.
+    paddingBottom: vs(18),
+  },
   sheet: {
     paddingHorizontal: hs(16),
     paddingTop: vs(14),

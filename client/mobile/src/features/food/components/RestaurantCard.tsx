@@ -13,6 +13,7 @@ import RemoteImage from './RemoteImage';
 import RatingBadge from './RatingBadge';
 import FavoriteButton from './FavoriteButton';
 import { formatRating } from '@/components/shared/format';
+import { isStoreOpenNow, storeHoursLabel } from '@/utils/storeHours';
 
 interface RestaurantCardProps {
   restaurant: FoodRestaurant;
@@ -26,6 +27,8 @@ interface RestaurantCardProps {
 const RestaurantCard = memo(function RestaurantCard({ restaurant, onPress }: RestaurantCardProps) {
   const language = useLanguageStore((s) => s.language);
   const restaurantName = localizedName(restaurant, language);
+  const closed = !isStoreOpenNow(restaurant);
+  const hoursLabel = storeHoursLabel(restaurant);
   const scale = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -53,7 +56,16 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onPress }: Res
         }${restaurant.distance > 0 ? `, ${restaurant.distance} km away` : ''}`}
       >
         <View style={styles.imageWrap}>
-          <RemoteImage uri={restaurant.image} variant="restaurant" style={styles.image} />
+          <RemoteImage
+            uri={restaurant.image}
+            variant="restaurant"
+            style={closed ? [styles.image, styles.imageClosed] : styles.image}
+          />
+          {closed ? (
+            <View style={styles.closedBadge}>
+              <AppText style={styles.closedBadgeText}>Closed</AppText>
+            </View>
+          ) : null}
           <View style={styles.fav}>
             <FavoriteButton id={restaurant.id} size={ms(30)} iconSize={ms(14)} />
           </View>
@@ -91,6 +103,11 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onPress }: Res
               </AppText>
             </View>
           ) : null}
+          {closed ? (
+            <AppText style={styles.closedNote} numberOfLines={1}>
+              {hoursLabel ? `Closed · ${hoursLabel}` : 'Closed now'}
+            </AppText>
+          ) : null}
         </View>
       </TouchableOpacity>
     </Animated.View>
@@ -125,6 +142,22 @@ const styles = StyleSheet.create({
     borderRadius: ms(12),
     backgroundColor: foodTheme.divider,
   },
+  /** Closed kitchen: true greyscale (RN `filter`, New Architecture) plus a dim for older devices. */
+  imageClosed: {
+    filter: [{ grayscale: 1 }],
+    opacity: 0.6,
+  },
+  closedBadge: {
+    position: 'absolute',
+    top: vs(6),
+    right: hs(6),
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
+  },
+  closedBadgeText: { fontSize: ms(9), fontWeight: '700', color: '#FFFFFF', letterSpacing: 0.3 },
+  closedNote: { fontSize: ms(10), fontWeight: '600', color: foodTheme.textMuted, marginTop: vs(2) },
   fav: {
     position: 'absolute',
     top: vs(6),

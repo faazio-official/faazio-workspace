@@ -80,24 +80,3 @@ export const RETURN_POLICIES = [
   { value: "NO_RETURN_FOOD", label: "No return on food" },
   { value: "MANUFACTURER_WARRANTY", label: "Manufacturer warranty" },
 ];
-
-export const EMPTY_COMPLIANCE: LegalMetrology = {
-  countryOfOrigin: "India",
-  returnPolicy: "7_DAY_REPLACEMENT",
-};
-
-/** Defaults for loose produce/fresh: the store itself is the packer/seller entity. */
-export function complianceFromStore(
-  storeName: string,
-  storeAddress: string,
-  existing?: LegalMetrology,
-): LegalMetrology {
-  return {
-    ...EMPTY_COMPLIANCE,
-    ...existing,
-    packerName: existing?.packerName || storeName,
-    packerAddress: existing?.packerAddress || storeAddress,
-    manufacturerName: existing?.manufacturerName || storeName,
-    manufacturerAddress: existing?.manufacturerAddress || storeAddress,
-  };
-}

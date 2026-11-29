@@ -110,7 +110,12 @@ export interface StoreProfile {
   phone?: string;
   /** Pickup hours for the store. */
   hours?: string;
-  /** Store location (public business data). */
+  /**
+   * Active hours (0155), `HH:MM` in IST — the window the shop accepts orders in. Cards of a closed
+   * shop render greyscale; absent/equal clocks mean "always open" (see `utils/storeHours`).
+   */
+  openTime?: string;
+  closeTime?: string;
   latitude?: number;
   longitude?: number;
   /** Straight-line distance from the shopper's live location (nearby reads). */

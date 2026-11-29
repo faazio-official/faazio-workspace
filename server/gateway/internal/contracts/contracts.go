@@ -176,6 +176,11 @@ type Store struct {
 	Address  string `json:"address,omitempty"` // PII — auth-scoped only
 	Phone    string `json:"phone,omitempty"`   // PII
 	Hours    string `json:"hours,omitempty"`
+	// Active hours (0155): the local IST window the shop accepts orders in. The customer app greys
+	// a closed shop's cards from these two clocks (StoreOpenNow holds the rule), so they are always
+	// serialized — unlike Hours, which is display text.
+	OpenTime  string `json:"openTime"`
+	CloseTime string `json:"closeTime"`
 	// Advance-order availability (0142). A shop may offer instant delivery, pre-orders, or both.
 	InstantDelivery         bool     `json:"instantDelivery"`
 	AcceptsScheduledOrders  bool     `json:"acceptsScheduledOrders"`
@@ -260,6 +265,10 @@ type Venue struct {
 	AcceptsScheduledOrders  bool     `json:"acceptsScheduledOrders"`
 	ScheduleLeadTimeMinutes int      `json:"scheduleLeadTimeMinutes"`
 	ScheduleSlots           []string `json:"scheduleSlots"`
+	// Active hours (0155), mirrored from the owning store. The app greys a closed venue's cards
+	// from these two IST clocks; empty means "always open".
+	OpenTime  string `json:"openTime"`
+	CloseTime string `json:"closeTime"`
 }
 
 // Review is one product review row, JSON shaped for ReviewRow.

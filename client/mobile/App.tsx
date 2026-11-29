@@ -23,7 +23,7 @@ import {
   isServiceabilityPending,
   originKeyFor,
 } from './src/state/serviceabilityStore';
-import { useLiveLocation } from './src/hooks/useLiveLocation';
+import { requestAndRefreshLocation, useLiveLocation } from './src/hooks/useLiveLocation';
 import { useCustomerLocationSync } from './src/hooks/useCustomerLocationSync';
 import { useServiceability } from './src/hooks/useServiceability';
 import { useLanguageStore } from './src/state/languageStore';
@@ -314,8 +314,35 @@ export default function App() {
     locationStatus === 'ready' &&
     serviceabilityStatus === 'unserviceable';
   // The navigator is the fall-through surface, so this mirrors the render order below.
+  // Android and iOS can grant "allow once", which is revoked when the app leaves the foreground.
+  // The check fires while the branded splash is still up, so the system prompt, the first fix and
+  // the coverage read settle inside the splash window (layer 1/2) and Home mounts with a usable
+  // origin the moment the splash ends. The ask is bounded: a refusal settles the gate and the app
+  // proceeds to its normal denied-location surface.
+  const permissionAsk = useRef<'idle' | 'asking' | 'settled'>('idle');
+  const [permissionSettled, setPermissionSettled] = useState(false);
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return;
+    if (locationStatus === 'ready' || permissionAsk.current !== 'idle') {
+      setPermissionSettled(true);
+      return;
+    }
+    permissionAsk.current = 'asking';
+    void requestAndRefreshLocation()
+      .catch(() => undefined)
+      .finally(() => {
+        permissionAsk.current = 'settled';
+        setPermissionSettled(true);
+      });
+  }, [ready, isAuthenticated, locationStatus]);
+
   const navigatorVisible =
-    ready && minSplashDone && !coldStartOffline && !holdForServiceability && !coverageBlocked;
+    ready &&
+    minSplashDone &&
+    permissionSettled &&
+    !coldStartOffline &&
+    !holdForServiceability &&
+    !coverageBlocked;
 
   useEffect(() => {
     if (!holdForServiceability) return;

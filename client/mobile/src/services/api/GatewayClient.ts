@@ -31,6 +31,7 @@ import {
   updateSessionTokens,
 } from '../secureSession';
 import { refreshIdToken } from '../firebaseAuth';
+import { registerStoreHours } from '@/state/storeHoursStore';
 import { useAuthStore } from '@/state/authStore';
 import { APP_VERSION, DEV_USER, GATEWAY_URL, STRICT, USE_GATEWAY } from '../../lib/config';
 import { APP_VARIANT } from '../../lib/appVariant';
@@ -430,6 +431,9 @@ export interface Venue {
   /** PII — only present on an authenticated read. */
   phone?: string;
   hours?: string;
+  /** Active hours (0155), `HH:MM` in IST; drives the closed/greyscale card state. */
+  openTime?: string;
+  closeTime?: string;
   /** Advance-order availability (0142), mirrored from the owning store when one exists. */
   instantDelivery?: boolean;
   acceptsScheduledOrders?: boolean;
@@ -1356,7 +1360,9 @@ export class GatewayClient {
       limit: String(options.limit ?? 100),
     });
     if (options.app) params.set('app', options.app);
-    return this.http<StoreRecord[]>(`/stores/nearby?${params.toString()}`);
+    const stores = await this.http<StoreRecord[]>(`/stores/nearby?${params.toString()}`);
+    registerStoreHours(stores);
+    return stores;
   }
 
   /** ACTIVE products sold by live stores near the caller, nearest store first. */
@@ -1391,7 +1397,9 @@ export class GatewayClient {
    */
   async fetchStores(app?: AppBrand): Promise<StoreRecord[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<StoreRecord[]>(`/stores${app ? `?app=${app}` : ''}`);
+    const stores = await this.http<StoreRecord[]>(`/stores${app ? `?app=${app}` : ''}`);
+    registerStoreHours(stores);
+    return stores;
   }
 
   async getStore(id: string): Promise<StoreRecord | undefined> {
@@ -1428,7 +1436,9 @@ export class GatewayClient {
    */
   async fetchVenues(app?: string): Promise<Venue[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`);
+    const venues = await this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`);
+    registerStoreHours(venues);
+    return venues;
   }
 
   /**

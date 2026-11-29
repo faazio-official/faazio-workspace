@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { gateway, type HomeFeedSection } from '@/services/api/GatewayClient';
 import { readHomeFeed, warmFeedIsFresh } from '@/services/startupWarmup';
 import { useBootCache } from '@/state/bootCacheStore';
 import { useRefreshStore } from '@/state/refreshStore';
+import { useServiceabilityStore } from '@/state/serviceabilityStore';
 
 /**
  * A Home feed section joined with its resolved rows (SDUI doc + catalog/store join).
@@ -47,6 +48,18 @@ export function useHomeFeed(): HomeFeedState {
   useEffect(() => {
     if (warmFeed) setFeed((current) => current ?? warmFeed);
   }, [warmFeed]);
+
+  // A district change is a different catalogue context: re-read the feed instead of keeping the
+  // previous district's rows (the splash gate and coverage check already decide whether that
+  // district is serviceable). The first district seen on boot is what the warm read used.
+  const districtCode = useServiceabilityStore((s) => s.districtCode);
+  const lastDistrict = useRef<string | null>(null);
+  useEffect(() => {
+    if (!districtCode || lastDistrict.current === districtCode) return;
+    const changed = lastDistrict.current !== null;
+    lastDistrict.current = districtCode;
+    if (changed) bump('home');
+  }, [districtCode, bump]);
 
   useEffect(() => {
     if (!gateway.remoteEnabled) {

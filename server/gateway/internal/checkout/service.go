@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/directory"
 	"github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/taxmath"
@@ -28,6 +29,10 @@ var ErrEmptyItems = errors.New("order has no items")
 
 // ErrInsufficientStock is returned when an item cannot be reserved.
 var ErrInsufficientStock = errors.New("insufficient stock")
+
+// ErrStoreClosed is returned when an item's store is outside its active hours (0155). The customer
+// app greys the store out, but the window is enforced here so a stale client cannot order anyway.
+var ErrStoreClosed = errors.New("store is outside its active hours")
 
 // ErrAddressNotOwned is returned when the supplied addressId does not belong to the caller.
 var ErrAddressNotOwned = errors.New("address does not belong to user")
@@ -393,6 +398,11 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		sf, ok := storeFees[p.storeID]
 		if !ok || sf.PlatformFeePct <= 0 {
 			return Order{}, fmt.Errorf("checkout: vendor store %q has no platform fee", p.storeID)
+		}
+		// Active hours gate (0155): MART / FOOD / PHARMA refuse an instant order outside the seller's
+		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
+		if !directory.StoreOpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
+			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
 		taxLines = append(taxLines, taxmath.Line{
 			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: sf.PlatformFeePct,

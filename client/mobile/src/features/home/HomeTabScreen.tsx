@@ -26,7 +26,7 @@ import {
   HEADER_BOTTOM_PAD,
   HEADER_SEARCH_H,
   SECTOR_ART_H,
-  SECTOR_ART_COLLAPSE_STOP,
+  SECTOR_ART_HIDE_AT,
   headerTopInset,
   expandedHeaderH,
 } from '@/features/home/hubHeader';
@@ -153,14 +153,20 @@ export function HomeTabScreen({ navigation }: Props) {
       1 - interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // The Mart/Food/Pharma sector art is shown only at the very top and collapses almost immediately
-  // on scroll (see `SECTOR_ART_COLLAPSE_STOP`). The blue band reclaims that art height in the same
-  // beat so its bottom never drifts away from the pinned rows; the slow, top-anchored scale then
-  // continues to shrink the band as the header itself slides up with `clamp`.
+  // The Mart/Food/Pharma sector art visibility is driven by the ACTUAL scroll offset, not by the
+  // header `clamp` accumulator. `clamp` saturates at the collapse cap, so scrolling down and then
+  // part-way back up used to drop it below the stop and re-show the images while the feed was still
+  // far from the top. A pure function of `scrollY` means the images appear only while the feed truly
+  // rests at the top (or is overscrolled above it, y ≤ 0) and vanish on the first scroll.
+  const sectorArtProgress = useDerivedValue(() =>
+    interpolate(scrollY.value, [0, SECTOR_ART_HIDE_AT], [0, 1], Extrapolation.CLAMP),
+  );
+
+  // The blue band reclaims the sector art height in the same beat as the art collapses, so its
+  // bottom never drifts away from the pinned rows; the slow, top-anchored scale then continues to
+  // shrink the band as the header itself slides up with `clamp`.
   const blueScaleStyle = useAnimatedStyle(() => {
-    const art =
-      SECTOR_ART_H *
-      interpolate(clampProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP);
+    const art = SECTOR_ART_H * sectorArtProgress.value;
     const visible = Math.max(0, stackH - art - Math.min(clamp.value, collapseCap.value));
     return { transform: [{ scaleY: stackH > 0 ? visible / stackH : 1 }] };
   }, [stackH]);
@@ -168,13 +174,7 @@ export function HomeTabScreen({ navigation }: Props) {
   // The category rail rises with the sector art/labels in the same beat, so the reclaimed art
   // height never leaves a blank band between the labels and the rail.
   const railRiseStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateY:
-          -SECTOR_ART_H *
-          interpolate(clampProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP),
-      },
-    ],
+    transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
   }));
 
   // Slide exactly the top block (location row + its gaps) out of view; the pinned search bar then
@@ -291,7 +291,7 @@ export function HomeTabScreen({ navigation }: Props) {
             <View style={styles.sectorsRow}>
               <ExploreSectorsSection
                 onLaunchSubApp={handleLaunchSubApp}
-                collapseProgress={clampProgress}
+                artProgress={sectorArtProgress}
               />
             </View>
 

@@ -279,8 +279,9 @@ published, the SDUI hero sits on the same blue and fades to white at its bottom;
 tucked under the opaque header, so as the header collapses while scrolling the banner's visible top
 always meets the header bottom (no white or blue gap) and then slides under the header. With no
 promo the band collapses and the feed starts directly. The **Mart / Food / Pharma** sector images
-are shown only while the feed rests at the very top; they disappear on the first scroll (their
-labels and the category rail stay pinned), so the images never linger while scrolling.
+are shown only while the feed truly rests at the very top — visibility follows the actual scroll
+position, so returning part-way up the feed never re-shows them; they disappear on the first scroll
+(their labels and the category rail stay pinned), so the images never linger while scrolling.
 
 ```mermaid
 flowchart TD
@@ -1421,6 +1422,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.45 | 29 Nov 2026 | **Closed shops go grey, and the seller stores page is sector-aware.** The seller **Stores** page now shows the fee % and "Pure vegetarian" only for FOOD (the fee still drives settlement), explains under **Vendor live in the app** whether the shop is visible to customers, shows a derived **Open/Closed** badge with the open–close window (orders outside it are rejected with `409 store_closed`), lets the seller type English that transliterates into the Tamil shop-name/description fields, and drops the retired **Restock defaults** and **Compliance defaults** blocks (migrations `0155`/`0156`). In the customer app, a shop outside its active hours renders its vendor card and every item card in greyscale with a **Closed** chip and a `Closed · 09:00 – 21:00` note, and the add control is hidden. |
+| 1.44 | 29 Nov 2026 | **Home sector images now track the real scroll position.** The **Mart / Food / Pharma** tile images are driven by the actual feed offset instead of the header collapse accumulator, so they stay hidden for the whole scroll and only appear when the feed truly rests at the top. Previously, scrolling down and then part-way back up could re-show them (and the labels/rail shift with them) while the feed was still far from the top. |
 | 1.43 | 29 Nov 2026 | **Home opens on real rows, and never on a "Loading…" line.** Every first-frame read now fires under the branded splash instead of after Home mounts — the feed, the header category chips, and the banner layout with its poster download — so on a normal launch the Home body paints rows on its first frame. The location check and the coverage read already started there. When a read genuinely has nothing yet, Home shows a **skeleton** (grey rail-shaped placeholder cards) in place of the old "Loading your feed…" line, and the Deals-of-the-day rail, Hot Brand Deals banner and Discover grid do the same instead of a spinner or "Loading deals…". No screen, route or button changes. |
 | 1.42 | 29 Nov 2026 | **Home sector images show only at the very top.** The **Mart / Food / Pharma** tile images in the Home header now collapse on the first scroll instead of fading gradually over the first half of the header collapse; the labels and category rail reclaim the space in the same beat, so the images are visible only while the feed rests at the top. Reaching the top — even after a fast fling that rubber-bands and springs back — reliably re-expands the header and shows the images again. |
 | 1.41 | 29 Nov 2026 | **The published banner now lives in the Mart and Pharma headers, and the Home banner is flush.** Mart and Pharma render the SDUI hero *inside* their brand header band (below the search/rail), with the header's bottom two corners rounded; the header grows to fit and the feed scrolls beneath it. The Home hero's extra top gap is removed so the poster sits flush under the header. Authoring is unchanged on **Banners** (`hero_mart` / `hero_pharma`). |

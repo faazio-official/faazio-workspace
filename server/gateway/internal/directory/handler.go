@@ -355,6 +355,8 @@ type vendorRequest struct {
 	SellerID           string   `json:"sellerId"`
 	Address            string   `json:"address"`
 	Phone              string   `json:"phone"`
+	// Hours is accepted for an older portal but ignored: the gateway derives the display string from
+	// openTime/closeTime (0155) so the copy can never disagree with the enforced window.
 	Hours              string   `json:"hours"`
 	Latitude           *float64 `json:"latitude"`
 	Longitude          *float64 `json:"longitude"`
@@ -371,17 +373,15 @@ type vendorRequest struct {
 	// because httpx.Decode rejects any field this struct does not declare.
 	IsVeg  *bool `json:"isVeg"`
 	IsLive *bool `json:"isLive"`
-	// Per-shop restock defaults (0123). Omitted → -1 (keep existing / schema default); the inventory
-	// console applies these when a retail SKU is turned back on.
-	RestockQty        *int `json:"restockQty"`
-	RestockEtaMinutes *int `json:"restockEtaMinutes"`
+	// Active hours (0155). Both clocks travel together or not at all; an unset pair keeps the stored
+	// window (create falls back to the 09:00–21:00 schema default). `hours` is now derived server-side.
+	OpenTime  *string `json:"openTime"`
+	CloseTime *string `json:"closeTime"`
 	// Advance-order availability (0142). Omitted keeps the stored value; an empty slots list clears.
 	InstantDelivery         *bool    `json:"instantDelivery"`
 	AcceptsScheduledOrders  *bool    `json:"acceptsScheduledOrders"`
 	ScheduleLeadTimeMinutes *int     `json:"scheduleLeadTimeMinutes"`
 	ScheduleSlots           []string `json:"scheduleSlots"`
-	// Compliance profile defaults (0137). Raw JSON kept as-is; bounded below.
-	ComplianceDefaults json.RawMessage `json:"complianceDefaults"`
 }
 
 // validScheduleSlots accepts the seller's HH:MM labels (24-hour, 00:00–23:59) and caps the list.
@@ -408,23 +408,31 @@ func scheduleLeadValid(minutes *int) bool {
 	return minutes == nil || (*minutes >= 0 && *minutes <= 1440)
 }
 
-// restockInput normalises the optional restock defaults into the VendorInput sentinels: qty 0 means
-// "keep/default" and a negative ETA means "keep/default" (0 is a real ETA).
-func restockInput(qty, eta *int) (int, int, bool) {
-	q, e := 0, -1
-	if qty != nil {
-		if *qty < 1 || *qty > 100000 {
-			return 0, 0, false
-		}
-		q = *qty
+// validClock reports whether s is a 24-hour HH:MM clock.
+func validClock(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
 	}
-	if eta != nil {
-		if *eta < 0 || *eta > 600 {
-			return 0, 0, false
-		}
-		e = *eta
+	h, errH := strconv.Atoi(s[:2])
+	m, errM := strconv.Atoi(s[3:])
+	return errH == nil && errM == nil && h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
+// activeWindow validates the optional active-hours pair (0155): both clocks together or neither, each
+// a 24-hour HH:MM, and never equal — an equal window means "never open", which is what taking the
+// store off live is for.
+func activeWindow(open, close *string) (*string, *string, bool) {
+	if open == nil && close == nil {
+		return nil, nil, true
 	}
-	return q, e, true
+	if open == nil || close == nil {
+		return nil, nil, false
+	}
+	o, c := strings.TrimSpace(*open), strings.TrimSpace(*close)
+	if !validClock(o) || !validClock(c) || o == c {
+		return nil, nil, false
+	}
+	return &o, &c, true
 }
 
 // createStore creates a vendor owned by the calling seller (or a super admin naming sellerId). The
@@ -447,9 +455,9 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "platform fee is outside the allowed range for this app")
 		return
 	}
-	restockQty, restockEta, restockOK := restockInput(req.RestockQty, req.RestockEtaMinutes)
-	if !restockOK {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "restock defaults are out of range")
+	openTime, closeTime, windowOK := activeWindow(req.OpenTime, req.CloseTime)
+	if !windowOK {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "active hours need an opening and a closing time (HH:MM)")
 		return
 	}
 	if !scheduleLeadValid(req.ScheduleLeadTimeMinutes) || !validScheduleSlots(req.ScheduleSlots) {
@@ -505,7 +513,7 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 	}
 	store, err := h.repo.CreateStore(r.Context(), sellerID, stateCode, VendorInput{
 		Name: req.Name, NameTA: trimOpt(req.NameTA), DescTA: trimOpt(req.DescTA),
-		App: req.App, Address: req.Address, Phone: req.Phone, Hours: req.Hours,
+		App: req.App, Address: req.Address, Phone: req.Phone, 
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: req.FSSAINumber,
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),
@@ -513,13 +521,12 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 		DrugLicenseCertAssetID:  strings.TrimSpace(req.DrugLicenseAssetID),
 		IsVeg:                   req.IsVeg,
 		IsLive:                  req.IsLive,
-		RestockQty:              restockQty,
-		RestockEtaMinutes:       restockEta,
+		OpenTime:                openTime,
+		CloseTime:               closeTime,
 		InstantDelivery:         req.InstantDelivery,
 		AcceptsScheduledOrders:  req.AcceptsScheduledOrders,
 		ScheduleLeadTimeMinutes: req.ScheduleLeadTimeMinutes,
 		ScheduleSlots:           req.ScheduleSlots,
-		ComplianceDefaults:      req.ComplianceDefaults,
 	})
 	if err != nil {
 		if errors.Is(err, ErrVendorExists) {
@@ -604,9 +611,9 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	restockQty, restockEta, restockOK := restockInput(req.RestockQty, req.RestockEtaMinutes)
-	if !restockOK {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "restock defaults are out of range")
+	openTime, closeTime, windowOK := activeWindow(req.OpenTime, req.CloseTime)
+	if !windowOK {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "active hours need an opening and a closing time (HH:MM)")
 		return
 	}
 	if !scheduleLeadValid(req.ScheduleLeadTimeMinutes) || !validScheduleSlots(req.ScheduleSlots) {
@@ -633,7 +640,7 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 	}
 	store, ok, err := h.repo.UpdateStore(r.Context(), id, sellerID, district, VendorInput{
 		Name: req.Name, NameTA: trimOpt(req.NameTA), DescTA: trimOpt(req.DescTA),
-		Address: req.Address, Phone: req.Phone, Hours: req.Hours,
+		Address: req.Address, Phone: req.Phone, 
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: strings.TrimSpace(req.FSSAINumber),
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),
@@ -641,13 +648,12 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		DrugLicenseCertAssetID:  strings.TrimSpace(req.DrugLicenseAssetID),
 		IsVeg:                   req.IsVeg,
 		IsLive:                  req.IsLive,
-		RestockQty:              restockQty,
-		RestockEtaMinutes:       restockEta,
+		OpenTime:                openTime,
+		CloseTime:               closeTime,
 		InstantDelivery:         req.InstantDelivery,
 		AcceptsScheduledOrders:  req.AcceptsScheduledOrders,
 		ScheduleLeadTimeMinutes: req.ScheduleLeadTimeMinutes,
 		ScheduleSlots:           req.ScheduleSlots,
-		ComplianceDefaults:      req.ComplianceDefaults,
 	})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "vendor_update_failed", "could not update vendor")

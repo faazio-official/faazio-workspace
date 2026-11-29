@@ -1,9 +1,12 @@
 /**
- * Store open/closed derivation from the free-text `hours` string.
+ * Store open/closed derivation.
  *
- * The backend stores hours as display text (e.g. `10 AM – 9 PM`, `5 PM – 3 AM`). Until a
- * structured open-hours field exists, parse the common single-range formats locally and return
- * `unknown` for anything else — never guess. An overnight range (`5 PM – 3 AM`) is handled.
+ * Two sources, in this order of trust:
+ * - `openTime`/`closeTime` (0155) — the structured IST window the gateway enforces. This is what
+ *   the customer cards key the closed/greyscale state off (`isStoreOpenNow`).
+ * - the free-text `hours` string (`10 AM – 9 PM`, `5 PM – 3 AM`) — the older display text, parsed
+ *   only for surfaces that have no structured window (`getStoreOpenStatus`). Unrecognised text is
+ *   `unknown`, never guessed; an overnight range (`5 PM – 3 AM`) is handled.
  */
 
 export type StoreOpenStatus = 'open' | 'closed' | 'unknown';
@@ -58,4 +61,45 @@ export function getStoreOpenStatus(hours?: string, now: Date = new Date()): Stor
     }
   }
   return 'closed';
+}
+
+export interface StoreHours {
+  openTime?: string;
+  closeTime?: string;
+}
+
+const IST_OFFSET_MINUTES = 5 * 60 + 30;
+
+function clockMinutes(clock?: string): number | null {
+  if (!clock || clock.length !== 5 || clock[2] !== ':') return null;
+  const h = Number(clock.slice(0, 2));
+  const m = Number(clock.slice(3));
+  if (!Number.isInteger(h) || !Number.isInteger(m)) return null;
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+/** Minutes past midnight in IST, independent of the device timezone (travellers included). */
+function istMinutes(now: Date): number {
+  return (now.getUTCHours() * 60 + now.getUTCMinutes() + IST_OFFSET_MINUTES) % (24 * 60);
+}
+
+/**
+ * True when the shop accepts orders at `now` (default: right now). Mirrors the gateway's
+ * `internal/directory.StoreOpenNow` rule (IST, wrap-around for overnight windows); absent or
+ * unparseable clocks mean "always open" — never invent a closure.
+ */
+export function isStoreOpenNow(hours: StoreHours, now: Date = new Date()): boolean {
+  const open = clockMinutes(hours.openTime);
+  const close = clockMinutes(hours.closeTime);
+  if (open === null || close === null || open === close) return true;
+  const current = istMinutes(now);
+  if (open < close) return current >= open && current < close;
+  return current >= open || current < close;
+}
+
+/** Display clock for a closed card ("09:00 – 21:00"), or '' when the shop has no window. */
+export function storeHoursLabel(hours: StoreHours): string {
+  if (!hours.openTime || !hours.closeTime) return '';
+  return `${hours.openTime} – ${hours.closeTime}`;
 }

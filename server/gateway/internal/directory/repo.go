@@ -6,10 +6,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,7 +40,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        cover_image, cover_image_key, emoji, desc_text, offer_tag, is_veg, address, phone, hours,
        coalesce(state_code,''), latitude, longitude, null::float8 as distance_km,
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots
+       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+       coalesce(open_time::text,''), coalesce(close_time::text,'')
 from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
@@ -50,7 +51,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        cover_image, cover_image_key, emoji, desc_text, offer_tag, is_veg, null::text as address, null::text as phone, hours,
        coalesce(state_code,''), latitude, longitude, null::float8 as distance_km,
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots
+       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+       coalesce(open_time::text,''), coalesce(close_time::text,'')
 from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
@@ -135,7 +137,8 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		           cos(radians($1)) * cos(radians(latitude)) * cos(radians(longitude) - radians($2))
 		       )))) as distance_km,
 		       coalesce(name_ta, ''), coalesce(desc_text_ta, ''), true as is_live,
-		       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots
+		       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+		       coalesce(open_time::text,''), coalesce(close_time::text,'')
 		from directory.stores
 		where is_live
 		  and latitude is not null and longitude is not null
@@ -284,7 +287,8 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 const venueListSelect = `
 select id, app::text, name, rating, cover_image, categories,
        null::text as address, null::text as phone, hours, coalesce(name_ta, ''),
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots
+       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+       coalesce(open_time::text,''), coalesce(close_time::text,'')
 from directory.dining_venues`
 
 // Venues returns dining venues for one app (empty app = all), best-rated first. This is the list
@@ -310,7 +314,8 @@ func (r *Repo) Venues(ctx context.Context, app string) ([]contracts.Venue, error
 			hours   *string
 		)
 		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
-			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots); err != nil {
+			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
+			&v.OpenTime, &v.CloseTime); err != nil {
 			return nil, err
 		}
 		v.Rating = rating
@@ -326,7 +331,8 @@ func (r *Repo) Venues(ctx context.Context, app string) ([]contracts.Venue, error
 // projection instead so PII is never fetched for an anon cache entry.
 const venueSelect = `
 select id, app::text, name, rating, cover_image, categories, address, phone, hours, coalesce(name_ta, ''),
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots
+       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+       coalesce(open_time::text,''), coalesce(close_time::text,'')
 from directory.dining_venues`
 
 // VenueByID returns one dining venue (full projection). Public callers must redact before caching.
@@ -349,7 +355,8 @@ func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool,
 			hours   *string
 		)
 		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
-			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots); err != nil {
+			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
+			&v.OpenTime, &v.CloseTime); err != nil {
 			return contracts.Venue{}, false, err
 		}
 		v.Rating = rating
@@ -389,6 +396,7 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&offerTag, &isVeg, &address, &phone, &hours, &s.StateCode,
 			&lat, &lng, &distance, &s.NameTA, &s.DescTA, &s.IsLive,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
+			&s.OpenTime, &s.CloseTime,
 		); err != nil {
 			return nil, err
 		}
@@ -457,14 +465,14 @@ type SellerStore struct {
 	// portal reads it back to show whether the shop is actually routable.
 	Latitude  *float64 `json:"latitude,omitempty"`
 	Longitude *float64 `json:"longitude,omitempty"`
-	// Per-shop restock defaults (0123): the quantity and ETA the inventory console applies when a
-	// retail SKU is turned back on. A mart restocking a sack and a pharmacy restocking a strip do not
-	// share a unit count, so these belong to the shop rather than the client bundle.
-	RestockQty        int `json:"restockQty"`
-	RestockEtaMinutes int `json:"restockEtaMinutes"`
-	// ComplianceDefaults is the seller's saved legal-metrology profile (0137): country of origin,
-	// manufacturer/packer, return policy. Used to prefill a new listing.
-	ComplianceDefaults json.RawMessage `json:"complianceDefaults,omitempty"`
+	// Active hours (0155): the local clock window the store accepts orders in. MART / FOOD / PHARMA
+	// reject an order outside it, and the customer app greys the store's cards. Hours is the display
+	// copy the gateway derives from the window; it is not the authority.
+	OpenTime  string `json:"openTime"`
+	CloseTime string `json:"closeTime"`
+	// IsOpen is computed from the window at read time (IST). The portal shows it under the live
+	// toggle so a seller can see whether customers can actually order right now.
+	IsOpen bool `json:"isOpen"`
 }
 
 // MenuOrVenueSeller resolves the seller that owns a menu row's venue. Ownership derives through the
@@ -533,12 +541,14 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.FSSAINumber, &s.FSSAICertKey, &s.FSSAICertAssetID,
 			&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
 			&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
-			&s.RestockQty, &s.RestockEtaMinutes, &s.ComplianceDefaults,
+			&s.OpenTime, &s.CloseTime,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10
 		s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+		s.Hours = s.OpenTime + " – " + s.CloseTime
+		s.IsOpen = StoreOpenNow(s.OpenTime, s.CloseTime, time.Now())
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -613,13 +623,46 @@ func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, a
 
 // sellerStoreColumns is the shared projection for vendor writes (CreateStore/UpdateStore/SetStoreFee).
 // The pin is included so the portal can tell whether a shop is routable and pre-fill its picker.
+// StoreOpenNow reports whether a store is inside its active hours. open/close are local IST clocks
+// (HH:MM, migration 0155); a close earlier than open means an overnight window (20:00–02:00). A
+// malformed or missing window is treated as open so a data gap never blackholes an order.
+func StoreOpenNow(open, close string, now time.Time) bool {
+	openM, okOpen := clockMinutes(open)
+	closeM, okClose := clockMinutes(close)
+	if !okOpen || !okClose || openM == closeM {
+		return true
+	}
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		ist = time.FixedZone("IST", 5*3600+1800)
+	}
+	local := now.In(ist)
+	nowM := local.Hour()*60 + local.Minute()
+	if openM < closeM {
+		return nowM >= openM && nowM < closeM
+	}
+	return nowM >= openM || nowM < closeM
+}
+
+func clockMinutes(clock string) (int, bool) {
+	if len(clock) != 5 || clock[2] != ':' {
+		return 0, false
+	}
+	h, errH := strconv.Atoi(clock[:2])
+	m, errM := strconv.Atoi(clock[3:])
+	if errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
 const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''), coalesce(s.state_code,''),
 	coalesce(s.address,''), coalesce(s.phone,''), coalesce(s.hours,''), coalesce(s.delivery_time,''),
 	coalesce(s.is_veg,false), s.is_live, s.rating, s.updated_at, s.platform_fee_pct, coalesce(s.seller_category_id,''),
 	coalesce(s.fssai_number,''), coalesce(s.fssai_cert_key,''), coalesce(s.fssai_cert_asset_id,''),
 	coalesce(s.drug_license_number,''), coalesce(s.drug_license_cert_key,''), coalesce(s.drug_license_cert_asset_id,''),
 	coalesce(s.name_ta,''), coalesce(s.desc_text_ta,''), s.latitude, s.longitude,
-	s.restock_qty, s.restock_eta_minutes, s.compliance_defaults,
+	coalesce(s.open_time,'09:00'), coalesce(s.close_time,'21:00'),
 	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
@@ -632,12 +675,14 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.FSSAINumber, &s.FSSAICertKey, &s.FSSAICertAssetID,
 		&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
 		&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
-		&s.RestockQty, &s.RestockEtaMinutes, &s.ComplianceDefaults,
+		&s.OpenTime, &s.CloseTime,
 		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	s.Hours = s.OpenTime + " – " + s.CloseTime
+	s.IsOpen = StoreOpenNow(s.OpenTime, s.CloseTime, time.Now())
 	return s, nil
 }
 
@@ -652,7 +697,6 @@ type VendorInput struct {
 	StateCode string
 	Address   string
 	Phone     string
-	Hours     string
 	Latitude  *float64
 	Longitude *float64
 	// PlatformFeePct 0 means "keep existing" on update; on create 0 falls back to the default.
@@ -670,19 +714,16 @@ type VendorInput struct {
 	// to false on create.
 	IsVeg  *bool
 	IsLive *bool
-	// Restock defaults (0123). RestockQty 0 keeps the current value on update and falls back to 10 on
-	// create (a restock quantity of 0 is meaningless). RestockEtaMinutes is negative when unset — 0 is
-	// a real value ("ready now"), so it cannot double as the "keep" sentinel.
-	RestockQty        int
-	RestockEtaMinutes int
+	// Active hours (0155). Both nil keeps the stored window on update (create falls back to the
+	// 09:00–21:00 schema default). `hours` is derived from them by the repo, never supplied.
+	OpenTime  *string
+	CloseTime *string
 	// Advance-order availability (0142). nil booleans/lead time keep the stored value; a nil slots
 	// slice keeps the stored slots, an empty slice clears them.
 	InstantDelivery         *bool
 	AcceptsScheduledOrders  *bool
 	ScheduleLeadTimeMinutes *int
 	ScheduleSlots           []string
-	// ComplianceDefaults replaces the saved profile when non-nil (nil keeps the stored value).
-	ComplianceDefaults json.RawMessage
 }
 
 // ErrVendorExists reports a second vendor for an account. Faazio is one-account-one-vendor
@@ -724,17 +765,18 @@ func (r *Repo) CreateStore(ctx context.Context, sellerID, stateCode string, in V
 		  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
 		   platform_fee_pct, seller_category_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id, is_veg, is_live,
-		   name_ta, desc_text_ta, restock_qty, restock_eta_minutes,
+		   name_ta, desc_text_ta, open_time, close_time,
 		   instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots)
-		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-		        $9, $10, $11, nullif($12,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-		        coalesce(nullif($23,0), 10), case when $24 <= 0 then 30 else $24 end,
-		        coalesce($25, true), coalesce($26, false), coalesce($27, 60), coalesce($28, '{}'::text[]))
+		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''),
+		        coalesce($22,'09:00') || ' – ' || coalesce($23,'21:00'),
+		        $8, $9, $10, nullif($11,''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+		        coalesce($22,'09:00'), coalesce($23,'21:00'),
+		        coalesce($24, true), coalesce($25, false), coalesce($26, 60), coalesce($27, '{}'::text[]))
 		returning `+sellerStoreColumns,
-		"store-"+storeID(), in.App, in.Name, sellerID, stateCode, in.Address, in.Phone, in.Hours,
+		"store-"+storeID(), in.App, in.Name, sellerID, stateCode, in.Address, in.Phone,
 		in.Latitude, in.Longitude, fee, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey,
 		in.FSSAICertAssetID, in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID,
-		veg, live, in.NameTA, in.DescTA, in.RestockQty, in.RestockEtaMinutes,
+		veg, live, in.NameTA, in.DescTA, in.OpenTime, in.CloseTime,
 		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots))
 }
 
@@ -750,7 +792,9 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		  name = coalesce(nullif($3,''), s.name),
 		  address = coalesce(nullif($4,''), s.address),
 		  phone = coalesce(nullif($5,''), s.phone),
-		  hours = coalesce(nullif($6,''), s.hours),
+		  open_time = coalesce($6, s.open_time),
+		  close_time = coalesce($22, s.close_time),
+		  hours = coalesce($6, s.open_time) || ' – ' || coalesce($22, s.close_time),
 		  latitude = coalesce($7, s.latitude),
 		  longitude = coalesce($8, s.longitude),
 		  platform_fee_pct = case when $9 = 0 then s.platform_fee_pct else $9 end,
@@ -765,13 +809,10 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		  is_veg = coalesce($21, s.is_veg),
 		  name_ta = coalesce($19, s.name_ta),
 		  desc_text_ta = coalesce($20, s.desc_text_ta),
-		  restock_qty = case when $23 = 0 then s.restock_qty else $23 end,
-		  restock_eta_minutes = case when $24 < 0 then s.restock_eta_minutes else $24 end,
-		  compliance_defaults = coalesce($25, s.compliance_defaults),
-		  instant_delivery = coalesce($26, s.instant_delivery),
-		  accepts_scheduled_orders = coalesce($27, s.accepts_scheduled_orders),
-		  schedule_lead_time_minutes = coalesce($28, s.schedule_lead_time_minutes),
-		  schedule_slots = coalesce($29, s.schedule_slots),
+		  instant_delivery = coalesce($23, s.instant_delivery),
+		  accepts_scheduled_orders = coalesce($24, s.accepts_scheduled_orders),
+		  schedule_lead_time_minutes = coalesce($25, s.schedule_lead_time_minutes),
+		  schedule_slots = coalesce($26, s.schedule_slots),
 		  updated_at = now()
 		 where s.id = $1 and (
 		       ($2 <> '' and s.seller_id = $2) or
@@ -780,10 +821,10 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		           where se.seller_id = s.seller_id and se.district_code = $18)) or
 		       ($2 = '' and $18 = ''))
 		 returning `+sellerStoreColumns,
-		id, sellerID, in.Name, in.Address, in.Phone, in.Hours, in.Latitude, in.Longitude,
+		id, sellerID, in.Name, in.Address, in.Phone, in.OpenTime, in.Latitude, in.Longitude,
 		in.PlatformFeePct, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey, in.FSSAICertAssetID,
 		in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID, in.IsLive, district,
-		in.NameTA, in.DescTA, in.IsVeg, in.RestockQty, in.RestockEtaMinutes, in.ComplianceDefaults,
+		in.NameTA, in.DescTA, in.IsVeg, in.CloseTime,
 		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -799,9 +840,13 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 			   set instant_delivery = $2,
 			       accepts_scheduled_orders = $3,
 			       schedule_lead_time_minutes = $4,
-			       schedule_slots = $5
+			       schedule_slots = $5,
+			       open_time = $6,
+			       close_time = $7,
+			       hours = $6 || ' – ' || $7
 			 where id = $1`,
-			id, s.InstantDelivery, s.AcceptsScheduledOrders, s.ScheduleLeadTimeMinutes, s.ScheduleSlots); syncErr != nil {
+			id, s.InstantDelivery, s.AcceptsScheduledOrders, s.ScheduleLeadTimeMinutes, s.ScheduleSlots,
+			s.OpenTime, s.CloseTime); syncErr != nil {
 			return SellerStore{}, false, syncErr
 		}
 	}

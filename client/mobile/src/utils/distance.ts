@@ -31,9 +31,16 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Short, human label: "450 m", "1.8 km". Zero/unknown → empty string. */
+/**
+ * Beyond this radius a distance label stops meaning anything: a shop 600 km away is not "near you",
+ * it is a coverage gap. We hide the label instead of printing a number nobody can act on (the value
+ * is still kept for ordering, so genuinely nearer shops still sort first).
+ */
+export const MAX_DISPLAY_KM = 20;
+
+/** Short, human label: "450 m", "1.8 km". Unknown or beyond {@link MAX_DISPLAY_KM} → empty string. */
 export function formatDistanceKm(km: number | undefined): string {
-  if (km === undefined || !Number.isFinite(km) || km < 0) return '';
+  if (km === undefined || !Number.isFinite(km) || km < 0 || km > MAX_DISPLAY_KM) return '';
   if (km < 1) return `${Math.max(10, Math.round((km * 1000) / 10) * 10)} m`;
   return `${km.toFixed(1)} km`;
 }

@@ -15,6 +15,7 @@ import type { CardVariant } from '@data/schema';
 import AppText from '@/components/AppText';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 
 interface ProductCardBaseProps {
   product: Product;
@@ -64,6 +65,9 @@ const ProductCardBase = memo(function ProductCardBase({
 }: ProductCardBaseProps) {
   const tokens = brandTokens[appBrand];
   const language = useLanguageStore((s) => s.language);
+  // Closed shop (0155): grey the item card and hide its add control; the windows come from the
+  // same reads that produced the products (storeHoursStore).
+  const closed = useStoreClosed(product.storeId);
   const displayName = localizedName(product, language);
   const displayDesc = localizedDesc(product, language);
   const isRail = variant === 'rail' || variant === 'flash';
@@ -105,7 +109,12 @@ const ProductCardBase = memo(function ProductCardBase({
             contentFit="cover"
             cachePolicy="memory-disk"
             transition={120}
-            style={[styles.image, isGrid2 || isRail ? { aspectRatio: imageAspect } : { height: imageH }, roundedImageBottom && { borderBottomLeftRadius: ms(16), borderBottomRightRadius: ms(16) }]}
+            style={[
+              styles.image,
+              closed ? styles.imageClosed : null,
+              isGrid2 || isRail ? { aspectRatio: imageAspect } : { height: imageH },
+              roundedImageBottom && { borderBottomLeftRadius: ms(16), borderBottomRightRadius: ms(16) },
+            ]}
           />
         ) : (
           <View
@@ -122,6 +131,11 @@ const ProductCardBase = memo(function ProductCardBase({
         {showBadge && product.badge && (
           <View style={[styles.badge, { backgroundColor: resolveBadgeBg(product.badgeBg) }]}>
             <AppText style={styles.badgeText}>{product.badge}</AppText>
+          </View>
+        )}
+        {closed && (
+          <View style={styles.closedBadge}>
+            <AppText style={styles.closedBadgeText}>Closed</AppText>
           </View>
         )}
         {showHeart && (
@@ -249,8 +263,8 @@ const ProductCardBase = memo(function ProductCardBase({
                     )}
                   </>
                 )}
-                {showAddButton && <View style={{ flex: 1 }} />}
-                {showAddButton && (
+                {showAddButton && !closed && <View style={{ flex: 1 }} />}
+                {showAddButton && !closed && (
                   <AddToCartControl
                     quantity={quantity}
                     onAdd={() => onAdd?.(product)}
@@ -278,6 +292,18 @@ export default ProductCardBase;
 const styles = StyleSheet.create({
   imageWrap: { position: 'relative' },
   image: { width: '100%', backgroundColor: '#e2e8f0' },
+  /** Closed shop (0155): true greyscale (RN `filter`, New Architecture) plus a dim fallback. */
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
+  closedBadge: {
+    position: 'absolute',
+    top: vs(6),
+    right: hs(6),
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
+  },
+  closedBadgeText: { fontSize: ms(10), fontWeight: '700', color: '#ffffff' },
   imageFallback: { alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: vs(6), left: hs(6), paddingHorizontal: hs(6), paddingVertical: vs(2), borderRadius: ms(4) },
   badgeText: { fontSize: ms(11), fontWeight: '600', color: '#ffffff' },

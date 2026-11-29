@@ -626,10 +626,18 @@ display-only translations authored by the seller portal (`POST /seller/stores`,
 `PUT /seller/stores/{id}`) and validated Tamil-only by `locale.IsTamilText`. The public
 `GET /stores` projection and the seller list both carry them; `''` → the app renders `name`.
 
-**Compliance defaults (`0137`):** `directory.stores.compliance_defaults jsonb` stores the saved
-legal-metrology profile (country of origin, manufacturer/packer, shelf life, storage, return policy)
-used to prefill a new listing. Per shop because the legal seller entity and FSSAI/drug licence are per
-shop; the seller portal reads/writes it through `GET /seller/stores` / `PUT /seller/stores/{id}`.
+**Compliance defaults (`0137`):** **Dropped (`0156`).** `directory.stores.compliance_defaults` and
+its portal block are removed; new listings type the legal-metrology fields directly.
+
+**Active hours (`0155`):** `open_time TIME NOT NULL DEFAULT '09:00'` and `close_time TIME NOT NULL
+DEFAULT '21:00'` on `directory.stores` — the IST window the shop accepts orders in. The seller portal
+edits them on `/seller/stores` (the gateway derives the display `hours` string and the store list
+exposes `isOpen`); the gateway mirrors them to the paired `directory.dining_venues` row, and
+`CreateOrder` rejects orders outside the window with `409 store_closed`. The public store/venue
+projections carry `openTime`/`closeTime`; the customer app greys closed shops' store and item cards
+(`client/mobile/src/utils/storeHours.ts` mirrors the IST rule) and the API client registers the
+windows in `state/storeHoursStore.ts`. `0155` also drops the unused restock columns
+(`restock_units`, `restock_eta_minutes`).
 
 **Order availability (`0142`):** `instant_delivery BOOLEAN NOT NULL DEFAULT true`,
 `accepts_scheduled_orders BOOLEAN NOT NULL DEFAULT false`,

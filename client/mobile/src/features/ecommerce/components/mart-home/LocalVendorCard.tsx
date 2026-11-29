@@ -9,6 +9,7 @@ import { brandRamp } from '@/theme/brandTokens';
 import type { StoreProfile } from '@data/types';
 import MartImage from './MartImage';
 import { formatRating } from '@/components/shared/format';
+import { isStoreOpenNow, storeHoursLabel } from '@/utils/storeHours';
 
 const IMG_SIZE = 96;
 /** Mart anchor. `base` is a fill only — it cannot carry text or sit on white. */
@@ -27,6 +28,8 @@ const LocalVendorCard = memo(function LocalVendorCard({
 }: LocalVendorCardProps) {
   const language = useLanguageStore((s) => s.language);
   const storeName = localizedName(store, language);
+  const closed = !isStoreOpenNow(store);
+  const hoursLabel = storeHoursLabel(store);
 
   return (
     <TouchableOpacity
@@ -34,17 +37,25 @@ const LocalVendorCard = memo(function LocalVendorCard({
       onPress={() => onPress?.(store)}
       activeOpacity={0.94}
       accessibilityRole="button"
-      accessibilityLabel={`${storeName}, ${store.distance}`}
+      accessibilityLabel={`${storeName}, ${store.distance}${closed ? ', closed' : ''}`}
     >
       <View style={styles.imageWrap}>
-        <MartImage uri={store.coverImage} style={styles.image} />
+        <MartImage
+          uri={store.coverImage}
+          style={closed ? [styles.image, styles.imageClosed] : styles.image}
+        />
         <View style={styles.distanceBadge}>
           <MapPin size={ms(9)} color="#FFFFFF" strokeWidth={2.4} />
           <AppText style={styles.distanceText}>{store.distance}</AppText>
         </View>
+        {closed ? (
+          <View style={styles.closedBadge}>
+            <AppText style={styles.closedBadgeText}>Closed</AppText>
+          </View>
+        ) : null}
       </View>
       <View style={styles.body}>
-        <AppText style={styles.name} numberOfLines={1}>
+        <AppText style={[styles.name, closed ? styles.textClosed : null]} numberOfLines={1}>
           {storeName}
         </AppText>
         <View style={styles.metaRow}>
@@ -63,8 +74,16 @@ const LocalVendorCard = memo(function LocalVendorCard({
           </AppText>
         ) : null}
         <View style={styles.ctaRow}>
-          <AppText style={styles.ctaText}>Visit Store</AppText>
-          <ChevronRight size={ms(14)} color={MART_INK} strokeWidth={2.6} />
+          {closed ? (
+            <AppText style={styles.closedNote} numberOfLines={1}>
+              {hoursLabel ? `Closed · ${hoursLabel}` : 'Closed now'}
+            </AppText>
+          ) : (
+            <>
+              <AppText style={styles.ctaText}>Visit Store</AppText>
+              <ChevronRight size={ms(14)} color={MART_INK} strokeWidth={2.6} />
+            </>
+          )}
         </View>
       </View>
     </TouchableOpacity>
@@ -94,6 +113,34 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: '100%',
+  },
+  /** Closed shop: true greyscale (RN `filter`, New Architecture) plus a dim for older devices. */
+  imageClosed: {
+    filter: [{ grayscale: 1 }],
+    opacity: 0.6,
+  },
+  closedBadge: {
+    position: 'absolute',
+    top: vs(6),
+    right: hs(6),
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
+  },
+  closedBadgeText: {
+    fontSize: ms(9),
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.3,
+  },
+  closedNote: {
+    fontSize: ms(10),
+    fontWeight: '600',
+    color: '#8A8A8A',
+  },
+  textClosed: {
+    color: '#8A8A8A',
   },
   distanceBadge: {
     position: 'absolute',

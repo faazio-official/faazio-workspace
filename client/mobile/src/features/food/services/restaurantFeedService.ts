@@ -72,6 +72,8 @@ function venueToRestaurant(v: Venue): FoodRestaurant {
     acceptsScheduledOrders: v.acceptsScheduledOrders ?? false,
     scheduleLeadTimeMinutes: v.scheduleLeadTimeMinutes ?? 60,
     scheduleSlots: v.scheduleSlots ?? [],
+    openTime: v.openTime,
+    closeTime: v.closeTime,
   };
 }
 
@@ -104,6 +106,8 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
     acceptsScheduledOrders: s.acceptsScheduledOrders ?? false,
     scheduleLeadTimeMinutes: s.scheduleLeadTimeMinutes ?? 60,
     scheduleSlots: s.scheduleSlots ?? [],
+    openTime: s.openTime,
+    closeTime: s.closeTime,
   };
 }
 

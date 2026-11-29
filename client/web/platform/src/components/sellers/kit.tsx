@@ -5,9 +5,10 @@
 // takes RUPEE float — pages convert paisa with `paisa / 100` or use formatINR() instead.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, Menu as MenuIcon, Package, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeft, Languages, Menu as MenuIcon, Package, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
 import { sectorChip, sectorLabel } from "@/lib/sector";
 import type { Sector } from "@/data/types";
 
@@ -376,7 +377,7 @@ export function TextField({
   label: string;
   value: string;
   onChange: (v: string) => void;
-  placeholder?: string;
+  placeholder?: string | undefined;
   type?: string;
   disabled?: boolean;
   /** BCP-47 tag for the input text (e.g. `ta`), so the browser picks a script-capable font. */
@@ -400,3 +401,56 @@ export function TextField({
 
 export const inr = (n: number) =>
   "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+
+/**
+ * A Tamil-only field with a Latin input beside it, for sellers typing on an English keyboard.
+ * Typing in the Latin box transliterates into the field (local, offline); the field itself stays
+ * editable so the seller can fix a spelling the phonetics cannot know. The gateway still validates
+ * Tamil-only, so this never lets Latin text through.
+ */
+export function TamilTextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  const [latin, setLatin] = useState("");
+  return (
+    <div>
+      <TextField label={label} value={value} lang="ta" placeholder={placeholder} onChange={onChange} />
+      <label className="-mt-1 block pb-2">
+        <span className="mb-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+          <Languages className="h-3 w-3" aria-hidden />
+          Type in English — converts to Tamil as you type
+        </span>
+        <input
+          value={latin}
+          placeholder="e.g. pazham"
+          onChange={(e) => {
+            setLatin(e.target.value);
+            onChange(transliterateTa(e.target.value));
+          }}
+          className="w-full rounded-xl border border-dashed border-border bg-card px-3 py-2 text-[16px] outline-none focus:border-info md:text-sm"
+        />
+        {value && hasLatinLetters(value) ? (
+          <button
+            type="button"
+            onClick={() => {
+              const converted = transliterateTa(value);
+              setLatin("");
+              onChange(converted);
+            }}
+            className="mt-1 text-[11px] font-semibold text-info"
+          >
+            Convert English letters to Tamil
+          </button>
+        ) : null}
+      </label>
+    </div>
+  );
+}

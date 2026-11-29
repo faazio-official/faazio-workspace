@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { RefreshCw } from 'lucide-react-native';
 import { AppImage } from './AppImage';
+import { SkeletonBlock } from './Skeleton';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
 import { HEADER_RAIL_PAGE_SIZE, usePagedRail } from '@/hooks/usePagedRail';
@@ -101,8 +102,19 @@ const HeaderCategoryRail = memo(function HeaderCategoryRail({
   }, [available, onAvailabilityChange]);
 
   if (!loaded) {
-    // Reserve the rail height through the first fetch so the header does not jump open.
-    return <View style={styles.scroll} />;
+    // Reserve the rail height through the first fetch and paint pill placeholders, so the header is
+    // skeletal instead of a blank band while the splash-warmed read lands.
+    return (
+      <View
+        style={[styles.scroll, styles.skeletonRow]}
+        accessibilityRole="progressbar"
+        accessibilityLabel="Loading categories"
+      >
+        {[hs(66), hs(78), hs(58), hs(72)].map((width, index) => (
+          <SkeletonBlock key={index} width={width} height={vs(30)} radius={vs(15)} />
+        ))}
+      </View>
+    );
   }
 
   if (items.length === 0) {
@@ -177,6 +189,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(2),
     gap: hs(8),
     alignItems: 'center',
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(8),
+    paddingHorizontal: hs(2),
   },
   chip: {
     minHeight: vs(30),

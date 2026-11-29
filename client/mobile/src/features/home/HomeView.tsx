@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SPACE } from '@/theme/spacing';
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
@@ -149,6 +149,17 @@ export default function HomeView({
   // made content travel faster than the finger (the "surge" while panning down).
   const DAMPING = 1.0;
 
+  // Pull-to-refresh must be a pull, not a fling. A fast swipe to the top rubber-bands past the top
+  // and the native control fires onRefresh, which used to reload the feed mid-gesture. We only
+  // honour a refresh that started with the finger already at the top: a fling that reaches the top
+  // began mid-list, so its drag never arms this.
+  const pullArmed = useRef(false);
+  const guardedRefresh = useCallback(() => {
+    if (!pullArmed.current) return;
+    pullArmed.current = false;
+    refresh();
+  }, [refresh]);
+
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (e) => {
       const y = e.contentOffset.y;
@@ -254,10 +265,16 @@ export default function HomeView({
       showsVerticalScrollIndicator={false}
       onScroll={scrollHandler}
       scrollEventThrottle={16}
+      onScrollBeginDrag={(e) => {
+        pullArmed.current = e.nativeEvent.contentOffset.y <= 0;
+      }}
+      onScrollEndDrag={() => {
+        if (scrollY.value > 0) pullArmed.current = false;
+      }}
       refreshControl={
         <AppRefreshControl
           refreshing={refreshing}
-          onRefresh={refresh}
+          onRefresh={guardedRefresh}
           progressViewOffset={contentPaddingTop}
         />
       }

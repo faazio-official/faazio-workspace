@@ -23,6 +23,9 @@ export interface FoodRestaurant {
   acceptsScheduledOrders?: boolean;
   scheduleLeadTimeMinutes?: number;
   scheduleSlots?: string[];
+  /** Active hours (0155), `HH:MM` in IST; a closed kitchen's cards render greyscale. */
+  openTime?: string;
+  closeTime?: string;
 }
 
 export interface FoodType {

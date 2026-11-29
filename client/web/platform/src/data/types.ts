@@ -226,8 +226,6 @@ export interface SellerVendorRecord {
   photoAssetIds?: string[] | undefined;
   /** CDN URLs resolved from photoKeys by the gateway on read. */
   photoUrls?: string[] | undefined;
-  /** Saved legal-metrology defaults used to prefill a new listing (0137). */
-  complianceDefaults?: LegalMetrology | undefined;
 }
 
 /** One-time SELLER portal login minted when an application is approved (never persisted client-side). */
