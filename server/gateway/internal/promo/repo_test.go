@@ -345,19 +345,23 @@ func TestProductInSellerStoreSectorGuard(t *testing.T) {
 	ctx := context.Background()
 
 	sellerID := "sel-optin-" + shortID()
+	foodSellerID := "sel-optin-food-" + shortID()
 	if _, err := pool.Exec(ctx, `
 		insert into sellers.sellers (seller_id, owner_name, state_code)
-		values ($1,'O','TN')`, sellerID); err != nil {
-		t.Fatalf("seed seller: %v", err)
+		values ($1,'O','TN'), ($2,'O','TN')`, sellerID, foodSellerID); err != nil {
+		t.Fatalf("seed sellers: %v", err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id=$1`, sellerID) })
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = any($1)`,
+			[]string{sellerID, foodSellerID})
+	})
 
 	martID := "store-mart-" + shortID()
 	foodID := "store-food-" + shortID()
 	if _, err := pool.Exec(ctx, `
 		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Guard Mart',$3,'TN'), ($2,'FOOD','Guard Food',$3,'TN')`,
-		martID, foodID, sellerID); err != nil {
+		values ($1,'MART','Guard Mart',$3,'TN'), ($2,'FOOD','Guard Food',$4,'TN')`,
+		martID, foodID, sellerID, foodSellerID); err != nil {
 		t.Fatalf("seed stores: %v", err)
 	}
 	t.Cleanup(func() {
@@ -378,17 +382,19 @@ func TestProductInSellerStoreSectorGuard(t *testing.T) {
 	cases := []struct {
 		name      string
 		productID string
+		sellerID  string
 		storeID   string
 		want      bool
 	}{
-		{"same store, matching sector", martProduct, martID, true},
-		{"no store named, matching sector", martProduct, "", true},
-		{"cross-sector product on mart store", foodProduct, martID, false},
-		{"cross-sector product on food store", martProduct, foodID, false},
-		{"product from the other store", foodProduct, martID, false},
+		{"same store, matching sector", martProduct, sellerID, martID, true},
+		{"no store named, matching sector", martProduct, sellerID, "", true},
+		{"cross-sector product on mart store", foodProduct, sellerID, martID, false},
+		{"cross-sector product on food store", martProduct, foodSellerID, foodID, false},
+		{"product from the other store", foodProduct, sellerID, martID, false},
+		{"other seller's store", martProduct, foodSellerID, "", false},
 	}
 	for _, tc := range cases {
-		got, err := repo.ProductInSellerStore(ctx, tc.productID, sellerID, tc.storeID)
+		got, err := repo.ProductInSellerStore(ctx, tc.productID, tc.sellerID, tc.storeID)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

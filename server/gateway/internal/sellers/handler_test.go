@@ -68,7 +68,7 @@ func TestSellerRoleGating(t *testing.T) {
 
 	// Onboarding (any authenticated caller) creates a PENDING_REVIEW seller.
 	create := do(t, h, http.MethodPost, "/sellers",
-		`{"businessName":"Gate Test","ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
+		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
 			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"9876543210",`+
 			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
@@ -155,7 +155,7 @@ func TestSellerCreateRejectsInvalidState(t *testing.T) {
 	h := handlerRouter(t, pool)
 
 	rec := do(t, h, http.MethodPost, "/sellers",
-		`{"businessName":"Bad State","ownerName":"O","stateCode":"ZZ",`+
+		`{"ownerName":"O","stateCode":"ZZ",`+
 			`"pan":"ABCDE1234F","contactPhone":"9876500001",`+
 			`"contactEmail":"bad-state@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
@@ -203,7 +203,7 @@ func TestSellerCreateRequiresContractAcceptance(t *testing.T) {
 	h := handlerRouter(t, pool)
 
 	body := func(tier string, terms, partner, ip bool) string {
-		return fmt.Sprintf(`{"businessName":"Contract Test","ownerName":"O","stateCode":"TN",`+
+		return fmt.Sprintf(`{"ownerName":"O","stateCode":"TN",`+
 			`"districtCode":"TTC","pan":"ABCDE1234F","contactPhone":"9876500002",`+
 			`"contactEmail":"contract-test@example.com","otpVerified":true,`+
 			`"contractTier":"%s","termsAccepted":%t,"partnerAgreementAccepted":%t,`+
@@ -243,7 +243,7 @@ func TestSellerCreateDuplicateEmailConflict(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	body := func(phone, name string) string {
-		return `{"businessName":"` + name + `","ownerName":"O","stateCode":"TN",` +
+		return `{` + `"ownerName":"O","stateCode":"TN",` +
 			`"districtCode":"TTC","pan":"ABCDE1234F","contactPhone":"` + phone + `",` +
 			`"contactEmail":"` + email + `","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
@@ -266,7 +266,7 @@ func TestSellerCreateDuplicateEmailConflict(t *testing.T) {
 func createTestSeller(t *testing.T, pool *pgxpool.Pool, h http.Handler, name string) Seller {
 	t.Helper()
 	create := do(t, h, http.MethodPost, "/sellers",
-		`{"businessName":"`+name+`","ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
+		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
 			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"9876543210",`+
 			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
@@ -334,9 +334,9 @@ func TestRejectResubmit(t *testing.T) {
 		t.Fatalf("out-of-state reject status = %d, want 404", illegal.Code)
 	}
 
-	// The seller (REJECTED only) resubmits with a corrected business name.
+	// The seller (REJECTED only) resubmits after the rejection.
 	edit := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/edit",
-		`{"businessName":"Reject Test (corrected)","ownerName":"O","stateCode":"TN","districtCode":"TTC",
+		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",
 		  "gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","businessAddress":"","contactPhone":"",
 		  "contactEmail":"o@example.com"}`,
 		map[string]string{"X-Dev-Role": "SELLER", "X-Dev-Seller": s.SellerID})
@@ -361,7 +361,7 @@ func TestRejectResubmit(t *testing.T) {
 
 	// Editing again while PENDING_REVIEW is a 409.
 	again := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/edit",
-		`{"businessName":"X","ownerName":"O","stateCode":"TN","districtCode":"TTC",
+		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",
 		  "gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","businessAddress":"","contactPhone":"",
 		  "contactEmail":"o@example.com"}`,
 		map[string]string{"X-Dev-Role": "SELLER", "X-Dev-Seller": s.SellerID})

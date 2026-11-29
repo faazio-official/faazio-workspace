@@ -13,7 +13,8 @@ import (
 // accepts anything; the gateway requirement under test is "at least one".
 func inquiryBody(name, phone, email string, photoIDs ...string) string {
 	photos, _ := json.Marshal(photoIDs)
-	return `{"businessName":"` + name + `","ownerName":"Owner","category":"MART",` +
+	_ = name
+	return `{"ownerName":"Owner","category":"MART",` +
 		`"contactPhone":"` + phone + `","contactEmail":"` + email + `",` +
 		`"businessAddress":"12 Market Road, Karaikal","districtCode":"PY1",` +
 		`"platformFeePct":12,"latitude":10.9,"longitude":79.8,"shopPhotoIds":` + string(photos) + `}`
@@ -172,7 +173,7 @@ func TestApplicationPromotesInquiry(t *testing.T) {
 	// The merchant now applies in the app with the same phone. No shop photo is re-attached: the
 	// enquiry's gallery carries over (single-vendor application).
 	apply := do(t, h, http.MethodPost, "/sellers",
-		`{"businessName":"Merge Shop Applied","ownerName":"Owner","stateCode":"PY","districtCode":"PY1",`+
+		`{"ownerName":"Owner","stateCode":"PY","districtCode":"PY1",`+
 			`"pan":"ABCDE1234F","contactPhone":"9876500103","contactEmail":"merge@example.com",`+
 			`"otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,`+
 			`"ipLicenseGranted":true,"bankName":"HDFC Bank","bankAccountNumber":"123456789012",`+
