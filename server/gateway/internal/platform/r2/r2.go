@@ -19,10 +19,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,6 +62,10 @@ type Signer struct {
 	cdnBase       string
 	publicBase    string
 	now           func() time.Time
+	// cdnOnce resolves the configured CDN host once, so a custom domain that was planned but never
+	// attached (DNS NXDOMAIN) degrades to the gateway's /assets path instead of emitting dead URLs.
+	cdnOnce sync.Once
+	cdnOK   bool
 }
 
 // New returns a Signer, or nil when account id/access key/secret are unset (media disabled).
@@ -114,49 +121,84 @@ func (s *Signer) BucketFor(private bool) string {
 	return s.PublicBucket()
 }
 
+// cdnUsable reports whether the configured CDN custom domain actually resolves. A domain that was
+// planned but never attached to the bucket fails DNS, and emitting its URLs yields broken images; the
+// check runs once and only matters when a gateway /assets fallback exists.
+func (s *Signer) cdnUsable() bool {
+	if s.cdnBase == "" {
+		return false
+	}
+	s.cdnOnce.Do(func() {
+		if s.publicBase == "" {
+			// No fallback to switch to — keep the configured base regardless.
+			s.cdnOK = true
+			return
+		}
+		host := s.cdnBase
+		if u, err := url.Parse(s.cdnBase); err == nil && u.Host != "" {
+			host = u.Hostname()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		addrs, err := net.DefaultResolver.LookupHost(ctx, host)
+		s.cdnOK = err == nil && len(addrs) > 0
+	})
+	return s.cdnOK
+}
+
 // PublicURL builds the browser-usable URL for a public object key. Returns "" when no public origin is
-// configured or key is empty. With a CDN custom domain the URL is immutable and edge-cacheable; without
-// one it is the gateway's stable /assets/{key} path, which 302-redirects to a short-lived presigned GET.
+// configured or key is empty. With a resolvable CDN custom domain the URL is immutable and
+// edge-cacheable; otherwise it is the gateway's stable /assets/{key} path, which 302-redirects to a
+// short-lived presigned GET.
 func (s *Signer) PublicURL(key string) string {
 	key = strings.TrimLeft(strings.TrimSpace(key), "/")
 	if s == nil || key == "" {
 		return ""
 	}
 	switch {
-	case s.cdnBase != "":
+	case s.cdnUsable():
 		return s.cdnBase + "/" + uriEncode(key, false)
 	case s.publicBase != "":
 		return s.publicBase + "/assets/" + uriEncode(key, false)
+	case s.cdnBase != "":
+		return s.cdnBase + "/" + uriEncode(key, false)
 	default:
 		return ""
 	}
 }
 
 // MediaBase returns the prefix that readers append "/"+key to for public object URLs: the CDN custom
-// domain when configured, else the gateway's own /assets route, else "" (public media unresolvable).
+// domain when it resolves, else the gateway's own /assets route, else "" (public media unresolvable).
 func (s *Signer) MediaBase() string {
 	if s == nil {
 		return ""
 	}
-	if s.cdnBase != "" {
+	if s.cdnUsable() {
 		return s.cdnBase
 	}
 	if s.publicBase != "" {
 		return s.publicBase + "/assets"
 	}
+	if s.cdnBase != "" {
+		return s.cdnBase
+	}
 	return ""
 }
 
-// PublicOrigin returns the origin used by the ads poster host allow-list: the CDN custom domain when
-// configured, else the gateway's public base, else "" (any https host accepted — media disabled).
+// PublicOrigin returns the origin used by the ads poster host allow-list: the resolvable CDN custom
+// domain when configured, else the gateway's public base, else "" (any https host accepted — media
+// disabled).
 func (s *Signer) PublicOrigin() string {
 	if s == nil {
 		return ""
 	}
-	if s.cdnBase != "" {
+	if s.cdnUsable() {
 		return s.cdnBase
 	}
-	return s.publicBase
+	if s.publicBase != "" {
+		return s.publicBase
+	}
+	return s.cdnBase
 }
 
 // PresignPut returns a short-lived presigned PUT URL for bucket/key. The client uploads the bytes

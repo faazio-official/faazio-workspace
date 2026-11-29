@@ -988,6 +988,14 @@ runtime, not build time.
 - **KYC image upload rejected (`unsupported image type` / `image too large`)** — the allowlist is
   JPEG/PNG/WebP/AVIF up to 8 MiB. Re-capture at lower resolution; do not convert to PDF. Confirm
   `R2_PRIVATE_BUCKET` is set or `/media/upload-url` returns 503.
+- **Banner/product image 404s with `ERR_NAME_NOT_RESOLVED` on `img.faazio.in`** — `R2_CDN_BASE`
+  points at a custom domain that was planned but never attached to the bucket (the live custom
+  domain is `https://img.faazio.com`, which serves the same `faazio-public` bucket). The signer now
+  resolves the configured CDN host once and, when it does not resolve, emits
+  `${PUBLIC_BASE_URL}/assets/{key}` instead (a 302 to a short-lived presigned GET). New uploads are
+  therefore correct even if the dashboard env is stale. For the clean CDN URL, set
+  `R2_CDN_BASE=https://img.faazio.com` on the gateway (and `NEXT_PUBLIC_MEDIA_CDN_BASE` on the
+  portal) and republish any banner whose stored `media.url` still says `img.faazio.in`.
 - **Banner poster upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`)** —
   a browser `PUT` to the R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com/...`) needs a
   bucket CORS rule allowing the portal origin. The super-admin Banners page no longer uploads
