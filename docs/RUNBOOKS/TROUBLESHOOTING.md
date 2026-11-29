@@ -406,15 +406,17 @@ consumers now
 do). **Never use `StatusBar.currentHeight`** — it is a static module constant that is `0` on iOS
 and stale on Android edge-to-edge, so it reserves no real space on iOS.
 
-- The Home header is a **fixed-height, transform-only collapsing overlay**: `headerOuter` is
-  `position:absolute` with a static `height = expandedHeaderH(top)` (never animated) and the inner
-  stack slides via `translateY`; the list is full-screen with
+- The Home header is a **collapsing overlay**: `headerOuter` is `position:absolute` and its height,
+  plus the inner `headerSlid` height, shrink by `SECTOR_ART_H` as the Mart/Food/Pharma tile art
+  collapses (so the header genuinely gets shorter, never an empty band); the rest of the stack
+  slides via `translateY`, and the list is full-screen with
   `contentContainerStyle.paddingTop = expandedHeaderH(top)`. The inset-aware `collapseCap`
-  (`expandedHeaderH - collapsedVisibleHeaderH`) slides the search bar to exactly `insets.top` at
-  full collapse (the top block + rail fade out via UI-thread opacity curves, and the faded rail
-  zone stops catching taps), and the list content starts flush below the header. If it
-  regresses, check that `collapseCap` still subtracts `insets.top`, that the list's `paddingTop`
-  equals `expandedHeaderH(top)`, and that the header overlay height is static (never animated).
+  (`HEADER_TOP_GAP + topBlockH + HEADER_ROW_GAP`, i.e. exactly the location block) slides the search
+  bar to exactly `insets.top` at full collapse (the top block fades out via a UI-thread opacity
+  curve), and the list content starts flush below the header. If it regresses, check that
+  `collapseCap` equals the measured location-block height, that the list's `paddingTop` equals
+  `expandedHeaderH(top)` (never the shrinking visual height), and that the art/label heights shrink
+  in step.
 - After changing inset code, verify on device: Home at rest (first section flush, no ghost
   overlap or gap), scroll-down collapse (search bar stops below the status bar), and iOS notch
   spacing.
@@ -986,6 +988,15 @@ runtime, not build time.
 - **KYC image upload rejected (`unsupported image type` / `image too large`)** — the allowlist is
   JPEG/PNG/WebP/AVIF up to 8 MiB. Re-capture at lower resolution; do not convert to PDF. Confirm
   `R2_PRIVATE_BUCKET` is set or `/media/upload-url` returns 503.
+- **Banner poster upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`)** —
+  a browser `PUT` to the R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com/...`) needs a
+  bucket CORS rule allowing the portal origin. The super-admin Banners page no longer uploads
+  browser→R2: it POSTs the cropped WebP to `POST /admin/sdui/media`, and the gateway writes the
+  object server-side (`PutObject`) and returns the public URL. If you still see this error, the
+  portal is serving a stale build that calls `/admin/sdui/media/upload-url` directly — rebuild/
+  redeploy the portal. (Alternatively, add a bucket CORS rule for `PUT` + `content-type` from
+  `https://app.faazio.com`, but that needs a bucket-admin token the object-scoped `R2_ACCESS_KEY_ID`
+  does not have.)
 - **Direct-to-R2 upload returns `403 SignatureDoesNotMatch`** — the presigned `PUT` (passbook, KYC,
   product/ads posters, Rx) 403s with a SigV4 mismatch; the app surfaces it as `error 403` on the
   "Sell with us" submit (shop photos then fail too via `POST /media/avif`). The hand-rolled signer

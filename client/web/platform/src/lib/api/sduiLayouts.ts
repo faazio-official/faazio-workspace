@@ -35,13 +35,6 @@ export interface SduiDistrict {
   state: string;
 }
 
-export interface SduiUploadTicket {
-  uploadUrl: string;
-  publicUrl: string;
-  key: string;
-  expiresIn: number;
-}
-
 interface Scope {
   vertical: SduiVertical;
   screen: SduiScreen;
@@ -101,38 +94,23 @@ export async function rollbackSduiLayout(input: {
   });
 }
 
-export async function signSduiMediaUpload(input: {
-  filename: string;
-  contentType: string;
-  kind: "image" | "lottie" | "video";
-}): Promise<SduiUploadTicket> {
-  const ticket = await remote.post<{
-    upload_url: string;
-    public_url: string;
-    key: string;
-    expires_in: number;
-  }>("/admin/sdui/media/upload-url", {
-    filename: input.filename,
-    content_type: input.contentType,
-    kind: input.kind,
-  });
-  return {
-    uploadUrl: ticket.upload_url,
-    publicUrl: ticket.public_url,
-    key: ticket.key,
-    expiresIn: ticket.expires_in,
-  };
-}
-
-/** PUT the file straight to R2 with the presigned URL (never through the gateway). */
-export async function uploadToR2(ticket: SduiUploadTicket, file: File, contentType: string): Promise<string> {
-  const res = await fetch(ticket.uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
+/**
+ * Uploads a poster through the same-origin gateway proxy, which writes it to R2 server-side and
+ * returns the immutable public URL. The bytes never go browser→R2 directly, so no bucket CORS rule is
+ * required for the portal origin.
+ */
+export async function uploadSduiPoster(file: File): Promise<string> {
+  const res = await fetch("/api/gateway/admin/sdui/media", {
+    method: "POST",
+    headers: { "Content-Type": file.type, Accept: "application/json" },
     body: file,
+    credentials: "include",
   });
-  if (!res.ok) throw new Error(`R2 upload failed (${res.status})`);
-  return ticket.publicUrl;
+  const data = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
+  if (!res.ok || !data?.url) {
+    throw new Error(data?.error ?? `Poster upload failed (${res.status})`);
+  }
+  return data.url;
 }
 
 export interface SduiLiveLayout {

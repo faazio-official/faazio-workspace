@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"regexp"
@@ -58,6 +59,7 @@ func (h *ControlHandler) Register(r chi.Router) {
 		g.Post("/admin/sdui/layouts/publish", h.publish)
 		g.Post("/admin/sdui/layouts/rollback", h.rollback)
 		g.Post("/admin/sdui/media/upload-url", h.presign)
+		g.Post("/admin/sdui/media", h.uploadPoster)
 	})
 }
 
@@ -380,6 +382,46 @@ func (h *ControlHandler) presign(w http.ResponseWriter, r *http.Request) {
 		"public_url": h.signer.PublicURL(key),
 		"key":        key,
 		"expires_in": 600,
+	})
+}
+
+// maxPosterBytes caps a server-side poster upload body (the browser sends the already-cropped WebP).
+const maxPosterBytes = 8 << 20
+
+var posterExt = map[string]string{"image/webp": ".webp", "image/jpeg": ".jpg", "image/png": ".png"}
+
+// uploadPoster accepts raw image bytes and writes them to R2 from the server. The portal uploads
+// here (same-origin through /api/gateway) instead of PUTting to the R2 S3 endpoint directly, because
+// a browser PUT needs a bucket CORS rule that the object-scoped token cannot create. The response is
+// the immutable public URL stored in the widget.
+func (h *ControlHandler) uploadPoster(w http.ResponseWriter, r *http.Request) {
+	if h.signer == nil || !h.signer.Enabled() {
+		httpx.Fail(w, http.StatusServiceUnavailable, "media_disabled", "R2 media is not configured")
+		return
+	}
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	ext, ok := posterExt[ct]
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "poster must be a WebP, JPEG or PNG image")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPosterBytes))
+	if err != nil {
+		httpx.Fail(w, http.StatusRequestEntityTooLarge, "payload_too_large", "poster exceeds 8 MiB")
+		return
+	}
+	if len(body) == 0 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "poster is empty")
+		return
+	}
+	key := fmt.Sprintf("sdui/image/%d-poster%s", time.Now().UTC().UnixNano(), ext)
+	if err := h.signer.PutObject(r.Context(), h.signer.PublicBucket(), key, ct, body); err != nil {
+		httpx.Fail(w, http.StatusBadGateway, "media_disabled", "could not store the poster")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"url": h.signer.PublicURL(key),
+		"key": key,
 	})
 }
 

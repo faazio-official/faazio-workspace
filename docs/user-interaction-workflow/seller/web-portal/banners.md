@@ -35,9 +35,9 @@ compete with an authored banner.
    live on that surface.
 3. **Upload poster** or paste an `https://` CDN URL. Any picture is accepted: `preparePoster`
    (`src/lib/sdui/poster.ts`) centre-crops and scales it to the hero's single frame (**16:10**,
-   1600×1000) and encodes a WebP in-browser, then a presigned R2 PUT via
-   `POST /admin/sdui/media/upload-url` stores it. Small, large and off-ratio images all work — the
-   poster itself carries any text, so there is no separate copy to configure.
+   1600×1000) and encodes a WebP in-browser. The bytes are then POSTed to `POST /admin/sdui/media`,
+   which writes the object to R2 server-side and returns the public URL. Uploads never go
+   browser→R2 directly, so the page needs no R2 bucket CORS rule.
 4. There is **no call to action and no coupon code**: the banner is a non-tappable poster. (Legacy
    widgets that already carry copy/CTA still render; new publishes are image-only.)
 5. **Starts** / **Ends** are **optional** and independent of a publish. Leave both blank and the
@@ -60,9 +60,9 @@ compete with an authored banner.
 - Read live layout: `listSduiVersions({vertical, screen, districtId: ""})` →
   `GET /admin/sdui/versions` → `admins.sdui_layout_versions`; the `isLive` row's payload is the draft
   source and the "Live now" card.
-- Poster upload: `preparePoster()` (centre-crop to 16:10 + WebP) → `signSduiMediaUpload()` →
-  `POST /admin/sdui/media/upload-url` → presigned R2 PUT (bytes never transit the gateway) → public
-  CDN URL.
+- Poster upload: `preparePoster()` (centre-crop to 16:10 + WebP) → `uploadSduiPoster()` →
+  `POST /admin/sdui/media` (same-origin `/api/gateway` proxy) → gateway `PutObject` to R2 → public CDN
+  URL. No browser→R2 PUT, so no bucket CORS rule is required.
 - Publish: `withBanner(layout, surface, draft)` → `publishSduiLayout()` →
   `POST /admin/sdui/layouts/publish` → `admins.sdui_layout_versions` + pointer bump + `sdui:screen:*`
   Valkey flush. The app reads it from `GET /sdui/layout?vertical=&screen=&district_id=`.

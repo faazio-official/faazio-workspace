@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { usePortalLoading } from "@/lib/api/hooks";
-import { listSduiVersions, publishSduiLayout, signSduiMediaUpload, uploadToR2, type SduiLayoutVersion } from "@/lib/api/sduiLayouts";
+import { listSduiVersions, publishSduiLayout, uploadSduiPoster, type SduiLayoutVersion } from "@/lib/api/sduiLayouts";
 import { preparePoster } from "@/lib/sdui/poster";
 import { validateLayout, type SduiLayoutPayload } from "@/lib/sdui/layoutSchema";
 import {
@@ -103,10 +103,10 @@ export default function BannersPage() {
     if (!file) return;
     setUploading(true);
     try {
-      // Any picture is accepted: it is centre-cropped to the hero's 16:10 frame before upload.
+      // Any picture is accepted: it is centre-cropped to the hero's 16:10 frame, then uploaded
+      // through the gateway (server-side R2 write) so no browser↔R2 CORS is involved.
       const poster = await preparePoster(file);
-      const ticket = await signSduiMediaUpload({ filename: poster.name, contentType: poster.type, kind: "image" });
-      const url = await uploadToR2(ticket, poster, poster.type);
+      const url = await uploadSduiPoster(poster);
       patch({ imageUrl: url });
       toast.success("Poster uploaded to the CDN");
     } catch (err) {

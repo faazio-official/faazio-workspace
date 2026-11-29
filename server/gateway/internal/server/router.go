@@ -333,8 +333,13 @@ func healthHandler(d Deps) http.HandlerFunc {
 // image bytes, because no client on either surface can encode AVIF.
 const maxAVIFBodyBytes = 12 << 20
 
+// maxPosterBodyBytes is the request-body ceiling for POST /admin/sdui/media. The portal sends an
+// already-cropped 16:10 WebP poster as raw bytes (server-side upload, no browser→R2 PUT), so it is
+// the second binary-ingest exception.
+const maxPosterBodyBytes = 8 << 20
+
 // bodyLimit applies the JSON body ceiling per path. Every endpoint is JSON and stays at the global
-// DefaultMaxBodyBytes; /media/avif is the single binary-ingest exception and gets its own larger cap.
+// DefaultMaxBodyBytes; the two binary-ingest routes (AVIF conversion, SDUI poster) get their own caps.
 // One middleware (rather than nesting a bigger reader inside a smaller one) because an inner
 // MaxBytesReader cannot raise a limit the outer one already clamped.
 func bodyLimit() func(http.Handler) http.Handler {
@@ -345,8 +350,11 @@ func bodyLimit() func(http.Handler) http.Handler {
 				return
 			}
 			limit := int64(httpx.DefaultMaxBodyBytes)
-			if r.URL.Path == "/media/avif" {
+			switch r.URL.Path {
+			case "/media/avif":
 				limit = maxAVIFBodyBytes
+			case "/admin/sdui/media":
+				limit = maxPosterBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			next.ServeHTTP(w, r)
