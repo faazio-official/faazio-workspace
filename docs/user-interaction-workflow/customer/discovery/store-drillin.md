@@ -12,8 +12,8 @@
    - Mart: `getMartFeed` (`GET /sdui/mart`) + `getStores('MART')` + `getStoresNearby`.
    - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` + `fetchVenues('FOOD')` — the
      restaurant grid is the union of seller-owned FOOD stores and dining venues. The `FOOD_HERO` ad
-     banner renders directly below the diet-toggle `FoodHeader` (paid fill; `foodHero.banners` house
-     fallback when empty), followed by the FOOD taxonomy root rail (`FoodCategoryRail`); there is no
+     banner renders directly below the diet-toggle `FoodHeader` (paid fill only — no house fallback
+     when empty), followed by the FOOD taxonomy root rail (`FoodCategoryRail`); there is no
      Top Rated rail. Food chips open `FoodCategoryDrillIn`, not the Mart/Pharma `CategoryDrillIn`
      (see [`food-categories.md`](./food-categories.md)).
    - Pharma: `fetchPharmaSections` (`GET /sdui/pharma`) + `fetchStores('PHARMA')`.
@@ -58,8 +58,8 @@
   `directory.dining_venues` / `directory.menus`. The Food grid unions both lists; a `store-f*`
   profile resolves its menu through the same `/venues/{id}/menu` (`directory.menus.venue_id`).
 - Food home banner: `gateway.getSduiLayout('food','home',district)` → `GET /sdui/layout` →
-  `admins.sdui_layout_versions` (`HERO_PROMO_BANNER`); no renderable hero falls back to
-  `foodHero.banners` (non-interactive house banners).
+  `admins.sdui_layout_versions` (`HERO_PROMO_BANNER`); no renderable hero renders nothing
+  (`foodHero.banners` is no longer read).
 - ~~Category banner~~ (`CATEGORY_TOP`) — **removed 2026-11-29** (`0152`) from `CategoryDrillInPanel` and
   the gateway allow-list; the drill-in body starts directly with the sub-category sections. All four
   remaining banners are super-admin authored (`/admin/super/banners`), not seller-bought.

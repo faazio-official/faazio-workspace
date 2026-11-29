@@ -100,9 +100,9 @@ store inventory used by the in-wrapper vendor drill-in (`VendorProfileView`) and
 
 The Mart feed **hero** is the SDUI `hero_mart` banner widget (`components/sdui/SduiHeroBand`), served
 by `GET /sdui/layout?vertical=mart&screen=home` — the old organic `MartHeroCarousel` and its
-`MART_HERO_BANNERS` fixture are retired. Its house fallback is the remote SDUI `martHero.banners`
-(`components/sdui/HouseHero`), shown only when no promo is published and collapsed to nothing when
-empty. The **"Deals of the Day"** and **"Daily
+`MART_HERO_BANNERS` fixture are retired. With no published promo the band renders nothing — there is
+no house-banner fallback (`HouseHero` removed, `heroBanners`/`heroCouponCode` dropped from the feeds).
+The **"Deals of the Day"** and **"Daily
 Essentials"** rails (`DealsOfDayRail`/`DailyEssentialsRail`) are **server-controlled** through the same
 Mongo SDUI home doc (`martService.fetchMartFeed` → `gateway.getMartFeed()`, `GET /sdui/mart`):
 `martDeals.productIds` / `martEssentials.productIds` are edited from the portal's *App layout*
@@ -150,11 +150,10 @@ Pharma's home feed ends with a pharma-local **"Local Medicals Near You"** rail b
 `@data/pharma/stores`. Each stacked card shows distance, rating, delivery time, offer and a
 **Visit Store** CTA that opens `MedicalShopDetails`; the rail has an empty state and intentionally
 does not render a "View all" action. **(W50)** the "Popular Medicines" and "Health Essentials"
-product rails and the house hero are now server-backed: `fetchPharmaFeed` reads the Pharma-only
+product rails are server-backed: `fetchPharmaFeed` reads the Pharma-only
 `GET /sdui/pharma` projection (`GatewayClient.getPharmaFeed`, allowlisted
 `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled cache/ETag), joined to the catalog;
-since `0153` the SDUI `hero_pharma` banner wins over `pharmaHero.banners` and the `@data`/feature fixtures remain
-the offline fallback. Rx-gated products are never referenced. **(W53)** the feed overlays approved
+the hero is only the SDUI `hero_pharma` banner (the `pharmaHero.banners` fallback is no longer read). Rx-gated products are never referenced. **(W53)** the feed overlays approved
 festival discounts on the Popular Medicines rail (`services/pricing`, same pipeline as Mart), the
 **Quick Reorder** shelf now carries real `ph-*` catalog ids (server-resolved via `getProductsByIds`)
 so a tap opens a canonical PDP and an add-to-cart id checkout can price, and **Top Offers** are
@@ -169,11 +168,8 @@ Its shop info block includes the cover, contact details, hours and pickup addres
 derives a real **Open now / Closed now** pill from the free-text `hours` string
 (`utils/storeHours.ts` parses the common `open – close` formats, handles overnight ranges, and
 renders nothing when the text is unrecognised — never guesses), re-evaluated every minute.
-**(W59)** Pharma residual honesty + routing closure: the house hero's coupon pill now renders
-**only** when `feed.heroCouponCode` resolves — the **first Top Offer's** code (`PharmaFeed.heroCouponCode`;
-the editorial fixture in mock, the top server-honoured `GET /coupons?app=PHARMA` code when online, else
-`null`) — and the fabricated "UP TO 50% OFF" badge was deleted, so the hero never advertises a code
-checkout can't settle; the **History** tab reads real
+**(W59)** Pharma residual honesty + routing closure: the fabricated "UP TO 50% OFF" badge was deleted
+(and the hero's `feed.heroCouponCode` pill went with the house-hero fallback); the **History** tab reads real
 `useOrdersStore` orders (newest-first, `PHARMA_RECENT_ORDERS` is the mock-mode first paint only, with
 an honest empty state when remote returns none) and tapping an order opens `MyOrders`
 (`highlightOrderId`); the **Health Corner** card is now a static `View` (no dead "Read More" tap) when
@@ -262,8 +258,8 @@ handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `f
 to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
 copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
 (`useSduiScreenLayout` records the offset), so a changed device clock cannot keep an ended offer up.
-No promo → the SDUI doc's `banners[]` house leaf (`HouseHero`, no AD pill, not tappable); neither →
-the band collapses. `CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29 (`0152`): category and
+No promo → the band renders nothing (no house leaf since the `HouseHero` fallback was removed);
+`CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29 (`0152`): category and
 shop pages carry no banner at all.
 
 **(2026-11-29) Banner vs rail split.** Banners are super-admin SDUI (`/admin/super/banners` →
@@ -288,7 +284,7 @@ re-anchored on `width` (skipped when there are fewer than 2 slides). It is prese
 spacing comes from the caller via `style`, taps via an optional `onSlidePress` (no handler → the tap
 is a no-op), an optional `showAdLabel` overlays the shared "AD" pill for genuinely paid placements, and
 an optional `accessibilityLabel` (e.g. "Sponsored") labels each slide for screen readers. It is the
-render layer for the editorial house heroes (`components/sdui/HouseHero`) and the paid product rails.
+render layer for the paid product rails (the editorial `HouseHero` it also served was removed).
 The SDUI banner heroes render through `components/sdui/SduiHeroCard` instead (one 16:9 photo, authored
 copy over it, one action).
 
@@ -1802,8 +1798,7 @@ falls back to fixture categories. The server-side `mostRatedVenues` SDUI section
 catalogue but no longer consumed by the Food feed. Venues without presentation data carry neutral
 defaults (`distance`/`priceForTwo` 0); the restaurant cards drop the `0.0 km` metric,
 the `₹0 for two` copy and the blank address, and show a **"New"** chip in place of the rating badge
-rather than printing a fake figure. The house hero banners come from the Food-only SDUI projection
-(`GET /sdui/food` → `foodHero.banners`, via `GatewayClient.getFoodFeed`). When a district-targeted
+rather than printing a fake figure. When a district-targeted
 layout is published through the control plane (`0148`), `FoodHomeScreen` renders that instead: the
 header takes `header_theme` and the `hero_banner` slot is filled by `components/sdui/SduiHeroBand`
 (`useSduiScreenLayout` → `GET /sdui/layout`, server clock offset, `heroResolver.selectHeroWidget` for
@@ -2366,7 +2361,7 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
   Firebase ID token (W60), so the mirror is server-durable on a production `AUTH_DISABLED=false`
   gateway; offline writes still display locally and report `offline`.
 - **Pharma home rails are server-backed (W50)** — stores are server-backed (`getStores('PHARMA')`)
-  and the "Popular Medicines"/"Health Essentials" rails + house hero now read the Pharma-only
+  and the "Popular Medicines"/"Health Essentials" rails now read the Pharma-only
   `GET /sdui/pharma` projection (allowlist `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, joined to
   the catalog), with the `@data` fixture as the offline fallback. The section ids reference real,
   non-Rx `ph-*` catalog rows (asserted by the seed generator), close to the Mart/Food symmetry

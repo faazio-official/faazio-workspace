@@ -35,6 +35,9 @@ compete with an authored banner.
    live on that surface.
 3. **Upload poster** (converted to WebP in-browser, then a presigned R2 PUT via
    `POST /admin/sdui/media/upload-url`) or paste an `https://` CDN URL. External hosts are rejected.
+   The upload is refused before it starts when the file is smaller than **1600×1000** or not **16:10**
+   (`src/lib/sdui/poster.ts`) — the Home hero draws it full-bleed and art-only, so the copy has to be
+   baked into the artwork at that ratio.
 4. Fill **Headline** (max 60), **Subtitle** (max 120), pick a **Call to action** (`Shop Now` / `Order Now` /
    `Explore`), and optionally a **Coupon code**. A coupon makes the banner tappable at
    `faazio://food/offers/<CODE>` — the only coupon deep link the app resolves; blank leaves it

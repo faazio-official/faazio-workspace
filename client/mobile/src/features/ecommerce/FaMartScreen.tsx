@@ -31,7 +31,7 @@ import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
 import DailyEssentialsRail from './components/mart-home/DailyEssentialsRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
 import SponsoredRail from '@/components/shared/SponsoredRail';
-import { HouseHero, SduiHeroBand } from '@/components/sdui';
+import { SduiHeroBand } from '@/components/sdui';
 import { VendorProfileView } from './components/vendor';
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -276,7 +276,6 @@ export function FaMartScreen({
         onProduct={handleHeroProduct}
         onStore={handleHeroStore}
         onCoupon={handleHeroCoupon}
-        fallback={feed?.heroBanners?.length ? <HouseHero banners={feed.heroBanners} app="MART" /> : null}
       />
     ),
     // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses

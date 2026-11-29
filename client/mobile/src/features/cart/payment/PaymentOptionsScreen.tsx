@@ -40,6 +40,8 @@ export interface PaymentOptionsScreenProps {
   total?: number;
   /** Ordered value (GST-inclusive product subtotal) for the breakdown card. */
   subtotal?: number;
+  /** Applied discount in whole rupees for the breakdown card (0 when none). */
+  discount?: number;
   /** Customer-visible delivery fee for the breakdown card (0 for pickup). */
   deliveryFee?: number;
   /** Server quote breakdown (distance + active surges) for the bill rows. */
@@ -68,7 +70,7 @@ export interface PaymentOptionsScreenProps {
 type SelectedMethod = { kind: 'upi'; id: string } | { kind: 'cod' } | null;
 
 /**
- * "Payment Options" screen: pale-blue total + 2-row breakdown at top, detected UPI apps and
+ * "Payment Options" screen: total/GST/discount card at the top, detected UPI apps and
  * Cash on Delivery as methods, and a fixed floating "Pay ₹X" bar once a method is chosen.
  * Cards / net-banking / wallet are intentionally not offered (UPI + COD only).
  */
@@ -76,9 +78,7 @@ export default function PaymentOptionsScreen({
   itemCount: itemCountProp,
   total: totalProp,
   subtotal: subtotalProp,
-  deliveryFee: deliveryFeeProp,
-  deliveryBreakdown,
-  deliveryFeeEstimated = false,
+  discount: discountProp,
   deliveryAddress,
   originLabel = 'Faazio Mart',
   fulfillment = 'DELIVERY',
@@ -102,7 +102,7 @@ export default function PaymentOptionsScreen({
   const itemCount = itemCountProp ?? cartItems.reduce((acc, curr) => acc + curr.quantity, 0);
   const total = totalProp ?? totals.finalTotal;
   const subtotal = subtotalProp ?? totals.subtotal;
-  const deliveryFee = deliveryFeeProp ?? totals.deliveryFee;
+  const discount = discountProp ?? totals.discountAmount;
   const address = deliveryAddress ?? { label: '', address: '' };
 
   const [installedUpiApps, setInstalledUpiApps] = useState<UpiApp[]>([]);
@@ -156,21 +156,13 @@ export default function PaymentOptionsScreen({
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <BreakdownCard
-          total={payableTotal}
-          subtotal={subtotal}
-          deliveryFee={deliveryFee}
-          deliveryBreakdown={deliveryBreakdown}
-          deliveryFeeEstimated={deliveryFeeEstimated}
-          fulfillment={fulfillment}
-        />
+        <BreakdownCard total={payableTotal} subtotal={subtotal} discount={discount} />
 
         <DeliveryInfoCard
           origin={originLabel}
           originAddress={address.address}
           destination={fulfillment === 'PICKUP' ? (pickup?.name ?? address.label) : address.label}
           destinationAddress={fulfillment === 'PICKUP' ? (pickup?.address ?? address.address) : address.address}
-          eta={fulfillment === 'PICKUP' ? '15 mins' : '10 mins'}
           fulfillment={fulfillment}
           pickup={pickup}
           contactPhone={resolvedContactPhone}
@@ -218,10 +210,6 @@ export default function PaymentOptionsScreen({
           />
         </PaymentSectionCard>
 
-        <AppText style={styles.secureNote}>
-          Payments are encrypted & processed securely under Faazio Gateway. UPI payments are
-          confirmed by our server and this screen updates automatically.
-        </AppText>
         {error ? <AppText style={styles.errorText}>{error}</AppText> : null}
       </ScrollView>
 
@@ -267,18 +255,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: hs(16),
-    paddingTop: vs(4),
+    paddingTop: vs(12),
     paddingBottom: SPACE.LIST_BOTTOM,
   },
   scrollContentWithPayBar: {
     paddingBottom: vs(90),
-  },
-  secureNote: {
-    fontSize: ms(11),
-    color: '#6B7280',
-    textAlign: 'center',
-    paddingHorizontal: hs(24),
-    marginTop: vs(4),
   },
   errorText: {
     fontSize: ms(13),

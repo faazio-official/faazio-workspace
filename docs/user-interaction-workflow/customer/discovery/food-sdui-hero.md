@@ -26,8 +26,8 @@
    `faazio://product/<id>` → the PDP (resolved through the gateway first), `faazio://store|venue/<id>`
    → the vendor / medical-shop / restaurant page. Any other route or `NONE` renders the copy with
    **no CTA** — never a dead button.
-6. No renderable hero → the SDUI doc's editorial `banners[]` leaf renders instead (`HouseHero`: no AD
-   pill, no events, not tappable). With neither, the band collapses; there is never a blank 16:9 box.
+6. No renderable hero → the band collapses (the `HouseHero` editorial leaf was removed); there is
+   never a blank 16:9 box.
 
 ## State
 
@@ -49,7 +49,7 @@
 - **Success:** poster + copy + countdown from the server clock (the device clock is never trusted).
 - **Expired with fallback:** cross-fades to the fallback hero already in the payload.
 - **Expired with lock:** dim overlay, "Offer ended", tap disabled.
-- **Error / no layout / no hero:** the house banner, else nothing. A layout failure is never surfaced
+- **Error / no layout / no hero:** nothing (no house-banner fallback). A layout failure is never surfaced
   as an error screen and no fixture layout is substituted.
 - **Unresolvable deep link:** copy renders, no CTA.
 

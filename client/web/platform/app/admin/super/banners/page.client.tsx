@@ -14,6 +14,7 @@ import { usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
 import { saveSduiLayoutHome } from "@/lib/api";
 import { listSduiVersions, publishSduiLayout, signSduiMediaUpload, uploadToR2, type SduiLayoutVersion } from "@/lib/api/sduiLayouts";
 import { toWebp } from "@/lib/sdui/webp";
+import { posterProblem } from "@/lib/sdui/poster";
 import { validateLayout, type SduiLayoutPayload } from "@/lib/sdui/layoutSchema";
 import {
   BANNER_SURFACES,
@@ -108,6 +109,11 @@ export default function BannersPage() {
     if (!file) return;
     setUploading(true);
     try {
+      const problem = await posterProblem(file);
+      if (problem) {
+        toast.error(problem);
+        return;
+      }
       const webp = await toWebp(file);
       const ticket = await signSduiMediaUpload({ filename: webp.name, contentType: webp.type, kind: "image" });
       const url = await uploadToR2(ticket, webp, webp.type);

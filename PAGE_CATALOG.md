@@ -311,7 +311,7 @@ Feed order and paid/organic classification:
 
 | # | Section | Component | Kind | Placement / fallback |
 | --- | --- | --- | --- | --- |
-| M1 | Hero band (top) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_mart` widget from `GET /sdui/layout`; fallback = `martHero.banners` via `HouseHero` (non-interactive, no AD pill/events) |
+| M1 | Hero band (top) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_mart` widget from `GET /sdui/layout`; no promo → no band (no house fallback) |
 | M2 | Sponsored picks shelf | `SponsoredRail` (`components/shared`, `MartProductCard variant="rail" showAdLabel`) | **PAID** | `SPONSORED_SHOWCASE`; empty/offline/error → `null` |
 | M3 | Deals of the Day rail | `DealsOfDayRail` | Organic offer | SDUI `martDeals.productIds`; money server-joined |
 | M4 | Daily Essentials rail | `DailyEssentialsRail` | Organic offer | SDUI `martEssentials.productIds` |
@@ -346,7 +346,7 @@ Feed order and paid/organic classification:
 
 | # | Section | Component | Kind | Placement / fallback |
 | --- | --- | --- | --- | --- |
-| Fd1 | Hero band (below `FoodHeader`) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_food` widget from `GET /sdui/layout` (product/store/venue/coupon target); no section title; fallback = `foodHero.banners` via `HouseHero` (non-interactive, unlabeled) |
+| Fd1 | Hero band (below `FoodHeader`) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_food` widget from `GET /sdui/layout` (product/store/venue/coupon target); no section title; no promo → no band (no house fallback) |
 | Fd2 | Today's Special rail | `FeaturedDishCarousel` | Organic offer | SDUI `foodSpecials.productIds`; `TODAYS_SPECIALS` fallback (fixture) |
 | Fd3 | What's on your mind? | `MindGridRail` | Organic category | Fixture-owned (not server-driven) |
 | Fd4 | Snacks & Beverages rail | `SnacksRail` | Organic offer | Fixture-owned (not server-driven) |
@@ -374,12 +374,10 @@ carries a paid placement — Pharma has no `SponsoredRail`/`SECTOR_RAIL`/`SPONSO
 | # | Section | Kind | Placement / source | GatewayClient |
 | --- | --- | --- | --- | --- |
 | PH1 | `SduiHeroBand` | **SDUI banner** | `hero_pharma` widget from `GET /sdui/layout` + optional coupon | — |
-| PH2 | house fallback | ORGANIC (SDUI house) | `pharmaHero.banners` via `HouseHero` | `fetchPharmaSections` → `GET /sdui/pharma` |
 
-> **PH2 honesty:** the hero's coupon pill renders **only** when `feed.heroCouponCode` resolves — the
-> **first Top Offer's** code (the editorial fixture in mock, the top server-honoured `GET /coupons?app=PHARMA`
-> code when online), else `null`; the old hardcoded "UP TO 50% OFF" badge was removed so the banner
-> never advertises a code the rail below doesn't show or checkout can't settle.
+> **PH1 honesty:** no published `hero_pharma` → no band. The editorial `pharmaHero.banners` house
+> fallback and its `feed.heroCouponCode` pill are removed, so the banner never advertises a code the
+> rail below doesn't show or checkout can't settle.
 | PH3 | Quick Reorder | ORGANIC (catalog) | real `ph-*` ids | `getProductsByIds` (+ discounts) |
 | PH4 | Top Offers | ORGANIC (coupons) | live `GET /coupons?app=PHARMA` codes | `getCoupons('PHARMA')` |
 | PH5 | Popular Medicines | ORGANIC (SDUI + discount overlay) | `pharmaPopular` | `fetchPharmaSections` + `getActiveDiscounts` |

@@ -4,18 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Bike, Store } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
-import { neutral, parentRamp, statement } from '@/theme/brandTokens';
+import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 import { DISPLAY_FONT_FAMILY } from '@/theme/fonts';
 import AppText from '@/components/AppText';
 import type { FulfillmentMode } from '@data/types';
 
 export interface FulfillmentChoiceScreenProps {
-  itemCount: number;
-  subtotal: number;
-  /** Delivery fee for this order's distance, in whole rupees. */
-  deliveryFee: number;
-  /** True when the fee is a distance estimate, not the live server quote. */
-  deliveryFeeEstimated: boolean;
   deliveryAddress: { label: string; address: string };
   pickupPoint?: { name: string; address: string };
   /** Null until the customer picks — nothing is pre-selected on purpose. */
@@ -25,29 +19,16 @@ export interface FulfillmentChoiceScreenProps {
   onContinue: () => void;
 }
 
-const rupees = (value: number) => `₹${value.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-
 interface OptionRowProps {
   title: string;
   meta: string;
-  detail: string;
-  amount: string;
   active: boolean;
   disabled?: boolean;
   icon: React.ReactNode;
   onPress: () => void;
 }
 
-function OptionRow({
-  title,
-  meta,
-  detail,
-  amount,
-  active,
-  disabled = false,
-  icon,
-  onPress,
-}: OptionRowProps) {
+function OptionRow({ title, meta, active, disabled = false, icon, onPress }: OptionRowProps) {
   return (
     <TouchableOpacity
       style={[styles.option, active && styles.optionActive, disabled && styles.optionDisabled]}
@@ -55,43 +36,29 @@ function OptionRow({
       disabled={disabled}
       activeOpacity={0.85}
       accessibilityRole="radio"
-      accessibilityLabel={`${title}, ${amount} for this order`}
+      accessibilityLabel={title}
       accessibilityState={{ selected: active, disabled }}
     >
-      <View style={styles.optionHead}>
-        <View style={styles.optionIcon}>{icon}</View>
-        <View style={styles.optionCopy}>
-          <AppText style={styles.optionTitle}>{title}</AppText>
-          <AppText style={styles.optionMeta} numberOfLines={2}>
-            {meta}
-          </AppText>
-        </View>
-        <View style={styles.optionAmount}>
-          <AppText style={[styles.optionAmountValue, active && styles.optionAmountActive]}>
-            {amount}
-          </AppText>
-          <AppText style={styles.optionAmountNote}>for this order</AppText>
-        </View>
+      <View style={styles.optionIcon}>{icon}</View>
+      <View style={styles.optionCopy}>
+        <AppText style={styles.optionTitle}>{title}</AppText>
+        <AppText style={styles.optionMeta} numberOfLines={2}>
+          {meta}
+        </AppText>
       </View>
-      {active ? <AppText style={styles.optionDetail}>{detail}</AppText> : null}
     </TouchableOpacity>
   );
 }
 
 /**
  * The step between the bag and the payment options: how the order arrives, chosen once, with a
- * Continue button. The payment page never shows both modes side by side again — it prices only the
- * mode picked here, so the fee, the address block and the total all agree.
+ * Continue button. The payment page never shows both modes side by side again, so the fee, the
+ * address block and the total agree with the mode picked here.
  *
- * Quiet counter: the screen reads like a bill rather than a form. Costs are stated in plain words
- * on each option before the customer commits, and the chosen mode resolves into an itemised
- * statement on warm paper. Nothing here is urgent — the CTA is the only filled control.
+ * Quiet counter: the screen asks one question and nothing else. Money stays on the payment step,
+ * so the only filled control is Continue — the same green as the bag's.
  */
 export default function FulfillmentChoiceScreen({
-  itemCount,
-  subtotal,
-  deliveryFee,
-  deliveryFeeEstimated,
   deliveryAddress,
   pickupPoint,
   fulfillment,
@@ -103,21 +70,12 @@ export default function FulfillmentChoiceScreen({
   const tabBarClearance = useTabBarClearance();
   const pickupUnavailable = !pickupPoint;
 
-  const deliveryTotal = subtotal + deliveryFee;
-  const modeTotal = fulfillment === 'PICKUP' ? subtotal : deliveryTotal;
-  const deliveryFeeLabel = `${deliveryFeeEstimated ? '~' : ''}${rupees(deliveryFee)}`;
   const deliverySubtitle =
     [deliveryAddress.label, deliveryAddress.address].filter(Boolean).join(' · ') ||
     'Choose a delivery address';
   const pickupSubtitle = pickupPoint
     ? [pickupPoint.name, pickupPoint.address].filter(Boolean).join(' · ')
     : 'No pickup point for these items';
-
-  const body =
-    `Delivery adds ${deliveryFeeLabel} for this address` +
-    `${deliveryFeeEstimated ? ', estimated until your address is confirmed' : ''}. ` +
-    'Self pickup drops that fee and leaves everything else the same.' +
-    ' Your total is on the card before you continue, and nothing is charged yet.';
 
   return (
     <View style={styles.root}>
@@ -147,84 +105,28 @@ export default function FulfillmentChoiceScreen({
             <AppText style={styles.eyebrow}>Delivery or pickup</AppText>
           </View>
           <AppText style={styles.headline}>How would you like it?</AppText>
-          <AppText style={styles.body}>{body}</AppText>
         </View>
 
         <View style={styles.options} accessibilityRole="radiogroup">
           <OptionRow
             title="Delivery"
             meta={deliverySubtitle}
-            detail={`${rupees(subtotal)} items + ${deliveryFeeLabel} delivery · GST is inside the item prices`}
-            amount={rupees(deliveryTotal)}
             active={fulfillment === 'DELIVERY'}
-            icon={<Bike size={ms(17)} color={neutral.inkMuted} strokeWidth={2} />}
+            icon={<Bike size={ms(18)} color={neutral.inkMuted} strokeWidth={2} />}
             onPress={() => onSelect('DELIVERY')}
           />
           <OptionRow
             title="Self pickup"
             meta={pickupSubtitle}
-            detail={`${rupees(subtotal)} items · no delivery fee · GST is inside the item prices`}
-            amount={rupees(subtotal)}
             active={fulfillment === 'PICKUP'}
             disabled={pickupUnavailable}
-            icon={<Store size={ms(17)} color={neutral.inkMuted} strokeWidth={2} />}
+            icon={<Store size={ms(18)} color={neutral.inkMuted} strokeWidth={2} />}
             onPress={() => onSelect('PICKUP')}
           />
         </View>
-
-        {fulfillment ? (
-          <View style={styles.statement}>
-            <AppText style={styles.statementTitle}>
-              {fulfillment === 'PICKUP' ? 'Your pickup bill' : 'Your delivery bill'}
-            </AppText>
-            <View style={styles.statementRows}>
-              <View style={styles.statementRow}>
-                <AppText style={styles.statementLabel}>
-                  {`Items (${itemCount})`}
-                </AppText>
-                <AppText style={styles.statementValue}>{rupees(subtotal)}</AppText>
-              </View>
-              <View style={styles.statementRow}>
-                <AppText style={styles.statementLabel}>Delivery</AppText>
-                <AppText style={styles.statementValue}>
-                  {fulfillment === 'PICKUP' ? 'No fee' : deliveryFeeLabel}
-                </AppText>
-              </View>
-              <View style={styles.statementRow}>
-                <AppText style={styles.statementLabel}>GST</AppText>
-                <AppText style={styles.statementValue}>Included</AppText>
-              </View>
-            </View>
-            <View style={styles.statementTotalRow}>
-              <AppText style={styles.statementTotalLabel}>Total</AppText>
-              <AppText style={styles.statementTotalValue}>{rupees(modeTotal)}</AppText>
-            </View>
-            <AppText style={styles.statementWords}>
-              {fulfillment === 'PICKUP'
-                ? `${rupees(modeTotal)} in total, paid when you collect.`
-                : `${rupees(modeTotal)} in total, paid when the order arrives.`}
-            </AppText>
-          </View>
-        ) : (
-          <AppText style={styles.prompt}>
-            Pick one to see your total. You can change your mind until you pay.
-          </AppText>
-        )}
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + vs(10) }]}>
-        <View style={styles.footerTotal}>
-          {fulfillment ? (
-            <>
-              <AppText style={styles.footerLabel}>
-                {fulfillment === 'PICKUP' ? 'Pickup total' : 'Delivery total'}
-              </AppText>
-              <AppText style={styles.footerValue}>{rupees(modeTotal)}</AppText>
-            </>
-          ) : (
-            <AppText style={styles.footerHint}>Choose a way to receive it</AppText>
-          )}
-        </View>
         <TouchableOpacity
           style={[styles.cta, !fulfillment && styles.ctaDisabled]}
           onPress={onContinue}
@@ -285,13 +187,13 @@ const styles = StyleSheet.create({
     fontFamily: DISPLAY_FONT_FAMILY,
     fontSize: ms(27),
     lineHeight: ms(33),
-    color: statement.ink,
-    marginBottom: vs(10),
+    color: neutral.ink,
   },
-  body: { fontSize: ms(13.5), lineHeight: ms(21), color: neutral.inkMuted },
 
   options: { gap: vs(10) },
   option: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderRadius: ms(18),
     borderWidth: 1,
     borderColor: neutral.border,
@@ -304,11 +206,9 @@ const styles = StyleSheet.create({
   optionActive: {
     borderColor: parentRamp.base,
     borderLeftColor: parentRamp.base,
-    backgroundColor: neutral.card,
   },
   optionDisabled: { opacity: 0.5 },
-  optionHead: { flexDirection: 'row', alignItems: 'flex-start' },
-  optionIcon: { width: ms(24), paddingTop: vs(2) },
+  optionIcon: { width: ms(28) },
   optionCopy: { flex: 1, paddingRight: hs(8) },
   optionTitle: { fontSize: ms(15), fontWeight: '600', color: neutral.ink },
   optionMeta: {
@@ -317,99 +217,22 @@ const styles = StyleSheet.create({
     lineHeight: ms(17),
     color: neutral.inkSubtle,
   },
-  optionAmount: { alignItems: 'flex-end' },
-  optionAmountValue: {
-    fontFamily: DISPLAY_FONT_FAMILY,
-    fontSize: ms(17),
-    color: statement.ink,
-  },
-  optionAmountActive: { color: parentRamp.base },
-  optionAmountNote: { marginTop: vs(2), fontSize: ms(9.5), color: neutral.inkSubtle },
-  optionDetail: {
-    marginTop: vs(10),
-    paddingTop: vs(10),
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: neutral.border,
-    fontSize: ms(11.5),
-    lineHeight: ms(16),
-    color: neutral.inkMuted,
-  },
-
-  statement: {
-    marginTop: vs(18),
-    borderRadius: ms(18),
-    backgroundColor: statement.paper,
-    paddingHorizontal: hs(16),
-    paddingVertical: vs(16),
-  },
-  statementTitle: {
-    fontFamily: DISPLAY_FONT_FAMILY,
-    fontSize: ms(15),
-    color: statement.ink,
-    marginBottom: vs(10),
-  },
-  statementRows: { gap: vs(7) },
-  statementRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  statementLabel: { fontSize: ms(12.5), color: statement.inkMuted },
-  statementValue: { fontSize: ms(12.5), color: statement.ink, fontVariant: ['tabular-nums'] },
-  statementTotalRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginTop: vs(10),
-    paddingTop: vs(10),
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: statement.rule,
-  },
-  statementTotalLabel: { fontSize: ms(13), fontWeight: '600', color: statement.ink },
-  statementTotalValue: {
-    fontFamily: DISPLAY_FONT_FAMILY,
-    fontSize: ms(21),
-    color: statement.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  statementWords: {
-    marginTop: vs(8),
-    fontSize: ms(11.5),
-    lineHeight: ms(16),
-    color: statement.inkMuted,
-  },
-
-  prompt: {
-    marginTop: vs(18),
-    fontSize: ms(12),
-    lineHeight: ms(18),
-    color: neutral.inkSubtle,
-  },
 
   footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: hs(12),
     paddingHorizontal: hs(20),
     paddingTop: vs(12),
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: neutral.border,
     backgroundColor: neutral.card,
   },
-  footerTotal: { flex: 1 },
-  footerLabel: { fontSize: ms(10.5), color: neutral.inkSubtle, marginBottom: vs(2) },
-  footerValue: {
-    fontFamily: DISPLAY_FONT_FAMILY,
-    fontSize: ms(19),
-    color: statement.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  footerHint: { fontSize: ms(11.5), color: neutral.inkSubtle },
   cta: {
-    paddingHorizontal: hs(20),
-    height: vs(46),
-    borderRadius: ms(16),
-    backgroundColor: parentRamp.deep,
+    height: Math.max(48, vs(48)),
+    borderRadius: ms(12),
+    backgroundColor: semantic.success,
     alignItems: 'center',
     justifyContent: 'center',
   },
   ctaDisabled: { backgroundColor: neutral.surfaceAlt },
-  ctaLabel: { fontSize: ms(13.5), fontWeight: '600', color: parentRamp.onDeep },
+  ctaLabel: { fontSize: ms(16), fontWeight: '600', color: neutral.card },
   ctaLabelDisabled: { color: neutral.inkMuted },
 });

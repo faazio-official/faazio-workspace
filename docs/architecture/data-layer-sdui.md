@@ -164,17 +164,16 @@ an absent section renders the same honest empty. `banners` is the only non-ID le
 URL, **never money** (prices are always joined from `catalog.products`), so the ID-only rule holds and
 no per-rail SQL table is needed. Note (W41/W43, revised `0153`): the Mart hero is the SDUI
 `hero_mart` banner widget (`components/sdui/SduiHeroBand` → `GET /sdui/layout?vertical=mart`), which
-falls back to the `martHero.banners` house hero (`components/sdui/HouseHero`, no AD pill, no ad
-events, non-interactive) and then to nothing (both empty → no slot), never a fabricated ad (see
+renders nothing when no promo is published (no house banner, no slot, never a fabricated ad — see
 `caching-cloudflare-valkey.md` §5b). The **Home hub top hero** follows the same contract: the
-`hero_home` widget first, then the `adBanner.banners` house hero, then nothing — so the customer's
-first screen is never a blank band even with no advertiser.
+`hero_home` widget or nothing. `martHero.banners` / `adBanner.banners` remain in the doc as data,
+but the app no longer renders them.
 
 **Food merchandising via the same doc.** Food has its own projection of the same doc, served on
 `GET /sdui/food` (allowlist `foodHero`/`foodSpecials`/`mostRatedVenues`) with its own compiled
 cache/ETag. `foodHero` is the Food house-hero fallback (`foodHero.banners`, same non-interactive
-editorial contract as `martHero`): `restaurantFeedService.fetchRestaurantFeed` reads it through
-`gateway.getFoodFeed()` and feeds the `SduiHeroBand` fallback for the Food surface. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
+editorial contract as `martHero`, unrendered by the app since the fallback removal):
+`restaurantFeedService.fetchRestaurantFeed` drops it. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
 dish rail (ID-only, money joined from `catalog.products`). The Food home no longer renders a Top Rated
 rail — the SDUI `hero_food` banner (`SduiHeroBand`) sits directly below `FoodHeader` — so
 `mostRatedVenues` is retained only as the venue-id catalogue served on `GET /sdui/food`. It is
@@ -193,8 +192,8 @@ booking endpoints exist, and the Food flow is delivery or pickup only.
 
 **Pharma merchandising + editorial campaigns via the same doc (W50).** Pharma has its own projection
 served on `GET /sdui/pharma` (allowlist `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled
-cache/ETag). `pharmaHero.banners` is the organic house-hero (`HouseHero` fallback, SDUI banner
-`PHARMA_HERO` wins), and `pharmaPopular`/`pharmaEssentials` are the OTC product rails
+cache/ETag). Only the SDUI `PHARMA_HERO` widget renders (no house-banner fallback), and
+`pharmaPopular`/`pharmaEssentials` are the OTC product rails
 (`pharmaService.fetchPharmaFeed` maps the joined products into the Pharma card shapes; fixture
 fallback). Rx-gated products are deliberately excluded → none are referenced. The same doc's
 `hotBrandDeals.campaigns[]` leaf (ID-only `{id,storeId,productIds,carousel}`) is the

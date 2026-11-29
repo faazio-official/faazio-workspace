@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.31 |
+| Version | 1.32 |
 | Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -277,14 +277,16 @@ The Home tab is the single entry point to everything. It is a collapsing header 
 flowchart TD
   HOME["Home Tab"]
 
-  HOME --> HLOGO["Faazio logo"]
-  HOME --> HLOC["Location row<br/>change delivery address"]
-  HOME --> HSECT["Mart / Food / Pharma<br/>sector buttons"]
+  HOME --> HLOC["Location row<br/>pin + address, change delivery address"]
+  HOME --> HICONS["Account and wallet icons"]
+  HOME --> HSECT["Mart / Food / Pharma<br/>image tiles"]
   HOME --> HSEARCH["Search bar"]
   HOME --> HRAIL["Category chips rail"]
   HOME --> HFEED["Scrolling feed"]
 
   HLOC -->|"Tap"| LOCATION["Location picker"]
+  HICONS -->|"Tap account"| YOU["You tab"]
+  HICONS -->|"Tap wallet"| REWARDS["FaazioRewards"]
   HSECT -->|"Tap Mart"| MART["Mart sub-app"]
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
@@ -512,28 +514,29 @@ flowchart TD
 
 ### Step 2 — FULFILMENT (Delivery or pickup)
 
-A calm bill-style step: the headline asks "How would you like it?", each row states its order total in plain words, and nothing is pre-selected.
+A calm, single-question step: "How would you like it?" with the two rows and nothing else — no prices or bill here. The floating tab bar is hidden on the bag and this step.
 
 | Control | Action |
 |---|---|
-| **Delivery** row | Choose delivery; shows the saved address, the fee (live quote, `~` while estimated) and the order total |
-| **Self pickup** row | Choose pickup; shows the pickup point and the items total with no delivery fee (disabled when no pickup point serves these items) |
-| Statement card | Once a row is picked: itemised Items / Delivery / GST lines plus the total, in plain words |
-| **Continue to payment** | Open Payment with the chosen mode (disabled until a row is picked) |
+| **Delivery** row | Choose delivery; shows the saved address |
+| **Self pickup** row | Choose pickup; shows the pickup point (disabled when no pickup point serves these items) |
+| **Continue to payment** | Open Payment with the chosen mode (same green as the bag's Continue; disabled until a row is picked) |
 | Back arrow | Return to BAG |
 
 ### Step 3 — PAYMENT (Payment Options)
 
-Priced for the mode chosen in the previous step — the mode is no longer switchable here.
+Priced for the mode chosen in the previous step — the mode is no longer switchable here. The
+floating bottom navigation is hidden on this step.
 
 | Control | Action |
 |---|---|
-| Address card | Review / change the delivery address |
+| Summary card | White card showing only **Total**, **GST** (included) and **Discount** (`-` when none applied) |
+| Address card | Review / change the delivery address (no ETA line) |
 | Detected **UPI app** row | Pay with that UPI app |
 | **Cash / UPI on Delivery** row | Choose pay-on-delivery |
 | Coins control | Redeem FaazioCoins |
 | **Pay ₹X** | Place the order with the chosen method |
-| Back arrow | Return to BAG |
+| Back arrow | Return to the fulfilment step |
 | Distance warning **Continue** | Confirm delivery to a different area |
 
 ### Step 4 — payment status and receipt
@@ -1426,7 +1429,11 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.34 | 29 Nov 2026 | **No fallback banners in the app.** The editorial house-banner layer is gone: `SduiHeroBand` renders only a published `GET /sdui/layout` promo widget and otherwise nothing, and `HouseHero` is deleted with the `heroBanners` / `heroCouponCode` feed fields. Home, Mart, Food and Pharma behave the same (no stand-in poster), and the super-admin **Banners** page is the only place a hero is authored. |
+| 1.33 | 29 Nov 2026 | **Payment Options is stripped to the money and the methods.** The pale-blue "to pay" card becomes a plain white card with only **Total**, **GST** (included) and **Discount** (`-` when none applied) — ordered-value, delivery-fee, surge rows and the fee/secure explanatory copy are removed. The address card drops the "Delivery in / Ready for pickup in" ETA line. The floating bottom navigation is hidden on the PAYMENT step. |
+| 1.32 | 29 Nov 2026 | **The fulfilment step asks one question.** All prices, fee sentences, per-row order totals, the "Your delivery bill" statement and the footer total are removed from the delivery-or-pickup step — it shows only the headline, the two rows and **Continue to payment**, now the same green as the bag's Continue. The floating tab bar is hidden on the BAG and FULFILMENT steps and returns afterwards. |
 | 1.31 | 29 Nov 2026 | **Checkout asks "Delivery or pickup?" before payment, as a bill.** The fulfilment step (new Step 2 between BAG and PAYMENT) is restyled as a quiet paper statement: eyebrow *Delivery or pickup*, the headline "How would you like it?", each row stating its own order total ("₹245.42 for this order"), an itemised Items / Delivery / GST statement card with the total in plain words once a row is picked, and **Continue to payment**. The **Delivery / Pickup toggle is removed from the payment step** — it is priced for the mode chosen in the previous step. The super-admin **Order pricing** page is rebuilt as a rate sheet (Menu markup / GST & other charges / Delivery card / Surge & offers in one panel) with the phone preview drawn on the same warm paper. Docs: `choose-fulfilment.md` updated. |
+| 1.31 | 29 Nov 2026 | **Home hub header and sector row.** The Faazio wordmark is gone from the header: the row is the location chip (pin, address, chevron) on the left and **account** / **wallet** icons on the right (You tab, FaazioRewards). **Mart / Food / Pharma** are image tiles (transparent cutouts, label underneath, hairline dividers) instead of pill buttons; routes are unchanged. The SDUI Home hero gained an **art-only** mode: a widget with no eyebrow/headline/subtitle/code renders its poster full-bleed at 16:10 with no copy column, CTA or scrim. |
 | 1.30 | 29 Nov 2026 | Customer app headings and cards: every decorative dot before a section title is gone (sponsored rail on Home, Mart and the Deals landing page included) and section titles are ink at weight 800. Every Home item now carries the **Add** pill — the Hot Brand Deals ad cards and the sponsored rail included — so the paid placements no longer differ from editorial cards. The 'i' buttons are removed across the customer app: the sponsored rail's "Why sponsored?" sheet, the FaazioCoins explainer sheet (the earn/redeem rule now sits inline) and the decorative 'i' beside *Other Requests Nearby*. |
 | 1.29 | 29 Nov 2026 | **Banners are now one SDUI pipeline on every surface.** `GET /ads/hero` and every `/ads/campaigns*` route are retired (migration `0153`), so a published banner can no longer compete with a seller creative. All four surfaces — Home hub, Mart, Food, Pharma — render the same `SduiHeroBand` widget from `GET /sdui/layout`, with the editorial house banner as fallback and nothing when neither exists. The seller **Ads** page is now a rails-only board (the five-step hero wizard and its `heroCampaigns` data are deleted); the super-admin **Ads** board approves/rejects product rails. `Layout control plane` is rebuilt as a plain **Layout history** page (version table + district pointers + restore); **App content (SDUI)** becomes **App layout** — a trimmed rail/`productIds`/campaign editor with no poster editor, because **Banners** is the only place a poster is authored. |
 

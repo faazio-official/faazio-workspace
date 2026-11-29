@@ -1,6 +1,6 @@
 import { gateway, type Venue, type ProductView } from '@/services/api/GatewayClient';
 import type { StoreRecord } from '@data/directory/stores';
-import type { SduiBanner, SduiSection } from '@data/home/sdui';
+import type { SduiSection } from '@data/home/sdui';
 import type { FoodType, FoodRestaurant } from '../types';
 import type { SpecialDish } from '@data/types';
 
@@ -8,8 +8,6 @@ export interface RestaurantFeed {
   specials: SpecialDish[];
   restaurants: FoodRestaurant[];
   topFoods: FoodType[];
-  /** SDUI hero (`foodHero.banners` house fallback, from `GET /sdui/food`); the published widget wins. */
-  heroBanners: SduiBanner[];
   /**
    * True when the vendor list — the union of seller-owned FOOD delivery kitchens (`directory.stores`,
    * server-side `is_live`-filtered) and dining venues (`directory.dining_venues`) — came back from
@@ -114,7 +112,7 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
  * - the restaurant grid from the union of the authoritative `GET /stores?app=FOOD` (seller-owned
  *   delivery kitchens, `is_live`-filtered server-side) and `GET /venues?app=FOOD` lists,
  * - "Today's Special" from the `foodSpecials` joined products,
- * - the hero from `foodHero`.
+ * - the hero only from the published `food`/`food` promo widget.
  * The two vendor id spaces (`store-f*` stores and `tr-*`/`dn-*` dining venues) are disjoint, so the
  * grid is their de-duplicated union, richest (rating) first. A network/HTTP error leaves the
  * affected read out (honest empty state) — there is no bundled fixture to substitute while the
@@ -128,7 +126,6 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
       specials: [],
       restaurants: [],
       topFoods: [],
-      heroBanners: [],
       vendorsAuthoritative: false,
       feedAuthoritative: false,
     };
@@ -166,7 +163,6 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
   const feedAuthoritative = food !== null;
   const foodFeed = food ?? [];
 
-  const hero = foodFeed.find((s) => (s.id as string) === 'foodHero');
   const specials = foodFeed.find((s) => (s.id as string) === 'foodSpecials');
 
   // Vendor union: seller-owned FOOD stores first (they carry the rich presentation data), then the
@@ -196,7 +192,6 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
     restaurants: vendors,
     // There is no server-backed category/snack feed yet: an online rail is an honest empty.
     topFoods: [],
-    heroBanners: feedAuthoritative ? hero?.banners ?? [] : [],
     vendorsAuthoritative: storesAuthoritative && venuesAuthoritative,
     feedAuthoritative,
   };

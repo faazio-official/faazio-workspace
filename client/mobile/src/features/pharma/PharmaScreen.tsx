@@ -23,7 +23,7 @@ import { runAuthGate } from '@/services/authGate';
 import type { PharmaPopularMedicine, PharmaQuickReorderItem } from './types';
 import { quickReorderToProduct } from './services/pharmaService';
 
-import { HouseHero, SduiHeroBand } from '@/components/sdui';
+import { SduiHeroBand } from '@/components/sdui';
 import { gateway, type ProductView } from '@/services/api/GatewayClient';
 import { effectivePrice, useActiveDiscounts, withActiveDiscounts } from '@/services/pricing';
 import QuickReorderRail from './components/pharma-home/QuickReorderRail';
@@ -345,7 +345,6 @@ export function PharmaScreen({
       >
         <SduiHeroBand
           vertical="pharma"
-          fallback={feed.heroBanners.length ? <HouseHero banners={feed.heroBanners} app="PHARMA" /> : null}
           onProduct={(product) => {
             if (onProductClick) onProductClick(product);
             else navigation.navigate('ProductDetail', { product });

@@ -5,6 +5,7 @@ import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { Home, Heart, ShoppingBag, User } from 'lucide-react-native';
 import { createBottomTabNavigator, type BottomTabBarProps, BottomTabBarHeightCallbackContext } from '@react-navigation/bottom-tabs';
 import { useCartStore } from '@/state/cartStore';
+import { useChromeStore } from '@/state/chromeStore';
 import AppText from '@/components/AppText';
 import { HomeTabScreen } from '@/features/home/HomeTabScreen';
 import { SplashFallback } from '@/components/SplashFallback';
@@ -46,6 +47,7 @@ const CAPSULE_W = SCREEN_W - 2 * FLOATING_NAV.MARGIN;
 function HubTabBar({ state, navigation }: BottomTabBarProps) {
   const { palette } = useThemeMode();
   const reportHeight = React.useContext(BottomTabBarHeightCallbackContext);
+  const bottomNavHidden = useChromeStore((s) => s.bottomNavHidden);
   const tabBarH = TAB_BAR_H;
   const totalCartQty = useCartStore((s) => s.cart).reduce((acc, curr) => acc + curr.quantity, 0);
   // Slide the capsule away on scroll-down (the same gesture that collapses the Home header).
@@ -56,6 +58,9 @@ function HubTabBar({ state, navigation }: BottomTabBarProps) {
   React.useEffect(() => {
     revealNavBar();
   }, [state.index]);
+
+  // The bag and the delivery-or-pickup step read edge to edge: no capsule under them.
+  if (bottomNavHidden) return null;
 
   return (
     <Animated.View

@@ -11,7 +11,6 @@ interface DeliveryInfoCardProps {
   originAddress: string;
   destination?: string;
   destinationAddress: string;
-  eta: string;
   /** Fulfillment mode. PICKUP renders a single pickup card instead of the timeline. */
   fulfillment?: FulfillmentMode;
   /** The chosen pickup point — required when fulfillment is PICKUP. */
@@ -21,16 +20,15 @@ interface DeliveryInfoCardProps {
 }
 
 /**
- * White card with rounded bottom corners + subtle shadow. For delivery it renders
- * a vertical timeline (origin dot → destination dot + "Delivery in: X"). For
- * self-pickup it collapses to a single "Pickup at" card with hours + contact.
+ * White card with rounded corners + subtle shadow. For delivery it renders a vertical
+ * timeline (origin dot → destination dot). For self-pickup it collapses to a single
+ * "Pickup at" card with hours + contact.
  */
 export default function DeliveryInfoCard({
   origin = DELIVERY_ORIGIN,
   originAddress,
   destination,
   destinationAddress,
-  eta,
   fulfillment = 'DELIVERY',
   pickup,
   contactPhone,
@@ -54,10 +52,6 @@ export default function DeliveryInfoCard({
             ) : null}
           </View>
         ) : null}
-        <View style={styles.etaRow}>
-          <AppText style={styles.etaLabel}>Ready for pickup in: </AppText>
-          <AppText style={styles.etaValue}>{eta}</AppText>
-        </View>
       </View>
     );
   }
@@ -75,10 +69,6 @@ export default function DeliveryInfoCard({
         dot={<View style={styles.destDot} />}
         last
       />
-      <View style={styles.etaRow}>
-        <AppText style={styles.etaLabel}>Delivery in: </AppText>
-        <AppText style={styles.etaValue}>{eta}</AppText>
-      </View>
     </View>
   );
 }
@@ -115,16 +105,16 @@ function TimelineRow({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#ffffff',
-    borderBottomLeftRadius: ms(16),
-    borderBottomRightRadius: ms(16),
+    borderRadius: ms(12),
     paddingHorizontal: hs(16),
-    paddingTop: vs(2),
-    paddingBottom: vs(16),
+    paddingTop: vs(12),
+    paddingBottom: vs(4),
+    marginBottom: vs(14),
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.07,
-    shadowRadius: 8,
-    elevation: 3,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
   },
   timelineRow: {
     flexDirection: 'row',
@@ -181,22 +171,5 @@ const styles = StyleSheet.create({
     fontSize: ms(11),
     color: '#6B7280',
     marginTop: vs(2),
-  },
-  etaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: BRAND.border,
-    paddingTop: vs(14),
-    marginTop: vs(2),
-  },
-  etaLabel: {
-    fontSize: ms(13),
-    color: '#4B5563',
-  },
-  etaValue: {
-    fontSize: ms(13),
-    fontWeight: '700',
-    color: BRAND.ink,
   },
 });

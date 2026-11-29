@@ -22,7 +22,7 @@
 |---|---|---|
 | `BAG` | Review items, quantity, select items, choose coupon or streak card | `useCartStore`, `getCart`, `validateCoupon` |
 | `FULFILLMENT` | Choose **Delivery** or **Self pickup** once, with a Continue button | saved address, server pickup points, delivery quote |
-| `PAYMENT` | Payment method for the chosen mode, coupons, place order | `fulfillment` from the previous step, coupon code, delivery quote, `placeOrder` |
+| `PAYMENT` | Payment method for the chosen mode, then place order. The top summary is a plain white card with only **Total**, **GST** (included) and **Discount** (`-` when none); the address card no longer shows an ETA. The floating tab bar is hidden on this step too. | `fulfillment` from the previous step, coupon/discount amount, `placeOrder` |
 | `PAYMENT_STATUS` | UPI return/poll | `fetchPaymentStatus` |
 | `RECEIPT` | Order confirmation + track action | `useOrdersStore`; "Track My Order" navigates to `MyOrders` |
 

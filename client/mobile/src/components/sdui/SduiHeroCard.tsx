@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { ImageBackground, Pressable, StyleSheet, View } from 'react-native';
+import { Image, ImageBackground, Pressable, StyleSheet, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -37,6 +37,13 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress }: Props)
   const expired = heroExpired(widget, now);
   const endMs = widget.schedule ? Date.parse(widget.schedule.expires_at_utc) : NaN;
   const showTimer = !Number.isNaN(endMs) && !expired;
+  /** Art-only poster: artwork carries the copy, so no scrim, copy column or CTA. */
+  const artOnly =
+    Boolean(widget.media?.url) &&
+    !copy.eyebrow &&
+    !copy.headline &&
+    !copy.body &&
+    !copy.code;
 
   const body = (
     <View style={styles.content}>
@@ -84,7 +91,13 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress }: Props)
         accessibilityState={{ disabled: expired || !target }}
         style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
       >
-        {widget.media?.url ? (
+        {artOnly ? (
+          <Image
+            source={{ uri: widget.media!.url! }}
+            style={styles.artOnly}
+            resizeMode="cover"
+          />
+        ) : widget.media?.url ? (
           <ImageBackground
             source={{ uri: widget.media.url }}
             style={styles.card}
@@ -120,6 +133,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: ms(14), overflow: 'hidden', backgroundColor: neutral.ink },
   cardPressed: { opacity: 0.92 },
   cardImage: { borderRadius: ms(14) },
+  artOnly: { width: '100%', aspectRatio: 16 / 10, backgroundColor: neutral.ink },
   plain: { backgroundColor: parentRamp.deep },
   scrim: { backgroundColor: 'rgba(15, 23, 42, 0.52)' },
   content: {

@@ -1,4 +1,4 @@
-import React, { memo, useCallback, type ReactNode } from 'react';
+import React, { memo, useCallback } from 'react';
 import { View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { gateway } from '@/services/api/GatewayClient';
@@ -26,23 +26,19 @@ interface Props extends SduiHeroHandlers {
    */
   layout?: SduiScreenLayout | null;
   clockOffset?: number;
-  /** Editorial house banners, shown when no promo fills the slot. */
-  fallback?: ReactNode;
   style?: StyleProp<ViewStyle>;
 }
 
 /**
- * The single hero slot for every banner surface. A published `HERO_PROMO_BANNER` wins; with no
- * live promo the editorial `fallback` renders, and with neither the band is absent rather than an
- * empty box. All four hosts mount this, so a banner cannot exist on one surface and be
- * unreachable on another.
+ * The single hero slot for every banner surface. Only a published `HERO_PROMO_BANNER` renders it;
+ * with no live promo the band is absent rather than an empty box or an editorial stand-in. All four
+ * hosts mount this, so a banner cannot exist on one surface and be unreachable on another.
  */
 const SduiHeroBand = memo(function SduiHeroBand({
   vertical,
   districtId,
   layout: hostLayout,
   clockOffset: hostOffset,
-  fallback = null,
   onCoupon,
   onProduct,
   onStore,
@@ -87,7 +83,12 @@ const SduiHeroBand = memo(function SduiHeroBand({
 
   const hero = layout ? selectHeroWidget(layout.widgets, now) : null;
 
-  return <View style={style}>{hero ? <SduiHeroCard widget={hero} now={now} onPress={handlePress} /> : fallback}</View>;
+  if (!hero) return null;
+  return (
+    <View style={style}>
+      <SduiHeroCard widget={hero} now={now} onPress={handlePress} />
+    </View>
+  );
 });
 
 export default SduiHeroBand;

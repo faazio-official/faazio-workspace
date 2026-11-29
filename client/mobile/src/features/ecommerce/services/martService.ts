@@ -3,7 +3,6 @@ import { gateway, type ActiveDiscount, type ProductView } from '@/services/api/G
 import { applyActiveDiscount } from '@/services/pricing';
 import type { Coordinates } from '@/services/location';
 import { formatDistanceKm } from '@/utils/distance';
-import type { SduiBanner } from '@data/home/sdui';
 import type { MartDeal, MartEssential } from '../types';
 import type { Product, StoreProfile } from '@data/types';
 
@@ -26,8 +25,6 @@ export const essentialToProduct = (item: MartEssential): Product => ({
 export interface MartFeed {
   deals: MartDeal[];
   dailyEssentials: MartEssential[];
-  /** SDUI hero (`martHero.banners` house fallback, from `GET /sdui/mart`); the published widget wins. */
-  heroBanners: SduiBanner[];
   localVendors: StoreProfile[];
 }
 
@@ -120,9 +117,8 @@ export function priceEssentials(
  * Mart home feed. Vendors are **server-backed** (`directory.stores`, app=MART). The `martDeals` and
  * `martEssentials` rails are **server-controlled** through the Mongo SDUI home doc
  * (`martDeals.productIds` / `martEssentials.productIds`) via `GET /sdui/mart`, so merchandising is
- * portal-editable without a release. The Mart hero is the published `hero_mart` widget first;
- * `martHero.banners` is the editorial **house fallback** rendered only when there is no live promo
- * (`SduiHeroBand fallback`). There are no bundled store/deal fixtures: a failed leg or an absent
+ * portal-editable without a release. The Mart hero is only the published `hero_mart` widget: no
+ * house banner stands in for a missing promo. There are no bundled store/deal fixtures: a failed leg or an absent
  * section leaves that rail empty (a portal typo is visible, not masked).
  * Each leg (feed doc, vendor directory) degrades independently via
  * `Promise.allSettled`, so one failing route never discards a successful response or blanks the
@@ -155,7 +151,6 @@ export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFe
 
   const dealsSection = martSection(feed, 'martDeals');
   const essentials = martSection(feed, 'martEssentials');
-  const hero = martSection(feed, 'martHero');
 
   // Section present → trust its joined products (server projections); section absent (offline / older
   // doc) → the rail is empty, never a bundled fixture.
@@ -166,7 +161,6 @@ export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFe
   return {
     deals,
     dailyEssentials,
-    heroBanners: hero?.banners ?? [],
     localVendors,
   };
 }

@@ -10,22 +10,19 @@ stored and previewed but is not yet added to the charged order total (see Known 
 
 1. `CartView` moves `step` from `BAG` to `FULFILLMENT` (wizard `BAG → FULFILLMENT → PAYMENT → …`).
    The mode starts unset — nothing is pre-selected, and **Continue** is disabled until one is picked.
-2. The screen reads like a bill, not a form: eyebrow **Delivery or pickup**, the headline **How
-   would you like it?**, and one sentence stating the delivery fee before anything is picked.
-3. **Delivery** row: the active saved address (`label · address`), and this order's total (items +
-   delivery) with the note "for this order". The fee is the live quote when it has landed, prefixed
-   `~` while it is still the local estimate.
-4. **Self pickup** row: the first server pickup point for the cart's stores and the items total with
-   no delivery fee. With no pickup point for the items the row is disabled and reads "No pickup
-   point for these items".
+   The floating hub tab bar is hidden on the `BAG` and `FULFILLMENT` steps (`useChromeStore`) and
+   returns once the wizard moves past them or `CartView` unmounts.
+2. The screen asks one question and nothing else: eyebrow **Delivery or pickup**, the headline **How
+   would you like it?** (serif), and the two rows below it. No prices, fees or bill are shown here —
+   money first appears on the payment step.
+3. **Delivery** row: the active saved address (`label · address`). With no saved address the
+   subtitle reads "Choose a delivery address".
+4. **Self pickup** row: the first server pickup point for the cart's stores. With no pickup point
+   for the items the row is disabled and reads "No pickup point for these items".
 5. Picking a row sets `fulfillment`; `computeTotals` re-prices the cart (pickup drops the delivery
-   fee and the distance charge) and the row expands its own line (items + delivery) while the
-   statement card below itemises Items, Delivery and GST ("Included" — GST sits inside the item
-   price, per `utils.ts`), then states the total in plain words.
-6. The footer names the chosen total (**Delivery total** / **Pickup total**) and **Continue to
-   payment** opens `PAYMENT`. Until a row is picked the footer reads "Choose a way to receive it"
-   and the button is disabled. The payment screen's back arrow returns to this step, so the mode
-   stays changeable until payment.
+   fee and the distance charge) so the payment step prices only the chosen mode.
+6. **Continue to payment** — the same green filled button as the bag's Continue — opens `PAYMENT`.
+   The payment screen's back arrow returns to this step, so the mode stays changeable until payment.
 
 ## State
 
@@ -43,7 +40,7 @@ stored and previewed but is not yet added to the charged order total (see Known 
 
 - No pickup point → Self pickup is disabled; Delivery stays available.
 - No saved address → Delivery subtitle reads "Choose a delivery address".
-- Fee still estimating → `~₹25`; the live quote replaces it when it arrives.
+- Nothing picked → **Continue to payment** is disabled (the screen has no other footer text).
 
 ## Known gaps
 

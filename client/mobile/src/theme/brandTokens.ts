@@ -228,18 +228,6 @@ export const semanticTint = {
  * Tinting neutrals per sub-app is what makes three apps look like three
  * different products instead of one product in three modes.
  */
-/**
- * The quiet statement surface: warm paper for the one screen where the customer reads money
- * (a bill, a rate line) rather than browsing. Deliberately not an interactive colour — selection
- * and actions still resolve through `parentRamp` (Faazio Blue, docs/UI_DESIGN_SYSTEM.md §5).
- */
-export const statement = {
-  paper: '#FBF7F0',
-  ink: '#2A2622',
-  inkMuted: '#6B6259',
-  rule: '#E4DACA',
-} as const;
-
 export const neutral = {
   ink: '#0F172A',
   inkMuted: '#475569',

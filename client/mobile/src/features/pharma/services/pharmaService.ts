@@ -1,7 +1,7 @@
 import { gateway, type ProductView, type ReadSource } from '@/services/api/GatewayClient';
 import { effectivePrice, fetchActiveDiscounts } from '@/services/pricing';
 import { sduiPosterFallbacks } from '@data/home/sdui';
-import type { SduiBanner, SduiSection } from '@data/home/sdui';
+import type { SduiSection } from '@data/home/sdui';
 import type { Product } from '@data/types';
 import type {
   PharmaQuickReorderItem,
@@ -19,14 +19,6 @@ export interface PharmaFeed {
   healthEssentials: PharmaHealthEssential[];
   featuredBrands: PharmaFeaturedBrand[];
   healthCorner: PharmaHealthCornerArticle[];
-  /** SDUI hero (`pharmaHero.banners` house fallback, from `GET /sdui/pharma`); the published widget wins. */
-  heroBanners: SduiBanner[];
-  /**
-   * The coupon code the house hero may advertise, or `null` to show none. Only ever a code the
-   * server honours (`GET /coupons?app=PHARMA`), so the hero can never advertise a code
-   * `POST /checkout/validate-coupon` would reject; offline/disabled → `null`.
-   */
-  heroCouponCode: string | null;
   /** Provenance of the server-backed rails so a screen can label a fixture/offline view. */
   source: ReadSource;
 }
@@ -76,8 +68,8 @@ function toHealthEssential(p: ProductView): PharmaHealthEssential {
 
 /**
  * Pharma home feed. Pharmacy **stores** are server-backed (`directory.stores`, app=PHARMA) via
- * `usePharmaStores`. The product rails and the house hero are server-backed too: they read the
- * super-admin SDUI sections (`pharmaPopular`/`pharmaEssentials`/`pharmaHero`) through
+ * `usePharmaStores`. The product rails are server-backed too: they read the
+ * super-admin SDUI sections (`pharmaPopular`/`pharmaEssentials`) through
  * `GET /sdui/pharma`, joined to the catalog, with approved festival discounts overlaid on the
  * shopper price (same `services/pricing` pipeline as Mart). The product rails are strictly
  * server-backed: a failed/absent SDUI section leaves the rail empty (never a bundled fixture).
@@ -98,7 +90,6 @@ export async function fetchPharmaFeed(): Promise<PharmaFeed> {
   const section = (id: string) => sections.find((s) => (s.id as string) === id);
   const popular = section('pharmaPopular');
   const essentials = section('pharmaEssentials');
-  const hero = section('pharmaHero');
 
   const popularProducts = popular?.products?.length ? popular.products : null;
 
@@ -117,9 +108,6 @@ export async function fetchPharmaFeed(): Promise<PharmaFeed> {
       : [],
     featuredBrands: [],
     healthCorner: [],
-    heroBanners: hero?.banners ?? [],
-    // No server-honoured offer feed exists yet, so the house hero never advertises a code.
-    heroCouponCode: null,
     source,
   };
 }

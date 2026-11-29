@@ -27,7 +27,7 @@ import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import { gateway } from '@/services/api/GatewayClient';
-import { HouseHero, SduiHeroBand, useSduiScreenLayout } from '@/components/sdui';
+import { SduiHeroBand, useSduiScreenLayout } from '@/components/sdui';
 import Button from '@/components/Button';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
@@ -147,7 +147,6 @@ export function FoodHomeScreen({ navigation }: Props) {
             style={styles.heroWrap}
             layout={sdui.layout}
             clockOffset={sdui.clockOffset}
-            fallback={feed.heroBanners.length ? <HouseHero banners={feed.heroBanners} app="FOOD" /> : null}
             onCoupon={(code) =>
               navigation
                 .getParent<NativeStackNavigationProp<RootStackParamList>>()

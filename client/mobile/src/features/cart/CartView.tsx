@@ -51,6 +51,7 @@ import type { RootStackParamList } from '@/navigation/types';
 import { useRewardsStore } from '@/state/rewardsStore';
 import { useOrdersStore } from '@/state/ordersStore';
 import { useCartStore } from '@/state/cartStore';
+import { useChromeStore } from '@/state/chromeStore';
 import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
 import type { RazorpayOrderResult } from '@/services/api/GatewayClient';
 import { clearUpiOrderPending, markUpiOrderPending } from '@/services/paymentReconciliation';
@@ -157,6 +158,18 @@ export default function CartView({
   onDeleteItem,
 }: CartViewProps) {
   const [step, setStep] = useState<CheckoutStep>('BAG');
+  const setBottomNavHidden = useChromeStore((s) => s.setBottomNavHidden);
+  // The bag, delivery-or-pickup and payment steps read edge to edge: the floating hub capsule is
+  // hidden while they are on screen and comes back the moment the wizard leaves them. It must be
+  // scoped to focus (not a mount effect): the Cart tab stays mounted after a tab switch, so an
+  // unmount-only cleanup would leak the hidden flag onto Home and every other tab.
+  const navHidden = step === 'BAG' || step === 'FULFILLMENT' || step === 'PAYMENT';
+  useFocusEffect(
+    useCallback(() => {
+      setBottomNavHidden(navHidden);
+      return () => setBottomNavHidden(false);
+    }, [navHidden, setBottomNavHidden]),
+  );
   const [fulfillment, setFulfillment] = useState<FulfillmentMode | null>(null);
   const [appliedDiscount, setAppliedDiscount] = useState<{
     code: string;
@@ -1191,14 +1204,9 @@ export default function CartView({
   }
 
   if (step === 'FULFILLMENT') {
-    const itemCount = selectedItems.reduce((acc, curr) => acc + curr.quantity, 0);
     const primaryPickup = pickupPoints[0];
     return (
       <FulfillmentChoiceScreen
-        itemCount={itemCount}
-        subtotal={subtotal}
-        deliveryFee={deliveryFee}
-        deliveryFeeEstimated={!deliveryFeeQuote}
         deliveryAddress={deliveryAddress}
         pickupPoint={primaryPickup ? { name: primaryPickup.name, address: primaryPickup.address } : undefined}
         fulfillment={fulfillment}
@@ -1219,6 +1227,7 @@ export default function CartView({
           itemCount={itemCount}
           total={finalTotal}
           subtotal={subtotal}
+          discount={discountAmount}
           deliveryFee={deliveryFee}
           deliveryBreakdown={fulfillment === 'PICKUP' ? undefined : deliveryFeeQuote ?? undefined}
           deliveryFeeEstimated={fulfillment === 'DELIVERY' && deliveryQuoteMissing}

@@ -54,5 +54,5 @@ sub-app wrappers (Pharma / Food) intentionally have no Account/Profile tab.
   sub-app wrapper. Logout clears the cart store (and the vendor-rating store) and
   resets navigation to Login.
 - **Responsive**: Uses `hs`/`vs`/`ms` scale helpers and `AppText` throughout.
-- **Reuse**: Sub-app visuals come from `@/theme/sectorVisuals` (shared with Home's
-  `ExploreSectorsSection`); the status filter sheet reuses `@/components/shared/SlideUpSheet`.
+- **Reuse**: Sub-app visuals come from `@/theme/sectorVisuals` (Home's sector tiles use
+  `@/theme/sectorArt` cutouts instead); the status filter sheet reuses `@/components/shared/SlideUpSheet`.

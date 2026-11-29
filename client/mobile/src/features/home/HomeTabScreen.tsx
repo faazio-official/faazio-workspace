@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { neutral } from '@/theme/brandTokens';
-import { categorical } from '@/theme/categorical';
+import { neutral, parentRamp } from '@/theme/brandTokens';
 import { StyleSheet, View, TouchableOpacity, StatusBar, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,7 +15,6 @@ import Animated, {
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FaazioLogo } from '@/components/FaazioLogo';
 import type { StoreProfile } from '@data/types';
 import ExploreSectorsSection from '@/features/home/sections/ExploreSectorsSection';
 import HomeView from '@/features/home/HomeView';
@@ -179,23 +177,19 @@ export function HomeTabScreen({ navigation }: Props) {
             <Animated.View style={[styles.fadeBlock, fadeTopBlockStyle]} renderToHardwareTextureAndroid>
               <View style={styles.topBlock}>
                 <View style={styles.headerTopRow}>
-                  <FaazioLogo size={ms(28)} variant="wordmark" />
-
-                  <View style={styles.headerCenter}>
-                    <TouchableOpacity
-                      style={styles.locationRow}
-                      activeOpacity={0.7}
-                      onPress={() => navigation.navigate('Location')}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Change delivery location. Current: ${addressLabel}`}
-                    >
-                      <MapPin size={ms(12)} color={categorical.green} />
-                      <AppText style={styles.locationText} numberOfLines={1}>
-                        {addressLabel}
-                      </AppText>
-                      <ChevronDown size={ms(12)} color="rgba(255,255,255,0.7)" />
-                    </TouchableOpacity>
-                  </View>
+                  <TouchableOpacity
+                    style={styles.locationRow}
+                    activeOpacity={0.7}
+                    onPress={() => navigation.navigate('Location')}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Change delivery location. Current: ${addressLabel}`}
+                  >
+                    <MapPin size={ms(17)} color={parentRamp.onBase} fill={parentRamp.onBase} />
+                    <AppText style={styles.locationText} numberOfLines={1}>
+                      {addressLabel}
+                    </AppText>
+                    <ChevronDown size={ms(15)} color="rgba(255,255,255,0.7)" />
+                  </TouchableOpacity>
                 </View>
 
                 {showLocationNudge ? (
@@ -245,12 +239,6 @@ export function HomeTabScreen({ navigation }: Props) {
               </View>
             </Animated.View>
 
-            <View style={styles.sectorsRow}>
-              <ExploreSectorsSection
-                onLaunchSubApp={handleLaunchSubApp}
-              />
-            </View>
-
             <TouchableOpacity
               style={styles.searchBar}
               activeOpacity={0.7}
@@ -263,6 +251,12 @@ export function HomeTabScreen({ navigation }: Props) {
                 Search for food, groceries or more...
               </AppText>
             </TouchableOpacity>
+
+            <View style={styles.sectorsRow}>
+              <ExploreSectorsSection
+                onLaunchSubApp={handleLaunchSubApp}
+              />
+            </View>
 
             <HeaderCategoryRail
               onCategoryPress={handleRailCategoryPress}
@@ -322,20 +316,25 @@ const styles = StyleSheet.create({
   sectorsRow: {
     width: '100%',
   },
-  headerTopRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: vs(6) },
-  headerCenter: { flex: 1, alignItems: 'center' },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: vs(6),
+  },
   locationRow: {
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(4),
-    maxWidth: hs(210),
+    flexShrink: 1,
+    maxWidth: hs(250),
   },
   locationText: {
-    fontSize: ms(12),
-    fontWeight: '600',
+    fontSize: ms(15),
+    fontWeight: '700',
     color: 'rgba(255,255,255,0.95)',
-    maxWidth: hs(160),
+    maxWidth: hs(220),
   },
   locationNudge: {
     flexDirection: 'row',
