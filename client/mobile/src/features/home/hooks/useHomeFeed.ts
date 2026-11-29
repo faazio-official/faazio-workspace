@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { gateway, type ProductView } from '@/services/api/GatewayClient';
+import { gateway, type HomeFeedSection } from '@/services/api/GatewayClient';
+import { readHomeFeed, warmFeedIsFresh } from '@/services/startupWarmup';
+import { useBootCache } from '@/state/bootCacheStore';
 import { useRefreshStore } from '@/state/refreshStore';
-import type { SduiSection } from '@data/home/sdui';
-import type { StoreRecord } from '@data/directory/stores';
 
 /**
  * A Home feed section joined with its resolved rows (SDUI doc + catalog/store join).
  * `stores` is populated for restaurant rails (sections that carry `storeIds`).
  */
-export type HomeFeedSection = SduiSection & { products: ProductView[]; stores?: StoreRecord[] };
+export type { HomeFeedSection };
 
 export interface HomeFeedState {
   feed: HomeFeedSection[] | null;
@@ -25,20 +25,28 @@ export interface HomeFeedState {
 /**
  * Server-driven Home SDUI doc. Returns the ordered sections the gateway compiles
  * (Mongo `sdui_layouts` joined to Postgres). No local fixture doc is substituted: while
- * the read is in flight `feed` is null and `loading` is true, and a failed read surfaces
- * `error` so the screen can show an honest empty/error state instead of fixtures.
+ * the read is in flight and nothing warm exists `feed` is null and `loading` is true, and a failed
+ * read surfaces `error` so the screen can show an honest empty/error state instead of fixtures.
  *
- * A pull (or retry) bumps the shared `home` counter, which both this hook and the header
- * category rail read, so one gesture refreshes the feed and its sibling rail together.
- * A failed refresh keeps the previously loaded rows (never blanks) and only flips `error`.
+ * The read starts under the splash (`services/startupWarmup.ts`), so on a normal launch the first
+ * frame already carries rows and no skeleton is shown. A pull (or retry) bumps the shared `home`
+ * counter, which both this hook and the header category rail read, so one gesture refreshes the feed
+ * and its sibling rail together. A failed refresh keeps the previously loaded rows (never blanks)
+ * and only flips `error`.
  */
 export function useHomeFeed(): HomeFeedState {
-  const [feed, setFeed] = useState<HomeFeedSection[] | null>(null);
+  const warmFeed = useBootCache((s) => s.homeFeed);
+  const [feed, setFeed] = useState<HomeFeedSection[] | null>(warmFeed);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const homeTick = useRefreshStore((s) => s.home);
   const bump = useRefreshStore((s) => s.bump);
+
+  // The splash-warmed read can land after Home mounted: adopt it so the skeleton gives way to rows.
+  useEffect(() => {
+    if (warmFeed) setFeed((current) => current ?? warmFeed);
+  }, [warmFeed]);
 
   useEffect(() => {
     if (!gateway.remoteEnabled) {
@@ -47,14 +55,15 @@ export function useHomeFeed(): HomeFeedState {
       setRefreshing(false);
       return;
     }
+    // A recent warm read already answers this mount; a pull/retry always re-reads.
+    const servedByWarm = homeTick === 0 && warmFeedIsFresh() && useBootCache.getState().homeFeed !== null;
     let active = true;
-    setLoading(true);
     setError(false);
-    gateway
-      .getHomeFeed()
+    if (!servedByWarm) setLoading(true);
+    readHomeFeed(homeTick > 0)
       .then((sections) => {
         if (!active) return;
-        setFeed(sections as HomeFeedSection[]);
+        setFeed(sections);
       })
       .catch(() => {
         if (!active) return;

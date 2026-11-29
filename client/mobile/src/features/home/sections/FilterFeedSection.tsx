@@ -19,7 +19,7 @@ import {
 import type { SectionProps } from './common';
 import { useBatchedFeed } from '@/hooks/useBatchedFeed';
 import AppText from '@/components/AppText';
-import { ActivityIndicator } from 'react-native';
+import { SkeletonBlock } from '@/components/shared/Skeleton';
 import { brandRamp } from '@/theme/brandTokens';
 
 const BATCH_SIZE = 8;
@@ -141,8 +141,15 @@ function FilterFeedSection({
       <SectionHeader title="Discover" />
       <FilterChipsRail chips={filterChips} activeId={activeChip} onSelect={setActiveChip} />
       {!offline && fetchState === 'loading' ? (
-        <View style={styles.stateWrap}>
-          <ActivityIndicator color={brandRamp.MART.base} />
+        <View style={styles.grid}>
+          {[0, 1, 2, 3, 4, 5].map((index) => (
+            <SkeletonBlock
+              key={index}
+              width={HOME_GRID_CARD_WIDTH}
+              height={HOME_GRID_CARD_WIDTH + ms(56)}
+              radius={ms(14)}
+            />
+          ))}
         </View>
       ) : !offline && fetchState === 'error' ? (
         <View style={styles.stateWrap}>

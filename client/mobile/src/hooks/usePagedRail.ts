@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
+import { gateway, GatewayHttpError, type Category } from '@/services/api/GatewayClient';
 import { categoryToRailItem, type CategoryRailItem } from '@/services/categoryRail';
 import type { VendorApp } from '@/services/categoryVendors';
+import { readCategoryRail, warmRailIsFresh } from '@/services/startupWarmup';
+import { useBootCache } from '@/state/bootCacheStore';
 import { useRefreshStore } from '@/state/refreshStore';
 import { useLanguageStore } from '@/state/languageStore';
 
@@ -22,6 +24,19 @@ export interface PagedRail {
   refresh: () => void;
 }
 
+/** Raw curated rows → the chips this rail renders, in the active language and app scope. */
+function mapRail(categories: Category[], language: string, app?: VendorApp): CategoryRailItem[] {
+  return (
+    categories
+      .map((c) => categoryToRailItem(c, language))
+      // A sub-app-scoped rail shows only that sub-app's own taxonomy — a MAIN_APP_HEADER
+      // category belongs to the Home hub rail, never inside Mart or Pharma.
+      .filter(
+        (c): c is CategoryRailItem => c !== null && (!app || (c.app === app && c.treeApp !== 'MAIN_APP_HEADER')),
+      )
+  );
+}
+
 /**
  * Server-backed header category rail. Fetches the curated active categories
  * (`GET /categories/rail`, superadmin-owned `taxonomy.categories`) once, then pages over the local
@@ -32,12 +47,17 @@ export interface PagedRail {
  * `app` optionally scopes the rail to one sub-app so a sub-app header never shows another
  * sub-app's chips (the Home hub omits it and may cross sub-apps).
  *
+ * The raw rows are read under the splash (`services/startupWarmup.ts`) and reused here for a recent
+ * mount, so the header paints its chips on the first frame; the cached rows are raw, so a language
+ * switch re-maps them without a request.
+ *
  * The rail is a sibling of the Home body in the collapsing header, so it also reads the shared
  * `home` counter: one pull on the body re-fetches the feed and this rail together. A failed refresh
  * keeps the previously loaded chips (never blanks the header); the failure is logged in dev and
  * surfaced through `error` so a dead rail is never mistaken for "no curated categories".
  */
 export function usePagedRail(pageSize = HEADER_RAIL_PAGE_SIZE, app?: VendorApp): PagedRail {
+  const warmRail = useBootCache((s) => s.categoryRail);
   const [all, setAll] = useState<CategoryRailItem[]>([]);
   const [page, setPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,25 +71,36 @@ export function usePagedRail(pageSize = HEADER_RAIL_PAGE_SIZE, app?: VendorApp):
   // header (and one app's chips never leak into another app's rail).
   const loadedScope = useRef<{ app: VendorApp | undefined } | null>(null);
 
+  // The splash-warmed rows can land after mount: paint them instead of waiting for the request.
+  useEffect(() => {
+    if (!warmRail || loaded) return;
+    loadedScope.current = { app };
+    setAll(mapRail(warmRail, language, app));
+    setLoaded(true);
+  }, [warmRail, loaded, language, app]);
+
   useEffect(() => {
     let active = true;
     setPage(0);
-    gateway
-      .fetchCategoryRail()
+    // A recent warm read already answers this mount (and a language switch re-maps it); a pull or a
+    // scope change still re-reads.
+    const warm = useBootCache.getState().categoryRail;
+    if (homeTick === 0 && warm && warmRailIsFresh()) {
+      loadedScope.current = { app };
+      setError(false);
+      setRefreshing(false);
+      setLoaded(true);
+      setAll(mapRail(warm, language, app));
+      return () => {
+        active = false;
+      };
+    }
+    readCategoryRail()
       .then((categories) => {
         if (!active) return;
         loadedScope.current = { app };
         setError(false);
-        setAll(
-          categories
-            .map((c) => categoryToRailItem(c, language))
-            // A sub-app-scoped rail shows only that sub-app's own taxonomy — a MAIN_APP_HEADER
-            // category belongs to the Home hub rail, never inside Mart or Pharma.
-            .filter(
-              (c): c is CategoryRailItem =>
-                c !== null && (!app || (c.app === app && c.treeApp !== 'MAIN_APP_HEADER')),
-            ),
-        );
+        setAll(mapRail(categories, language, app));
       })
       .catch((err) => {
         if (!active) return;

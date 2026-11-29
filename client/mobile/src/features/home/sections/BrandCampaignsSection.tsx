@@ -16,6 +16,7 @@ import BrandCampaignCard from '@/features/home/cards/BrandCampaignCard';
 import { SectionHeader } from './common';
 import type { SectionProps } from './common';
 import AppText from '@/components/AppText';
+import { SkeletonBlock } from '@/components/shared/Skeleton';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { neutral } from '@/theme/brandTokens';
 
@@ -204,7 +205,7 @@ function BrandCampaignsSection({
     <View style={styles.container}>
       <SectionHeader title="Hot Brand Deals" />
       {loading ? (
-        <AppText style={styles.stateText}>Loading deals…</AppText>
+        <SkeletonBlock width="90%" height={vs(150)} radius={ms(16)} style={styles.skeletonBanner} />
       ) : !offline && error ? (
         <AppText style={styles.stateText}>Deals are unavailable right now.</AppText>
       ) : !offline && carouselOne.length === 0 && carouselTwo.length === 0 ? (
@@ -241,6 +242,10 @@ export default memo(BrandCampaignsSection);
 const styles = StyleSheet.create({
   container: {
     marginBottom: SPACE.BLOCK,
+  },
+  skeletonBanner: {
+    marginHorizontal: hs(12),
+    marginTop: vs(10),
   },
   stateText: {
     fontSize: ms(12),

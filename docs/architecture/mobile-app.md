@@ -684,6 +684,18 @@ Startup
   offline page is rendered only after the layer-2 splash completes, and a reconnect forces the
   serviceability re-check (holding the splash when the coverage read had failed offline) before the
   navigator may mount.
+- **Splash-time warm reads** — `App` mount fires `services/startupWarmup.ts` immediately, so the
+  splash window (3 s floor) is spent on the reads the first Home frame needs instead of starting them
+  after Home mounts: `GET /sdui/home` (feed), `GET /categories/rail` (header chips) and the Home hero
+  `GET /sdui/layout` (ETag-conditional on the disk cache) with the poster `Image.prefetch`, beside the
+  location check and serviceability read that already start there. JS does not run during native
+  splash layer 1, so layer 2 is the earliest point a request can leave the device. Results land in
+  `bootCacheStore` / `sduiLayoutCache`; nothing is awaited (a slow read never lengthens the splash)
+  and every failure is swallowed — the reading hooks re-read on their own.
+- **Skeletons, not spinners, on Home** — while a first-frame read has no rows, Home renders
+  `features/home/components/HomeFeedSkeleton.tsx` (rail-shaped grey blocks at real card size); the
+  Deals-of-the-day rail, Hot Brand Deals banner and Discover grid do the same. There is no
+  "Loading…" text or `ActivityIndicator` on the Home body.
 - **Branded splash minimum** — the cold-start splash (`SplashFallback`) shows the
   wide wordmark centered on Faazio blue (the canonical brand colour — see
   `docs/UI_DESIGN_SYSTEM.md` §5) with no spinner, and stays up for at least
@@ -813,6 +825,8 @@ still separate files; consolidating them is tracked in `client/mobile/PENDING_WO
 | `serviceabilityStore` | Enabled-district coverage for the live origin. `check(force)` reads `GET /geo/states` + `GET /geo/districts` (active `admins.district_master` rows, 60 s in-memory TTL) and matches the on-device reverse-geocoded `adminDistrict` (revenue district) / `city` / `region` / formatted address locally — no coordinates are sent. It matches `activeLocation.place` first (GPS/saved/pinned origin) and falls back to `deviceFix.place`, so a chosen point is never judged by the phone's unrelated hardware position. Names are compared with a diacritic fold plus a repeated-letter fold (`Tiruchirappalli` ≈ `Tiruchirapalli`); the native geocoder returns English names regardless of device language. When the name match finds no district (a platform geocoder can omit `adminDistrict` for a taluk), the origin's coordinates resolve the nearest active district in the matched state via the district centroids (`0133`, ≤100 km) — a fallback only, never an override. `status` (`unknown`/`serviceable`/`unserviceable`/`failed`) with `reason`, matched codes/names and `locationKey`; `checking` is a separate flag so a re-check never reopens the gate before a new result. `failed` (offline/HTTP) is never treated as unserviceable, and `isServiceabilityPending(state, currentOriginKey)` reports "no settled verdict for this origin" — the splash hold keys on that so a stale verdict cannot decide the gate. The app-level hard gate in `App.tsx` renders `ServiceAreaBlockedPage` (no shopping navigator) while unserviceable; `LocationScreen` awaits the same check **forced** before `MainTabs`. Reset on sign-out/origin reset |
 | `locationStore` | The user's location as **two separate facts** (see "Live location" below): `deviceFix` (hardware only, written by a real GPS read, keeps updating while an address override is active) and `activeLocation` (where the order goes / feeds sort from, `source: 'gps' \| 'saved' \| 'pinned'`, with the origin's reverse-geocoded `place` when known), plus `overrideActive`, `status`, permission flags. Persisted `faazio:location:v2`. `setActiveLocation` sets the override; `adoptDeviceAsActive` clears it ("use my location"); `syncActiveToDevice(candidate)` runs proximity auto-select. `useCustomerLocationSync` reports the covered origin's state/district/pincode to `PUT /profile/location` |
 | `addressesStore` | Server-cached saved addresses for proximity auto-select (the location poller has no screen to fetch from). `refresh()` reads `GET /profile/addresses`; `setAddresses` lets the Saved Addresses screen push its write result. Server-only — an offline read keeps the last known list, never a fixture |
+
+| `bootCacheStore` | Session-scoped, memory-only results of the **splash warm reads** (`services/startupWarmup.ts`, fired at `App` mount under splash layer 2): `homeFeed`/`homeFeedAt` (60 s reuse window) and `categoryRail`/`categoryRailAt` (5 min, raw `taxonomy.categories` rows so a language switch re-maps without a request). `useHomeFeed`/`usePagedRail` seed from it, so a warm launch paints rows on the first frame and skips the duplicate mount request; the read is single-flighted, so the splash and Home share one request. Never persisted; `clear()`d on sign-out and session expiry so one account's rows are never painted for the next |
 
 ### Offline / connectivity awareness
 

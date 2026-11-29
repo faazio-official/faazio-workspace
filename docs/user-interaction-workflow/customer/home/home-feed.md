@@ -7,13 +7,30 @@
 
 ## Steps
 
-1. `HomeView` calls `useHomeFeed()`.
-2. `gateway.getHomeFeed()` fetches `GET /sdui/home`.
-3. The gateway compiles the Mongo layout (`sdui_layouts`) and joins each section's `productIds` and
+1. **Under the splash** (`App` mount, when JS starts under splash layer 2 — native layer 1 precedes
+   it), `services/startupWarmup.ts` fires every first-frame read in parallel:
+   `gateway.getHomeFeed()` (`GET /sdui/home`), `gateway.fetchCategoryRail()` (`GET /categories/rail`),
+   and the Home hero SDUI layout (`GET /sdui/layout`, conditional on the disk-cached ETag) with the
+   poster `Image.prefetch`. The location check and the serviceability read already start at the same
+   moment (`useLiveLocation` mount + resume reconcile, `useServiceability` once the stored origin
+   resolves). Results land in `useBootCache` (feed, raw rail rows) with timestamps; the hero layout
+   lands in the persisted `sduiLayoutCache`. Nothing is awaited, so a slow read never lengthens the
+   splash.
+2. `HomeView` calls `useHomeFeed()`, which seeds from the boot cache: a warm feed younger than 60 s
+   paints on the first frame and skips the duplicate mount request, and a warm read still in flight
+   is adopted (`readHomeFeed` single-flights, so Home and the splash share one request). A pull to
+   refresh or retry always forces a fresh read.
+3. `gateway.getHomeFeed()` fetches `GET /sdui/home`.
+4. The gateway compiles the Mongo layout (`sdui_layouts`) and joins each section's `productIds` and
    `storeIds` through `contracts.ProductReader` / `contracts.StoreReader`.
-4. The app maps each section to a `HomeRow` and renders the matching section component.
-5. Section components may fire their own supporting reads (ads, discounts, ratings) and add to cart.
-6. The header category rail (`HeaderCategoryRail` → `usePagedRail`) renders every curated Mart +
+5. The app maps each section to a `HomeRow` and renders the matching section component.
+6. Section components may fire their own supporting reads (ads, discounts, ratings) and add to cart.
+   **While such a read has no rows yet, the section renders a skeleton** (grey placeholder blocks at
+   the real card size): the feed body via `features/home/components/HomeFeedSkeleton.tsx` (also used
+   for the `feedLoading` row and the empty-feed loading state), the Deals-of-the-day rail, the Hot
+   Brand Deals banner, and the Discover grid. No "Loading…" text or spinner is used on Home — the
+   skeleton is the only loading affordance, and it collapses the instant rows arrive.
+7. The header category rail (`HeaderCategoryRail` → `usePagedRail`) renders every curated Mart +
    Pharma chip (unbounded, any tree level, FOOD excluded) in a horizontal ScrollView. It pages in more
    chips as the strip nears its right edge **and** whenever a page does not fill the viewport width,
    so nothing past page 1 is stranded. Tapping a chip pushes `CategoryDrillIn` for that category's
@@ -21,7 +38,7 @@
    "Electronics") carries `treeApp: 'MAIN_APP_HEADER'`: the drill-in walks that header's own
    sub-categories while the vendor body searches the Mart pool. Header-only sub-categories are never
    chips themselves — they are reached through the parent's drill-in.
-7. The Home header is a collapsing overlay: while the feed scrolls, the **Mart/Food/Pharma sector
+8. The Home header is a collapsing overlay: while the feed scrolls, the **Mart/Food/Pharma sector
    row, the search bar and the category rail stay pinned**; only the logo/location row (and the
    location nudge) above them slide up and fade out. The Mart/Food/Pharma **sector images** are shown
    only while the feed rests at the very top and disappear on the first scroll (the labels and rail
@@ -29,17 +46,17 @@
    way. On the same gesture the floating **bottom nav slides down on scroll-down and back in on
    scroll-up** (`hooks/useAutoHideNavBar.ts`); the sub-app (Mart/Pharma/Food) navs do the same, and
    every nav re-shows on mount/focus/tab change.
-8. The rail's slot is **not** reserved when the superadmin has curated zero chips: after the first
+9. The rail's slot is **not** reserved when the superadmin has curated zero chips: after the first
    fetch settles with no chips, `HeaderCategoryRail` renders nothing and reports
    `onAvailabilityChange(false)`, so the Home header (and the Mart sub-app header) closes the rail
    band instead of leaving a blank strip. During the first fetch the slot is reserved to avoid a
    layout jump when chips arrive.
-9. Pull-to-refresh (`AppRefreshControl`) on the body re-fetches the feed and bumps the shared
+10. Pull-to-refresh (`AppRefreshControl`) on the body re-fetches the feed and bumps the shared
    `refreshStore` `home` counter, which also re-fetches the sibling header category rail
    (`HeaderCategoryRail` → `usePagedRail`). Stale rows stay visible while the spinner runs; a failed
    rail fetch keeps the already-loaded chips (only an `app` scope change clears them) and logs the
    failure in dev.
-10. If the rail has never loaded and the fetch fails, `HeaderCategoryRail` renders a single **Retry**
+11. If the rail has never loaded and the fetch fails, `HeaderCategoryRail` renders a single **Retry**
     chip (instead of a silent blank strip) that re-runs `usePagedRail().refresh`; the rail slot stays
     reserved while the retry affordance is shown.
 
@@ -58,8 +75,14 @@
   the card rating (`showRating={false}`).
 - `useRefreshStore` — cross-component pull signal (`home` counter) shared by the feed and the
   header rail, which are siblings in the collapsing header.
-- `useHomeFeed` returns `{ feed, loading, error, refreshing, refresh, reload }`; `refresh` sets
-  `refreshing` and bumps the store, `reload` retries from the empty/error state.
+- `useBootCache` (`src/state/bootCacheStore.ts`) — session-scoped, in-memory (!) results of the
+  splash warm reads: `homeFeed`/`homeFeedAt` (60 s reuse window) and `categoryRail`/`categoryRailAt`
+  (5 min; raw rows, so a language switch re-maps without a request). Cleared on sign-out and on
+  session expiry, so one account's rows are never painted for the next.
+- `useHomeFeed` returns `{ feed, loading, error, refreshing, refresh, reload }`; the feed seeds from
+  `useBootCache` (so a warm launch shows no skeleton), `refresh` sets `refreshing` and bumps the
+  store, `reload` retries from the empty/error state. The skeleton is shown only when there is no
+  warm feed and the read is still in flight.
 - Local section state for carousels and pagination.
 
 ## Vertical rhythm

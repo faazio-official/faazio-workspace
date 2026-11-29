@@ -23,6 +23,7 @@ import {
 import { nearbyOffers } from '@data/home/nearbyOffers';
 
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
+import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
 import BrandCampaignsSection from '@/features/home/sections/BrandCampaignsSection';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
 import SponsoredRailSection from '@/features/home/sections/SponsoredRailSection';
@@ -184,11 +185,7 @@ export default function HomeView({
       switch (id) {
         case 'adBanner': return <AdBannerSection {...sectionProps} />;
         case 'feedLoading':
-          return (
-            <View style={styles.emptyWrap}>
-              <AppText style={styles.emptyTitle}>Loading your feed…</AppText>
-            </View>
-          );
+          return <HomeFeedSkeleton />;
         case 'hotBrandDeals': return <BrandCampaignsSection {...sectionProps} campaigns={campaigns} />;
         case 'dealsOfDay': return <DealsOfDaySection {...sectionProps} products={products} />;
         case 'sponsoredRail': return <SponsoredRailSection {...sectionProps} />;
@@ -228,9 +225,7 @@ export default function HomeView({
   );
 
   const emptyState = offline ? null : loading ? (
-    <View style={styles.emptyWrap}>
-      <AppText style={styles.emptyTitle}>Loading your feed…</AppText>
-    </View>
+    <HomeFeedSkeleton />
   ) : error ? (
     <View style={styles.emptyWrap}>
       <AppText style={styles.emptyTitle}>Could not load your feed</AppText>

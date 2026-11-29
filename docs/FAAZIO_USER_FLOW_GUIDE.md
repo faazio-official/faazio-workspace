@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.32 |
+| Version | 1.43 |
 | Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -137,6 +137,7 @@ flowchart TD
 **Notes verified in code**
 
 - While the saved location is still loading, the branded Faazio splash stays up (with a 3-second safety timeout) — the app never shows a plain white logo/spinner screen before the first route.
+- Under that splash the app also starts the Home reads (feed, header category chips, banner layout and poster) together with the location and coverage checks, so Home paints real rows on its first frame. A read with nothing yet shows a skeleton, never a "Loading…" line or spinner.
 - If a signed-in session is revoked or dies, the app clears local per-user caches and resets to **Main Tabs** as a guest — never a forced login wall.
 - If a signed-in chosen address is outside a serviced district, an app-level coverage gate replaces the normal screens. Checkout is still validated server-side.
 - The sign-in funnel persists its stage (`useAuthFunnelStore`, key `faazio:funnel:stage`): closing the app at the phone/OTP step reopens the phone-auth screen, and closing it on the location step reopens the picker. A typed-but-unsubmitted name leaves no session, so the next launch starts at the phone step; a guest who confirmed a location lands on **Main Tabs**.
@@ -1420,6 +1421,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.43 | 29 Nov 2026 | **Home opens on real rows, and never on a "Loading…" line.** Every first-frame read now fires under the branded splash instead of after Home mounts — the feed, the header category chips, and the banner layout with its poster download — so on a normal launch the Home body paints rows on its first frame. The location check and the coverage read already started there. When a read genuinely has nothing yet, Home shows a **skeleton** (grey rail-shaped placeholder cards) in place of the old "Loading your feed…" line, and the Deals-of-the-day rail, Hot Brand Deals banner and Discover grid do the same instead of a spinner or "Loading deals…". No screen, route or button changes. |
 | 1.42 | 29 Nov 2026 | **Home sector images show only at the very top.** The **Mart / Food / Pharma** tile images in the Home header now collapse on the first scroll instead of fading gradually over the first half of the header collapse; the labels and category rail reclaim the space in the same beat, so the images are visible only while the feed rests at the top. Reaching the top — even after a fast fling that rubber-bands and springs back — reliably re-expands the header and shows the images again. |
 | 1.41 | 29 Nov 2026 | **The published banner now lives in the Mart and Pharma headers, and the Home banner is flush.** Mart and Pharma render the SDUI hero *inside* their brand header band (below the search/rail), with the header's bottom two corners rounded; the header grows to fit and the feed scrolls beneath it. The Home hero's extra top gap is removed so the poster sits flush under the header. Authoring is unchanged on **Banners** (`hero_mart` / `hero_pharma`). |
 | 1.40 | 29 Nov 2026 | **Home promo paints on the first frame and the edge shares the poll.** The app keeps the last published promo on the device (per Home/Mart/Food/Pharma + district, 24 h cap) and paints it before the network answers, then revalidates in the background; the poster download starts as soon as the layout parses instead of after it. Home also renders the banner slot while the feed is still loading. On the server, `GET /sdui/layout` is now answerable by Cloudflare for 30 s (`Cloudflare-CDN-Cache-Control`, device still `no-cache` + `304`), and a publish or rollback purges the edge for PAN_INDIA and every district together with the Valkey flush, so the poster changes on the next poll without a restart. |

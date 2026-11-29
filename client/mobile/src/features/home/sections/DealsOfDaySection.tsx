@@ -10,6 +10,7 @@ import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { SectionHeader } from './common';
 import type { SectionProps } from './common';
 import AppText from '@/components/AppText';
+import { SkeletonBlock } from '@/components/shared/Skeleton';
 import { neutral } from '@/theme/brandTokens';
 
 const DEAL_CARD_W = PRODUCT_CARD_WIDTH;
@@ -69,7 +70,11 @@ function DealsOfDaySection({
     <>
       <SectionHeader title="Daily Essentials" />
       {!offline && fetchState === 'loading' ? (
-        <AppText style={styles.stateText}>Loading deals…</AppText>
+        <View style={styles.skeletonRail}>
+          {[0, 1, 2].map((index) => (
+            <SkeletonBlock key={index} width={DEAL_CARD_W} height={DEAL_CARD_W + vs(64)} radius={ms(14)} />
+          ))}
+        </View>
       ) : !offline && fetchState === 'error' ? (
         <View style={styles.stateWrap}>
           <AppText style={styles.stateText}>Could not load today&apos;s deals.</AppText>
@@ -130,6 +135,12 @@ const styles = StyleSheet.create({
     color: neutral.inkMuted,
     textAlign: 'center',
     paddingVertical: SPACE.BLOCK,
+  },
+  skeletonRail: {
+    flexDirection: 'row',
+    gap: hs(8),
+    paddingLeft: hs(12),
+    paddingBottom: SPACE.BLOCK,
   },
   retryText: {
     fontSize: ms(12),

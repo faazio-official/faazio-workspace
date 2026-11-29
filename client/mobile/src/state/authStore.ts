@@ -14,6 +14,7 @@ import {
   verifyOtp,
 } from '@/services/firebaseAuth';
 import { clearRecentPhones } from '@/lib/recentPhones';
+import { useBootCache } from '@/state/bootCacheStore';
 
 export interface AuthUser {
   id: string;
@@ -103,6 +104,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     if (session) set({ accessToken: session.accessToken });
   },
   expireSession: () => {
+    // Drop the splash-warmed feed/rail so the next session never paints this account's rows.
+    useBootCache.getState().clear();
     set({ isAuthenticated: false, user: null, accessToken: null });
   },
   logout: async () => {
@@ -111,6 +114,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     await clearSession();
     // A signed-out device must not suggest the previous user's number to the next one.
     await clearRecentPhones().catch(() => {});
+    useBootCache.getState().clear();
     set({
       isAuthenticated: false,
       user: null,

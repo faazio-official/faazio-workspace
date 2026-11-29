@@ -438,6 +438,15 @@ export interface Venue {
 }
 
 /**
+ * One rendered Home row as served by `GET /sdui/home`: the SDUI section plus its joined products
+ * (and stores, for store rails). Shared by the feed hook and the splash warm cache.
+ */
+export type HomeFeedSection = SduiSection & {
+  products: ProductView[];
+  stores?: StoreRecord[];
+};
+
+/**
  * One `taxonomy.categories` row (`GET /categories` / `GET /categories/rail`). Superadmin-owned; the
  * parent/child tree backs the Home category rail and the drill-in. `searchQuery` is the vendor query
  * the drill-in leaf routes to (nullable for non-leaf rows), and `iconUrl` is the rail chip icon.
@@ -2064,10 +2073,8 @@ export class GatewayClient {
   }
 
   /** Resolve the Home SDUI doc tree into rendered sections with joined data. */
-  async getHomeFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
-    return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/home'),
-    );
+  async getHomeFeed(): Promise<HomeFeedSection[]> {
+    return this.serverOnly(() => this.http<HomeFeedSection[]>('/sdui/home'));
   }
 
   /**

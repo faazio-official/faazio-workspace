@@ -41,6 +41,7 @@ import { useThemeMode } from './src/hooks/useThemeMode';
 import { createNavigationTheme } from './src/theme/theme';
 import { installGlobalErrorHandlers } from './src/services/crashReporting';
 import { probePlayServicesAvailability } from './src/services/playServices';
+import { warmSplashReads } from './src/services/startupWarmup';
 import { flushPendingPaymentCallback, startPaymentCallbackLinks } from './src/services/paymentLinks';
 import { reconcilePendingUpiOrder } from './src/services/paymentReconciliation';
 
@@ -150,6 +151,14 @@ export default function App() {
   // reads later. A missing Play Services (HMS Huawei, de-bloated ROM) fails silently to manual OTP.
   useEffect(() => {
     void probePlayServicesAvailability();
+  }, []);
+
+  // Fire the first-frame Home reads while the splash is still up (feed, category rail, hero layout
+  // + poster), so Home mounts on real rows instead of a skeleton. Never awaited: a failed warm only
+  // costs the head start, and the reading hooks re-read on their own. JS is not running during
+  // native splash layer 1, so layer 2 is the earliest a request can leave the device.
+  useEffect(() => {
+    warmSplashReads();
   }, []);
 
   // Probe `/health` on mount, then poll while foregrounded so a connectivity drop is noticed
