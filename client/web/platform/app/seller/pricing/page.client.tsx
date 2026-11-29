@@ -40,7 +40,7 @@ function SellerPricing() {
   return (
     <>
       <PageHeader
-        title="Pricing"
+        title="Price history"
         sub="Catalog"
         right={
           <div className="flex items-center gap-2">

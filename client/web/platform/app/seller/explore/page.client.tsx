@@ -4,10 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   BadgePercent,
-  BarChart3,
   Bike,
   BookOpen,
-  Boxes,
   FileText,
   History,
   Hourglass,
@@ -16,14 +14,12 @@ import {
   LogOut,
   Megaphone,
   Package,
-  Percent,
   Receipt,
   RotateCcw,
   Search,
   Settings,
   ShoppingCart,
   Star,
-  Store,
   Tags,
   X,
 } from "lucide-react";
@@ -39,8 +35,6 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
   {
     title: "Overview",
     tiles: [
-      { label: "Business Hub", icon: LayoutGrid, to: "/seller/hub" },
-      { label: "Analytics", icon: BarChart3, to: "/seller/analytics" },
       { label: "Order history", icon: History, to: "/seller/order-history" },
     ],
   },
@@ -57,8 +51,7 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
     title: "Catalog",
     tiles: [
       { label: "Products", icon: Package, to: "/seller/products" },
-      { label: "Pricing", icon: Tags, to: "/seller/pricing" },
-      { label: "Inventory", icon: Boxes, to: "/seller/inventory" },
+      { label: "Price history", icon: Tags, to: "/seller/pricing" },
       { label: "Menu", icon: BookOpen, to: "/seller/menus" },
       { label: "Offers", icon: BadgePercent, to: "/seller/offers" },
     ],
@@ -68,15 +61,12 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
     tiles: [
       { label: "Prescriptions", icon: FileText, to: "/seller/prescriptions" },
       { label: "Payments", icon: Receipt, to: "/seller/payments" },
-      { label: "Promotions", icon: BadgePercent, to: "/seller/promotions" },
       { label: "Ads", icon: Megaphone, to: "/seller/ads" },
     ],
   },
   {
     title: "Account",
     tiles: [
-      { label: "Stores", icon: Store, to: "/seller/stores" },
-      { label: "Platform fee", icon: Percent, to: "/seller/fee-change-request" },
       { label: "Reviews", icon: Star, to: "/seller/reviews" },
       { label: "Settings", icon: Settings, to: "/seller/settings" },
       { label: "Support", icon: LifeBuoy, to: "/seller/support" },

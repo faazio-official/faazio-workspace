@@ -13,8 +13,11 @@
    polled twice.
 2. `useSduiScreenLayout(vertical, 'home', districtCode)` calls `GatewayClient.getSduiLayout` →
    `GET /sdui/layout?vertical=&screen=home&district_id=…`, validates the schema-1.2 shape and
-   records the server clock offset (`server_timestamp_utc − Date.now()`). It refreshes at the 60 s
-   TTL and whenever the app returns to the foreground — that is the mid-session kill switch.
+   records the server clock offset (`server_timestamp_utc − Date.now()`). The read is conditional:
+   the hook sends the `ETag` it holds, so an unchanged layout is a bodyless `304`. It polls every
+   ~30 s **only while the screen is focused and the app is foregrounded**, and refetches on screen
+   focus and on foreground — that is the mid-session kill switch, so a published banner/takedown
+   lands without a cold start.
 3. `selectHeroWidget` picks the hero: highest priority among windows that are open; an expired
    hero with `SWAP_TO_FALLBACK` follows the pre-delivered `fallback_widget_id` chain (no extra
    network call); `LOCK_OVERLAY` keeps it so the banner dims with "Offer ended" and the tap is

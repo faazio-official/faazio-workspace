@@ -6,7 +6,6 @@ import {
   Banknote,
   BarChart3,
   BookOpen,
-  Boxes,
   ClipboardList,
   Coins,
   Droplet,
@@ -32,7 +31,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   ShoppingCart,
-  Store,
   Tags,
   Ticket,
   Truck,
@@ -81,10 +79,8 @@ export function sellerNavItems(sector?: Sector | null): NavItem[] {
       ? { label: "Menu", to: "/seller/menus", icon: BookOpen, group: "Catalog" }
       : { label: "Offers", to: "/seller/offers", icon: BadgePercent, group: "Catalog" };
   const items: NavItem[] = [
-    { label: "Business Hub", to: "/seller/hub", icon: LayoutGrid, group: "Overview", exact: true },
     { label: "Products", to: "/seller/products", icon: Package, group: "Catalog" },
-    { label: "Pricing", to: "/seller/pricing", icon: Tags, group: "Catalog" },
-    { label: "Inventory", to: "/seller/inventory", icon: Boxes, group: "Catalog" },
+    { label: "Price history", to: "/seller/pricing", icon: Tags, group: "Catalog" },
     catalogMenu,
     { label: "Orders", to: "/seller/orders", icon: ShoppingCart, group: "Operations" },
     { label: "Returns", to: "/seller/returns", icon: RotateCcw, group: "Operations" },
@@ -99,11 +95,7 @@ export function sellerNavItems(sector?: Sector | null): NavItem[] {
         ]
       : []),
     { label: "Payments", to: "/seller/payments", icon: Receipt, group: "Operations" },
-    { label: "Promotions", to: "/seller/promotions", icon: BadgePercent, group: "Growth" },
     { label: "Ads", to: "/seller/ads", icon: Megaphone, group: "Growth" },
-    { label: "Analytics", to: "/seller/analytics", icon: BarChart3, group: "Growth" },
-    { label: "Stores", to: "/seller/stores", icon: Store, group: "Account" },
-    { label: "Platform fee", to: "/seller/fee-change-request", icon: Receipt, group: "Account" },
     { label: "Reviews", to: "/seller/reviews", icon: MessageSquare, group: "Account" },
     { label: "Settings", to: "/seller/settings", icon: Settings, group: "Account" },
     { label: "Support", to: "/seller/support", icon: LifeBuoy, group: "Account" },

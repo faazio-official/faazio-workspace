@@ -258,6 +258,9 @@ handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `f
 to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
 copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
 (`useSduiScreenLayout` records the offset), so a changed device clock cannot keep an ended offer up.
+A publish is picked up without a cold start: the hook polls a conditional read (~30 s) only while its
+screen is focused and the app is foregrounded, and refetches on screen focus and on foreground; an
+unchanged poll is a bodyless `304`.
 No promo → the band renders nothing (no house leaf since the `HouseHero` fallback was removed);
 `CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29 (`0152`): category and
 shop pages carry no banner at all.
@@ -504,15 +507,16 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
  **shrinks**: the `headerSlid` stack translates up by `min(clamp, collapseCap)`, and the two blocks
  that would otherwise be hard-clipped fade out **on the UI thread** (Reanimated, reading only
  shared values — no JS work per frame):
- - **Top block** (logo/location row + sectors row) — `fadeTopBlockStyle`, opacity `1 → 0` across
-   `clampProgress 0 → 0.5·cap`. Fading (not clipping) is what hides this block cleanly and also
-   removes the clipped sectors-row remnant that would otherwise poke under the status bar at full
-   collapse.
+ - **Top block** (location row + the location nudge, above the search bar) — `fadeTopBlockStyle`,
+   opacity `1 → 0` across `clampProgress 0 → 0.5·cap`. The Mart/Food/Pharma sector **art** uses the
+   same curve (`ExploreSectorsSection`), collapsing its height to `0` so the labels rise into the
+   reclaimed space; the header's own height shrinks by `SECTOR_ART_H` in step, so no empty band is
+   left behind.
  - **Top block** fades (see above); the **rail block does not** — the category rail stays fully
    visible and interactive on collapse, mirroring the search bar. It renders at constant opacity
    (plain `View`, no `useAnimatedStyle`, no ghost-touch guard) so the chips remain tappable at all
-   times. The collapsed header's reserved height (`collapsedVisibleHeaderH`) already keeps the
-   search bar + rail zone on-screen, so the rail persists without any geometry change.
+   times. `collapseCap` is exactly the top block's height (`HEADER_TOP_GAP + topBlockH +
+   HEADER_ROW_GAP`), so the search bar + rail zone stay on-screen regardless of the sector row.
  The top block uses `renderToHardwareTextureAndroid` (safe because the elevated search-bar shadow
  was removed). `clampProgress = clamp / collapseCap` (guarded when the measured cap is `0`);
  scroll-up reverses the same curve for automatic fade-in. All `useAnimatedStyle` closures read

@@ -247,8 +247,10 @@ via `DelPrefix` so the next read serves the new pointer. Portal authoring: `/adm
 (one poster per surface, writes this widget + the house fallback); `/admin/super/layouts` is the
 version history + district pointers + restore, and `/admin/super/sdui` (**App layout**) edits the
 customer app's section rails (titles + `productIds` + campaigns; posters live on `/admin/super/banners`).
-Mobile consumer: `GatewayClient.getSduiLayout` → `components/sdui/` (`useSduiScreenLayout`,
-server-clock offset + monotonic countdown; `heroResolver.selectHeroWidget` — priority among live
+Mobile consumer: `GatewayClient.getSduiLayout` (conditional read — sends the held `ETag` and treats a
+`304` as "keep current layout") → `components/sdui/` (`useSduiScreenLayout`, server-clock offset +
+monotonic countdown, a ~30 s poll only while the screen is focused and the app is foregrounded, plus
+focus/foreground reload); `heroResolver.selectHeroWidget` — priority among live
 heroes, expired `SWAP_TO_FALLBACK` follows the pre-delivered fallback chain, `LOCK_OVERLAY` dims —
 rendered by `SduiHeroBand` → `SduiHeroCard` on all four surfaces; `resolveHeroTarget` maps
 `faazio://food/offers/<CODE>` to Cart with `couponCode`, `faazio://product/<id>` to the PDP and

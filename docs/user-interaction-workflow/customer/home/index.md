@@ -13,9 +13,13 @@
 
 ## What the screen composes
 
-- Collapsing header with the Faazio wordmark (`FaazioLogo variant="wordmark"`, the generated
-  transparent asset shared with the cold-start splash) + search entry (`Search` route) + cart entry.
-- Sub-app launcher cards: Mart (`SubApp`), Food (`FoodApp`), Pharma (`SubApp`).
+- Collapsing header: one solid **Faazio-blue** band (no white fade into the feed) carrying the
+  location chip (white filled pin + address, pushes `Location`), the search entry (`Search` route),
+  then the **Mart / Food / Pharma** tiles below the search, then the header category rail.
+- Top hero: when a promo is published, the SDUI banner sits on the same Faazio blue as the header,
+  so the header + hero read as one blue band above **Hot Brand Deals**. With no promo the band is
+  absent (no blue strip, no empty box).
+- Sub-app launcher tiles: Mart (`SubApp`), Food (`FoodApp`), Pharma (`SubApp`).
 - Ordered SDUI sections from `GET /sdui/home` (`useHomeFeed`).
 - Filter-feed chips and paginated pools.
 - An explicit offline shell (`homeSections` registry + authored fixtures) only when the gateway is

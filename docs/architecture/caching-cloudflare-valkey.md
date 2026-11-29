@@ -109,7 +109,7 @@ Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:sdui:
 | SDUI Food projection (`/sdui/food`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | SDUI Pharma projection (`/sdui/pharma`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | Editorial campaigns (`/home/campaigns(/{id})`) | 600 s | `public, max-age=600, swr=60` | `layout.updated` / version bump (namespace purged by prefix on publish) |
-| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s | not edge-cached (server-clock payload) | `DelPrefix(sdui:screen:{vertical}:{screen}:*)` on every publish/rollback |
+| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s | `no-cache` + version/epoch `ETag` (revalidated, bodyless 304) | `DelPrefix(sdui:screen:{vertical}:{screen}:*)` on every publish/rollback |
 | Search top-query results | 600 s | `public, max-age=600` | TTL-bounded (600 s); **not** purged per edit — a `search:q:*` namespace purge on every product edit would cold-start every query (the 600 s window is the accepted bound) |
 | Product detail | 86400 s (24 h) | `public, max-age=86400, immutable` | `catalog.updated` · `order.placed` (product detail embeds stock, so a sale purges `product:{id}` too) |
 | Stock (per product) | 30–60 s | — | stock decrement / reservation commit |
@@ -183,6 +183,12 @@ Banner heroes are **not** ad-server fill. Since `0153` they come from the SDUI c
 
 No promo published for a surface → the band collapses; there is no editorial stand-in and no Mongo
 `sdui_layouts` mirror.
+
+The read is **revalidated, not blindly cached**: `GET /sdui/layout` sends `Cache-Control: no-cache`
+plus a version+epoch `ETag`, and answers `If-None-Match` with a bodyless `304`. The app polls only
+while the screen is focused and the app is foregrounded (~30 s); every unchanged poll is a 304, and a
+publish lands on the next tick (or immediately on screen focus / foreground). The
+`GET /sdui/epoch` probe remains the cheaper per-scope check for any client that wants it.
 
 ~~`CATEGORY_TOP`~~ and ~~`STORE_TOP`~~ were **removed on 2026-11-29** (migration `0152`): no customer
 surface renders them, no seller or admin form offers them, the gateway `validHeroPlacement` allow-list

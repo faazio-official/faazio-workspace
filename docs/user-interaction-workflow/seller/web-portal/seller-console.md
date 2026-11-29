@@ -99,8 +99,11 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
   itself), so no detail/settings page is a mobile dead end.
 - Settings' `UnderlineTabs` wrap instead of hiding tabs in a scroll row.
 - Hub-mode tab bar includes `/seller/onboarding`, `/seller/fee-change-request` and
-  `/seller/fee-history`; landscape phones ≥ `md` get the desktop sidebar (Account group carries
-  **Platform fee** → `/seller/fee-change-request`).
+  `/seller/fee-history`; landscape phones ≥ `md` get the desktop sidebar. The sidebar and the
+  hamburger (`/seller/explore`) no longer list **Business Hub**, **Analytics**, **Inventory**,
+  **Promotions**, **Stores** or **Platform fee**, and **Pricing** is labelled **Price history**
+  (route unchanged). Those routes still render when opened by URL or from an in-page shortcut;
+  the tab bar and `/seller/hub` shortcuts are untouched.
 
 ## Success / error / empty
 

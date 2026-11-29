@@ -64,6 +64,13 @@ export interface SduiScreenLayout {
   widgets: SduiWidget[];
 }
 
+/** A conditional layout read. `notModified` means the caller keeps the layout it already has. */
+export interface SduiLayoutFetch {
+  notModified: boolean;
+  layout: SduiScreenLayout | null;
+  etag: string | null;
+}
+
 function isWidget(value: unknown): value is SduiWidget {
   if (!value || typeof value !== 'object') return false;
   const w = value as Record<string, unknown>;

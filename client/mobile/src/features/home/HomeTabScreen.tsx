@@ -22,12 +22,12 @@ import AppText from '@/components/AppText';
 import { HubGradient } from '@/features/home/HubGradient';
 import {
   HEADER_ROW_GAP,
+  HEADER_TOP_GAP,
   HEADER_BOTTOM_PAD,
   HEADER_SEARCH_H,
-  HEADER_RAIL_H,
+  SECTOR_ART_H,
   headerTopInset,
   expandedHeaderH,
-  collapsedVisibleHeaderH,
 } from '@/features/home/hubHeader';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 import type { SubAppId } from '@/state/uiStore';
@@ -128,11 +128,10 @@ export function HomeTabScreen({ navigation }: Props) {
   const scrollY = useSharedValue(0);
   const clamp = useSharedValue(0);
   const collapseCap = useSharedValue(0);
-  // Whether the superadmin category rail has chips — drives whether its slot is reserved. Starts
-  // optimistic so the header does not jump open when the first page of chips arrives; flips false
-  // once the rail settles with zero curated chips (see HeaderCategoryRail).
-  const [hasRail, setHasRail] = useState(true);
   const [stackH, setStackH] = useState(expandedHeaderH(insets.top, true));
+  // Measured height of the location/nudge block above the search bar. The header slides by exactly
+  // this (plus its own top gap) so the search bar rests at the status-bar inset when collapsed.
+  const [topBlockH, setTopBlockH] = useState(vs(44));
   const viewportH = useSharedValue(0);
 
   const headerSlideStyle = useAnimatedStyle(() => ({
@@ -146,36 +145,49 @@ export function HomeTabScreen({ navigation }: Props) {
     return Math.max(0, Math.min(1, clamp.value / cap));
   });
 
-  // Only the logo/location row dissolves; the Mart/Food/Pharma sectors, the search bar and the
-  // category rail stay pinned.
+  // Only the location row dissolves; the Mart/Food/Pharma sectors, the search bar and the category
+  // rail stay pinned. The sector art collapses too, so the header itself shrinks by the art height.
   const fadeTopBlockStyle = useAnimatedStyle(() => ({
     opacity:
       1 - interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // The collapsed window depends on the actual (measured) header height and whether the rail slot
-  // exists, so recompute whenever either changes (an empty rail shrinks the header).
-  useEffect(() => {
-    collapseCap.value = Math.max(0, stackH - collapsedVisibleHeaderH(insets.top, hasRail));
-  }, [stackH, hasRail, insets.top, collapseCap]);
+  // Shrink the whole header by the sector-art height as it collapses, so no empty band is left
+  // under the labels. The feed keeps its own padding (stackH), so content does not shift.
+  const headerHeightStyle = useAnimatedStyle(() => ({
+    height:
+      stackH - SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
+  }), [stackH]);
 
-  const handleRailAvailability = useCallback((available: boolean) => {
-    setHasRail((prev) => (prev === available ? prev : available));
+  // Slide exactly the top block (location row + its gaps) out of view; the pinned search bar then
+  // sits at the status-bar inset. Independent of the sector row, so it stays correct as the art
+  // collapses the header's height.
+  useEffect(() => {
+    collapseCap.value = Math.max(0, HEADER_TOP_GAP + topBlockH + HEADER_ROW_GAP);
+  }, [topBlockH, collapseCap]);
+
+  const onTopBlockLayout = useCallback((e: any) => {
+    const h = e.nativeEvent.layout.height;
+    setTopBlockH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
   }, []);
 
   const onStackLayout = useCallback((e: any) => {
+    // The sector art collapses its height mid-scroll; ignore those transient measurements so the
+    // expanded measurement (feed padding + gradient) stays stable. It is taken while the header
+    // rests at the top.
+    if (clamp.value > 4) return;
     const h = e.nativeEvent.layout.height;
     setStackH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
-  }, []);
+  }, [clamp]);
 
   return (
     <View style={styles.container} onLayout={(e) => { viewportH.value = e.nativeEvent.layout.height; }}>
-      <Animated.View style={[styles.headerOuter, { height: stackH }]} collapsable={false} pointerEvents="box-none">
-        <Animated.View style={[styles.headerSlid, { height: stackH }, headerSlideStyle]} collapsable={false}>
-          <HubGradient height={stackH} hasRail={hasRail} />
+      <Animated.View style={[styles.headerOuter, headerHeightStyle]} collapsable={false} pointerEvents="box-none">
+        <Animated.View style={[styles.headerSlid, headerHeightStyle, headerSlideStyle]} collapsable={false}>
+          <HubGradient />
           <View style={[styles.headerStack, { paddingTop: headerTopInset(insets.top) }]} onLayout={onStackLayout}>
             <Animated.View style={[styles.fadeBlock, fadeTopBlockStyle]} renderToHardwareTextureAndroid>
-              <View style={styles.topBlock}>
+              <View style={styles.topBlock} onLayout={onTopBlockLayout}>
                 <View style={styles.headerTopRow}>
                   <TouchableOpacity
                     style={styles.locationRow}
@@ -255,13 +267,11 @@ export function HomeTabScreen({ navigation }: Props) {
             <View style={styles.sectorsRow}>
               <ExploreSectorsSection
                 onLaunchSubApp={handleLaunchSubApp}
+                collapseProgress={clampProgress}
               />
             </View>
 
-            <HeaderCategoryRail
-              onCategoryPress={handleRailCategoryPress}
-              onAvailabilityChange={handleRailAvailability}
-            />
+            <HeaderCategoryRail onCategoryPress={handleRailCategoryPress} />
           </View>
         </Animated.View>
       </Animated.View>
@@ -320,7 +330,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: vs(6),
   },
   locationRow: {
     minHeight: 44,

@@ -273,6 +273,10 @@ flowchart TD
 
 The Home tab is the single entry point to everything. It is a collapsing header plus a server-driven feed.
 
+The header is one solid **Faazio-blue** band with no white fade into the feed. When a promo is
+published, the SDUI hero sits on the same blue, so the header and the banner read as a single blue
+band above **Hot Brand Deals**; with no promo the band collapses and the feed starts directly.
+
 ```mermaid
 flowchart TD
   HOME["Home Tab"]
@@ -902,19 +906,19 @@ flowchart TD
 
 The seller sidebar changes slightly by shop sector: **Food** shops get a **Menu** editor; **Mart / Pharma** shops get **Offers** instead.
 
+Business Hub, Analytics, Inventory, Promotions, Stores and Platform fee are **not in the navigation**
+(left sidebar or the hamburger/`/seller/explore` grid); their routes still render, but no menu entry
+links to them. `Pricing` is labelled **Price history**.
+
 ```mermaid
 flowchart TD
-  HUB["Business Hub<br/>/seller/hub"]
-
-  HUB --> OVER["Overview"]
-  HUB --> CAT["Catalog"]
-  HUB --> OPS["Operations"]
-  HUB --> GROW["Growth"]
-  HUB --> ACC["Account"]
+  CAT["Catalog"]
+  OPS["Operations"]
+  GROW["Growth"]
+  ACC["Account"]
 
   CAT --> PROD["Products<br/>/seller/products"]
-  CAT --> PRICE["Pricing<br/>/seller/pricing"]
-  CAT --> INV["Inventory<br/>/seller/inventory"]
+  CAT --> PRICE["Price history<br/>/seller/pricing"]
   CAT --> MENU["Menu (Food)<br/>/seller/menus"]
   CAT --> OFFERS["Offers (Mart/Pharma)<br/>/seller/offers"]
 
@@ -923,12 +927,8 @@ flowchart TD
   OPS --> RX["Prescriptions (Pharma)"]
   OPS --> PAYM["Payments<br/>/seller/payments"]
 
-  GROW --> PROMO["Promotions"]
   GROW --> ADS["Ads"]
-  GROW --> ANALYTICS["Analytics"]
 
-  ACC --> STORES["Stores"]
-  ACC --> FEE["Platform fee"]
   ACC --> REV["Reviews"]
   ACC --> SET["Settings"]
   ACC --> SUP["Support"]
@@ -936,21 +936,15 @@ flowchart TD
 
 | Group | Page | Purpose |
 |---|---|---|
-| Overview | **Business Hub** | Daily snapshot: orders, sales, tasks, shortcuts |
 | Catalog | **Products** | Product list, add/edit, trash |
-| Catalog | **Pricing** | Prices / price updates |
-| Catalog | **Inventory** | Stock levels |
+| Catalog | **Price history** | Prices / price updates / price-change history |
 | Catalog | **Menu** (Food) | Dish sections, sub-categories, publish |
 | Catalog | **Offers** (Mart/Pharma) | Product-first offers surface |
 | Operations | **Orders** | Live order board + order detail |
 | Operations | **Returns** | Cancelled / returned orders |
 | Operations | **Prescriptions** (Pharma) | Prescription queue |
 | Operations | **Payments** | Payouts / settlements |
-| Growth | **Promotions** | Campaigns / discounts |
 | Growth | **Ads** | Product-rail placements (banners are not sold to sellers) |
-| Growth | **Analytics** | Sales analytics |
-| Account | **Stores** | Your shop (one per account), create it when empty |
-| Account | **Platform fee** | Request a fee change + history |
 | Account | **Reviews** | Customer reviews / replies |
 | Account | **Settings** | Profile, bank (incl. weekly/monthly **payout cycle**), notifications, sub-users, security |
 | Account | **Support** | Help centre |
@@ -964,13 +958,13 @@ flowchart TD
 | `/seller/products/new` | Products → **Add product** |
 | `/seller/products/[id]/edit` | Products → edit |
 | `/seller/products/trash` | Products → trash |
-| `/seller/fee-history` | Platform fee → history |
+| `/seller/fee-history` | Platform fee page → history (page no longer in the menu) |
 | `/seller/notifications` | Header bell |
-| `/seller/outlet-info` | Stores → outlet |
+| `/seller/outlet-info` | Stores page → outlet (page no longer in the menu) |
 | `/seller/restaurant-status` | Orders / dashboard (rush control) |
 | `/seller/rush-hour` | Dashboard / restaurant status |
 | `/seller/onboarding` | Stores → **Create your shop** (only when the account has none) |
-| `/seller/explore` | Business hub explore shortcuts |
+| `/seller/explore` | Hamburger menu (all seller shortcuts) |
 
 ## 3.3 Seller order lifecycle
 
@@ -1016,8 +1010,7 @@ flowchart TD
   DISH --> PUB["Publish / Draft"]
   OFFERS["Offers (Mart/Pharma)"] --> OFF["Create offer"]
   OFF --> LINK["Link products"]
-  INV["Inventory"] --> STOCK["Update stock"]
-  PRICE["Pricing"] --> UPD["Update price"]
+  PRICE["Price history"] --> UPD["Update price"]
   ADS["Ads"] --> RAILS["Product rails (seller)"]
   BANNERS["Banners (super admin)"] --> SURFACES["Home · Mart · Food · Pharma"]
   SURFACES --> SDUI["SduiHeroBand — one SDUI pipeline (0153)"]
@@ -1031,8 +1024,7 @@ flowchart TD
 | Menu creation (Food) | Menu → section → leaf sub-category → dish + photo → **Publish / Draft** |
 | Add-ons | Menu/dish → add-on → create / link / review |
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
-| Inventory | Inventory → product → update stock |
-| Pricing | Pricing → product → update price |
+| Price history | Price history → product → update price (change log beside it) |
 | Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
 | Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster (auto-cropped to 16:10) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
@@ -1247,12 +1239,11 @@ flowchart TD
 ```mermaid
 flowchart LR
   L["Login"] --> R{"Role"}
-  R -->|"Seller"| HUB["Business Hub"]
-  HUB --> BOARD["Orders board"]
-  BOARD --> ACC["Accept / Pack / Pickup QR"]
+  R -->|"Seller"| ORD["Orders board"]
+  ORD --> ACC["Accept / Pack / Pickup QR"]
   ACC --> SHIP["Dispatch + track"]
-  HUB --> CAT["Catalog / pricing / inventory"]
-  HUB --> PAY["Payments / fee request"]
+  ORD --> CAT["Catalog / price history"]
+  ORD --> PAY["Payments"]
   R -->|"District admin"| DIST["District dashboard"]
   DIST --> DSELL["Review sellers / queues"]
   DIST --> DORD["Orders monitor / allocation"]
@@ -1341,24 +1332,23 @@ flowchart LR
 
 | Page | Primary actions |
 |---|---|
-| Business Hub | Date range, quick shortcuts, open reviews, open order |
 | Products | Add, edit, trash, restore |
-| Pricing | Update price |
-| Inventory | Update stock |
+| Price history | Update price, review price-change history |
 | Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft |
 | Offers (Mart/Pharma) | Create offer, link products |
 | Orders | Accept, Reject, Pickup QR, Print, advance status |
 | Returns | Inspect / advance return |
 | Prescriptions | Review prescription, quote |
 | Payments | View payouts |
-| Promotions | Create campaign |
 | Ads | Playlist draft/play/order/target |
-| Analytics | Date-range reporting |
-| Stores | Create your shop (one per account), open outlet |
-| Platform fee | Request change, history |
 | Reviews | Reply to review |
 | Settings | Profile, bank, notifications, sub-users, security |
 | Support | Help centre |
+
+> Business Hub, Analytics, Inventory, Promotions, Stores and Platform fee have no sidebar or hamburger
+> entry; `/seller/hub`, `/seller/analytics`, `/seller/inventory`, `/seller/promotions`, `/seller/stores`
+> and `/seller/fee-change-request` still render when opened by URL (the **Stock** tab in the mobile
+> tab bar and in-page shortcuts still reach some of them).
 
 ## 5.3 District admin — every sidebar page
 
@@ -1426,6 +1416,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.38 | 29 Nov 2026 | **Home header is one solid Faazio-blue band.** The blue-to-white fade at the bottom of the Home header is gone; the header stays Faazio blue through the search bar and category rail. The SDUI hero above **Hot Brand Deals** now sits on the same Faazio blue (instead of the white feed layer), so the header and the published banner read as one blue band. With no published promo the hero band is absent — no blue strip and no empty box. |
+| 1.37 | 29 Nov 2026 | **A published banner reaches the app without a restart.** The SDUI hero read (`GET /sdui/layout`) is now revalidated (`no-cache` + version/epoch `ETag`, bodyless `304` when unchanged) and the app polls it (~30 s) only while the surface is focused and the app is foregrounded, refetching on screen focus and on foreground. A super-admin publish/takedown on **Banners** lands within one focused poll instead of needing an app refresh, and nothing polls in the background. |
 | 1.36 | 29 Nov 2026 | **Banner upload takes any picture.** The super-admin **Banners** page (Home · Mart · Food · Pharma) is now image-only: upload any size or shape and it is centre-cropped and scaled to the hero's 16:10 frame (1600×1000 WebP) before upload — no minimum-size or ratio rejection. The **Headline/Subtitle**, **Call to action** and **Coupon code** fields are removed; a banner is a non-tappable poster. **Starts/Ends** are optional — leave both blank and the poster stays live until it is replaced. Publishing writes only the SDUI control plane: the Mongo house-fallback mirror is gone, so an unpublished surface has no hero at all. |
 | 1.35 | 29 Nov 2026 | **Home header simplified, sector row moved below search.** The location chip is now larger/bolder with a white filled pin; the **account** and **wallet** icons on the right of the location row are removed (both stay reachable via the **You** tab). The **Mart / Food / Pharma** tiles now sit **below** the search bar instead of above it. Routes are unchanged. |
 | 1.34 | 29 Nov 2026 | **No fallback banners in the app.** The editorial house-banner layer is gone: `SduiHeroBand` renders only a published `GET /sdui/layout` promo widget and otherwise nothing, and `HouseHero` is deleted with the `heroBanners` / `heroCouponCode` feed fields. Home, Mart, Food and Pharma behave the same (no stand-in poster), and the super-admin **Banners** page is the only place a hero is authored. |
@@ -1440,6 +1432,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.28 | 29 Nov 2026 | **Category and shop banners removed.** `CATEGORY_TOP` and `STORE_TOP` (migration `0152`) are gone from the customer app — the category drill-in starts with its sub-category sections and the shop / medical-shop / restaurant profiles open on their info board with no ad band. The seller **Shop-page ads** playlist and its `POST /ads/campaigns/reorder` endpoint are deleted; the super-admin **Banners** page now offers four surfaces (Home · Mart · Food · Pharma). Database columns are kept as documented dead columns. |
 | 1.27 | 29 Nov 2026 | Ads split into two pipelines with two owners. **Banners** are now authored by the super admin at **Growth → Banners** (`/admin/super/banners`): pick a surface (Home / Mart / Food / Pharma / Category), upload the 16:9 poster, headline/subtitle/CTA/optional coupon, optional start–end window, then publish. The seller console **no longer has a Shop-page ad playlist** (`StorefrontPlaylist` deleted) — sellers buy **product rails** only (`HOME_TOP` / `SPONSORED_SHOWCASE` / `SECTOR_RAIL`), so the seller Ads page keeps its rail campaign view and the hero wizard's remaining placements. Customer-side banner surfaces are unchanged visually; Food home is the only screen that renders a super-admin banner today. |
 | 1.26 | 29 Nov 2026 | Customer app startup: the neutral white logo/spinner screen that briefly appeared between the branded splash and the welcome/first route is gone. The layer-2 branded splash (`SplashFallback`) now covers the startup hydration gate and every lazy-screen `Suspense` fallback; no navigation or button changes. |
+| 1.26 | 29 Nov 2026 | Seller console navigation slimmed: **Business Hub**, **Analytics**, **Inventory**, **Promotions**, **Stores** and **Platform fee** are gone from the left sidebar and the hamburger (`/seller/explore`); their routes still render (no menu entry links to them). **Pricing** is renamed **Price history**. No order, payment or catalog behaviour changed. |
 | 1.25 | 28 Nov 2026 | Sell with us (customer app): the **category** is now a required choice — the Mart / Food / Pharma chips start unselected and step 1 refuses with *"Choose a category — Mart, Food or Pharma."* until one is picked. |
 | 1.24 | 28 Nov 2026 | Sell with us no longer asks for a **business name**: the field is gone from the app's step 1, the landing enquiry and the portal (DB column dropped, migration `0150`). An account is named by its one shop — `shopName` (first shop, owner-name fallback) — everywhere a business name used to show, and the portal's seller settings shows **Shop name** as a read-only row. The district seller page (`/admin/district/sellers/[id]`) is now laid out as the app's form, stacked: **1 · Business account**, **2 · Owner PAN & licence** (with Documents on file), **2 · Payout account**, each with its own **Edit**; **Decision** and the one-time credential follow. |
 | 1.23 | 28 Nov 2026 | Customer sign-in OTP: the Android SMS auto-reader is now gated on a Google Play Services availability check probed under the layer-2 splash (in parallel with startup). HMS-only Huawei / de-bloated ROMs silently fall back to manual 6-digit entry instead of a failed auto-read; no screen or button changes. |

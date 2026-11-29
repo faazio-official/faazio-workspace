@@ -23,7 +23,7 @@ import type { OrderRow } from '@data/checkout/orders';
 import type { ProfileRow, MembershipRow, OrderStatusRow, DetailsTable } from '@data/accounts/profile';
 import type { SduiSection } from '@data/home/sdui';
 import type { DistrictInfo } from '@data/districts';
-import type { SduiScreenLayout } from '@/services/api/sduiLayout';
+import type { SduiLayoutFetch, SduiScreenLayout } from '@/services/api/sduiLayout';
 import {
   clearSession,
   getAccessToken,
@@ -1039,13 +1039,54 @@ export class GatewayClient {
     );
   }
 
-  /** SDUI screen layout (schema 1.2): header theme + ordered widgets, plus the server clock the
-   *  renderer uses to lock a timed banner at the exact expiry second. Server-only. */
-  async getSduiLayout(vertical: string, screen: string, districtId?: string): Promise<SduiScreenLayout> {
+  /**
+   * SDUI screen layout (schema 1.2): header theme + ordered widgets, plus the server clock the
+   * renderer uses to lock a timed banner at the exact expiry second.
+   *
+   * Conditional read: pass the previous `etag` and an unchanged layout comes back as
+   * `notModified` (HTTP 304, no body), so a frequent poll stays cheap. Returns the fresh ETag for
+   * the next poll. Server-only.
+   */
+  async getSduiLayout(
+    vertical: string,
+    screen: string,
+    districtId?: string,
+    etag?: string | null,
+  ): Promise<SduiLayoutFetch> {
     const query = `vertical=${encodeURIComponent(vertical)}&screen=${encodeURIComponent(screen)}${
       districtId ? `&district_id=${encodeURIComponent(districtId)}` : ''
     }`;
-    return this.serverOnly(() => this.http<SduiScreenLayout>(`/sdui/layout?${query}`));
+    return this.serverOnly(async () => {
+      const send = async (): Promise<Response> => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...(await this.authHeader()),
+        };
+        if (etag) headers['If-None-Match'] = etag;
+        return fetch(`${GATEWAY_URL}/sdui/layout?${query}`, { headers });
+      };
+      let res = await send();
+      if (res.status === 401 && (await this.recoverSession())) res = await send();
+      if (res.status === 304) return { notModified: true, layout: null, etag: etag ?? null };
+      if (!res.ok) {
+        let code: string | undefined;
+        let message: string | undefined;
+        try {
+          const text = await res.text();
+          if (text) {
+            const body = JSON.parse(text) as { code?: string; error?: string };
+            code = body.code;
+            message = body.error;
+          }
+        } catch {
+          // non-JSON error body — fall through to the status-only error
+        }
+        throw new GatewayHttpError(res.status, code, message);
+      }
+      const body = await res.text();
+      const layout = (body ? JSON.parse(body) : undefined) as SduiScreenLayout | undefined;
+      return { notModified: false, layout: layout ?? null, etag: res.headers.get('ETag') };
+    });
   }
 
   /** Seller order board. `status` is the portal lifecycle (NEW, PACKED, SHIPPED, ...). */

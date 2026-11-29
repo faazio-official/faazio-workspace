@@ -105,8 +105,12 @@ var districtRe = regexp.MustCompile(`^[A-Z]{2}[A-Z0-9]$`)
 func districtLookupOK(d string) bool { return d == "" || districtRe.MatchString(d) }
 
 // publicLayout serves the compiled layout for one screen + district, PAN_INDIA as fallback.
+//
+// `no-cache` lets a client (or an edge) store the payload but forces revalidation on every read, so a
+// publish is visible on the next poll instead of after a TTL. The version+epoch ETag turns that
+// revalidation into a bodyless 304, which keeps the frequent poll cheap on low-end devices.
 func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "public, max-age=30")
+	w.Header().Set("Cache-Control", "no-cache")
 	vertical, screen, district, ok := scopeParams(r)
 	if !ok {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
@@ -140,6 +144,16 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		if h.cache != nil {
 			h.cache.SetJSON(r.Context(), key, compiled, LayoutTTLSeconds*time.Second)
 		}
+	}
+	districtLabel := district
+	if districtLabel == "" {
+		districtLabel = "PAN_INDIA"
+	}
+	etag := fmt.Sprintf(`"sdui-%s-%s-%s-v%d-e%d"`, vertical, screen, districtLabel, compiled.VersionNum, compiled.SduiEpoch)
+	w.Header().Set("ETag", etag)
+	if ifNoneMatch(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	httpx.JSON(w, http.StatusOK, LayoutResponse{
 		Compiled:           compiled,
