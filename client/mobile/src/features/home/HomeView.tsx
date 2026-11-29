@@ -154,12 +154,21 @@ export default function HomeView({
       const dy = y - scrollY.value;
       scrollY.value = y;
 
-      // No hard teleport at the top: rubber-band deltas decay naturally, so the
-      // header re-opens interpolated (Flipkart-style) instead of slamming open.
-      clamp.value = Math.min(
-        collapseCap.value,
-        Math.max(0, clamp.value + dy * DAMPING),
-      );
+      if (y <= 0) {
+        // The feed is at (or overscrolled past) the top, so the header must be fully expanded.
+        // A fast fling back to the top rubber-bands below y=0 and springs back; because the
+        // overscroll is floored at 0, the spring-back's positive dy used to push the accumulator a
+        // few px up and leave the sector art stranded hidden even though the top was reached.
+        // Snapping to 0 here makes "top reached" reliably show the Mart/Food/Pharma images again.
+        clamp.value = 0;
+      } else {
+        // No hard teleport while scrolling: rubber-band deltas decay naturally, so the
+        // header re-opens interpolated (Flipkart-style) instead of slamming open.
+        clamp.value = Math.min(
+          collapseCap.value,
+          Math.max(0, clamp.value + dy * DAMPING),
+        );
+      }
 
       // Slide the bottom nav with the same gesture: down hides, up reveals, top shows.
       driveNavBarFromDelta(dy, y);

@@ -531,9 +531,13 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
    HEADER_ROW_GAP`), so the search bar + rail zone stay on-screen regardless of the sector row.
  The top block uses `renderToHardwareTextureAndroid` (safe because the elevated search-bar shadow
  was removed). `clampProgress = clamp / collapseCap` (guarded when the measured cap is `0`);
- scroll-up reverses the same curve for automatic fade-in. All `useAnimatedStyle` closures read
- only shared values (`clamp`, `collapseCap`, derived `clampProgress`) + primitives, which keeps
- reanimated stable on Fabric. The rail height is captured in `HEADER_RAIL_H`.
+ scroll-up reverses the same curve for automatic fade-in. The scroll handler **snaps `clamp` to `0`
+ whenever the real `contentOffset.y <= 0`**: a fast fling back to the top rubber-bands below `0` and
+ springs back, and because the overscroll is floored at `0` that spring-back used to add a stray
+ positive delta and strand the sector art hidden at rest even though the top was reached. All
+ `useAnimatedStyle` closures read only shared values (`clamp`, `collapseCap`, derived
+ `clampProgress`) + primitives, which keeps reanimated stable on Fabric. The rail height is captured
+ in `HEADER_RAIL_H`.
 
 The rail itself is a **plain horizontal `ScrollView`** (not a FlashList) — this region animates
  every frame, and the FlashList virtualization machinery (measure/recycle/commit) would otherwise
