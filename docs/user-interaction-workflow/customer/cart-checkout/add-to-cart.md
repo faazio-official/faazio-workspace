@@ -18,7 +18,7 @@
 0a. **Guests:** the cart is device-local. `useCartStore` skips the auth-scoped `/cart` writes while
    `isAuthenticated` is false, so the optimistic line stays instead of rolling back on a 401. The
    lines merge into the account when the guest signs in (`hydrateUserStores()`).
-1. The card/PDP calls `useCartStore.addToCart(id, name, price, iconKey, restaurantId?)`. The fourth
+1. The card/PDP calls `useCartStore.addToCart(id, name, price, iconKey, restaurantId?, addonIds?, addonPrice?, addonSummary?, scope?)`. The ninth argument is the cart scope (`{ app, storeId }`) — where the add happened — so the scoped pills and the scoped cart page can group lines; see [cart-pill.md](./cart-pill.md). The fourth
    argument is a semantic `EnterpriseIcon` key (`dining`, `pharma`, `mart`, …) for screen-sourced
    items; server/catalog products still pass their legacy emoji, which `EnterpriseIcon` resolves
    through its alias table.

@@ -22,6 +22,12 @@ export type RootStackParamList = {
   Login: { resume?: boolean } | undefined;
   LanguageSelection: undefined;
   Location: undefined;
+  /**
+   * Standalone "Pin your delivery point" map page, pushed from the Home header location chip.
+   * Kept off the Home tab tree so the pin picker renders as its own screen (with a native
+   * back gesture/header) instead of an in-place overlay over the feed.
+   */
+  PinLocation: undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   SubApp: { subAppId: SubAppId; initialVendorStoreId?: string };
   /**
@@ -63,7 +69,20 @@ export type RootStackParamList = {
    * scope never leaks between entries. (The object stays `| undefined`; a
    * required-param object trips React Navigation's composite navigate typing.)
    */
-  Cart: { restaurantId?: string; restaurantName?: string; couponCode?: string } | undefined;
+  Cart:
+    | {
+        restaurantId?: string;
+        restaurantName?: string;
+        couponCode?: string;
+        /**
+         * Pills open the page in their own scope: `app` = one vertical (Mart / Food /
+         * Pharma home pill), `storeId` = one vendor inside it (the vendor page pill).
+         * No scope = the common cart, every line.
+         */
+        app?: 'MART' | 'FOOD' | 'PHARMA';
+        storeId?: string;
+      }
+    | undefined;
   /** "You" — account page, pushed from any app (back returns). */
   You: undefined;
   /**

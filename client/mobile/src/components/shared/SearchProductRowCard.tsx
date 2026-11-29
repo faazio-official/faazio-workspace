@@ -8,10 +8,11 @@ import { ADD_CONTROL } from '@/theme/tokens';
 import type { Product, AppBrand } from '@data/types';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
+import { PRICE_COLOR } from '@/theme/brandTokens';
 
 const TEXT_DARK = '#111827';
 const TEXT_MUTED = '#6B7280';
-const GREEN = '#16A34A';
 
 interface SearchProductRowCardProps {
   /** Show price row; default true */
@@ -79,6 +80,8 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
   const originalPrice = product.originalPrice;
   const discountPct = getDiscountPct(product.price, originalPrice);
   const storeName = resolveStoreName(product);
+  // Active hours (0155): a result from a closed shop greys its photo and drops Add.
+  const closed = useStoreClosed(product.storeId);
 
 
   return (
@@ -100,7 +103,11 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
 
       <View style={styles.row}>
         <View style={styles.imageWrap}>
-          <Image source={{ uri: product.image }} style={styles.image} resizeMode="contain" />
+          <Image
+            source={{ uri: product.image }}
+            style={[styles.image, closed ? styles.imageClosed : null]}
+            resizeMode="contain"
+          />
         </View>
 
         <View style={styles.details}>
@@ -127,7 +134,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
               </>
             )}
             <View style={{ flex: 1 }} />
-            {onAdd || quantity > 0 ? (
+            {onAdd && !closed ? (
               <AddToCartControl
                 quantity={quantity}
                 onAdd={() => onAdd?.()}
@@ -205,6 +212,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   heartBtn: {
     position: 'absolute',
     top: vs(8),
@@ -234,9 +242,9 @@ const styles = StyleSheet.create({
     gap: hs(6),
   },
   price: {
-    fontSize: ms(14),
+    fontSize: ms(13),
     fontWeight: '700',
-    color: TEXT_DARK,
+    color: PRICE_COLOR,
   },
   originalPrice: {
     fontSize: ms(11),
@@ -247,6 +255,6 @@ const styles = StyleSheet.create({
   discount: {
     fontSize: ms(11),
     fontWeight: '600',
-    color: GREEN,
+    color: PRICE_COLOR,
   },
 });

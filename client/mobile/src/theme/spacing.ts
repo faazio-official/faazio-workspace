@@ -43,4 +43,6 @@ export const FLOATING_NAV = {
   MARGIN: hs(14),
   /** Clear space between the capsule and the bottom edge of the screen. */
   GAP: vs(10),
+  /** Height of the capsule itself; content clearance and floating pills both add it. */
+  BAR_H: vs(60),
 } as const;

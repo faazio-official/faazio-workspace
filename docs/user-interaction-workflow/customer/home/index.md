@@ -14,8 +14,10 @@
 ## What the screen composes
 
 - Collapsing header: one solid **Faazio-blue** band (no white fade into the feed) carrying the
-  location chip (white filled pin + address, pushes `Location`), the search entry (`Search` route),
-  then the **Mart / Food / Pharma** tiles below the search, then the header category rail.
+  location chip (white filled pin + address, pushes the **PinLocation** page — **Pin your delivery
+  point** map with its own back header), the
+  search entry (`Search` route), then the **Mart / Food / Pharma** tiles below the search, then the
+  header category rail.
 - Top hero: when a promo is published, the SDUI banner sits on the header's Faazio blue and fades to
   white at its bottom, so the header + hero read as one blue band above **Hot Brand Deals**. The
   blue top is tucked under the header, so while scrolling the banner emerges/slides exactly at the
@@ -34,7 +36,11 @@
 ## Location chip + nudge banner
 
 - **Chip:** the header shows `useLocationStore.address` (fallback "Set your location") as a tappable
-  row that pushes the `Location` route — so a user can change area/saved address without logging out.
+  row that pushes the dedicated **PinLocation** route (`src/features/home/PinLocationScreen.tsx`), a
+  separate page rendering the **Pin your delivery point** map (`PinLocationBody`) with its own back
+  header, so a user can drop a precise pin and change the delivery origin without logging out.
+  Confirming writes `setActiveLocation(..., source: 'pinned')` and returns to Home; the coverage
+  check re-runs on the new coordinate. It is no longer an overlay painted over the feed.
 - **Guest:** the feed is public (`GET /sdui/home`) and location-independent, so a signed-out user
   sees the catalogue immediately. The header shows "Set your location"; the guest picker can be
   closed with **Browse without a location**. Guests are not district-coverage-gated.

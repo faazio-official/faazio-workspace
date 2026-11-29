@@ -46,6 +46,10 @@ interface FaMartScreenProps {
   onVendorPress?: (vendor: StoreProfile | null) => void;
   /** Open the Deals landing page for this vendor's discounted products. */
   onViewAllDiscounts?: (vendor: StoreProfile) => void;
+  /** Hero poster rendered as the first scroll row so it passes behind the pinned header. */
+  headerBanner?: React.ReactNode;
+  /** Static bottom clearance so the last row clears the floating nav (no layout animation). */
+  contentBottomInset?: number;
 }
 
 /**
@@ -63,6 +67,8 @@ export function FaMartScreen({
   vendor = null,
   onVendorPress,
   onViewAllDiscounts,
+  headerBanner,
+  contentBottomInset = 0,
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
   const addToCart = useCartStore((s) => s.addToCart);
@@ -236,21 +242,24 @@ export function FaMartScreen({
 
   const handleAddProduct = useCallback(
     (product: Product) => {
-      addToCart(product.id, product.name, product.price, product.emoji);
+      addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
+        app: 'MART',
+        storeId: vendor?.id,
+      });
     },
-    [addToCart],
+    [addToCart, vendor?.id],
   );
 
   const handleDealAdd = useCallback(
     (deal: MartDeal) => {
-      addToCart(deal.id, deal.name, deal.price, 'mart');
+      addToCart(deal.id, deal.name, deal.price, 'mart', undefined, undefined, undefined, undefined, { app: 'MART' });
     },
     [addToCart],
   );
 
   const handleEssentialAdd = useCallback(
     (item: MartEssential) => {
-      addToCart(item.id, item.name, item.price, item.emoji);
+      addToCart(item.id, item.name, item.price, item.emoji, undefined, undefined, undefined, undefined, { app: 'MART' });
     },
     [addToCart],
   );
@@ -349,7 +358,9 @@ export function FaMartScreen({
         onProductClick={onProductClick}
         onAddToCart={handleAddProduct}
         onUpdateQuantity={updateQuantity}
-        onCartPress={() => navigation.navigate('Cart', {})}
+        onCartPress={() =>
+          navigation.navigate('Cart', { app: 'MART', storeId: vendor.id })
+        }
         onViewAllDiscounts={onViewAllDiscounts ? () => onViewAllDiscounts(vendor) : undefined}
         onRateVendor={handleRateVendor}
         onViewableItemsChanged={onViewableItemsChanged}
@@ -367,7 +378,10 @@ export function FaMartScreen({
           data={searchResults}
           keyExtractor={(item) => item.id}
           numColumns={2}
-          contentContainerStyle={styles.productGrid}
+          contentContainerStyle={[
+            styles.productGrid,
+            { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
+          ]}
           columnWrapperStyle={styles.productRow}
           showsVerticalScrollIndicator={false}
           renderItem={renderProductItem}
@@ -412,7 +426,11 @@ export function FaMartScreen({
       keyExtractor={(item) => item.id}
       renderItem={({ item }) => <>{item.component}</>}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.feedContent}
+      contentContainerStyle={[
+        styles.feedContent,
+        { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
+      ]}
+      ListHeaderComponent={headerBanner ? <>{headerBanner}</> : null}
       refreshing={refreshing}
       onRefresh={refresh}
       onScroll={onNavScroll}

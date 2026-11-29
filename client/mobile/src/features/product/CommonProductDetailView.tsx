@@ -52,7 +52,17 @@ interface ProductDetailViewProps {
   onClose: () => void;
   onSearch?: () => void;
   onCart?: () => void;
-  addToCart: (id: string, name: string, price: number, emoji: string, restaurantId?: string) => void;
+  addToCart: (
+    id: string,
+    name: string,
+    price: number,
+    emoji: string,
+    restaurantId?: string,
+    addonIds?: string[],
+    addonPrice?: number,
+    addonSummary?: string,
+    scope?: { app?: 'MART' | 'FOOD' | 'PHARMA'; storeId?: string },
+  ) => void;
   cartItems: { id: string; name: string; price: number; quantity: number; emoji: string }[];
   updateCartQuantity: (id: string, delta: number) => void;
   favorites?: string[];
@@ -243,7 +253,18 @@ export default function CommonProductDetailView({
   };
 
   const confirmAdd = (p: Product) => {
-    addToCart(p.id, p.name, Number(p.price) || 0, p.emoji ?? 'dining', restaurantId);
+    const vertical = p.app === 'FOOD' || p.app === 'MART' || p.app === 'PHARMA' ? p.app : undefined;
+    addToCart(
+      p.id,
+      p.name,
+      Number(p.price) || 0,
+      p.emoji ?? 'dining',
+      restaurantId,
+      undefined,
+      undefined,
+      undefined,
+      vertical ? { app: vertical } : undefined,
+    );
   };
   const handleAddToCart = () => {
     if (product && canAddMore) confirmAdd(product);

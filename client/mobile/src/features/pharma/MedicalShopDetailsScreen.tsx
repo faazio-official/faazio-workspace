@@ -30,6 +30,9 @@ import SearchPharmaProductCard from './components/SearchPharmaProductCard';
 import PharmaImage from './components/pharma-home/PharmaImage';
 import UploadPrescriptionFAB from './components/pharma-home/UploadPrescriptionFAB';
 import { brandRamp, neutral, semantic, semanticTint } from '@/theme/brandTokens';
+import SectorCartPill from '@/components/shared/SectorCartPill';
+import { useCartStore } from '@/state/cartStore';
+import { scopeCount, type CartScope } from '@/utils/cartScope';
 import { getStoreOpenStatus } from '@/utils/storeHours';
 import { formatRating } from '@/components/shared/format';
 
@@ -188,6 +191,16 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
     (product: Product) => navigation.navigate('ProductDetail', { product }),
     [navigation],
   );
+
+  // Pharma pill on a medical's page: this medical's lines only, teal like the pharma home pill.
+  const storeScope = useMemo<CartScope>(
+    () => ({ app: 'PHARMA', storeId: route.params.storeId }),
+    [route.params.storeId],
+  );
+  const scopedCartCount = useCartStore((s) => scopeCount(s.cart, storeScope));
+  const openScopedCart = useCallback(() => {
+    navigation.navigate('Cart', { app: 'PHARMA', storeId: route.params.storeId });
+  }, [navigation, route.params.storeId]);
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<Product>) => (
       <SearchPharmaProductCard product={item} onPress={handleProductPress} showStoreHeader={false} />
@@ -285,6 +298,8 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       />
+
+      <SectorCartPill count={scopedCartCount} tone="PHARMA" dock="screen" onPress={openScopedCart} />
 
       <UploadPrescriptionFAB
         onPress={() =>

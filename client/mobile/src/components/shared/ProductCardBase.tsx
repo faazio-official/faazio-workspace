@@ -5,7 +5,7 @@ import { Star, Heart, Zap, Package } from 'lucide-react-native';
 import AddToCartControl from './AddToCartControl';
 import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
-import { brandTokens, neutral, parentRamp } from '@/theme/brandTokens';
+import { brandTokens, neutral, parentRamp, PRICE_COLOR } from '@/theme/brandTokens';
 import { categorical } from '@/theme/categorical';
 import { resolveBadgeBg, formatRating } from './format';
 import AdLabelBadge from './AdLabelBadge';
@@ -349,6 +349,6 @@ const styles = StyleSheet.create({
   desc: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', marginTop: vs(2) },
   priceRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(4) },
   price: { fontSize: ms(13), fontWeight: '600', flexShrink: 1 },
-  priceCompact: { fontSize: ms(12), fontWeight: '600', color: neutral.ink },
+  priceCompact: { fontSize: ms(12), fontWeight: '600', color: PRICE_COLOR },
   originalPrice: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', textDecorationLine: 'line-through', marginLeft: hs(4), flexShrink: 1 },
 });

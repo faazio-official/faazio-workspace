@@ -26,6 +26,8 @@ import DietEmptyNote from '../components/DietEmptyNote';
 import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
+import SectorCartPill from '@/components/shared/SectorCartPill';
+import { useCartStore } from '@/state/cartStore';
 import { gateway } from '@/services/api/GatewayClient';
 import { SduiHeroBand, useSduiScreenLayout } from '@/components/sdui';
 import Button from '@/components/Button';
@@ -113,8 +115,17 @@ export function FoodHomeScreen({ navigation }: Props) {
     [navigation],
   );
 
+  // Food pill: every restaurant line in the shared cart, whichever restaurant added it.
+  const foodCartCount = useCartStore((s) =>
+    s.cart.reduce(
+      (units, line) => (line.category === 'FOOD' || line.restaurantId ? units + line.quantity : units),
+      0,
+    ),
+  );
   const openCart = useCallback(() => {
-    navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('Cart', {});
+    navigation
+      .getParent<NativeStackNavigationProp<RootStackParamList>>()
+      ?.navigate('Cart', { app: 'FOOD' });
   }, [navigation]);
 
   const openYou = useCallback(() => {
@@ -251,6 +262,7 @@ export function FoodHomeScreen({ navigation }: Props) {
         onRefresh={refresh}
       />
       <FoodStatusBarStrip scrollY={scrollY} />
+      <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
       <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
     </View>
   );

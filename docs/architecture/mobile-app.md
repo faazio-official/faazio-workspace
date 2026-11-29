@@ -99,10 +99,12 @@ store inventory used by the in-wrapper vendor drill-in (`VendorProfileView`) and
 `GET /stores/{id}/products` + festival overlay), so the two surfaces can never diverge.
 
 The Mart **hero** is the SDUI `hero_mart` banner widget (`components/sdui/SduiHeroBand`), served
-by `GET /sdui/layout?vertical=mart&screen=home` and rendered **inside the Mart header band**
-(`SubAppWrapper` → `SubAppHeader` `heroSlot`, under the search bar + category rail) rather than in
-the feed — the old organic `MartHeroCarousel` and its `MART_HERO_BANNERS` fixture are retired. With
-no published promo the band renders nothing — there is no house-banner fallback (`HouseHero`
+by `GET /sdui/layout?vertical=mart&screen=home` and rendered as the **first row of the Mart feed**
+(`SubAppWrapper` passes it to `FaMartScreen` → `FlatList` `ListHeaderComponent`), so it scrolls up
+behind the pinned search bar + category rail and returns when the feed reaches the top, exactly like
+the Home feed. It is not mounted inside the fixed header; `SubAppHeader` stays pinned without it. The
+old organic `MartHeroCarousel` and its `MART_HERO_BANNERS` fixture are retired. With
+no published promo the row renders nothing — there is no house-banner fallback (`HouseHero`
 removed, `heroBanners`/`heroCouponCode` dropped from the feeds).
 The **"Deals of the Day"** and **"Daily
 Essentials"** rails (`DealsOfDayRail`/`DailyEssentialsRail`) are **server-controlled** through the same
@@ -155,7 +157,9 @@ does not render a "View all" action. **(W50)** the "Popular Medicines" and "Heal
 product rails are server-backed: `fetchPharmaFeed` reads the Pharma-only
 `GET /sdui/pharma` projection (`GatewayClient.getPharmaFeed`, allowlisted
 `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled cache/ETag), joined to the catalog;
-the hero is only the SDUI `hero_pharma` banner, rendered inside the Pharma header band (the `pharmaHero.banners` fallback is no longer read). Rx-gated products are never referenced. **(W53)** the feed overlays approved
+the hero is only the SDUI `hero_pharma` banner, rendered as the first row of the Pharma feed
+(`SubAppWrapper` passes it to `PharmaScreen`; it scrolls up behind the pinned search bar and returns
+at the top, like Home) (the `pharmaHero.banners` fallback is no longer read). Rx-gated products are never referenced. **(W53)** the feed overlays approved
 festival discounts on the Popular Medicines rail (`services/pricing`, same pipeline as Mart), the
 **Quick Reorder** shelf now carries real `ph-*` catalog ids (server-resolved via `getProductsByIds`)
 so a tap opens a canonical PDP and an add-to-cart id checkout can price, and **Top Offers** are
@@ -255,9 +259,9 @@ placements: `HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaM
 16:9 promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
 (`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
 serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another:
-`AdBannerSection` on Home (the first feed row, flush under the header), `SubAppHeader`'s `heroSlot`
-from `SubAppWrapper` on Mart and Pharma (inside the brand header band, whose bottom corners are
-rounded), and `FoodHomeScreen` on Food (below `FoodHeader`). Tap
+`AdBannerSection` on Home (the first feed row, flush under the header), `SubAppWrapper` on Mart and
+Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, so it scrolls behind the pinned sub-app
+header and returns at the top), and `FoodHomeScreen` on Food (below `FoodHeader`). Tap
 handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `faazio://product/<id>`
 to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
 copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
@@ -579,7 +583,7 @@ indicator) and every bottom edge must stay clear. Reserving it at the root keeps
 (per-screen `insets.top` still applies) while bottom navbars, sticky footers/pills and scroll
 `contentContainerStyle`s use their **base** heights with no inset math — e.g.
 `features/food/components/FoodBottomNav`, `navigation/MainTabs` (`HubTabBar`),
-`components/SubAppWrapper`, the `ViewCartPill`, and the pharma prescription/donor screens. Modals
+`components/SubAppWrapper`, the `SectorCartPill`, and the pharma prescription/donor screens. Modals
 render in separate native windows, so those keep their own insets.
 
 **Sub-app header (Mart / Pharma):** `components/shared/SubAppHeader.tsx` renders a compact header
@@ -588,14 +592,21 @@ the in-place feed via `searchQuery`. When `hideBrandRow` is set the brand row is
 header additionally pins the shared `HeaderCategoryRail` below the searchbar (via `belowSearchSlot`),
 so the category rail stays visible while the feed scrolls beneath it — the same pattern as the Home
 hub header. The wrapper (`components/SubAppWrapper.tsx`) passes `compactHeader` (renamed from the old
-`hasAddressBar`) to toggle the compact layout and supplies the rail for `FA_MART`.
+`hasAddressBar`) to toggle the compact layout and supplies the rail for `FA_MART`. The sub-app header
+carries **no drop shadow**. When a Mart hero is live, the wrapper squares the header's bottom two
+corners and paints a yellow (`baseLift` → `base`) backdrop behind the banner that owns the rounded
+bottom corners, so header + banner read as one rounded Faazio-yellow band; with no hero the header
+keeps its own rounded bottom.
 
 Every visible customer bottom navbar is a **floating capsule dock**, not a bar glued to the screen
 edges: `theme/spacing.ts` → `FLOATING_NAV` (`MARGIN` inset on each side, `GAP` clearance below the
 capsule) is the single geometry owner, so `navigation/MainTabs` (`HubTabBar`),
 `components/SubAppWrapper` (Mart/Pharma) and `features/food/components/FoodBottomNav` all render a
 fully rounded capsule inset from both sides with clear space under it. Content clearance must
-reserve `barHeight + FLOATING_NAV.GAP` (e.g. `SubAppWrapper`'s viewport `paddingBottom`), and any
+reserve `barHeight + FLOATING_NAV.GAP` as a **static content inset** (`SubAppWrapper` passes
+`contentBottomInset` into `FaMartScreen`/`PharmaScreen`'s scroll `paddingBottom`, like
+`HomeView`'s `tabBarClearance`) — never as an animated `paddingBottom` on the scroll viewport, which
+resizes the whole list every frame and reintroduces scroll jitter. Any
 Home-shortcut `centerX` math subtracts the margins so the circle stays over the first tab.
 
 The dock itself is an **absolute, transparent overlay** in all three variants — nothing is painted
@@ -812,7 +823,7 @@ still separate files; consolidating them is tracked in `client/mobile/PENDING_WO
 | Store | Purpose |
 |---|---|
 | `authStore` | Session, login payload, auth state. `AuthUser` carries the decoded partner role/state claims (`role`, `stateCode`) read from the Firebase ID token (`lib/tokenClaims.ts`; legacy `STATE_ADMIN` is canonicalised to `DISTRICT_ADMIN` to match the gateway) so admin UI can gate client-side — the gateway re-verifies the token on every call. `expireSession()` drops the in-memory session after `GatewayClient` has cleared a dead Keychain session; the root navigators react by returning to guest browsing (`MainTabs`, customer) / Phone entry (delivery). Irreversible actions re-auth by phone OTP (`sendReauthOtp`/`verifyReauthOtp`, the latter persisting the fresh ID token) and delete the Firebase identity (`deleteFirebaseIdentity` → native `user.delete()`), which requires that recent login |
-| `cartStore` | Cart items, quantity, totals; `addToCart(id, name, price, emoji, restaurantId?, addonIds?, addonPrice?, addonSummary?)` — the optional 5th arg tags a line to a restaurant (adopts an untagged line on re-add); the optional add-on args carry selected extras (display hints stored on `inventory.carts`; checkout re-validates + re-prices them). `clearRestaurantCart(id)` removes only that restaurant's lines. Fulfilment is chosen order-level on the cart, not per item. **Server-authoritative for signed-in users:** every mutation optimistically updates the UI, awaits the durable `inventory.carts` write, and rolls back with `syncError` on failure. While signed out the cart is device-local: `canSyncCart()` skips the auth-scoped `/cart` calls, so a guest can add/remove lines without a 401 rollback; `hydrateUserStores()` merges those lines into the account (server qty + guest qty) before the signed-in hydrate. An existing line re-add sends its next absolute qty via `updateCartItem` because the gateway `POST/PUT` both **set** (not increment). `hydrate()` pulls + rejoins catalog details at login/cold start (remote mode, including add-on hints); `resetLocal()` drops the device cache on sign-out without deleting the server cart. The `seedCartItems` fixture is gone; mock mode degrades to device-local state |
+| `cartStore` | Cart items, quantity, totals; `addToCart(id, name, price, emoji, restaurantId?, addonIds?, addonPrice?, addonSummary?)` — the optional 5th arg tags a line to a restaurant (adopts an untagged line on re-add); the optional add-on args carry selected extras (display hints stored on `inventory.carts`; checkout re-validates + re-prices them). `clearRestaurantCart(id)` removes only that restaurant's lines; `clearScope({ app, storeId })` removes one vertical's or one vendor's lines, and `addToCart`'s optional 9th arg is the line's scope (`{ app, storeId }`), also adopted from the gateway's catalog-resolved value after each write. `SectorCartPill` (teal common cart on Home; Mart-yellow / Food / Pharma-teal, vendor-scoped on a vendor page) sits above the bottom bar and opens `Cart` with that scope; `utils/cartScope.ts` holds `CartScope`, `inScope`, `scopeItems`, `scopeCount`, `countLabel`. Fulfilment is chosen order-level on the cart, not per item. **Server-authoritative for signed-in users:** every mutation optimistically updates the UI, awaits the durable `inventory.carts` write, and rolls back with `syncError` on failure. While signed out the cart is device-local: `canSyncCart()` skips the auth-scoped `/cart` calls, so a guest can add/remove lines without a 401 rollback; `hydrateUserStores()` merges those lines into the account (server qty + guest qty) before the signed-in hydrate. An existing line re-add sends its next absolute qty via `updateCartItem` because the gateway `POST/PUT` both **set** (not increment). `hydrate()` pulls + rejoins catalog details at login/cold start (remote mode, including add-on hints); `resetLocal()` drops the device cache on sign-out without deleting the server cart. The `seedCartItems` fixture is gone; mock mode degrades to device-local state |
 | `favoriteStore` | Favourites (ids), server-authoritative via `GET/POST/DELETE /favourites`; optimistic toggle with rollback + `syncError`, `hydrate()` at login/cold start, `reset()` on sign-out. Guest toggles are gated in the UI (and the store refuses unauthenticated writes), so no guest 401 is possible |
 | `pharmaStore` | Prescriptions |
 | `bloodDonorStore` | Blood Donor wizard draft + committed registration + outgoing targeted requests (`donorMatchRequests`) + server-hydrated incoming requests (`incomingMatchRequests`; recipient-scoped, `respondToMatch` accept/decline) + the offline write outbox (`pendingOps`; register/interest/match/match-status/request; flushed on hydration/foreground, server-wins reconcile) + `requestsReloadKey` (device-local, not persisted — bumped when a posted `request` op becomes `synced`; `useBloodRequests` subscribes to it so every mounted board refetches) |
@@ -992,7 +1003,7 @@ AppNavigator (root native stack)
 │   `martDeals`/`martEssentials` from the Mart rail "View All" (catalog-resolved `productIds`); the
 │   last three carry the paid `SECTOR_RAIL` header shelf; `martEssentials` is a 3-up
 │   Home-style grid with card-level add, `martDeals`/`discounts`/`campaign` stay 2-up)
-├── You · UserDetails · SavedAddresses · MyOrders · Notifications · Favourites · OrderDetails · FaazioRewards · SellWithUs
+├── You · UserDetails · SavedAddresses · PinLocation (Home header → standalone pin-your-delivery-point map page) · MyOrders · Notifications · Favourites · OrderDetails · FaazioRewards · SellWithUs
 │   └── ActiveCall (full-screen masked call to the assigned delivery partner from OrderDetails;
 │        VOIP or PSTN_BRIDGING chosen by the gateway, light themed shared call surface)
 │   ├── DeleteAccount (Account → Privacy and security; OTP re-auth gate → erases PII + Firebase identity, clears session, returns to MainTabs as a guest)
@@ -1905,7 +1916,7 @@ is a fallback only (no price promise) when no coupon exists.
 
 - Both render identical dish rows via the shared `features/food/components/MenuItemRow` (thumb,
   name/description/price, outlined **Add** → **− qty +** stepper) and the same restaurant-scoped
-  white `ViewCartPill`. `MenuItemRow` shows the authored **MRP strike** (`₹price ~~₹mrp~~`) when the
+  Food-tone `SectorCartPill`. `MenuItemRow` shows the authored **MRP strike** (`₹price ~~₹mrp~~`) when the
   dish's `mrp > price`, matching the offers page/search card — the same `directory.menus.mrp_paisa`
   the seller authors. Both read the menu through `features/food/hooks/useRestaurantMenu`, which is
   **server-only**: it starts with `[]` and loads the durable `directory.menus` dishes from the
@@ -1946,14 +1957,14 @@ is a fallback only (no price promise) when no coupon exists.
   dish name/description), the `Bestsellers` + cuisine category chips and the diet toggle; the shared
   chip rail sets `keyboardShouldPersistTaps="handled"` so the first chip tap isn't swallowed by the
   autofocused search keyboard. It adds/steppers through the same restaurant-scoped cart slice as the
-  profile, so the **View Cart** count stays in sync between both.
+  profile, so the scoped cart pill's count stays in sync between both.
 - `RestaurantMenu` is typed as `{ restaurant: FoodRestaurant; dietFilter: DietFilter }` in
   `FoodStackParamList`.
 
 ## Food add-to-cart — direct adds, fulfilment on the cart
 
-Every add of a dish in the Food sub-app is **direct** — `addToCart(id, name, price, emoji)` with
-no popup. The old `FoodAddModeSheet` (Dining / Food order → Delivery / Self pickup) was **deleted**;
+Every add of a dish in the Food sub-app is **direct** — `addToCart(id, name, price, emoji,
+restaurantId, …, { app: 'FOOD', storeId: restaurantId })` with no popup. The old `FoodAddModeSheet` (Dining / Food order → Delivery / Self pickup) was **deleted**;
 fulfilment is no longer captured per item (`CartItem.fulfilment` and the `CartFulfilment` type were
 removed). Instead the **order-level** Delivery / Self Pickup choice is made on a dedicated cart
 FULFILLMENT step (BAG → Place order → FULFILLMENT → Proceed to pay → PAYMENT).
@@ -1979,13 +1990,13 @@ a FOOD product-detail page** (the PDP resolves the owning restaurant and threads
 **untagged** and belong to the common cart only. Re-adding an untagged dish from a restaurant page
 **adopts** it (backfills `restaurantId`).
 
-- **RestaurantProfile / RestaurantMenu** show only their own lines: the white **View Cart** pill (no
-  orange card, no ₹ amount — just icon + "View Cart" + item count + arrow) and the menu **− qty +**
-  stepper both derive from `cart.filter(i => i.restaurantId === restaurant.id)`, so other
-  restaurants'/common lines never show. Its "View Cart" pushes `Cart` with
-  `{ restaurantId, restaurantName }`.
+- **RestaurantProfile / RestaurantMenu** show only their own lines: the Food-tone `SectorCartPill`
+  (icon + count + arrow, no ₹ amount) and the menu **− qty +** stepper both derive from
+  `cart.filter(i => i.restaurantId === restaurant.id)`, so other restaurants'/common lines never
+  show. The pill pushes `Cart` with `{ restaurantId, restaurantName }`, and `CartScreen` reads that
+  as the `storeId` of its scope.
 - **Cart (`CartScreen`)** reads those params: scoped mode shows **only** that restaurant's lines,
-  with a scoped title, a red **Clear** action (`clearRestaurantCart`) and a per-row **trash**
+  with a scoped title, a red **Clear** action (`clearScope`) and a per-row **trash**
   delete (`removeFromCart`); the common cart (no params) shows everything with no Clear/trash.
   Writes are **scope-aware** — `setCartItems` replaces only the scoped slice, so checkout/clear
   can never wipe other restaurants'/common items. `CartView` gates the scoped chrome purely on the
@@ -2103,7 +2114,8 @@ pre-permission primer card whose "Allow location access" CTA calls `requestAndRe
 (high accuracy + address), and whose "Enter location manually" path skips the OS dialog entirely.
 Manual search uses the Places API (New) autocomplete when `GOOGLE_PLACES_API_KEY` is configured,
 otherwise the existing static results. `HomeTabScreen` shows the saved address as a tappable chip
-(opening `Location`) and, while GPS permission is missing, a dismissible nudge banner with
+(pushing the `PinLocation` map page, `features/home/PinLocationScreen.tsx`) and, while GPS permission
+is missing, a dismissible nudge banner with
 "Open Settings" and "Enter address" — never a blocking lockout. `SavedAddressesScreen` forward-
 geocodes a selected/default saved address (`geocodeAddress()`) into the same store, so checkout and
 the nearby feeds share one origin; an unresolvable address shows an inline error instead of letting

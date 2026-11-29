@@ -7,12 +7,13 @@ import { hs, vs, ms } from '@/utils/responsive';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import AppTextInput from '@/components/AppTextInput';
 import FoodDetailTopBar from '../components/FoodDetailTopBar';
 import DietToggle from '../components/DietToggle';
 import MenuItemRow from '../components/MenuItemRow';
 import MenuCategoryRail from '../components/MenuCategoryRail';
-import ViewCartPill from '../components/ViewCartPill';
+import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import { foodTheme } from '../constants/theme';
@@ -31,11 +32,13 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'RestaurantMenu'>;
  * Full restaurant menu page — the restaurant's complete dish list with its own
  * autofocused search bar, the category chip row and the diet toggle seeded from
  * the profile. Add/stepper writes to the same restaurant-isolated cart slice as
- * the profile, so the View Cart count stays in sync between both screens.
+ * the profile, so the scoped cart pill's count stays in sync between both screens.
  */
 export function RestaurantMenuScreen({ navigation, route }: Props) {
   const { restaurant } = route.params;
   const language = useLanguageStore((s) => s.language);
+  // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
+  const storeClosed = useStoreClosed(restaurant.id);
 
   const [activeCategory, setActiveCategory] = useState('Bestsellers');
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,15 +69,6 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
     const timer = setTimeout(() => searchRef.current?.focus(), 250);
     return () => clearTimeout(timer);
   }, []);
-
-  const restaurantItems = useMemo(
-    () => cart.filter((i) => i.restaurantId === restaurant.id),
-    [cart, restaurant.id],
-  );
-  const restaurantCartCount = useMemo(
-    () => restaurantItems.reduce((acc, i) => acc + i.quantity, 0),
-    [restaurantItems],
-  );
 
   const { menu: dishes, loading: menuLoading } = useRestaurantMenu(restaurant);
 
@@ -127,7 +121,10 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
         // the existing one-tap add. An offline read falls back to the direct add (no extras).
         const addons = await gateway.getDishAddons(restaurant.id, dish.id);
         if (addons.length === 0) {
-          void addToCart(dish.id, dish.dishName, dish.price, 'dining', restaurant.id);
+          void addToCart(dish.id, dish.dishName, dish.price, 'dining', restaurant.id, undefined, undefined, undefined, {
+            app: 'FOOD',
+            storeId: restaurant.id,
+          });
         } else {
           setPicker({ dish, addons });
         }
@@ -154,15 +151,11 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
         selected.map((a) => a.id),
         addonPrice,
         addonSummary,
+        { app: 'FOOD', storeId: restaurant.id },
       );
       setPicker(null);
     },
     [addToCart, picker, restaurant.id],
-  );
-
-  const dishQuantity = useCallback(
-    (id: string) => restaurantItems.find((i) => i.id === id)?.quantity ?? 0,
-    [restaurantItems],
   );
 
   return (
@@ -227,6 +220,7 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
                 onAdd={() => handleAdd(item)}
                 onIncrement={() => updateQuantity(item.id, 1)}
                 onDecrement={() => updateQuantity(item.id, -1)}
+                closed={storeClosed}
                 onPress={() =>
                   navigation
                     .getParent<NativeStackNavigationProp<RootStackParamList>>()
@@ -258,7 +252,7 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
       </ScrollView>
 
       {restaurantCartCount > 0 && (
-        <ViewCartPill count={restaurantCartCount} onPress={openCart} />
+        <SectorCartPill count={restaurantCartCount} tone="FOOD" dock="screen" onPress={openCart} />
       )}
 
       <AddonPickerSheet

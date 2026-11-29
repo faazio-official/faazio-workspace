@@ -8,14 +8,26 @@ import {
 } from 'react-native';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LocateFixed, MapPin, X } from 'lucide-react-native';
+import { ChevronLeft, LocateFixed, MapPin, X } from 'lucide-react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
 import { ms, vs, hs } from '@/utils/responsive';
-import { reverseGeocode, type Coordinates } from '@/services/location';
+import {
+  reverseGeocode,
+  type Coordinates,
+  type ReverseGeocodeResult,
+} from '@/services/location';
 import { refreshLiveLocation } from '@/hooks/useLiveLocation';
 import { useLocationStore } from '@/state/locationStore';
 import { neutral, semantic, semanticTint } from '@/theme/brandTokens';
+
+/** A confirmed delivery point: the map-centre coordinate plus its reverse-geocoded label. */
+export interface PinSelection {
+  coordinates: Coordinates;
+  address: string;
+  place: ReverseGeocodeResult | null;
+}
 
 interface Props {
   visible: boolean;
@@ -23,7 +35,41 @@ interface Props {
   initial: Coordinates | null;
   title?: string;
   onCancel: () => void;
-  onPick: (selection: { coordinates: Coordinates; address: string }) => void;
+  onPick: (selection: PinSelection) => void;
+}
+
+interface BodyProps {
+  /** Existing point (a saved address, or the current origin) — the marker starts here. */
+  initial: Coordinates | null;
+  title?: string;
+  onCancel: () => void;
+  onPick: (selection: PinSelection) => void;
+  /**
+   * `overlay` (default) is the in-tree sheet path (saved-address editor). `screen` is the full
+   * navigation page pushed from the Home header — it swaps the close glyph for a back chevron.
+   */
+  variant?: 'overlay' | 'screen';
+}
+
+// Tighter zoom for an explicit "use my location", so the pin lands on a building rather than a street.
+const LOCATE_DELTA = 0.0025;
+// Balloon pin geometry. The SVG viewBox is 100×120 and the tip is drawn exactly at y=120, so the
+// rendered tip sits on the bottom edge of the box. Height is kept proportional to width.
+const PIN_W = ms(60);
+const PIN_H = (PIN_W * 120) / 100;
+
+/** Big red balloon pin. Its pointed tip is the exact map centre — the confirm coordinate. */
+function DeliveryBalloon() {
+  return (
+    <Svg viewBox="0 0 100 120" width={PIN_W} height={PIN_H}>
+      <Path
+        d="M 50,120 C 50,120 12,74 10,52 C 8,26 26,6 50,6 C 74,6 92,26 90,52 C 88,74 50,120 50,120 Z"
+        fill={semantic.danger}
+      />
+      <Circle cx="50" cy="46" r="17" fill={neutral.card} opacity={0.95} />
+      <Circle cx="50" cy="46" r="8" fill={semantic.danger} />
+    </Svg>
+  );
 }
 
 // Map centre when neither a saved point nor a live fix exists. Karaikal town — the service area's
@@ -36,14 +82,17 @@ const FALLBACK = { latitude: 10.9254, longitude: 79.838 };
  *
  * The map is native (`react-native-maps`). Confirming only requires a tapped/dragged point, so a
  * missing Maps key never blocks the flow — the address preview just falls back to coordinates.
+ *
+ * The body is exported so the same map can render either as an in-tree overlay (saved-address
+ * editor) or as its own navigation page (`PinLocationScreen`, pushed from the Home header).
  */
-export default function PinLocationPicker({
-  visible,
+export function PinLocationBody({
   initial,
   title = 'Set your delivery point',
   onCancel,
   onPick,
-}: Props) {
+  variant = 'overlay',
+}: BodyProps) {
   const insets = useSafeAreaInsets();
   // Select the store object itself (stable identity between store updates) and derive the point
   // with useMemo — a selector returning a fresh object per call breaks useSyncExternalStore's
@@ -61,36 +110,40 @@ export default function PinLocationPicker({
   );
   const [pin, setPin] = useState<Coordinates>(initial ?? stored ?? FALLBACK);
   const [address, setAddress] = useState('');
+  const [place, setPlace] = useState<ReverseGeocodeResult | null>(null);
   const [resolving, setResolving] = useState(false);
   const [locating, setLocating] = useState(false);
   // A pin only counts once it is real — an existing point, or a deliberate tap/drag. The fallback
   // is a viewport centre for orientation and must never be confirmed as the delivery point.
   const [picked, setPicked] = useState(initial != null || stored != null);
+  const mapRef = useRef<MapView>(null);
   // Stale-guard + debounce handle for the settle-then-geocode cycle (useRef survives re-renders).
   const resolveSeq = useRef(0);
   const resolveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
     const real = initial ?? stored;
     const start = real ?? FALLBACK;
     setPin(start);
     setPicked(real != null);
     setAddress('');
+    setPlace(null);
     if (real) void resolve(start);
-    // Only re-run when the modal opens; dragging updates the pin deliberately.
+    // Mount-time seed only: a fresh open (overlay) or a fresh navigation (screen) starts here;
+    // dragging afterwards updates the pin deliberately.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, []);
 
   const resolve = async (point: Coordinates) => {
     const requestId = ++resolveSeq.current;
     setResolving(true);
-    const place = await reverseGeocode(point.latitude, point.longitude);
+    const result = await reverseGeocode(point.latitude, point.longitude);
     if (requestId !== resolveSeq.current) return; // a newer drag superseded this lookup
     const formatted =
-      [place?.name, place?.street, place?.district, place?.city, place?.region]
+      [result?.name, result?.street, result?.district, result?.city, result?.region]
         .filter(Boolean)
         .join(', ') || `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`;
+    setPlace(result);
     setAddress(formatted);
     setResolving(false);
   };
@@ -111,6 +164,19 @@ export default function PinLocationPicker({
     void resolve(point);
   };
 
+  /** Slide the map so `point` becomes the visual centre (where the balloon tip sits). */
+  const focusMap = (point: Coordinates) => {
+    mapRef.current?.animateToRegion(
+      {
+        latitude: point.latitude,
+        longitude: point.longitude,
+        latitudeDelta: LOCATE_DELTA,
+        longitudeDelta: LOCATE_DELTA,
+      },
+      450,
+    );
+  };
+
   const useMyLocation = async () => {
     setLocating(true);
     const ok = await refreshLiveLocation(true);
@@ -118,7 +184,10 @@ export default function PinLocationPicker({
     if (!ok) return;
     const fix = useLocationStore.getState().deviceFix;
     if (!fix) return;
-    moveTo({ latitude: fix.latitude, longitude: fix.longitude });
+    const point = { latitude: fix.latitude, longitude: fix.longitude };
+    moveTo(point);
+    // The pin is fixed at the centre, so the map must travel to the fix for the tip to land on it.
+    focusMap(point);
   };
 
   // Pending timer must not resolve after the sheet closes.
@@ -130,11 +199,18 @@ export default function PinLocationPicker({
   );
 
   return (
-    <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
-      <View style={styles.container}>
+    <View style={styles.container}>
         <View style={[styles.header, { paddingTop: insets.top + vs(8) }]}>
-          <Pressable onPress={onCancel} style={styles.iconBtn} accessibilityLabel="Close map">
-            <X size={ms(20)} color={neutral.ink} />
+          <Pressable
+            onPress={onCancel}
+            style={styles.iconBtn}
+            accessibilityLabel={variant === 'screen' ? 'Back' : 'Close map'}
+          >
+            {variant === 'screen' ? (
+              <ChevronLeft size={ms(22)} color={neutral.ink} />
+            ) : (
+              <X size={ms(20)} color={neutral.ink} />
+            )}
           </Pressable>
           <AppText style={styles.title}>{title}</AppText>
           <View style={styles.iconBtn} />
@@ -142,6 +218,7 @@ export default function PinLocationPicker({
 
         <View style={styles.mapWrap}>
           <MapView
+            ref={mapRef}
             style={styles.map}
             provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
             initialRegion={{
@@ -154,10 +231,12 @@ export default function PinLocationPicker({
               scheduleResolve({ latitude: region.latitude, longitude: region.longitude })
             }
           />
-          {/* The pin is fixed at the visual centre; the map moves under it. The address resolves
-              only when the map settles (onRegionChangeComplete), debounced above. */}
+          {/* The balloon is fixed at the visual centre; the map moves under it. Its pointed tip is
+              lifted so it rests on the exact centre pixel — that is the coordinate we confirm. */}
           <View pointerEvents="none" style={styles.centrePin}>
-            <MapPin size={ms(30)} color={semantic.success} />
+            <View style={styles.pinLift}>
+              <DeliveryBalloon />
+            </View>
           </View>
         </View>
 
@@ -197,7 +276,7 @@ export default function PinLocationPicker({
                 pressed && { opacity: 0.9 },
                 !picked && styles.confirmBtnDisabled,
               ]}
-              onPress={() => onPick({ coordinates: pin, address })}
+              onPress={() => onPick({ coordinates: pin, address, place })}
               disabled={resolving || !picked}
               accessibilityRole="button"
               accessibilityState={{ disabled: resolving || !picked }}
@@ -207,7 +286,24 @@ export default function PinLocationPicker({
             </Pressable>
           </View>
         </View>
-      </View>
+    </View>
+  );
+}
+
+/**
+ * In-tree overlay wrapper (saved-address editor). The map body itself is `PinLocationBody`, so the
+ * Home header can push the same map as its own navigation page instead of painting over the feed.
+ */
+export default function PinLocationPicker({ visible, initial, title, onCancel, onPick }: Props) {
+  return (
+    <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
+      <PinLocationBody
+        initial={initial}
+        title={title}
+        onCancel={onCancel}
+        onPick={onPick}
+        variant="overlay"
+      />
     </OverlaySurface>
   );
 }
@@ -235,8 +331,12 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    // Lift the glyph above the pin tip so the tip sits on the exact centre point.
-    paddingBottom: vs(18),
+  },
+  // Half the balloon height lifts the box so its bottom edge (the tip) sits on the exact centre.
+  pinLift: {
+    width: PIN_W,
+    height: PIN_H,
+    transform: [{ translateY: -PIN_H / 2 }],
   },
   sheet: {
     paddingHorizontal: hs(16),

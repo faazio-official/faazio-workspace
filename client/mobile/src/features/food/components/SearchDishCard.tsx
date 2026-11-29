@@ -4,6 +4,7 @@ import { Star } from 'lucide-react-native';
 import { useCartStore } from '@/state/store';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
+import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
@@ -34,11 +35,11 @@ const CART_ICON_KEY = 'dining';
  * is in the cart. Renders edge-to-edge (no horizontal gutter).
  */
 const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, restaurantId }: SearchDishCardProps) {
-  const cart = useCartStore((s) => s.cart);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
-  const quantity = cart.find((i) => i.id === dish.id)?.quantity ?? 0;
+  // Leaf subscription: this card repaints on its own line only, never the result list behind it.
+  const quantity = useCartLineQuantity(dish.id);
   const language = useLanguageStore((s) => s.language);
   const dishName = localizedDishName(dish, language);
 

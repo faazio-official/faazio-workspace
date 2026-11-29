@@ -26,6 +26,10 @@ type CartItem struct {
 	AddonIDs     []string `json:"addonIds,omitempty"`
 	AddonPrice   int64    `json:"addonPrice,omitempty"` // rupees, per unit
 	AddonSummary string   `json:"addonSummary,omitempty"`
+	// Scope is derived from catalog.products on every read/write and never stored on the line, so a
+	// product's vertical and vendor cannot drift inside a saved cart.
+	App     string `json:"app,omitempty"`     // FOOD | MART | PHARMA
+	StoreID string `json:"storeId,omitempty"` // vendor that sells the product
 }
 
 // Repo reads/writes inventory.
@@ -151,6 +155,42 @@ func (r *Repo) GetCart(ctx context.Context, userID string) ([]CartItem, error) {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &items)
 	}
+	return r.attachScope(ctx, items)
+}
+
+// attachScope fills App + StoreID on each line from the catalog.
+func (r *Repo) attachScope(ctx context.Context, items []CartItem) ([]CartItem, error) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ProductID)
+	}
+	rows, err := r.pool.Query(ctx, `select id, app::text, coalesce(store_id, '') from catalog.products where id = any($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type scope struct{ app, storeID string }
+	byID := make(map[string]scope, len(ids))
+	for rows.Next() {
+		var id string
+		var s scope
+		if err := rows.Scan(&id, &s.app, &s.storeID); err != nil {
+			return nil, err
+		}
+		byID[id] = s
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if s, ok := byID[items[i].ProductID]; ok {
+			items[i].App = s.app
+			items[i].StoreID = s.storeID
+		}
+	}
 	return items, nil
 }
 
@@ -175,7 +215,7 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 	}
 	items = mergeItem(items, productID, qty, addonIDs, addonPrice, addonSummary)
 
-	encoded, err := json.Marshal(items)
+	encoded, err := json.Marshal(stripScope(items))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +230,18 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.attachScope(ctx, items)
+}
+
+// stripScope drops the derived fields so they are never written into the stored line.
+func stripScope(items []CartItem) []CartItem {
+	out := make([]CartItem, len(items))
+	copy(out, items)
+	for i := range out {
+		out[i].App = ""
+		out[i].StoreID = ""
+	}
+	return out
 }
 
 func mergeItem(items []CartItem, productID string, qty int64, addonIDs []string, addonPrice int64, addonSummary string) []CartItem {

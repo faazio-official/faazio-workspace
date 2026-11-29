@@ -3,9 +3,10 @@
 **App / route:** customer · `Location` (`src/features/auth/LocationScreen.tsx`)
 **Status:** Shipped
 **Trigger:** After language selection; after skipping phone auth (`Skip` on the phone/OTP step);
-on an authenticated cold start with no usable origin (`useLocationStore.status === 'idle'`); and any
-time the user taps the Home location chip / the "Enter address" action in the Home location nudge.
-The screen has **no skip**: an origin is required before the catalogue, in every funnel.
+on an authenticated cold start with no usable origin (`useLocationStore.status === 'idle'`); and the
+"Enter address" action in the Home location nudge. (The Home location chip no longer pushes this
+route — it opens the **Pin your delivery point** map picker below.) The screen has **no skip**: an
+origin is required before the catalogue, in every funnel.
 
 ## Two locations, deliberately
 
@@ -21,6 +22,29 @@ The screen has **no skip**: an origin is required before the catalogue, in every
 Collapsing them into one field makes two real flows impossible: ordering to a saved address in
 another city, and warning the user that they are nowhere near it. `overrideActive` records a
 deliberate choice; while it is set, proximity auto-select stands down.
+
+## Map pin — "Pin your delivery point"
+
+Tapping the Home header location chip pushes the dedicated **PinLocation** route
+(`src/features/home/PinLocationScreen.tsx`), a separate page (slide-in, own **← Back** header and
+native back gesture) titled **Pin your delivery point**. It renders the shared map body
+(`PinLocationBody` in `src/components/shared/PinLocationPicker.tsx`); confirming sets the origin and
+returns to Home. The same body is reused **inline as an overlay** by the saved-address editor
+(`PinLocationPicker` → `OverlaySurface`), so the map logic lives in one place.
+
+- **Centre balloon:** a large red balloon pin is fixed at the visual centre; the map moves under it.
+  The SVG tip is drawn at the exact bottom edge and the box is lifted by half its height, so the
+  pointed tip rests on the precise map-centre coordinate that gets confirmed — not the glyph body.
+- **Drag / pan:** only the map centre is used; `onRegionChangeComplete` sets the pin to the region
+  centre, so the confirmed point always matches where the tip is pointing.
+- **Use my location:** calls `refreshLiveLocation(true)` (runtime permission → device Location
+  switch → high-accuracy fix), then animates the map to the fix with `MapView.animateToRegion` at a
+  tight delta (`0.0025`) so the balloon tip lands on the device position, and re-resolves the
+  address. The map visibly travels to the user instead of snapping the marker.
+- **Confirm point:** writes `setActiveLocation({ coordinates, address, place, source: 'pinned' })`;
+  the origin's reverse geocode carries `place` so the pincode/district sync still fires. The
+  app-level `useServiceability` re-checks the new coordinate. A viewport-only fallback (Karaikal
+  town) is never confirmable until the user taps, drags or locates.
 
 ## Steps
 

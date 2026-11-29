@@ -29,8 +29,20 @@ export function useCartProductActions(product: Product) {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const onAdd = useCallback(() => {
-    void addToCart(product.id, product.name, product.price, product.emoji);
-  }, [addToCart, product.id, product.name, product.price, product.emoji]);
+    const vertical =
+      product.app === 'FOOD' || product.app === 'MART' || product.app === 'PHARMA' ? product.app : undefined;
+    void addToCart(
+      product.id,
+      product.name,
+      product.price,
+      product.emoji,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      vertical ? { app: vertical } : undefined,
+    );
+  }, [addToCart, product.id, product.name, product.price, product.emoji, product.app]);
 
   const onIncrement = useCallback(() => {
     void updateQuantity(product.id, 1);

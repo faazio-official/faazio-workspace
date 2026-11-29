@@ -1,7 +1,8 @@
 # Customer — SDUI banner hero (all four surfaces)
 
-**App / route(s):** customer · Home tab (`AdBannerSection`), Mart tab + Pharma tab (`SubAppWrapper` →
-`SubAppHeader` `heroSlot`), FoodStack `FoodHome` (`components/sdui/SduiHeroBand.tsx`,
+**App / route(s):** customer · Home tab (`AdBannerSection`), Mart tab + Pharma tab (`SubAppWrapper`
+passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `FoodHome`
+(`components/sdui/SduiHeroBand.tsx`,
 `SduiHeroCard.tsx`, `heroResolver.ts`, `useSduiScreenLayout.ts`)
 **Status:** Shipped — one renderer, four surfaces, one pipeline.
 **Trigger:** opening Home, Mart, Food or Pharma.
@@ -9,9 +10,11 @@
 ## Placement
 
 - **Home** — the first feed row, flush under the blue header (the poster's top gap is removed).
-- **Mart** — inside the Mart brand header band (below the search bar + category rail), which has
-  rounded bottom corners; the header grows to fit and the feed scrolls beneath it.
-- **Pharma** — inside the Pharma brand header band (below the search bar), rounded bottom corners.
+- **Mart** — the first scroll row of the Mart feed (below the pinned search bar + category rail).
+  It scrolls up behind the pinned header as the feed moves and returns when the feed reaches the
+  top, mirroring Home. It is not mounted in the fixed header.
+- **Pharma** — the first scroll row of the Pharma feed (below the pinned search bar); scrolls
+  behind the header and returns at the top, mirroring Home.
 - **Food** — below `FoodHeader`, above the category rail (unchanged).
 
 ## Steps

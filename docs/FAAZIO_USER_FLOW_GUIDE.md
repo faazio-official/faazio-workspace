@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.43 |
+| Version | 1.51 |
 | Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -268,6 +268,36 @@ flowchart TD
 | Manual picker | Place suggestion row | Resolve address, verify coverage, continue |
 | Confirming | **Delivering to …** card | Shows the chosen address while checking coverage |
 
+### Pin your delivery point (map)
+
+Tapping the Home header **location row** pushes this map as its **own page** (`PinLocation`, with a
+native back gesture and a **← Back** control). A large **red balloon pin** is fixed at the exact map
+centre (its tip is the confirmed point); the map moves under it.
+
+```mermaid
+flowchart TD
+  PIN["Pin your delivery point<br/>red balloon at centre"]
+  LOC{"Use my location"}
+  DRAG["Drag / pan the map"]
+  CONF["Confirm point"]
+  ERR["Inline permission message"]
+  SET["Origin set (source: pinned)"]
+
+  PIN -->|"Use my location"| LOC
+  LOC -->|"Granted"| DRAG
+  LOC -->|"Blocked / denied"| ERR
+  PIN -->|"Tap or drag map"| DRAG
+  DRAG -->|"Confirm point"| CONF
+  CONF --> SET
+```
+
+| Screen | Button / control | Action |
+|---|---|---|
+| Pin map | **Use my location** | Request GPS; the map animates so the balloon tip lands on the fix, then re-resolves the address |
+| Pin map | Drag / pan the map | Move the centre point; the address re-resolves when the map settles |
+| Pin map | **Confirm point** | Set the delivery origin → coverage re-check → back to Home |
+| Pin map | **← Back** (or OS back gesture) | Leave without changing the origin |
+
 ---
 
 ## 2.5 Home hub anatomy
@@ -293,7 +323,7 @@ flowchart TD
   HOME --> HRAIL["Category chips rail"]
   HOME --> HFEED["Scrolling feed"]
 
-  HLOC -->|"Tap"| LOCATION["Location picker"]
+  HLOC -->|"Tap"| LOCATION["Pin your delivery point<br/>(map with red balloon)"]
   HSECT -->|"Tap Mart"| MART["Mart sub-app"]
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
@@ -323,7 +353,7 @@ flowchart TD
 | Control | Action | Destination |
 |---|---|---|
 | **Faazio** wordmark | Brand / home anchor | — |
-| **Location row** (`address ▾`) | Open location picker | Location |
+| **Location row** (`address ▾`) | Open the pin-your-delivery-point map picker | Pin your delivery point (map) |
 | Location nudge **Open Settings** | Fix device location permission | Device settings |
 | Location nudge **Enter address** | Set address manually | Location |
 | Location nudge **×** | Dismiss the nudge | Stay on Home |
@@ -340,7 +370,9 @@ flowchart TD
 
 ## 2.6 The three sub-apps (Mart / Food / Pharma)
 
-Each sub-app has its own look and catalog but shares the cart, checkout and account.
+Each sub-app has its own look and catalog but shares the cart, checkout and account. Cart lines are
+tagged with their vertical and vendor, so each surface shows its own counted pill and opens the cart
+scoped to it (see §2.8).
 
 ```mermaid
 flowchart TD
@@ -476,6 +508,22 @@ changes on screen; a failed report is silent and never blocks the page.
 
 The cart is a single wizard used from any sub-app and from the Cart tab. The real step order in code is **BAG → FULFILMENT → PAYMENT → (payment status / failed) → RECEIPT**.
 
+### Scoped cart pills
+
+Every line in the one shared cart carries its vertical and vendor. A compact pill hugging the bottom-right corner shows the units for the surface you are on and opens the cart scoped to it:
+
+| Where | Pill colour | Counts | Opens Cart with |
+|---|---|---|---|
+| Home (main app) | Teal | Every unit in the cart | All lines |
+| Mart home | Mart yellow | Mart lines | Mart only |
+| Mart vendor details | Mart yellow | That vendor only | That vendor only |
+| Food home / Food search | Food colour | All restaurant lines | Food only |
+| Restaurant profile / menu | Food colour | That restaurant only | That restaurant only |
+| Pharma home | Pharma teal | Pharma lines | Pharma only |
+| Medical shop details | Pharma teal | That medical only | That medical only |
+
+Counts are exact, capped at **99+**. Products added on a vendor page roll up into that sector's home pill, and the cart page shows the scope it was opened with — changing quantities or **Clear cart** there leaves other vendors' and other verticals' lines untouched.
+
 ```mermaid
 flowchart TD
   BAG["BAG<br/>select items, coupons, streak card"]
@@ -516,7 +564,7 @@ flowchart TD
 | Category tabs | Filter cart lines by Mart / Food / Pharma |
 | **Coupons** / coupon row | Open coupon sheet, apply a code |
 | Streak card | Apply the streak discount |
-| **Clear cart** | Empty the cart (scoped to a restaurant when opened there) |
+| **Clear cart** | Empty the cart — only the scope this page was opened with (all lines from the common pill, one vertical's from a sector pill, one vendor's from a vendor pill) |
 | **Continue** | Guest: open Login, then resume at Fulfilment. Signed in: go to Fulfilment (disabled until items are selected) |
 
 ### Step 2 — FULFILMENT (Delivery or pickup)
@@ -1422,6 +1470,12 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.50 | 29 Nov 2026 | **The pin-your-delivery-point map is its own page.** Tapping the Home header location chip now pushes a dedicated **PinLocation** screen (slide-in, own **← Back** header and native back gesture) instead of opening the map as an in-place overlay over the feed. The map, balloon, **Use my location** and **Confirm point** behaviour are unchanged; confirming writes the same `pinned` origin and returns to Home. The saved-address editor still reuses the same map inline. |
+| 1.50 | 29 Nov 2026 | **Compact right-aligned cart pill, and Mart cart controls are scoped.** The pill shrank to an icon + count + arrow badge hugging the bottom-right corner on Home, Mart, Food and Pharma (it no longer stretches the gutter span), and it now lifts off the Mart navbar by that bar's own height. In **Mart**, the sub-app header cart button, the vendor page's basket button and the product-detail cart button now open the cart scoped to Mart (or to the open vendor), matching the pill — previously they opened every line in the cart. |
+| 1.49 | 29 Nov 2026 | **One shared cart, separate pills.** A wide elongated pill now sits just above the bottom bar and shows how many units belong to the surface you are on. Main-app **Home** gets a teal common-cart pill (every unit); **Mart** a Mart-yellow pill, **Pharma** a teal pill, **Food** a Food pill for all restaurants; a vendor page (**Mart vendor details**, **restaurant profile/menu**, **medical shop details**) keeps its sector colour but counts only that vendor's lines. Tapping a pill opens **Cart** scoped to it — the common pill shows every line, a sector pill only that vertical's lines, a vendor pill only that vendor's lines — and quantity changes or **Clear cart** there never touch other vendors' or verticals' items. Cart lines carry their vertical + vendor, resolved server-side from the catalog (nothing new stored). |
+| 1.48 | 29 Nov 2026 | **The Mart banner sits on Faazio yellow, mirrored from Home's blue.** When a Mart promo is live, the yellow header's bottom is squared and the banner carries a `baseLift → base` yellow backdrop whose bottom two corners are rounded, so the header and banner read as one yellow band. Sub-app headers no longer cast a drop shadow. No screen, route or button changes. |
+| 1.47 | 29 Nov 2026 | **The Home location row opens a pin-your-delivery-point map.** Tapping the header location chip now opens the full-screen **Pin your delivery point** picker (previously it opened the `Location` search screen; "Enter address" in the location nudge still does). The picker shows a large **red balloon pin** fixed at the exact map centre whose pointed tip is the confirmed coordinate. **Use my location** now animates the map to the device fix at a tight zoom so the tip lands on the user, then re-resolves the address; dragging/panning still re-resolves on settle. No route-table changes. |
+| 1.46 | 29 Nov 2026 | **Mart and Pharma posters scroll away, and slow scrolling no longer wobbles.** The SDUI hero poster on **Mart** and **Pharma** is now the first row of the feed instead of being pinned in the header, so it slides up behind the pinned search bar as you scroll and returns to its place when the feed reaches the top — the same behaviour as the Home feed. The bottom nav now reserves its space as a static content inset (as Home already did) instead of animating the scroll viewport's padding every frame, which removes the sudden up-and-down wobble during slow scrolling. No screen, route or button changes. |
 | 1.45 | 29 Nov 2026 | **Closed shops go grey, and the seller stores page is sector-aware.** The seller **Stores** page now shows the fee % and "Pure vegetarian" only for FOOD (the fee still drives settlement), explains under **Vendor live in the app** whether the shop is visible to customers, shows a derived **Open/Closed** badge with the open–close window (orders outside it are rejected with `409 store_closed`), lets the seller type English that transliterates into the Tamil shop-name/description fields, and drops the retired **Restock defaults** and **Compliance defaults** blocks (migrations `0155`/`0156`). In the customer app, a shop outside its active hours renders its vendor card and every item card in greyscale with a **Closed** chip and a `Closed · 09:00 – 21:00` note, and the add control is hidden. |
 | 1.44 | 29 Nov 2026 | **Home sector images now track the real scroll position.** The **Mart / Food / Pharma** tile images are driven by the actual feed offset instead of the header collapse accumulator, so they stay hidden for the whole scroll and only appear when the feed truly rests at the top. Previously, scrolling down and then part-way back up could re-show them (and the labels/rail shift with them) while the feed was still far from the top. |
 | 1.43 | 29 Nov 2026 | **Home opens on real rows, and never on a "Loading…" line.** Every first-frame read now fires under the branded splash instead of after Home mounts — the feed, the header category chips, and the banner layout with its poster download — so on a normal launch the Home body paints rows on its first frame. The location check and the coverage read already started there. When a read genuinely has nothing yet, Home shows a **skeleton** (grey rail-shaped placeholder cards) in place of the old "Loading your feed…" line, and the Deals-of-the-day rail, Hot Brand Deals banner and Discover grid do the same instead of a spinner or "Loading deals…". No screen, route or button changes. |

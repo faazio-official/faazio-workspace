@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { StyleSheet, View, TouchableOpacity, ScrollView, BackHandler } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +28,9 @@ import NavbarHomeShortcut from '@/components/shared/NavbarHomeShortcut';
 
 import { FaMartScreen } from '../features/ecommerce/FaMartScreen';
 import { PharmaScreen } from '../features/pharma/PharmaScreen';
+import SectorCartPill from '@/components/shared/SectorCartPill';
+import { useCartStore } from '@/state/cartStore';
+import { inScope, scopeCount, type CartScope } from '@/utils/cartScope';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import EnterpriseIcon from '@/components/EnterpriseIcon';
@@ -35,6 +38,8 @@ import SubAppHeader from './shared/SubAppHeader';
 import { subAppHeaderH } from './shared/SubAppHeader';
 import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
 import { SduiHeroBand } from '@/components/sdui';
+import { useSduiScreenLayout, selectHeroWidget } from '@/components/sdui';
+import { AppGradient } from '@/components/shared/AppGradient';
 import type { CategoryRailItem } from '@/services/categoryRail';
 import { brandTokens } from '@/theme/brandTokens';
 import type { AppBrand, StoreProfile } from '@data/types';
@@ -42,9 +47,23 @@ import { gateway } from '@/services/api/GatewayClient';
 import { useBloodDonorStore } from '@/state/bloodDonorStore';
 import { brandRamp } from '@/theme/brandTokens';
 import { parentRamp } from '@/theme/brandTokens';
-import { revealNavBar, useNavBarHideStyle, useNavBarReserveStyle } from '@/hooks/useAutoHideNavBar';
+import { revealNavBar, useNavBarHideStyle } from '@/hooks/useAutoHideNavBar';
 
 type SubAppKey = 'FA_MART' | 'FOOD' | 'PHARMA';
+
+/**
+ * Mart-yellow backdrop behind the promo poster. It continues the header gradient (`baseLift` at the
+ * seam, `base` at the foot) and carries the rounded bottom corners, so header + banner read as one
+ * Faazio-yellow band (the header itself is squared off while this is shown).
+ */
+function MartHeroBackdrop() {
+  return (
+    <AppGradient
+      style={styles.martHeroBackdrop}
+      colors={[brandRamp.MART.baseLift, brandRamp.MART.base]}
+    />
+  );
+}
 
 interface SubAppPreset {
   name: string;
@@ -141,6 +160,10 @@ export default function SubAppWrapper({
   const searchInputRef = useRef<TextInput | null>(null);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  // Mart's own SDUI read, so the wrapper knows whether a hero is live (to square the header bottom
+  // and paint the yellow banner backdrop) and can hand the same layout to the band without a
+  // duplicate fetch. Other sub-apps opt out (null → no poll).
+  const martSdui = useSduiScreenLayout(subAppId === 'FA_MART' ? 'mart' : null, 'home');
 
   // Deep-link vendor resolution: the drill-in is seeded from the server directory (`GET /store/:id`,
   // the same id-space the rail + ad targets speak). A failed or absent read leaves the vendor null
@@ -238,9 +261,13 @@ export default function SubAppWrapper({
   const navBarClearance = navBarH + FLOATING_NAV.GAP;
   // Slide the floating nav away on scroll-down; clear the raised Home shortcut too.
   const navBarHideStyle = useNavBarHideStyle(navBarH + FLOATING_NAV.GAP + ms(56));
-  // Collapse the reserved bottom clearance as the nav slides away, so the hidden bar leaves no
-  // empty band behind it; restore it when the bar comes back.
-  const viewportReserveStyle = useNavBarReserveStyle(isChromeHidden ? 0 : navBarClearance);
+  /**
+   * Bottom clearance the scroll content reserves so its last row clears the floating nav. It must be
+   * a STATIC content inset (like HomeView) — never an animated `paddingBottom` on the viewport,
+   * because resizing the scroll container every frame is a full-list layout pass and was the source
+   * of the scroll jitter. Content scrolls behind the bar; a hidden bar needs no reclaimed space.
+   */
+  const contentBottomInset = isChromeHidden ? 0 : navBarClearance;
   // Switching sub-app tabs always starts with the nav shown.
   useEffect(() => {
     revealNavBar();
@@ -253,8 +280,10 @@ export default function SubAppWrapper({
   const donorRegistered = useBloodDonorStore((s) => s.registration !== null);
   const hideAppHeader = isChromeHidden || (subAppId === 'PHARMA' && activeTab === 'Donor' && donorRegistered);
 
-  // Mart / Pharma show their SDUI hero inside the header band (below the search + rail) on the
-  // Home tab, except while the vendor drill-in or a search is open. Food keeps its own FoodHeader.
+  // Mart / Pharma show their SDUI hero as the FIRST scroll row on the Home tab, so it scrolls up
+  // behind the pinned search bar and returns when the feed reaches the top (mirroring Home). It is
+  // never mounted inside the fixed header — the header stays pinned and the poster travels with the
+  // content. Hidden while the vendor drill-in or a search is open.
   const showHeaderHero =
     !hideAppHeader &&
     activeTab === 'Home' &&
@@ -289,6 +318,42 @@ export default function SubAppWrapper({
     },
     [navigation],
   );
+
+  // Sector pill scope: the whole vertical's lines on the sub-app home; while a Mart
+  // vendor page is open the pill stays Mart-yellow but counts only that vendor.
+  const sectorScope = useMemo<CartScope>(
+    () => ({
+      app: subAppId === 'FA_MART' ? 'MART' : subAppId === 'PHARMA' ? 'PHARMA' : 'FOOD',
+      storeId: subAppId === 'FA_MART' ? martVendor?.id : undefined,
+    }),
+    [subAppId, martVendor],
+  );
+  const sectorCartCount = useCartStore((s) => scopeCount(s.cart, sectorScope));
+  const handleSectorCartPress = useCallback(() => {
+    navigation.navigate('Cart', { app: sectorScope.app, storeId: sectorScope.storeId });
+  }, [navigation, sectorScope]);
+
+  // A live Mart hero joins the yellow header into one rounded-bottom band: the header's bottom
+  // stays square and the banner backdrop owns the rounded corners.
+  const martHeroLive =
+    subAppId === 'FA_MART' &&
+    showHeaderHero &&
+    martSdui.layout != null &&
+    selectHeroWidget(martSdui.layout.widgets, Date.now() + martSdui.clockOffset) != null;
+
+  const headerHeroBanner = showHeaderHero ? (
+    <SduiHeroBand
+      vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
+      style={styles.headerHeroSlot}
+      layout={subAppId === 'FA_MART' ? martSdui.layout : undefined}
+      clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : undefined}
+      backdrop={martHeroLive ? <MartHeroBackdrop /> : undefined}
+      onProduct={handleHeaderHeroProduct}
+      onStore={handleHeaderHeroStore}
+      onVenue={handleHeaderHeroVenue}
+      onCoupon={handleHeaderHeroCoupon}
+    />
+  ) : null;
 
   if (!SUPPORTED_SUB_APPS.includes(subAppId)) {
     return (
@@ -332,6 +397,8 @@ export default function SubAppWrapper({
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           searchQuery={searchQuery}
+          headerBanner={headerHeroBanner}
+          contentBottomInset={contentBottomInset}
         />
       );
     }
@@ -346,6 +413,8 @@ export default function SubAppWrapper({
               searchQuery={searchQuery}
               vendor={martVendor}
               onVendorPress={setMartVendor}
+              headerBanner={headerHeroBanner}
+              contentBottomInset={contentBottomInset}
               onViewAllDiscounts={(vendor) =>
                 navigation.navigate('DealsLanding', {
                   mode: 'discounts',
@@ -421,20 +490,8 @@ export default function SubAppWrapper({
           searchPlaceholder={searchPlaceholder}
           inputRef={searchInputRef}
           hideBrandRow={compactHeader}
-          roundedBottom={compactHeader}
+          roundedBottom={compactHeader && !martHeroLive}
           onHeightChange={setMeasuredHeaderH}
-          heroSlot={
-            showHeaderHero ? (
-              <SduiHeroBand
-                vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
-                style={styles.headerHeroSlot}
-                onProduct={handleHeaderHeroProduct}
-                onStore={handleHeaderHeroStore}
-                onVenue={handleHeaderHeroVenue}
-                onCoupon={handleHeaderHeroCoupon}
-              />
-            ) : undefined
-          }
           belowSearchSlot={
             subAppId === 'FA_MART' ? (
               <HeaderCategoryRail
@@ -451,11 +508,22 @@ export default function SubAppWrapper({
         style={[
           styles.viewport,
           { paddingTop: headerH },
-          viewportReserveStyle,
         ]}
       >
         {renderSubAppContent()}
       </Animated.View>
+
+      {/* Sector cart pill — Mart yellow / Pharma teal; vendor-scoped while a Mart
+          vendor page is open (dock='screen' sits above the safe area there). */}
+      {subAppId !== 'FOOD' && (
+        <SectorCartPill
+          count={sectorCartCount}
+          tone={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'}
+          dock={isChromeHidden ? 'screen' : 'tabs'}
+          lift={navBarH + FLOATING_NAV.GAP + vs(8)}
+          onPress={handleSectorCartPress}
+        />
+      )}
 
       {!isChromeHidden && (
         <Animated.View style={[styles.tabBarDock, navBarHideStyle]} pointerEvents="box-none">
@@ -523,6 +591,17 @@ const styles = StyleSheet.create({
   /** Bottom breathing room for the SDUI hero when it renders inside the header band. */
   headerHeroSlot: {
     paddingBottom: vs(12),
+  },
+  /** Mart banner backdrop: fills the hero band and rounds only its bottom two corners. */
+  martHeroBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderBottomLeftRadius: ms(20),
+    borderBottomRightRadius: ms(20),
+    overflow: 'hidden',
   },
   tabScroll: {
     flex: 1,

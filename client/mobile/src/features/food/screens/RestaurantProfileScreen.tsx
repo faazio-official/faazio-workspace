@@ -27,12 +27,13 @@ import { neutral } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import { VendorReviewsSection } from '@/components/shared';
 import RemoteImage from '../components/RemoteImage';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import MenuItemRow from '../components/MenuItemRow';
 import MenuCategoryRail from '../components/MenuCategoryRail';
-import ViewCartPill from '../components/ViewCartPill';
+import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import { foodTheme } from '../constants/theme';
@@ -54,6 +55,8 @@ const RED = '#DC2626';
 export function RestaurantProfileScreen({ navigation, route }: Props) {
   const restaurant = route.params.restaurant;
   const language = useLanguageStore((s) => s.language);
+  // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
+  const storeClosed = useStoreClosed(restaurant.id);
   const insets = useSafeAreaInsets();
   const [activeCategory, setActiveCategory] = useState('Bestsellers');
   const [picker, setPicker] = useState<{ dish: SpecialDish; addons: DishAddon[] } | null>(null);
@@ -70,19 +73,14 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // decorative `offerTag` when there is no live coupon.
   const bestCoupon = useBestCoupon('FOOD');
 
-  const cart = useCartStore((s) => s.cart);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   // This restaurant's isolated cart slice — untagged/other-restaurant lines don't
-  // show here, so the footer + steppers never reflect the common cart.
-  const restaurantItems = useMemo(
-    () => cart.filter((i) => i.restaurantId === restaurant.id),
-    [cart, restaurant.id],
-  );
-  const restaurantCartCount = useMemo(
-    () => restaurantItems.reduce((acc, i) => acc + i.quantity, 0),
-    [restaurantItems],
+  // show here, so the footer + steppers never reflect the common cart. Primitive selector: the
+  // screen repaints only when this restaurant's count changes, not on every cart write app-wide.
+  const restaurantCartCount = useCartStore((s) =>
+    s.cart.reduce((acc, i) => (i.restaurantId === restaurant.id ? acc + i.quantity : acc), 0),
   );
 
   const scrollY = useSharedValue(0);
@@ -155,7 +153,10 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
       try {
         const addons = await gateway.getDishAddons(restaurant.id, dish.id);
         if (addons.length === 0) {
-          void addToCart(dish.id, dish.dishName, dish.price, 'dining', restaurant.id);
+          void addToCart(dish.id, dish.dishName, dish.price, 'dining', restaurant.id, undefined, undefined, undefined, {
+            app: 'FOOD',
+            storeId: restaurant.id,
+          });
         } else {
           setPicker({ dish, addons });
         }
@@ -182,16 +183,17 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         selected.map((a) => a.id),
         addonPrice,
         addonSummary,
+        { app: 'FOOD', storeId: restaurant.id },
       );
       setPicker(null);
     },
     [addToCart, picker, restaurant.id],
   );
 
-  const dishQuantity = useCallback(
-    (id: string) => restaurantItems.find((i) => i.id === id)?.quantity ?? 0,
-    [restaurantItems],
-  );
+  const dishQuantity = useCallback((id: string) => {
+    const line = useCartStore.getState().cart.find((i) => i.id === id);
+    return line?.quantity ?? 0;
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -363,6 +365,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
                 onAdd={() => handleAdd(item)}
                 onIncrement={() => updateQuantity(item.id, 1)}
                 onDecrement={() => updateQuantity(item.id, -1)}
+                closed={storeClosed}
               />
             ))}
             {filteredMenu.length === 0 && (
@@ -412,9 +415,9 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         </View>
       </View>
 
-      {/* STICKY CART FOOTER — restaurant-scoped white pill, no orange card / amount */}
+      {/* STICKY CART FOOTER — restaurant-scoped Food pill: only this vendor's lines */}
       {restaurantCartCount > 0 && (
-        <ViewCartPill count={restaurantCartCount} onPress={openCart} />
+        <SectorCartPill count={restaurantCartCount} tone="FOOD" dock="screen" onPress={openCart} />
       )}
 
       <FoodStatusBarStrip scrollY={scrollY} />

@@ -8,8 +8,9 @@ import MartImage from '@/features/ecommerce/components/mart-home/MartImage';
 import AppText from '@/components/AppText';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import { ADD_CONTROL } from '@/theme/tokens';
-import { parentRamp } from '@/theme/brandTokens';
+import { parentRamp, PRICE_COLOR } from '@/theme/brandTokens';
 
 interface AdProductCardProps {
   product: Product;
@@ -40,6 +41,8 @@ const AdProductCard = memo(function AdProductCard({
   onDecrement,
 }: AdProductCardProps) {
   const language = useLanguageStore((s) => s.language);
+  // Active hours (0155): an ad for a closed shop greys out and loses its add control.
+  const closed = useStoreClosed(product.storeId);
   const name = localizedName(product, language);
   const hasDiscount =
     product.originalPrice !== undefined && product.originalPrice > product.price;
@@ -53,7 +56,11 @@ const AdProductCard = memo(function AdProductCard({
       accessibilityLabel={name}
     >
       <View style={styles.imageWrap}>
-        <MartImage uri={product.image} style={styles.image} contentFit="cover" />
+        <MartImage
+          uri={product.image}
+          style={closed ? [styles.image, styles.imageClosed] : styles.image}
+          contentFit="cover"
+        />
         <View style={styles.adLabelWrap}>
           <AdLabelBadge />
         </View>
@@ -70,7 +77,7 @@ const AdProductCard = memo(function AdProductCard({
           ) : null}
           <AppText style={styles.price}>₹{product.price}</AppText>
         </View>
-        {onAdd ? (
+        {onAdd && !closed ? (
           <AddToCartControl
             quantity={quantity}
             onAdd={() => onAdd(product)}
@@ -113,6 +120,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   adLabelWrap: {
     position: 'absolute',
     bottom: vs(6),
@@ -148,8 +156,8 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   price: {
-    fontSize: ms(14),
+    fontSize: ms(13),
     fontWeight: '900',
-    color: '#111827',
+    color: PRICE_COLOR,
   },
 });

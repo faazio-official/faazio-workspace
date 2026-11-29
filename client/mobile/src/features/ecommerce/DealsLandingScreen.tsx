@@ -36,7 +36,6 @@ const GRID_CARD_W = (SCREEN_W - hs(32) - CARD_GAP) / 2;
 export function DealsLandingScreen({ navigation, route }: Props) {
   const { mode, campaignId, storeId, productIds, title: routeTitle } = route.params;
   const insets = useSafeAreaInsets();
-  const cartItems = useCartStore((s) => s.cart);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
@@ -219,7 +218,8 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     [navigation],
   );
 
-  const qtyOf = (id: string) => cartItems.find((c) => c.id === id)?.quantity ?? 0;
+  // Non-reactive on purpose: each card reads its own line; a tap must not re-render this list.
+  const qtyOf = (id: string) => useCartStore.getState().cart.find((c) => c.id === id)?.quantity ?? 0;
 
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<Product>) => {
@@ -258,7 +258,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         />
       );
     },
-    [cartItems, handleProductPress, addToCart, updateQuantity, isEssentialsGrid, gridCardW],
+    [qtyOf, handleProductPress, addToCart, updateQuantity, isEssentialsGrid, gridCardW],
   );
 
   const notFound =

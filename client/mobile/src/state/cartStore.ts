@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { gateway } from '@/services/api/GatewayClient';
 import { useAuthStore } from '@/state/authStore';
+import { inScope, type CartScope } from '@/utils/cartScope';
 
 export interface CartItem {
   id: string;
@@ -12,6 +13,12 @@ export interface CartItem {
   originalPrice?: number;
   qtyDesc?: string;
   category?: 'MART' | 'FOOD' | 'PHARMA';
+  /**
+   * Vendor that sells this line, resolved from the product's `storeId`. Combined with `category`
+   * it gives every pill/cart view its scope: mart home = all MART lines, a vendor page = that
+   * vendor's lines only.
+   */
+  storeId?: string;
   /**
    * Owning restaurant when this line was added from a restaurant page (profile
    * or its offers page). Untagged lines (search, product detail, Mart/Pharma,
@@ -48,12 +55,19 @@ interface CartState {
     addonIds?: string[],
     addonPrice?: number,
     addonSummary?: string,
+    /**
+     * Where the add happened (vertical + vendor). Used for the line's scope until the gateway
+     * resolves it from the catalog; guests have no server line, so this is their only scope.
+     */
+    scope?: { app?: CartCategory; storeId?: string },
   ) => Promise<void>;
   removeFromCart: (itemId: string) => Promise<void>;
   updateQuantity: (itemId: string, delta: number) => Promise<void>;
   clearCart: () => Promise<void>;
   /** Remove only the lines owned by a restaurant (leaves common/other lines). */
   clearRestaurantCart: (restaurantId: string) => Promise<void>;
+  /** Remove every line inside a scope (a vertical, or one vendor inside it). */
+  clearScope: (scope: CartScope) => Promise<void>;
   replaceCart: (items: CartItem[]) => void;
   /** Pull the durable cart from the gateway and resolve product details (remote mode only). */
   hydrate: () => Promise<void>;
@@ -75,13 +89,47 @@ interface CartState {
 function canSyncCart(): boolean {
   return gateway.remoteEnabled && useAuthStore.getState().isAuthenticated;
 }
+
+/**
+ * Take the vertical/vendor the gateway resolved from the catalog for the lines it just returned.
+ * The server is the authority on where a product is sold, so its scope wins over the caller's hint.
+ */
+function adoptServerScope(
+  set: (update: (state: CartState) => Partial<CartState>) => void,
+  remote: { productId: string; app?: CartItem['category']; storeId?: string }[],
+) {
+  const byId = new Map(remote.map((line) => [line.productId, line]));
+  set((state) => ({
+    cart: state.cart.map((item) => {
+      const line = byId.get(item.id);
+      if (!line || (line.app === undefined && !line.storeId)) return item;
+      return {
+        ...item,
+        category: line.app ?? item.category,
+        // The server's `coalesce(store_id, '')` can hand back an empty string for a
+        // catalog row with no store: never let it overwrite a real vendor tag.
+        storeId: line.storeId || item.storeId,
+      };
+    }),
+  }));
+}
 export const useCartStore = create<CartState>()((set, get) => ({
   cart: [],
   hydrated: false,
   syncing: false,
   syncError: null,
 
-  addToCart: async (id, name, price, emoji, restaurantId, addonIds, addonPrice, addonSummary) => {
+  addToCart: async (
+    id,
+    name,
+    price,
+    emoji,
+    restaurantId,
+    addonIds,
+    addonPrice,
+    addonSummary,
+    scope,
+  ) => {
     const prev = get().cart;
     const existing = prev.find((i) => i.id === id);
     const nextQty = (existing?.quantity ?? 0) + 1;
@@ -93,6 +141,8 @@ export const useCartStore = create<CartState>()((set, get) => ({
                 quantity: nextQty,
                 // Adopt an untagged line into the restaurant that re-adds it.
                 restaurantId: i.restaurantId ?? restaurantId,
+                category: i.category ?? scope?.app,
+                storeId: i.storeId ?? scope?.storeId,
                 // A new add-on selection replaces the line's extras; omitted keeps them.
                 addonIds: addonIds ?? i.addonIds,
                 addonPrice: addonPrice ?? i.addonPrice,
@@ -109,6 +159,8 @@ export const useCartStore = create<CartState>()((set, get) => ({
             quantity: 1,
             emoji,
             restaurantId,
+            category: scope?.app,
+            storeId: scope?.storeId,
             ...(addonIds ? { addonIds } : {}),
             ...(addonPrice !== undefined ? { addonPrice } : {}),
             ...(addonSummary ? { addonSummary } : {}),
@@ -122,8 +174,10 @@ export const useCartStore = create<CartState>()((set, get) => ({
     try {
       // The gateway's POST/PUT both SET the absolute quantity (not increment), so an existing line
       // must send its next total — otherwise re-adding an item would reset it to 1.
-      if (existing) await gateway.updateCartItem(id, nextQty, addonIds, addonPrice, addonSummary);
-      else await gateway.addToCart(id, 1, addonIds, addonPrice, addonSummary);
+      const written = existing
+        ? await gateway.updateCartItem(id, nextQty, addonIds, addonPrice, addonSummary)
+        : await gateway.addToCart(id, 1, addonIds, addonPrice, addonSummary);
+      adoptServerScope(set, written.items);
       void gateway.trackEvent(id, 'cart_add').catch(() => {});
     } catch {
       set({ cart: prev, syncError: SYNC_ERROR });
@@ -198,11 +252,15 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   clearRestaurantCart: async (restaurantId) => {
+    await get().clearScope({ storeId: restaurantId });
+  },
+
+  clearScope: async (scope) => {
     const prev = get().cart;
-    const ids = prev.filter((i) => i.restaurantId === restaurantId).map((i) => i.id);
+    const ids = prev.filter((i) => inScope(i, scope)).map((i) => i.id);
     if (ids.length === 0) return;
     set({
-      cart: prev.filter((i) => i.restaurantId !== restaurantId),
+      cart: prev.filter((i) => !inScope(i, scope)),
       syncError: null,
     });
 
@@ -216,7 +274,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       );
       if (failed.size > 0) {
         set({
-          cart: prev.filter((i) => i.restaurantId !== restaurantId || failed.has(i.id)),
+          cart: prev.filter((i) => !inScope(i, scope) || failed.has(i.id)),
           syncError: SYNC_ERROR,
         });
       }
@@ -252,7 +310,8 @@ export const useCartStore = create<CartState>()((set, get) => ({
           emoji: p?.emoji ?? 'cart',
           imageUrl: p?.image || undefined,
           originalPrice: p?.originalPrice,
-          category: p?.app,
+          category: ci.app ?? p?.app,
+          storeId: ci.storeId ?? p?.storeId,
           addonIds: ci.addonIds,
           addonPrice: ci.addonPrice,
           addonSummary: ci.addonSummary,

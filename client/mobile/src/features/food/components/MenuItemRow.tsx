@@ -3,11 +3,13 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import type { SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
+import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishDesc, localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
+import { PRICE_COLOR } from '@/theme/brandTokens';
 import RemoteImage from './RemoteImage';
 
 interface MenuItemRowProps {
@@ -19,6 +21,8 @@ interface MenuItemRowProps {
   onDecrement: () => void;
   /** Open the dish detail page. */
   onPress?: () => void;
+  /** Restaurant is outside its active hours (0155): grey the dish and hide its add control. */
+  closed?: boolean;
 }
 
 /**
@@ -33,6 +37,7 @@ const MenuItemRow = memo(function MenuItemRow({
   onIncrement,
   onDecrement,
   onPress,
+  closed = false,
 }: MenuItemRowProps) {
   const language = useLanguageStore((s) => s.language);
   const dishName = localizedDishName(dish, language);
@@ -65,18 +70,24 @@ const MenuItemRow = memo(function MenuItemRow({
         </View>
       </TouchableOpacity>
       <View style={styles.listImageWrapper}>
-        <RemoteImage uri={dish.image} variant="dish" style={styles.listImage} />
-        <AddToCartControl
-          quantity={quantity}
-          onAdd={onAdd}
-          onIncrement={onIncrement}
-          onDecrement={onDecrement}
-          accent={ADD_CONTROL.border}
-          onAccent={ADD_CONTROL.text}
-          variant="solid"
-          label={dishName}
-          style={styles.addControl}
+        <RemoteImage
+          uri={dish.image}
+          variant="dish"
+          style={[styles.listImage, closed ? styles.imageClosed : null]}
         />
+        {closed ? null : (
+          <AddToCartControl
+            quantity={useCartLineQuantity(dish.id)}
+            onAdd={onAdd}
+            onIncrement={onIncrement}
+            onDecrement={onDecrement}
+            accent={ADD_CONTROL.border}
+            onAccent={ADD_CONTROL.text}
+            variant="solid"
+            label={dishName}
+            style={styles.addControl}
+          />
+        )}
       </View>
     </View>
   );
@@ -112,7 +123,7 @@ const styles = StyleSheet.create({
   listTitle: { flexShrink: 1, fontSize: ms(16), fontWeight: '600', color: foodTheme.textPrimary, marginBottom: 4 },
   listDesc: { fontSize: ms(13), color: foodTheme.textSecondary, lineHeight: 18, marginBottom: 8 },
   listPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6) },
-  listPrice: { fontSize: ms(15), fontWeight: 'bold', color: foodTheme.textPrimary },
+  listPrice: { fontSize: ms(13), fontWeight: 'bold', color: PRICE_COLOR },
   listMrp: {
     fontSize: ms(12),
     fontWeight: '600',
@@ -121,5 +132,6 @@ const styles = StyleSheet.create({
   },
   listImageWrapper: { alignItems: 'center' },
   listImage: { width: 110, height: 110, borderRadius: 16, backgroundColor: '#F3F4F6' },
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   addControl: { marginTop: -14 },
 });

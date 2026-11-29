@@ -12,6 +12,8 @@ import { createFoodSearchConfig } from '@/features/search/configs/foodSearchConf
 import SearchScreen from '@/features/search/SearchScreen';
 import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
+import SectorCartPill from '@/components/shared/SectorCartPill';
+import { useCartStore } from '@/state/cartStore';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'Search'>;
 
@@ -48,8 +50,17 @@ export function FoodSearchScreen({ navigation, route }: Props) {
     [navigation],
   );
 
+  // Food pill: every restaurant line in the shared cart, whichever restaurant added it.
+  const foodCartCount = useCartStore((s) =>
+    s.cart.reduce(
+      (units, line) => (line.category === 'FOOD' || line.restaurantId ? units + line.quantity : units),
+      0,
+    ),
+  );
   const openCart = useCallback(() => {
-    navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('Cart', {});
+    navigation
+      .getParent<NativeStackNavigationProp<RootStackParamList>>()
+      ?.navigate('Cart', { app: 'FOOD' });
   }, [navigation]);
 
   const openYou = useCallback(() => {
@@ -78,6 +89,7 @@ export function FoodSearchScreen({ navigation, route }: Props) {
         onScroll={onScroll}
       />
       <FoodStatusBarStrip scrollY={scrollY} />
+      <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
       <FoodBottomNav activeTab="Search" onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
     </View>
   );

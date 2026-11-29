@@ -12,6 +12,7 @@
 |---|---|
 | Guest cart (no account) | [../onboarding/guest-browsing.md](../onboarding/guest-browsing.md) |
 | Add to cart / quantity changes (+ dish add-ons) | [add-to-cart.md](./add-to-cart.md) |
+| Scoped cart pills (Home / Mart / Food / Pharma + vendor pages) | [cart-pill.md](./cart-pill.md) |
 | Delivery-fee quote | [delivery-fee-quote.md](./delivery-fee-quote.md) |
 | Choose fulfilment (delivery / self pickup) | [choose-fulfilment.md](./choose-fulfilment.md) |
 | Place order + payment | [place-order.md](./place-order.md) |

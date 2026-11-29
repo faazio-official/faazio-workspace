@@ -99,7 +99,13 @@ export function ProductDetailScreen({ navigation, route }: Props) {
     () => navigation.navigate('Search', { subApp: product ? (appToSubApp[product.app] ?? 'HOME') : 'HOME' }),
     [navigation, product, appToSubApp],
   );
-  const handleCart = useCallback(() => navigation.navigate('Cart', {}), [navigation]);
+  const handleCart = useCallback(() => {
+    const app =
+      product?.app === 'FOOD' || product?.app === 'MART' || product?.app === 'PHARMA'
+        ? product.app
+        : undefined;
+    navigation.navigate('Cart', app ? { app, storeId: product?.storeId } : {});
+  }, [navigation, product?.app, product?.storeId]);
   const handleViewVendor = useCallback(
     (storeId: string) => {
       // A Pharma store opens its canonical pharmacy profile (reviews + Rx FAB); Mart

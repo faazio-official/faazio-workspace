@@ -80,7 +80,17 @@ function overlayCategoryProduct(authored: PharmaDBItem, row: ProductView): Pharm
 }
 
 interface PharmaScreenProps {
-  addToCart?: (id: string, name: string, price: number, emoji: string) => void;
+  addToCart?: (
+    id: string,
+    name: string,
+    price: number,
+    emoji: string,
+    restaurantId?: string,
+    addonIds?: string[],
+    addonPrice?: number,
+    addonSummary?: string,
+    scope?: { app?: 'MART' | 'FOOD' | 'PHARMA'; storeId?: string },
+  ) => void;
   cartItems?: { id: string; name: string; price: number; quantity: number; emoji: string }[];
   setCartItems?: React.Dispatch<React.SetStateAction<{ id: string; name: string; price: number; quantity: number; emoji: string }[]>>;
   updateCartQuantity?: (id: string, delta: number) => void;
@@ -89,6 +99,10 @@ interface PharmaScreenProps {
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
   searchQuery?: string;
+  /** Hero poster rendered as the first scroll row so it passes behind the pinned header. */
+  headerBanner?: React.ReactNode;
+  /** Static bottom clearance so the last row clears the floating nav (no layout animation). */
+  contentBottomInset?: number;
 }
 
 export function PharmaScreen({
@@ -101,6 +115,8 @@ export function PharmaScreen({
   activeTab,
   setActiveTab,
   searchQuery = '',
+  headerBanner,
+  contentBottomInset = 0,
 }: PharmaScreenProps) {
   const [currentView, setCurrentView] = useState<'HOME' | 'CATEGORY_PRODUCTS'>('HOME');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -189,7 +205,9 @@ export function PharmaScreen({
   );
 
   const handleAddWithFeedback = (id: string, name: string, price: number, emoji: string) => {
-    if (addToCart) addToCart(id, name, price, emoji);
+    if (addToCart) {
+      addToCart(id, name, price, emoji, undefined, undefined, undefined, undefined, { app: 'PHARMA' });
+    }
     setAddedAnimationId(id);
     if (addedTimer.current) clearTimeout(addedTimer.current);
     addedTimer.current = setTimeout(() => setAddedAnimationId(null), 1200);
@@ -251,7 +269,11 @@ export function PharmaScreen({
   }, [selectedCategoryId, categorySearchQuery, categorySource, categoryServerById]);
 
   const handleFeedAdd = (item: PharmaQuickReorderItem | PharmaPopularMedicine) => {
-    if (addToCart) addToCart(item.id, item.name, item.price, 'pharma');
+    if (addToCart) {
+      addToCart(item.id, item.name, item.price, 'pharma', undefined, undefined, undefined, undefined, {
+        app: 'PHARMA',
+      });
+    }
   };
 
   const quantityOf = (id: string) => cartItems?.find((i) => i.id === id)?.quantity ?? 0;
@@ -305,7 +327,10 @@ export function PharmaScreen({
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.searchContent}
+          contentContainerStyle={[
+            styles.searchContent,
+            { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
+          ]}
           onScroll={onNavScroll}
           scrollEventThrottle={16}
         >
@@ -319,7 +344,12 @@ export function PharmaScreen({
                   quantity={qty}
                   isAdded={qty > 0}
                   onPress={() => onProductClick && onProductClick(product)}
-                  onAdd={() => addToCart && addToCart(product.id, product.name, product.price, product.emoji)}
+                  onAdd={() =>
+  addToCart &&
+  addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
+    app: 'PHARMA',
+  })
+}
                   onIncrement={() => updateCartQuantity && updateCartQuantity(product.id, 1)}
                   onDecrement={() => updateCartQuantity && updateCartQuantity(product.id, -1)}
                 />
@@ -338,10 +368,12 @@ export function PharmaScreen({
         bounces={false}
         onScroll={onNavScroll}
         scrollEventThrottle={16}
+        contentContainerStyle={{ paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset }}
         refreshControl={
           <AppRefreshControl refreshing={refreshing} onRefresh={refresh} />
         }
       >
+        {headerBanner}
         {feed.quickReorder.length > 0 ? (
           <QuickReorderRail
             items={feed.quickReorder}
@@ -395,7 +427,10 @@ export function PharmaScreen({
   );
 
   const categoryProductsView = (
-    <ScrollView showsVerticalScrollIndicator={false}>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingBottom: contentBottomInset }}
+    >
       <View style={styles.topBar}>
         <TouchableOpacity style={styles.backBtn} onPress={goBack} activeOpacity={0.8}>
           <ChevronLeft size={ms(16)} color="#0f172a" strokeWidth={3} />
@@ -476,7 +511,10 @@ export function PharmaScreen({
   );
 
   const historyView = (
-    <ScrollView showsVerticalScrollIndicator={false}>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingBottom: contentBottomInset }}
+    >
       <View style={styles.historyHeader}>
         <ClipboardList size={ms(18)} color={brandRamp.PHARMA.deep} strokeWidth={2} />
         <AppText style={styles.historyTitle}>Recently Ordered</AppText>

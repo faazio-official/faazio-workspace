@@ -33,6 +33,8 @@ import {
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 import type { SubAppId } from '@/state/uiStore';
 import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
+import SectorCartPill from '@/components/shared/SectorCartPill';
+import { useCartStore } from '@/state/cartStore';
 import type { CategoryRailItem } from '@/services/categoryRail';
 import { useLocationStore } from '@/state/locationStore';
 import { revealNavBar } from '@/hooks/useAutoHideNavBar';
@@ -113,6 +115,16 @@ export function HomeTabScreen({ navigation }: Props) {
     },
     [navigation],
   );
+
+  /** Common-cart pill: every unit in the one cart, whatever vertical added it. */
+  const commonCartCount = useCartStore((s) =>
+    s.cart.reduce((units, line) => units + line.quantity, 0),
+  );
+  const handleOpenCommonCart = useCallback(() => {
+    navigation
+      .getParent<NativeStackNavigationProp<RootStackParamList>>()
+      ?.navigate('Cart', {});
+  }, [navigation]);
 
   const handleRailCategoryPress = useCallback(
     (item: CategoryRailItem) => {
@@ -226,7 +238,7 @@ export function HomeTabScreen({ navigation }: Props) {
                   <TouchableOpacity
                     style={styles.locationRow}
                     activeOpacity={0.7}
-                    onPress={() => navigation.navigate('Location')}
+                    onPress={() => navigation.navigate('PinLocation')}
                     accessibilityRole="button"
                     accessibilityLabel={`Change delivery location. Current: ${addressLabel}`}
                   >
@@ -326,6 +338,9 @@ export function HomeTabScreen({ navigation }: Props) {
           contentPaddingTop={stackH}
         />
       </Animated.View>
+
+      {/* Common cart: every line across Mart / Food / Pharma, in the teal anchor. */}
+      <SectorCartPill count={commonCartCount} tone="COMMON" dock="tabs" onPress={handleOpenCommonCart} />
     </View>
   );
 }

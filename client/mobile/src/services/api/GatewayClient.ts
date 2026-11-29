@@ -220,6 +220,10 @@ export interface CartItem {
   addonPrice?: number;
   /** Human summary of the selected extras ("Extra Cheese, Extra Gravy"). */
   addonSummary?: string;
+  /** Vertical that sells the product, resolved server-side from the catalog. */
+  app?: 'FOOD' | 'MART' | 'PHARMA';
+  /** Vendor (store) that sells the product, resolved server-side from the catalog. */
+  storeId?: string;
 }
 
 /** The auth-scoped cart payload. */

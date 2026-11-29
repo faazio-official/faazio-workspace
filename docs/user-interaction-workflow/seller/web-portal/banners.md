@@ -25,9 +25,9 @@ compete with an authored banner.
    | Chip | Scope published into | Renders on |
    |---|---|---|
    | **Home hub** | `home` / `home`, widget `hero_home` | Top of the customer Home feed, flush under the header |
-   | **Mart home** | `mart` / `home`, `hero_mart` | Inside the Mart header band, under the search + category rail |
+   | **Mart home** | `mart` / `home`, `hero_mart` | First row of the Mart feed, under the pinned search + category rail (scrolls behind the header) |
    | **Food home** | `food` / `home`, `hero_food` | Under the Food diet-toggle header |
-   | **Pharma home** | `pharma` / `home`, `hero_pharma` | Inside the Pharma header band, under the search bar |
+   | **Pharma home** | `pharma` / `home`, `hero_pharma` | First row of the Pharma feed, under the pinned search bar (scrolls behind the header) |
 
    The old **Category page** chip is gone with `CATEGORY_TOP` (migration `0152`).
 

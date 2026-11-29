@@ -47,6 +47,7 @@ const VendorDetailScreen = lazyNamed(() => import('@/features/catalog/VendorDeta
 const UserDetailsScreen = lazyNamed(() => import('@/features/profile/UserDetailsScreen'), 'UserDetailsScreen');
 const LanguageScreen = lazyNamed(() => import('@/features/profile/LanguageScreen'), 'default');
 const SavedAddressesScreen = lazyNamed(() => import('@/features/profile/SavedAddressesScreen'), 'SavedAddressesScreen');
+const PinLocationScreen = lazyNamed(() => import('@/features/home/PinLocationScreen'), 'PinLocationScreen');
 const DeleteAccountScreen = lazyNamed(() => import('@/features/profile/DeleteAccountScreen'), 'DeleteAccountScreen');
 const RequestDataDeletionScreen = lazyNamed(() => import('@/features/profile/RequestDataDeletionScreen'), 'RequestDataDeletionScreen');
 const MyOrdersScreen = lazyNamed(() => import('@/features/profile/MyOrdersScreen'), 'MyOrdersScreen');
@@ -227,6 +228,11 @@ export function AppNavigator() {
               name="SavedAddresses"
               component={SavedAddressesScreen}
               options={{ animation: 'fade', animationDuration: 180 }}
+            />
+            <Stack.Screen
+              name="PinLocation"
+              component={PinLocationScreen}
+              options={{ animation: 'slide_from_right', animationDuration: 220 }}
             />
             <Stack.Screen
               name="DeleteAccount"
