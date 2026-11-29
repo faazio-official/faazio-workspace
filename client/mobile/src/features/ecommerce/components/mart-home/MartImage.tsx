@@ -1,5 +1,6 @@
 import React, { memo, useState } from 'react';
 import type { ImageStyle } from 'react-native';
+import { sduiPosterFallbacks } from '@data/home/sdui';
 import { AppImage } from '@/components/shared/AppImage';
 
 interface MartImageProps {
@@ -9,8 +10,7 @@ interface MartImageProps {
   fallback?: string;
 }
 
-const DEFAULT_FALLBACK =
-  'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?fm=jpg&fit=crop&q=80&w=500&h=500';
+const DEFAULT_FALLBACK = sduiPosterFallbacks.mart;
 
 const MartImage = memo(function MartImage({
   uri,

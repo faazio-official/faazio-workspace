@@ -411,7 +411,7 @@ export default SearchScreen;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFFF',
   },
   listContent: {
     paddingTop: SPACE.BLOCK,
@@ -459,7 +459,7 @@ const styles = StyleSheet.create({
   fallbackBanner: {
     backgroundColor: '#FEF3C7',
     paddingVertical: vs(6),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
   },
   fallbackText: {
     fontSize: ms(12),

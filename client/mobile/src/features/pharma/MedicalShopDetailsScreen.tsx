@@ -17,9 +17,7 @@ import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import AppTextInput from '@/components/AppTextInput';
 import { VendorReviewsSection } from '@/components/shared';
-import CampaignHero from '@/components/shared/CampaignHero';
-import { openHeroTarget } from '@/services/adsTarget';
-import { gateway, type HeroAd } from '@/services/api/GatewayClient';
+import { gateway } from '@/services/api/GatewayClient';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import type { Product, StoreProfile } from '@data/types';
@@ -197,21 +195,6 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
     [handleProductPress],
   );
 
-  /** Paid STORE_TOP tap-through. A STORE target equal to this store is a no-op (already here). */
-  const handleHeroPress = useCallback(
-    (ad: HeroAd) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) => navigation.navigate('ProductDetail', { product: product as Product }),
-        onStore: (target) => {
-          if (target.id === route.params.storeId) return;
-          if (target.app === 'PHARMA') navigation.navigate('MedicalShopDetails', { storeId: target.id });
-          else navigation.navigate('VendorDetails', { storeId: target.id, app: 'FA_MART' });
-        },
-      });
-    },
-    [navigation, route.params.storeId],
-  );
-
   if (!store) {
     if (!lookupDone) {
       return (
@@ -274,13 +257,6 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
         ListHeaderComponent={
           <>
             <StoreInfo store={store} />
-            <CampaignHero
-              placement="STORE_TOP"
-              app="PHARMA"
-              storeId={store.id}
-              onPress={handleHeroPress}
-              style={styles.storeHero}
-            />
             <VendorReviewsSection
               vendorId={store.id}
               accentColor={PHARMA_TEAL}
@@ -330,7 +306,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(10),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: SPACE.BLOCK,
     backgroundColor: neutral.card,
     borderBottomWidth: 1,
@@ -382,7 +358,6 @@ const styles = StyleSheet.create({
   openPillText: { fontSize: ms(11), fontWeight: '600' },
   openTextOpen: { color: semantic.success },
   openTextClosed: { color: semantic.danger },
-  storeHero: { marginTop: SPACE.SECTION, marginHorizontal: hs(16) },
   reviewsSection: { paddingHorizontal: hs(16), paddingTop: SPACE.SECTION },
   productsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: hs(16), paddingTop: SPACE.SECTION, paddingBottom: SPACE.BLOCK },
   productsTitle: { fontSize: ms(14), fontWeight: '600', color: PHARMA_INK },

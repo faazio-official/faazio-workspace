@@ -1,15 +1,7 @@
 import React from 'react';
-import {
-  StyleSheet,
-  View,
-  ActivityIndicator,
-  Platform,
-  Text,
-} from 'react-native';
-import { FaazioLogo } from '@/components/FaazioLogo';
+import { StyleSheet, View, Platform, Text } from 'react-native';
 import { SplashWordmarkReveal } from '@/components/SplashWordmarkReveal';
 import { parentRamp } from '@/theme/brandTokens';
-import { useThemeMode } from '@/hooks/useThemeMode';
 
 /**
  * Layer-2 must render the wordmark at the same optical size as the native
@@ -57,40 +49,20 @@ const CREDIT_BOTTOM_INSET =
     ? 60
     : 56;
 
-interface SplashFallbackProps {
-  /**
-   * 'royal' renders the cold-start splash with a Faazio blue (#1627E9)
-   * background and the centered wide wordmark image (no spinner).
-   * The wordmark asset is generated with the blue field keyed to
-   * transparency (`scripts/generate-splash-logo.py`), so it is
-   * background-independent and cannot be cropped by a colour mismatch.
-   * Default ('default') keeps the lightweight white/blue splash used by
-   * navigation Suspense fallbacks.
-   */
-  variant?: 'default' | 'royal';
-}
-
 /**
- * Suspense fallback shown while a lazily-imported screen's JS chunk loads.
- * Lightweight on purpose — avoid importing heavy components here.
+ * The single splash surface: the branded Faazio wordmark on Faazio blue with the
+ * bottom credit (no spinner). Used for the cold-start gate and as the Suspense
+ * fallback while a lazily-imported screen's chunk evaluates, so the app never
+ * flashes a neutral white/logo/spinner screen between native launch, startup
+ * hydration and the first route.
  */
-export function SplashFallback({ variant = 'default' }: SplashFallbackProps) {
-  const { palette } = useThemeMode();
-  if (variant === 'royal') {
-    return (
-      <View style={[styles.container, styles.royalContainer]}>
-        <View style={styles.royalLogoBox}>
-          <SplashWordmarkReveal width={ROYAL_LOGO_W} height={ROYAL_LOGO_H} />
-        </View>
-        <Text style={styles.royalCredit}>{CREDIT_TEXT}</Text>
-      </View>
-    );
-  }
-
+export function SplashFallback() {
   return (
-    <View style={[styles.container, { backgroundColor: palette.background }]}>
-      <FaazioLogo size={40} />
-      <ActivityIndicator size="small" color={parentRamp.base} style={styles.spinner} />
+    <View style={[styles.container, styles.royalContainer]}>
+      <View style={styles.royalLogoBox}>
+        <SplashWordmarkReveal width={ROYAL_LOGO_W} height={ROYAL_LOGO_H} />
+      </View>
+      <Text style={styles.royalCredit}>{CREDIT_TEXT}</Text>
     </View>
   );
 }
@@ -129,8 +101,5 @@ const styles = StyleSheet.create({
     letterSpacing: CREDIT_TRACKING,
     color: parentRamp.onBase,
     opacity: CREDIT_OPACITY,
-  },
-  spinner: {
-    marginTop: 16,
   },
 });

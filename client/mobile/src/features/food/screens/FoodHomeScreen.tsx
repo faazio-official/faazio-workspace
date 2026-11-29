@@ -26,24 +26,17 @@ import DietEmptyNote from '../components/DietEmptyNote';
 import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
-import CampaignHero from '@/components/shared/CampaignHero';
-import { openHeroTarget } from '@/services/adsTarget';
 import { gateway } from '@/services/api/GatewayClient';
-import FoodHouseHero from '../components/FoodHouseHero';
-import type { StoreProfile } from '@data/types';
+import { HouseHero, SduiHeroBand, useSduiScreenLayout } from '@/components/sdui';
 import Button from '@/components/Button';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
-import { useSduiScreenLayout } from '../sdui/useSduiScreenLayout';
-import { resolveHeroTarget } from '../sdui/heroResolver';
-import SduiHeroSlot from '../sdui/SduiHeroSlot';
-import type { SduiWidget } from '@/services/api/sduiLayout';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
 
 /**
  * Food-first sub-app home. Single scroll surface: the pre-grid sections
- * (FoodHeader, the FOOD_HERO ad banner, the category rail, Today's Special,
+ * (FoodHeader, the SDUI hero, the category rail, Today's Special,
  * "What's on your mind?") render as the RestaurantGrid's list header, and the
  * "Restaurants" grid is the body — no nested vertical lists.
  */
@@ -58,19 +51,6 @@ export function FoodHomeScreen({ navigation }: Props) {
   // Published SDUI layout for this district (PAN_INDIA when null). Null payload = no layout,
   // and the home keeps its own paid hero + untinted header.
   const sdui = useSduiScreenLayout('food', 'home', districtCode ?? undefined);
-
-  /** SDUI hero tap: only `faazio://food/offers/<CODE>` resolves today — it hands the coupon to the
-   *  central cart, the surface that actually applies it. Unresolvable actions render no CTA. */
-  const onSduiHeroPress = useCallback(
-    (widget: SduiWidget) => {
-      const target = resolveHeroTarget(widget);
-      if (!target?.couponCode) return;
-      navigation
-        .getParent<NativeStackNavigationProp<RootStackParamList>>()
-        ?.navigate('Cart', { couponCode: target.couponCode });
-    },
-    [navigation],
-  );
 
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -97,7 +77,7 @@ export function FoodHomeScreen({ navigation }: Props) {
     [navigation],
   );
 
-  /** Resolve a paid FOOD_HERO venue target to a known restaurant; the vendor feed already includes
+  /** Resolve an SDUI hero venue target to a known restaurant; the vendor feed already includes
    *  seller-owned FOOD stores, so the fallback only covers an id the feed does not carry (e.g. a
    *  delisted store) — resolve it directly so a paid tap is never a silent no-op. Unknown ids stay a
    *  safe no-op. */
@@ -162,28 +142,24 @@ export function FoodHomeScreen({ navigation }: Props) {
           />
         </Animated.View>
         <Animated.View entering={FadeIn.duration(260)}>
-          {sdui.layout ? (
-            <SduiHeroSlot layout={sdui.layout} clockOffset={sdui.clockOffset} onPress={onSduiHeroPress} />
-          ) : (
-            <CampaignHero
-              placement="FOOD_HERO"
-              app="FOOD"
-              style={styles.heroWrap}
-              adLabelPosition="bottom-right"
-              adLabelTone="light"
-              fallback={feed.heroBanners.length ? <FoodHouseHero banners={feed.heroBanners} /> : null}
-              onPress={(ad) =>
-                void openHeroTarget(ad, {
-                  onProduct: (product) =>
-                    navigation
-                      .getParent<NativeStackNavigationProp<RootStackParamList>>()
-                      ?.navigate('ProductDetail', { product }),
-                  onStore: (store: StoreProfile) => void openVenue(store.id),
-                  onVenue: (store: StoreProfile) => void openVenue(store.id),
-                })
-              }
-            />
-          )}
+          <SduiHeroBand
+            vertical="food"
+            style={styles.heroWrap}
+            layout={sdui.layout}
+            clockOffset={sdui.clockOffset}
+            fallback={feed.heroBanners.length ? <HouseHero banners={feed.heroBanners} app="FOOD" /> : null}
+            onCoupon={(code) =>
+              navigation
+                .getParent<NativeStackNavigationProp<RootStackParamList>>()
+                ?.navigate('Cart', { couponCode: code })
+            }
+            onProduct={(product) =>
+              navigation
+                .getParent<NativeStackNavigationProp<RootStackParamList>>()
+                ?.navigate('ProductDetail', { product })
+            }
+            onVenue={(venue) => void openVenue((venue as { id: string }).id)}
+          />
         </Animated.View>
         <Animated.View entering={FadeInDown.duration(340)} style={styles.categoryRailWrap}>
           <FoodCategoryRail />
@@ -222,7 +198,6 @@ export function FoodHomeScreen({ navigation }: Props) {
     districtName,
     sdui.layout,
     sdui.clockOffset,
-    onSduiHeroPress,
   ]);
 
   if (!feed) {
@@ -312,18 +287,18 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
   },
   heroWrap: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginTop: SPACE.BLOCK,
   },
   categoryRailWrap: {
     marginTop: SPACE.BLOCK,
   },
   sectionHeaderWrap: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginTop: SPACE.BLOCK,
   },
   sectionEmpty: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: 12,
   },
   emptyState: {

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,6 +10,7 @@ import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocateFixed, MapPin, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { ms, vs, hs } from '@/utils/responsive';
 import { reverseGeocode, type Coordinates } from '@/services/location';
 import { refreshLiveLocation } from '@/hooks/useLiveLocation';
@@ -107,7 +107,7 @@ export default function PinLocationPicker({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+    <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: insets.top + vs(8) }]}>
           <Pressable onPress={onCancel} style={styles.iconBtn} accessibilityLabel="Close map">
@@ -183,7 +183,7 @@ export default function PinLocationPicker({
           </View>
         </View>
       </View>
-    </Modal>
+    </OverlaySurface>
   );
 }
 

@@ -577,7 +577,7 @@ export function MyOrdersScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   scroll: {
     flex: 1,

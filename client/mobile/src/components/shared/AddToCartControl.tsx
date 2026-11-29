@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -61,13 +61,16 @@ export function AddToCartControl({
   const expanded = quantity > 0;
   const reduceMotion = useReducedMotion();
 
-  const width = compact ? ms(46) : ms(58);
-  const height = compact ? ms(28) : ms(32);
-  const iconSize = compact ? ms(11) : ms(12);
+  const width = compact ? ms(56) : ms(64);
+  const height = compact ? ms(32) : ms(36);
+  const iconSize = compact ? ms(12) : ms(13);
   const radius = height / 2;
 
   const progress = useSharedValue(expanded ? 1 : 0);
   const pulse = useSharedValue(1);
+  // Touch-down acknowledgement lives on the UI thread, so the pill reacts on the
+  // frame the finger lands — before the cart store re-renders the feed.
+  const press = useSharedValue(1);
   const firstRender = useRef(true);
   const previousQty = useRef(quantity);
 
@@ -118,6 +121,17 @@ export function AddToCartControl({
     transform: [{ scale: pulse.value }],
   }));
 
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: press.value }],
+  }));
+
+  const handlePressIn = () => {
+    press.value = reduceMotion ? SCALE.press : withTiming(SCALE.press, { duration: DURATION.press });
+  };
+  const handlePressOut = () => {
+    press.value = reduceMotion ? 1 : withTiming(1, { duration: DURATION.press });
+  };
+
   const solid = variant === 'solid';
   const stepAccent = addedAccent ?? accent;
   const addTextColor = solid ? onAccent : accent;
@@ -126,7 +140,7 @@ export function AddToCartControl({
   const layerSize = { width, height, borderRadius: radius };
 
   return (
-    <View style={[styles.container, { width, height }, style]}>
+    <Animated.View style={[styles.container, { width, height }, pressStyle, style]}>
       <Animated.View
         pointerEvents={expanded ? 'none' : 'auto'}
         accessibilityElementsHidden={expanded}
@@ -144,6 +158,8 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.fillCenter}
           onPress={onAdd}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
           disabled={disabled}
           activeOpacity={0.85}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -152,7 +168,7 @@ export function AddToCartControl({
           accessibilityState={{ disabled }}
         >
           <AppText
-            style={[styles.addText, { fontSize: compact ? ms(11) : ms(12), color: addTextColor }]}
+            style={[styles.addText, { fontSize: compact ? ms(12) : ms(13), color: addTextColor }]}
           >
             Add
           </AppText>
@@ -177,6 +193,8 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onDecrement}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
           disabled={disabled || !onDecrement}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
@@ -187,7 +205,7 @@ export function AddToCartControl({
         </TouchableOpacity>
 
         <Animated.View style={qtyStyle}>
-          <AppText style={[styles.qty, { fontSize: compact ? ms(11) : ms(12), color: stepColor }]}>
+          <AppText style={[styles.qty, { fontSize: compact ? ms(12) : ms(13), color: stepColor }]}>
             {quantity > 0 ? quantity : 1}
           </AppText>
         </Animated.View>
@@ -195,6 +213,8 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onIncrement}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
           disabled={disabled || !onIncrement}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
@@ -204,7 +224,7 @@ export function AddToCartControl({
           <Plus size={iconSize} color={stepColor} strokeWidth={2.6} />
         </TouchableOpacity>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -230,7 +250,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addText: {
-    fontWeight: '600',
+    fontWeight: '800',
     letterSpacing: 0.2,
   },
   stepBtn: {

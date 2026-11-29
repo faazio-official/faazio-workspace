@@ -20,7 +20,6 @@ import {
   CircleCheck,
   Calendar,
   Phone,
-  Info,
   Droplet,
   Beaker,
   Clock,
@@ -435,7 +434,6 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
         <View style={styles.nearbySection}>
           <View style={styles.nearbyHeaderRow}>
             <View style={styles.nearbyTitleRow}>
-              <Info size={ms(14)} color={BLOOD_TEXT} strokeWidth={2.2} />
               <AppText style={styles.nearbyTitle}>Other Requests Nearby</AppText>
             </View>
             <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.7}>

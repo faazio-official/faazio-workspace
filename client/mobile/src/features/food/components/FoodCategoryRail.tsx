@@ -120,7 +120,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   content: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(14),
     alignItems: 'flex-start',
   },

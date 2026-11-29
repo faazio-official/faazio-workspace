@@ -26,7 +26,7 @@ export const essentialToProduct = (item: MartEssential): Product => ({
 export interface MartFeed {
   deals: MartDeal[];
   dailyEssentials: MartEssential[];
-  /** Editorial house hero (`martHero.banners` from `GET /sdui/mart`); paid MART_HERO renders first. */
+  /** SDUI hero (`martHero.banners` house fallback, from `GET /sdui/mart`); the published widget wins. */
   heroBanners: SduiBanner[];
   localVendors: StoreProfile[];
 }
@@ -120,9 +120,9 @@ export function priceEssentials(
  * Mart home feed. Vendors are **server-backed** (`directory.stores`, app=MART). The `martDeals` and
  * `martEssentials` rails are **server-controlled** through the Mongo SDUI home doc
  * (`martDeals.productIds` / `martEssentials.productIds`) via `GET /sdui/mart`, so merchandising is
- * portal-editable without a release. The Mart hero is paid first (`MART_HERO` from `GET /ads/hero`);
- * `martHero.banners` is the editorial **house fallback** rendered only when there is no LIVE fill
- * (`CampaignHero fallback`). There are no bundled store/deal fixtures: a failed leg or an absent
+ * portal-editable without a release. The Mart hero is the published `hero_mart` widget first;
+ * `martHero.banners` is the editorial **house fallback** rendered only when there is no live promo
+ * (`SduiHeroBand fallback`). There are no bundled store/deal fixtures: a failed leg or an absent
  * section leaves that rail empty (a portal typo is visible, not masked).
  * Each leg (feed doc, vendor directory) degrades independently via
  * `Promise.allSettled`, so one failing route never discards a successful response or blanks the

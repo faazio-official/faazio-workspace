@@ -443,15 +443,17 @@ the `GROCERY` member was dropped from `AppBrand` / `CartCategory` / `SubAppId` /
 >
 > **Paid hero campaigns (W41/W42/W45):** `ads.campaigns` (one row per campaign+placement) feeds the
 > shared `components/shared/CampaignHero` via `GatewayClient.getHeroAds` (`GET /ads/hero`) at
-> `MART_HERO` (Mart home), `FOOD_HERO` (Food home), `PHARMA_HERO` (Pharma home), `CATEGORY_TOP`
-> (category drill-in) and `STORE_TOP` (Mart vendor + Pharma medical shop + Food restaurant profile).
+> `MART_HERO` (Mart home) and `FOOD_HERO` (Food home) are the remaining seeded hero placements.
+> `PHARMA_HERO` has no seed row (it renders the `pharmaHero` house banner). `HOME_HERO` is seeded
+> separately by migration `0095`. **`CATEGORY_TOP` and `STORE_TOP` were removed in `0152`** — they are
+> no longer placements at all, so nothing seeds them.
 > Like the rail it has **no** `@data` fixture — no LIVE fill collapses to the host fallback / `null`.
 > The Food/Mart house fallback is the `foodHero`/`martHero` SDUI `banners` leaf. The creative is a
 > resolved `image_url` (mirrors the SDUI banner leaf); the deep-link target is resolved server-side
 > (`services/adsTarget.ts`). Same `POST /ads/events` impression/click pipeline. The removed
 > store-derived `SPONSORED` ad slides (`getAdsForQuery`) were the only fake ad source. The seed now
-> carries demo LIVE rows for `MART_HERO`/`CATEGORY_TOP`/`STORE_TOP` **and two `FOOD_HERO` creatives**
-> so the placement is locally testable.
+> carries demo LIVE rows for `MART_HERO` **and two `FOOD_HERO` creatives** so those placements are
+> locally testable.
 
 ### `@data/rewards` — owner: `features/rewards`
 

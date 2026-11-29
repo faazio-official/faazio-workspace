@@ -8,8 +8,7 @@ import {
   type NativeSyntheticEvent,
   type NativeScrollEvent,
 } from 'react-native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { NativeStackScreenProps, NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSharedValue } from 'react-native-reanimated';
 import {
@@ -28,10 +27,6 @@ import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { VendorReviewsSection } from '@/components/shared';
-import CampaignHero from '@/components/shared/CampaignHero';
-import { openHeroTarget } from '@/services/adsTarget';
-import { useCampaignHero } from '@/hooks/useCampaignHero';
-import type { HeroAd } from '@/services/api/GatewayClient';
 import RemoteImage from '../components/RemoteImage';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import MenuItemRow from '../components/MenuItemRow';
@@ -69,12 +64,6 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   const [dietFilter, setDietFilter] = useState<DietFilter>(
     () => useFoodFilterStore.getState().dietFilter,
   );
-
-  // Paid STORE_TOP band owns its own fill; with none we drop the grey hero slab entirely rather
-  // than leaving a dead band (CampaignHero itself collapses to `null`). The extra read is the same
-  // anon, server-cached (`faazio:v1:ads:hero:…`) projection the hero renders from — no double POST.
-  const { ads: storeTopAds } = useCampaignHero('STORE_TOP', { app: 'FOOD', storeId: restaurant.id });
-  const hasHero = storeTopAds.length > 0;
 
   // Authoritative Food coupon for the offer slot (server-owned, strict). Falls back to the
   // decorative `offerTag` when there is no live coupon.
@@ -198,21 +187,6 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
     [addToCart, picker, restaurant.id],
   );
 
-  /** Paid STORE_TOP tap-through on this restaurant page: product/dish → PDP; other venues no-op. */
-  const handleHeroPress = useCallback(
-    (ad: HeroAd) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) =>
-          navigation
-            .getParent<NativeStackNavigationProp<RootStackParamList>>()
-            ?.navigate('ProductDetail', { product }),
-        onStore: () => {},
-        onVenue: () => {},
-      });
-    },
-    [navigation],
-  );
-
   const dishQuantity = useCallback(
     (id: string) => restaurantItems.find((i) => i.id === id)?.quantity ?? 0,
     [restaurantItems],
@@ -227,22 +201,11 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
       >
-        {/* AD BANNER HERO — paid STORE_TOP placement (whole band drops when no LIVE fill) */}
-        {hasHero ? (
-          <View style={[styles.heroContainer, { paddingTop: insets.top + vs(52) }]}>
-            <CampaignHero
-              placement="STORE_TOP"
-              app="FOOD"
-              storeId={restaurant.id}
-              onPress={handleHeroPress}
-            />
-          </View>
-        ) : (
-          <View style={{ height: insets.top + vs(52) }} />
-        )}
+        {/* Status-bar clearance — the header overlay floats above the board. */}
+        <View style={{ height: insets.top + vs(52) }} />
 
         {/* OVERLAPPING WHITE BOARD */}
-        <View style={[styles.mainBoard, !hasHero && styles.mainBoardFlat]}>
+        <View style={[styles.mainBoard, styles.mainBoardFlat]}>
           {/* STORE INFO CARD */}
           <View style={styles.storeInfoRow}>
             <View style={styles.logoContainer}>
@@ -473,11 +436,6 @@ export default RestaurantProfileScreen;
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: foodTheme.background },
   scrollContent: { paddingBottom: SPACE.LIST_BOTTOM },
-  heroContainer: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: hs(16),
-    paddingBottom: vs(52),
-  },
   header: {
     position: 'absolute',
     top: 0,
@@ -487,7 +445,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
   },
   headerIconBg: { backgroundColor: 'rgba(0,0,0,0.5)', padding: 8, borderRadius: 20 },
   headerActions: { flexDirection: 'row', gap: 12 },
@@ -505,7 +463,7 @@ const styles = StyleSheet.create({
   },
   storeInfoRow: {
     flexDirection: 'row',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: SPACE.SECTION,
     alignItems: 'flex-start',
   },
@@ -584,7 +542,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: 12,
     marginTop: SPACE.SECTION,
   },
@@ -622,7 +580,7 @@ const styles = StyleSheet.create({
   },
   newPrice: { fontSize: ms(14), fontWeight: 'bold', color: RED },
   menuHeaderContainer: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginTop: SPACE.SECTION,
     marginBottom: 12,
     gap: SPACE.BLOCK,

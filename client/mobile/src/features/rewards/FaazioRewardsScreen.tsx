@@ -11,7 +11,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import {
   ChevronLeft,
   Coins,
-  Info,
   Ticket,
   TrendingUp,
   Clock,
@@ -23,13 +22,11 @@ import AppText from '@/components/AppText';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { semantic } from '@/theme/brandTokens';
-import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { useRewardsStore } from '@/state/rewardsStore';
 import {
   STREAK_TARGET_DAYS,
   STREAK_MILESTONES,
   DISCOUNT_CARD_PERCENT,
-  COIN_EARN_RATE,
   COIN_REDEEM_RATE,
 } from '@data/rewards/rewards';
 import type { RootStackParamList } from '@/navigation/types';
@@ -61,7 +58,6 @@ export function FaazioRewardsScreen({ navigation }: Props) {
   const ledger = useRewardsStore((s) => s.ledger);
   const syncError = useRewardsStore((s) => s.syncError);
   const reconcile = useRewardsStore((s) => s.reconcile);
-  const [infoVisible, setInfoVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -121,15 +117,6 @@ export function FaazioRewardsScreen({ navigation }: Props) {
             <View style={styles.balanceIcon}>
               <Coins size={ms(22)} color="#B45309" strokeWidth={2.2} />
             </View>
-            <TouchableOpacity
-              onPress={() => setInfoVisible(true)}
-              style={styles.infoBtn}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel="How FaazioCoins work"
-            >
-              <Info size={ms(16)} color="#FDE68A" strokeWidth={2.2} />
-            </TouchableOpacity>
           </View>
           <AppText style={styles.balanceLabel}>FaazioCoins</AppText>
           <AppText style={styles.balanceValue}>{coinBalance.toLocaleString('en-IN')}</AppText>
@@ -217,31 +204,6 @@ export function FaazioRewardsScreen({ navigation }: Props) {
           )}
         </View>
       </ScrollView>
-
-      {/* Explain how coins work */}
-      <SlideUpSheet visible={infoVisible} onRequestClose={() => setInfoVisible(false)}>
-        <AppText style={styles.sheetTitle}>How FaazioCoins work</AppText>
-        <View style={styles.infoRow}>
-          <AppText style={styles.infoBullet}>•</AppText>
-          <AppText style={styles.infoText}>
-            Earn 1 coin for every ₹{COIN_EARN_RATE.toLocaleString('en-IN')} you spend on an order.
-          </AppText>
-        </View>
-        <View style={styles.infoRow}>
-          <AppText style={styles.infoBullet}>•</AppText>
-          <AppText style={styles.infoText}>
-            Redeem coins at checkout — {COIN_REDEEM_RATE} coins = ₹1, in whole-rupee steps
-            (minimum {COIN_REDEEM_RATE} coins).
-          </AppText>
-        </View>
-        <View style={styles.infoRow}>
-          <AppText style={styles.infoBullet}>•</AppText>
-          <AppText style={styles.infoText}>
-            Order {STREAK_MILESTONES[0].day} days in a row for {STREAK_MILESTONES[0].percent}% off,{' '}
-            {STREAK_TARGET_DAYS} days for a {DISCOUNT_CARD_PERCENT}% discount card, valid for 5 days.
-          </AppText>
-        </View>
-      </SlideUpSheet>
     </View>
   );
 }
@@ -249,7 +211,7 @@ export function FaazioRewardsScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: '#FFFFFF',
   },
   scroll: {
     flex: 1,
@@ -294,12 +256,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  infoBtn: {
-    width: ms(32),
-    height: ms(32),
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   balanceLabel: {
     fontSize: ms(13),
     fontWeight: '700',
@@ -329,6 +285,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: ms(18),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     padding: hs(16),
     marginBottom: SPACE.ITEM,
   },
@@ -459,28 +417,5 @@ const styles = StyleSheet.create({
   ledgerValue: {
     fontSize: ms(13),
     fontWeight: '900',
-  },
-  sheetTitle: {
-    fontSize: ms(16),
-    fontWeight: '900',
-    color: '#0f172a',
-    marginBottom: SPACE.BLOCK,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: SPACE.BLOCK,
-  },
-  infoBullet: {
-    fontSize: ms(13),
-    color: '#7C3AED',
-    fontWeight: '900',
-    marginRight: hs(8),
-  },
-  infoText: {
-    fontSize: ms(12.5),
-    color: '#475569',
-    lineHeight: ms(18),
-    flex: 1,
   },
 });

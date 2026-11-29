@@ -67,6 +67,27 @@ function resolveStoreIds(app: AppBrand): string[] {
 }
 
 /**
+ * Editorial poster fallbacks — the single owner of the "this photo failed / this row has no photo"
+ * artwork every surface falls back to. These used to be per-component Unsplash literals inside
+ * `MartImage`, `PharmaImage`, `food/constants/assets` and `pharmaService`; keeping them here means one
+ * poster per surface, edited in one place, and no component invents its own stock photo.
+ *
+ * They are display-only art (never money, never a product row), so they follow the same rule as a
+ * `banners` leaf: an image URL and nothing else. They ship with the bundle (`@static`) because they
+ * are the client's last resort when a *server* image 404s.
+ */
+export const sduiPosterFallbacks = {
+  /** Mart card photo when the catalog row's image is missing or fails to load. */
+  mart: 'https://images.unsplash.com/photo-1542838132-92c53300491e?fm=jpg&fit=crop&q=80&w=500&h=500',
+  /** Food dish photo (`RemoteImage variant="dish"`). */
+  foodDish: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?fm=jpg&fit=crop&q=80&w=500&h=500',
+  /** Food restaurant / venue cover (`RemoteImage variant="restaurant"`). */
+  foodRestaurant: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?fm=jpg&fit=crop&q=80&w=800&h=600',
+  /** Pharma medicine / health card photo. */
+  pharma: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=500&h=500',
+} as const;
+
+/**
  * Curated dining-venue catalogue — `directory.dining_venues` ids (tr-*), not the delivery-kitchen
  * `store-f*` ids. Retained in the Food SDUI doc as the venue-id catalogue; the mobile Food home no
  * longer renders a Top Rated rail (the `FOOD_HERO` ad banner occupies that slot), so this is not

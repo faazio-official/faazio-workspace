@@ -19,6 +19,9 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
 1. Applicant enters account fields (owner name, PAN, optional GSTIN) and one shop entry
    (app, category, per-store fee, FSSAI or drug licence, own pin, optional masked
    bank override, and **at least one shop-front photo**, up to five).
+   The **category** (Mart / Food / Pharma) is a required choice: the chips start with nothing
+   selected, and **Next** refuses with *"Choose a category — Mart, Food or Pharma."* until the
+   merchant picks one (a restored draft keeps its saved choice).
    The **shop number** is a single field like the fields around it: the `+91` dial code is plain
    inline text at the start of the value line (no separate box or control), followed by the 10
    national digits — the field strips non-digits and caps at 10. A **Same as owner number** tick below it mirrors the owner number into the shop

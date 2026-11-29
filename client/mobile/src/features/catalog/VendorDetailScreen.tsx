@@ -18,9 +18,7 @@ import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { getStoreById, type StoreRecord } from '@data/directory/stores';
-import { gateway, type HeroAd } from '@/services/api/GatewayClient';
-import { openHeroTarget } from '@/services/adsTarget';
-import CampaignHero from '@/components/shared/CampaignHero';
+import { gateway } from '@/services/api/GatewayClient';
 import type { Product } from '@data/types';
 import { matchesQuery } from '@/services/categoryVendors';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
@@ -102,21 +100,6 @@ export function VendorDetailScreen({ navigation, route }: Props) {
   const handleProductPress = useCallback(
     (product: Product) => navigation.navigate('ProductDetail', { product }),
     [navigation],
-  );
-
-  /** Paid STORE_TOP tap-through. A STORE target equal to this store is a no-op (already here). */
-  const handleHeroPress = useCallback(
-    (ad: HeroAd) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) => navigation.navigate('ProductDetail', { product: product as Product }),
-        onStore: (target) => {
-          if (target.id === storeId) return;
-          if (target.app === 'PHARMA') navigation.navigate('MedicalShopDetails', { storeId: target.id });
-          else navigation.navigate('VendorDetails', { storeId: target.id, app: 'FA_MART' });
-        },
-      });
-    },
-    [navigation, storeId],
   );
 
   const renderItem = useCallback(
@@ -219,14 +202,6 @@ export function VendorDetailScreen({ navigation, route }: Props) {
               </View>
             </View>
 
-            <CampaignHero
-              placement="STORE_TOP"
-              app={app === 'FA_MART' ? 'MART' : 'PHARMA'}
-              storeId={storeId}
-              onPress={handleHeroPress}
-              style={styles.storeHero}
-            />
-
             <View style={styles.resultsHeader}>
               <AppText style={styles.resultsCount}>
                 {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
@@ -288,7 +263,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(10),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(10),
     backgroundColor: neutral.card,
   },
@@ -320,7 +295,7 @@ const styles = StyleSheet.create({
     paddingBottom: SPACE.LIST_BOTTOM,
   },
   board: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(4),
   },
   cover: {
@@ -388,12 +363,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: parentRamp.deep,
   },
-  storeHero: {
-    marginTop: SPACE.ITEM,
-    marginHorizontal: hs(16),
-  },
   resultsHeader: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(16),
     paddingBottom: vs(8),
   },
@@ -423,7 +394,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     marginTop: vs(10),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
   },
   retryText: {
     fontSize: ms(13),

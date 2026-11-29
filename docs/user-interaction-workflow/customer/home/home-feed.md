@@ -47,10 +47,10 @@
 - Home product cards in the 3-up grids mount the shared `AddToCartControl`. Card body order:
   the pack size/unit sits on the left directly below the image, the **Add** pill on the right,
   the price row below those two, and the product name last.
-- Every non-ad Home item card (3-up grids and horizontal rails alike) mounts the card-level
-  **Add** control; the card body stays unit → **Add** on one line, price, then name. Paid
-  placements (`AdProductCard`, sponsored rail) are the only Home cards without the shopper add
-  action.
+- Every Home item card — 3-up grids, horizontal rails, the Hot Brand Deals ad cards
+  (`AdProductCard`) and the sponsored rail alike — mounts the card-level **Add** control (white
+  fill, Faazio Blue border and label, then the `− qty +` stepper). The card body stays unit →
+  **Add** on one line, price, then name. Paid cards keep their **AD** pill.
 - Home grids (Men/Women/Kids, Hair & Skin Care, Discover) render as a compact **3-column** layout
   with square images; every Home section uses two-line product names (`nameLines={2}`) and hides
   the card rating (`showRating={false}`).

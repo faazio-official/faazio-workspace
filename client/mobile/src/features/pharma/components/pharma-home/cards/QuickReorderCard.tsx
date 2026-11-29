@@ -2,8 +2,8 @@ import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
+import { ADD_CONTROL } from '@/theme/tokens';
 import { hs, ms, vs } from '@/utils/responsive';
-import { brandRamp } from '@/theme/brandTokens';
 import type { PharmaQuickReorderItem } from '../../../types';
 import { PHARMA_GREY, PHARMA_INK } from '@/theme/pharmaTokens';
 import { localizedName } from '@/lib/localizedText';
@@ -46,8 +46,9 @@ const QuickReorderCard = memo(function QuickReorderCard({
             onAdd={onAdd}
             onIncrement={onIncrement}
             onDecrement={onDecrement}
-            accent={brandRamp.PHARMA.deep}
-            onAccent={brandRamp.PHARMA.onDeep}
+            accent={ADD_CONTROL.border}
+            onAccent={ADD_CONTROL.text}
+            variant="outline"
             compact
             label={name}
             style={styles.addControl}

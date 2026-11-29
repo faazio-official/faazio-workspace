@@ -10,8 +10,8 @@ import AppText from '@/components/AppText';
 import { useCartStore } from '@/state/store';
 import type { Product, StoreProfile } from '@data/types';
 import type { RootStackParamList } from '@/navigation/types';
-import { gateway, type HeroAd } from '@/services/api/GatewayClient';
-import { openCatalogTarget, openHeroTarget } from '@/services/adsTarget';
+import { gateway } from '@/services/api/GatewayClient';
+import { openCatalogTarget } from '@/services/adsTarget';
 import { useActiveDiscounts } from '@/services/pricing';
 import { trackProductView } from '@/services/productViews';
 import { useViewableTracking } from '@/hooks/useViewableTracking';
@@ -30,9 +30,8 @@ import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
 import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
 import DailyEssentialsRail from './components/mart-home/DailyEssentialsRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
-import MartHouseHero from './components/mart-home/MartHouseHero';
 import SponsoredRail from '@/components/shared/SponsoredRail';
-import CampaignHero from '@/components/shared/CampaignHero';
+import { HouseHero, SduiHeroBand } from '@/components/sdui';
 import { VendorProfileView } from './components/vendor';
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -211,29 +210,19 @@ export function FaMartScreen({
     [onProductClick],
   );
 
-  // Paid MART_HERO tap-through — the store/product deep-link target is resolved server-side.
-  const handleHeroPress = useCallback(
-    (ad: HeroAd) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) => onProductClick?.(product),
-        onStore: (store) => onVendorPress?.(store),
-      });
-    },
-    [onProductClick, onVendorPress],
+  // SDUI hero tap-through — the store/product deep-link target is resolved server-side.
+  const handleHeroProduct = useCallback(
+    (product: unknown) => onProductClick?.(product),
+    [onProductClick],
   );
-
-  // STORE_TOP tap-through on the vendor drill-in: a promo for this same shop is a no-op (already
-  // here), a product opens its detail, another shop swaps the drill-in.
-  const handleVendorAdPress = useCallback(
-    (ad: HeroAd) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) => onProductClick?.(product),
-        onStore: (store) => {
-          if (store.id !== vendor?.id) onVendorPress?.(store);
-        },
-      });
-    },
-    [onProductClick, onVendorPress, vendor?.id],
+  const handleHeroStore = useCallback(
+    (store: StoreProfile) => onVendorPress?.(store as unknown as StoreProfile),
+    [onVendorPress],
+  );
+  const handleHeroCoupon = useCallback(
+    (code: string) =>
+      navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('Cart', { couponCode: code }),
+    [navigation],
   );
 
   // Passive impressions for the two Mart feed rails (deduped per session by trackProductView).
@@ -282,13 +271,12 @@ export function FaMartScreen({
   // (martFeedSections.ts) so the contract has one source. The footer ("vendors") is rendered below.
   const sectionNodes: Record<string, React.ReactNode> = {
     hero: (
-      <CampaignHero
-        placement="MART_HERO"
-        app="MART"
-        onPress={handleHeroPress}
-        fallback={
-          feed?.heroBanners?.length ? <MartHouseHero banners={feed.heroBanners} /> : null
-        }
+      <SduiHeroBand
+        vertical="mart"
+        onProduct={handleHeroProduct}
+        onStore={handleHeroStore}
+        onCoupon={handleHeroCoupon}
+        fallback={feed?.heroBanners?.length ? <HouseHero banners={feed.heroBanners} app="MART" /> : null}
       />
     ),
     // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses
@@ -391,7 +379,6 @@ export function FaMartScreen({
         onCartPress={() => navigation.navigate('Cart', {})}
         onViewAllDiscounts={onViewAllDiscounts ? () => onViewAllDiscounts(vendor) : undefined}
         onRateVendor={handleRateVendor}
-        onAdPress={handleVendorAdPress}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={viewabilityConfig}
         loading={vendorProductsLoading}
@@ -488,14 +475,14 @@ const styles = StyleSheet.create({
   },
   drillContainer: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   skeletonGrid: {
     width: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(8),
   },
   skeletonCard: {

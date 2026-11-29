@@ -189,7 +189,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: hs(12),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: vs(6),
   },
   metaText: {

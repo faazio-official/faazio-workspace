@@ -1,6 +1,7 @@
-// Package ads owns sponsored ad slots (ads.sponsored_slots, migration 0015). Future service:
-// Go + Postgres (monolith-breakdown.md §1). Sellers request slots and read their own; admins
-// moderate. Non-PII business data, cached by slot id. Every mutation is audited.
+// Package ads owns the seller-bought product rails (ads.sponsored_slots, migration 0015). Future
+// service: Go + Postgres (monolith-breakdown.md §1). Sellers request slots and read their own;
+// admins moderate. Banner heroes are NOT this context - they are SDUI layout widgets served by
+// internal/sdui. Non-PII business data, cached by slot id. Every mutation is audited.
 package ads
 
 import (
@@ -196,13 +197,8 @@ func (r *Repo) RecordEvent(ctx context.Context, slotID, event string) error {
 	default:
 		return fmt.Errorf("ads: unknown event %q", event)
 	}
-	// One round-trip touches whichever surface owns the id: rail slots (`ads.sponsored_slots`) or
-	// hero campaigns (`ads.campaigns`). Ids never collide (`ad-*` vs `ad-cmp-*`), so the other
-	// branch updates zero rows.
-	_, err := r.pool.Exec(ctx, `
-		with s as (update ads.sponsored_slots set `+col+` = `+col+` + 1 where slot_id = $1),
-		     c as (update ads.campaigns set `+col+` = `+col+` + 1 where placement_id = $1)
-		select 1`, slotID)
+	_, err := r.pool.Exec(ctx,
+		"update ads.sponsored_slots set "+col+" = "+col+" + 1 where slot_id = $1", slotID)
 	return err
 }
 
@@ -216,9 +212,8 @@ func (r *Repo) AttributeOrder(ctx context.Context, slotID string) error {
 		return nil
 	}
 	_, err := r.pool.Exec(ctx, `
-		with s as (update ads.sponsored_slots set orders_attributed = orders_attributed + 1 where slot_id = $1),
-		     c as (update ads.campaigns set orders_attributed = orders_attributed + 1 where placement_id = $1)
-		select 1`, slotID)
+		update ads.sponsored_slots set orders_attributed = orders_attributed + 1 where slot_id = $1`,
+		slotID)
 	return err
 }
 

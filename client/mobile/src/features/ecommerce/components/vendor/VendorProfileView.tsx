@@ -14,8 +14,6 @@ import { ArrowLeft, MapPin, ShieldCheck, ShoppingCart, ChevronRight } from 'luci
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
 import { VendorReviewsSection } from '@/components/shared';
-import CampaignHero from '@/components/shared/CampaignHero';
-import type { HeroAd } from '@/services/api/GatewayClient';
 import MartImage from '../mart-home/MartImage';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -51,8 +49,6 @@ interface VendorProfileViewProps {
   viewabilityConfig?: ViewabilityConfig;
   /** True while the vendor inventory is still loading — suppresses the empty state. */
   loading?: boolean;
-  /** Tap handler for the shop-page ad band (host resolves the deep link). */
-  onAdPress?: (ad: HeroAd) => void;
 }
 
 const ALL = 'All';
@@ -72,7 +68,6 @@ export function VendorProfileView({
   onViewableItemsChanged,
   viewabilityConfig,
   loading = false,
-  onAdPress,
 }: VendorProfileViewProps) {
   const insets = useSafeAreaInsets();
   const [activeCategory, setActiveCategory] = useState<string>(ALL);
@@ -186,14 +181,6 @@ export function VendorProfileView({
             </View>
           </View>
 
-          <CampaignHero
-            placement="STORE_TOP"
-            app="MART"
-            storeId={vendor.id}
-            onPress={onAdPress}
-            style={styles.storeHero}
-          />
-
           <VendorHighlights vendor={vendor} />
 
           <VendorReviewsSection
@@ -283,7 +270,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(8),
     backgroundColor: neutral.card,
   },
@@ -317,7 +304,7 @@ const styles = StyleSheet.create({
     paddingBottom: SPACE.SECTION,
   },
   productRow: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: PRODUCT_CARD_GAP,
   },
   board: {
@@ -328,7 +315,7 @@ const styles = StyleSheet.create({
   },
   storeInfoRow: {
     flexDirection: 'row',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: SPACE.SECTION,
     alignItems: 'flex-start',
   },
@@ -409,19 +396,15 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     color: TEXT_LIGHT,
   },
-  storeHero: {
-    marginHorizontal: hs(16),
-    marginBottom: SPACE.SECTION,
-  },
   reviewsSection: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: SPACE.SECTION,
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: SPACE.BLOCK,
   },
   allProductsHeader: {

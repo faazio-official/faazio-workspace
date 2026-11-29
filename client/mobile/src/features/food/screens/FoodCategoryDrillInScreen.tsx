@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
     fontSize: ms(11),
     color: foodTheme.textSecondary,
     textAlign: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(4),
   },
   chipRail: {
@@ -310,14 +310,14 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   chipContent: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(4),
     paddingBottom: SPACE.ITEM,
     gap: hs(10),
     alignItems: 'center',
   },
   chip: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: vs(8),
     borderRadius: ms(20),
     minHeight: vs(36),
@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   listContent: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(32),
   },
   resultsTitle: {

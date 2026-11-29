@@ -3,6 +3,7 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import type { SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
+import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishDesc, localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms } from '@/utils/responsive';
@@ -70,8 +71,8 @@ const MenuItemRow = memo(function MenuItemRow({
           onAdd={onAdd}
           onIncrement={onIncrement}
           onDecrement={onDecrement}
-          accent={foodTheme.primaryDeep}
-          onAccent={foodTheme.white}
+          accent={ADD_CONTROL.border}
+          onAccent={ADD_CONTROL.text}
           variant="outline"
           label={dishName}
           style={styles.addControl}

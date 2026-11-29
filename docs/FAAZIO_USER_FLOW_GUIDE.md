@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.24 |
-| Date | 28 November 2026 |
+| Version | 1.31 |
+| Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -299,7 +299,7 @@ flowchart TD
 
 | Section | What the shopper sees | Typical tap target |
 |---|---|---|
-| Ad banner | Rotating promotional banners | Banner → sub-app |
+| Ad banner | Rotating promotional banners (Home/Mart/Food/Pharma) | Banner → sub-app |
 | Hot brand deals | Brand campaign cards | Campaign → Deals landing |
 | Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → Cart; card → Product detail |
 | Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | Product → Product detail |
@@ -465,12 +465,13 @@ changes on screen; a failed report is silent and never blocks the page.
 
 ## 2.8 Cart & checkout
 
-The cart is a single wizard used from any sub-app and from the Cart tab. The real step order in code is **BAG → PAYMENT → (payment status / failed) → RECEIPT**.
+The cart is a single wizard used from any sub-app and from the Cart tab. The real step order in code is **BAG → FULFILMENT → PAYMENT → (payment status / failed) → RECEIPT**.
 
 ```mermaid
 flowchart TD
   BAG["BAG<br/>select items, coupons, streak card"]
-  PAY["PAYMENT<br/>delivery vs pickup, address, method"]
+  FUL["FULFILMENT<br/>delivery or pickup, order total on each row"]
+  PAY["PAYMENT<br/>address, method, priced for the chosen mode"]
   STATUS["PAYMENT STATUS<br/>waiting for UPI confirmation"]
   FAILED["PAYMENT FAILED<br/>retry or change method"]
   RECEIPT["RECEIPT<br/>order confirmed + live status"]
@@ -479,9 +480,11 @@ flowchart TD
   ORDERS["My Orders"]
 
   BAG -->|"Continue"| GATE{"Signed in?"}
-  GATE -->|"Yes"| PAY
+  GATE -->|"Yes"| FUL
   GATE -->|"No"| LOGIN["Login<br/>phone + OTP"]
-  LOGIN -->|"Verified"| PAY
+  LOGIN -->|"Verified"| FUL
+  FUL -->|"Continue to payment"| PAY
+  PAY -->|"Back arrow"| FUL
   PAY -->|"Pay with UPI"| STATUS
   STATUS -->|"Payment confirmed"| RECEIPT
   STATUS -->|"Payment failed"| FAILED
@@ -505,13 +508,26 @@ flowchart TD
 | **Coupons** / coupon row | Open coupon sheet, apply a code |
 | Streak card | Apply the streak discount |
 | **Clear cart** | Empty the cart (scoped to a restaurant when opened there) |
-| **Continue** | Guest: open Login, then resume at Payment. Signed in: go to Payment (disabled until items are selected) |
+| **Continue** | Guest: open Login, then resume at Fulfilment. Signed in: go to Fulfilment (disabled until items are selected) |
 
-### Step 2 — PAYMENT (Payment Options)
+### Step 2 — FULFILMENT (Delivery or pickup)
+
+A calm bill-style step: the headline asks "How would you like it?", each row states its order total in plain words, and nothing is pre-selected.
 
 | Control | Action |
 |---|---|
-| **Delivery / Pickup** toggle | Switch fulfilment mode |
+| **Delivery** row | Choose delivery; shows the saved address, the fee (live quote, `~` while estimated) and the order total |
+| **Self pickup** row | Choose pickup; shows the pickup point and the items total with no delivery fee (disabled when no pickup point serves these items) |
+| Statement card | Once a row is picked: itemised Items / Delivery / GST lines plus the total, in plain words |
+| **Continue to payment** | Open Payment with the chosen mode (disabled until a row is picked) |
+| Back arrow | Return to BAG |
+
+### Step 3 — PAYMENT (Payment Options)
+
+Priced for the mode chosen in the previous step — the mode is no longer switchable here.
+
+| Control | Action |
+|---|---|
 | Address card | Review / change the delivery address |
 | Detected **UPI app** row | Pay with that UPI app |
 | **Cash / UPI on Delivery** row | Choose pay-on-delivery |
@@ -520,7 +536,7 @@ flowchart TD
 | Back arrow | Return to BAG |
 | Distance warning **Continue** | Confirm delivery to a different area |
 
-### Step 3 — payment status and receipt
+### Step 4 — payment status and receipt
 
 | Screen | Control | Action |
 |---|---|---|
@@ -618,7 +634,7 @@ flowchart TD
 
 | Control | Action |
 |---|---|
-| Coins balance card (**How FaazioCoins work**) | Open the explainer sheet |
+| Coins balance card | Shows balance and the earn/redeem rate; no explainer sheet (the 'i' button was removed) |
 | Streak strip | Shows progress across the streak target |
 | Discount card | Unlocked after a full streak |
 | Ledger row | Shows earned / redeemed coins |
@@ -931,7 +947,7 @@ flowchart TD
 | Operations | **Prescriptions** (Pharma) | Prescription queue |
 | Operations | **Payments** | Payouts / settlements |
 | Growth | **Promotions** | Campaigns / discounts |
-| Growth | **Ads** | Shop-page ads |
+| Growth | **Ads** | Product-rail placements (banners are not sold to sellers) |
 | Growth | **Analytics** | Sales analytics |
 | Account | **Stores** | Your shop (one per account), create it when empty |
 | Account | **Platform fee** | Request a fee change + history |
@@ -1002,7 +1018,9 @@ flowchart TD
   OFF --> LINK["Link products"]
   INV["Inventory"] --> STOCK["Update stock"]
   PRICE["Pricing"] --> UPD["Update price"]
-  ADS["Ads"] --> PLAYLIST["Shop-page ad playlist"]
+  ADS["Ads"] --> RAILS["Product rails (seller)"]
+  BANNERS["Banners (super admin)"] --> SURFACES["Home · Mart · Food · Pharma"]
+  SURFACES --> SDUI["SduiHeroBand — one SDUI pipeline (0153)"]
 ```
 
 | Workflow | Steps / controls |
@@ -1015,7 +1033,9 @@ flowchart TD
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Inventory | Inventory → product → update stock |
 | Pricing | Pricing → product → update price |
-| Ads | Ads → playlist → draft/play/order/target |
+| Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
+| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → poster + copy → optional window → **Publish** — the only banner pipeline (`GET /sdui/layout`) |
+| Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
 ## 3.5 District admin console
 
@@ -1133,7 +1153,7 @@ flowchart TD
   GR --> FEST["Festival"]
   GR --> COUP["Coupons"]
   GR --> ADS["Ads"]
-  GR --> SDUI["App content (SDUI)"]
+  GR --> SDUI["App layout"]
 
   OP --> ANA["Analytics"]
   OP --> VISITS["Product visits"]
@@ -1164,7 +1184,8 @@ flowchart TD
 | Supply | **Categories** | Taxonomy + header labels |
 | Supply | **Food master** | Atomic cuisine taxonomy, carousel map, store rules, sample dishes |
 | Growth | **Festival / Coupons / Ads** | Global campaigns |
-| Growth | **App content (SDUI)** | Server-driven UI content |
+| Growth | **Banners** | One poster per surface (Home / Mart / Food / Pharma) |
+| Growth | **App layout** | Section rails + product picks + campaigns |
 | Operations | **Analytics** | Platform analytics |
 | Operations | **Product visits** | Daily customer-app visits per day + per-store views vs orders |
 | Operations | **All orders** | Every order (`/orders/[id]`) |
@@ -1303,7 +1324,7 @@ flowchart LR
 | 22 | Rate product | Stars, comment, Submit |
 | 23 | Order feedback | Stars, comment, Submit / Update feedback |
 | 24 | Favourites | All/Mart/Food/Pharma, sort, heart, product |
-| 25 | FaazioRewards | How FaazioCoins work, ledger, discount card |
+| 25 | FaazioRewards | Coins balance (no 'i' sheet), ledger, discount card |
 | 26 | Notifications | Notification rows |
 | 27 | My Account | Burgundy hero band (no title — name is the heading, white Edit pill at the far right of the identity row, bell, identity, discount-streak card with Order now), all menu rows, Log out (guest: Sign in card + gated Orders/Favourites/Coins rows) |
 | 28 | My Profile | Profile rows / edit |
@@ -1345,7 +1366,7 @@ Dashboard, Sellers, Seller enquiries, Customers, Delivery partners, Products, Li
 
 ## 5.4 Super admin — every sidebar page
 
-Command center, District admins, Credentials, App config, Users, District coverage, Sellers, Seller enquiries, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, App content (SDUI), Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
+Command center, District admins, Credentials, App config, Users, District coverage, Sellers, Seller enquiries, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
 
 ---
 
@@ -1405,6 +1426,13 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.31 | 29 Nov 2026 | **Checkout asks "Delivery or pickup?" before payment, as a bill.** The fulfilment step (new Step 2 between BAG and PAYMENT) is restyled as a quiet paper statement: eyebrow *Delivery or pickup*, the headline "How would you like it?", each row stating its own order total ("₹245.42 for this order"), an itemised Items / Delivery / GST statement card with the total in plain words once a row is picked, and **Continue to payment**. The **Delivery / Pickup toggle is removed from the payment step** — it is priced for the mode chosen in the previous step. The super-admin **Order pricing** page is rebuilt as a rate sheet (Menu markup / GST & other charges / Delivery card / Surge & offers in one panel) with the phone preview drawn on the same warm paper. Docs: `choose-fulfilment.md` updated. |
+| 1.30 | 29 Nov 2026 | Customer app headings and cards: every decorative dot before a section title is gone (sponsored rail on Home, Mart and the Deals landing page included) and section titles are ink at weight 800. Every Home item now carries the **Add** pill — the Hot Brand Deals ad cards and the sponsored rail included — so the paid placements no longer differ from editorial cards. The 'i' buttons are removed across the customer app: the sponsored rail's "Why sponsored?" sheet, the FaazioCoins explainer sheet (the earn/redeem rule now sits inline) and the decorative 'i' beside *Other Requests Nearby*. |
+| 1.29 | 29 Nov 2026 | **Banners are now one SDUI pipeline on every surface.** `GET /ads/hero` and every `/ads/campaigns*` route are retired (migration `0153`), so a published banner can no longer compete with a seller creative. All four surfaces — Home hub, Mart, Food, Pharma — render the same `SduiHeroBand` widget from `GET /sdui/layout`, with the editorial house banner as fallback and nothing when neither exists. The seller **Ads** page is now a rails-only board (the five-step hero wizard and its `heroCampaigns` data are deleted); the super-admin **Ads** board approves/rejects product rails. `Layout control plane` is rebuilt as a plain **Layout history** page (version table + district pointers + restore); **App content (SDUI)** becomes **App layout** — a trimmed rail/`productIds`/campaign editor with no poster editor, because **Banners** is the only place a poster is authored. |
+
+| 1.30 | 29 Nov 2026 | **App layout trimmed + posters consolidated in data.** Every per-component stock-photo fallback (`MartImage`, `PharmaImage`, food `RemoteImage`, pharma service) now reads one owner, `sduiPosterFallbacks` in `data/home/sdui.ts`, so a surface has one fallback poster instead of a literal per component. The **App layout** page drops its count-only *Refs* column, its banner editor and its verbose meta line; the row count lives in the card title. The Mart feed registry no longer claims the hero is a buyable `MART_HERO` ad — it is the SDUI banner, authored on **Banners**. |
+| 1.28 | 29 Nov 2026 | **Category and shop banners removed.** `CATEGORY_TOP` and `STORE_TOP` (migration `0152`) are gone from the customer app — the category drill-in starts with its sub-category sections and the shop / medical-shop / restaurant profiles open on their info board with no ad band. The seller **Shop-page ads** playlist and its `POST /ads/campaigns/reorder` endpoint are deleted; the super-admin **Banners** page now offers four surfaces (Home · Mart · Food · Pharma). Database columns are kept as documented dead columns. |
+| 1.27 | 29 Nov 2026 | Ads split into two pipelines with two owners. **Banners** are now authored by the super admin at **Growth → Banners** (`/admin/super/banners`): pick a surface (Home / Mart / Food / Pharma / Category), upload the 16:9 poster, headline/subtitle/CTA/optional coupon, optional start–end window, then publish. The seller console **no longer has a Shop-page ad playlist** (`StorefrontPlaylist` deleted) — sellers buy **product rails** only (`HOME_TOP` / `SPONSORED_SHOWCASE` / `SECTOR_RAIL`), so the seller Ads page keeps its rail campaign view and the hero wizard's remaining placements. Customer-side banner surfaces are unchanged visually; Food home is the only screen that renders a super-admin banner today. |
 | 1.26 | 29 Nov 2026 | Customer app startup: the neutral white logo/spinner screen that briefly appeared between the branded splash and the welcome/first route is gone. The layer-2 branded splash (`SplashFallback`) now covers the startup hydration gate and every lazy-screen `Suspense` fallback; no navigation or button changes. |
 | 1.25 | 28 Nov 2026 | Sell with us (customer app): the **category** is now a required choice — the Mart / Food / Pharma chips start unselected and step 1 refuses with *"Choose a category — Mart, Food or Pharma."* until one is picked. |
 | 1.24 | 28 Nov 2026 | Sell with us no longer asks for a **business name**: the field is gone from the app's step 1, the landing enquiry and the portal (DB column dropped, migration `0150`). An account is named by its one shop — `shopName` (first shop, owner-name fallback) — everywhere a business name used to show, and the portal's seller settings shows **Shop name** as a read-only row. The district seller page (`/admin/district/sellers/[id]`) is now laid out as the app's form, stacked: **1 · Business account**, **2 · Owner PAN & licence** (with Documents on file), **2 · Payout account**, each with its own **Edit**; **Decision** and the one-time credential follow. |

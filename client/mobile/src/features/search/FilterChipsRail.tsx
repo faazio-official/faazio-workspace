@@ -1,7 +1,8 @@
 import React, { memo, useState } from 'react';
-import { View, TouchableOpacity, ScrollView, StyleSheet, Modal, Pressable } from 'react-native';
+import { View, TouchableOpacity, ScrollView, StyleSheet, Pressable } from 'react-native';
 import { ChevronDown, Zap, Leaf, Star, Check } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { hs, ms, vs } from '@/utils/responsive';
 import { brandRamp } from '@/theme/brandTokens';
 import type { SearchFilterChip, SortOption } from './types';
@@ -83,7 +84,7 @@ const FilterChipsRail = memo(function FilterChipsRail({
       </ScrollView>
 
       {sortOpen ? (
-        <Modal transparent visible animationType="fade" onRequestClose={() => setSortOpen(false)}>
+        <OverlaySurface visible onRequestClose={() => setSortOpen(false)}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setSortOpen(false)}
@@ -111,7 +112,7 @@ const FilterChipsRail = memo(function FilterChipsRail({
               );
             })}
           </View>
-        </Modal>
+        </OverlaySurface>
       ) : null}
     </View>
   );

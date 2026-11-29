@@ -1,5 +1,6 @@
 import React, { memo, useState } from 'react';
 import type { ImageStyle } from 'react-native';
+import { sduiPosterFallbacks } from '@data/home/sdui';
 import { AppImage } from '@/components/shared/AppImage';
 
 interface PharmaImageProps {
@@ -9,8 +10,7 @@ interface PharmaImageProps {
   fallback?: string;
 }
 
-const DEFAULT_FALLBACK =
-  'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=500&h=500';
+const DEFAULT_FALLBACK = sduiPosterFallbacks.pharma;
 
 const PharmaImage = memo(function PharmaImage({
   uri,

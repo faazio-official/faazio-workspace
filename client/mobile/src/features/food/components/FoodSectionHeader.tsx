@@ -3,8 +3,8 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
-import { foodTheme } from '../constants/theme';
+import { GUTTER, SPACE } from '@/theme/spacing';
+import { neutral, parentRamp } from '@/theme/brandTokens';
 
 interface FoodSectionHeaderProps {
   title: string;
@@ -12,7 +12,7 @@ interface FoodSectionHeaderProps {
 }
 
 /**
- * Compact section header — bold title (~18) on the left, brand-colored
+ * Compact section header — ink title (~15) on the left, Faazio Blue
  * "See all >" on the right.
  */
 const FoodSectionHeader = memo(function FoodSectionHeader({ title, onSeeAll }: FoodSectionHeaderProps) {
@@ -30,7 +30,7 @@ const FoodSectionHeader = memo(function FoodSectionHeader({ title, onSeeAll }: F
           accessibilityLabel={`${title}, see all`}
         >
           <AppText style={styles.seeAllText}>See all</AppText>
-          <ChevronRight size={ms(14)} color={foodTheme.primary} strokeWidth={2.6} />
+          <ChevronRight size={ms(14)} color={parentRamp.base} strokeWidth={2.6} />
         </TouchableOpacity>
       ) : null}
     </View>
@@ -44,14 +44,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: GUTTER,
     paddingTop: SPACE.BLOCK,
     paddingBottom: SPACE.BLOCK,
   },
   title: {
     fontSize: ms(15),
-    fontWeight: '700',
-    color: foodTheme.textPrimary,
+    fontWeight: '800',
+    color: neutral.ink,
     flexShrink: 1,
   },
   seeAllBtn: {
@@ -63,7 +63,7 @@ const styles = StyleSheet.create({
   },
   seeAllText: {
     fontSize: ms(12),
-    fontWeight: '600',
-    color: foodTheme.primaryDeep,
+    fontWeight: '800',
+    color: parentRamp.base,
   },
 });

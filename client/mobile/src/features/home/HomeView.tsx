@@ -47,6 +47,8 @@ interface HomeViewProps {
   onProductClick?: (product: any) => void;
   onStoreClick?: (store: StoreProfile) => void;
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+  /** A promo hero that carries a coupon hands its code to the cart. */
+  onCoupon?: (code: string) => void;
   scrollY: SharedValue<number>;
   clamp: SharedValue<number>;
   collapseCap: SharedValue<number>;
@@ -70,6 +72,7 @@ export default function HomeView({
   onProductClick,
   onStoreClick,
   onOpenDeals,
+  onCoupon,
   scrollY,
   clamp,
   collapseCap,
@@ -103,11 +106,12 @@ export default function HomeView({
       onProductClick,
       onStoreClick,
       onOpenDeals,
+      onCoupon,
       quantityOf,
       onAddToCart,
       onUpdateQuantity,
     }),
-    [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, quantityOf, onAddToCart, onUpdateQuantity],
+    [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, onCoupon, quantityOf, onAddToCart, onUpdateQuantity],
   );
 
   // Server-driven SDUI registry: section order and joined product/store rows come from the
@@ -255,7 +259,7 @@ export default function HomeView({
 const styles = StyleSheet.create({
   list: {
     flex: 1,
-    backgroundColor: neutral.surfaceAlt,
+    backgroundColor: neutral.card,
   },
   content: {
     paddingBottom: SPACE.LIST_BOTTOM,

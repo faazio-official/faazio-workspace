@@ -12,14 +12,12 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
-import CampaignHero from '@/components/shared/CampaignHero';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { ReportIssueButton } from '@/components/shared/ReportIssueButton';
 import type { CategoryApp, Product } from '@data/types';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
-import { openHeroTarget } from '@/services/adsTarget';
 
 import { useCategoryTree } from '@/features/catalog/hooks/useCategoryTree';
 import type { VendorApp } from '@/services/categoryVendors';
@@ -44,8 +42,7 @@ interface CategoryDrillInPanelProps {
  * Category drill-in page panel. Resolves the tapped main category (`tabId`) from the
  * server taxonomy (`GET /categories`, via `useCategoryTree`) and shows every
  * sub-category title as one flat, scrollable pill rail (first auto-selected). For the
- * selected title it renders a store-grouped body: the paid CATEGORY_TOP hero carousel
- * (ad-server fill; collapses when unfilled) under the rail, then one section per matching
+ * selected title it renders a store-grouped body: one section per matching
  * store — a heading followed by a continuous vertical list of one-per-row product cards.
  * An inline searchbar (this page only) filters the store list by name/locality.
  */
@@ -132,20 +129,6 @@ export function CategoryDrillInPanel({
     refreshTree();
   }, [refreshTree]);
 
-  /** Public `AppBrand` for the paid CATEGORY_TOP hero (drill-in app is Mart/Pharma). */
-  const heroApp: 'MART' | 'PHARMA' = app === 'FA_MART' ? 'MART' : 'PHARMA';
-
-
-  const handleHeroPress = useCallback(
-    (ad: Parameters<typeof openHeroTarget>[0]) => {
-      void openHeroTarget(ad, {
-        onProduct: (product) => onProductPress(product as Product),
-        onStore: (store) => onVendorPress(store.id, ''),
-      });
-    },
-    [onVendorPress, onProductPress],
-  );
-
   if (!activeTab) {
     return (
       <View style={styles.container}>
@@ -224,13 +207,6 @@ export function CategoryDrillInPanel({
       />
     }
     >
-    <CampaignHero
-      placement="CATEGORY_TOP"
-      app={heroApp}
-      category={tabId}
-      onPress={handleHeroPress}
-      style={styles.topAd}
-    />
     {items.map((item) => (
       <SubCategorySection
         key={item.id}
@@ -360,7 +336,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(10),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(10),
   },
   backBtn: {
@@ -408,10 +384,6 @@ const styles = StyleSheet.create({
   },
   bodyContent: {
     paddingBottom: SPACE.LIST_BOTTOM + ms(64),
-  },
-  topAd: {
-    marginHorizontal: hs(16),
-    marginTop: SPACE.SECTION,
   },
   emptyWrap: {
     alignItems: 'center',

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, TouchableOpacity, View } from 'react-native';
 import {
   Camera,
   useCameraDevice,
@@ -8,6 +8,7 @@ import {
 } from 'react-native-vision-camera';
 import { Camera as CameraIcon, ChevronLeft, RefreshCw, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { parentRamp, neutral, semanticTint } from '@/theme/brandTokens';
@@ -72,7 +73,7 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
   }, [onCaptured, shot]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
       <View style={styles.root}>
         <View style={styles.header}>
           <TouchableOpacity
@@ -175,7 +176,7 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
           </View>
         )}
       </View>
-    </Modal>
+    </OverlaySurface>
   );
 }
 

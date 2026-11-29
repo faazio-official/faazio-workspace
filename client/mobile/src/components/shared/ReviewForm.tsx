@@ -179,7 +179,7 @@ export default function ReviewForm({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   header: {
     flexDirection: 'row',

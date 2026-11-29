@@ -1,4 +1,4 @@
-import { brandRamp, semantic } from '@/theme/brandTokens';
+import { brandRamp, neutral, semantic } from '@/theme/brandTokens';
 
 /**
  * Food sub-app design system. Locked to the reference spec:
@@ -21,9 +21,11 @@ const food = brandRamp.FOOD;
 
 export const foodTheme = {
   // Palette — Food anchor from the shared ramp
-  background: '#F5F5F5',
+  background: '#FFFFFF',
   sectionBg: '#FFFFFF',
   card: '#FFFFFF',
+  /** Visible hairline for white cards on the white page. */
+  cardBorder: neutral.border,
   /** Bright anchor. Fill only: 2.80 with white text, 6.37 with ink. */
   primary: food.base,
   /**

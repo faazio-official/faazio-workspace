@@ -59,10 +59,11 @@
 | H12 | FA Mart Curated Finds | 1138–1188 | "Discover" CTA cards |
 | H13 | Restaurant Specials | 1190–1255 | "Order Now" CTA cards |
 
-> **RN app note (W42):** the Home top ad (H2, Vite reference above) is now the paid **`HOME_HERO`**
-> placement (`CampaignHero` in `features/home/sections/AdBannerSection.tsx`); the static `topAdSlides`
-> fixture and the organic Mart `MartHeroCarousel` are retired — every hero is a paid ad that collapses
-> to `null` when unfilled.
+> **RN app note (W42, revised `0153`):** the Home top hero (H2, Vite reference above) is the SDUI
+> `hero_home` banner (`components/sdui/SduiHeroBand` in `features/home/sections/AdBannerSection.tsx`),
+> authored at `/admin/super/banners`; the static `topAdSlides` fixture and the organic Mart
+> `MartHeroCarousel` are retired — with no promo the editorial house banner shows, and with neither the
+> band collapses to `null`.
 
 #### Categories Tab (D3) sub-sections:
 
@@ -178,7 +179,7 @@
 
 | # | Screen | RN host (authoritative) | Vite-era description |
 |---|--------|-------------------------|----------------------|
-| P01 | **Pharma — Home Tab** | `client/mobile/src/features/pharma/PharmaScreen.tsx` (in-wrapper, `SubAppWrapper`) | Full pharma home (CampaignHero PHARMA_HERO + house hero + rails) |
+| P01 | **Pharma — Home Tab** | `client/mobile/src/features/pharma/PharmaScreen.tsx` (in-wrapper, `SubAppWrapper`) | Full pharma home (SDUI hero band + rails) |
 | P02 | **Pharma — Category entry** | `PharmaScreen.tsx` (`onSearchPress` → Search route) / `CategoryDrillInScreen.tsx` (app=`PHARMA`) | Category tap → server search / drill-in |
 | P03 | **Pharma — Category Products (inline)** | `PharmaScreen.tsx` inline `CATEGORY_PRODUCTS` (`PHARMA_PRODUCTS_DB`, real `ph-*` ids) | Legacy per-category grid (kept inline) |
 | P04 | **Pharma — Product Detail** | `client/mobile/src/features/product/ProductDetailScreen.tsx` (canonical `ProductDetail`) | Shared PDP (inline legacy view remains) |
@@ -270,9 +271,9 @@ Auth uses real **Firebase phone OTP** (`services/firebaseAuth.ts`, W60); `authSt
 | RN9 | `Search` | **SearchRouteScreen** | `src/features/search/SearchRouteScreen.tsx` | `{ subApp: 'HOME'\|SubAppId; initialQuery?; initialMode? }`. Food keeps its own nested Search |
 | RN10 | `Cart` | **CartScreen** → `CartView` | `src/features/cart/CartScreen.tsx` | `{ restaurantId?, restaurantName? }`; BAG→PAYMENT→RECEIPT. BAG carries the Delivery/Self-Pickup toggle |
 | RN11 | `PaymentOptions` | **PaymentOptionsScreen** | `src/features/cart/payment/PaymentOptionsScreen.tsx` | Standalone picker + CartView PAYMENT step |
-| RN12 | `CategoryDrillIn` | **CategoryDrillInScreen** | `src/features/catalog/CategoryDrillInScreen.tsx` | `{ tabId; title; app: 'FA_MART'\|'PHARMA' }`. Paid `CATEGORY_TOP` hero under the pill rail; store-grouped `CategoryDrillInPanel` body |
-| RN13 | `VendorDetails` | **VendorDetailScreen** | `src/features/catalog/VendorDetailScreen.tsx` | `{ storeId; app: 'FA_MART'\|'PHARMA'; initialQuery? }`. Single-store search page; paid `STORE_TOP` hero under the profile. **Distinct from the in-wrapper Mart drill-in** (`VendorProfileView`, §2.5) — both read `GET /stores/{id}/products` |
-| RN14 | `MedicalShopDetails` | **MedicalShopDetailsScreen** | `src/features/pharma/MedicalShopDetailsScreen.tsx` | Pharma store profile + live `storeId` inventory + `UploadPrescriptionFAB`; paid `STORE_TOP` hero |
+| RN12 | `CategoryDrillIn` | **CategoryDrillInScreen** | `src/features/catalog/CategoryDrillInScreen.tsx` | `{ tabId; title; app: 'FA_MART'\|'PHARMA' }`. Store-grouped `CategoryDrillInPanel` body (no banner since `CATEGORY_TOP` was removed in `0152`) |
+| RN13 | `VendorDetails` | **VendorDetailScreen** | `src/features/catalog/VendorDetailScreen.tsx` | `{ storeId; app: 'FA_MART'\|'PHARMA'; initialQuery? }`. Single-store search page (no ad band since `STORE_TOP` was removed in `0152`). **Distinct from the in-wrapper Mart drill-in** (`VendorProfileView`, §2.5) — both read `GET /stores/{id}/products` |
+| RN14 | `MedicalShopDetails` | **MedicalShopDetailsScreen** | `src/features/pharma/MedicalShopDetailsScreen.tsx` | Pharma store profile + live `storeId` inventory + `UploadPrescriptionFAB` (no ad band since `0152`) |
 | RN15 | `DealsLanding` | **DealsLandingScreen** | `src/features/ecommerce/DealsLandingScreen.tsx` | Four modes: `campaign` (Home "Deals of the day" → anon `GET /home/campaigns/{id}`, fixture fallback), `discounts` (Mart vendor "View All", server pool), `martDeals`/`martEssentials` (Mart rail "View All", catalog-resolved `productIds`). Paid `SECTOR_RAIL` header shelf |
 | RN16 | `PrescriptionFlow` | **PrescriptionFlowScreen** | `src/features/pharma/prescription/PrescriptionFlowScreen.tsx` | `{ presetVendorId? }`. CAPTURE→NOTE→VENDORS→CONFIRMED; `presetVendorId` skips vendor selection |
 | RN17 | `You` | **YouScreen** → `AccountView` | `src/features/profile/YouScreen.tsx` | Pushed from any app; back returns |
@@ -310,7 +311,7 @@ Feed order and paid/organic classification:
 
 | # | Section | Component | Kind | Placement / fallback |
 | --- | --- | --- | --- | --- |
-| M1 | Hero carousel (top) | `CampaignHero` (`components/shared`) | **PAID** | `MART_HERO`; fallback = `martHero.banners` via `MartHouseHero` (non-interactive, no AD pill/events) |
+| M1 | Hero band (top) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_mart` widget from `GET /sdui/layout`; fallback = `martHero.banners` via `HouseHero` (non-interactive, no AD pill/events) |
 | M2 | Sponsored picks shelf | `SponsoredRail` (`components/shared`, `MartProductCard variant="rail" showAdLabel`) | **PAID** | `SPONSORED_SHOWCASE`; empty/offline/error → `null` |
 | M3 | Deals of the Day rail | `DealsOfDayRail` | Organic offer | SDUI `martDeals.productIds`; money server-joined |
 | M4 | Daily Essentials rail | `DailyEssentialsRail` | Organic offer | SDUI `martEssentials.productIds` |
@@ -345,12 +346,12 @@ Feed order and paid/organic classification:
 
 | # | Section | Component | Kind | Placement / fallback |
 | --- | --- | --- | --- | --- |
-| Fd1 | Hero banner (below `FoodHeader`) | `CampaignHero` (`components/shared`) | **PAID** | `FOOD_HERO` (venue/product target); no section title; "Ad" pill bottom-right (gray, black text); fallback = `foodHero.banners` via `FoodHouseHero` (non-interactive, unlabeled) |
+| Fd1 | Hero band (below `FoodHeader`) | `SduiHeroBand` (`components/sdui`) | **SDUI banner** | `hero_food` widget from `GET /sdui/layout` (product/store/venue/coupon target); no section title; fallback = `foodHero.banners` via `HouseHero` (non-interactive, unlabeled) |
 | Fd2 | Today's Special rail | `FeaturedDishCarousel` | Organic offer | SDUI `foodSpecials.productIds`; `TODAYS_SPECIALS` fallback (fixture) |
 | Fd3 | What's on your mind? | `MindGridRail` | Organic category | Fixture-owned (not server-driven) |
 | Fd4 | Snacks & Beverages rail | `SnacksRail` | Organic offer | Fixture-owned (not server-driven) |
 | Fd5 | Restaurants grid | `RestaurantGrid` | Organic directory | Union of `gateway.fetchStores('FOOD')` (seller-owned FOOD stores, `is_live`-filtered) + `gateway.fetchVenues('FOOD')` (`directory.dining_venues`), both server-only; authoritative empty → honest empty state (never stale fixture) |
-| Fd6 | Restaurant-profile hero | `CampaignHero` (`components/shared`) | **PAID** | `STORE_TOP` scoped to the venue's `storeId`; whole band drops when no LIVE fill |
+| Fd6 | Restaurant-profile hero | ~~ad-server hero~~ | **REMOVED** | Was `STORE_TOP` scoped to the venue's `storeId`; deleted 2026-11-29 (`0152`) — the profile opens straight onto the info board |
 | Fd7 | Restaurant-profile offer slot | inline banner | Organic offer | live coupon `useBestCoupon('FOOD')` → tap opens cart; decorative `offerTag` fallback |
 
 Rail "View All" → shared `RestaurantOffers` / `DealsLanding`; profile dish rows are the shared
@@ -362,9 +363,9 @@ Rail "View All" → shared `RestaurantOffers` / `DealsLanding`; profile dish row
 
 ### 2.7 Sub-app: PHARMA
 
-`PharmaScreen` home = `PHARMA_HERO` (paid) + `PharmaHeroBanner` + QuickReorder + TopOffers +
-PopularMedicines + HealthEssentials + FeaturedBrands + HealthCorner + LocalMedicals +
-`UploadPrescriptionFAB`. Search / category-products / in-screen product detail are local states.
+`PharmaScreen` home = SDUI hero band + QuickReorder + TopOffers + PopularMedicines +
+HealthEssentials + FeaturedBrands + HealthCorner + LocalMedicals + `UploadPrescriptionFAB`. Search /
+category-products / in-screen product detail are local states.
 Pharma `RateVendor` shares the root route.
 
 **Feed section order + kind** (mirrors the render order in `PharmaScreen.feedView`; only the top item
@@ -372,8 +373,8 @@ carries a paid placement — Pharma has no `SponsoredRail`/`SECTOR_RAIL`/`SPONSO
 
 | # | Section | Kind | Placement / source | GatewayClient |
 | --- | --- | --- | --- | --- |
-| PH1 | `CampaignHero` | **PAID** | `PHARMA_HERO` + `app='PHARMA'` | `getHeroAds('PHARMA_HERO',{app:'PHARMA'})` + `recordAdEvent` |
-| PH2 | `PharmaHeroBanner` | ORGANIC (SDUI house) | `pharmaHero.banners` | `fetchPharmaSections` → `GET /sdui/pharma` |
+| PH1 | `SduiHeroBand` | **SDUI banner** | `hero_pharma` widget from `GET /sdui/layout` + optional coupon | — |
+| PH2 | house fallback | ORGANIC (SDUI house) | `pharmaHero.banners` via `HouseHero` | `fetchPharmaSections` → `GET /sdui/pharma` |
 
 > **PH2 honesty:** the hero's coupon pill renders **only** when `feed.heroCouponCode` resolves — the
 > **first Top Offer's** code (the editorial fixture in mock, the top server-honoured `GET /coupons?app=PHARMA`
@@ -398,7 +399,7 @@ new sections, so promoting them to server-owned layouts is deferred (see PENDING
 
 | # | Route / surface | Screen | File |
 | --- | --- | --- | --- |
-| P1 | `MedicalShopDetails` (`{ storeId }`) | **MedicalShopDetailsScreen** — `STORE_TOP` paid host + `useVendorProducts` inventory | `src/features/pharma/MedicalShopDetailsScreen.tsx` |
+| P1 | `MedicalShopDetails` (`{ storeId }`) | **MedicalShopDetailsScreen** — `useVendorProducts` inventory | `src/features/pharma/MedicalShopDetailsScreen.tsx` |
 | P2 | `PrescriptionFlow` (`{ presetVendorId? }`) | **PrescriptionFlowScreen** — CAPTURE→NOTE→VENDORS→CONFIRMED | `src/features/pharma/prescription/PrescriptionFlowScreen.tsx` |
 | P3 | `BloodDonor` | **BloodDonorScreen** — 5-step wizard / embedded dashboard | `src/features/pharma/blood-donor/BloodDonorScreen.tsx` |
 | P4 | `BloodDonorDetails` (`{ donorId; requestCity; bloodGroup; source? }`) | **DonorDetailsScreen** | `src/features/pharma/blood-donor/DonorDetailsScreen.tsx` |
@@ -415,9 +416,9 @@ stores use `getStores('PHARMA')` and the "Popular Medicines"/"Health Essentials"
 read the Pharma-only `GET /sdui/pharma` projection (allowlist `pharmaHero`/`pharmaPopular`/
 `pharmaEssentials`, joined to the catalog), with the `@data`/feature fixtures as the offline
 fallback. The section ids reference real, non-Rx `ph-*` catalog rows — see
-`docs/architecture/mobile-app.md` and `PENDING_WORK.md` W50. The paid hosts on shared routes are
-`CATEGORY_TOP` (`CategoryDrillInPanel`, app=`PHARMA`) and `STORE_TOP` (`VendorDetailScreen` +
-`MedicalShopDetailsScreen`).
+`docs/architecture/mobile-app.md` and `PENDING_WORK.md` W50.~~ The paid banner hosts on shared routes
+(`CATEGORY_TOP` on `CategoryDrillInPanel`, `STORE_TOP` on `VendorDetailScreen` + `MedicalShopDetailsScreen`)
+were **removed on 2026-11-29** (migration `0152`); those routes now render no ad band.~~
 
 ### 2.8 Web portal pages
 

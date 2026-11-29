@@ -60,7 +60,7 @@ export default CategoryTitleRail;
 
 const styles = StyleSheet.create({
   content: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: vs(8),
     gap: hs(8),
   },

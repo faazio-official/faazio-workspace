@@ -62,5 +62,5 @@ export function SearchRouteScreen({ navigation, route }: Props) {
 export default SearchRouteScreen;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5F5' },
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
 });

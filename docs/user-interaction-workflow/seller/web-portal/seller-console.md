@@ -12,7 +12,7 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
 ## Steps
 
 1. Cold start (`client/mobile` seller app only): the native splash (layer 1) hands off to the JS
-   **layer-2 splash** (`SplashFallback` `royal`) — Faazio wordmark on Faazio Blue with the bottom
+   **layer-2 splash** (`SplashFallback`) — Faazio wordmark on Faazio Blue with the bottom
    **"Product of FA CREATORS"** credit. The WebView mounts behind it (loading `/login`, which the
    portal middleware redirects to `/seller/*` when the refresh cookie is live), and the splash is
    only dropped once the portal's **auth has resolved** — `SellerWebViewScreen` calls

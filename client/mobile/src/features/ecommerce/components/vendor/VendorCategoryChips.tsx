@@ -42,11 +42,11 @@ export default VendorCategoryChips;
 
 const styles = StyleSheet.create({
   scroll: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(2),
   },
   chip: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: vs(8),
     borderRadius: ms(20),
     marginRight: hs(8),

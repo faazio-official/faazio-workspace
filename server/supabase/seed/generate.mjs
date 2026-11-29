@@ -208,57 +208,10 @@ const SPONSORED_SLOTS = [
   { slotId: 'ad-demo-sector-1', sellerId: AD_ACCOUNT, productId: 'fm-s1', placement: 'SECTOR_RAIL' },
 ];
 
-// Seller hero campaigns (0027): one LIVE poster creative per new placement so Mart hero, the category
-// drill-in top banner and a store header are never empty on a fresh deploy. Targets are real catalog
-// rows / stores (asserted below) and `category` is a real `MASTER_CATEGORIES` tab id (cat_smart_gadgets).
-const DEMO_HEROES = [
-  {
-    placementId: 'ad-cmp-demo-mart-1', campaignId: 'cmp-demo-mart', sellerId: AD_ACCOUNT,
-    placement: 'MART_HERO', targetType: 'PRODUCT', targetId: 'fm-m1', targetApp: 'MART',
-    category: null, storeId: null, title: 'Big Savings Everyday', subtitle: 'UP TO 50% OFF',
-    cta: 'Shop Now', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-  {
-    placementId: 'ad-cmp-demo-cat-1', campaignId: 'cmp-demo-cat', sellerId: AD_ACCOUNT,
-    placement: 'CATEGORY_TOP', targetType: 'PRODUCT', targetId: 'fm-gad10', targetApp: 'MART',
-    category: 'cat_smart_gadgets', storeId: null, title: 'Gadget Fest', subtitle: 'FLAT 40% OFF',
-    cta: 'Shop Now', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-  {
-    placementId: 'ad-cmp-demo-store-1', campaignId: 'cmp-demo-store', sellerId: AD_ACCOUNT,
-    placement: 'STORE_TOP', targetType: 'STORE', targetId: 'store-m1', targetApp: 'MART',
-    category: null, storeId: 'store-m1', title: 'Fresh Groceries Doorstep', subtitle: 'FREE DELIVERY',
-    cta: 'View Store', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1579113800032-c38bd1625818?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-  // Home hub top hero (HOME_HERO) — one LIVE creative so the customer's first screen is never a
-  // blank band (was unseeded). The house fallback is `adBanner.banners` in the SDUI doc.
-  {
-    placementId: 'ad-cmp-demo-homehero-1', campaignId: 'cmp-demo-homehero', sellerId: AD_ACCOUNT,
-    placement: 'HOME_HERO', targetType: 'PRODUCT', targetId: 'fm-m1', targetApp: 'MART',
-    category: null, storeId: null, title: 'Everything Delivered', subtitle: 'MART · FOOD · PHARMA',
-    cta: 'Shop Now', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1607083206869-4c7672e72a8a?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-  // Food sub-app hero (FOOD_HERO) — two LIVE poster creatives targeting real FOOD stores so the
-  // placement is locally testable (was unseeded). The house fallback is `foodHero.banners`.
-  {
-    placementId: 'ad-cmp-demo-foodhero-1', campaignId: 'cmp-demo-foodhero', sellerId: ownerForStore('store-f1'),
-    placement: 'FOOD_HERO', targetType: 'STORE', targetId: 'store-f1', targetApp: 'FOOD',
-    category: null, storeId: null, title: 'Biryani Festival', subtitle: 'FLAT ₹150 OFF',
-    cta: 'Order Now', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-  {
-    placementId: 'ad-cmp-demo-foodhero-2', campaignId: 'cmp-demo-foodhero', sellerId: ownerForStore('store-f8'),
-    placement: 'FOOD_HERO', targetType: 'STORE', targetId: 'store-f8', targetApp: 'FOOD',
-    category: null, storeId: null, title: 'Royal Mughlai Feast', subtitle: 'FESTIVE40 — 40% OFF',
-    cta: 'Order Now', state: 'TN',
-    imageUrl: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?fm=jpg&fit=crop&q=80&w=800&h=450',
-  },
-];
+// Hero banner creatives are NOT seeded into `ads.campaigns` any more. Migration `0153` makes the SDUI
+// control plane (`admins.sdui_layout_versions`) the only banner authority and retires the ad-server
+// banner rows; seeding them here would resurrect a second pipeline on a fresh deploy. Product rails
+// (`ads.sponsored_slots`, above) are still seller-bought and still seeded.
 
 // Seed donor directory users into checkout.users so blood.donors FKs hold (they are demo accounts).
 const donorUsers = (d.BLOOD_DONORS ?? []).map((donor) => [
@@ -590,19 +543,6 @@ sql.push(inserts(
     q(a.slotId), q(a.sellerId), q(a.productId), `'${a.placement}'::ad_placement`, `'LIVE'::ad_status`, n(0), n(0), n(0),
   ]),
 ));
-// Hero campaigns (0027) — LIVE, in a wide open window so the anon `GET /ads/hero` projection serves
-// them on a fresh deploy (mirrors the sponsored-slot demo rows).
-sql.push(inserts(
-  'ads.campaigns',
-  ['placement_id', 'campaign_id', 'seller_id', 'placement', 'target_type', 'target_id', 'target_app',
-    'category', 'store_id', 'title', 'subtitle', 'image_url', 'cta', 'state_code', 'starts_at', 'ends_at', 'status'],
-  DEMO_HEROES.map((h) => [
-    q(h.placementId), q(h.campaignId), q(h.sellerId), `'${h.placement}'::ad_placement`,
-    `'${h.targetType}'::ad_target_type`, q(h.targetId), APP(h.targetApp), q(h.category), q(h.storeId),
-    q(h.title), q(h.subtitle), q(h.imageUrl), q(h.cta), q(h.state),
-    `(now() - interval '1 day')`, `(now() + interval '60 days')`, `'LIVE'::ad_status`,
-  ]),
-));
 // ---------------------------------------------------------------- category taxonomy
 // The central superadmin-owned category tree (taxonomy.categories). Ids mirror the legacy
 // `@data/categories/masterCategories.ts` tree so CATEGORY_TOP ad targeting and drill-in deep links
@@ -702,20 +642,6 @@ function assertLeanContract() {
     if (!catalogIds.has(a.productId)) violations.push(`sponsored slot ${a.slotId}: product ${a.productId} not in catalogIndex`);
     if (!sellerIds.has(a.sellerId)) violations.push(`sponsored slot ${a.slotId}: seller ${a.sellerId} not seeded`);
   }
-  // Hero campaigns must point at real rows (the FK/read join would otherwise drop or dangle): a
-  // catalog product, a seeded store/venue, a known app, and the contextual scope each placement needs.
-  const storeIds = new Set(d.storeDirectory.map((s) => s.id));
-  const venueIds = new Set((d.restaurantVenues ?? []).map((v) => v.id));
-  for (const h of DEMO_HEROES) {
-    if (!sellerIds.has(h.sellerId)) violations.push(`hero ${h.placementId}: seller ${h.sellerId} not seeded`);
-    if (!['MART', 'FOOD', 'PHARMA'].includes(h.targetApp)) violations.push(`hero ${h.placementId}: bad target app ${h.targetApp}`);
-    if (h.targetType === 'PRODUCT' && !catalogIds.has(h.targetId)) violations.push(`hero ${h.placementId}: product ${h.targetId} not in catalogIndex`);
-    if ((h.targetType === 'STORE' || h.targetType === 'VENUE') && !storeIds.has(h.targetId) && !venueIds.has(h.targetId)) {
-      violations.push(`hero ${h.placementId}: target ${h.targetId} not a seeded store/venue`);
-    }
-    if (h.placement === 'CATEGORY_TOP' && !h.category) violations.push(`hero ${h.placementId}: CATEGORY_TOP needs a category`);
-    if (h.placement === 'STORE_TOP' && !h.storeId) violations.push(`hero ${h.placementId}: STORE_TOP needs a storeId`);
-  }
   // SDUI product rails (`martDeals`/`martEssentials`/`foodSpecials`/`pharmaPopular`/`pharmaEssentials`)
   // must reference real catalog rows — the app resolves them via getProductsByIds; a typo'd portal
   // publish would silently fall back to the fixture instead of surfacing the error.
@@ -748,6 +674,7 @@ function assertLeanContract() {
       if (b.imageUrl && b.imageUrl.length > 512) violations.push(`${section.id} banner ${b.id}: imageUrl >512 chars`);
     }
   }
+  const venueIds = new Set((d.restaurantVenues ?? []).map((v) => v.id));
   // `mostRatedDining` is Home's *store* rail (joined against `directory.stores`); `mostRatedVenues`
   // is Food's *dining-venue* rail (resolved client-side against `GET /venues`). Mixing the two id
   // spaces in one section silently emptied the Home rail — assert each references the right table.

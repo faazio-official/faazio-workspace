@@ -7,21 +7,22 @@ import { z } from "zod";
 export const SDUI_SCHEMA_VERSION = "1.2";
 export const SDUI_TTL_SECONDS = 60;
 
-export const SDUI_VERTICALS = ["home", "food", "mart", "grocery", "pharma"] as const;
-export const SDUI_SCREENS = ["home", "category_landing"] as const;
-export const SDUI_SLOTS = [
-  "top_header_theme",
-  "hero_banner",
-  "quick_filter_pills",
-  "spotlight_rail",
-] as const;
-export const SDUI_WIDGET_TYPES = [
-  "HERO_PROMO_BANNER",
-  "SPOTLIGHT_RAIL",
-  "QUICK_FILTER_PILLS",
-  "OFFER_STRIP",
-] as const;
-export const SDUI_MEDIA_KINDS = ["image", "lottie", "video"] as const;
+/**
+ * A banner vertical. One per customer surface that renders a hero; `grocery` was folded into Mart
+ * and never had a surface, so it is not a scope a layout can be published into.
+ */
+export const SDUI_VERTICALS = ["home", "mart", "food", "pharma"] as const;
+
+/** Only `home` has a renderer today; `category_landing` has no screen on the client. */
+export const SDUI_SCREENS = ["home"] as const;
+
+/** `hero_banner` is the only slot a banner layout uses. */
+export const SDUI_SLOTS = ["hero_banner"] as const;
+
+/** One widget type: the promo hero. The rail/pill/strip types had no renderer and no author. */
+export const SDUI_WIDGET_TYPES = ["HERO_PROMO_BANNER"] as const;
+
+export const SDUI_MEDIA_KINDS = ["image"] as const;
 export const SDUI_EXPIRE_ACTIONS = ["SWAP_TO_FALLBACK", "LOCK_OVERLAY"] as const;
 export const SDUI_ASPECT_RATIOS = ["16:10", "16:9", "1:1", "4:3", "3:2", "2:3", "9:16"] as const;
 
@@ -126,7 +127,7 @@ export const sduiLayoutSchema = z
   .object({
     schema_version: z.literal(SDUI_SCHEMA_VERSION),
     header_theme: sduiHeaderThemeSchema,
-    widgets: z.array(sduiWidgetSchema).min(1, "at least one widget is required").max(30),
+    widgets: z.array(sduiWidgetSchema).min(1, "at least one widget is required").max(6),
   })
   .strict()
   .superRefine((val, ctx) => {

@@ -36,7 +36,7 @@ export interface AppPalette {
 export const lightPalette: AppPalette = {
   mode: 'light',
   background: neutral.card,
-  canvas: '#F4F6F9',
+  canvas: neutral.card,
   surface: neutral.surface,
   card: neutral.card,
   border: neutral.border,

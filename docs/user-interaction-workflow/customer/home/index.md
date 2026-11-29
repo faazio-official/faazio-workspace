@@ -45,7 +45,7 @@
 
 - Primary: `gateway.getHomeFeed()` → `GET /sdui/home` → Mongo `sdui_layouts` + Postgres
   `catalog.products` / `directory.stores` joins, cached at the edge.
-- Supporting reads: `fetchCategoryRail`, `getHeroAds`, `getLiveAds`, `getProductsByIds`,
+- Supporting reads: `fetchCategoryRail`, `getLiveAds`, `getSduiLayout`, `getProductsByIds`,
   `getActiveDiscounts`.
 - `@data/home/*` is the offline/error shell and type source only. While the gateway answers, rails
   render server rows or an honest empty/error state — never fixture rows.

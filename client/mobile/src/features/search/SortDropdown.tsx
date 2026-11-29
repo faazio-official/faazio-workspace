@@ -1,7 +1,8 @@
 import React, { memo, useState } from 'react';
-import { View, TouchableOpacity, StyleSheet, Modal, Pressable } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Pressable } from 'react-native';
 import { ChevronDown, Check } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { hs, ms, vs } from '@/utils/responsive';
 import { brandRamp } from '@/theme/brandTokens';
 import type { SortOption } from './types';
@@ -44,7 +45,7 @@ const SortDropdown = memo(function SortDropdown({
       </TouchableOpacity>
 
       {open ? (
-        <Modal transparent visible animationType="fade" onRequestClose={() => setOpen(false)}>
+        <OverlaySurface visible onRequestClose={() => setOpen(false)}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setOpen(false)}
@@ -77,7 +78,7 @@ const SortDropdown = memo(function SortDropdown({
               );
             })}
           </View>
-        </Modal>
+        </OverlaySurface>
       ) : null}
     </View>
   );

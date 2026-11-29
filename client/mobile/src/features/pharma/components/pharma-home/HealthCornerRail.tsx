@@ -52,7 +52,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(8),
   },
   content: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
   },
   separator: {
     width: hs(12),

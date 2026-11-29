@@ -41,6 +41,17 @@ export function childrenContainTamil(children: ReactNode): boolean {
   return found;
 }
 
+/**
+ * The display face for money statements ("How would you like it?"): a serif that reads like a
+ * printed bill. Platform-native — iOS ships Georgia, Android maps `serif` to Noto Serif — so no
+ * font asset is bundled and nothing is loaded asynchronously.
+ */
+export const DISPLAY_FONT_FAMILY: string = Platform.select({
+  ios: 'Georgia',
+  android: 'serif',
+  default: 'serif',
+}) as string;
+
 /** The platform family for Latin copy (Roboto on Android, `System` on iOS). */
 export function resolveFontFamily(_weight?: TextStyle['fontWeight']): string {
   if (Platform.OS === 'ios') return 'System';

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
@@ -12,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BadgeCheck, Ban, ChevronLeft, FileCheck2, Eye, Store } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
@@ -408,11 +408,10 @@ export function SellerRequestDetailScreen({ navigation, route }: Props) {
         )}
       </ScrollView>
 
-      <Modal
+      <OverlaySurface
         visible={showReject}
-        animationType="slide"
-        transparent
         onRequestClose={() => setShowReject(false)}
+        fade={false}
       >
         <View style={styles.rejectOverlay}>
           <View style={styles.rejectCard}>
@@ -441,12 +440,10 @@ export function SellerRequestDetailScreen({ navigation, route }: Props) {
             </TouchableOpacity>
           </View>
         </View>
-      </Modal>
+      </OverlaySurface>
 
-      <Modal
+      <OverlaySurface
         visible={preview !== null}
-        animationType="fade"
-        transparent
         onRequestClose={() => setPreview(null)}
       >
         <View style={styles.previewOverlay}>
@@ -464,7 +461,7 @@ export function SellerRequestDetailScreen({ navigation, route }: Props) {
             </View>
           )}
         </View>
-      </Modal>
+      </OverlaySurface>
     </View>
   );
 }

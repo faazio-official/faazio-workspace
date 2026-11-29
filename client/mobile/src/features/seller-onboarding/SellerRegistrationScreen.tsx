@@ -225,6 +225,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     bankBeneficiary: '',
   });
   const [vendors, setVendors] = useState<VendorDraft[]>(() => [newVendorDraft()]);
+  // The category chip starts with nothing selected: the merchant must pick Mart, Food or Pharma
+  // explicitly, because the choice decides the licence, the fee floor and the storefront it appears in.
+  const [categoryChosen, setCategoryChosen] = useState(false);
   const [passbookUri, setPassbookUri] = useState<string | null>(null);
   const [capture, setCapture] = useState<'passbook' | 'fssai' | 'drug' | 'shop' | null>(null);
   const [captureVendorKey, setCaptureVendorKey] = useState<string | null>(null);
@@ -311,6 +314,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   // (Mart / Food / Pharma) — there is no sub-category step. Switching it clears the licence, which
   // is issued per category.
   const changeVendorApp = (key: string, app: VendorDraft['app']) => {
+    setCategoryChosen(true);
     updateVendor(key, {
       app,
       categoryId: null,
@@ -510,6 +514,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         // One shop per application: an older multi-shop draft restores its first shop only.
         const restored = draft.vendors.length > 0 ? [restoreVendor(draft.vendors[0])] : [newVendorDraft()];
         setVendors(restored);
+        // A restored draft already carries the merchant's category choice; a fresh one has none.
+        if (draft.vendors.length > 0) setCategoryChosen(true);
         setPassbookUri(draft.passbookUri);
         setTierCode(draft.tierCode);
       })
@@ -577,6 +583,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     ];
     const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
     if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
+    if (!categoryChosen) return 'Choose a category — Mart, Food or Pharma.';
     if (!phoneValid) return 'Enter a valid owner number for the selected country.';
     if (!isValidPhone(shop.shopPhone, DEFAULT_COUNTRY)) {
       return 'Enter a valid 10-digit shop number.';
@@ -1008,7 +1015,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 </AppText>
                 <View style={styles.categoryRow}>
                   {CATEGORY_OPTIONS.map((option) => {
-                    const selected = shop.app === option.app;
+                    const selected = categoryChosen && shop.app === option.app;
                     return (
                       <TouchableOpacity
                         key={option.app}

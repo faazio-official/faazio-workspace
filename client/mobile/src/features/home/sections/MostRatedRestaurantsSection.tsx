@@ -71,7 +71,7 @@ export default memo(MostRatedRestaurantsSection);
 
 const styles = StyleSheet.create({
   scroll: {
-    paddingLeft: hs(16),
+    paddingLeft: hs(12),
     paddingRight: hs(4),
     paddingBottom: SPACE.BLOCK,
   },

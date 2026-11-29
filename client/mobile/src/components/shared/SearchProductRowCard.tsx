@@ -4,7 +4,7 @@ import { Heart, Store } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import AppText from '@/components/AppText';
 import AddToCartControl from './AddToCartControl';
-import { neutral } from '@/theme/brandTokens';
+import { ADD_CONTROL } from '@/theme/tokens';
 import type { Product, AppBrand } from '@data/types';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
@@ -133,8 +133,9 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
                 onAdd={() => onAdd?.()}
                 onIncrement={onIncrement}
                 onDecrement={onDecrement}
-                accent={GREEN}
-                onAccent={neutral.card}
+                accent={ADD_CONTROL.border}
+                onAccent={ADD_CONTROL.text}
+                variant="outline"
                 compact
                 label={displayName}
               />

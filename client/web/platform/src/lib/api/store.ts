@@ -14,7 +14,6 @@ import type {
   CouponRecord,
   CustomerRecord,
   FestivalCampaign,
-  HeroCampaign,
   KycDocument,
   LedgerEntry,
   MenuItemRecord,
@@ -66,7 +65,6 @@ export interface PortalState {
   optins: SellerOptin[];
   coupons: CouponRecord[];
   adSlots: AdSlot[];
-  heroCampaigns: HeroCampaign[];
   districtAdmins: DistrictAdmin[];
   auditLogs: AuditLog[];
   reviews: ReviewRecord[];
@@ -106,7 +104,6 @@ const emptySeed = {
   optins: [] as SellerOptin[],
   coupons: [] as CouponRecord[],
   adSlots: [] as AdSlot[],
-  heroCampaigns: [] as HeroCampaign[],
   districtAdmins: [] as DistrictAdmin[],
   auditLogs: [] as AuditLog[],
   reviews: [] as ReviewRecord[],

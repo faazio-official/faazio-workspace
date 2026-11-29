@@ -7,6 +7,7 @@ import { getCampaignProducts, getCampaignStore } from '@data/home/campaigns';
 import type { HomeCampaignDetail } from '@/services/api/GatewayClient';
 import AdProductCard from '@/features/home/cards/AdProductCard';
 import AppText from '@/components/AppText';
+import { parentRamp } from '@/theme/brandTokens';
 
 interface BrandCampaignCardProps {
   campaign: AdCampaign;
@@ -14,6 +15,9 @@ interface BrandCampaignCardProps {
   detail?: HomeCampaignDetail;
   onViewAll?: (campaign: AdCampaign) => void;
   onProductClick?: (product: Product) => void;
+  quantityOf?: (productId: string) => number;
+  onAddToCart?: (product: Product) => void;
+  onUpdateQuantity?: (productId: string, delta: number) => void;
 }
 
 /** Max round discount % across a product set, or `null` if none carry a discount. */
@@ -41,6 +45,9 @@ const BrandCampaignCard = memo(function BrandCampaignCard({
   detail,
   onViewAll,
   onProductClick,
+  quantityOf,
+  onAddToCart,
+  onUpdateQuantity,
 }: BrandCampaignCardProps) {
   // Server-joined detail wins (live prices/store). The authored fixture is used only when no
   // joined detail exists (offline shell) — never as a live substitute online.
@@ -69,7 +76,7 @@ const BrandCampaignCard = memo(function BrandCampaignCard({
             style={styles.viewAllBtn}
           >
             <AppText style={styles.viewAllText}>View all</AppText>
-            <ChevronRight size={ms(13)} color="#B45309" strokeWidth={2} />
+            <ChevronRight size={ms(13)} color={parentRamp.base} strokeWidth={2} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -81,13 +88,24 @@ const BrandCampaignCard = memo(function BrandCampaignCard({
       ) : null}
 
       <View style={styles.productRow}>
-        {products.map((product) => (
-          <AdProductCard
-            key={product.id}
-            product={product}
-            onPress={onProductClick}
-          />
-        ))}
+        {products.map((product) => {
+          const qty = quantityOf?.(product.id) ?? 0;
+          return (
+            <AdProductCard
+              key={product.id}
+              product={product}
+              quantity={qty}
+              onPress={onProductClick}
+              onAdd={onAddToCart}
+              onIncrement={
+                onUpdateQuantity ? () => onUpdateQuantity(product.id, 1) : undefined
+              }
+              onDecrement={
+                onUpdateQuantity ? () => onUpdateQuantity(product.id, -1) : undefined
+              }
+            />
+          );
+        })}
       </View>
     </View>
   );
@@ -124,8 +142,8 @@ const styles = StyleSheet.create({
   },
   viewAllText: {
     fontSize: ms(12),
-    fontWeight: '600',
-    color: '#B45309',
+    fontWeight: '800',
+    color: parentRamp.base,
   },
   discountLabel: {
     fontSize: ms(12),

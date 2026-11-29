@@ -3,7 +3,7 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { PRODUCT_CARD_COLUMNS, PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH } from '@/theme/cards';
-import { SPACE } from '@/theme/spacing';
+import { SPACE, GUTTER } from '@/theme/spacing';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import { ICON } from '@/theme/tokens';
 import type { SubAppId } from '@/state/uiStore';
@@ -24,6 +24,8 @@ export interface SectionProps {
   onStoreClick?: (store: StoreProfile) => void;
   /** Open the Deals landing page for a campaign or vendor discounts. */
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+  /** A promo hero that carries a coupon hands its code to the cart (the only surface that settles one). */
+  onCoupon?: (code: string) => void;
   /** Server-owned campaign definitions for this section (Home "Deals of the day"); fixture fallback. */
   campaigns?: SduiCampaign[];
   /** Cart line quantity for a product (0 = not added). */
@@ -100,7 +102,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginTop: SPACE.BLOCK,
     marginBottom: SPACE.BLOCK,
   },
@@ -110,7 +112,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: ms(18),
-    fontWeight: '600',
+    fontWeight: '800',
     color: neutral.ink,
   },
   subtitle: {

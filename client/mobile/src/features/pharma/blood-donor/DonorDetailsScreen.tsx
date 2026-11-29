@@ -117,7 +117,7 @@ export function DonorDetailsScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: hs(16), paddingTop: vs(10), paddingBottom: SPACE.BLOCK, backgroundColor: '#ffffff' },
   backButton: { marginRight: hs(8), padding: hs(2) },
   headerTitle: { fontSize: ms(17), fontWeight: '800', color: BLOOD_TEXT },

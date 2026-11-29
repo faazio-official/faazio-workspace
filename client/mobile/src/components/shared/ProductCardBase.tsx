@@ -6,6 +6,7 @@ import AddToCartControl from './AddToCartControl';
 import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
 import { brandTokens, neutral } from '@/theme/brandTokens';
+import { ADD_CONTROL } from '@/theme/tokens';
 import { categorical } from '@/theme/categorical';
 import { resolveBadgeBg, formatRating } from './format';
 import AdLabelBadge from './AdLabelBadge';
@@ -174,8 +175,9 @@ const ProductCardBase = memo(function ProductCardBase({
                     onAdd={() => onAdd?.(product)}
                     onIncrement={onIncrement}
                     onDecrement={onDecrement}
-                    accent={tokens.btnBg}
-                    onAccent={tokens.btnText}
+                    accent={ADD_CONTROL.border}
+                    onAccent={ADD_CONTROL.text}
+                    variant="outline"
                     addedAccent={tokens.btnAdded}
                     compact
                     label={displayName}
@@ -254,8 +256,9 @@ const ProductCardBase = memo(function ProductCardBase({
                     onAdd={() => onAdd?.(product)}
                     onIncrement={onIncrement}
                     onDecrement={onDecrement}
-                    accent={tokens.btnBg}
-                    onAccent={tokens.btnText}
+                    accent={ADD_CONTROL.border}
+                    onAccent={ADD_CONTROL.text}
+                    variant="outline"
                     addedAccent={tokens.btnAdded}
                     compact
                     label={displayName}
@@ -296,7 +299,7 @@ const styles = StyleSheet.create({
   imageRatingText: { fontSize: ms(11), fontWeight: '600', color: neutral.ink },
   heartBtn: { position: 'absolute', top: vs(2), right: hs(2), width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   heartCircle: { width: ms(28), height: ms(28), borderRadius: ms(14), backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
-  body: { padding: hs(8) },
+  body: { paddingHorizontal: hs(8), paddingTop: hs(4), paddingBottom: hs(8) },
   gridMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -311,12 +314,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: neutral.inkMuted,
   },
-  gridAdd: { marginLeft: 'auto' },
+  gridAdd: { marginLeft: 'auto', marginRight: -hs(8) },
   gridPriceRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(2) },
   gridRatingRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(2) },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(2) },
   ratingText: { fontSize: ms(11), fontWeight: '500', color: '#64748b', marginLeft: hs(3) },
-  name: { fontSize: ms(12), fontWeight: '500', color: '#0f172a', minHeight: ms(32) },
+  name: { fontSize: ms(12), fontWeight: '700', color: neutral.ink, minHeight: ms(32) },
   nameSingleLine: { minHeight: 0 },
   desc: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', marginTop: vs(2) },
   priceRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(4) },

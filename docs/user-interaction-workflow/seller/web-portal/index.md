@@ -14,7 +14,8 @@
 | Product-first festival offers (Mart/Pharmacy) | [../catalog/offers.md](../catalog/offers.md) |
 | Restaurant dish creation + publish (section → leaf sub-category, photo, Publish/Draft) | [menu-creation.md](./menu-creation.md) |
 | Dish add-ons (create, link, review) | [addons.md](./addons.md) |
-| Shop page ads (per-shop STORE_TOP playlist: draft/play/order/target) | [shop-page-ads.md](./shop-page-ads.md) |
+| Shop page ads — **RETIRED** (banners are super-admin SDUI now) | [shop-page-ads.md](./shop-page-ads.md) |
+| Super admin banner authoring (one poster per surface: Home / Mart / Food / Pharma) | [banners.md](./banners.md) |
 | Seller notifications inbox | [notifications.md](./notifications.md) |
 | Seller settings (profile, bank, notifications, sub-users, security) | [settings.md](./settings.md) |
 | Seller ledger + product visits + payout cycle (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |

@@ -346,7 +346,7 @@ export function DeleteAccountScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F4F6F9' },
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: hs(16), paddingBottom: SPACE.LIST_BOTTOM },
   header: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: SPACE.BLOCK },
@@ -372,6 +372,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: ms(14),
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     padding: hs(14),
     marginBottom: SPACE.SECTION,
     gap: vs(10),

@@ -484,7 +484,10 @@ export interface AdSlot {
   requestedAt: string;
 }
 
-/** ads.campaigns (0027) — the hero creative placements a seller can buy (poster + deep-link). */
+/** ads.campaigns (0027) — the hero creative placements a seller can buy (poster + deep-link).
+ *  `CATEGORY_TOP` and `STORE_TOP` are RETIRED (migration `0152`): no new row can be created for them
+ *  and no surface serves them, but historical rows still read back with these values, so they stay in
+ *  the union. Never offer them in a create form. */
 export type HeroPlacement =
   | "HOME_HERO"
   | "MART_HERO"
@@ -524,7 +527,8 @@ export interface HeroCampaign {
   impressions: number;
   clicks: number;
   ordersAttributed: number;
-  /** Play order within a store's STORE_TOP carousel (lower plays first, 0134). */
+  /** Play order within a store's carousel (lower plays first, `0134`). DEAD since `0152` — only
+   *  historical `STORE_TOP` rows carry a meaningful value. */
   sortOrder: number;
   startsAt: string;
   endsAt: string;

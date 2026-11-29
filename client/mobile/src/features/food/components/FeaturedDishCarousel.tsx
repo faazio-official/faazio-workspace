@@ -39,7 +39,7 @@ export default FeaturedDishCarousel;
 
 const styles = StyleSheet.create({
   content: {
-    paddingLeft: hs(16),
+    paddingLeft: hs(12),
     paddingRight: hs(4),
     paddingBottom: vs(8),
   },

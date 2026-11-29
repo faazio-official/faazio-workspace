@@ -234,7 +234,7 @@ func NewRouter(d Deps) http.Handler {
 		WithPhotoURLs(d.Signer.PublicURL).
 		WithNotifier(notificationsRepo).Register(r)
 	promo.NewHandler(promoRepo, d.Cache, adminsRepo).Register(r)
-	ads.NewHandler(adsRepo, d.Cache, adminsRepo, d.Signer.PublicOrigin()).Register(r)
+	ads.NewHandler(adsRepo, d.Cache, adminsRepo).Register(r)
 	// Manual seller payouts: super/state board + seller-read ledger. Razorpay Route/settlement was
 	// removed; a payout is a recorded "Mark as Paid" entry with balance carry-forward (0077).
 	payouts.NewHandler(payoutsRepo, d.Cache, adminsRepo).Register(r)

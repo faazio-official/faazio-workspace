@@ -26,8 +26,6 @@ import type {
   CouponRecord,
   CustomerRecord,
   FestivalCampaign,
-  HeroCampaign,
-  HeroPlacement,
   MenuItemRecord,
   MenuAddonRecord,
   NotificationPreferences,
@@ -871,6 +869,70 @@ export async function upsertCategoryGSTRate(
     `/admin/tax/category-gst-rates/${encodeURIComponent(categoryId)}`,
     { gstRateCategoryId },
   );
+}
+
+/* ------------------------------ order pricing ----------------------------- */
+
+/** The superadmin-editable customer bill card. Percentages are whole percent, amounts are paisa. */
+export interface OrderPricingCard {
+  menuMarkupPct: number;
+  deliveryChargePct: number;
+  pickupChargePct: number;
+  rainSurgePaisa: number;
+  festivalDiscountPct: number;
+  baseDistanceKm: number;
+  baseFeePaisa: number;
+  perExtraKmPaisa: number;
+  updatedAt?: string | undefined;
+  updatedBy?: string | undefined;
+}
+
+/** One example customer bill priced from the stored card, line by line. */
+export interface OrderBill {
+  mode: "DELIVERY" | "PICKUP";
+  restaurantMenuPaisa: number;
+  markupPct: number;
+  markupPaisa: number;
+  faazioMenuPaisa: number;
+  chargesPct: number;
+  chargesPaisa: number;
+  distanceKm: number;
+  baseDistanceKm: number;
+  baseFeePaisa: number;
+  perExtraKmPaisa: number;
+  extraKmPaisa: number;
+  deliveryFeePaisa: number;
+  rainSurgePaisa: number;
+  festivalDiscountPaisa: number;
+  couponDiscountPaisa: number;
+  discountPaisa: number;
+  totalPaisa: number;
+}
+
+/** Superadmin-only: the stored customer bill card. */
+export async function getOrderPricing(): Promise<OrderPricingCard> {
+  return remote.get<OrderPricingCard>("/admin/tax/order-pricing");
+}
+
+/** Superadmin-only: save the whole card (percentages + the shared delivery distance card) at once. */
+export async function saveOrderPricing(input: OrderPricingCard): Promise<OrderPricingCard> {
+  return remote.put<OrderPricingCard>("/admin/tax/order-pricing", input);
+}
+
+/** Superadmin-only: price one example order with the stored card. */
+export async function previewOrderBill(input: {
+  menuPaisa: number;
+  mode: "DELIVERY" | "PICKUP";
+  distanceKm: number;
+  couponPaisa?: number;
+}): Promise<OrderBill> {
+  const q = new URLSearchParams({
+    menuPaisa: String(input.menuPaisa),
+    mode: input.mode,
+    distanceKm: String(input.distanceKm),
+  });
+  if (input.couponPaisa) q.set("couponPaisa", String(input.couponPaisa));
+  return remote.get<OrderBill>(`/tax/bill-preview?${q.toString()}`);
 }
 
 /* -------------------------------- products ------------------------------- */
@@ -2960,284 +3022,6 @@ export function setAdStatus(slotId: string, status: import("@/data/types").AdSta
     state().set(() => ({ adSlots: before })),
   );
   audit({ action: `AD_${status}`, entity: "ads.sponsored_slots", entityId: slotId, after: { status } });
-}
-
-/* --------------------------- hero campaigns (0027) ----------------------- */
-
-/** Anon-visible LIVE hero projection (`GET /ads/hero`) — display fields only. */
-export interface HeroAd {
-  placementId: string;
-  campaignId: string;
-  sellerId: string;
-  placement: HeroPlacement;
-  targetType: AdTargetType;
-  targetId: string;
-  targetApp: Sector;
-  category?: string | undefined;
-  storeId?: string | undefined;
-  title: string;
-  subtitle?: string | undefined;
-  imageUrl?: string | undefined;
-  cta?: string | undefined;
-}
-
-/** Public LIVE heroes for a placement context (empty context dims = any). Never fabricated offline. */
-export async function getHeroAds(
-  placement?: string | undefined,
-  ctx: { app?: string | undefined; category?: string | undefined; storeId?: string | undefined } = {},
-): Promise<HeroAd[]> {
-  if (!remoteConfigured()) return [];
-  const qs = new URLSearchParams();
-  if (placement) qs.set("placement", placement);
-  if (ctx.app) qs.set("app", ctx.app);
-  if (ctx.category) qs.set("category", ctx.category);
-  if (ctx.storeId) qs.set("storeId", ctx.storeId);
-  const q = qs.toString();
-  try {
-    return toCamel(await remote.get<HeroAd[]>(`/ads/hero${q ? `?${q}` : ""}`));
-  } catch {
-    return [];
-  }
-}
-
-/** The store a hero campaign actually runs for: its explicit storeId when set (STORE_TOP), else the
- *  store that owns its target (PRODUCT → product.storeId, DISH/VENUE → dish.venueId, STORE → id). */
-function campaignStoreId(c: HeroCampaign): string {
-  if (c.storeId) return c.storeId;
-  const s = state();
-  if (c.targetType === "PRODUCT") return s.products.find((p) => p.productId === c.targetId)?.storeId ?? "";
-  if (c.targetType === "DISH" || c.targetType === "VENUE") {
-    return s.menus.find((m) => m.dishId === c.targetId)?.venueId ?? "";
-  }
-  if (c.targetType === "STORE") return c.targetId;
-  return "";
-}
-
-/** Seller/admin-safe campaign rows from the local store (hydrated from `GET /ads/campaigns`). */
-export function listHeroCampaigns(
-  filter: { sellerId?: string | undefined; stateCode?: string | undefined; storeId?: string | undefined } = {},
-): HeroCampaign[] {
-  return state().heroCampaigns.filter((c) => {
-    if (filter.sellerId && c.sellerId !== filter.sellerId) return false;
-    if (filter.stateCode && c.stateCode !== filter.stateCode) return false;
-    if (filter.storeId && campaignStoreId(c) !== filter.storeId) return false;
-    return true;
-  });
-}
-
-export interface HeroCampaignInput {
-  sellerId: string;
-  placements: HeroPlacement[];
-  targetType: AdTargetType;
-  targetId: string;
-  targetApp: Sector;
-  category?: string | undefined;
-  storeId?: string | undefined;
-  title: string;
-  subtitle?: string | undefined;
-  imageUrl?: string | undefined;
-  cta?: string | undefined;
-  stateCode?: string | undefined;
-  startsAt?: string | undefined;
-  endsAt?: string | undefined;
-  /** DRAFT (saved, hidden) or LIVE (served). Defaults to LIVE for the buy-a-hero wizard. */
-  status?: AdStatus | undefined;
-  sortOrder?: number | undefined;
-}
-
-/**
- * Publishes a hero campaign: one optimistic `LIVE` row per selected placement (mirrors the server's
- * one-row-per-placement insert), then a single awaited `POST /ads/campaigns` with rollback. There is
- * no admin approval — the gateway machine-checks ownership/placement/creative/cap and the ad is live
- * in seconds. A rejected publish rolls the optimistic rows back.
- */
-export function requestHeroCampaign(dto: HeroCampaignInput): void {
-  const before = state().heroCampaigns;
-  const campaignId = `cmp-${Date.now()}`;
-  const requestedAt = nowIso();
-  const status: AdStatus = dto.status ?? "LIVE";
-  const created: HeroCampaign[] = dto.placements.map((placement, i) => ({
-    placementId: `ad-cmp-${Date.now()}-${i}`,
-    campaignId,
-    sellerId: dto.sellerId,
-    creativeType: "HERO",
-    placement,
-    targetType: dto.targetType,
-    targetId: dto.targetId,
-    targetApp: dto.targetApp,
-    category: dto.category,
-    storeId: dto.storeId,
-    title: dto.title,
-    subtitle: dto.subtitle,
-    imageUrl: dto.imageUrl,
-    cta: dto.cta,
-    stateCode: dto.stateCode,
-    status,
-    reports: 0,
-    impressions: 0,
-    clicks: 0,
-    ordersAttributed: 0,
-    sortOrder: dto.sortOrder ?? 0,
-    startsAt: dto.startsAt ?? requestedAt,
-    endsAt: dto.endsAt ?? "",
-    requestedAt,
-  }));
-  state().set((s) => ({ heroCampaigns: [...created, ...s.heroCampaigns] }));
-  pushWrite(
-    "Hero campaign publish",
-    "post",
-    "/ads/campaigns",
-    {
-      sellerId: dto.sellerId,
-      placements: dto.placements,
-      targetType: dto.targetType,
-      targetId: dto.targetId,
-      targetApp: dto.targetApp,
-      category: dto.category,
-      storeId: dto.storeId,
-      title: dto.title,
-      subtitle: dto.subtitle,
-      imageUrl: dto.imageUrl,
-      cta: dto.cta,
-      stateCode: dto.stateCode,
-      startsAt: dto.startsAt,
-      endsAt: dto.endsAt,
-      status,
-      sortOrder: dto.sortOrder ?? 0,
-    },
-    () => state().set(() => ({ heroCampaigns: before })),
-  );
-  audit({
-    action: status === "DRAFT" ? "AD_CAMPAIGN_DRAFT" : "AD_CAMPAIGN_PUBLISH",
-    entity: "ads.campaigns",
-    entityId: campaignId,
-    after: created,
-  });
-}
-
-/** Re-reads the caller's campaign rows into the store (after a playlist write). */
-export async function refreshHeroCampaigns(): Promise<HeroCampaign[]> {
-  if (!remoteConfigured()) return state().heroCampaigns;
-  const rows = await remote.get<HeroCampaign[]>("/ads/campaigns").then(toCamel);
-  state().set(() => ({ heroCampaigns: rows }));
-  return rows;
-}
-
-/** One storefront (STORE_TOP) creative: the seller's own item + poster + call to action. */
-export interface ShopAdInput {
-  sellerId: string;
-  storeId: string;
-  stateCode?: string | undefined;
-  targetType: AdTargetType;
-  targetId: string;
-  title: string;
-  subtitle?: string | undefined;
-  imageUrl: string;
-  cta: string;
-  status: AdStatus;
-  sortOrder: number;
-  startsAt?: string | undefined;
-  endsAt?: string | undefined;
-}
-
-export type ShopAdPatch = Omit<ShopAdInput, "sellerId" | "stateCode">;
-
-function shopAdBody(dto: Omit<ShopAdInput, "sellerId">) {
-  return {
-    placements: ["STORE_TOP"],
-    targetType: dto.targetType,
-    targetId: dto.targetId,
-    targetApp: "MART",
-    storeId: dto.storeId,
-    title: dto.title,
-    subtitle: dto.subtitle,
-    imageUrl: dto.imageUrl,
-    cta: dto.cta,
-    stateCode: dto.stateCode,
-    startsAt: dto.startsAt,
-    endsAt: dto.endsAt,
-    status: dto.status,
-    sortOrder: dto.sortOrder,
-  };
-}
-
-/**
- * Saves one shop-page creative as DRAFT or LIVE. Awaited (not optimistic) so the freshly minted
- * server row replaces the local list before the seller edits or reorders it.
- */
-export async function saveShopAd(dto: ShopAdInput): Promise<void> {
-  await writeAwaited("post", "/ads/campaigns", { sellerId: dto.sellerId, ...shopAdBody(dto) });
-  await refreshHeroCampaigns();
-  audit({
-    action: dto.status === "DRAFT" ? "AD_CAMPAIGN_DRAFT" : "AD_CAMPAIGN_PUBLISH",
-    entity: "ads.campaigns",
-    entityId: dto.storeId,
-    after: dto,
-  });
-}
-
-/** Edits a shop-page creative (save, pause LIVE→DRAFT, play DRAFT→LIVE). */
-export async function updateShopAd(placementId: string, patch: ShopAdPatch): Promise<void> {
-  await writeAwaited("put", `/ads/campaigns/${encodeURIComponent(placementId)}`, shopAdBody(patch));
-  await refreshHeroCampaigns();
-  audit({
-    action: patch.status === "DRAFT" ? "AD_CAMPAIGN_PAUSE" : "AD_CAMPAIGN_EDIT",
-    entity: "ads.campaigns",
-    entityId: placementId,
-    after: patch,
-  });
-}
-
-/** Deletes one shop-page creative. */
-export async function deleteShopAd(placementId: string): Promise<void> {
-  await writeAwaited("delete", `/ads/campaigns/${encodeURIComponent(placementId)}`);
-  await refreshHeroCampaigns();
-  audit({ action: "AD_CAMPAIGN_DELETE", entity: "ads.campaigns", entityId: placementId });
-}
-
-/** Persists the explicit STORE_TOP play order for one shop. */
-export async function reorderShopAds(sellerId: string, storeId: string, ids: string[]): Promise<void> {
-  await writeAwaited("post", "/ads/campaigns/reorder", { sellerId, storeId, ids });
-  await refreshHeroCampaigns();
-  audit({ action: "AD_CAMPAIGN_REORDER", entity: "ads.campaigns", entityId: storeId, after: { ids } });
-}
-
-/** Reports an abusive hero ad (`POST /ads/campaigns/{id}/report`): optimistic + awaited with rollback. */
-export function reportHeroAd(placementId: string): void {
-  const before = state().heroCampaigns;
-  state().set((s) => ({
-    heroCampaigns: s.heroCampaigns.map((c) =>
-      c.placementId === placementId ? { ...c, reports: (c.reports ?? 0) + 1 } : c,
-    ),
-  }));
-  pushWrite(
-    "Hero campaign report",
-    "post",
-    `/ads/campaigns/${encodeURIComponent(placementId)}/report`,
-    {},
-    () => state().set(() => ({ heroCampaigns: before })),
-  );
-  audit({ action: "AD_CAMPAIGN_REPORT", entity: "ads.campaigns", entityId: placementId, after: { reports: 1 } });
-}
-
-/** Moderates one hero placement (admin): takedown (REJECTED + reason) or restore (LIVE). */
-export function setHeroCampaignStatus(placementId: string, status: AdStatus, reason?: string): void {
-  const before = state().heroCampaigns;
-  state().set((s) => ({
-    heroCampaigns: s.heroCampaigns.map((c) =>
-      c.placementId === placementId
-        ? { ...c, status, takedownReason: status === "REJECTED" ? (reason ?? "") : undefined }
-        : c,
-    ),
-  }));
-  pushWrite(
-    "Hero campaign update",
-    "put",
-    `/ads/campaigns/${encodeURIComponent(placementId)}/status`,
-    { status, reason },
-    () => state().set(() => ({ heroCampaigns: before })),
-  );
-  audit({ action: `AD_CAMPAIGN_${status}`, entity: "ads.campaigns", entityId: placementId, after: { status, reason } });
 }
 
 /* ------------------------------ district admins ----------------------------- */

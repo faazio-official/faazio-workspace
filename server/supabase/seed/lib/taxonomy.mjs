@@ -4,8 +4,8 @@
  * The source of truth for the MART + PHARMA `taxonomy.categories` rows on a fresh deploy: the
  * migration `0067_categories.sql` embeds the same rows, and `generate.mjs` emits them into
  * `0001_seed.sql`. Ids are the legacy `@data/categories/masterCategories.ts` ids
- * (`cat_*` / `sg_*` / `sub_*`) so `CATEGORY_TOP` ad targeting and drill-in deep links stay
- * stable. FOOD is migration-owned (0139 → 0140 → 0143) and must not be listed here — see the
+ * (`cat_*` / `sg_*` / `sub_*`) so drill-in deep links and historical ad rows stay stable
+ * (`CATEGORY_TOP` ad targeting was removed in `0152`). FOOD is migration-owned (0139 → 0140 → 0143) and must not be listed here — see the
  * note where the FOOD block used to be. See docs/architecture/db-schema.md §12.30.
  */
 export const TAXONOMY_CATEGORIES = [

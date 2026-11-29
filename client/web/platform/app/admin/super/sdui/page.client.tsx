@@ -19,8 +19,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import { usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
 import { saveSduiLayoutHome } from "@/lib/api";
-import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
-import type { SduiBanner, SduiCampaign, SduiSection } from "@/data/types";
+import type { SduiCampaign, SduiSection } from "@/data/types";
 
 /** Comma/newline separated id list -> trimmed, non-empty ids. */
 function parseIds(value: string): string[] {
@@ -28,27 +27,6 @@ function parseIds(value: string): string[] {
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-/**
- * Uploads a banner image and returns the **resolved public Storage URL** (not the object key), so
- * the mobile app can render it directly from the ID-only doc. In seed mode (no Supabase Storage)
- * the uploader yields a data URL, which is far too large for the bounded SDUI doc — reject it and
- * tell the admin to paste a hosted URL instead.
- */
-async function uploadBannerImage(file: File): Promise<string | null> {
-  try {
-    const key = await uploadProductImage(file);
-    const url = resolveImage(key);
-    if (!url || url.startsWith("data:") || url.startsWith("blob:")) {
-      toast.error("Image uploads need Supabase Storage configured. Paste a hosted image URL instead.");
-      return null;
-    }
-    return url;
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : "That image could not be uploaded.");
-    return null;
-  }
 }
 
 function SuperSdui() {
@@ -65,17 +43,6 @@ function SuperSdui() {
 
   const patch = (id: string, next: Partial<SduiSection>) => {
     setDraft((rows) => rows.map((s) => (s.id === id ? { ...s, ...next } : s)));
-    setDirty(true);
-  };
-
-  const patchBanner = (sectionId: string, bannerId: string, next: Partial<SduiBanner>) => {
-    setDraft((rows) =>
-      rows.map((s) =>
-        s.id === sectionId
-          ? { ...s, banners: (s.banners ?? []).map((b) => (b.id === bannerId ? { ...b, ...next } : b)) }
-          : s,
-      ),
-    );
     setDirty(true);
   };
 
@@ -104,12 +71,12 @@ function SuperSdui() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="App content (SDUI)"
-        description="Server-driven home layouts the mobile app renders at runtime. Publishing bumps the live version (Mongo sdui_layouts) and the app picks it up on its next poll."
+        title="App layout"
+        description={`Rails and product picks the customer app reads, in display order. Posters live on Banners.${layout ? ` v${layout.version} · ${formatDateTime(layout.updatedAt)}` : ""}`}
       />
 
       <SectionCard
-        title="Home layout"
+        title={`${draft.length} sections`}
         actions={
           <div className="flex items-center gap-1.5">
             <ComponentHelp id="publish-button" label="About publishing the layout" />
@@ -119,13 +86,6 @@ function SuperSdui() {
           </div>
         }
       >
-        {layout ? (
-          <p className="mb-3 text-sm text-muted-foreground">
-            Locale <span className="num">{layout.locale}</span>, version {layout.version}, updated{" "}
-            {formatDateTime(layout.updatedAt)}, {draft.length} sections. Ids reference catalog
-            products / directory stores (ID-only).
-          </p>
-        ) : null}
         <DataShell
           loading={loading}
           isEmpty={draft.length === 0}
@@ -152,12 +112,7 @@ function SuperSdui() {
                     <ComponentHelp id="section-product-ids" label="About the product ids" />
                   </span>
                 </TableHead>
-                <TableHead className="w-32">
-                  <span className="inline-flex items-center gap-1.5">
-                    Refs
-                    <ComponentHelp id="section-refs" label="About the references" />
-                  </span>
-                </TableHead>
+                <TableHead className="w-24 text-right">Rows</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -181,78 +136,17 @@ function SuperSdui() {
                         placeholder="md-1, md-2, …"
                       />
                     </TableCell>
-                    <TableCell className="align-top text-xs text-muted-foreground">
-                      {s.storeIds?.length ? <div>{s.storeIds.length} stores</div> : null}
-                      {s.chips?.length ? <div>{s.chips.length} chips</div> : null}
-                      {s.banners?.length ? <div>{s.banners.length} banners</div> : null}
-                      {s.campaigns?.length ? <div>{s.campaigns.length} campaigns</div> : null}
+                    <TableCell className="num align-top text-right text-xs text-muted-foreground">
+                      {s.storeIds?.length || s.campaigns?.length || "—"}
                     </TableCell>
                   </TableRow>
-                  {s.banners?.length ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="bg-muted/30">
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-1.5">
-                            <p className="text-xs font-medium text-muted-foreground">
-                              {s.id} banners (image + copy; prices are always joined from the catalog)
-                            </p>
-                            <ComponentHelp id="banner-editor" label="About the banner editor" />
-                          </div>
-                          {s.banners.map((b) => (
-                            <div
-                              key={b.id}
-                              className="grid grid-cols-1 gap-2 rounded border border-border p-2 md:grid-cols-4"
-                            >
-                              <div className="num self-center text-xs text-muted-foreground">{b.id}</div>
-                              <Input
-                                value={b.title}
-                                onChange={(e) => patchBanner(s.id, b.id, { title: e.target.value })}
-                                aria-label={`${b.id} title`}
-                                placeholder="Title"
-                              />
-                              <Input
-                                value={b.subtitle ?? ""}
-                                onChange={(e) => patchBanner(s.id, b.id, { subtitle: e.target.value })}
-                                aria-label={`${b.id} subtitle`}
-                                placeholder="Subtitle"
-                              />
-                              <div className="flex items-center gap-2">
-                                <Input
-                                  value={b.imageUrl ?? ""}
-                                  onChange={(e) => patchBanner(s.id, b.id, { imageUrl: e.target.value })}
-                                  aria-label={`${b.id} image url`}
-                                  placeholder="Image URL"
-                                />
-                                <label className="cursor-pointer whitespace-nowrap text-xs text-primary hover:underline">
-                                  Upload
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    onChange={async (e) => {
-                                      const file = e.target.files?.[0];
-                                      e.target.value = "";
-                                      if (!file) return;
-                                      const url = await uploadBannerImage(file);
-                                      if (url) patchBanner(s.id, b.id, { imageUrl: url });
-                                    }}
-                                  />
-                                </label>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
                   {s.campaigns?.length ? (
                     <TableRow>
                       <TableCell colSpan={4} className="bg-muted/30">
                         <div className="space-y-2">
                           <div className="flex items-center gap-1.5">
                             <p className="text-xs font-medium text-muted-foreground">
-                              {s.id} campaigns (vendor store + catalog product ids; title/price are joined
-                              from the directory/catalog on <span className="num">GET /home/campaigns</span>)
+                              {s.id} campaigns
                             </p>
                             <ComponentHelp id="campaign-editor" label="About the campaign editor" />
                           </div>
@@ -266,7 +160,7 @@ function SuperSdui() {
                                 value={c.storeId}
                                 onChange={(e) => patchCampaign(s.id, c.id, { storeId: e.target.value })}
                                 aria-label={`${c.id} store id`}
-                                placeholder="store-abc123"
+                                placeholder="Store id"
                               />
                               <Input
                                 type="number"
@@ -279,7 +173,7 @@ function SuperSdui() {
                                   })
                                 }
                                 aria-label={`${c.id} carousel`}
-                                placeholder="Carousel 1|2"
+                                placeholder="Carousel"
                               />
                               <Textarea
                                 value={c.productIds.join(", ")}
@@ -288,7 +182,7 @@ function SuperSdui() {
                                   patchCampaign(s.id, c.id, { productIds: parseIds(e.target.value) })
                                 }
                                 aria-label={`${c.id} product ids`}
-                                placeholder="fm-m1, fm-m2, …"
+                                placeholder="Product ids"
                               />
                             </div>
                           ))}

@@ -5,7 +5,8 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
 import MartImage from './MartImage';
 import AddToCartControl from '@/components/shared/AddToCartControl';
-import { brandRamp, neutral } from '@/theme/brandTokens';
+import { neutral } from '@/theme/brandTokens';
+import { ADD_CONTROL } from '@/theme/tokens';
 
 interface MartDealCardProps {
   image: string;
@@ -64,8 +65,9 @@ const MartDealCard = memo(function MartDealCard({
               onAdd={onAdd}
               onIncrement={onIncrement}
               onDecrement={onDecrement}
-              accent={brandRamp.MART.deep}
-              onAccent={brandRamp.MART.onDeep}
+              accent={ADD_CONTROL.border}
+              onAccent={ADD_CONTROL.text}
+              variant="outline"
               compact
               label={name}
               style={styles.addControl}

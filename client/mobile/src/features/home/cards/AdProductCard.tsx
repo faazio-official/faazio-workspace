@@ -3,28 +3,41 @@ import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import type { Product } from '@data/types';
 import AdLabelBadge from '@/components/shared/AdLabelBadge';
+import AddToCartControl from '@/components/shared/AddToCartControl';
 import MartImage from '@/features/ecommerce/components/mart-home/MartImage';
 import AppText from '@/components/AppText';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { ADD_CONTROL } from '@/theme/tokens';
+import { parentRamp } from '@/theme/brandTokens';
 
 interface AdProductCardProps {
   product: Product;
   width?: number;
+  /** Cart line quantity (0 = not added). */
+  quantity?: number;
   onPress?: (product: Product) => void;
+  onAdd?: (product: Product) => void;
+  onIncrement?: () => void;
+  onDecrement?: () => void;
 }
 
 /**
  * Minimal, presentational ad product card — deliberately modeled on `MartDealCard`,
  * NOT `ProductCardBase`. Ad impressions: a big **square** image with only the 'AD'
- * pill (bottom-right), a 2-line title, slashed grey MRP + bold black price. No plus
- * button, no badge, no rating, no stepper. The whole card is the tap target. Stretches
+ * pill (bottom-right), a 2-line title, slashed grey MRP + bold black price and the
+ * shared Add pill (white fill, blue border and label) that becomes a stepper once
+ * the line exists. No badge, no rating. The card body is the tap target. Stretches
  * to fill its row (`flex: 1`) unless a fixed `width` is supplied.
  */
 const AdProductCard = memo(function AdProductCard({
   product,
   width,
+  quantity = 0,
   onPress,
+  onAdd,
+  onIncrement,
+  onDecrement,
 }: AdProductCardProps) {
   const language = useLanguageStore((s) => s.language);
   const name = localizedName(product, language);
@@ -50,11 +63,27 @@ const AdProductCard = memo(function AdProductCard({
         {name}
       </AppText>
 
-      <View style={styles.priceRow}>
-        {hasDiscount ? (
-          <AppText style={styles.originalPrice}>₹{product.originalPrice}</AppText>
+      <View style={styles.footer}>
+        <View style={styles.priceRow}>
+          {hasDiscount ? (
+            <AppText style={styles.originalPrice}>₹{product.originalPrice}</AppText>
+          ) : null}
+          <AppText style={styles.price}>₹{product.price}</AppText>
+        </View>
+        {onAdd ? (
+          <AddToCartControl
+            quantity={quantity}
+            onAdd={() => onAdd(product)}
+            onIncrement={onIncrement}
+            onDecrement={onDecrement}
+            accent={ADD_CONTROL.border}
+            onAccent={ADD_CONTROL.text}
+            variant="outline"
+            addedAccent={parentRamp.base}
+            compact
+            label={name}
+          />
         ) : null}
-        <AppText style={styles.price}>₹{product.price}</AppText>
       </View>
     </TouchableOpacity>
   );
@@ -94,14 +123,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1E2022',
     lineHeight: ms(15),
-    marginTop: vs(8),
+    marginTop: vs(4),
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: hs(4),
+    rowGap: vs(4),
+    marginTop: vs(4),
   },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     flexWrap: 'wrap',
     gap: hs(5),
-    marginTop: vs(6),
+    flexShrink: 1,
   },
   originalPrice: {
     fontSize: ms(11),

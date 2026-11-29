@@ -1,8 +1,8 @@
 import { parentRamp } from '@/theme/brandTokens';
 /** Shared colour tokens for the Payment Options screen. */
 export const BRAND = {
-  /** Light gray screen background. */
-  screenBg: '#F3F4F6',
+  /** White screen background. */
+  screenBg: '#FFFFFF',
   /** Ink / primary text. */
   ink: '#111827',
   /** Selected / pay accent. */

@@ -59,6 +59,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     columnGap: HOME_GRID_GAP,
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
   },
 });

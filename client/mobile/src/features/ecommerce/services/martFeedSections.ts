@@ -2,10 +2,13 @@
  * Mart home feed section registry — the single paid/organic contract for `FaMartScreen`.
  *
  * The Mart feed is a fixed, ordered set of sections. Each is either **paid** (fed by the ad-server
- * through `CampaignHero`/`SponsoredRail`, always AD-labelled, with closed-loop impression/click
- * events) or **organic** (catalog/SDUI-resolved merchandising, never labelled as paid). Keeping the
- * order + classification in one place means no future section can be added as "paid" without a
- * placement, and the docs (`PAGE_CATALOG.md` §2, `mobile-app.md`) have a single source to point at.
+ * through `SponsoredRail`, always AD-labelled, with closed-loop impression/click events) or
+ * **organic** (SDUI/catalog-resolved merchandising, never labelled as paid). Keeping the order +
+ * classification in one place means no future section can be added as "paid" without a placement,
+ * and the docs (`PAGE_CATALOG.md` §2, `mobile-app.md`) have a single source to point at.
+ *
+ * The hero is **organic**: since migration `0153` the SDUI control plane owns every customer banner
+ * (`SduiHeroBand` → `GET /sdui/layout`), so there is no `MART_HERO` ad placement left to buy.
  *
  * The footer ("Local Vendors Near You") is part of the registry for documentation completeness but
  * is rendered as the list footer, not a scrollable section — hence it is excluded from
@@ -16,15 +19,15 @@ export type MartSectionKind = 'paid' | 'organic';
 export interface MartFeedSection {
   id: string;
   kind: MartSectionKind;
-  /** Paid placement served by the ad-server (`GET /ads/hero|live`); absent for organic sections. */
+  /** Paid placement served by the ad-server (`GET /ads/live`); absent for organic sections. */
   placement?: string;
   /** Human label (docs / dev assertions). */
   label: string;
 }
 
-/** Ordered feed sections. Paid first (hero), then paid shelf, then the organic rails + footer. */
+/** Ordered feed sections: the SDUI hero, then the paid shelf, then the organic rails + footer. */
 export const MART_FEED_SECTIONS: readonly MartFeedSection[] = [
-  { id: 'hero', kind: 'paid', placement: 'MART_HERO', label: 'Hero carousel' },
+  { id: 'hero', kind: 'organic', label: 'Hero banner' },
   {
     id: 'sponsoredShowcase',
     kind: 'paid',

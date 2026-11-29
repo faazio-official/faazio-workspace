@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import OverlayHost from '@/components/shared/OverlayHost';
 import { DeliveryPartnerNavigator } from './features/delivery-partner/DeliveryPartnerNavigator';
 import { deliveryNavigationRef } from './features/delivery-partner/navigationRef';
 import { flushPendingDeliveryOffer } from './services/deliveryLinks';
@@ -77,7 +78,7 @@ export default function DeliveryPartnerApp() {
   }, [ready, isAuthenticated]);
 
   if (!ready || !fontsLoaded) {
-    return <SplashFallback variant="royal" />;
+    return <SplashFallback />;
   }
 
   return (
@@ -95,6 +96,7 @@ export default function DeliveryPartnerApp() {
           <DeliveryPartnerNavigator />
         </NavigationContainer>
       </Layout>
+      <OverlayHost />
     </SafeAreaProvider>
   );
 }

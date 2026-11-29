@@ -49,8 +49,9 @@ Vite reference (all 3 consoles).
 menus, orders, prescriptions, returns, reviews, payments, analytics, support, settings,
 onboarding. This is where paid hero campaigns (`seller/ads` wizard) and organic offers are authored.
 The campaign wizard's **what→where** placements map 1:1 to the paid mobile surfaces documented in
-`PAGE_CATALOG.md` §2.5/§2.6: `MART_HERO`/`FOOD_HERO` (house hero carousels) and `STORE_TOP`
-(restaurant profile band), so a seller target resolves to the same slot the shopper sees.
+`PAGE_CATALOG.md` §2.5/§2.6: `MART_HERO`/`FOOD_HERO` (house hero carousels) — the former `STORE_TOP`
+restaurant-profile band was removed in `0152`, so a seller target now resolves to an app-wide hero
+or a product rail only.
 
 **Mobile shell.** Below `lg`, the admin console (`AdminShell`) hides its desktop sidebar and shows the
 shared `MobileNavDrawer` — a touch-friendly, grouped nav drawer with active-route tones that closes on
@@ -272,7 +273,7 @@ A separate **connectivity** layer (`src/lib/connectivityStore.ts`, `navigator.on
 | `seller/hub` | Business Hub — feed / sales / funnel / service quality / kitchen tabs, "Today so far", shop health, promo banner, setup checklist | all |
 | `seller/notifications` | live inbox from `GET /notifications` (`useNotifications`) with persisted read/mark-all-read; rows deep-link via `data.deepLink` or kind (orders, products, prescriptions) | all |
 | `seller/outlet-info` | read-only shop profile from `GET /seller/stores` (address + map link, hours, delivery time, links to stores/reviews/settings) | all |
-| `seller/ads` | hero CampaignWizard (what→where→creative→when→review) + campaign list/KPIs — includes the `PHARMA_HERO` (Pharma home), `CATEGORY_TOP` (Pharma/mart category drill-in) and `STORE_TOP` (Pharma medical shop / mart vendor) placements | all |
+| `seller/ads` | product-rail campaigns only (`HOME_TOP` / `SPONSORED_SHOWCASE` / `SECTOR_RAIL`) + campaign KPIs and the rail request list. The storefront `STORE_TOP` playlist and the `CATEGORY_TOP` category picker were **removed** on 2026-11-29 (migration `0152`); the wizard now offers the four hero banners it can still be used for only as a placeholder, because banners are authored by the super admin | all |
 | `seller/products` | catalog list — seller products+stock hydrate from `GET /seller/pricing` + `GET /seller/inventory` | all |
 | `seller/products/new` | create listing — sector fixed from registration, store picked from the seller's own `GET /seller/stores`, category from the **approved GST category master**, no MRP/ETA inputs, live seller "What you keep" deduction preview (platform fee, platform GST, TCS, TDS); submit persists through `POST /seller/products` (seed mode keeps the local demo path) | all |
 | `seller/products/[id]/edit` | listing editor — name/desc/category persisted via `PUT /seller/products/{id}`, photos via the media link, `upsertPrice` for money; delete soft-deletes into the trash; no MRP field, GST note | all |
@@ -315,8 +316,9 @@ A separate **connectivity** layer (`src/lib/connectivityStore.ts`, `navigator.on
 | --- | --- |
 | `admin/super` | global dashboard — KPI strip + **district matrix** (sellers and active-admin coverage for all 42 TN/PY districts, uncovered-only filter) |
 | `admin/super/orders` · `admin/super/orders/[id]` | **all orders** board — every order across all districts/states (`GET /admin/orders`, filters status/seller/store/state/q/from-to) with real customer name/phone; drill-in `GET /admin/orders/{id}` (line items + delivery rider) plus a super-admin **status override** (`PUT /admin/orders/{id}/status`) for the "customer called" flow |
-| `admin/super/ads` | live ad monitor (Live/Reported/CTR; Takedown/Restore) |
-| `admin/super/sdui` | Home/Mart/Food/Pharma SDUI layout editor (sections, productIds, hero banners incl. `pharmaHero`/`pharmaPopular`/`pharmaEssentials`) |
+| `admin/super/ads` | live ad **moderation** monitor (Live/Reported/CTR; Takedown/Restore) for hero campaigns + rail slot approve/reject |
+| `admin/super/banners` | **banner authoring** — pick a surface (Home / Mart / Food / Pharma), upload the 16:9 poster, headline/subtitle/CTA/optional coupon, optional start–end window, preview + "what ships now", then publish. Writes the control-plane `HERO_PROMO_BANNER` widget (`POST /admin/sdui/layouts/publish`) and mirrors it into the matching SDUI house fallback (`PUT /admin/sdui/home`). Sellers cannot buy banners |
+| `admin/super/sdui` | Home/Mart/Food/Pharma SDUI layout editor (sections, productIds, house fallback banners, campaigns) |
 | `admin/super/layouts` | **SDUI layout control plane** (`0148`): vertical/screen/district selector (PAN_INDIA fallback), fixed-slot map with keyboard-accessible reorder, JSON Import validated by Zod (strict schema 1.2), **Download UI** export, live phone-frame preview with a server-clock countdown, and a version timeline with one-click **Rollback** — every write hits `POST /admin/sdui/layouts/publish`/`rollback`, which flushes the `sdui:screen:*` Valkey keys |
 | `admin/super/festival` · `admin/super/coupons` | promo authority |
 | `admin/super/products` · `admin/super/sellers` | catalog/seller authority — the products board is the **global catalog**: a Listed (`ACTIVE`) / Requested (`PENDING_REVIEW`) / Deleted switch, search + sector filters, a per-row *View details* dialog with the full seller submission, Accept/Reject with confirmation, and a Deleted trash (7-day) with Restore + Delete forever (`DELETE /seller/products/{id}/permanent`) (see `docs/user-interaction-workflow/seller/web-portal/super-admin-products.md`); the seller list links into the shared KYC review detail and shows the platform fee |
@@ -606,19 +608,17 @@ shown in portal lists (the Tamil name renders as a secondary line once authored)
 
 ### Home SDUI publish (`admin/super/sdui`)
 
-The **App content (SDUI)** page is the control surface for the Home feed. It hydrates the raw
-ID-only layout from `GET /admin/sdui/home` (super-admin only) and publishes edits through
+The **App layout** page is the control surface for the customer app's section rails. It hydrates the
+raw ID-only layout from `GET /admin/sdui/home` (super-admin only) and publishes edits through
 `saveSduiLayoutHome` → `PUT /admin/sdui/home` (`pushWrite`, optimistic with rollback). The gateway
 (`internal/sdui` → `reco.Repo.SaveHome`) bumps `sdui_layouts.version`, purges the compiled-feed
 cache and audits `SDUI_PUBLISH`, so the mobile `GET /sdui/home` recompiles on its next poll with no
-app release. The page edits section titles and `productIds` (id-only refs to `catalog.products`);
-`storeIds`/`chips` are shown read-only. Sections that carry editorial hero `banners` (the Mart
-`martHero` and Food `foodHero` rails) render an inline banner editor (title/subtitle/image per
-banner) — images are display copy only, never money. Each banner image accepts a hosted URL or a direct upload, stored as
-the **resolved public Storage URL** (`uploadProductImage` → `resolveImage`) because the mobile app
-renders the doc value directly; in seed mode (no R2) the data-URL fallback is rejected
-so the bounded ID-only doc never bloats. The portal's `SduiSection`/`SduiBanner`/`SduiLayout` types
-mirror the gateway `contracts` doc so a published layout round-trips without remapping.
+app release. The page edits section titles and `productIds` (id-only refs to `catalog.products`) and
+the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. It deliberately holds
+**no** poster editor: every customer hero banner is authored on `admin/super/banners`
+(`HERO_PROMO_BANNER` on the SDUI control plane), so a poster has one owner and one pipeline. The
+portal's `SduiSection`/`SduiBanner`/`SduiLayout` types mirror the gateway `contracts` doc so a
+published layout round-trips without remapping.
 
 ### Seller hero campaigns (`seller/ads`, `admin/super/ads`)
 
@@ -626,25 +626,15 @@ The seller **Ads** page owns the **self-serve** hero creative surface (`ads.camp
 a five-step `CampaignWizard` (**what → where → creative → when → review**) replaces the old
 approval-gated flow. Step 1 picks a target scoped to the seller (Products / Dishes / My Stores, read
 from the hydrated `useProducts`/`useMenus`/`useStores` slices — only the seller's own
-products hydrate (`GET /seller/pricing`), never the full catalog). The target's sub-app + type drive the allowed placements
-(`GET /ads/placements` `eligiblePlacementsFor` over the DB `ads.placements.apps`/`target_types`), so a Mart item can
-only be bought on Mart surfaces + the cross-app `HOME_HERO` (Food/Pharma get their own hosts). A Pharma
-seller targets their `sector='PHARMA'` products/stores the same way — the app is read **per selected
-row**, not per tab, so no separate "Pharma" tab is needed and `PHARMA_HERO`/`CATEGORY_TOP`/`STORE_TOP`
-appear for them; each
-option shows the row's `reachNote` from `ads.placements`, `CATEGORY_TOP` adds a category picker
-(active top-level categories from `/categories?app=&top_level=true`, `taxonomy.categories`) and `STORE_TOP` auto-scopes to the target's store (for a FOOD **Dish** target the gateway
-resolves the dish's `venueId` as a restaurant venue via `ResolveOwnedTarget(..., "VENUE", …)`, so a
-restaurant header is reachable from the Dish tab — there is no separate VENUE target tab). Step 3 edits title (≤40), subtitle (≤60), a 16:9
-poster (hosted URL or upload, stored as the **resolved public URL** — same rule as the SDUI banner
-leaf; the gateway rejects external hosts) and a CTA, with a phone-frame preview. Step 5 posts
-`requestHeroCampaign` → `POST /ads/campaigns` (`pushWrite`, optimistic **`LIVE`** one-row-per-placement
-with rollback — no admin approval; the server machine-checks ownership/placement/creative/cap).
-"My campaigns" and the rail "Product rails" tables read `useHeroCampaigns`/`useAdSlots` with rolled-up
-KPIs. `admin/super/ads` is now a **live monitor** (no approval queue): KPIs Live / Reported / CTR, and
-per row either **Takedown** (`setHeroCampaignStatus` → `PUT /ads/campaigns/{id}/status` with a reason)
-or **Restore**. `sync.ts` hydrates the `heroCampaigns` slice from `GET /ads/campaigns` (auth-scoped);
-`reportHeroAd` posts a user abuse report.
+products hydrate (`GET /seller/pricing`), never the full catalog).
+
+**Rails only since `0153`.** The seller `ads` page shows the seller's product-rail placements and
+rolled-up KPIs; the five-step hero wizard (`CampaignWizard`) was deleted together with the
+`/ads/campaigns*` routes and the `heroCampaigns` store slice. A seller cannot create a banner: every
+banner on Home, Mart, Food and Pharma is published by Faazio from the super-admin console.
+`admin/super/ads` is a **rail live monitor** — placement, seller, product, impressions, CTR, status,
+with Approve/Reject (`setAdStatus` → `PUT /ads/slots/{id}`). Banner moderation no longer exists here;
+the authoring/monitoring surface is `/admin/super/banners`.
 
 ### Pharma quote → READY reveal (`seller/prescriptions`)
 

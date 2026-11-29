@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
   RefreshControl,
   StyleSheet,
   TouchableOpacity,
@@ -13,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, ChevronLeft, Percent, X } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
@@ -236,7 +236,7 @@ export function FeeChangeRequestsScreen({ navigation }: Props) {
         />
       )}
 
-      <Modal visible={!!rejecting} transparent animationType="fade" onRequestClose={() => setRejecting(null)}>
+      <OverlaySurface visible={!!rejecting} onRequestClose={() => setRejecting(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <AppText style={styles.modalTitle}>Reject request</AppText>
@@ -270,7 +270,7 @@ export function FeeChangeRequestsScreen({ navigation }: Props) {
             </View>
           </View>
         </View>
-      </Modal>
+      </OverlaySurface>
     </View>
   );
 }

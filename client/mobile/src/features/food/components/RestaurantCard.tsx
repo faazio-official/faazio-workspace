@@ -104,6 +104,8 @@ const styles = StyleSheet.create({
     marginBottom: vs(12),
     borderRadius: ms(14),
     backgroundColor: foodTheme.card,
+    borderWidth: 1,
+    borderColor: foodTheme.cardBorder,
   },
   card: {
     flexDirection: 'row',

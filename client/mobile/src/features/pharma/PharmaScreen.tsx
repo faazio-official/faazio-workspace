@@ -23,10 +23,8 @@ import { runAuthGate } from '@/services/authGate';
 import type { PharmaPopularMedicine, PharmaQuickReorderItem } from './types';
 import { quickReorderToProduct } from './services/pharmaService';
 
-import PharmaHeroBanner from './components/pharma-home/PharmaHeroBanner';
-import CampaignHero from '@/components/shared/CampaignHero';
-import { openHeroTarget } from '@/services/adsTarget';
-import { gateway, type HeroAd, type ProductView } from '@/services/api/GatewayClient';
+import { HouseHero, SduiHeroBand } from '@/components/sdui';
+import { gateway, type ProductView } from '@/services/api/GatewayClient';
 import { effectivePrice, useActiveDiscounts, withActiveDiscounts } from '@/services/pricing';
 import QuickReorderRail from './components/pharma-home/QuickReorderRail';
 import TopOffersRail from './components/pharma-home/TopOffersRail';
@@ -291,18 +289,6 @@ export function PharmaScreen({
     navigation.navigate('MedicalShopDetails', { storeId: store.id });
   };
 
-  /** Paid PHARMA_HERO tap-through — product → PDP, store → medical shop. */
-  const handlePharmaHeroPress = (ad: HeroAd) => {
-    void openHeroTarget(ad, {
-      onProduct: (product) => {
-        if (onProductClick) onProductClick(product);
-        else navigation.navigate('ProductDetail', { product });
-      },
-      onStore: (store) => navigation.navigate('MedicalShopDetails', { storeId: store.id }),
-      onVenue: (store) => navigation.navigate('MedicalShopDetails', { storeId: store.id }),
-    });
-  };
-
   const searchView = (
     <View style={styles.searchContainer}>
       <View style={styles.searchHeaderRow}>
@@ -357,11 +343,15 @@ export function PharmaScreen({
           <AppRefreshControl refreshing={refreshing} onRefresh={refresh} />
         }
       >
-        <CampaignHero placement="PHARMA_HERO" app="PHARMA" onPress={handlePharmaHeroPress} />
-        <PharmaHeroBanner
-          banner={feed.heroBanners[0]}
-          couponCode={feed.heroCouponCode}
-          onOrderNow={() => { setSelectedCategoryId('vitamin'); setCurrentView('CATEGORY_PRODUCTS'); }}
+        <SduiHeroBand
+          vertical="pharma"
+          fallback={feed.heroBanners.length ? <HouseHero banners={feed.heroBanners} app="PHARMA" /> : null}
+          onProduct={(product) => {
+            if (onProductClick) onProductClick(product);
+            else navigation.navigate('ProductDetail', { product });
+          }}
+          onStore={(store) => navigation.navigate('MedicalShopDetails', { storeId: (store as { id: string }).id })}
+          onVenue={(venue) => navigation.navigate('MedicalShopDetails', { storeId: (venue as { id: string }).id })}
         />
         {feed.quickReorder.length > 0 ? (
           <QuickReorderRail
@@ -640,7 +630,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(12),
     paddingBottom: vs(10),
   },
@@ -655,7 +645,7 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   searchContent: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: SPACE.SECTION,
   },
   productsGrid: {
@@ -688,7 +678,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(12),
     paddingBottom: vs(8),
   },  backBtn: {
@@ -730,7 +720,7 @@ const styles = StyleSheet.create({
   catProductsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(12),
   },
   categoryLoading: {

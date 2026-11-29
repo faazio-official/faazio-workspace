@@ -87,7 +87,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(8),
   },
   titleRow: {
@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
   },
   chips: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(8),
     alignItems: 'center',
   },

@@ -1,7 +1,8 @@
 import React, { memo } from 'react';
 import { View, ScrollView, StyleSheet } from 'react-native';
-import { hs, vs, ms } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
+import { hs, ms } from '@/utils/responsive';
+import { GUTTER, SPACE } from '@/theme/spacing';
+import { neutral } from '@/theme/brandTokens';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { usePricedProducts } from './common';
@@ -17,17 +18,14 @@ interface RecentlyViewedRailSectionProps extends SectionProps {
 }
 
 function RecentlyViewedRailSection({
-  title, products, accent, appBrand,
+  title, products, appBrand,
   onProductClick, quantityOf, onAddToCart, onUpdateQuantity,
 }: RecentlyViewedRailSectionProps) {
   const priced = usePricedProducts(products);
   return (
     <>
       <View style={styles.header}>
-        <View style={styles.titleGroup}>
-          <View style={[styles.dot, { backgroundColor: accent }]} />
-          <AppText style={styles.title}>{title}</AppText>
-        </View>
+        <AppText style={styles.title} numberOfLines={1}>{title}</AppText>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {priced.map((product) => {
@@ -64,28 +62,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: GUTTER,
     marginTop: SPACE.BLOCK,
     marginBottom: SPACE.BLOCK,
   },
-  titleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dot: {
-    width: vs(6),
-    height: vs(6),
-    borderRadius: ms(3),
-    marginRight: hs(6),
-  },
   title: {
     fontSize: ms(17),
-    fontWeight: '900',
-    color: '#334155',
-    letterSpacing: 0.3,
+    fontWeight: '800',
+    color: neutral.ink,
+    letterSpacing: 0.2,
   },
   scroll: {
-    paddingLeft: hs(16),
+    paddingLeft: GUTTER,
     paddingRight: hs(4),
     paddingBottom: SPACE.BLOCK,
   },

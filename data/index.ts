@@ -163,7 +163,7 @@ export {
 } from './accounts/profile';
 export type { ProfileRow, MembershipRow, OrderStatusRow, NavRowGroup, DetailsTable } from './accounts/profile';
 
-export { homeSdui, sduiSectionOrder, getSduiSection } from './home/sdui';
+export { homeSdui, sduiSectionOrder, getSduiSection, sduiPosterFallbacks } from './home/sdui';
 export type { SduiSection } from './home/sdui';
 
 export { seedCartItems, seedFavorites, seedLocation } from './home/seeds';

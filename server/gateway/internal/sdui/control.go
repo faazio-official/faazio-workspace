@@ -26,24 +26,27 @@ const LayoutTTLSeconds = 60
 // MaxPayloadBytes caps a stored payload (jsonb).
 const MaxPayloadBytes = 256 * 1024
 
-// Verticals are the app verticals a layout can target.
-var Verticals = []string{"home", "food", "mart", "grocery", "pharma"}
+// Verticals are the customer surfaces a layout can target. `grocery` was folded into Mart and
+// never had a renderer, so it is not a publishable scope.
+var Verticals = []string{"home", "mart", "food", "pharma"}
 
-// Screens are the SDUI screens a layout can target.
-var Screens = []string{"home", "category_landing"}
+// Screens are the SDUI screens a layout can target. Only `home` has a client renderer; a
+// `category_landing` layout would be stored and never shown, so it is not accepted.
+var Screens = []string{"home"}
 
-// Slots are the fixed slots a widget may occupy on a screen.
-var Slots = []string{"top_header_theme", "hero_banner", "quick_filter_pills", "spotlight_rail"}
+// Slots are the fixed slots a widget may occupy on a screen. A banner layout uses `hero_banner`.
+var Slots = []string{"hero_banner"}
 
-// WidgetTypes are the renderer-registered widget types (see WidgetRenderer.tsx on mobile).
-var WidgetTypes = []string{"HERO_PROMO_BANNER", "SPOTLIGHT_RAIL", "QUICK_FILTER_PILLS", "OFFER_STRIP"}
+// WidgetTypes are the renderer-registered widget types. Only the promo hero has a renderer (see
+// components/sdui/SduiHeroCard.tsx); rail/pill/strip types were never implemented on the client.
+var WidgetTypes = []string{"HERO_PROMO_BANNER"}
 
 var (
 	hexColorRe   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	widgetIDRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{2,63}$`)
 	couponRe     = regexp.MustCompile(`^[A-Z0-9]{3,24}$`)
 	aspectRatios = map[string]bool{"16:10": true, "16:9": true, "1:1": true, "4:3": true, "3:2": true, "2:3": true, "9:16": true}
-	mediaKinds   = map[string]bool{"image": true, "lottie": true, "video": true}
+	mediaKinds   = map[string]bool{"image": true} // lottie/video had no client player
 	expireActs   = map[string]bool{"SWAP_TO_FALLBACK": true, "LOCK_OVERLAY": true}
 	actionTypes  = map[string]bool{"DEEP_LINK": true, "NONE": true}
 	statusStyles = map[string]bool{"light": true, "dark": true}

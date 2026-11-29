@@ -1,3 +1,22 @@
+# W109 — Ads split: SDUI banners (super admin) vs product rails (seller)
+
+**Status:** 🟢 complete. Banners are SDUI-only on all four surfaces; `CATEGORY_TOP` + `STORE_TOP`
+**removed** (migration `0152`); the ad-server banner pipeline is **retired** (`0153`).
+Authority: root `PENDING_WORK.md` → "ADS — split into two pipelines, two owners".
+
+- Banner slots: Home hub, Mart, Food and Pharma, all rendered by one component
+  (`components/sdui/SduiHeroBand` → `SduiHeroCard`) from `GET /sdui/layout`. The editorial house
+  banner (`components/sdui/HouseHero`) is the fallback; with neither, the band collapses.
+- **Removed:** `CATEGORY_TOP` (`CategoryDrillInPanel`) and `STORE_TOP` (`VendorDetailScreen`,
+  `VendorProfileView`, `MedicalShopDetailsScreen`, `RestaurantProfileScreen`). No ad band on category
+  or shop pages; the restaurant profile keeps an explicit status-bar spacer where the hero used to sit.
+- **Deleted with the pipeline:** `components/shared/CampaignHero`, `hooks/useCampaignHero`,
+  `features/food/sdui/` (`SduiHeroSlot`/`SduiHeroBanner` moved to `components/sdui/`),
+  `HomeHouseHero`/`MartHouseHero`/`FoodHouseHero`/`PharmaHeroBanner`, `services/adsTarget.openHeroTarget`,
+  `GatewayClient.getHeroAds`/`reportHeroAd`. `openCatalogTarget` (organic taps) is kept.
+- Product rails (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL`) stay ad-server (`SponsoredRail`) and
+  are the seller's only purchasable surface — `GatewayClient.getLiveAds`/`recordAdEvent` unchanged.
+
 # W108 — Guest browsing (no forced login, App Store 5.1.1(v))
 
 **Status:** 🟢 Shipped (JS-only; no gateway or native change). Remainder: persist the guest cart across app restarts (currently in-memory, merges on sign-in).

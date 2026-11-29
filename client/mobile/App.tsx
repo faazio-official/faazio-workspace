@@ -11,6 +11,7 @@ import {
 import { SplashFallback } from './src/components/SplashFallback';
 import { OfflinePage } from './src/components/shared/OfflinePage';
 import { OfflineToast } from './src/components/shared/OfflineToast';
+import OverlayHost from './src/components/shared/OverlayHost';
 import { ServiceAreaBlockedPage } from './src/components/shared/ServiceAreaBlockedPage';
 import { useConnectivityStore } from './src/state/connectivityStore';
 import { useAuthStore } from './src/state/authStore';
@@ -332,7 +333,7 @@ export default function App() {
     return (
       <>
         <StatusBar barStyle="light-content" />
-        <SplashFallback variant="royal" />
+        <SplashFallback />
       </>
     );
   }
@@ -341,7 +342,7 @@ export default function App() {
     return (
       <>
         <StatusBar barStyle="light-content" />
-        <SplashFallback variant="royal" />
+        <SplashFallback />
       </>
     );
   }
@@ -363,7 +364,7 @@ export default function App() {
     return (
       <>
         <StatusBar barStyle="light-content" />
-        <SplashFallback variant="royal" />
+        <SplashFallback />
       </>
     );
   }
@@ -404,6 +405,7 @@ export default function App() {
           </View>
         ) : null}
       </AppLayout>
+      <OverlayHost />
     </SafeAreaProvider>
   );
 }

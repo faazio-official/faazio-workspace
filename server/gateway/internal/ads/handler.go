@@ -13,50 +13,39 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Handler serves the ads context. Sellers publish/read their own campaigns in their state; state/super
-// admins keep a takedown-only safety net. Every mutation is audited.
+// Handler serves the seller-bought product rails (ads.sponsored_slots). Banner heroes are not
+// served here: they are authored in the SDUI control plane and read from `GET /sdui/layout`.
+// Every mutation is audited.
 type Handler struct {
-	repo    *Repo
-	cache   *cache.Cache
-	audit   contracts.AuditWriter
-	cdnBase string
+	repo  *Repo
+	cache *cache.Cache
+	audit contracts.AuditWriter
 }
 
-// NewHandler builds the ads handler. cdnBase is the R2 CDN host the hero poster allow-list enforces
-// (empty disables the host check — local dev only; production always sets one).
-func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, cdnBase string) *Handler {
-	return &Handler{repo: repo, cache: c, audit: audit, cdnBase: cdnBase}
+// NewHandler builds the ads handler.
+func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter) *Handler {
+	return &Handler{repo: repo, cache: c, audit: audit}
 }
 
 // Register mounts the ads routes.
 func (h *Handler) Register(r chi.Router) {
-	// Public: the anon-visible LIVE ad projection the app rails/heroes read (no auth, cached).
+	// Public: the anon-visible LIVE product-rail projection the app reads (no auth, cached).
+	// Banner heroes are authored in the SDUI control plane (`GET /sdui/layout`), never here.
 	r.Get("/ads/live", h.live)
-	r.Get("/ads/hero", h.hero)
-	// Auth: closed-loop performance events (impression/click) + user abuse reports from the app.
+	// Auth: closed-loop impression/click events for the product rails.
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Post("/ads/events", h.recordEvent)
-		g.Post("/ads/campaigns/{id}/report", h.reportCampaign)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
 		g.Get("/ads/slots", h.list)
 		g.Get("/ads/slots/{id}", h.get)
 		g.Post("/ads/slots", h.request)
-		g.Get("/ads/campaigns", h.listCampaigns)
-		// Self-serve publish: machine-checked, inserts LIVE or a saved DRAFT (no admin approval).
-		g.Post("/ads/campaigns", h.publishCampaign)
-		// Storefront playlist: edit a creative/target, pause/play, delete, and persist play order.
-		g.Put("/ads/campaigns/{id}", h.updateCampaign)
-		g.Delete("/ads/campaigns/{id}", h.deleteCampaign)
-		g.Post("/ads/campaigns/reorder", h.reorderCampaigns)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
 		g.Put("/ads/slots/{id}", h.setStatus)
-		// Hero moderation is takedown (REJECTED) / restore (LIVE) only.
-		g.Put("/ads/campaigns/{id}/status", h.setCampaignStatus)
 	})
 }
 

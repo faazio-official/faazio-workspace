@@ -43,7 +43,7 @@ export default function FilterChipsRail({ chips, activeId, onSelect }: FilterChi
 
 const styles = StyleSheet.create({
   rail: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(8),
     paddingBottom: vs(12),
   },

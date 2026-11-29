@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { neutral } from '@/theme/brandTokens';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { semanticTint } from '@/theme/brandTokens';
 import { categorical } from '@/theme/categorical';
 import { parentRamp } from '@/theme/brandTokens';
 import { SHADOW_COLOR } from '@/theme/tokens';
-import { StyleSheet, View, ScrollView, TouchableOpacity, Animated, Image, Modal } from 'react-native';
+import { StyleSheet, View, ScrollView, TouchableOpacity, Animated, Image } from 'react-native';
 import {
   ArrowLeft,
   ShoppingBag,
@@ -14,7 +15,6 @@ import {
   Plus,
   Ticket,
   Tag,
-  Send,
   CheckCircle,
   Check,
   Store,
@@ -38,6 +38,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import PaymentOptionsScreen from '@/features/cart/payment/PaymentOptionsScreen';
+import FulfillmentChoiceScreen from './FulfillmentChoiceScreen';
 import type { PlaceOrderPayload } from '@/features/cart/payment/PaymentOptionsScreen';
 import PaymentStatusScreen from '@/features/cart/payment/PaymentStatusScreen';
 import PaymentFailedScreen from '@/features/cart/payment/PaymentFailedScreen';
@@ -1100,20 +1101,12 @@ export default function CartView({
                 <AppText style={styles.coinEstimateText}>You'll earn ~{estimatedCoins} coins on this order</AppText>
               </View>
             )}
-            <View style={styles.billBanner}>
-              <View style={styles.billBannerLeft}>
-                <AppText style={styles.toPayLabel}>To Pay: </AppText>
-                <AppText style={styles.toPayValue}>₹{finalTotal.toLocaleString('en-IN')}</AppText>
-                <AppText style={styles.origTotal}>₹{originalTotal.toLocaleString('en-IN')}</AppText>
-              </View>
-            </View>
-
             <TouchableOpacity
               style={[styles.proceedBtn, selectedItems.length === 0 && styles.proceedBtnDisabled]}
               onPress={() => {
                 // Swiggy-style gate: adding to the cart is open to guests, but paying needs an
                 // account. The pending action re-opens this step after a successful sign-in.
-                if (runAuthGate(() => setStep('PAYMENT'))) setStep('PAYMENT');
+                if (runAuthGate(() => setStep('FULFILLMENT'))) setStep('FULFILLMENT');
               }}
               activeOpacity={0.88}
               disabled={selectedItems.length === 0}
@@ -1197,37 +1190,31 @@ export default function CartView({
     );
   }
 
+  if (step === 'FULFILLMENT') {
+    const itemCount = selectedItems.reduce((acc, curr) => acc + curr.quantity, 0);
+    const primaryPickup = pickupPoints[0];
+    return (
+      <FulfillmentChoiceScreen
+        itemCount={itemCount}
+        subtotal={subtotal}
+        deliveryFee={deliveryFee}
+        deliveryFeeEstimated={!deliveryFeeQuote}
+        deliveryAddress={deliveryAddress}
+        pickupPoint={primaryPickup ? { name: primaryPickup.name, address: primaryPickup.address } : undefined}
+        fulfillment={fulfillment}
+        onSelect={setFulfillment}
+        onBack={() => setStep('BAG')}
+        onContinue={() => setStep('PAYMENT')}
+      />
+    );
+  }
+
   if (step === 'PAYMENT') {
     const itemCount = selectedItems.reduce((acc, curr) => acc + curr.quantity, 0);
     const primaryPickup = pickupPoints[0];
     return (
       <>
       <View style={styles.paymentRoot}>
-        {/* Fulfillment choice */}        <View style={styles.fulfilmentCard}>
-          <AppText style={styles.fulfilmentTitle}>How do you want your order?</AppText>
-          <View style={styles.fulfillmentToggle}>
-            <TouchableOpacity
-              onPress={() => setFulfillment('DELIVERY')}
-              style={[styles.fulfillmentToggleOption, fulfillment === 'DELIVERY' && styles.fulfillmentToggleOptionActive]}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityState={{ selected: fulfillment === 'DELIVERY' }}
-            >
-              <Send size={ms(14)} color={fulfillment === 'DELIVERY' ? neutral.card : neutral.inkMuted} strokeWidth={2.2} />
-              <AppText style={[styles.fulfillmentToggleText, fulfillment === 'DELIVERY' && styles.fulfillmentToggleTextActive]}>Delivery</AppText>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setFulfillment('PICKUP')}
-              style={[styles.fulfillmentToggleOption, fulfillment === 'PICKUP' && styles.fulfillmentToggleOptionActive]}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityState={{ selected: fulfillment === 'PICKUP' }}
-            >
-              <Store size={ms(14)} color={fulfillment === 'PICKUP' ? neutral.card : neutral.inkMuted} strokeWidth={2.2} />
-              <AppText style={[styles.fulfillmentToggleText, fulfillment === 'PICKUP' && styles.fulfillmentToggleTextActive]}>Self Pickup</AppText>
-            </TouchableOpacity>
-          </View>
-        </View>
         <PaymentOptionsScreen
           itemCount={itemCount}
           total={finalTotal}
@@ -1245,17 +1232,15 @@ export default function CartView({
           contactPhone={accountPhone || savedAddress?.phone}
           processing={paymentProcessing}
           error={paymentError}
-          onBack={() => setStep('BAG')}
+          onBack={() => setStep('FULFILLMENT')}
           onPlaceOrder={handlePlaceOrder}
         />
       </View>
 
       {/* Far-from-origin confirmation. Placing an order for another city is legitimate, so this
           confirms rather than blocks — but the fee/ETA follow the chosen address, not the phone. */}
-      <Modal
+      <OverlaySurface
         visible={distanceConfirm != null}
-        transparent
-        animationType="fade"
         onRequestClose={() => setDistanceConfirm(null)}
       >
         <View style={styles.confirmBackdrop}>
@@ -1294,7 +1279,7 @@ export default function CartView({
             </View>
           </View>
         </View>
-      </Modal>
+      </OverlaySurface>
       </>
     );
   }
@@ -1471,7 +1456,7 @@ const styles = StyleSheet.create({
   },
   paymentRoot: {
     flex: 1,
-    backgroundColor: neutral.surfaceAlt,
+    backgroundColor: neutral.card,
   },
   scrollContent: {
     paddingHorizontal: hs(16),
@@ -1482,7 +1467,7 @@ const styles = StyleSheet.create({
     borderRadius: ms(24),
     padding: hs(16),
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     marginTop: vs(14),
     shadowColor: SHADOW_COLOR,
     shadowOffset: { width: 0, height: 4 },
@@ -1553,7 +1538,7 @@ const styles = StyleSheet.create({
   appItemsBox: {
     backgroundColor: 'rgba(248,250,252,0.2)',
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(10),
   },
@@ -1573,7 +1558,7 @@ const styles = StyleSheet.create({
   },
   cartItemIconWrap: {
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(8),
     shadowColor: SHADOW_COLOR,
     shadowOffset: { width: 0, height: 1 },
@@ -1652,7 +1637,7 @@ const styles = StyleSheet.create({
   tipBox: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     padding: hs(8),
     borderRadius: ms(8),
     marginVertical: vs(4),
@@ -1690,28 +1675,6 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
-  fulfillmentToggle: {
-    flexDirection: 'row',
-    backgroundColor: neutral.surfaceAlt,
-    borderRadius: ms(12),
-    padding: vs(4),
-    marginTop: vs(4),
-  },
-  fulfilmentCard: {
-    backgroundColor: neutral.card,
-    borderRadius: ms(16),
-    borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
-    padding: hs(14),
-    marginBottom: vs(12),
-  },
-  fulfilmentTitle: {
-    fontSize: ms(11),
-    fontWeight: '600',
-    color: neutral.ink,
-    textTransform: 'uppercase',
-    marginBottom: vs(4),
-  },
   liveAddressIcon: {
     width: ms(32),
     height: ms(32),
@@ -1726,7 +1689,7 @@ const styles = StyleSheet.create({
   },
   fulfillmentRoot: {
     flex: 1,
-    backgroundColor: neutral.surfaceAlt,
+    backgroundColor: neutral.card,
   },
   fulfillmentScroll: {
     flex: 1,
@@ -1748,7 +1711,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: neutral.card,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(14),
     marginBottom: vs(12),
@@ -1771,7 +1734,7 @@ const styles = StyleSheet.create({
   fulfillmentPickupCard: {
     backgroundColor: neutral.card,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(14),
   },
@@ -1803,7 +1766,7 @@ const styles = StyleSheet.create({
   },
   vendorPickupCard: {
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(12),
     padding: hs(12),
     marginTop: vs(8),
@@ -1820,26 +1783,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: ms(15),
     marginTop: vs(1),
-  },
-  fulfillmentToggleOption: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: hs(6),
-    paddingVertical: vs(9),
-    borderRadius: ms(9),
-  },
-  fulfillmentToggleOptionActive: {
-    backgroundColor: neutral.ink,
-  },
-  fulfillmentToggleText: {
-    fontSize: ms(11),
-    fontWeight: '600',
-    color: neutral.inkMuted,
-  },
-  fulfillmentToggleTextActive: {
-    color: neutral.card,
   },
   pickupContactRow: {
     flexDirection: 'row',
@@ -1864,7 +1807,7 @@ const styles = StyleSheet.create({
   paymentGridCard: {
     width: '31%',
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     paddingVertical: vs(12),
     alignItems: 'center',
@@ -1885,7 +1828,7 @@ const styles = StyleSheet.create({
   paymentDetailPanel: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(12),
     marginBottom: vs(12),
@@ -1962,7 +1905,7 @@ const styles = StyleSheet.create({
   codBox: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(12),
     flexDirection: 'row',
@@ -2007,7 +1950,7 @@ const styles = StyleSheet.create({
   paymentPriceSummary: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(12),
     flexDirection: 'row',
@@ -2075,7 +2018,7 @@ const styles = StyleSheet.create({
   liveTrackingBox: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(16),
     padding: hs(12),
     marginBottom: vs(14),
@@ -2253,7 +2196,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     padding: hs(8),
     borderRadius: ms(10),
     marginTop: vs(10),
@@ -2334,7 +2277,7 @@ const styles = StyleSheet.create({
   // ---- New "Your Cart" (BAG) UI styles ----
   bagRoot: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   bagTopBar: {
     flexDirection: 'row',
@@ -2608,35 +2551,6 @@ const styles = StyleSheet.create({
     fontSize: ms(10.5),
     fontWeight: '600',
     color: categorical.brown,
-  },
-  billBanner: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: semanticTint.warning,
-    padding: hs(10),
-    borderRadius: ms(8),
-    marginBottom: vs(12),
-  },
-  billBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  toPayLabel: {
-    fontSize: ms(12),
-    fontWeight: '600',
-    color: neutral.ink,
-  },
-  toPayValue: {
-    fontSize: ms(14),
-    fontWeight: '600',
-    color: neutral.ink,
-  },
-  origTotal: {
-    fontSize: ms(11),
-    color: neutral.inkSubtle,
-    textDecorationLine: 'line-through',
-    marginLeft: hs(6),
   },
   addrLabel: {
     fontSize: ms(12.5),

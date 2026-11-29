@@ -1,9 +1,9 @@
 # Cart & checkout — domain index
 
-**Status:** Shipped (self-pickup points are server-derived; fulfilment choice moved to PAYMENT step; guest cart is device-local until sign-in)
+**Status:** Shipped (self-pickup points are server-derived; fulfilment is chosen on its own step before payment; guest cart is device-local until sign-in)
 **Routes:** `Cart` (`features/cart/CartScreen.tsx`), Cart tab (`CartTabScreen.tsx`),
 `PaymentCallback` (`features/cart/payment/PaymentCallbackScreen.tsx`)
-**Shared view:** `CartView.tsx` (wizard `BAG → PAYMENT → RECEIPT`)
+**Shared view:** `CartView.tsx` (wizard `BAG → FULFILLMENT → PAYMENT → RECEIPT`)
 **Trigger:** Tapping the Cart tab, a product "Add" action, or a cart deep link.
 
 ## Flows
@@ -13,6 +13,7 @@
 | Guest cart (no account) | [../onboarding/guest-browsing.md](../onboarding/guest-browsing.md) |
 | Add to cart / quantity changes (+ dish add-ons) | [add-to-cart.md](./add-to-cart.md) |
 | Delivery-fee quote | [delivery-fee-quote.md](./delivery-fee-quote.md) |
+| Choose fulfilment (delivery / self pickup) | [choose-fulfilment.md](./choose-fulfilment.md) |
 | Place order + payment | [place-order.md](./place-order.md) |
 
 ## Wizard steps
@@ -20,7 +21,8 @@
 | Step | What the user does | Primary data |
 |---|---|---|
 | `BAG` | Review items, quantity, select items, choose coupon or streak card | `useCartStore`, `getCart`, `validateCoupon` |
-| `PAYMENT` | Delivery/self-pickup choice, payment method, coupons, place order | `fulfillment` set in payment, coupon code, delivery quote, `placeOrder` |
+| `FULFILLMENT` | Choose **Delivery** or **Self pickup** once, with a Continue button | saved address, server pickup points, delivery quote |
+| `PAYMENT` | Payment method for the chosen mode, coupons, place order | `fulfillment` from the previous step, coupon code, delivery quote, `placeOrder` |
 | `PAYMENT_STATUS` | UPI return/poll | `fetchPaymentStatus` |
 | `RECEIPT` | Order confirmation + track action | `useOrdersStore`; "Track My Order" navigates to `MyOrders` |
 

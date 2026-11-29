@@ -34,7 +34,7 @@ export default MartHomeSkeleton;
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(12),
     paddingBottom: SPACE.LIST_BOTTOM,
   },

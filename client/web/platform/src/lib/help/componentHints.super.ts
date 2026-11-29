@@ -588,7 +588,7 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
     },
   }),
 
-  // ── App content (SDUI) ─────────────────────────────────────────────────────
+  // ── App layout ─────────────────────────────────────────────────────────────
   ...pageHints("/admin/super/sdui", {
     "publish-button": {
       what: "Publishes the edited home layout to the app.",
@@ -609,20 +609,6 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
       workflow: "Merchandising — curate a rail.",
       changes: "Edits the draft only; ids must exist in the catalog.",
       example: "Enter md-1, md-2 to pin those two products.",
-      app: ["consumer"],
-    },
-    "section-refs": {
-      what: "Counts of stores, chips, banners and campaigns attached to the section.",
-      workflow: "Merchandising — read a section's structure.",
-      changes: "Read-only; edit the editors shown below the row.",
-      example: "A count of 0 banners means the section has no hero images.",
-      app: ["consumer"],
-    },
-    "banner-editor": {
-      what: "The title, subtitle and image for a hero banner.",
-      workflow: "Merchandising — edit a banner.",
-      changes: "Prices are always joined from the catalog; only copy and image are editable.",
-      example: "Set a title and upload a wide banner image.",
       app: ["consumer"],
     },
     "campaign-editor": {

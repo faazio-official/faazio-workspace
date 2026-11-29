@@ -66,6 +66,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: foodTheme.card,
+    borderWidth: 1,
+    borderColor: foodTheme.cardBorder,
     borderRadius: ms(14),
     padding: hs(10),
     gap: hs(10),

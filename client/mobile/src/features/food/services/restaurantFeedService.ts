@@ -8,7 +8,7 @@ export interface RestaurantFeed {
   specials: SpecialDish[];
   restaurants: FoodRestaurant[];
   topFoods: FoodType[];
-  /** Editorial house hero (`foodHero.banners` from `GET /sdui/food`); paid FOOD_HERO renders first. */
+  /** SDUI hero (`foodHero.banners` house fallback, from `GET /sdui/food`); the published widget wins. */
   heroBanners: SduiBanner[];
   /**
    * True when the vendor list — the union of seller-owned FOOD delivery kitchens (`directory.stores`,

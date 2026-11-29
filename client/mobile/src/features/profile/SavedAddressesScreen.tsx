@@ -7,12 +7,12 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  Modal,
   Alert,
   ActivityIndicator,
   Switch,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import {
   ChevronLeft,
   Home,
@@ -199,7 +199,7 @@ function AddressEditor({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
       <View style={styles.modalBackdrop}>
         <View style={[styles.modalSheet, { paddingBottom: insets.bottom + SPACE.BLOCK }]}>
           <View style={styles.modalHeader}>
@@ -365,7 +365,7 @@ function AddressEditor({
           setPinPickerVisible(false);
         }}
       />
-    </Modal>
+    </OverlaySurface>
   );
 }
 
@@ -673,7 +673,7 @@ export function SavedAddressesScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   scroll: {
     flex: 1,

@@ -502,27 +502,6 @@ export interface LiveAd {
 }
 
 /**
- * One anon-visible LIVE hero campaign (`GET /ads/hero?placement=&app=&category=&storeId=`). Display
- * fields only: the poster `imageUrl` plus the deep-link target (`targetType`/`targetId`/`targetApp`).
- * `placementId` keys impressions/clicks (same event pipeline as the rail `slotId`).
- */
-export interface HeroAd {
-  placementId: string;
-  campaignId: string;
-  sellerId: string;
-  placement: string;
-  targetType: 'PRODUCT' | 'DISH' | 'STORE' | 'VENUE';
-  targetId: string;
-  targetApp: AppBrand;
-  category?: string;
-  storeId?: string;
-  title: string;
-  subtitle?: string;
-  imageUrl?: string;
-  cta?: string;
-}
-
-/**
  * One anon-visible active festival discount (`GET /promo/active-discounts`). It is the shopper
  * price authority's read side: the app keeps base catalog prices pure and overlays this. The
  * discount is already approved + LIVE + sector-capped server-side; the client only derives the
@@ -1729,28 +1708,6 @@ export class GatewayClient {
   }
 
   /**
-   * LIVE hero campaigns for a placement context (`GET /ads/hero`). Paid placements are **never**
-   * fabricated offline, so a hero collapses rather than faking a sponsored disclosure (same
-   * contract as `getLiveAds`).
-   */
-  async getHeroAds(
-    placement?: string,
-    ctx: { app?: string; category?: string; storeId?: string } = {},
-  ): Promise<HeroAd[]> {
-    return this.serverOnly(
-      () =>
-        this.http<HeroAd[]>(
-          `/ads/hero${queryString({
-            placement,
-            app: ctx.app,
-            category: ctx.category,
-            storeId: ctx.storeId,
-          })}`,
-        ),
-    );
-  }
-
-  /**
    * Report a sponsored impression/click (`POST /ads/events`). Returns `true` only when the
    * ad-server confirmed the write. There is no local fallback — a paid placement's measurement is
    * never fabricated — so callers must not treat `false` as delivered (a re-render may retry). The
@@ -1772,21 +1729,6 @@ export class GatewayClient {
       }
       return false;
     }
-  }
-
-  /**
-   * Report an abusive hero ad (`POST /ads/campaigns/{id}/report`). Best-effort and de-duped per
-   * (user, placement) server-side; a failure is swallowed so the tap never blocks. A human admin
-   * performs the takedown — this only raises the flag.
-   */
-  async reportHeroAd(placementId: string): Promise<void> {
-    if (!placementId) return;
-    await this.serverOnly(
-      () =>
-        this.http<{ ok: boolean }>(`/ads/campaigns/${encodeURIComponent(placementId)}/report`, {
-          method: 'POST',
-        }).then(() => undefined),
-    );
   }
 
   /**

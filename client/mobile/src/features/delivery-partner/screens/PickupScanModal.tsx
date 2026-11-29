@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, useCameraDevice, useCameraPermission, useCodeScanner } from 'react-native-vision-camera';
 import { X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import { hs, ms, vs } from '@/utils/responsive';
 
@@ -18,14 +19,13 @@ interface Props {
  * for this stop; the gateway verifies it before the PICKUP stop can complete.
  */
 export function PickupScanModal({ visible, onClose, onScanned }: Props) {
-  // Modals render in their own native window; a nested provider reports that window's
-  // real insets instead of the app root's.
+  // The overlay paints inside the app root, so a nested provider still reports real insets.
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
       <SafeAreaProvider>
         <ScannerBody visible={visible} onClose={onClose} onScanned={onScanned} />
       </SafeAreaProvider>
-    </Modal>
+    </OverlaySurface>
   );
 }
 

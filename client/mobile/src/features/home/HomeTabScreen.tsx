@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import type { StoreProfile } from '@data/types';
 import ExploreSectorsSection from '@/features/home/sections/ExploreSectorsSection';
@@ -89,7 +89,7 @@ export function HomeTabScreen({ navigation }: Props) {
     [navigation],
   );
 
-  /** Paid HOME_HERO store target → the vendor page, or the medical-shop page for Pharma. */
+  /** SDUI hero store target → the vendor page, or the medical-shop page for Pharma. */
   const handleStoreClick = useCallback(
     (store: StoreProfile) => {
       if (store.app === 'PHARMA') navigation.navigate('MedicalShopDetails', { storeId: store.id });
@@ -101,6 +101,16 @@ export function HomeTabScreen({ navigation }: Props) {
   const handleOpenDeals = useCallback(
     (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => {
       navigation.navigate('DealsLanding', params);
+    },
+    [navigation],
+  );
+
+  /** A promo hero's coupon goes straight to the cart, which settles it at checkout. */
+  const handleCoupon = useCallback(
+    (code: string) => {
+      navigation
+        .getParent<NativeStackNavigationProp<RootStackParamList>>()
+        ?.navigate('Cart', { couponCode: code });
     },
     [navigation],
   );
@@ -268,6 +278,7 @@ export function HomeTabScreen({ navigation }: Props) {
           onProductClick={handleProductClick}
           onStoreClick={handleStoreClick}
           onOpenDeals={handleOpenDeals}
+          onCoupon={handleCoupon}
           scrollY={scrollY}
           clamp={clamp}
           collapseCap={collapseCap}
@@ -297,7 +308,7 @@ const styles = StyleSheet.create({
     right: 0,
   },
   headerStack: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: HEADER_BOTTOM_PAD,
     gap: HEADER_ROW_GAP,
   },
@@ -375,7 +386,7 @@ nudgeBody: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(8),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     borderWidth: 1,
     borderColor: 'rgba(0,0,0,0.05)',
   },

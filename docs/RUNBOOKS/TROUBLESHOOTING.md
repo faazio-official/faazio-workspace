@@ -54,6 +54,22 @@ adb devices            # must show "<id>  device"
 - **Crashes with no error shown** → release builds strip `console.*`; unhandled JS/render errors now
   surface via the global `ErrorUtils` handler (`[Faazio:global-error]` in dev). Add remote
   telemetry (Sentry/Crashlytics) for production visibility — tracked in `PENDING_WORK.md`.
+- **Native SIGSEGV on `mqt_v_js` right after a sheet opens** → this was **RN 0.86.3 Fabric crashing
+  when a `<Modal>` surface was created and torn down in quick succession**. It is not catchable from
+  JS (no `ErrorBoundary` can intercept a SIGSEGV). Symptom in the tombstone (`adb logcat -b crash -d`):
+  ```
+  Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid (mqt_v_js)
+  #00 MountingCoordinator::pullTransaction(bool) const
+  #15 UIManager::completeSurface(int, ...)      ← completing a surface that was already destroyed
+  ```
+  and in the window log (`adb logcat -d | grep PopupWindow`) a modal attaches, detaches after a few
+  hundred ms, re-attaches, then dies — the churn that precedes the fault.
+  **Fix (shipped, JS-only):** `components/shared/SlideUpSheet` no longer uses `<Modal>`; it renders
+  through the root `OverlayHost` (`src/components/shared/OverlayHost.tsx` + `src/state/overlayStore`)
+  mounted once per app root (`App.tsx`, `src/DeliveryPartnerApp.tsx`, `src/SellerPartnerApp.tsx`), so
+  no extra Fabric surface is ever created. Verify with five open/close cycles while running
+  `adb logcat -d | grep -c 'Attaching PopupWindow'` — it must stay **0**. Any remaining `<Modal>` in
+  a customer-facing sheet is on the same crash path and should migrate to the overlay host.
 
 ## 🔧 "Something went wrong" error screen (Mart / Pharma sub-app)
 

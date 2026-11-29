@@ -599,7 +599,7 @@ function InvoiceRow({ label, value, strong }: { label: string; value: string; st
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: neutral.surface,
+    backgroundColor: neutral.card,
   },
   scroll: {
     flex: 1,

@@ -1,5 +1,5 @@
 import { ms } from '@/utils/responsive';
-import { neutral } from './brandTokens';
+import { neutral, parentRamp } from './brandTokens';
 
 /**
  * Shared design tokens. Colours still come from `brandTokens.ts`; this file
@@ -40,6 +40,17 @@ export const TEXT = {
 } as const;
 
 export type TextTone = keyof typeof TEXT;
+
+/**
+ * Add-to-cart pill. One look on every product rail (Mart, Food, Pharma,
+ * sponsored): white fill, Faazio Blue hairline, Faazio Blue label. Filled brand
+ * colours stay for primary CTAs; this is a ghost action.
+ */
+export const ADD_CONTROL = {
+  background: '#FFFFFF',
+  border: parentRamp.base,
+  text: parentRamp.base,
+} as const;
 
 /**
  * Shadow colour. Shadows are the one place a literal black is still correct

@@ -1,5 +1,6 @@
 import { gateway, type ProductView, type ReadSource } from '@/services/api/GatewayClient';
 import { effectivePrice, fetchActiveDiscounts } from '@/services/pricing';
+import { sduiPosterFallbacks } from '@data/home/sdui';
 import type { SduiBanner, SduiSection } from '@data/home/sdui';
 import type { Product } from '@data/types';
 import type {
@@ -18,7 +19,7 @@ export interface PharmaFeed {
   healthEssentials: PharmaHealthEssential[];
   featuredBrands: PharmaFeaturedBrand[];
   healthCorner: PharmaHealthCornerArticle[];
-  /** Organic house-hero banners (`pharmaHero.banners` from `GET /sdui/pharma`); paid PHARMA_HERO wins. */
+  /** SDUI hero (`pharmaHero.banners` house fallback, from `GET /sdui/pharma`); the published widget wins. */
   heroBanners: SduiBanner[];
   /**
    * The coupon code the house hero may advertise, or `null` to show none. Only ever a code the
@@ -30,8 +31,7 @@ export interface PharmaFeed {
   source: ReadSource;
 }
 
-const PHARMA_PLACEHOLDER_IMG =
-  'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=400&h=400';
+const PHARMA_PLACEHOLDER_IMG = sduiPosterFallbacks.pharma;
 
 /** Map a Quick Reorder medicine to a unified Product. Quick Reorder items carry
  *  no image/rating, so a medicine icon placeholder and a default rating are used. */

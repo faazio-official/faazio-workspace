@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, View, TouchableOpacity } from 'react-native';
-import { Check, Coins, Info } from 'lucide-react-native';
+import { Check, Coins } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
@@ -23,7 +23,6 @@ interface CoinsRedeemRowProps {
  */
 export default function CoinsRedeemRow({ coinBalance, onToggle }: CoinsRedeemRowProps) {
   const [checked, setChecked] = useState(false);
-  const [infoVisible, setInfoVisible] = useState(false);
 
   const redeemRupees = computeRedeemableRupees(coinBalance);
   const coinsToUse = coinsForRedemption(redeemRupees);
@@ -55,15 +54,6 @@ export default function CoinsRedeemRow({ coinBalance, onToggle }: CoinsRedeemRow
           </AppText>
         </TouchableOpacity>
         <TouchableOpacity
-          onPress={() => setInfoVisible((v) => !v)}
-          style={styles.infoBtn}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="How coin redemption works"
-        >
-          <Info size={ms(15)} color="#9CA3AF" strokeWidth={2.2} />
-        </TouchableOpacity>
-        <TouchableOpacity
           onPress={handleToggle}
           style={[styles.checkbox, checked && styles.checkboxChecked]}
           activeOpacity={0.7}
@@ -83,13 +73,11 @@ export default function CoinsRedeemRow({ coinBalance, onToggle }: CoinsRedeemRow
         </View>
       )}
 
-      {infoVisible && (
-        <View style={styles.infoBox}>
-          <AppText style={styles.infoText}>
-            {COIN_REDEEM_RATE} coins = ₹1. We redeem in whole rupees, so you'll use {coinsToUse} coins
-            for ₹{redeemRupees} off this order. Coins are earned on the amount you actually pay.
-          </AppText>
-        </View>
+      {canRedeem && (
+        <AppText style={styles.rateNote}>
+          {COIN_REDEEM_RATE} coins = ₹1. Redeemed in whole rupees, so you'll use {coinsToUse} coins for
+          ₹{redeemRupees} off this order.
+        </AppText>
       )}
     </View>
   );
@@ -131,8 +119,11 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginTop: vs(2),
   },
-  infoBtn: {
-    padding: hs(6),
+  rateNote: {
+    fontSize: ms(11),
+    color: '#64748B',
+    lineHeight: ms(16),
+    marginTop: SPACE.ITEM,
   },
   checkbox: {
     width: ms(22),
@@ -167,16 +158,5 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     fontWeight: '900',
     color: semantic.success,
-  },
-  infoBox: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: ms(10),
-    padding: hs(10),
-    marginTop: SPACE.ITEM,
-  },
-  infoText: {
-    fontSize: ms(11),
-    color: '#64748B',
-    lineHeight: ms(16),
   },
 });

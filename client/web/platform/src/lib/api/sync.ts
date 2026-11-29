@@ -22,7 +22,6 @@ import type {
   CampaignStatus,
   CouponRecord,
   FestivalCampaign,
-  HeroCampaign,
   LedgerEntry,
   MenuItemRecord,
   OrderRecord,
@@ -243,7 +242,7 @@ export async function hydrateFromGateway(): Promise<boolean> {
   // Account settings (alert prefs + staff roster) are owner-only; a seller sub-user would get 403s.
   const isSellerOwner = role === "SELLER" && !cur.session?.subRole;
 
-  const [sellers, campaigns, coupons, caps, optins, slots, heroCampaigns, admins, logs, ledger, payouts, rx, blood, sdui, menus, tickets, rates, rewardLedger, orders, inventory, pricing, stores, prefs, subUsers] =
+  const [sellers, campaigns, coupons, caps, optins, slots, admins, logs, ledger, payouts, rx, blood, sdui, menus, tickets, rates, rewardLedger, orders, inventory, pricing, stores, prefs, subUsers] =
     await Promise.all([
       safe(() => remote.get<RawSeller[]>("/sellers").then(toCamel)),
       safe(() => remote.get<FestivalCampaign[]>("/promo/campaigns").then(toCamel)),
@@ -259,7 +258,6 @@ export async function hydrateFromGateway(): Promise<boolean> {
       ),
       safe(() => remote.get<SellerOptin[]>("/promo/optins").then(toCamel)),
       safe(() => remote.get<AdSlot[]>("/ads/slots").then(toCamel)),
-      safe(() => remote.get<HeroCampaign[]>("/ads/campaigns").then(toCamel)),
       safe(() =>
         role === "SUPER_ADMIN"
           ? remote.get<DistrictAdmin[]>("/district-admins").then(toCamel)
@@ -425,10 +423,6 @@ export async function hydrateFromGateway(): Promise<boolean> {
   }
   if (hasSlice(slots)) {
     patch["adSlots"] = slots;
-    touched = true;
-  }
-  if (hasSlice(heroCampaigns)) {
-    patch["heroCampaigns"] = heroCampaigns;
     touched = true;
   }
   if (hasSlice(admins)) {

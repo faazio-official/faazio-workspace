@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Check, ChevronDown } from 'lucide-react-native';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
 import { neutral, parentRamp } from '@/theme/brandTokens';
@@ -63,13 +64,7 @@ export function CountryCodePicker({
         <ChevronDown size={ms(16)} color={neutral.inkMuted} strokeWidth={2.2} />
       </TouchableOpacity>
 
-      <Modal
-        visible={open}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setOpen(false)}
-      >
+      <OverlaySurface visible={open} onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <Pressable
             style={styles.sheet}
@@ -105,7 +100,7 @@ export function CountryCodePicker({
             </ScrollView>
           </Pressable>
         </Pressable>
-      </Modal>
+      </OverlaySurface>
     </>
   );
 }

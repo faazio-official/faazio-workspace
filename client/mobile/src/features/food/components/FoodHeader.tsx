@@ -87,7 +87,7 @@ export default FoodHeader;
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: vs(10),
     backgroundColor: foodTheme.background,
   },

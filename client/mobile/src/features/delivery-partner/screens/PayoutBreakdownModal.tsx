@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import {
   DPButton,
   DPKeyValueRow,
@@ -36,10 +37,9 @@ function formatPaidOn(paidAt?: string): string | null {
 }
 
 export function PayoutBreakdownModal({ visible, payout, orderRef, baseDistanceKm, onClose }: Props) {
-  // Modals render in their own native window; a nested provider reports that window's
-  // real insets instead of the app root's.
+  // The overlay paints inside the app root, so a nested provider still reports real insets.
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
       <SafeAreaProvider>
         <BreakdownBody
           payout={payout}
@@ -48,7 +48,7 @@ export function PayoutBreakdownModal({ visible, payout, orderRef, baseDistanceKm
           onClose={onClose}
         />
       </SafeAreaProvider>
-    </Modal>
+    </OverlaySurface>
   );
 }
 

@@ -27,6 +27,9 @@ func (h *Handler) Register(r chi.Router) {
 		// Seller-facing approved category list, each with its mandatory GST.
 		g.Get("/tax/categories", h.categories)
 		g.Get("/tax/gst-rate-categories", h.gstRateCategories)
+		// The customer bill card (markup, mode charges, delivery card) and its example bill.
+		g.Get("/tax/order-pricing", h.orderPricing)
+		g.Get("/tax/bill-preview", h.billPreview)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
@@ -36,6 +39,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Delete("/admin/tax/gst-rate-categories/{id}", h.deleteGSTRateCategory)
 		g.Get("/admin/tax/category-gst-rates", h.categoryGSTRates)
 		g.Put("/admin/tax/category-gst-rates/{id}", h.upsertCategoryGSTRate)
+		g.Get("/admin/tax/order-pricing", h.orderPricing)
+		g.Put("/admin/tax/order-pricing", h.updateOrderPricing)
 	})
 }
 

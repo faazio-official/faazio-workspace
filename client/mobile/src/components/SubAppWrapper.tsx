@@ -464,11 +464,11 @@ export default function SubAppWrapper({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
   },
   viewport: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
   },
   tabScroll: {
     flex: 1,
@@ -517,7 +517,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     borderRadius: ms(16),
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: '#e2e8f0',
     padding: hs(14),
     width: '48%',
     flexDirection: 'row',
@@ -614,7 +614,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: vs(8),
     borderBottomWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: '#e2e8f0',
   },
   basketRowLeft: {
     flexDirection: 'row',
@@ -654,7 +654,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     borderRadius: ms(12),
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: '#e2e8f0',
     padding: hs(16),
     marginTop: vs(16),
     shadowColor: '#000',

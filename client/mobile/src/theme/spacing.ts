@@ -26,6 +26,13 @@ export const SPACE = {
 } as const;
 
 /**
+ * Horizontal screen-edge inset for customer rails, section headers and their
+ * content. One owner, so a header, its card row and the page padding all start
+ * on the same vertical line instead of drifting between 16 and 20.
+ */
+export const GUTTER = hs(12);
+
+/**
  * Floating bottom-navigation dock. Every customer bottom navbar is a detached
  * capsule: inset from both screen edges by `MARGIN` and lifted `GAP` above the
  * bottom edge, so the bar never touches the screen sides or bottom. Consumers

@@ -98,13 +98,14 @@ store inventory used by the in-wrapper vendor drill-in (`VendorProfileView`) and
 (`VendorDetailScreen`) is shared through **`features/catalog/hooks/useVendorProducts`** (server
 `GET /stores/{id}/products` + festival overlay), so the two surfaces can never diverge.
 
-The Mart feed **hero** is a **paid `MART_HERO` placement** (`CampaignHero`; see the paid-hero
-campaigns note below) — the old organic `MartHeroCarousel` and its `MART_HERO_BANNERS` fixture are
-retired. Its house fallback is the remote SDUI `martHero.banners` (`MartHouseHero`), shown only when
-there is no LIVE fill and collapsed to nothing when empty. The **"Deals of the Day"** and **"Daily
+The Mart feed **hero** is the SDUI `hero_mart` banner widget (`components/sdui/SduiHeroBand`), served
+by `GET /sdui/layout?vertical=mart&screen=home` — the old organic `MartHeroCarousel` and its
+`MART_HERO_BANNERS` fixture are retired. Its house fallback is the remote SDUI `martHero.banners`
+(`components/sdui/HouseHero`), shown only when no promo is published and collapsed to nothing when
+empty. The **"Deals of the Day"** and **"Daily
 Essentials"** rails (`DealsOfDayRail`/`DailyEssentialsRail`) are **server-controlled** through the same
 Mongo SDUI home doc (`martService.fetchMartFeed` → `gateway.getMartFeed()`, `GET /sdui/mart`):
-`martDeals.productIds` / `martEssentials.productIds` are edited from the portal's *App content (SDUI)*
+`martDeals.productIds` / `martEssentials.productIds` are edited from the portal's *App layout*
 page, so rail membership and rotation change with no app release. Both rails now have a **"View All"**
 that opens `DealsLanding` in a catalog-resolved list mode (`martDeals`/`martEssentials`), and a tap
 resolves the canonical catalog row (`openCatalogTarget` → `getProduct`) before the PDP, so a renamed /
@@ -149,10 +150,10 @@ Pharma's home feed ends with a pharma-local **"Local Medicals Near You"** rail b
 `@data/pharma/stores`. Each stacked card shows distance, rating, delivery time, offer and a
 **Visit Store** CTA that opens `MedicalShopDetails`; the rail has an empty state and intentionally
 does not render a "View all" action. **(W50)** the "Popular Medicines" and "Health Essentials"
-product rails and the house `PharmaHeroBanner` are now server-backed: `fetchPharmaFeed` reads the
-Pharma-only `GET /sdui/pharma` projection (`GatewayClient.getPharmaFeed`, allowlisted
+product rails and the house hero are now server-backed: `fetchPharmaFeed` reads the Pharma-only
+`GET /sdui/pharma` projection (`GatewayClient.getPharmaFeed`, allowlisted
 `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled cache/ETag), joined to the catalog;
-the paid `PHARMA_HERO` slot wins over `pharmaHero.banners` and the `@data`/feature fixtures remain
+since `0153` the SDUI `hero_pharma` banner wins over `pharmaHero.banners` and the `@data`/feature fixtures remain
 the offline fallback. Rx-gated products are never referenced. **(W53)** the feed overlays approved
 festival discounts on the Popular Medicines rail (`services/pricing`, same pipeline as Mart), the
 **Quick Reorder** shelf now carries real `ph-*` catalog ids (server-resolved via `getProductsByIds`)
@@ -168,7 +169,7 @@ Its shop info block includes the cover, contact details, hours and pickup addres
 derives a real **Open now / Closed now** pill from the free-text `hours` string
 (`utils/storeHours.ts` parses the common `open – close` formats, handles overnight ranges, and
 renders nothing when the text is unrecognised — never guesses), re-evaluated every minute.
-**(W59)** Pharma residual honesty + routing closure: the `PharmaHeroBanner` coupon pill now renders
+**(W59)** Pharma residual honesty + routing closure: the house hero's coupon pill now renders
 **only** when `feed.heroCouponCode` resolves — the **first Top Offer's** code (`PharmaFeed.heroCouponCode`;
 the editorial fixture in mock, the top server-honoured `GET /coupons?app=PHARMA` code when online, else
 `null`) — and the fabricated "UP TO 50% OFF" badge was deleted, so the hero never advertises a code
@@ -178,7 +179,7 @@ an honest empty state when remote returns none) and tapping an order opens `MyOr
 (`highlightOrderId`); the **Health Corner** card is now a static `View` (no dead "Read More" tap) when
 it has no handler; PH7 Featured Brands / PH8 Health Corner stay intentional **static-editorial** (the
 portal SDUI editor cannot author new sections — promotion deferred). Routing: `CategoryDrillInScreen`
-sends `app='PHARMA'` vendors to `MedicalShopDetails` (defensive single `STORE_TOP` host), and the
+sends `app='PHARMA'` vendors to `MedicalShopDetails` (the single canonical pharmacy profile), and the
 shared PDP resolves PHARMA stores (`pharmaStores`), pulls PHARMA related products, renders the store's
 real address/hours, tags its "Recommended" grid `appBrand='PHARMA'`, and **View Vendor** → `MedicalShopDetails`.
 Blood donor: `BloodRequestDescription` gained an optional `source` provenance param and `useBloodRequests`
@@ -238,7 +239,8 @@ unit (left) + **Add** (right) under the image, price below, name last.
 rail fed by the ad-server (`GatewayClient.getSponsoredProducts('HOME_TOP')` → `getLiveAds` +
 `getProductsByIds` catalog join) — deliberately not the editorial `BrandCampaignsSection`, so paid and
 organic never share a ranked shelf. Renders a horizontal `UniversalFeedCard variant="rail"` with the
-shared `showAdLabel` AD pill; the header (i) opens a "Why sponsored?" `SlideUpSheet`. Fill-rate
+shared `showAdLabel` AD pill and the shared Add pill; the header is a plain title (the old leading dot
+and "Why sponsored?" info sheet were removed on 2026-11-29). Fill-rate
 contract: no LIVE rows, offline, or error → renders `null` (the feed collapses seamlessly), never an
 empty shelf. Editorial `hotBrandDeals` is served from the SDUI doc (`campaigns[]`, W50) with the
 `@data` fixture as the offline fallback.
@@ -251,19 +253,27 @@ placements: `HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaM
 `SECTOR_RAIL` (vendor "Discounted Products" landing, `DealsLandingScreen`). See
 `caching-cloudflare-valkey.md` §5a.
 
-**Paid hero campaigns** (`components/shared/CampaignHero.tsx` + `hooks/useCampaignHero.ts`, **W41**;
-self-serve hosts **W42**): the top-of-surface counterpart to the rail — a labelled 16:9 carousel fed by
-`GatewayClient.getHeroAds` (`GET /ads/hero?placement=…`, Valkey 300 s) whose deep-link target
-(`PRODUCT`/`DISH` → PDP, `STORE`/`VENUE` → vendor page, dish-without-catalog-row → its restaurant page)
-is resolved server-side (`services/adsTarget.ts`), rendered through the shared `AdBannerCarousel`
-(`accessibilityLabel="Sponsored"`, one guarded impression per creative). Every hero surface is now a
-paid placement — the organic `MartHeroCarousel` and the Home `topAdSlides` fixture are retired: all six
-placements (`HOME_HERO` @ Home hub, `MART_HERO` @ Mart, `FOOD_HERO` @ Food feed, `PHARMA_HERO` @ Pharma,
-`CATEGORY_TOP` @ category drill-in scoped by `category`, `STORE_TOP` @ Mart vendor / Pharma medical
-shop / restaurant profile scoped by `storeId`). Fill-rate contract: no LIVE fill → `null` (the hero
-collapses), never a fabricated ad; the same `POST /ads/events` impression + click + last-click
-attribution pipeline applies. Users can flag a bad ad via `GatewayClient.reportHeroAd`
-(`POST /ads/campaigns/{id}/report`) — a human admin performs any takedown.
+**SDUI banner heroes** (`components/sdui/`): the top-of-surface counterpart to the rail — a labelled
+16:9 promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
+(`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
+serves all four surfaces (`AdBannerSection` on Home, `FaMartScreen` on Mart, `FoodHomeScreen` on Food,
+`PharmaScreen` on Pharma), so a banner cannot exist on one screen and be unreachable on another. Tap
+handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `faazio://product/<id>`
+to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
+copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
+(`useSduiScreenLayout` records the offset), so a changed device clock cannot keep an ended offer up.
+No promo → the SDUI doc's `banners[]` house leaf (`HouseHero`, no AD pill, not tappable); neither →
+the band collapses. `CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29 (`0152`): category and
+shop pages carry no banner at all.
+
+**(2026-11-29) Banner vs rail split.** Banners are super-admin SDUI (`/admin/super/banners` →
+`admins.sdui_layout_versions`, widget `HERO_PROMO_BANNER`) and are served **only** from that pipeline
+(`0153` retired `GET /ads/hero` and every `/ads/campaigns*` route). Sellers keep only the three
+**product rails** (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL` via `SponsoredRail`).
+**`CATEGORY_TOP` and `STORE_TOP` were deleted** (migration `0152`): `CategoryDrillInPanel`,
+`VendorDetailScreen`, the Mart `VendorProfileView`, `MedicalShopDetailsScreen` and
+`RestaurantProfileScreen` no longer mount a hero, and the gateway rejects both placements. The seller
+`StorefrontPlaylist` and `POST /ads/campaigns/reorder` are gone with them.
 
 **Food "Today's Special Near You"** (`features/food/components/SpecialDishCard.tsx`, consumed only
 by `FeaturedDishCarousel` ← `FoodHomeScreen`): a thin adapter over the Food sub-app's
@@ -278,9 +288,9 @@ re-anchored on `width` (skipped when there are fewer than 2 slides). It is prese
 spacing comes from the caller via `style`, taps via an optional `onSlidePress` (no handler → the tap
 is a no-op), an optional `showAdLabel` overlays the shared "AD" pill for genuinely paid placements, and
 an optional `accessibilityLabel` (e.g. "Sponsored") labels each slide for screen readers. It is the
-render layer for every paid hero, driven by `components/shared/CampaignHero`. Pharma's
-`PharmaHeroBanner` stays a **16:9** house band below the `PHARMA_HERO` paid slot (single source of ratio
-for the one-card-per-row banners).
+render layer for the editorial house heroes (`components/sdui/HouseHero`) and the paid product rails.
+The SDUI banner heroes render through `components/sdui/SduiHeroCard` instead (one 16:9 photo, authored
+copy over it, one action).
 
 The **Mart Product Detail** (`CommonProductDetailView`) renders a store section below the
 "Product Details" block for any MART/PHARMA product with a resolvable `storeId`: a store card
@@ -450,9 +460,8 @@ first returned tab) and flattens `subgroups → items` into a
 inactive chips transparent with dark text, the active one filled with the **Faazio-blue** page
 accent; no grouping). The page is a brand
 surface, so it uses the brand accent (see `docs/UI_DESIGN_SYSTEM.md` §5) rather than the per-app `MART_ACCENT`/`PHARMA_ACCENT`. For the selected
-title it renders a **store-grouped body**: the paid **`CATEGORY_TOP` hero carousel** (ad-server fill;
-AD-labelled, tap → its server-resolved product/store; collapses when unfilled), then one
-`StoreProductSection` per matching store — a **store-name heading** (tap → vendor page; rating ·
+title it renders a **store-grouped body**: one `StoreProductSection` per matching store — a
+**store-name heading** (tap → vendor page; rating ·
 distance, no chevron) over a **continuous vertical list of one-per-row `ProductRowCard`s** (96px square
 image left; name/desc/price + discount on the right; the row is browse-only — no inline add/stepper,
 so a tap opens `ProductDetail`, where the item is added to the cart). A floating **circular** menu
@@ -657,11 +666,11 @@ Startup
   offline page is rendered only after the layer-2 splash completes, and a reconnect forces the
   serviceability re-check (holding the splash when the coverage read had failed offline) before the
   navigator may mount.
-- **Branded splash minimum** — the cold-start splash (`SplashFallback` `royal` variant) shows the
+- **Branded splash minimum** — the cold-start splash (`SplashFallback`) shows the
   wide wordmark centered on Faazio blue (the canonical brand colour — see
   `docs/UI_DESIGN_SYSTEM.md` §5) with no spinner, and stays up for at least
   `SPLASH_MIN_DISPLAY_MS` (3 s) via `App.tsx` before the app UI renders.
-  **"Fa"-first slide reveal.** The `royal` layer draws the wordmark from the brand SVG glyph
+  **"Fa"-first slide reveal.** The splash layer draws the wordmark from the brand SVG glyph
   paths (`src/components/SplashWordmarkReveal.tsx`) instead of the flat raster, so it can be split
   into the leading **"Fa"** (F + first "a") and the trailing **"azio"** (a, z, i, o) and each group
   animated. Layer 2 opens in the native layer-1 state — the "Fa" centred on screen — holds it for
@@ -705,7 +714,7 @@ Startup
     (wider than the logo itself), which read as a logo/credit size mismatch.
   - **iOS** — a `UILabel` in `SplashScreen.storyboard`, **10pt** medium white @ 90% opacity, centred
     and bottom-anchored 56pt above the container's bottom edge.
-  - **JS** — `SplashFallback` `royal` variant renders the whole string as one absolutely-positioned
+  - **JS** — `SplashFallback` renders the whole string as one absolutely-positioned
     `Text` run at **10pt Roboto Medium, 0.3 tracking, 90% white**, matching the iOS label so the
     credit looks the same on both platforms. It is bottom-anchored 56pt on Android pre-31 and iOS
     and 60pt on Android API 31+ (the platform branding margin), so it sits where a native credit
@@ -1248,7 +1257,7 @@ dashboard, the orders Kanban
 (`/seller/orders`), order detail with accept/reject (`/seller/orders/[id]`), products, inventory,
 menus, stores, payments, promotions and settings.
 
-Cold start keeps the branded layer-2 splash (`SplashFallback` `royal` — wordmark + the bottom
+Cold start keeps the branded layer-2 splash (`SplashFallback` — wordmark + the bottom
 **"Product of FA CREATORS"** credit) over the WebView until the portal's **auth resolves**, not just
 its first paint: the navigator mounts immediately (the overlay does not delay the load), but
 `SellerWebViewScreen` only calls `onPortalReady` once the WebView navigates to a `/seller/*` route
@@ -1521,6 +1530,14 @@ Shared, token-based primitives introduced by the UI-craft pass, all under `src/t
   for drag only. Shared primitives: `components/shared/PressableScale`, `SlideUpSheet` (token
   enter/exit, clamped swipe-to-dismiss), `SuccessPulse`, `AnimatedIconSwap`;
   `hooks/useReducedMotion.ts` gates animation.
+- `components/shared/OverlayHost.tsx` + `state/overlayStore.ts` — the **root overlay stack**. Sheets
+  render into one host mounted above the navigator (once per app root: `App.tsx`,
+  `src/DeliveryPartnerApp.tsx`, `src/SellerPartnerApp.tsx`) instead of an RN `<Modal>`. Each entry
+  re-provides the navigation/route context captured where the sheet opened, so portalled children
+  still resolve `useNavigation()`. This exists because a `<Modal>` mounts its own Fabric surface, and
+  creating/tearing that surface repeatedly crashes RN 0.86.3 natively (`completeSurface` SIGSEGV on
+  `mqt_v_js`) — see `docs/RUNBOOKS/TROUBLESHOOTING.md`. A sheet rendered through the host never
+  creates a surface, so it cannot enter that path.
 - `components/Button.tsx` and `components/AppText.tsx` (`variant`/`tone`/`weight` props).
 - `scripts/check-ui.mjs` (`npm run check:ui`) — a ratchet baseline (`.ui-baseline.json`) that
   fails when hardcoded hex literals, sub-11pt type, 700–900 weights or emoji counts regress.
@@ -1767,11 +1784,11 @@ falling back, a network/HTTP failure drops that half of the union (honest empty 
 fixture); when both halves answer and are empty, the grid renders an
 honest "No restaurants available right now" empty state — so an all-delisted / state-filtered catalog
 never lingers as stale, openable profiles. A `store-f*` profile resolves its menu through
-`GET /venues/{id}/menu` (the `directory.menus.venue_id` union resolves a store id) and its `STORE_TOP`
-band through the store id. The Food home has no organic Top Rated rail: the `FOOD_HERO` ad banner
-(`CampaignHero`) renders directly below `FoodHeader`, with no section title and an "Ad" pill
-bottom-right (gray pill, black text). The Food category rail (`FoodCategoryRail`) renders directly
-below that hero. It reads the FOOD taxonomy roots (`fetchCategories('FOOD')` →
+`GET /venues/{id}/menu` (the `directory.menus.venue_id` union resolves a store id). The `STORE_TOP`
+band on restaurant profiles was removed with migration `0152`, so the profile opens straight onto the
+info board. The Food home has no organic Top Rated rail: the SDUI `hero_food` banner
+(`components/sdui/SduiHeroBand`) renders directly below `FoodHeader`, with no section title. The Food
+category rail (`FoodCategoryRail`) renders directly below that hero. It reads the FOOD taxonomy roots (`fetchCategories('FOOD')` →
 `GET /categories?app=FOOD`, keeping `parentId === null`) — not the main-header
 `/categories/rail` pool, which still rejects FOOD. A root with an uploaded `iconUrl` shows it in a
 60 px circle; a root without one (the seeded tree ships `icon_url = null`) shows a rounded
@@ -1788,10 +1805,10 @@ the `₹0 for two` copy and the blank address, and show a **"New"** chip in plac
 rather than printing a fake figure. The house hero banners come from the Food-only SDUI projection
 (`GET /sdui/food` → `foodHero.banners`, via `GatewayClient.getFoodFeed`). When a district-targeted
 layout is published through the control plane (`0148`), `FoodHomeScreen` renders that instead: the
-header takes `header_theme` and the `hero_banner` slot is filled by `features/food/sdui/SduiHeroSlot`
+header takes `header_theme` and the `hero_banner` slot is filled by `components/sdui/SduiHeroBand`
 (`useSduiScreenLayout` → `GET /sdui/layout`, server clock offset, `heroResolver.selectHeroWidget` for
-priority + `SWAP_TO_FALLBACK`/`LOCK_OVERLAY`). With no published layout the paid-hero path above stays
-unchanged. The "Today's Special" rail
+priority + `SWAP_TO_FALLBACK`/`LOCK_OVERLAY`). All four surfaces now use that same component (`0153`
+retired the ad-server hero fill). The "Today's Special" rail
 is built from the server-joined `foodSpecials.products` (server money/image/rating); the "What's on
 your mind?" and snack rails render empty because no server feed backs them (no bundled fixture).
 
@@ -1827,13 +1844,11 @@ a live `TextInput` or the old `onLayout` scroll-and-focus jump.
 Recommended & Offers rail, category chips, menu preview) and `RestaurantMenuScreen` is the dedicated
 full-menu page.
 
-The profile hero is a solid light-gray `#F3F4F6` band (padded clear of the pinned toolbar) holding the
-paid **`STORE_TOP`** `CampaignHero` (ad-server fill, scoped to this restaurant's `storeId`) — the old
-restaurant `RemoteImage` + dark overlay and the static `topAdSlides` banner were dropped. Tap resolves
-the hero's deep-link target (product/dish → PDP; a different venue is a no-op here). The whole band
-**drops entirely when there is no LIVE fill** (the screen reads `useCampaignHero('STORE_TOP', …)` so
-the grey slab and the overlap are removed, not left as an empty band). The pinned back/search
-toolbar (the dead Share button was removed — W58), the white board, menu, offers rail and cart pill are unchanged.
+The profile opens on the white info board: the grey `#F3F4F6` hero band that used to hold the paid
+**`STORE_TOP`** carousel was **removed** (2026-11-29, migration `0152`), so the top of the screen is a
+plain status-bar spacer and the board is flush with it (no overlap to compensate). The pinned
+back/search toolbar (the dead Share button was removed — W58), the white board, menu, offers rail and
+cart pill are unchanged.
 
 The **"Recommended & Offers"** rail/page shows only dishes actually on offer — an authored
 `SpecialDish.mrp` above the selling price (`getOfferDishes` in `features/food/utils/menu.ts`, shared by

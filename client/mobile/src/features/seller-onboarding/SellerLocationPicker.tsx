@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LocateFixed, MapPin, Navigation, Search, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
 import { ms, vs, hs } from '@/utils/responsive';
 import {
@@ -227,7 +227,7 @@ export default function SellerLocationPicker({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+    <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
       <View style={[styles.container, { paddingTop: insets.top + vs(8) }]}>
         <View style={styles.header}>
           <Pressable
@@ -425,7 +425,7 @@ export default function SellerLocationPicker({
           </Pressable>
         </View>
       </View>
-    </Modal>
+    </OverlaySurface>
   );
 }
 

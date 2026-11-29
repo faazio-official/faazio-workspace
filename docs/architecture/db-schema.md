@@ -901,7 +901,7 @@ they are ID-only (store + product refs) and never carry money.
 The gateway emits `ETag: "home-v{version}"` on `GET /sdui/home`; a matching `If-None-Match` returns
 `304`, so repeat polls cost ~50 B instead of the full compiled tree.
 
-**Write path (super-admin):** the portal's *App content (SDUI)* page edits this doc through
+**Write path (super-admin):** the portal's *App layout* page edits this doc through
 `GET`/`PUT /admin/sdui/home` (`internal/sdui` → `contracts.LayoutWriter` →
 `reco.Repo.SaveHome`). `SaveHome` upserts with an atomic `$inc version` (+ `updatedAt`) so the
 version is monotonic, and the handler purges `faazio:v1:gateway:sdui:en:/home`, `…:/mart`, `…:/food`,
@@ -1856,16 +1856,66 @@ round-trip). The target must be an item the seller owns (handler-enforced agains
 deep-link another seller's product. RLS: a seller reads their own rows; admins read by scope (mirrors
 `0015`). Endpoints: caching doc §5, `mvp-backend.md` §3 and `monolith-breakdown.md` §1 (`ads` row).
 
-**`0135` — per-shop storefront playlist (additive).** `ad_status` gains `DRAFT` (saved in the seller
-console, never served by `GET /ads/hero`) and `ads.campaigns` gains `sort_order INT NOT NULL DEFAULT 0`
-(lower plays first). A shop's `STORE_TOP` rows form an explicit ordered carousel: `GET /ads/hero`
-returns LIVE rows `ORDER BY sort_order ASC, requested_at DESC`, capped at 8 LIVE rows per
-(seller, store) rather than the 3-per-placement global cap. `POST /ads/campaigns` accepts
-`status` (`DRAFT`/`LIVE`) + `sortOrder`; `PUT /ads/campaigns/{id}` edits a creative/target and
-pauses/plays it (placement + seller immutable, a seller cannot restore an admin `REJECTED` row);
-`DELETE /ads/campaigns/{id}` removes an own row; `POST /ads/campaigns/reorder` writes the ordered
-`ids`. Every mutation purges the `faazio:v1:ads:hero:` namespace. Index:
+**`0135` — per-shop storefront playlist (additive) — RETIRED by `0152`.** `ad_status` gains `DRAFT`
+(saved in the seller console, never served by `GET /ads/hero`) and `ads.campaigns` gains
+`sort_order INT NOT NULL DEFAULT 0` (lower plays first). A shop's `STORE_TOP` rows formed an explicit
+ordered carousel: `GET /ads/hero` returned LIVE rows `ORDER BY sort_order ASC, requested_at DESC`,
+capped at 8 LIVE rows per (seller, store) rather than the 3-per-placement global cap.
+`POST /ads/campaigns` accepted `status` (`DRAFT`/`LIVE`) + `sortOrder`; `PUT /ads/campaigns/{id}` edited
+a creative/target and paused/played it (placement + seller immutable, a seller cannot restore an admin
+`REJECTED` row); `DELETE /ads/campaigns/{id}` removed an own row; `POST /ads/campaigns/reorder` wrote
+the ordered `ids`. Every mutation purged the `faazio:v1:ads:hero:` namespace. Index:
 `campaigns_storefront_playlist_idx (store_id, placement, status, sort_order, requested_at DESC)`.
+
+`0152` retires the whole surface: `CATEGORY_TOP` and `STORE_TOP` are removed from the gateway
+allow-list, the seller wizard, the customer app and `ads.placements` (`is_active = false`), and
+`POST /ads/campaigns/reorder` (+ `Repo.ReorderStorefront`,
+`Repo.CountLiveBySellerStorePlacement`, `maxStorefrontPlaylist`) is deleted. See §12.14a "Dead columns".
+
+**`0153` — banners move to SDUI; the ad-server banner pipeline is out of service (data only).**
+One authority for every customer banner: the SDUI control plane (`admins.sdui_layout_versions`,
+schema 1.2, `HERO_PROMO_BANNER`). Four PAN_INDIA `home`-screen layouts are seeded (`home`, `mart`,
+`food` v2 under the canonical `hero_food` widget id, `pharma`), carrying forward the copy, posters and
+deep links that were live in `ads.campaigns`. Then:
+
+```sql
+update ads.campaigns set status = 'REJECTED'
+ where status = 'LIVE' and placement in ('HOME_HERO','MART_HERO','FOOD_HERO','PHARMA_HERO');
+update ads.placements set is_active = false
+ where placement in ('HOME_HERO','MART_HERO','FOOD_HERO','PHARMA_HERO');
+```
+
+Gateway routes removed with the pipeline: `GET /ads/hero`, `POST /ads/campaigns`,
+`PUT|DELETE /ads/campaigns/{id}`, `PUT /ads/campaigns/{id}/status`, `POST /ads/campaigns/{id}/report`.
+Cache keys removed: `faazio:v1:ads:hero:*` (+ `AdsHero`, `AdsHeroPrefix`, `TTLAdsHero`), `AdsReport`,
+`AdsPublishRate`. **Kept and still seller-bought:** `ads.sponsored_slots`, `GET /ads/live`,
+`POST /ads/slots`, `POST /ads/events`, `faazio:v1:ads:live:*`, `AdsSeen`/`TTLAdSeen`.
+Nothing is dropped — see §12.14a.
+
+### 12.14a Dead columns — retained after a retired feature (`0152`)
+
+Deliberately **not dropped**, because Postgres cannot remove an enum value and a `DROP COLUMN` would
+destroy historical rows with no audit trail. Nothing writes them any more, and since `0153` nothing
+reads them either: the whole `ads.campaigns` banner pipeline is out of service.
+
+| Column / type value | Table | Was | Status |
+|---|---|---|---|
+| `ad_placement` value `CATEGORY_TOP` | enum type | category drill-in banner scope | **DEAD** — no writer, no surface, `ads.placements.is_active = false` |
+| `ad_placement` value `STORE_TOP` | enum type | shop / medical-shop / restaurant header banner scope | **DEAD** — same |
+| `ad_placement` values `HOME_HERO` / `MART_HERO` / `FOOD_HERO` / `PHARMA_HERO` | enum type | the four seller-bought banner placements | **DEAD since `0153`** — the placements exist but `is_active = false`, so the seller wizard cannot offer them; banners are SDUI widgets |
+| `ads.campaigns.category` | `ads.campaigns` | `CATEGORY_TOP` scope (taxonomy `tabId`) | **DEAD** — rows keep their value; nothing filters on it |
+| `ads.campaigns.store_id` | `ads.campaigns` | `STORE_TOP` scope (owning shop) | **DEAD** as an ad scope; historical rows keep their value |
+| `ads.campaigns.sort_order` | `ads.campaigns` | `STORE_TOP` play order (`0135`) | **DEAD** — `0152` deleted the only writer (`POST /ads/campaigns/reorder`) |
+| `ads.campaigns.target_type = 'VENUE'` | enum value | a `STORE_TOP` header on a dining venue | **DEAD** — created only from the storefront playlist |
+| `ads.campaigns` (whole table) | — | seller self-serve banner creatives | **OUT OF SERVICE since `0153`** — every LIVE row is `REJECTED`, no route inserts, `GET /ads/hero` is gone. Rows retained for audit |
+
+Indexes left in place for readability of old rows: `campaigns_storefront_playlist_idx`. They cost
+write time proportional to new inserts, and after `0153` there are none.
+
+If this ever needs a real cleanup, the safe order is: (1) archive the retired rows to a cold table,
+(2) `DROP` the index, (3) swap the enum type with a rebuilt `ad_placement` (new type → cast → rename),
+(4) `DROP COLUMN category, store_id, sort_order`. Do not do step 3 while any client build still sends
+those values.
 
 ### 12.18 Portal auth — gateway-native credentials + rotating refresh (migrations `0032` + `0033` + `0034` + `0038`; invite state `0131`)
 
@@ -2305,6 +2355,21 @@ CREATE TABLE tax.delivery_fee_settings (-- singleton row id = 1; gateway reads, 
   per_extra_km_paisa BIGINT NOT NULL DEFAULT 700,
   updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 
+-- 0154: superadmin customer bill card (menu markup %, per-mode "GST & other charges", rain surge,
+-- festival offer). One page saves this row and the 0053 delivery distance card together.
+CREATE TABLE tax.order_pricing_settings (-- singleton row id = 1; SUPER_ADMIN edits, gateway reads
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  menu_markup_pct NUMERIC(5,2) NOT NULL DEFAULT 3.00 CHECK (menu_markup_pct BETWEEN 0 AND 100),
+  delivery_charge_pct NUMERIC(5,2) NOT NULL DEFAULT 7.00 CHECK (delivery_charge_pct BETWEEN 0 AND 100),
+  pickup_charge_pct NUMERIC(5,2) NOT NULL DEFAULT 3.00 CHECK (pickup_charge_pct BETWEEN 0 AND 100),
+  rain_surge_paisa BIGINT NOT NULL DEFAULT 0 CHECK (rain_surge_paisa >= 0),
+  festival_discount_pct NUMERIC(5,2) NOT NULL DEFAULT 0.00 CHECK (festival_discount_pct BETWEEN 0 AND 100),
+  updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- 0154 also rewrites tax.delivery_fee_settings to the owner's card (2 km / ₹25 / ₹8.50 per extra km),
+-- but only while the row still carries the 0053 factory defaults (3 km / ₹35 / ₹7).
+-- Access class: no client grants (service_role only). The app reads it via GET /tax/order-pricing;
+-- the arithmetic that turns it into a bill is pricing.ComputeBill (internal/pricing/bill.go).
+
 ### 12.25b Central remote config — the "Central Digital Menu" (migration `0059`)
 
 -- 0059: central remote config ("Central Digital Menu") — SUPER_ADMIN-edited key/value set the
@@ -2608,8 +2673,8 @@ CREATE TABLE taxonomy.categories (
   `PATCH /categories/{id}/toggle` switch, with no `deleted_at`.
 - **Seeded rows** (`0067` + `0091`, generated from `server/supabase/seed/lib/taxonomy.mjs`): the
   former `@data/categories/masterCategories.ts` tree (**Mart + Pharma only**). Ids are the
-  legacy `cat_*` / `sg_*` / `sub_*` ids so `CATEGORY_TOP` ad targeting and drill-in deep links stay
-  stable. FOOD is **not** seeded from `taxonomy.mjs` — it is migration-owned from `0139` on (see
+  legacy `cat_*` / `sg_*` / `sub_*` ids so drill-in deep links stay stable (`CATEGORY_TOP` ad
+  targeting was removed in `0152`). FOOD is **not** seeded from `taxonomy.mjs` — it is migration-owned from `0139` on (see
   below), so the seed never resurrects the legacy FOOD shelves `0140` deletes.
 - **Seed migration `0139` (FOOD carousel + facet master):** five top-level FOOD roots
   (`cat-burger`, `cat-dosa`, `cat-fried-rice`, `cat-chicken`, `cat-thali`) each with one listable leaf
@@ -2695,7 +2760,8 @@ CREATE TABLE taxonomy.categories (
   every `store-demo-*` shop one `ACTIVE` product under each top-level category of its app (mapped to
   the representative leaf; ids `demop-<store>-<cat_*>` + an `inventory.stock` row), and (3) publishes
   2 LIVE, store-scoped `STORE_TOP` hero campaigns per shop (`ad-cmp-shop-<store>-{1,2}`) targeting
-  that shop's own top-2 products. Idempotent (`on conflict do nothing`); the `store-demo-*` portion
+  that shop's own top-2 products. **`0152` takes those rows out of service** (`status = 'REJECTED'`)
+  because the placement no longer exists. Idempotent (`on conflict do nothing`); the `store-demo-*` portion
   self-guards on `seed/demo_sellers_ttc_karaikal.sql`.
 - **Home rail curation (`0096`, unbounded per `0109`):** `show_on_home_rail` marks the categories the
   mobile Home header renders as chips. `GET /categories/rail` returns only `is_active AND

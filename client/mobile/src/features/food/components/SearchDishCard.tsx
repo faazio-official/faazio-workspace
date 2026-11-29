@@ -4,6 +4,7 @@ import { Star } from 'lucide-react-native';
 import { useCartStore } from '@/state/store';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
+import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -89,8 +90,8 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
             onAdd={handleAdd}
             onIncrement={() => updateQuantity(dish.id, 1)}
             onDecrement={() => updateQuantity(dish.id, -1)}
-            accent={foodTheme.primaryDeep}
-            onAccent={foodTheme.white}
+            accent={ADD_CONTROL.border}
+            onAccent={ADD_CONTROL.text}
             variant="outline"
             compact
             label={dishName}

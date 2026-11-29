@@ -267,7 +267,7 @@ export default RestaurantMenuScreen;
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: foodTheme.background },
   titleBlock: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingTop: vs(8),
     paddingBottom: vs(2),
   },

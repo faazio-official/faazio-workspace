@@ -2,7 +2,7 @@
 // The server validates every payload before storing it; the client still guards shape defensively
 // because it renders a remote object. Authority: server/gateway/internal/sdui/control.go.
 
-export type SduiMediaKind = 'image' | 'lottie' | 'video';
+export type SduiMediaKind = 'image';
 export type SduiExpireAction = 'SWAP_TO_FALLBACK' | 'LOCK_OVERLAY';
 export type SduiStatusBarStyle = 'light' | 'dark';
 
@@ -44,8 +44,8 @@ export interface SduiWidgetCopy {
 
 export interface SduiWidget {
   widget_id: string;
-  type: 'HERO_PROMO_BANNER' | 'SPOTLIGHT_RAIL' | 'QUICK_FILTER_PILLS' | 'OFFER_STRIP';
-  slot: 'top_header_theme' | 'hero_banner' | 'quick_filter_pills' | 'spotlight_rail';
+  type: 'HERO_PROMO_BANNER';
+  slot: 'hero_banner';
   priority: number;
   media?: SduiWidgetMedia;
   schedule?: SduiWidgetSchedule;

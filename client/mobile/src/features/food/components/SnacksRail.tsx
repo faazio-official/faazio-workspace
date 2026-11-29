@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(8),
   },
   content: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(12),
   },
   item: {

@@ -3,8 +3,8 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
-import { PHARMA_TEAL } from '@/theme/pharmaTokens';
+import { GUTTER, SPACE } from '@/theme/spacing';
+import { neutral, parentRamp } from '@/theme/brandTokens';
 
 interface PharmaSectionHeaderProps {
   title: string;
@@ -29,7 +29,7 @@ const PharmaSectionHeader = memo(function PharmaSectionHeader({
           accessibilityLabel={`${title}, view all`}
         >
           <AppText style={styles.viewAllText}>View all</AppText>
-          <ChevronRight size={ms(14)} color={PHARMA_TEAL} strokeWidth={2.6} />
+          <ChevronRight size={ms(14)} color={parentRamp.base} strokeWidth={2.6} />
         </TouchableOpacity>
       ) : null}
     </View>
@@ -43,14 +43,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: GUTTER,
     paddingTop: SPACE.BLOCK,
     paddingBottom: SPACE.BLOCK,
   },
   title: {
     fontSize: ms(16),
     fontWeight: '800',
-    color: PHARMA_TEAL,
+    color: neutral.ink,
     flexShrink: 1,
   },
   viewAllBtn: {
@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
   },
   viewAllText: {
     fontSize: ms(12),
-    fontWeight: '600',
-    color: PHARMA_TEAL,
+    fontWeight: '800',
+    color: parentRamp.base,
   },
 });

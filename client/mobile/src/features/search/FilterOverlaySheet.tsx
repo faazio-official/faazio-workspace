@@ -1,8 +1,9 @@
 import React, { memo, useState } from 'react';
-import { View, Modal, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { ChevronLeft, SlidersHorizontal, Check } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { hs, ms, vs } from '@/utils/responsive';
 import { brandRamp } from '@/theme/brandTokens';
 import type { ActiveFacets, FacetGroup } from './types';
@@ -54,12 +55,7 @@ const FilterOverlaySheet = memo(function FilterOverlaySheet({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      onRequestClose={onClose}
-      statusBarTranslucent
-    >
+    <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.header}>
           <TouchableOpacity
@@ -148,7 +144,7 @@ const FilterOverlaySheet = memo(function FilterOverlaySheet({
           </TouchableOpacity>
         </View>
       </View>
-    </Modal>
+    </OverlaySurface>
   );
 });
 

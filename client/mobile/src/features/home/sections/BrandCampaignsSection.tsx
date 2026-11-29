@@ -34,10 +34,16 @@ const CampaignCarousel = memo(function CampaignCarousel({
   campaigns,
   onViewAll,
   onProductClick,
+  quantityOf,
+  onAddToCart,
+  onUpdateQuantity,
 }: {
   campaigns: CampaignItem[];
   onViewAll?: (campaign: AdCampaign) => void;
   onProductClick?: (product: Product) => void;
+  quantityOf?: (productId: string) => number;
+  onAddToCart?: (product: Product) => void;
+  onUpdateQuantity?: (productId: string, delta: number) => void;
 }) {
   const [index, setIndex] = useState(0);
   const [width, setWidth] = useState(0);
@@ -93,6 +99,9 @@ const CampaignCarousel = memo(function CampaignCarousel({
                 detail={campaign.detail}
                 onViewAll={onViewAll}
                 onProductClick={onProductClick}
+                quantityOf={quantityOf}
+                onAddToCart={onAddToCart}
+                onUpdateQuantity={onUpdateQuantity}
               />
             </View>
           ))}
@@ -126,7 +135,14 @@ const CampaignCarousel = memo(function CampaignCarousel({
  * Home section (no tinted container card). Each card's "View all" opens the
  * `DealsLanding` page in campaign mode.
  */
-function BrandCampaignsSection({ onProductClick, onOpenDeals, campaigns }: SectionProps) {
+function BrandCampaignsSection({
+  onProductClick,
+  onOpenDeals,
+  campaigns,
+  quantityOf,
+  onAddToCart,
+  onUpdateQuantity,
+}: SectionProps) {
   const handleViewAll = (campaign: AdCampaign) =>
     onOpenDeals?.({ mode: 'campaign', campaignId: campaign.id });
   const offline = !gateway.remoteEnabled;
@@ -199,6 +215,9 @@ function BrandCampaignsSection({ onProductClick, onOpenDeals, campaigns }: Secti
           campaigns={carouselOne}
           onViewAll={handleViewAll}
           onProductClick={onProductClick}
+          quantityOf={quantityOf}
+          onAddToCart={onAddToCart}
+          onUpdateQuantity={onUpdateQuantity}
         />
       ) : null}
       {carouselTwo.length > 0 ? (
@@ -207,6 +226,9 @@ function BrandCampaignsSection({ onProductClick, onOpenDeals, campaigns }: Secti
             campaigns={carouselTwo}
             onViewAll={handleViewAll}
             onProductClick={onProductClick}
+            quantityOf={quantityOf}
+            onAddToCart={onAddToCart}
+            onUpdateQuantity={onUpdateQuantity}
           />
         </View>
       ) : null}

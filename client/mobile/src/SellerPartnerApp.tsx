@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import OverlayHost from '@/components/shared/OverlayHost';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { SellerPartnerNavigator } from './features/seller-partner/SellerPartnerNavigator';
 import { SplashFallback } from './components/SplashFallback';
@@ -16,7 +17,7 @@ installGlobalErrorHandlers('seller');
  * The branded layer-2 splash covers the WebView until the portal's seller session resolves — the
  * portal navigates to `/seller/*` (returning seller) or the WebView's bounded auth fallback fires
  * (signed-out seller lands on `/login`) — so the sign-in page never flashes before the dashboard.
- * The cold start is native splash → `SplashFallback` (royal) → dashboard or sign-in. The minimum
+ * The cold start is native splash → `SplashFallback` → dashboard or sign-in. The minimum
  * keeps the credit line visible on a fast auth resolve; the maximum is a last-resort release if the
  * WebView never reports (the WebView's own loader/retry takes over).
  */
@@ -65,7 +66,7 @@ export default function SellerPartnerApp() {
   const markPortalReady = useCallback(() => setPortalReady(true), []);
 
   if (!fontsLoaded) {
-    return <SplashFallback variant="royal" />;
+    return <SplashFallback />;
   }
 
   const splashVisible = !minSplashDone || (!portalReady && !maxWaitDone);
@@ -80,9 +81,10 @@ export default function SellerPartnerApp() {
           </NavigationContainer>
         </ErrorBoundary>
       </Layout>
+      <OverlayHost />
       {splashVisible ? (
         <View style={styles.splashOverlay}>
-          <SplashFallback variant="royal" />
+          <SplashFallback />
         </View>
       ) : null}
     </SafeAreaProvider>

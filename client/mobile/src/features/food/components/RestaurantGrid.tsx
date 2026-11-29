@@ -1,8 +1,9 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { View, TouchableOpacity, StyleSheet, Modal, Pressable, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Pressable, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { ChevronDown, Search, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -193,7 +194,7 @@ const SortMenu = memo(function SortMenu({
   onClose: () => void;
 }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <OverlaySurface visible={visible} onRequestClose={onClose}>
       <Pressable style={styles.menuOverlay} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close sort menu">
         <Pressable style={styles.menuCard} onPress={(e) => e.stopPropagation()}>
           <AppText style={styles.menuTitle}>Sort restaurants</AppText>
@@ -216,7 +217,7 @@ const SortMenu = memo(function SortMenu({
           })}
         </Pressable>
       </Pressable>
-    </Modal>
+    </OverlaySurface>
   );
 });
 
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: vs(4),
     marginTop: SPACE.BLOCK,
   },
@@ -246,7 +247,7 @@ const styles = StyleSheet.create({
     color: foodTheme.primaryDeep,
   },
   searchWrap: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     marginBottom: SPACE.BLOCK,
   },
   searchPill: {

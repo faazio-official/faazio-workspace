@@ -71,12 +71,12 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   content: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(12),
     alignItems: 'center',
   },
   chip: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingVertical: vs(8),
     borderRadius: ms(20),
     minHeight: vs(36),

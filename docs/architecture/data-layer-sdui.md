@@ -147,7 +147,7 @@ legacy fixtures (never hand-copied), so the two surfaces can't drift:
 | `accounts/profile.ts` | Go + PostgreSQL | account profile/orders/nav/details | Supabase `accounts` |
 | `home/sdui.ts` | Python + MongoDB | home section structure — **IDs only** | MongoDB `sdui_layouts` |
 
-The Home SDUI doc is now **web-editable** end to end: `client/web/platform`'s *App content (SDUI)*
+The Home SDUI doc is now **web-editable** end to end: `client/web/platform`'s *App layout*
 page (`app/admin/super/sdui`) reads the raw ID-only sections from `GET /admin/sdui/home` and
 publishes edits via `PUT /admin/sdui/home` (super-admin, `internal/sdui` → `reco.Repo.SaveHome`
 `$inc version` + compiled-feed cache purge). The app's `GET /sdui/home` then recompiles on its next
@@ -162,22 +162,21 @@ ignores unknown section ids, one doc drives both feeds. `martService.fetchMartFe
 the rails empty. A section present-but-empty renders empty (a portal typo is visible, not masked) and
 an absent section renders the same honest empty. `banners` is the only non-ID leaf in the doc — it carries display copy + an image
 URL, **never money** (prices are always joined from `catalog.products`), so the ID-only rule holds and
-no per-rail SQL table is needed. Note (W41/W43): the Mart hero carousel is **paid inventory first** —
-`CampaignHero` renders the ad-server `MART_HERO` campaigns and only when there is no LIVE fill falls
-back to the SDUI `martHero.banners` house hero (`MartHouseHero`, no AD pill, no ad events,
-non-interactive) and then to nothing (both empty → no slot), never a fabricated ad (see
-`caching-cloudflare-valkey.md` §5a). The **Home hub top hero** follows the same contract: paid
-`HOME_HERO` first, then the `adBanner.banners` house hero (`HomeHouseHero`), then nothing — so the
-customer's first screen is never a blank band even with no advertiser.
+no per-rail SQL table is needed. Note (W41/W43, revised `0153`): the Mart hero is the SDUI
+`hero_mart` banner widget (`components/sdui/SduiHeroBand` → `GET /sdui/layout?vertical=mart`), which
+falls back to the `martHero.banners` house hero (`components/sdui/HouseHero`, no AD pill, no ad
+events, non-interactive) and then to nothing (both empty → no slot), never a fabricated ad (see
+`caching-cloudflare-valkey.md` §5b). The **Home hub top hero** follows the same contract: the
+`hero_home` widget first, then the `adBanner.banners` house hero, then nothing — so the customer's
+first screen is never a blank band even with no advertiser.
 
 **Food merchandising via the same doc.** Food has its own projection of the same doc, served on
 `GET /sdui/food` (allowlist `foodHero`/`foodSpecials`/`mostRatedVenues`) with its own compiled
 cache/ETag. `foodHero` is the Food house-hero fallback (`foodHero.banners`, same non-interactive
 editorial contract as `martHero`): `restaurantFeedService.fetchRestaurantFeed` reads it through
-`gateway.getFoodFeed()` and feeds the `CampaignHero` fallback when there is no LIVE paid `FOOD_HERO`
-fill. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
+`gateway.getFoodFeed()` and feeds the `SduiHeroBand` fallback for the Food surface. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
 dish rail (ID-only, money joined from `catalog.products`). The Food home no longer renders a Top Rated
-rail — the `FOOD_HERO` ad banner (`CampaignHero`) sits directly below `FoodHeader` — so
+rail — the SDUI `hero_food` banner (`SduiHeroBand`) sits directly below `FoodHeader` — so
 `mostRatedVenues` is retained only as the venue-id catalogue served on `GET /sdui/food`. It is
 **venue-scoped** (`directory.dining_venues` ids) and is distinct from Home's `mostRatedDining`, which
 is a **store** rail (`directory.stores` ids joined by the gateway); the two id spaces must never
@@ -194,7 +193,7 @@ booking endpoints exist, and the Food flow is delivery or pickup only.
 
 **Pharma merchandising + editorial campaigns via the same doc (W50).** Pharma has its own projection
 served on `GET /sdui/pharma` (allowlist `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled
-cache/ETag). `pharmaHero.banners` is the organic house-hero (`PharmaHeroBanner` fallback, paid
+cache/ETag). `pharmaHero.banners` is the organic house-hero (`HouseHero` fallback, SDUI banner
 `PHARMA_HERO` wins), and `pharmaPopular`/`pharmaEssentials` are the OTC product rails
 (`pharmaService.fetchPharmaFeed` maps the joined products into the Pharma card shapes; fixture
 fallback). Rx-gated products are deliberately excluded → none are referenced. The same doc's

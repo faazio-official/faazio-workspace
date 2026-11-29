@@ -8,7 +8,7 @@ export const BLOOD_RED_TINT = '#FEF2F2';
 export const BLOOD_TEXT = '#0F172A';
 export const BLOOD_TEXT_MUTED = '#64748B';
 export const BLOOD_BORDER = '#E2E8F0';
-export const BLOOD_BG = '#F8FAFC';
+export const BLOOD_BG = '#FFFFFF';
 
 export const BLOOD_RADII = {
   card: ms(16),

@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
   },
   header: {
     gap: vs(2),
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     paddingBottom: SPACE.BLOCK,
   },
   storeName: {
@@ -90,7 +90,7 @@ const styles = StyleSheet.create({
     color: '#64748b',
   },
   list: {
-    paddingHorizontal: hs(16),
+    paddingHorizontal: hs(12),
     gap: hs(10),
   },
 });

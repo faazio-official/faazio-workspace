@@ -103,7 +103,7 @@ export function AdminShell({
             {!collapsed ? (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <FaazioWordmark className="brand-wordmark text-foreground" />
+                  <FaazioWordmark className="brand-wordmark text-primary" />
                   <p className="truncate text-[11px] text-sidebar-muted">
                     {scope === "DISTRICT" ? "District console" : "Global console"}
                   </p>

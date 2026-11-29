@@ -826,7 +826,7 @@ const styles = StyleSheet.create({
   primerCard: {
     backgroundColor: neutral.surface,
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     borderRadius: ms(14),
     paddingHorizontal: hs(16),
     paddingVertical: vs(14),
@@ -888,7 +888,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(16),
     paddingBottom: vs(12),
     borderBottomWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     gap: hs(12),
   },
   backBtn: {
@@ -951,7 +951,7 @@ const styles = StyleSheet.create({
     backgroundColor: neutral.surface,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
   },
   resultsList: {
     flex: 1,
@@ -1023,7 +1023,7 @@ resultsHeader: {
     paddingVertical: vs(20),
     borderRadius: ms(16),
     borderWidth: 1,
-    borderColor: neutral.surfaceAlt,
+    borderColor: neutral.border,
     alignItems: 'center',
     maxWidth: hs(340),
     alignSelf: 'center',

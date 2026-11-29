@@ -23,8 +23,7 @@
 4. Store tap → `VendorDetails`; `getStore` + `getStoreProducts` load the store profile and catalog.
    Store rating renders through `formatRating(store.rating)` (1 dp) — the gateway already rounds the
    value; no raw float is printed. The Mart in-wrapper drill-in (`VendorProfileView`) renders the same
-   profile, with the paid `STORE_TOP` ad band between the store name block and the
-   Verified/Fast/Top rail.
+   profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
 5. Product tap → `ProductDetail`.
 6. Pull-to-refresh is available on the drill-in body (`AppRefreshControl`): one pull re-runs both
    `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). Category chips
@@ -48,19 +47,22 @@
 - `gateway.getStore(id)` → `GET /store/{id}` → `directory.stores`.
 - `gateway.getStoreProducts(storeId)` → `GET /stores/{id}/products` → `catalog.products` +
   `inventory.stock`.
-- Store page paid band: `gateway.getHeroAds('STORE_TOP', { app, storeId })` → `GET /ads/hero` →
-  `ads.campaigns`. Both store surfaces use it (`VendorDetailScreen` below the profile block and the
-  Mart `VendorProfileView` between the name block and the trust rail). Every shop carries 2 seeded
-  LIVE `STORE_TOP` campaigns (migration `0094`); the seller can reorder/play them in the portal
-  (`docs/user-interaction-workflow/seller/web-portal/shop-page-ads.md`), and `/ads/hero` serves LIVE
-  rows in `sort_order`. An empty read drops the band rather than showing a placeholder.
+- ~~Store page paid band~~ — **removed 2026-11-29** (`0152`). `VendorDetailScreen`,
+  `VendorProfileView`, `MedicalShopDetailsScreen` and `RestaurantProfileScreen` no longer mount a hero
+  band; no `STORE_TOP` read happens, and `0153` removed `GET /ads/hero` entirely. Historical
+  `ads.campaigns` rows keep `status = 'REJECTED'`; the columns (`category`, `store_id`, `sort_order`)
+  are dead — `db-schema.md` §12.14a.
 - `gateway.fetchStores('FOOD')` → `GET /stores?app=FOOD` → `directory.stores` (seller-owned FOOD
   delivery kitchens, `is_live`-filtered) — the Food grid's store half.
 - `gateway.fetchVenues(app?)` / `fetchMenu(venueId)` → `GET /venues`, `/venues/{id}/menu` →
   `directory.dining_venues` / `directory.menus`. The Food grid unions both lists; a `store-f*`
   profile resolves its menu through the same `/venues/{id}/menu` (`directory.menus.venue_id`).
-- Food home ad banner: `gateway.getHeroAds('FOOD_HERO', { app: 'FOOD' })` → `GET /ads/hero` →
-  `ads.campaigns`; empty read falls back to `foodHero.banners` (non-interactive house banners).
+- Food home banner: `gateway.getSduiLayout('food','home',district)` → `GET /sdui/layout` →
+  `admins.sdui_layout_versions` (`HERO_PROMO_BANNER`); no renderable hero falls back to
+  `foodHero.banners` (non-interactive house banners).
+- ~~Category banner~~ (`CATEGORY_TOP`) — **removed 2026-11-29** (`0152`) from `CategoryDrillInPanel` and
+  the gateway allow-list; the drill-in body starts directly with the sub-category sections. All four
+  remaining banners are super-admin authored (`/admin/super/banners`), not seller-bought.
 - Cache: catalog/store-products/geo keys per `monolith-breakdown.md`.
 - No local fallback in `useCategoryVendors`: a failed or empty server read leaves the drill-in empty
   and offers "Report issue".

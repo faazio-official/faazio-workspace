@@ -3,8 +3,7 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
-import { foodTheme } from '../constants/theme';
+import { neutral, parentRamp } from '@/theme/brandTokens';
 
 interface SectionHeaderProps {
   title: string;
@@ -22,7 +21,7 @@ const SectionHeader = memo(function SectionHeader({ title, onSeeAll, right }: Se
         (onSeeAll ? (
           <TouchableOpacity onPress={onSeeAll} style={styles.seeAllBtn} hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`${title}, see all`}>
             <AppText style={styles.seeAllText}>See All</AppText>
-            <ChevronRight size={ms(15)} color={foodTheme.primary} strokeWidth={2.5} />
+            <ChevronRight size={ms(15)} color={parentRamp.base} strokeWidth={2.5} />
           </TouchableOpacity>
         ) : null)}
     </View>
@@ -39,8 +38,8 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: ms(16),
-    fontWeight: '700',
-    color: foodTheme.textPrimary,
+    fontWeight: '800',
+    color: neutral.ink,
     flexShrink: 1,
   },
   seeAllBtn: {
@@ -52,7 +51,7 @@ const styles = StyleSheet.create({
   },
   seeAllText: {
     fontSize: ms(12),
-    fontWeight: '600',
-    color: foodTheme.primaryDeep,
+    fontWeight: '800',
+    color: parentRamp.base,
   },
 });
