@@ -516,12 +516,14 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
  that would otherwise be hard-clipped fade out **on the UI thread** (Reanimated, reading only
  shared values — no JS work and no layout per frame):
  - **Top block** (location row + the location nudge, above the search bar) — `fadeTopBlockStyle`,
-   opacity `1 → 0` across `clampProgress 0 → 0.5·cap`. The Mart/Food/Pharma sector **art** uses the
-   same curve (`ExploreSectorsSection`): its image is a fixed-slot `Animated.Image` that slides up
-   with `translateY` + `opacity` (never a `height` collapse, which would relayout every frame and
-   clip the art to its upper half), while the label and the category rail rise by `SECTOR_ART_H` on
-   the same curve so the reclaimed space closes up. The blue band's `scaleY` subtracts
-   `SECTOR_ART_H·clampProgress` in step, so no empty band is left behind.
+    opacity `1 → 0` across `clampProgress 0 → 0.5·cap`. The Mart/Food/Pharma sector **art** shows
+    **only while the feed rests at the very top**: its image is a fixed-slot `Animated.Image` that
+    slides up with `translateY` + `opacity` (never a `height` collapse, which would relayout every
+    frame and clip the art to its upper half) and collapses across the tiny
+    `clampProgress 0 → SECTOR_ART_COLLAPSE_STOP` (≈`vs(5)` of scroll) so it vanishes on the first
+    scroll. The label and the category rail rise by `SECTOR_ART_H` on the **same** stop so the
+    reclaimed space closes up in the same beat. The blue band's `scaleY` subtracts
+    `SECTOR_ART_H·progress` at that same stop, so no empty band is left behind.
  - **Top block** fades (see above); the **rail block does not** — the category rail stays fully
    visible and interactive on collapse, mirroring the search bar. It only rises (`translateY`) with
    the sector labels so the art gap closes; its opacity stays at `1`, so the chips remain tappable at

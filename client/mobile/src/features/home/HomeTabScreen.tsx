@@ -26,6 +26,7 @@ import {
   HEADER_BOTTOM_PAD,
   HEADER_SEARCH_H,
   SECTOR_ART_H,
+  SECTOR_ART_COLLAPSE_STOP,
   headerTopInset,
   expandedHeaderH,
 } from '@/features/home/hubHeader';
@@ -152,22 +153,26 @@ export function HomeTabScreen({ navigation }: Props) {
       1 - interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // Shrink the blue band with a top-anchored scaleY instead of an animated height: a scale is a
-  // UI-thread transform (no per-frame layout), so the collapse stays smooth even while the feed
-  // scrolls. The band ends exactly where the pinned rows end, keeping the banner tucked flush.
+  // The Mart/Food/Pharma sector art is shown only at the very top and collapses almost immediately
+  // on scroll (see `SECTOR_ART_COLLAPSE_STOP`). The blue band reclaims that art height in the same
+  // beat so its bottom never drifts away from the pinned rows; the slow, top-anchored scale then
+  // continues to shrink the band as the header itself slides up with `clamp`.
   const blueScaleStyle = useAnimatedStyle(() => {
-    const art = SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP);
+    const art =
+      SECTOR_ART_H *
+      interpolate(clampProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP);
     const visible = Math.max(0, stackH - art - Math.min(clamp.value, collapseCap.value));
     return { transform: [{ scaleY: stackH > 0 ? visible / stackH : 1 }] };
   }, [stackH]);
 
-  // The category rail rises with the sector labels as the art collapses, so the reclaimed art
+  // The category rail rises with the sector art/labels in the same beat, so the reclaimed art
   // height never leaves a blank band between the labels and the rail.
   const railRiseStyle = useAnimatedStyle(() => ({
     transform: [
       {
         translateY:
-          -SECTOR_ART_H * interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
+          -SECTOR_ART_H *
+          interpolate(clampProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP),
       },
     ],
   }));

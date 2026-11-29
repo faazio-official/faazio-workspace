@@ -16,13 +16,13 @@ interface ExploreSectorsProps extends SectionProps {
 }
 
 function ExploreSectorsSection({ onLaunchSubApp, collapseProgress }: ExploreSectorsProps) {
-  // Transform + opacity only (both run on the UI thread, no layout). The art slides up inside a
-  // fixed-height clipped slot so its aspect is preserved, and the label rises by the same distance
-  // to fill the reclaimed space — without the per-frame `height` re-layout that made scrolling janky
-  // and could leave the art showing only its upper half.
+  // Transform + opacity only (both run on the UI thread, no layout). The sector art is shown only
+  // while the feed is at the very top: the moment the user scrolls past `SECTOR_ART_COLLAPSE_STOP`
+  // it has vanished, and the label rises by the same distance so the reclaimed space never leaves a
+  // blank band. Using transforms (not a per-frame `height`) keeps scrolling jank-free.
   const artStyle = useAnimatedStyle(() => {
     const p = collapseProgress
-      ? interpolate(collapseProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP)
+      ? interpolate(collapseProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP)
       : 0;
     return {
       opacity: 1 - p,
@@ -31,7 +31,7 @@ function ExploreSectorsSection({ onLaunchSubApp, collapseProgress }: ExploreSect
   });
   const labelStyle = useAnimatedStyle(() => {
     const p = collapseProgress
-      ? interpolate(collapseProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP)
+      ? interpolate(collapseProgress.value, [0, SECTOR_ART_COLLAPSE_STOP], [0, 1], Extrapolation.CLAMP)
       : 0;
     return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });

@@ -277,7 +277,9 @@ The header is one solid **Faazio-blue** band with no white fade into the feed. W
 published, the SDUI hero sits on the same blue and fades to white at its bottom; its blue top is
 tucked under the opaque header, so as the header collapses while scrolling the banner's visible top
 always meets the header bottom (no white or blue gap) and then slides under the header. With no
-promo the band collapses and the feed starts directly.
+promo the band collapses and the feed starts directly. The **Mart / Food / Pharma** sector images
+are shown only while the feed rests at the very top; they disappear on the first scroll (their
+labels and the category rail stay pinned), so the images never linger while scrolling.
 
 ```mermaid
 flowchart TD
@@ -1418,6 +1420,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.42 | 29 Nov 2026 | **Home sector images show only at the very top.** The **Mart / Food / Pharma** tile images in the Home header now collapse on the first scroll instead of fading gradually over the first half of the header collapse; the labels and category rail reclaim the space in the same beat, so the images are visible only while the feed rests at the top. |
 | 1.41 | 29 Nov 2026 | **The published banner now lives in the Mart and Pharma headers, and the Home banner is flush.** Mart and Pharma render the SDUI hero *inside* their brand header band (below the search/rail), with the header's bottom two corners rounded; the header grows to fit and the feed scrolls beneath it. The Home hero's extra top gap is removed so the poster sits flush under the header. Authoring is unchanged on **Banners** (`hero_mart` / `hero_pharma`). |
 | 1.40 | 29 Nov 2026 | **Home promo paints on the first frame and the edge shares the poll.** The app keeps the last published promo on the device (per Home/Mart/Food/Pharma + district, 24 h cap) and paints it before the network answers, then revalidates in the background; the poster download starts as soon as the layout parses instead of after it. Home also renders the banner slot while the feed is still loading. On the server, `GET /sdui/layout` is now answerable by Cloudflare for 30 s (`Cloudflare-CDN-Cache-Control`, device still `no-cache` + `304`), and a publish or rollback purges the edge for PAN_INDIA and every district together with the Valkey flush, so the poster changes on the next poll without a restart. |
 | 1.39 | 29 Nov 2026 | **Home hero blue fades to white and never leaves a gap.** The banner above **Hot Brand Deals** now paints a Faazio-blue→white vertical fade behind the poster instead of a flat blue block. Its blue top is tucked under the opaque header, so while the header collapses on scroll the visible top of the banner always meets the header bottom — no white or blue sliver — and the banner then scrolls under the header. The header itself stays solid Faazio blue. |
