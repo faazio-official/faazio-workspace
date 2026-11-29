@@ -32,7 +32,7 @@ export const BANNER_SURFACES: BannerSurface[] = [
     vertical: "home",
     screen: "home",
     widgetId: "hero_home",
-    where: "Top of the customer Home feed, under the header.",
+    where: "Top of the customer Home feed, flush under the header.",
   },
   {
     key: "MART",
@@ -41,7 +41,7 @@ export const BANNER_SURFACES: BannerSurface[] = [
     vertical: "mart",
     screen: "home",
     widgetId: "hero_mart",
-    where: "Top of the Mart tab, above the Sponsored picks rail.",
+    where: "Inside the Mart header band, under the search bar and category rail.",
   },
   {
     key: "FOOD",
@@ -59,7 +59,7 @@ export const BANNER_SURFACES: BannerSurface[] = [
     vertical: "pharma",
     screen: "home",
     widgetId: "hero_pharma",
-    where: "Top band of the Pharma tab, above the house banner.",
+    where: "Inside the Pharma header band, under the search bar.",
   },
 ];
 

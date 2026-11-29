@@ -6,7 +6,7 @@ import { portalSectors } from '@data/home/rails';
 import { subAppIdFor } from './common';
 import type { SectionProps } from './common';
 import { SECTOR_ART } from '@/theme/sectorArt';
-import { SECTOR_ART_H } from '@/features/home/hubHeader';
+import { SECTOR_ART_H, SECTOR_ART_COLLAPSE_STOP } from '@/features/home/hubHeader';
 import { parentRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 

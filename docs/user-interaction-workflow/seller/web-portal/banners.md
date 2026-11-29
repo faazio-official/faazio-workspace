@@ -24,10 +24,10 @@ compete with an authored banner.
 
    | Chip | Scope published into | Renders on |
    |---|---|---|
-   | **Home hub** | `home` / `home`, widget `hero_home` | Top of the customer Home feed |
-   | **Mart home** | `mart` / `home`, `hero_mart` | Top of the Mart tab |
+   | **Home hub** | `home` / `home`, widget `hero_home` | Top of the customer Home feed, flush under the header |
+   | **Mart home** | `mart` / `home`, `hero_mart` | Inside the Mart header band, under the search + category rail |
    | **Food home** | `food` / `home`, `hero_food` | Under the Food diet-toggle header |
-   | **Pharma home** | `pharma` / `home`, `hero_pharma` | Top band of the Pharma tab |
+   | **Pharma home** | `pharma` / `home`, `hero_pharma` | Inside the Pharma header band, under the search bar |
 
    The old **Category page** chip is gone with `CATEGORY_TOP` (migration `0152`).
 

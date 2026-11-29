@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TextInput } from 'react-native';
@@ -38,12 +38,6 @@ interface SubAppHeaderProps {
   hideBrandRow?: boolean;
   /** Rendered below the search row (e.g. the pinned Mart category rail). */
   belowSearchSlot?: React.ReactNode;
-  /**
-   * Whether `belowSearchSlot` actually occupies height. Defaults to inferring from the slot's
-   * presence; pass explicitly when the slot may render nothing (e.g. an empty category rail) so
-   * the header height drops its rail band.
-   */
-  withRail?: boolean;
   /** Rendered inside the header band, below the search/rail (e.g. the Mart/Pharma SDUI hero). */
   heroSlot?: React.ReactNode;
   /** Round the header's bottom two corners (Mart / Pharma). */
@@ -70,12 +64,21 @@ export default function SubAppHeader({
 }: SubAppHeaderProps) {
   const insets = useSafeAreaInsets();
   const topInset = insets.top;
+  const [measuredH, setMeasuredH] = useState(0);
   return (
     <View
       style={[styles.headerOuter, roundedBottom && styles.headerRounded]}
-      onLayout={(e) => onHeightChange?.(e.nativeEvent.layout.height)}
+      onLayout={(e) => {
+        const h = e.nativeEvent.layout.height;
+        setMeasuredH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+        onHeightChange?.(h);
+      }}
     >
-      <Svg style={StyleSheet.absoluteFill}>
+      <Svg
+        width="100%"
+        height={measuredH || undefined}
+        style={styles.headerBackdrop}
+      >
         <Defs>
           <SvgGrad id="subHeaderGrad" x1="0%" y1="0%" x2="0%" y2="100%">
             <Stop offset="0%" stopColor={gradient[0]} />
@@ -115,7 +118,7 @@ export default function SubAppHeader({
         </View>
         {belowSearchSlot}
       </View>
-      {heroSlot ? <View style={styles.heroSlot}>{heroSlot}</View> : null}
+      {heroSlot}
     </View>
   );
 }
@@ -138,8 +141,11 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: ms(20),
     overflow: 'hidden',
   },
-  heroSlot: {
-    paddingBottom: SUB_HEADER_BOTTOM_PAD,
+  headerBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   headerContent: {
     paddingBottom: SUB_HEADER_BOTTOM_PAD,

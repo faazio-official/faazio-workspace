@@ -421,13 +421,13 @@ export default function SubAppWrapper({
           searchPlaceholder={searchPlaceholder}
           inputRef={searchInputRef}
           hideBrandRow={compactHeader}
-          withRail={subHeaderWithRail}
           roundedBottom={compactHeader}
           onHeightChange={setMeasuredHeaderH}
           heroSlot={
             showHeaderHero ? (
               <SduiHeroBand
                 vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
+                style={styles.headerHeroSlot}
                 onProduct={handleHeaderHeroProduct}
                 onStore={handleHeaderHeroStore}
                 onVenue={handleHeaderHeroVenue}
@@ -519,6 +519,10 @@ const styles = StyleSheet.create({
   viewport: {
     flex: 1,
     backgroundColor: '#ffffff',
+  },
+  /** Bottom breathing room for the SDUI hero when it renders inside the header band. */
+  headerHeroSlot: {
+    paddingBottom: vs(12),
   },
   tabScroll: {
     flex: 1,

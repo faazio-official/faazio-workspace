@@ -12,6 +12,12 @@ export const HEADER_SECTORS_H = vs(70);
 export const SECTOR_ART_H = vs(46);
 /** Height of the pinned header category rail (Home hub only — below the search bar). */
 export const HEADER_RAIL_H = vs(30);
+/**
+ * Collapse-progress fraction at which the Mart/Food/Pharma sector art is fully gone. Kept tiny so
+ * the images are visible only while the Home feed rests at the very top and vanish on the first
+ * scroll — while the label/rail/blue reclaim the art height in the same beat (no blank band).
+ */
+export const SECTOR_ART_COLLAPSE_STOP = 0.08;
 
 /** Vertical space above the top content row, incl. the OS status-bar inset. */
 export const headerTopInset = (topInset: number) => topInset + HEADER_TOP_GAP;

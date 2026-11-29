@@ -98,10 +98,12 @@ store inventory used by the in-wrapper vendor drill-in (`VendorProfileView`) and
 (`VendorDetailScreen`) is shared through **`features/catalog/hooks/useVendorProducts`** (server
 `GET /stores/{id}/products` + festival overlay), so the two surfaces can never diverge.
 
-The Mart feed **hero** is the SDUI `hero_mart` banner widget (`components/sdui/SduiHeroBand`), served
-by `GET /sdui/layout?vertical=mart&screen=home` — the old organic `MartHeroCarousel` and its
-`MART_HERO_BANNERS` fixture are retired. With no published promo the band renders nothing — there is
-no house-banner fallback (`HouseHero` removed, `heroBanners`/`heroCouponCode` dropped from the feeds).
+The Mart **hero** is the SDUI `hero_mart` banner widget (`components/sdui/SduiHeroBand`), served
+by `GET /sdui/layout?vertical=mart&screen=home` and rendered **inside the Mart header band**
+(`SubAppWrapper` → `SubAppHeader` `heroSlot`, under the search bar + category rail) rather than in
+the feed — the old organic `MartHeroCarousel` and its `MART_HERO_BANNERS` fixture are retired. With
+no published promo the band renders nothing — there is no house-banner fallback (`HouseHero`
+removed, `heroBanners`/`heroCouponCode` dropped from the feeds).
 The **"Deals of the Day"** and **"Daily
 Essentials"** rails (`DealsOfDayRail`/`DailyEssentialsRail`) are **server-controlled** through the same
 Mongo SDUI home doc (`martService.fetchMartFeed` → `gateway.getMartFeed()`, `GET /sdui/mart`):
@@ -153,7 +155,7 @@ does not render a "View all" action. **(W50)** the "Popular Medicines" and "Heal
 product rails are server-backed: `fetchPharmaFeed` reads the Pharma-only
 `GET /sdui/pharma` projection (`GatewayClient.getPharmaFeed`, allowlisted
 `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled cache/ETag), joined to the catalog;
-the hero is only the SDUI `hero_pharma` banner (the `pharmaHero.banners` fallback is no longer read). Rx-gated products are never referenced. **(W53)** the feed overlays approved
+the hero is only the SDUI `hero_pharma` banner, rendered inside the Pharma header band (the `pharmaHero.banners` fallback is no longer read). Rx-gated products are never referenced. **(W53)** the feed overlays approved
 festival discounts on the Popular Medicines rail (`services/pricing`, same pipeline as Mart), the
 **Quick Reorder** shelf now carries real `ph-*` catalog ids (server-resolved via `getProductsByIds`)
 so a tap opens a canonical PDP and an add-to-cart id checkout can price, and **Top Offers** are
@@ -252,8 +254,10 @@ placements: `HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaM
 **SDUI banner heroes** (`components/sdui/`): the top-of-surface counterpart to the rail — a labelled
 16:9 promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
 (`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
-serves all four surfaces (`AdBannerSection` on Home, `FaMartScreen` on Mart, `FoodHomeScreen` on Food,
-`PharmaScreen` on Pharma), so a banner cannot exist on one screen and be unreachable on another. Tap
+serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another:
+`AdBannerSection` on Home (the first feed row, flush under the header), `SubAppHeader`'s `heroSlot`
+from `SubAppWrapper` on Mart and Pharma (inside the brand header band, whose bottom corners are
+rounded), and `FoodHomeScreen` on Food (below `FoodHeader`). Tap
 handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `faazio://product/<id>`
 to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
 copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
