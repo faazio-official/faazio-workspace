@@ -24,7 +24,7 @@ cart button open the same scoped cart, not the all-lines one.
 | Pharma sub-app home | Pharma teal | Pharma lines | `app: 'PHARMA'` |
 | Medical shop details | Pharma teal | That medical's lines | `app: 'PHARMA'`, `storeId` |
 
-The count is the exact unit total, capped at **99+**, followed by the **Order all** label; the pill
+The count is the exact unit total, capped at **99+**, followed by the **Order Now** label; the pill
 hides again when its scope is empty, and animates in/out (`SectorCartPill`, Reduce Motion swaps it
 instantly).
 

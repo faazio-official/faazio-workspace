@@ -171,8 +171,10 @@ export function HomeTabScreen({ navigation }: Props) {
   // The Mart/Food/Pharma sector art visibility is driven by the ACTUAL scroll offset, not by the
   // header `clamp` accumulator. `clamp` saturates at the collapse cap, so scrolling down and then
   // part-way back up used to drop it below the stop and re-show the images while the feed was still
-  // far from the top. A pure function of `scrollY` means the images appear only while the feed truly
-  // rests at the top (or is overscrolled above it, y ≤ 0) and vanish on the first scroll.
+  // far from the top. A pure function of `scrollY` means the images appear only while the feed rests
+  // near the top (or is overscrolled above it, y ≤ 0). The window is the art's own height, so the
+  // art slides out 1:1 with the finger; a tiny window made it snap out/in on a slight scroll and
+  // flicker against `clamp` at the top.
   const sectorArtProgress = useDerivedValue(() =>
     interpolate(scrollY.value, [0, SECTOR_ART_HIDE_AT], [0, 1], Extrapolation.CLAMP),
   );

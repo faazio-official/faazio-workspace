@@ -16,12 +16,10 @@ interface ExploreSectorsProps extends SectionProps {
 }
 
 function ExploreSectorsSection({ onLaunchSubApp, artProgress }: ExploreSectorsProps) {
-  // Transform + opacity only (both run on the UI thread, no layout). `artProgress` is driven by the
-  // raw scroll offset, so the art is visible only while the feed truly rests at the top: it vanishes
-  // on the first scroll and cannot re-appear merely because the header `clamp` accumulator dropped
-  // while the feed is still scrolled down. The label rises by the same distance so the reclaimed
-  // space never leaves a blank band. Using transforms (not a per-frame `height`) keeps scrolling
-  // jank-free.
+  // Transform + opacity only (both run on the UI thread, no layout). The sector art slides out as
+  // the feed leaves the top, travelling its own height so the motion tracks the finger 1:1 (no
+  // snap/flicker on a slight scroll); the label rises by the same distance so the reclaimed space
+  // never leaves a blank band. Using transforms (not a per-frame `height`) keeps scrolling jank-free.
   const artStyle = useAnimatedStyle(() => {
     const p = artProgress ? artProgress.value : 0;
     return {

@@ -77,7 +77,7 @@ const SectorCartPill = memo(function SectorCartPill({
           {countLabel(count)}
         </AppText>
         <AppText style={[styles.cta, { color: colors.ink }]} numberOfLines={1}>
-          Order all
+          Order Now
         </AppText>
         <ArrowRight color={colors.ink} size={ms(13)} />
       </TouchableOpacity>

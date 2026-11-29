@@ -523,10 +523,12 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
     opacity `1 → 0` across `clampProgress 0.55 → 1`. The fade finishes only once the block has slid
     fully out, so the row can never be invisible while still reserving blank blue above the search
     bar. The Mart/Food/Pharma sector **art** shows
-    **only while the feed truly rests at the very top**: its image is a fixed-slot `Animated.Image`
+    **only while the feed rests near the very top**: its image is a fixed-slot `Animated.Image`
     that slides up with `translateY` + `opacity` (never a `height` collapse, which would relayout
-    every frame and clip the art to its upper half) and collapses across the tiny
-    `scrollY 0 → SECTOR_ART_HIDE_AT` (≈`vs(6)` of scroll) so it vanishes on the first scroll. It is
+    every frame and clip the art to its upper half) and collapses across
+    `scrollY 0 → SECTOR_ART_HIDE_AT`, where the window **equals `SECTOR_ART_H`** — the image travels
+    its own height 1:1 with the finger, so every partial scroll is a stable partial fade (a smaller
+    window made the art snap out/in on a slight scroll and flicker against `clamp` at the top). It is
     driven by the **raw scroll offset** (`sectorArtProgress`), not `clampProgress`: the header `clamp`
     accumulator saturates at `collapseCap`, so scrolling down then part-way back up used to drop it
     below the stop and re-show the images while the feed was still scrolled down. The label and the
@@ -540,11 +542,11 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
    HEADER_ROW_GAP`), so the search bar + rail zone stay on-screen regardless of the sector row.
  The top block uses `renderToHardwareTextureAndroid` (safe because the elevated search-bar shadow
  was removed). `clampProgress = clamp / collapseCap` (guarded when the measured cap is `0`);
- scroll-up reverses the same curve for automatic fade-in. The scroll handler **snaps `clamp` to `0`
- whenever the real `contentOffset.y <= 0`**: a fast fling back to the top rubber-bands below `0` and
- springs back, and because the overscroll is floored at `0` that spring-back used to add a stray
- positive delta and strand the sector art hidden at rest even though the top was reached. All
- `useAnimatedStyle` closures read only shared values (`clamp`, `collapseCap`, derived
+ scroll-up reverses the same curve for automatic fade-in. The scroll handler **never teleports
+ `clamp`**: while `contentOffset.y <= 0` it only applies downward deltas and ignores the rubber-band
+ spring-back's positive dy, so a fast fling to the top lands fully expanded without a one-frame slam
+ (a hard `clamp = 0` visibly snapped the whole header open and read as a jump on a slight scroll).
+ All `useAnimatedStyle` closures read only shared values (`clamp`, `collapseCap`, derived
  `clampProgress`) + primitives, which keeps reanimated stable on Fabric. The rail height is captured
  in `HEADER_RAIL_H`.
 

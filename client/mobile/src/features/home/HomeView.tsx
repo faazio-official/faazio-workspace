@@ -174,12 +174,13 @@ export default function HomeView({
       scrollY.value = y;
 
       if (y <= 0) {
-        // The feed is at (or overscrolled past) the top, so the header must be fully expanded.
-        // A fast fling back to the top rubber-bands below y=0 and springs back; because the
-        // overscroll is floored at 0, the spring-back's positive dy used to push the accumulator a
-        // few px up and leave the sector art stranded hidden even though the top was reached.
-        // Snapping to 0 here makes "top reached" reliably show the Mart/Food/Pharma images again.
-        clamp.value = 0;
+        // The feed is at (or overscrolled past) the top, so the header must end fully expanded.
+        // Do NOT teleport `clamp` to 0 here: a one-frame slam visibly snaps the whole header
+        // (location row + sector row) open, which reads as the UI "jumping" on a slight scroll.
+        // Reach the top smoothly instead: keep applying downward deltas (which already decay
+        // `clamp` to 0 as `y` approaches 0) and ignore the rubber-band spring-back's positive dy,
+        // which would otherwise re-hide the header a few px while it rests at the very top.
+        clamp.value = Math.max(0, clamp.value + Math.min(dy, 0));
       } else {
         // No hard teleport while scrolling: rubber-band deltas decay naturally, so the
         // header re-opens interpolated (Flipkart-style) instead of slamming open.

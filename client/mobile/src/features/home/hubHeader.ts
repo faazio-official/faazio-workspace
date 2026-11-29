@@ -14,13 +14,18 @@ export const SECTOR_ART_H = vs(46);
 export const HEADER_RAIL_H = vs(30);
 /**
  * Raw scroll offset (px) at which the Mart/Food/Pharma sector art is fully gone. The art is visible
- * only while the Home feed truly rests at the top (or is overscrolled above it), so it is driven by
+ * only while the Home feed rests near the top (or is overscrolled above it), so it is driven by
  * `scrollY` — never by the header `clamp` accumulator, which saturates at the collapse cap and would
- * otherwise re-show the images after scrolling down then part-way back up. Kept tiny so the images
- * vanish on the first scroll while the label/rail/blue reclaim the art height in the same beat (no
- * blank band).
+ * otherwise re-show the images after scrolling down then part-way back up.
+ *
+ * The window equals the art's own height (`SECTOR_ART_H`), so the image slides up exactly as far as
+ * the finger scrolls (a 1:1 collapse) instead of covering `SECTOR_ART_H` in a few px. A sub-pixel
+ * window used to make the image snap out/in within the first few px, which read as flicker on a
+ * slight scroll and left the art fighting the header `clamp` at the top. A full-height window keeps
+ * the labels/rail/blue reclaiming the space in the same beat (no blank band) while every partial
+ * scroll maps to a stable partial fade, so tiny finger movement can no longer toggle the images.
  */
-export const SECTOR_ART_HIDE_AT = vs(6);
+export const SECTOR_ART_HIDE_AT = SECTOR_ART_H;
 
 /** Vertical space above the top content row, incl. the OS status-bar inset. */
 export const headerTopInset = (topInset: number) => topInset + HEADER_TOP_GAP;

@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.51 |
+| Version | 1.52 |
 | Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -309,9 +309,10 @@ published, the SDUI hero sits on the same blue and fades to white at its bottom;
 tucked under the opaque header, so as the header collapses while scrolling the banner's visible top
 always meets the header bottom (no white or blue gap) and then slides under the header. With no
 promo the band collapses and the feed starts directly. The **Mart / Food / Pharma** sector images
-are shown only while the feed truly rests at the very top — visibility follows the actual scroll
-position, so returning part-way up the feed never re-shows them; they disappear on the first scroll
-(their labels and the category rail stay pinned), so the images never linger while scrolling.
+are shown only while the feed rests near the very top — visibility follows the actual scroll
+position, so returning part-way up the feed never re-shows them; they slide out 1:1 with the scroll
+over their own height (a stable partial fade, so a slight scroll never snaps or flickers them) while
+their labels and the category rail stay pinned.
 
 ```mermaid
 flowchart TD
@@ -1470,7 +1471,10 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.53 | 29 Nov 2026 | **The Home header no longer jumps on a slight scroll.** Reaching the top used to snap the collapse accumulator to zero in one frame, slamming the location row and the **Mart / Food / Pharma** sector row open — a visible jump that read as the images "deciding to hide or show". The header now reaches the top smoothly (downward deltas only; the rubber-band spring-back is ignored), and the sector images slide out 1:1 with the scroll over their own height instead of vanishing within a few pixels. No screen, route or button changes. |
 | 1.50 | 29 Nov 2026 | **The pin-your-delivery-point map is its own page.** Tapping the Home header location chip now pushes a dedicated **PinLocation** screen (slide-in, own **← Back** header and native back gesture) instead of opening the map as an in-place overlay over the feed. The map, balloon, **Use my location** and **Confirm point** behaviour are unchanged; confirming writes the same `pinned` origin and returns to Home. The saved-address editor still reuses the same map inline. |
+| 1.52 | 29 Nov 2026 | **The cart pill label is "Order Now".** The compact badge reads icon · count · **Order Now** · arrow on Home, Mart, Food and Pharma. No routes or behaviour changed. |
+| 1.51 | 29 Nov 2026 | **The cart pill says "Order all".** The compact badge now reads icon · count · **Order all** · arrow on Home, Mart, Food and Pharma, so the tap target states its action. No routes or behaviour changed. |
 | 1.50 | 29 Nov 2026 | **Compact right-aligned cart pill, and Mart cart controls are scoped.** The pill shrank to an icon + count + arrow badge hugging the bottom-right corner on Home, Mart, Food and Pharma (it no longer stretches the gutter span), and it now lifts off the Mart navbar by that bar's own height. In **Mart**, the sub-app header cart button, the vendor page's basket button and the product-detail cart button now open the cart scoped to Mart (or to the open vendor), matching the pill — previously they opened every line in the cart. |
 | 1.49 | 29 Nov 2026 | **One shared cart, separate pills.** A wide elongated pill now sits just above the bottom bar and shows how many units belong to the surface you are on. Main-app **Home** gets a teal common-cart pill (every unit); **Mart** a Mart-yellow pill, **Pharma** a teal pill, **Food** a Food pill for all restaurants; a vendor page (**Mart vendor details**, **restaurant profile/menu**, **medical shop details**) keeps its sector colour but counts only that vendor's lines. Tapping a pill opens **Cart** scoped to it — the common pill shows every line, a sector pill only that vertical's lines, a vendor pill only that vendor's lines — and quantity changes or **Clear cart** there never touch other vendors' or verticals' items. Cart lines carry their vertical + vendor, resolved server-side from the catalog (nothing new stored). |
 | 1.48 | 29 Nov 2026 | **The Mart banner sits on Faazio yellow, mirrored from Home's blue.** When a Mart promo is live, the yellow header's bottom is squared and the banner carries a `baseLift → base` yellow backdrop whose bottom two corners are rounded, so the header and banner read as one yellow band. Sub-app headers no longer cast a drop shadow. No screen, route or button changes. |
