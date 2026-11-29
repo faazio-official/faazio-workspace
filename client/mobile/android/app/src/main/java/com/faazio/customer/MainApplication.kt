@@ -10,6 +10,8 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsDefaults
 
 class MainApplication : Application(), ReactApplication {
 
@@ -36,6 +38,14 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // Reanimated-recommended fix for a `useAnimatedScrollHandler`-driven collapsing Home header on
+    // the New Architecture: without it the shadow tree re-commits every scroll frame and the header
+    // jitters/steps instead of tracking the finger. Must be set before `loadReactNative`.
+    ReactNativeFeatureFlags.override(
+      object : ReactNativeFeatureFlagsDefaults() {
+        override fun preventShadowTreeCommitExhaustion(): Boolean = true
+      },
+    )
     createSellerOrderChannel()
     IncomingCallModule.prepare(this)
     loadReactNative(this)

@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { StyleSheet, View, TouchableOpacity } from 'react-native';
 import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { Home, Heart, ShoppingBag, User } from 'lucide-react-native';
 import { createBottomTabNavigator, type BottomTabBarProps, BottomTabBarHeightCallbackContext } from '@react-navigation/bottom-tabs';
@@ -45,14 +46,18 @@ const TAB_BAR_PAD = hs(12);
 const CAPSULE_W = SCREEN_W - 2 * FLOATING_NAV.MARGIN;
 function HubTabBar({ state, navigation }: BottomTabBarProps) {
   const { palette } = useThemeMode();
+  const insets = useSafeAreaInsets();
   const reportHeight = React.useContext(BottomTabBarHeightCallbackContext);
   const bottomNavHidden = useChromeStore((s) => s.bottomNavHidden);
   const tabBarH = FLOATING_NAV.BAR_H;
+  // Edge-to-edge root: the dock adds the real bottom inset so the capsule floats the same distance
+  // above the gesture pill as before, and the reported height (which content clears) includes it.
+  const dockPad = FLOATING_NAV.GAP + insets.bottom;
   // Primitive selector: the tab bar repaints only when the *total* changes, not on every cart write.
   const totalCartQty = useCartStore((s) => s.cart.reduce((acc, curr) => acc + curr.quantity, 0));
   // Slide the capsule away on scroll-down (the same gesture that collapses the Home header).
   // Clear the raised Home shortcut (~ms(48)) so it hides fully too.
-  const hideStyle = useNavBarHideStyle(tabBarH + FLOATING_NAV.GAP + ms(56));
+  const hideStyle = useNavBarHideStyle(tabBarH + dockPad + ms(56));
 
   // A fresh tab starts with the nav shown, never inherited-hidden from the previous tab.
   React.useEffect(() => {
@@ -64,7 +69,7 @@ function HubTabBar({ state, navigation }: BottomTabBarProps) {
 
   return (
     <Animated.View
-      style={[styles.tabBarDock, { paddingBottom: FLOATING_NAV.GAP }, hideStyle]}
+      style={[styles.tabBarDock, { paddingBottom: dockPad }, hideStyle]}
       pointerEvents="box-none"
       onLayout={(event) => reportHeight?.(event.nativeEvent.layout.height)}
     >

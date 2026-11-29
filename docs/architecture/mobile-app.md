@@ -525,16 +525,18 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
     bar. The Mart/Food/Pharma sector **art** shows
     **only while the feed rests near the very top**: its image is a fixed-slot `Animated.Image`
     that slides up with `translateY` + `opacity` (never a `height` collapse, which would relayout
-    every frame and clip the art to its upper half) and collapses across
-    `scrollY 0 → SECTOR_ART_HIDE_AT`, where the window **equals `SECTOR_ART_H`** — the image travels
-    its own height 1:1 with the finger, so every partial scroll is a stable partial fade (a smaller
-    window made the art snap out/in on a slight scroll and flicker against `clamp` at the top). It is
-    driven by the **raw scroll offset** (`sectorArtProgress`), not `clampProgress`: the header `clamp`
-    accumulator saturates at `collapseCap`, so scrolling down then part-way back up used to drop it
-    below the stop and re-show the images while the feed was still scrolled down. The label and the
-    category rail rise by `SECTOR_ART_H` on the **same** progress so the reclaimed space closes up in
-    the same beat. The blue band's `scaleY` subtracts `SECTOR_ART_H·sectorArtProgress`, so no empty
-    band is left behind.
+    every frame and clip the art to its upper half). Its `sectorArtProgress` is a **latched,
+    hysteretic toggle** (0 → 1) driven by `useAnimatedReaction` on the **raw scroll offset**: it
+    collapses once the feed scrolls past `SECTOR_ART_HIDE_AT`, returns only inside
+    `SECTOR_ART_SHOW_AT` of the top, and animates each edge via `withTiming`. The band between the
+    two edges is a dead-band, so a slight/held scroll (micro-jitter) leaves the images untouched
+    instead of tracking every pixel — a raw `scrollY → 0..1` fade made them flicker and stacked the
+    art collapse on the `clamp` slide so the top of the UI moved ~2× the finger. It is **not**
+    `clampProgress`: the `clamp` accumulator saturates at `collapseCap`, so scrolling down then
+    part-way back up used to re-show the images while the feed was still scrolled down. The label and
+    the category rail rise by `SECTOR_ART_H` on the **same** progress so the reclaimed space closes
+    up in the same beat. The blue band's `scaleY` subtracts `SECTOR_ART_H·sectorArtProgress`, so no
+    empty band is left behind.
  - **Top block** fades (see above); the **rail block does not** — the category rail stays fully
    visible and interactive on collapse, mirroring the search bar. It only rises (`translateY`) with
    the sector labels so the art gap closes; its opacity stays at `1`, so the chips remain tappable at
@@ -576,17 +578,19 @@ same measured inset; never use `StatusBar.currentHeight` (a static module consta
 on iOS and stale on Android edge-to-edge). The optional `withRail` adds the pinned rail slot
 (`SUB_HEADER_RAIL_H`, mirroring the Home `HEADER_RAIL_H`) — passed for the Mart sub-app header.
 
-**Bottom-inset convention:** reserved **once, centrally** by `App.tsx`'s `AppLayout`, which pads the
-whole app with `useBottomInset()` (`src/utils/responsive.ts`, i.e.
-`Math.max(useSafeAreaInsets().bottom, vs(8))`). It exists because the app is edge-to-edge at the
-native level (`android:navigationBarColor` is transparent), so the window draws behind the system
-gesture pill / 3-button bar (`insets.bottom` ≈24 dp gesture, ≈48 dp 3-button, ≈34 dp iOS home
-indicator) and every bottom edge must stay clear. Reserving it at the root keeps the top full-bleed
-(per-screen `insets.top` still applies) while bottom navbars, sticky footers/pills and scroll
-`contentContainerStyle`s use their **base** heights with no inset math — e.g.
-`features/food/components/FoodBottomNav`, `navigation/MainTabs` (`HubTabBar`),
-`components/SubAppWrapper`, the `SectorCartPill`, and the pharma prescription/donor screens. Modals
-render in separate native windows, so those keep their own insets.
+**Bottom-inset convention:** the app root (`App.tsx`'s `AppLayout`) is fully **edge-to-edge** and does
+**not** paint a reserved bottom strip — each screen's own background reaches the physical bottom
+edge, so pages whose canvas is not pure white no longer show a fixed white safe-area band beneath
+them. It is edge-to-edge at the native level (`android:navigationBarColor` is transparent), so the
+window draws behind the system gesture pill / 3-button bar (`insets.bottom` ≈24 dp gesture, ≈48 dp
+3-button, ≈34 dp iOS home indicator). Therefore every bottom-docked surface adds the real
+`insets.bottom` to **its own** offset: the floating nav docks (`navigation/MainTabs` `HubTabBar`,
+`components/SubAppWrapper`, `features/food/components/FoodBottomNav`) add it to their dock padding
+and hide distance, `SectorCartPill` lifts by it in `tabs` mode, and the sticky `BottomPayBar` /
+cart footer / `OfflinePage` reserve it themselves. The top stays full-bleed (per-screen `insets.top`
+still applies). Only the standalone delivery/seller roots still reserve the inset once via
+`useBottomInset()` (`src/utils/responsive.ts`). Modals render in separate native windows, so those
+keep their own insets.
 
 **Sub-app header (Mart / Pharma):** `components/shared/SubAppHeader.tsx` renders a compact header
 for Mart & Pharma — back button + a **white live searchbar** (no address pill anymore) that filters
@@ -673,6 +677,16 @@ cannot receive props from the body's pull; the signal is shared through `src/sta
 (a `home` counter — `useHomeFeed.refresh` bumps it and `usePagedRail` re-reads on it), so one pull
 refreshes the feed and the rail together. A pull re-reads the same 300 s Valkey-cached server doc
 until the key lapses (see [`../../user-interaction-workflow/KNOWN_GAPS.md`](../../user-interaction-workflow/KNOWN_GAPS.md)).
+
+**Refresh sound** — every pull plays a short "toing" as gesture confirmation
+(`src/services/refreshToing.ts`, asset `src/assets/refreshToing.wav`). `AppRefreshControl` wraps the
+caller's `onRefresh` with `playRefreshToing` in one place, so a surface that passes its own
+`refreshing`/`onRefresh` straight to a list (`FaMartScreen`) is wrapped with `withRefreshToing`
+instead; Notifications and FaazioRewards are wrapped the same way. One shared `Sound` instance is
+loaded lazily on the first pull (`Sound.setCategory('Playback')`), reused and stopped before each
+`play`; plays are throttled to one per 120 ms so a pull does not machine-gun on a fast reopen. The
+sound is fire-and-forget: a failed load or a missing native module (`react-native-sound` not linked)
+skips the sound and leaves `onRefresh` running.
 
 Startup
  defers non-initial routes with `React.lazy` (kept eager: `Onboarding`, `Login`,

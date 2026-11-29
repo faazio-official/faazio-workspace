@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, View, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, vs, ms } from '@/utils/responsive';
 import AppText from '@/components/AppText';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
@@ -19,12 +20,12 @@ interface BottomPayBarProps {
  */
 export default function BottomPayBar({ total, onPay, disabled = false, loading = false }: BottomPayBarProps) {
   const inactive = disabled || loading;
-  // The app root reserves the bottom safe area once (App.tsx AppLayout), so this
-  // in-tree bar uses a fixed pad and must not add insets.bottom again. In tab mode
-  // the floating hub dock overlays this screen, so the bar lifts above it.
+  const insets = useSafeAreaInsets();
+  // The app root is edge-to-edge, so this in-tree bar adds the real bottom inset itself. In tab
+  // mode the floating hub dock overlays this screen, so the bar lifts above it instead.
   const tabBarClearance = useTabBarClearance();
   return (
-    <View style={[styles.wrap, { bottom: tabBarClearance }]}>
+    <View style={[styles.wrap, { bottom: Math.max(tabBarClearance, insets.bottom) }]}>
       <TouchableOpacity
         onPress={onPay}
         style={[styles.payBtn, inactive && styles.payBtnDisabled]}

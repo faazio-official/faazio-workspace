@@ -8,6 +8,7 @@ import {
   Platform,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { Check, ArrowRight, ChevronLeft } from 'lucide-react-native';
 import AppText from '@/components/AppText';
@@ -28,6 +29,7 @@ const ACCENT_SOFT = '#EFF6FF';
 
 export default function LanguageSelectionScreen({ navigation }: Props) {
   const [selectedId, setSelectedId] = useState<string>('en');
+  const insets = useSafeAreaInsets();
   const setLanguage = useLanguageStore((s) => s.setLanguage);
 
   const languages = useMemo(() => LANGUAGES, []);
@@ -124,7 +126,7 @@ export default function LanguageSelectionScreen({ navigation }: Props) {
         </ScrollView>
 
         {/* STICKY FOOTER */}
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingBottom: SPACE.LIST_BOTTOM + insets.bottom }]}>
           <TouchableOpacity
             onPress={handleContinue}
             style={styles.continueButton}

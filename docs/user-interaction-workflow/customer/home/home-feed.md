@@ -42,11 +42,12 @@
    row, the search bar and the category rail stay pinned**; only the logo/location row (and the
    location nudge) above them slide up and fade out. The Mart/Food/Pharma **sector images** are shown
    only while the feed rests near the very top (visibility follows the real scroll offset, so
-   scrolling part-way back up never re-shows them). They slide out **1:1 with the scroll over their
-   own height** — a stable partial fade at every offset, so a slight scroll never makes them snap or
-   flicker — while the labels and rail reclaim the space in the same beat, and the feed lifts by the
-   same art height so its first row always meets the header's bottom edge instead of leaving a blank
-   band below the sector row.
+   scrolling part-way back up never re-shows them). Hide/show is a **latched, hysteretic toggle**:
+   the images collapse once the feed passes a small scroll threshold and return only within a few px
+   of the top, each animating once via `withTiming`, with a dead-band between the edges — so a
+   slight or held scroll (micro-jitter) leaves them untouched and they never flicker. The labels and
+   rail reclaim the space in the same beat, and the feed lifts by the same art height so its first
+   row always meets the header's bottom edge instead of leaving a blank band below the sector row.
    The Mart sub-app header pins its rail the same
    way. On the same gesture the floating **bottom nav slides down on scroll-down and back in on
    scroll-up** (`hooks/useAutoHideNavBar.ts`); the sub-app (Mart/Pharma/Food) navs do the same, and

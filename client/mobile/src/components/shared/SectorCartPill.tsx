@@ -58,7 +58,7 @@ const SectorCartPill = memo(function SectorCartPill({
 
   const bottom =
     dock === 'tabs'
-      ? lift ?? FLOATING_NAV.GAP + FLOATING_NAV.BAR_H + vs(10)
+      ? lift ?? FLOATING_NAV.GAP + FLOATING_NAV.BAR_H + insets.bottom + vs(10)
       : insets.bottom + vs(14);
 
   return (

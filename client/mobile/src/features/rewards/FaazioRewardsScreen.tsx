@@ -23,6 +23,7 @@ import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { semantic } from '@/theme/brandTokens';
 import { useRewardsStore } from '@/state/rewardsStore';
+import { withRefreshToing } from '@/services/refreshToing';
 import {
   STREAK_TARGET_DAYS,
   STREAK_MILESTONES,
@@ -93,7 +94,7 @@ export function FaazioRewardsScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
         bounces={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={parentRamp.base} />
+          <RefreshControl refreshing={refreshing} onRefresh={withRefreshToing(() => void refresh())} tintColor={parentRamp.base} />
         }
       >
         {/* Header */}

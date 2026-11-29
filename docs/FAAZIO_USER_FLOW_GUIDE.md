@@ -310,9 +310,10 @@ tucked under the opaque header, so as the header collapses while scrolling the b
 always meets the header bottom (no white or blue gap) and then slides under the header. With no
 promo the band collapses and the feed starts directly. The **Mart / Food / Pharma** sector images
 are shown only while the feed rests near the very top — visibility follows the actual scroll
-position, so returning part-way up the feed never re-shows them; they slide out 1:1 with the scroll
-over their own height (a stable partial fade, so a slight scroll never snaps or flickers them) while
-their labels and the category rail stay pinned.
+position, so returning part-way up the feed never re-shows them. Hide/show is a latched, hysteretic
+toggle (collapses after a small scroll, returns only at the top, each edge animated once via
+`withTiming`), so a slight or held scroll never makes them flicker while their labels and the
+category rail stay pinned.
 
 ```mermaid
 flowchart TD
@@ -1471,7 +1472,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
-| 1.53 | 29 Nov 2026 | **The Home header no longer jumps on a slight scroll.** Reaching the top used to snap the collapse accumulator to zero in one frame, slamming the location row and the **Mart / Food / Pharma** sector row open — a visible jump that read as the images "deciding to hide or show". The header now reaches the top smoothly (downward deltas only; the rubber-band spring-back is ignored), and the sector images slide out 1:1 with the scroll over their own height instead of vanishing within a few pixels. No screen, route or button changes. |
+| 1.54 | 29 Nov 2026 | **No white safe-area strip at the bottom of the app.** The customer root is now fully edge-to-edge — each screen's own background reaches the bottom edge instead of a fixed white band showing below the floating bottom nav. The floating navs, cart pill, pay/cart footers and the offline page add the real device inset themselves, so they stay the same distance above the gesture bar. No screen, route or button changes. |
+| 1.53 | 29 Nov 2026 | **The Home header no longer jumps on a slight scroll.** Reaching the top used to snap the collapse accumulator to zero in one frame, slamming the location row and the **Mart / Food / Pharma** sector row open — a visible jump. The header now reaches the top smoothly (downward deltas only; the rubber-band spring-back is ignored), and the sector images became a latched, hysteretic toggle (collapse after a small scroll, return only at the top, `withTiming` on each edge) with a dead-band, so a slight/held scroll can no longer make them flicker between hide and show. No screen, route or button changes. |
 | 1.50 | 29 Nov 2026 | **The pin-your-delivery-point map is its own page.** Tapping the Home header location chip now pushes a dedicated **PinLocation** screen (slide-in, own **← Back** header and native back gesture) instead of opening the map as an in-place overlay over the feed. The map, balloon, **Use my location** and **Confirm point** behaviour are unchanged; confirming writes the same `pinned` origin and returns to Home. The saved-address editor still reuses the same map inline. |
 | 1.52 | 29 Nov 2026 | **The cart pill label is "Order Now".** The compact badge reads icon · count · **Order Now** · arrow on Home, Mart, Food and Pharma. No routes or behaviour changed. |
 | 1.51 | 29 Nov 2026 | **The cart pill says "Order all".** The compact badge now reads icon · count · **Order all** · arrow on Home, Mart, Food and Pharma, so the tap target states its action. No routes or behaviour changed. |

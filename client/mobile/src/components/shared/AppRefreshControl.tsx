@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshControl, type RefreshControlProps } from 'react-native';
 import { neutral, parentRamp } from '@/theme/brandTokens';
+import { playRefreshToing } from '@/services/refreshToing';
 
 export interface AppRefreshControlProps {
   /** True while the manual pull is in flight. */
@@ -30,10 +31,17 @@ export function AppRefreshControl({
   accessibilityLabel = 'Pull to refresh',
   ...rest
 }: AppRefreshControlProps & Omit<RefreshControlProps, 'refreshing' | 'onRefresh'>) {
+  // The pull is gesture-only, so the "toing" is its audible confirmation. Wrapped here so every
+  // surface that pulls to reload gets it without repeating the call.
+  const handleRefresh = React.useCallback(() => {
+    playRefreshToing();
+    onRefresh();
+  }, [onRefresh]);
+
   return (
     <RefreshControl
       refreshing={refreshing}
-      onRefresh={onRefresh}
+      onRefresh={handleRefresh}
       tintColor={parentRamp.base}
       colors={[parentRamp.base]}
       progressBackgroundColor={neutral.card}

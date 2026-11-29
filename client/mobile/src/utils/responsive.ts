@@ -12,13 +12,12 @@ export function useTopInset(): number {
   return useSafeAreaInsets().top;
 }
 
-/** Bottom safe-area value reserved **once** by the app root (`App.tsx`'s
- *  `AppLayout`), for the Android gesture pill / 3-button bar (the window is
- *  edge-to-edge: `android:navigationBarColor` is transparent) and the iOS home
- *  indicator. Screens and bottom navbars sit inside the reserved area, so they
- *  use their base heights and must not also add `insets.bottom`. Modals render
- *  in separate native windows and keep their own insets. `Math.max(…, vs(8))`
- *  keeps a minimum strip on devices with no reported inset. */
+/** Bottom safe-area value reserved **once** by a standalone app root that pads its
+ *  container (the delivery and seller partner roots, and iOS home indicator). The
+ *  customer app root (`App.tsx`) is fully edge-to-edge and does NOT reserve it, so
+ *  customer screens and bottom bars add `insets.bottom` to their own offsets
+ *  instead. `Math.max(…, vs(8))` keeps a minimum strip on devices with no reported
+ *  inset. */
 export function useBottomInset(): number {
   return Math.max(useSafeAreaInsets().bottom, vs(8));
 }

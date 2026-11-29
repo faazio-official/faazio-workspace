@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Home, Search, ShoppingCart, User } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs, SCREEN_W } from '@/utils/responsive';
@@ -41,11 +42,13 @@ const FoodBottomNav = memo(function FoodBottomNav({
   onHomePress,
 }: FoodBottomNavProps) {
   const [barHeight, setBarHeight] = useState(0);
+  const insets = useSafeAreaInsets();
+  const dockPad = FLOATING_NAV.GAP + insets.bottom;
   const cartCount = useCartStore((s) =>
     s.cart.reduce((acc, curr) => acc + curr.quantity, 0),
   );
   // Slide the dock away on scroll-down; clear the raised Home shortcut so it hides fully too.
-  const hideStyle = useNavBarHideStyle(barHeight + FLOATING_NAV.GAP + ms(56));
+  const hideStyle = useNavBarHideStyle(barHeight + dockPad + ms(56));
 
   // A freshly-mounted Food surface starts with its nav shown.
   useEffect(() => {
@@ -53,7 +56,7 @@ const FoodBottomNav = memo(function FoodBottomNav({
   }, [activeTab]);
 
   return (
-    <Animated.View style={[styles.dock, hideStyle]} pointerEvents="box-none">
+    <Animated.View style={[styles.dock, { paddingBottom: dockPad }, hideStyle]} pointerEvents="box-none">
       <View
         style={styles.bar}
         onLayout={(event) => setBarHeight(event.nativeEvent.layout.height)}

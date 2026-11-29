@@ -1107,7 +1107,7 @@ export default function CartView({
         </ScrollView>
 
         {cartItems.length > 0 && (
-          <View style={[styles.bottomBar, { marginBottom: tabBarClearance }]}>
+          <View style={[styles.bottomBar, { marginBottom: Math.max(tabBarClearance, insets.bottom) }]}>
             {estimatedCoins > 0 && (
               <View style={styles.coinEstimatePill}>
                 <Coins size={ms(12)} color={categorical.amber} strokeWidth={2.2} />

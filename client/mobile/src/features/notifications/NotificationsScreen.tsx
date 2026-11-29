@@ -17,6 +17,7 @@ import { semantic } from '@/theme/brandTokens';
 import type { RootStackParamList } from '@/navigation/types';
 import { gateway, type NotificationRecord } from '@/services/api/GatewayClient';
 import { useNotificationsStore } from '@/state/notificationsStore';
+import { withRefreshToing } from '@/services/refreshToing';
 import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Notifications'>;
@@ -152,7 +153,7 @@ export function NotificationsScreen({ navigation }: Props) {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => void load(true)}
+            onRefresh={withRefreshToing(() => void load(true))}
             tintColor={parentRamp.base}
           />
         }

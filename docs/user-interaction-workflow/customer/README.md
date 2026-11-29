@@ -73,6 +73,10 @@ Domain indexes are the entry point for each area; every flow page is linked from
   `navigation/offlineNavigationGuard.ts`. Offline is not a mock mode.
 - **No fabricated state:** empty carts, empty orders, and empty feeds render honest empty states.
   There is no client-generated demo order, balance, or coin ledger.
+- **Refresh sound:** every pull-to-refresh plays the short "toing" clip
+  (`src/services/refreshToing.ts` via `AppRefreshControl` / `withRefreshToing`), throttled to one
+  per 120 ms. A missing native module or a failed load skips the sound silently and never blocks
+  the refresh itself.
 - **Bottom nav overlay:** the hub pill dock (`MainTabs` `HubTabBar`) is an absolute transparent
   overlay, so Home / Favourites / Cart / You content scrolls behind and around the capsule. Tab
   screens reserve its measured height via `hooks/useTabBarClearance()` for their scroll tails and

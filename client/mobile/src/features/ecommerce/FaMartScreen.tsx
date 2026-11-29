@@ -23,6 +23,7 @@ import { dealToProduct } from '@data/mart/deals';
 import { essentialToProduct } from './services/martService';
 import type { MartDeal, MartEssential } from './types';
 import { useMartFeed } from './hooks/useMartFeed';
+import { withRefreshToing } from '@/services/refreshToing';
 import { priceDeals, priceEssentials } from './services/martService';
 import { MART_FEED_SECTION_IDS } from './services/martFeedSections';
 import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
@@ -432,7 +433,7 @@ export function FaMartScreen({
       ]}
       ListHeaderComponent={headerBanner ? <>{headerBanner}</> : null}
       refreshing={refreshing}
-      onRefresh={refresh}
+      onRefresh={withRefreshToing(refresh)}
       onScroll={onNavScroll}
       scrollEventThrottle={16}
       ListFooterComponent={

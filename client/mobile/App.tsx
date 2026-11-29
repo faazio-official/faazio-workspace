@@ -36,7 +36,6 @@ import {
   shutdownCalling,
 } from './src/features/customer/calling/callController';
 import { useAppFonts, createNavigationFonts } from './src/theme/fonts';
-import { useBottomInset } from './src/utils/responsive';
 import { useThemeMode } from './src/hooks/useThemeMode';
 import { createNavigationTheme } from './src/theme/theme';
 import { installGlobalErrorHandlers } from './src/services/crashReporting';
@@ -81,13 +80,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 /**
- * Single owner of the bottom safe-area reservation. The window is edge-to-edge
- * (transparent Android nav bar), so content would otherwise slip under the
- * gesture pill / 3-button bar and the iOS home indicator. Reserving the inset
- * once here — instead of in every screen/bottom navbar — keeps the top
- * full-bleed (per-screen `insets.top` still applies) while every bottom edge
- * stays clear. Modals render in separate native windows, so those keep their
- * own insets.
+ * The app is fully edge-to-edge (transparent Android nav bar): the root no longer reserves a
+ * bottom strip, so every screen's own background reaches the very bottom edge instead of a fixed
+ * white safe-area band showing under pages whose canvas is not pure white. Each bottom-docked
+ * surface (floating navs, pay/cart bars, modals) adds the real `insets.bottom` to its own offset,
+ * so nothing slips under the gesture pill / 3-button bar while no white strip is painted.
  */
 function AppLayout({
   children,
@@ -96,9 +93,8 @@ function AppLayout({
   children: React.ReactNode;
   backgroundColor: string;
 }) {
-  const bottomInset = useBottomInset();
   return (
-    <View style={[styles.container, { backgroundColor, paddingBottom: bottomInset }]}>
+    <View style={[styles.container, { backgroundColor }]}>
       {children}
     </View>
   );
@@ -437,7 +433,7 @@ export default function App() {
         {isOnline === false ? <OfflineToast /> : null}
         {navigationBlocked && isOnline === false ? (
           <View style={[styles.blocker, { backgroundColor: palette.background }]}>
-            <OfflinePage reserveBottomInset={false} />
+            <OfflinePage />
           </View>
         ) : null}
       </AppLayout>

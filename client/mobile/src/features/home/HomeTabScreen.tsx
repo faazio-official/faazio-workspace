@@ -8,7 +8,9 @@ import { MapPin, ChevronDown, Search, X } from 'lucide-react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
+  useAnimatedReaction,
   useDerivedValue,
+  withTiming,
   interpolate,
   Extrapolation,
 } from 'react-native-reanimated';
@@ -26,7 +28,10 @@ import {
   HEADER_BOTTOM_PAD,
   HEADER_SEARCH_H,
   SECTOR_ART_H,
+  SECTOR_ART_SHOW_AT,
   SECTOR_ART_HIDE_AT,
+  SECTOR_ART_SHOW_MS,
+  SECTOR_ART_HIDE_MS,
   headerTopInset,
   expandedHeaderH,
 } from '@/features/home/hubHeader';
@@ -168,15 +173,32 @@ export function HomeTabScreen({ navigation }: Props) {
       1 - interpolate(clampProgress.value, [0.55, 1], [0, 1], Extrapolation.CLAMP),
   }));
 
-  // The Mart/Food/Pharma sector art visibility is driven by the ACTUAL scroll offset, not by the
-  // header `clamp` accumulator. `clamp` saturates at the collapse cap, so scrolling down and then
-  // part-way back up used to drop it below the stop and re-show the images while the feed was still
-  // far from the top. A pure function of `scrollY` means the images appear only while the feed rests
-  // near the top (or is overscrolled above it, y ≤ 0). The window is the art's own height, so the
-  // art slides out 1:1 with the finger; a tiny window made it snap out/in on a slight scroll and
-  // flicker against `clamp` at the top.
-  const sectorArtProgress = useDerivedValue(() =>
-    interpolate(scrollY.value, [0, SECTOR_ART_HIDE_AT], [0, 1], Extrapolation.CLAMP),
+  // The Mart/Food/Pharma sector art is a latched, hysteretic toggle (0 = shown, 1 = hidden) rather
+  // than a raw `scrollY → 0..1` fade. A per-pixel fade made the images track every micro-delta, so
+  // holding the screen and nudging a few px made them flicker between hide/show; it also stacked the
+  // art collapse on top of the header `clamp` slide, so the top of the UI moved ~2× the finger (a
+  // "surge" that reads as a jump). Here a slight/held scroll inside the dead-band changes nothing,
+  // and crossing an edge animates once via `withTiming`. It is still driven by `scrollY` (never the
+  // `clamp` accumulator, which saturates at the collapse cap) so it stays hidden after scrolling
+  // down and part-way back up, and only returns within `SECTOR_ART_SHOW_AT` of the very top.
+  const sectorArtProgress = useSharedValue(0);
+  const sectorArtHidden = useSharedValue(0);
+  useAnimatedReaction(
+    () => scrollY.value,
+    (y) => {
+      if (y <= SECTOR_ART_SHOW_AT) {
+        if (sectorArtHidden.value !== 0) {
+          sectorArtHidden.value = 0;
+          sectorArtProgress.value = withTiming(0, { duration: SECTOR_ART_SHOW_MS });
+        }
+      } else if (y >= SECTOR_ART_HIDE_AT) {
+        if (sectorArtHidden.value !== 1) {
+          sectorArtHidden.value = 1;
+          sectorArtProgress.value = withTiming(1, { duration: SECTOR_ART_HIDE_MS });
+        }
+      }
+      // Between the two edges: hold the current state so jitter cannot flip the images.
+    },
   );
 
   // The blue band reclaims the sector art height in the same beat as the art collapses, so its

@@ -250,17 +250,15 @@ export default function SubAppWrapper({
   // (martVendor != null).
   const isChromeHidden = subAppId === 'FA_MART' && martVendor !== null;
 
-  // Base navbar height. The app layout (App.tsx `AppLayout`) reserves the bottom
-  // safe-area inset once for the whole app, so every consumer below — the
-  // absolute bar itself, the viewport clearance and the Home shortcut — uses this
-  // bare vs(72), never vs(72) + inset.
+  // Base navbar height. The app root is edge-to-edge, so the dock adds the real bottom inset
+  // itself (below) and content clearance includes it — keeping the capsule the same distance above
+  // the gesture pill while no fixed white safe-area strip is painted under the screen.
   const navBarH = vs(72);
-  // The bar is a floating capsule: `FLOATING_NAV.MARGIN` off each side and
-  // `FLOATING_NAV.GAP` above the bottom edge, so content clearance must include
-  // the gap as well as the bar itself.
-  const navBarClearance = navBarH + FLOATING_NAV.GAP;
+  // The bar is a floating capsule: `FLOATING_NAV.MARGIN` off each side, `FLOATING_NAV.GAP` above the
+  // bottom edge plus the device inset, so content clearance must include all of them.
+  const navBarClearance = navBarH + FLOATING_NAV.GAP + insets.bottom;
   // Slide the floating nav away on scroll-down; clear the raised Home shortcut too.
-  const navBarHideStyle = useNavBarHideStyle(navBarH + FLOATING_NAV.GAP + ms(56));
+  const navBarHideStyle = useNavBarHideStyle(navBarH + FLOATING_NAV.GAP + insets.bottom + ms(56));
   /**
    * Bottom clearance the scroll content reserves so its last row clears the floating nav. It must be
    * a STATIC content inset (like HomeView) — never an animated `paddingBottom` on the viewport,
@@ -520,13 +518,16 @@ export default function SubAppWrapper({
           count={sectorCartCount}
           tone={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'}
           dock={isChromeHidden ? 'screen' : 'tabs'}
-          lift={navBarH + FLOATING_NAV.GAP + vs(8)}
+          lift={navBarH + FLOATING_NAV.GAP + insets.bottom + vs(8)}
           onPress={handleSectorCartPress}
         />
       )}
 
       {!isChromeHidden && (
-        <Animated.View style={[styles.tabBarDock, navBarHideStyle]} pointerEvents="box-none">
+        <Animated.View
+          style={[styles.tabBarDock, { paddingBottom: FLOATING_NAV.GAP + insets.bottom }, navBarHideStyle]}
+          pointerEvents="box-none"
+        >
           <View style={[styles.tabBar, { height: navBarH }]}>
             {tabs.map((tab, idx) => {
               const isCurrent = activeTab === tab.name;

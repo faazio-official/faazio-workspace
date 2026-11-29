@@ -13,19 +13,19 @@ export const SECTOR_ART_H = vs(46);
 /** Height of the pinned header category rail (Home hub only — below the search bar). */
 export const HEADER_RAIL_H = vs(30);
 /**
- * Raw scroll offset (px) at which the Mart/Food/Pharma sector art is fully gone. The art is visible
- * only while the Home feed rests near the top (or is overscrolled above it), so it is driven by
- * `scrollY` — never by the header `clamp` accumulator, which saturates at the collapse cap and would
- * otherwise re-show the images after scrolling down then part-way back up.
- *
- * The window equals the art's own height (`SECTOR_ART_H`), so the image slides up exactly as far as
- * the finger scrolls (a 1:1 collapse) instead of covering `SECTOR_ART_H` in a few px. A sub-pixel
- * window used to make the image snap out/in within the first few px, which read as flicker on a
- * slight scroll and left the art fighting the header `clamp` at the top. A full-height window keeps
- * the labels/rail/blue reclaiming the space in the same beat (no blank band) while every partial
- * scroll maps to a stable partial fade, so tiny finger movement can no longer toggle the images.
+ * Sector art visibility is a **latched, hysteretic toggle**, not a per-pixel fade. It collapses only
+ * after the feed scrolls past `SECTOR_ART_HIDE_AT` and reappears only when the feed is back within
+ * `SECTOR_ART_SHOW_AT` of the top; the gap between them is a dead-band where a held finger's
+ * micro-jitter, or a very slight scroll, leaves the images exactly as they are. Both edges animate
+ * via `withTiming` (see `HomeTabScreen`), so the images can never "decide to hide or show" on every
+ * frame the way a raw `scrollY → 0..1` fade did. Driving it from `scrollY` (never the header
+ * `clamp`, which saturates at the collapse cap) also keeps it hidden for the whole scroll after
+ * returning part-way up.
  */
-export const SECTOR_ART_HIDE_AT = SECTOR_ART_H;
+export const SECTOR_ART_SHOW_AT = vs(4);
+export const SECTOR_ART_HIDE_AT = vs(20);
+export const SECTOR_ART_SHOW_MS = 200;
+export const SECTOR_ART_HIDE_MS = 160;
 
 /** Vertical space above the top content row, incl. the OS status-bar inset. */
 export const headerTopInset = (topInset: number) => topInset + HEADER_TOP_GAP;

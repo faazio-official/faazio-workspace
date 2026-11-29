@@ -17,8 +17,8 @@ type OfflinePageProps = {
    */
   onRetry?: () => void | Promise<void>;
   /**
-   * Reserve the bottom safe area. True for the full-screen cold-start page; false
-   * when rendered as a blocker inside `AppLayout`, which already reserves it once.
+   * Reserve the bottom safe area. True by default (the app root is edge-to-edge, so the page must
+   * keep its content clear of the gesture pill itself).
    */
   reserveBottomInset?: boolean;
 };
