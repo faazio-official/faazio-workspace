@@ -15,7 +15,8 @@
 #   R2_CDN_BASE (https://img.faazio.in → CDN-served public images; empty → /assets/{key} 302 via
 #   PUBLIC_BASE_URL, default RENDER_EXTERNAL_URL),
 #   CF_ZONE_ID + CF_API_TOKEN (CDN purge worker: LISTEN media_updated → purge_cache; see
-#   docs/architecture/caching-cloudflare-valkey.md §6),
+#   docs/architecture/caching-cloudflare-valkey.md §6 — the same pair also enables the
+#   SDUI layout edge purge on publish/rollback),
 #   GOOGLE_ROUTES_API_KEY (server-side Routes API key for road-aware delivery dispatch; optional —
 #   unset means the straight-line fallback), DELIVERY_MAX_DISPATCH_ATTEMPTS (default 5),
 #   MONGO_DATABASE=faazio, PRESCRIPTION_BUCKET=prescriptions,
@@ -150,6 +151,15 @@ services:
       - key: VALKEY_URL
         sync: false
       - key: MONGO_URI
+        sync: false
+      # Cloudflare zone purge for the SDUI layout (edge cache). CF_ZONE_ID is the zone's id,
+      # CF_API_TOKEN a token scoped to Zone → Cache Purge → Purge. Unset is safe (publish skips
+      # the purge; the 30 s edge TTL still expires), so this is a capability flag, not a hard
+      # requirement — but a poster edit then takes up to max-age + SWR to show. Provisioning:
+      # docs/architecture/caching-cloudflare-valkey.md §6.
+      - key: CF_ZONE_ID
+        sync: false
+      - key: CF_API_TOKEN
         sync: false
       # Exact portal origin (no wildcard). The browser only talks to the portal; keep this in sync
       # with the Vercel deployment origin.
