@@ -261,7 +261,7 @@ func seedHeroSeller(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tag s
 	s := heroSeller{sellerID: "sel-" + strings.ToLower(tag) + "-" + suffix}
 	if _, err := pool.Exec(ctx, `
 		insert into sellers.sellers (seller_id, owner_name, state_code)
-		values ($1,$2,'Owner','KA')`, s.sellerID, "Hero "+tag); err != nil {
+		values ($1,$2,'KA')`, s.sellerID, "Hero "+tag); err != nil {
 		t.Fatalf("seed seller: %v", err)
 	}
 	s.storeID = "hero-store-" + suffix
