@@ -38,8 +38,17 @@ import {
 } from "@/lib/api";
 
 /** Manual seller payout board (migration 0077): server-computed owed amounts with balance
- * carry-forward. A super admin marks a payout paid by typing the actual amount. */
-export function SellerPayoutBoard({ scope }: { scope: "SUPER" | "STATE" }) {
+ * carry-forward. A super admin marks a payout paid by typing the actual amount.
+ * Pass `sellerId` to scope the board to one seller and `embedded` to drop its own page header. */
+export function SellerPayoutBoard({
+  scope,
+  sellerId,
+  embedded = false,
+}: {
+  scope: "SUPER" | "STATE";
+  sellerId?: string;
+  embedded?: boolean;
+}) {
   const session = useSession();
   const districts = useDistricts();
   const [rows, setRows] = useState<SellerPayoutSummary[]>([]);
@@ -67,13 +76,13 @@ export function SellerPayoutBoard({ scope }: { scope: "SUPER" | "STATE" }) {
         filter.state = session.stateCode;
       }
       const items = await listSellerPayouts(filter);
-      setRows(items);
+      setRows(sellerId ? items.filter((row) => row.sellerId === sellerId) : items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The gateway rejected the request.");
     } finally {
       setLoading(false);
     }
-  }, [district, scope, session?.stateCode]);
+  }, [district, scope, sellerId, session?.stateCode]);
 
   useEffect(() => {
     void load();
@@ -143,13 +152,15 @@ export function SellerPayoutBoard({ scope }: { scope: "SUPER" | "STATE" }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Seller payouts"
-        description="Server-computed seller earnings per cycle (gross − commission − TCS − TDS) with manual 'Mark as Paid'. Balance carries forward when a partial amount is paid."
-      />
+      {embedded ? null : (
+        <PageHeader
+          title="Seller payouts"
+          description="Server-computed seller earnings per cycle (gross − commission − TCS − TDS) with manual 'Mark as Paid'. Balance carries forward when a partial amount is paid."
+        />
+      )}
 
       <div className="flex flex-wrap items-end gap-2">
-        {scope === "SUPER" ? (
+        {scope === "SUPER" && !sellerId ? (
           <div className="space-y-1">
             <Label htmlFor="seller-district" className="text-[11px] text-muted-foreground">
               District

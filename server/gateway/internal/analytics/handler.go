@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,13 +21,50 @@ type Handler struct {
 // NewHandler builds the analytics handler.
 func NewHandler(repo *Repo) *Handler { return &Handler{repo: repo} }
 
-// Register mounts GET /analytics/series + GET /analytics/ranks (any signed-in portal account).
+// Register mounts GET /analytics/series + GET /analytics/ranks (any signed-in portal account) and
+// the SUPER_ADMIN-only seller ledger + marketplace traffic reads.
 func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Get("/analytics/series", h.series)
 		g.Get("/analytics/ranks", h.ranks)
 	})
+	r.Group(func(g chi.Router) {
+		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		g.Get("/admin/sellers/{id}/ledger", h.sellerLedger)
+		g.Get("/admin/product-views", h.traffic)
+	})
+}
+
+// sellerLedger returns one seller's window: identity, payout cycle, store fees, product-level
+// views-vs-orders and the daily series (GET /admin/sellers/{id}/ledger?days=).
+func (h *Handler) sellerLedger(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "seller id is required")
+		return
+	}
+	ledger, err := h.repo.SellerLedger(r.Context(), id, parseDays(r.URL.Query().Get("days")))
+	if err != nil {
+		if errors.Is(err, ErrSellerNotFound) {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+			return
+		}
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, ledger)
+}
+
+// traffic returns marketplace product visits per IST day and per store with the orders they
+// produced (GET /admin/product-views?days=).
+func (h *Handler) traffic(w http.ResponseWriter, r *http.Request) {
+	overview, err := h.repo.Traffic(r.Context(), parseDays(r.URL.Query().Get("days")))
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, overview)
 }
 
 func parseDays(raw string) int {

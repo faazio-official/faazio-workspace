@@ -3554,3 +3554,22 @@ transactional); reads through `GET /sdui/layout` / `GET /sdui/epoch`.
   the first shop's name with the owner name as fallback (`sellers.repo` selects it as
   `shop_name` and the JSON field is `shopName`). `PATCH /sellers/{id}` no longer accepts or
   writes a business name; the merchant-owned shop name is not admin-editable.
+
+### 12.52 Seller insights — product views + payout cycle (migration `0151`)
+
+**Authority:** `monolith-breakdown.md` §1 (`analytics`, `catalog`, `sellers` rows); portal pages
+`/admin/super/sellers/[id]`, `/admin/super/product-views`, `/seller/settings` (Bank tab).
+
+- `catalog.product_views` — one row per product visit from the customer app (`POST
+  /product/{id}/view`): `product_id`, `store_id`, `seller_id` (resolved from the product, never from
+  the request), `customer_id`, `viewed_on` (IST date), `viewed_at`. The partial unique index
+  `(product_id, customer_id, viewed_on) where customer_id is not null` collapses a signed-in
+  customer's repeat views on the same IST day; guest rows are never deduped. No FK to
+  `catalog.products` — deleting a product must not erase historical traffic. Indexes on
+  `(store_id, viewed_on)`, `(product_id, viewed_on)`, `(seller_id, viewed_on)`, `(viewed_on)`.
+- `sellers.sellers.payout_cycle` — `text not null default 'WEEKLY'`, checked to
+  `WEEKLY | MONTHLY`. The seller sets it in the portal (`GET`/`PUT /seller/payout-cycle`);
+  superadmins read it on the seller ledger (`GET /admin/sellers/{id}/ledger`).
+- Reads: `GET /admin/sellers/{id}/ledger?days=` (per-store fee, per-product views/orders/GMV/fee,
+  IST-daily series, totals, payout cycle) and `GET /admin/product-views?days=` (daily visits,
+  per-store views vs orders). Both SUPER_ADMIN only.

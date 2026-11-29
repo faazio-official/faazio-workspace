@@ -180,6 +180,12 @@ function SuperSellers() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
+                      <Link
+                        href={`/admin/super/sellers/${seller.sellerId}`}
+                        className="focus-ringed inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground hover:border-primary/40"
+                      >
+                        View
+                      </Link>
                       <Button
                         size="sm"
                         disabled={seller.status === "ACTIVE" || busy === seller.sellerId}

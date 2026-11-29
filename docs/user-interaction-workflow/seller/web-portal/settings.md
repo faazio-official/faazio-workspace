@@ -30,6 +30,11 @@ hidden and enforced server-side. See `accept-invite.md` for the invitee's side.
    shows an empty state + "Add settlement account"; with one it shows the masked rows + "Change
    account". The form awaits `upsertBankAccount(sellerId, input)` (masking a full number to the stored
    tail) and only shows success after the `PUT` lands; a rejection rolls back and toasts.
+   Below the bank card, **Payout cycle** reads `GET /seller/payout-cycle` (`usePayoutCycle`) and
+   writes `PUT /seller/payout-cycle` with `WEEKLY` or `MONTHLY` (`sellers.sellers.payout_cycle`,
+   `0151`); the selected option is `aria-pressed`, disabled while saving, and the superadmin seller
+   ledger reads the same value. Team viewers (`isViewer`) cannot change it. See
+   [seller-insights.md](./seller-insights.md).
 4. **Notifications** — `useNotificationPreferences()` reads the local preference map; each `Toggle`
    writes through `updateNotificationPreferences({ [kind]: v })`.
 5. **Appearance** — `ThemeSegmentedControl` persists the browser theme via

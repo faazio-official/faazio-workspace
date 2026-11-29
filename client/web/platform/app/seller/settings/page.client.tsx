@@ -24,12 +24,15 @@ import {
   signOut,
   updateNotificationPreferences,
   updateSeller,
+  updatePayoutCycle,
   upsertBankAccount,
   type InviteSubUserInput,
+  type PayoutCycle,
 } from "@/lib/api";
 import {
   useBankAccount,
   useNotificationPreferences,
+  usePayoutCycle,
   usePortalLoading,
   useSeller,
   useSellerScope,
@@ -140,7 +143,7 @@ function SellerSettings() {
   const { account: bank, loading: bankLoading } = useBankAccount(sellerId);
   const subUsers = useSubUsers(sellerId);
   const preferences = useNotificationPreferences();
-
+  const payoutCycle = usePayoutCycle(Boolean(sellerId));
   const [tab, setTab] = useState<Tab>("profile");
   const subRole = session?.subRole;
   const isSubUser = Boolean(subRole);
@@ -223,8 +226,24 @@ function SellerSettings() {
     }
   };
 
-  const startBankEdit = () => {
-    setBankDraft({
+  const [cycleBusy, setCycleBusy] = useState(false);
+  const savePayoutCycle = async (cycle: PayoutCycle) => {
+    if (cycleBusy || payoutCycle.cycle === cycle) return;
+    setCycleBusy(true);
+    try {
+      await updatePayoutCycle(cycle);
+      payoutCycle.reload();
+      toast.success(cycle === "WEEKLY" ? "Payout cycle set to weekly" : "Payout cycle set to monthly");
+    } catch (err) {
+      toast.error("Could not update the payout cycle", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCycleBusy(false);
+    }
+  };
+
+  const startBankEdit = () => {    setBankDraft({
       bankName: bank?.bankName ?? "",
       accountNumber: bank?.accountNumberMasked ?? "",
       ifsc: bank?.ifsc ?? "",
@@ -577,6 +596,47 @@ function SellerSettings() {
                   </PrimaryButton>
                 </>
               )}
+            </Card>
+
+            <Card>
+              <p className="mb-2 text-sm font-bold">Payout cycle</p>
+              <p className="mb-3 text-[10px] text-muted-foreground">
+                How often the platform settles your earnings. The super admin sees this cadence on
+                your seller ledger and pays out manually to it.
+              </p>
+              {payoutCycle.loading ? (
+                <div className="h-9 animate-pulse rounded-xl bg-muted" />
+              ) : (
+                <div
+                  role="group"
+                  aria-label="Payout cycle"
+                  className="flex rounded-xl border border-border p-1"
+                >
+                  {(["WEEKLY", "MONTHLY"] as const).map((cycle) => {
+                    const active = (payoutCycle.cycle ?? "MONTHLY") === cycle;
+                    return (
+                      <button
+                        key={cycle}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={cycleBusy || isViewer}
+                        onClick={() => void savePayoutCycle(cycle)}
+                        className={
+                          active
+                            ? "flex-1 rounded-lg bg-primary px-3 py-2 text-[12px] font-semibold text-primary-foreground"
+                            : "flex-1 rounded-lg px-3 py-2 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+                        }
+                      >
+                        {cycle === "WEEKLY" ? "Weekly" : "Monthly"}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                Amounts and settlement status are shown to the platform; talk to your account
+                manager to change the payout amount.
+              </p>
             </Card>
           </SectionView>
         ) : null}

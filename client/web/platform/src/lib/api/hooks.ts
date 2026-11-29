@@ -1249,3 +1249,38 @@ export function useRewardLedger() {
   const ledger = usePortalStore((s) => s.rewardLedger);
   return useMemo(() => api.listRewardLedger(), [ledger]);
 }
+
+/** The signed-in seller's payout cadence (sellers.sellers.payout_cycle, migration 0150). */
+export function usePayoutCycle(enabled = true): {
+  cycle: api.PayoutCycle | null;
+  loading: boolean;
+  reload: () => void;
+} {
+  const [cycle, setCycle] = useState<api.PayoutCycle | null>(null);
+  const [loading, setLoading] = useState(enabled);
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    if (!enabled || !remoteConfigured()) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .fetchPayoutCycle()
+      .then((next) => {
+        if (!cancelled) setCycle(next);
+      })
+      .catch(() => {
+        /* the gateway is the only source; keep the last-known value */
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, version]);
+  return { cycle, loading, reload };
+}

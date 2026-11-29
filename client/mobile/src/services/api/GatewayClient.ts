@@ -1258,8 +1258,15 @@ export class GatewayClient {
     );
   }
 
-  /** Product rating histogram for the PDP. A failed read is an honest empty histogram, never faked. */
-  async getProductReviewSummary(id: string): Promise<ProductReviewSummary | undefined> {
+  /** PDP visit telemetry (migration 0151): best-effort, never blocks or fails the product screen. */
+  async recordProductView(id: string): Promise<void> {
+    if (!this.remoteEnabled) return;
+    await this.http(`/product/${encodeURIComponent(id)}/view`, { method: 'POST' }).catch(
+      () => undefined,
+    );
+  }
+
+  /** Product rating histogram for the PDP. A failed read is an honest empty histogram, never faked. */  async getProductReviewSummary(id: string): Promise<ProductReviewSummary | undefined> {
     return this.serverOnly(
       () => this.http<ProductReviewSummary>(`/product/${encodeURIComponent(id)}/reviews/summary`),
     ).catch(() => undefined);

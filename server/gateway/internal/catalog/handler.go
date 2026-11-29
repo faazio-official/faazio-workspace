@@ -42,6 +42,8 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, media c
 // Register mounts the catalog endpoints onto the shared router.
 func (h *Handler) Register(r chi.Router) {
 	r.Get("/product/{id}", h.getProduct)
+	// Customer-app view telemetry (seller + superadmin view-vs-order reporting, 0151).
+	r.Post("/product/{id}/view", h.recordView)
 	r.Get("/products/nearby", h.nearby)
 	r.Post("/products/batch", h.batch)
 	r.Get("/stores/{id}/products", h.storeProducts)
@@ -531,8 +533,20 @@ func (h *Handler) resolveGalleryKeys(w http.ResponseWriter, r *http.Request, key
 	return out, true
 }
 
-func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
+// recordView counts one customer-app product visit. Best-effort and idempotent per signed-in
+// customer per IST day; a missing/trashed product or an unavailable database returns an error the
+// app ignores rather than blocking the product screen.
+func (h *Handler) recordView(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	recorded, err := h.repo.RecordView(r.Context(), id, auth.UserID(r.Context()))
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "catalog_unavailable", "catalog unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"recorded": recorded})
+}
+
+func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {	id := chi.URLParam(r, "id")
 	var cached contracts.Product
 	if h.cache.GetJSON(r.Context(), cache.Product(id), &cached) {
 		httpx.JSON(w, http.StatusOK, map[string]any{"product": cached})

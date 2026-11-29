@@ -193,6 +193,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireSellerOwner)
 		g.Get("/seller/notifications/preferences", h.getNotificationPreferences)
 		g.Put("/seller/notifications/preferences", h.putNotificationPreferences)
+		// Payout cadence the seller chooses (WEEKLY | MONTHLY, 0150). Superadmins read it on the
+		// seller ledger and it never appears on the district admin console.
+		g.Get("/seller/payout-cycle", h.getPayoutCycle)
+		g.Put("/seller/payout-cycle", h.putPayoutCycle)
 		g.Get("/seller/sub-users", h.listSubUsers)
 		g.Post("/seller/sub-users", h.inviteSubUser)
 		g.Post("/seller/sub-users/{id}/resend", h.resendSubUserInvite)
@@ -1237,6 +1241,50 @@ func (h *Handler) putNotificationPreferences(w http.ResponseWriter, r *http.Requ
 	}
 	h.log(r, "NOTIFICATION_PREFS_UPDATE", sellerID, nil, prefs)
 	httpx.JSON(w, http.StatusOK, prefs)
+}
+
+// getPayoutCycle returns the signed-in seller's payout cadence for the settings screen.
+func (h *Handler) getPayoutCycle(w http.ResponseWriter, r *http.Request) {
+	sellerID := auth.SellerID(r.Context())
+	if sellerID == "" {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no seller scope on this account")
+		return
+	}
+	cycle, err := h.repo.GetPayoutCycle(r.Context(), sellerID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "payout_cycle_unavailable", "payout cycle unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"payoutCycle": cycle})
+}
+
+type payoutCycleRequest struct {
+	PayoutCycle string `json:"payoutCycle"`
+}
+
+// putPayoutCycle stores the seller's chosen payout cadence (WEEKLY | MONTHLY).
+func (h *Handler) putPayoutCycle(w http.ResponseWriter, r *http.Request) {
+	sellerID := auth.SellerID(r.Context())
+	if sellerID == "" {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no seller scope on this account")
+		return
+	}
+	var req payoutCycleRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	cycle := strings.ToUpper(strings.TrimSpace(req.PayoutCycle))
+	if cycle != "WEEKLY" && cycle != "MONTHLY" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "payoutCycle must be WEEKLY or MONTHLY")
+		return
+	}
+	if err := h.repo.SetPayoutCycle(r.Context(), sellerID, cycle); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "payout_cycle_update_failed", "could not update payout cycle")
+		return
+	}
+	h.log(r, "PAYOUT_CYCLE_UPDATE", sellerID, nil, map[string]string{"payoutCycle": cycle})
+	httpx.JSON(w, http.StatusOK, map[string]string{"payoutCycle": cycle})
 }
 
 // listSubUsers returns the signed-in seller's staff roster.

@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.21 |
+| Version | 1.24 |
 | Date | 28 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -136,7 +136,7 @@ flowchart TD
 
 **Notes verified in code**
 
-- While the saved location is still loading, a short splash is shown (with a 3-second safety timeout).
+- While the saved location is still loading, the branded Faazio splash stays up (with a 3-second safety timeout) — the app never shows a plain white logo/spinner screen before the first route.
 - If a signed-in session is revoked or dies, the app clears local per-user caches and resets to **Main Tabs** as a guest — never a forced login wall.
 - If a signed-in chosen address is outside a serviced district, an app-level coverage gate replaces the normal screens. Checkout is still validated server-side.
 - The sign-in funnel persists its stage (`useAuthFunnelStore`, key `faazio:funnel:stage`): closing the app at the phone/OTP step reopens the phone-auth screen, and closing it on the location step reopens the picker. A typed-but-unsubmitted name leaves no session, so the next launch starts at the phone step; a guest who confirmed a location lands on **Main Tabs**.
@@ -444,6 +444,10 @@ flowchart TD
 | **View vendor** | Open the store | Vendor details |
 | **Upload prescription** (pharma) | Start prescription flow | Prescription flow |
 | Cart icon | Open cart | Cart |
+
+Opening a product page (customer app only) also records one visit for the seller's ledger —
+`POST /product/{id}/view`, counted once per signed-in customer per product per IST day. Nothing
+changes on screen; a failed report is silent and never blocks the page.
 
 ### Search & filters
 
@@ -797,6 +801,7 @@ flowchart TD
 | KYC | Passbook/document upload |
 | Payout | Bank account details |
 | Shops | One card per shop: category, address, FSSAI / drug licence, photos (up to 5) |
+| Category | Required: the Mart / Food / Pharma chips start unselected; **Next** shows *"Choose a category — Mart, Food or Pharma."* until one is picked (a restored draft keeps its saved choice) |
 | Shop number | `+91` as plain inline text at the start of the field (no separate box) + 10 national digits (digits only, capped at 10); label left-aligned like every other field; with a **Same as owner number** tick below it: ticked copies the owner number and keeps them in step, with the field read-only |
 | Shop location | **Pin your shop** full-screen map: tap the map / drag the pin onto the shop door, search the address, or **Use my current location**; sets state, district and the customer-visible map position |
 | Submit | **Back to business account** returns to step 1; the large **Submit** button is always enabled — if fields are missing it shows a red inline message naming what to fill in (no OTP signature step and no agreement tick-boxes) |
@@ -931,7 +936,7 @@ flowchart TD
 | Account | **Stores** | Your shop (one per account), create it when empty |
 | Account | **Platform fee** | Request a fee change + history |
 | Account | **Reviews** | Customer reviews / replies |
-| Account | **Settings** | Profile, bank, notifications, sub-users, security |
+| Account | **Settings** | Profile, bank (incl. weekly/monthly **payout cycle**), notifications, sub-users, security |
 | Account | **Support** | Help centre |
 
 ### Additional seller routes (reached from the pages above)
@@ -1131,6 +1136,7 @@ flowchart TD
   GR --> SDUI["App content (SDUI)"]
 
   OP --> ANA["Analytics"]
+  OP --> VISITS["Product visits"]
   OP --> ORD["All orders"]
   OP --> ALLOC["Manual allocation"]
   OP --> MPAY["Manual payouts"]
@@ -1149,7 +1155,7 @@ flowchart TD
 | Governance | **App config** | Global app configuration |
 | Governance | **Users** | Find any customer |
 | Governance | **District coverage** | Create/edit districts (`/districts/[code]`) |
-| Supply | **Sellers** | Global seller directory |
+| Supply | **Sellers** | Global seller directory; each row's **View** opens the seller ledger (`/admin/super/sellers/[id]`) |
 | Supply | **Seller enquiries** | Global enquiries |
 | Supply | **Fee change requests** | Global fee approvals |
 | Supply | **Delivery partners** | Global rider directory |
@@ -1160,11 +1166,43 @@ flowchart TD
 | Growth | **Festival / Coupons / Ads** | Global campaigns |
 | Growth | **App content (SDUI)** | Server-driven UI content |
 | Operations | **Analytics** | Platform analytics |
+| Operations | **Product visits** | Daily customer-app visits per day + per-store views vs orders |
 | Operations | **All orders** | Every order (`/orders/[id]`) |
 | Operations | **Manual allocation** | Cross-district rider assignment |
 | Operations | **Manual payouts / Delivery payouts** | Payout operations |
 | Operations | **Rewards** | FaazioCoins configuration |
 | Operations | **Audit log / Coverage / Settings** | Governance + config |
+
+### 3.6.1 Seller ledger (`/admin/super/sellers/[id]`)
+
+Reached from **Sellers → View**. Everything on it is a live gateway read; nothing is seeded.
+
+```mermaid
+flowchart TD
+  LIST["Super admin · Sellers list"] -->|"View"| LEDGER["Seller ledger"]
+  LEDGER --> WIN["Window: Today · 7 days · 30 days"]
+  WIN --> KPIS["Orders, gross sales, platform fee,<br/>seller net, avg orders/day, views → orders"]
+  LEDGER --> CHART["Gross sales + orders per IST day"]
+  LEDGER --> FEES["Store platform fee → Edit fee"]
+  LEDGER --> PRODUCTS["Products: category · price · sort<br/>views vs orders per product"]
+  LEDGER --> PAYOUT["Seller balance + Mark as paid<br/>(manual payout ledger)"]
+  FEES -->|"PATCH /sellers/id/platform-fee"| LEDGER
+  PAYOUT -->|"record payout"| LEDGER
+```
+
+| Control | What it does | Endpoint |
+|---|---|---|
+| View (on Sellers row) | Opens this ledger for that seller | — |
+| Today / 7 days / 30 days | Rolling IST-day window for every figure | `GET /admin/sellers/{id}/ledger?days=` |
+| Edit fee | Dialog → saves the store's platform fee % | `PATCH /sellers/{id}/platform-fee` |
+| Category / Price / Sort | Filters the product table client-side | — |
+| Mark as paid | Records a manual payout against the seller's balance | payouts ledger |
+| Payout cycle line | Read-only; the seller sets it in their portal | `GET /seller/payout-cycle` |
+
+**Product visits** (`/admin/super/product-views`) shows the marketplace daily visit count with the
+same Today / 7 days / 30 days chips, plus each store's views, orders and views → orders. The customer
+app reports one visit per signed-in customer per product per IST day when a product page opens; the
+seller's ledger shows those same views next to the orders they produced.
 
 ## 3.7 Invite acceptance
 
@@ -1367,9 +1405,12 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.26 | 29 Nov 2026 | Customer app startup: the neutral white logo/spinner screen that briefly appeared between the branded splash and the welcome/first route is gone. The layer-2 branded splash (`SplashFallback`) now covers the startup hydration gate and every lazy-screen `Suspense` fallback; no navigation or button changes. |
+| 1.25 | 28 Nov 2026 | Sell with us (customer app): the **category** is now a required choice — the Mart / Food / Pharma chips start unselected and step 1 refuses with *"Choose a category — Mart, Food or Pharma."* until one is picked. |
 | 1.24 | 28 Nov 2026 | Sell with us no longer asks for a **business name**: the field is gone from the app's step 1, the landing enquiry and the portal (DB column dropped, migration `0150`). An account is named by its one shop — `shopName` (first shop, owner-name fallback) — everywhere a business name used to show, and the portal's seller settings shows **Shop name** as a read-only row. The district seller page (`/admin/district/sellers/[id]`) is now laid out as the app's form, stacked: **1 · Business account**, **2 · Owner PAN & licence** (with Documents on file), **2 · Payout account**, each with its own **Edit**; **Decision** and the one-time credential follow. |
 | 1.23 | 28 Nov 2026 | Customer sign-in OTP: the Android SMS auto-reader is now gated on a Google Play Services availability check probed under the layer-2 splash (in parallel with startup). HMS-only Huawei / de-bloated ROMs silently fall back to manual 6-digit entry instead of a failed auto-read; no screen or button changes. |
 | 1.22 | 28 Nov 2026 | Seller review (`/admin/district/sellers/[id]`) **Registered details → Edit**: fixed GSTIN/IFSC validation. The GSTIN check now matches the gateway (15 chars + mod-36 checksum, blank allowed because GSTIN is optional), so valid seeded GSTINs no longer show as invalid, and the **Save details** button is no longer disabled — clicking it surfaces the exact format problem. Added valid sample placeholders (`27AAPFU0939F1ZV`, `HDFC0001234`). |
+| 1.24 | 28 Nov 2026 | Super admin **Sellers → View** opens a new **3.6.1 seller ledger**: window chips (Today / 7 days / 30 days), orders, gross sales, platform fee, seller net, average orders per day and views → orders, per-day charts, per-store **Edit fee**, a product table filtered by category/price/sort, and the seller's balance with **Mark as paid**. New **Operations → Product visits** page (daily visits + per-store views vs orders). Seller **Settings → Bank** gains a weekly/monthly **payout cycle** control. Customer app product pages now report a visit (`POST /product/{id}/view`, migration `0151`). |
 | 1.21 | 28 Nov 2026 | Seller review (`/admin/district/sellers/[id]`): added a **3.5.1** flow — the district admin can now correct a bad payout **IFSC**/bank name/account holder from **Registered details → Edit** (account number stays masked). Compliance is re-run on that save and at **Verify KYC & activate**, so a corrected IFSC clears a stale `FAILED` block; the **Decision** card shows the blocking reason. |
 | 1.20 | 28 Nov 2026 | Admin notifications console (`/admin/{district,super}/notifications`): added a **Seller activity** feed (new registrations, KYC document uploads, fulfilled document requests) read from the seller tables, each card opening the seller detail. Outbox rows are now clickable (seller detail / order / product destination) and all descriptive copy was removed. |
 | 1.19 | 28 Nov 2026 | Seller review: missing KYC documents are now shown as **cards** with a **Request** button (the document-type dropdown and admin-side upload are gone). The `SELLER_DOC_REQUEST` push and in-app notification now deep-link straight to the customer-app **Sell with us** screen so the applicant can upload. |

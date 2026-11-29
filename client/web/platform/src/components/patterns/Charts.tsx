@@ -27,6 +27,11 @@ export const OrdersTrend = dynamic(
   { ssr: false, loading: loading(240) },
 );
 
+export const VisitTrend = dynamic(
+  () => import("./ChartsImpl").then((m) => m.VisitTrend),
+  { ssr: false, loading: loading(220) },
+);
+
 export const CategoryBars = dynamic(
   () => import("./ChartsImpl").then((m) => m.CategoryBars),
   { ssr: false, loading: loading(240) },

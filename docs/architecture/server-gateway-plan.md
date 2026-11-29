@@ -313,6 +313,20 @@ caller) and are event-purged on store live toggle and product edit/status change
   present) — the public lead intake resolves a district by `districtPlaceId` first via `geo.ByPlaceID`,
   so a misspelled or renamed label still lands on the right row. The code CHECK was widened to
   `^[A-Z]{2}[A-Z0-9]{1,3}$` (UP has 75 districts); the 42 legacy 3-char codes stay frozen as FK targets.
+- **Seller insights (`0151`, `internal/analytics` + `internal/catalog` + `internal/sellers`):**
+  the customer app reports each product page open with `POST /product/{id}/view` (`GatewayClient.
+  recordProductView`, best-effort — a failed report never blocks the PDP; only the customer app
+  sends it). The gateway resolves store/seller from the product (never from the request) and writes
+  `catalog.product_views`; the partial unique index dedupes one signed-in customer's repeat views per
+  product per IST day, so the count is distinct daily visitors. Superadmins read
+  `GET /admin/sellers/{id}/ledger?days=` (per-store fee, per-product views/orders/GMV/fee, IST daily
+  series, totals, the seller's payout cycle; `days` 1–90, default 30) and
+  `GET /admin/product-views?days=` (daily visits, per-store views vs orders); both are SUPER_ADMIN
+  only and read live aggregates (no cache — they would go stale within minutes). The seller's
+  `GET|PUT /seller/payout-cycle` (`WEEKLY|MONTHLY`, default `WEEKLY`) feeds `sellers.sellers.
+  payout_cycle`; superadmins only read it. Portal pages: `/admin/super/sellers/[id]` (reached by the
+  "View" button on `/admin/super/sellers`, embeds the manual payout board scoped to that seller),
+  `/admin/super/product-views`, and the seller settings Bank tab.
 - **Platform-fee change requests:** sellers file `POST /sellers/{id}/platform-fee-request`
   (`{storeId, platformFeePct, reason}` — `storeId` and the whole percent are required, `reason` is an
   optional ≤ 500-character seller note stored as `seller_note` (`0106`); `httpx.Decode` rejects

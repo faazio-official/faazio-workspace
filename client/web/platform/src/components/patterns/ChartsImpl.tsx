@@ -63,7 +63,13 @@ function EmptyChart({ height, message = "No data for this period" }: { height: n
 }
 
 /** A high, thin area with a soft single-hue fill — the screen's one rich moment. */
-export function GmvTrend({ data, height = 260 }: { data: DailyPoint[]; height?: number }) {
+export function GmvTrend({
+  data,
+  height = 260,
+}: {
+  data: Pick<DailyPoint, "date" | "gmvPaisa">[];
+  height?: number;
+}) {
   if (!data.length || !data.some((d) => d.gmvPaisa > 0)) return <EmptyChart height={height} />;
   return (
     <div style={{ height }}>
@@ -110,7 +116,13 @@ export function GmvTrend({ data, height = 260 }: { data: DailyPoint[]; height?: 
 }
 
 /** Secondary trend: a quiet neutral line so the GMV chart clearly leads. */
-export function OrdersTrend({ data, height = 240 }: { data: DailyPoint[]; height?: number }) {
+export function OrdersTrend({
+  data,
+  height = 240,
+}: {
+  data: Pick<DailyPoint, "date" | "orders">[];
+  height?: number;
+}) {
   if (!data.length || !data.some((d) => d.orders > 0)) return <EmptyChart height={height} />;
   return (
     <div style={{ height }}>
@@ -134,6 +146,42 @@ export function OrdersTrend({ data, height = 240 }: { data: DailyPoint[]; height
             activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--color-card)" }}
           />
         </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Daily product visits — the count series behind view-to-order conversion. */
+export function VisitTrend({ data, height = 220 }: { data: { date: string; views: number }[]; height?: number }) {
+  if (!data.length || !data.some((d) => d.views > 0)) return <EmptyChart height={height} />;
+  return (
+    <div style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
+          <defs>
+            <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={ACCENT} stopOpacity={0.16} />
+              <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid stroke="var(--color-border)" vertical={false} />
+          <XAxis dataKey="date" {...axis} tickFormatter={(d: string) => d.slice(5)} minTickGap={24} />
+          <YAxis {...axis} width={48} allowDecimals={false} />
+          <Tooltip
+            {...tooltipStyle()}
+            formatter={(value: number) => [formatNumber(value), "Visits"]}
+          />
+          <Area
+            type="monotone"
+            dataKey="views"
+            stroke={ACCENT}
+            fill="url(#visitFill)"
+            fillOpacity={1}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--color-card)" }}
+          />
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );

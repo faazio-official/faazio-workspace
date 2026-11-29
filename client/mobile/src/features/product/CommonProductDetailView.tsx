@@ -38,6 +38,7 @@ import VegMark from '@/components/shared/VegMark';
 import { formatRating } from '@/components/shared/format';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { gateway } from '@/services/api/GatewayClient';
+import { APP_VARIANT } from '@/lib/appVariant';
 import type { Product, StoreProfile, ProductVariant } from '@data/types';
 import type { ReviewRow } from '@data/reviews/reviews';
 import type { StockRow } from '@data/inventory/stock';
@@ -218,6 +219,7 @@ export default function CommonProductDetailView({
       return;
     }
     let active = true;
+    if (APP_VARIANT === 'customer') void gateway.recordProductView(product.id);
     gateway
       .getCoupons(product.app)
       .then((rows) => {

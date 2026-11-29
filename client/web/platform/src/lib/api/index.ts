@@ -356,6 +356,105 @@ export async function markSellerPayoutPaid(
   );
 }
 
+/* --------------------------- seller insights (0150) ---------------------- */
+
+/** One of a seller's stores with the platform fee applied to its order lines. */
+export interface SellerLedgerStore {
+  storeId: string;
+  shopName: string;
+  platformFeePct: number;
+}
+
+/** A live product with the window's visits, orders and the fee those orders earn the platform. */
+export interface SellerLedgerProduct {
+  productId: string;
+  name: string;
+  category: string;
+  storeId: string;
+  shopName: string;
+  pricePaisa: number;
+  platformFeePct: number;
+  views: number;
+  orders: number;
+  gmvPaisa: number;
+  feePaisa: number;
+}
+
+export interface SellerLedgerTotals {
+  orders: number;
+  views: number;
+  gmvPaisa: number;
+  feePaisa: number;
+  netPaisa: number;
+  uniqueDays: number;
+}
+
+/** `GET /admin/sellers/{id}/ledger` — the superadmin seller page payload (no seeded figures). */
+export interface SellerLedger {
+  sellerId: string;
+  sellerName: string;
+  shopName: string;
+  payoutCycle: "WEEKLY" | "MONTHLY";
+  days: number;
+  stores: SellerLedgerStore[];
+  totals: SellerLedgerTotals;
+  series: { date: string; gmvPaisa: number; orders: number; views: number }[];
+  products: SellerLedgerProduct[];
+}
+
+/** Superadmin-only: one seller's sales, fee, settlement and view-to-order ledger. */
+export async function fetchSellerLedger(sellerId: string, days = 30): Promise<SellerLedger> {
+  return remote.get<SellerLedger>(
+    `/admin/sellers/${encodeURIComponent(sellerId)}/ledger?days=${days}`,
+  );
+}
+
+/** One IST day of product visits across the marketplace. */
+export interface ProductViewDay {
+  date: string;
+  views: number;
+}
+
+/** One store's visits and the orders they produced in the window. */
+export interface StoreTraffic {
+  storeId: string;
+  shopName: string;
+  sellerId: string;
+  views: number;
+  orders: number;
+  gmvPaisa: number;
+  productsViewed: number;
+}
+
+/** `GET /admin/product-views` — daily customer visits plus per-store views vs orders. */
+export interface TrafficOverview {
+  days: number;
+  totals: ProductViewDay;
+  daily: ProductViewDay[];
+  stores: StoreTraffic[];
+}
+
+/** Superadmin-only: daily product visits and per-store view-to-order conversion. */
+export async function fetchProductViews(days = 30): Promise<TrafficOverview> {
+  return remote.get<TrafficOverview>(`/admin/product-views?days=${days}`);
+}
+
+export type PayoutCycle = "WEEKLY" | "MONTHLY";
+
+/** The signed-in seller's payout cadence (`GET /seller/payout-cycle`, migration 0150). */
+export async function fetchPayoutCycle(): Promise<PayoutCycle> {
+  const res = await remote.get<{ payoutCycle: PayoutCycle }>("/seller/payout-cycle");
+  return res.payoutCycle;
+}
+
+/** The signed-in seller sets their payout cadence (`PUT /seller/payout-cycle`). */
+export async function updatePayoutCycle(cycle: PayoutCycle): Promise<PayoutCycle> {
+  const res = await remote.put<{ payoutCycle: PayoutCycle }>("/seller/payout-cycle", {
+    payoutCycle: cycle,
+  });
+  return res.payoutCycle;
+}
+
 /** One payments.payout_invoices row — the separate B2B payout settlement document (0078),
  * distinct from the per-order tax invoice. Amounts are in paisa. */
 export interface PayoutInvoice {

@@ -1344,6 +1344,33 @@ func (r *Repo) PurgeProduct(ctx context.Context, id, sellerID, district string) 
 	return storeID, tag.RowsAffected() == 1, nil
 }
 
+// RecordView logs one customer-app visit to a live product (catalog.product_views, 0151). A
+// signed-in customer counts once per product per IST day; a guest visit is recorded as its own row.
+// The store and seller are resolved from the product in the same statement, so a view cannot be
+// filed against a store the product does not belong to. ok=false when the product is missing or
+// soft-deleted — callers treat that as "nothing to count", not an error.
+func (r *Repo) RecordView(ctx context.Context, productID, customerID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("catalog: database not configured")
+	}
+	var viewer any
+	if customerID != "" {
+		viewer = customerID
+	}
+	tag, err := r.pool.Exec(ctx, `
+		insert into catalog.product_views (product_id, store_id, seller_id, customer_id)
+		select p.id, p.store_id, st.seller_id, $2
+		  from catalog.products p
+		  join directory.stores st on st.id = p.store_id
+		 where p.id = $1 and p.deleted_at is null
+		on conflict (product_id, customer_id, viewed_on) where customer_id is not null do nothing`,
+		productID, viewer)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {
 	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
 	if err != nil {

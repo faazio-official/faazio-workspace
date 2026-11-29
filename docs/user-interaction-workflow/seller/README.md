@@ -16,7 +16,7 @@ Sellers sign in to the seller app with the same credentials as the portal.
 ## Cold start (seller app)
 
 1. **Layer 1 — native splash** (Android `Theme.App.SplashScreen`, iOS `LaunchScreen`), unchanged.
-2. **Layer 2 — branded JS splash** (`SplashFallback` `royal`, `SellerPartnerApp.tsx`), whose overlay
+2. **Layer 2 — branded JS splash** (`SplashFallback`, `SellerPartnerApp.tsx`), whose overlay
    is dropped only when the WebView reports **auth resolved**: it navigated to `/seller/*`, or the
    5 s `PORTAL_AUTH_RESOLVE_TIMEOUT_MS` fallback fired (signed-out seller on `/login`), or the
    portal failed. `onLoadEnd` alone is not a readiness signal — the first painted page is `/login`.
@@ -52,6 +52,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Web portal | Console shell + auth | `/seller/*` | [web-portal/index.md](./web-portal/index.md) · [seller-console.md](./web-portal/seller-console.md) |
 | Web portal | Notifications inbox | `/seller/notifications` | [web-portal/notifications.md](./web-portal/notifications.md) |
 | Web portal | Settings (profile, bank, notifications, sub-users, security) | portal `/seller/settings` | [web-portal/settings.md](./web-portal/settings.md) |
+| Web portal (super admin) | Seller ledger + product visits + payout cycle | portal `/admin/super/sellers/[id]`, `/admin/super/product-views` | [web-portal/seller-insights.md](./web-portal/seller-insights.md) |
 | Growth | Shop page ads (per-shop STORE_TOP playlist: draft/play/order/click target) | portal `/seller/ads` | [web-portal/shop-page-ads.md](./web-portal/shop-page-ads.md) |
 | Web portal | Team invite acceptance | portal `/accept-invite?token=…` | [web-portal/accept-invite.md](./web-portal/accept-invite.md) |
 | Web portal | District admins (roster, vertical scope, invite hand-over) | portal `/admin/super/district-admins`, `/admin/super/districts/[code]` | [web-portal/district-admin-roster.md](./web-portal/district-admin-roster.md) |

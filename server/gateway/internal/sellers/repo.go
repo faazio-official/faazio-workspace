@@ -689,7 +689,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   contract_tier, rate_card_version, commission_pct, settlement_terms,
 			   compliance_status, compliance_note, validated_at, validated_by, status, source)
 			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
+			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
 			        'PENDING_REVIEW'::seller_status,'app')
 			returning `+sellerColumns,
 			s.SellerID, nullIfEmpty(userID), s.OwnerName, s.GSTIN, s.PAN, s.BusinessAddress,
@@ -1895,6 +1895,40 @@ func (r *Repo) UpsertNotificationPreferences(ctx context.Context, sellerID strin
 		return p, err
 	}
 	return p, nil
+}
+
+// GetPayoutCycle returns the seller's chosen payout cadence (WEEKLY default, 0150).
+func (r *Repo) GetPayoutCycle(ctx context.Context, sellerID string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("sellers: database not configured")
+	}
+	var cycle string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(payout_cycle, 'WEEKLY') from sellers.sellers where seller_id = $1`, sellerID).Scan(&cycle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", pgx.ErrNoRows
+	}
+	if err != nil {
+		return "", err
+	}
+	return cycle, nil
+}
+
+// SetPayoutCycle stores the seller's payout cadence. The caller validates WEEKLY | MONTHLY; the
+// check constraint on sellers.sellers is the last line of defence.
+func (r *Repo) SetPayoutCycle(ctx context.Context, sellerID, cycle string) error {
+	if r.pool == nil {
+		return fmt.Errorf("sellers: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update sellers.sellers set payout_cycle = $2, updated_at = now() where seller_id = $1`, sellerID, cycle)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 // SubUser is one sellers.sub_users roster row. The invite token hash and the linked portal user id
