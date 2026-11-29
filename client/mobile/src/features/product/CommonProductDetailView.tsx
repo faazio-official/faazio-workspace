@@ -46,7 +46,6 @@ import type { ProductReviewSummary, PublicCoupon, MenuDish } from '@/services/ap
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useAddressesStore } from '@/state/addressesStore';
-import { useThemeMode } from '@/hooks/useThemeMode';
 
 interface ProductDetailViewProps {
   product?: Product;
@@ -160,7 +159,6 @@ export default function CommonProductDetailView({
   onUploadPrescription,
   activeDiscountPercent,
 }: ProductDetailViewProps) {
-  const palette = useThemeMode().palette;
   const product = propProduct;
   const safePrice = Number(product?.price) || 0;
   const safeOriginal = Number(product?.originalPrice) || 0;
@@ -431,7 +429,7 @@ export default function CommonProductDetailView({
   const ratingAverage = ratings?.average ?? safeRating ?? 0;
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.root, { backgroundColor: palette.canvas }]}>
+    <SafeAreaView edges={['top']} style={[styles.root, { backgroundColor: neutral.surfaceAlt }]}>
       <View style={styles.header}>
         <TouchableOpacity
           onPress={onClose}

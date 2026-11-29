@@ -23,6 +23,7 @@ import {
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { neutral } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
@@ -434,7 +435,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
 export default RestaurantProfileScreen;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: foodTheme.background },
+  container: { flex: 1, backgroundColor: neutral.surfaceAlt },
   scrollContent: { paddingBottom: SPACE.LIST_BOTTOM },
   header: {
     position: 'absolute',

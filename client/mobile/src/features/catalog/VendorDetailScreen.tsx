@@ -253,7 +253,7 @@ export default VendorDetailScreen;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: neutral.card,
+    backgroundColor: neutral.surfaceAlt,
   },
   center: {
     alignItems: 'center',

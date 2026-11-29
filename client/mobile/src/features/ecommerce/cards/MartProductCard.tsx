@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import ProductCardBase from '@/components/shared/ProductCardBase';
+import { useCartLineQuantity } from '@/components/shared/hooks';
 import type { Product } from '@data/types';
 import type { CardVariant } from '@data/schema';
 
@@ -40,9 +41,12 @@ const MartProductCard = memo(function MartProductCard({
   showBadge = false,
   ...props
 }: Props) {
+  // Own cart line: the tap repaints this card only, never the whole grid behind it.
+  const quantity = useCartLineQuantity(props.product.id);
   return (
     <ProductCardBase
       {...props}
+      quantity={quantity}
       product={props.product}
       appBrand="MART"
       variant={variant}

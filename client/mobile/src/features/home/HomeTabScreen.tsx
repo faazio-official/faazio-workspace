@@ -148,9 +148,12 @@ export function HomeTabScreen({ navigation }: Props) {
 
   // Only the location row dissolves; the Mart/Food/Pharma sectors, the search bar and the category
   // rail stay pinned. The sector art collapses too, so the header itself shrinks by the art height.
+  // The fade finishes only as the block has fully slid out (`clampProgress` 1). Fading it to 0 at the
+  // half-way stop used to leave an invisible-but-still-present location row reserving blank blue
+  // between the status bar and the search bar while the header was only part-way collapsed.
   const fadeTopBlockStyle = useAnimatedStyle(() => ({
     opacity:
-      1 - interpolate(clampProgress.value, [0, 0.5], [0, 1], Extrapolation.CLAMP),
+      1 - interpolate(clampProgress.value, [0.55, 1], [0, 1], Extrapolation.CLAMP),
   }));
 
   // The Mart/Food/Pharma sector art visibility is driven by the ACTUAL scroll offset, not by the
@@ -174,6 +177,13 @@ export function HomeTabScreen({ navigation }: Props) {
   // The category rail rises with the sector art/labels in the same beat, so the reclaimed art
   // height never leaves a blank band between the labels and the rail.
   const railRiseStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
+  }));
+
+  // The feed lifts by the same art height, so its first row always meets the header's bottom edge.
+  // Without it the header releases `SECTOR_ART_H` (blue band + pinned rows) while the feed's top
+  // padding stays at the expanded height, leaving a blank band below the sector row.
+  const feedLiftStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
   }));
 
@@ -302,7 +312,7 @@ export function HomeTabScreen({ navigation }: Props) {
         </Animated.View>
       </Animated.View>
 
-      <View style={styles.viewport}>
+      <Animated.View style={[styles.viewport, feedLiftStyle]}>
         <HomeView
           onLaunchSubApp={handleLaunchSubApp}
           onProductClick={handleProductClick}
@@ -315,7 +325,7 @@ export function HomeTabScreen({ navigation }: Props) {
           viewportH={viewportH}
           contentPaddingTop={stackH}
         />
-      </View>
+      </Animated.View>
     </View>
   );
 }

@@ -67,7 +67,7 @@ const MartDealCard = memo(function MartDealCard({
               onDecrement={onDecrement}
               accent={ADD_CONTROL.border}
               onAccent={ADD_CONTROL.text}
-              variant="outline"
+              variant="solid"
               compact
               label={name}
               style={styles.addControl}

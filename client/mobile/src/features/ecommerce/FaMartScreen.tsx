@@ -65,12 +65,16 @@ export function FaMartScreen({
   onViewAllDiscounts,
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
-  const cartItems = useCartStore((s) => s.cart);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
+  /**
+   * Deliberately non-reactive: cards read their own cart line (`useCartLineQuantity` in
+   * ProductCardBase), so this screen must not subscribe to the cart array — a tap on one card used
+   * to re-render the whole grid (and every callback identity below changed with it).
+   */
   const quantityOf = useCallback(
-    (id: string) => cartItems.find((c) => c.id === id)?.quantity ?? 0,
-    [cartItems],
+    (id: string) => useCartStore.getState().cart.find((c) => c.id === id)?.quantity ?? 0,
+    [],
   );
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   // Hide the Mart sub-app bottom nav while its feed scrolls, mirroring the hub header.
@@ -321,22 +325,17 @@ export function FaMartScreen({
   );
 
   const renderProductItem = useCallback(
-    ({ item }: { item: Product }) => {
-      const cartItem = cartItems.find((c) => c.id === item.id);
-      return (
-        <MartProductCard
-          product={item}
-          width={CARD_W}
-          quantity={cartItem?.quantity ?? 0}
-          isAdded={!!cartItem && cartItem.quantity > 0}
-          onPress={() => onProductClick?.(item)}
-          onAdd={() => handleAddProduct(item)}
-          onIncrement={() => updateQuantity(item.id, 1)}
-          onDecrement={() => updateQuantity(item.id, -1)}
-        />
-      );
-    },
-    [cartItems, onProductClick, handleAddProduct, updateQuantity],
+    ({ item }: { item: Product }) => (
+      <MartProductCard
+        product={item}
+        width={CARD_W}
+        onPress={() => onProductClick?.(item)}
+        onAdd={() => handleAddProduct(item)}
+        onIncrement={() => updateQuantity(item.id, 1)}
+        onDecrement={() => updateQuantity(item.id, -1)}
+      />
+    ),
+    [onProductClick, handleAddProduct, updateQuantity],
   );
 
   // ---- Store Drill-in Mode ----
@@ -346,7 +345,6 @@ export function FaMartScreen({
         vendor={vendorDetail ?? vendor}
         products={filteredVendorProducts}
         discountedProducts={discountedProducts}
-        cartItems={cartItems}
         onBack={handleBackToFeed}
         onProductClick={onProductClick}
         onAddToCart={handleAddProduct}

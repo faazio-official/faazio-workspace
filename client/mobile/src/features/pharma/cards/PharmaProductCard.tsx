@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import ProductCardBase from '@/components/shared/ProductCardBase';
+import { useCartLineQuantity } from '@/components/shared/hooks';
 import type { Product } from '@data/types';
 import type { CardVariant } from '@data/schema';
 
@@ -41,6 +42,7 @@ const PharmaProductCard = memo(function PharmaProductCard({
   return (
 <ProductCardBase
        {...props}
+       quantity={useCartLineQuantity(props.product.id)}
        product={props.product}
        appBrand="PHARMA"
        variant={variant}

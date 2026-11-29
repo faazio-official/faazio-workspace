@@ -45,9 +45,20 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
 
   const searchRef = useRef<TextInput>(null);
 
-  const cart = useCartStore((s) => s.cart);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
+
+  /**
+   * Primitive selector: the screen repaints only when this restaurant's total changes. Each row
+   * reads its own line (`MenuItemRow` → `useCartLineQuantity`), so one tap never re-renders the menu.
+   */
+  const restaurantCartCount = useCartStore((s) =>
+    s.cart.reduce((acc, i) => (i.restaurantId === restaurant.id ? acc + i.quantity : acc), 0),
+  );
+  const dishQuantity = useCallback((id: string) => {
+    const line = useCartStore.getState().cart.find((i) => i.id === id);
+    return line?.quantity ?? 0;
+  }, []);
 
   // Focus the search field after the navigation transition settles — `autoFocus`
   // alone is unreliable on Android when the screen animates in.

@@ -73,7 +73,7 @@ const MenuItemRow = memo(function MenuItemRow({
           onDecrement={onDecrement}
           accent={ADD_CONTROL.border}
           onAccent={ADD_CONTROL.text}
-          variant="outline"
+          variant="solid"
           label={dishName}
           style={styles.addControl}
         />

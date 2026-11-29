@@ -80,14 +80,21 @@ export default function HomeView({
   viewportH,
   contentPaddingTop,
 }: HomeViewProps) {
-  const cart = useCartStore((s) => s.cart);
+  /**
+   * Cards read their own cart line (`useCartLineQuantity`), so this screen does NOT subscribe to the
+   * cart array: adding an item used to re-render every rail in the feed. This reader stays for the
+   * rails that still receive a `quantityOf` prop and is intentionally non-reactive.
+   */
+  const quantityOf = useCallback(
+    (productId: string) => {
+      const line = useCartStore.getState().cart.find((entry) => entry.id === productId);
+      return line?.quantity ?? 0;
+    },
+    [],
+  );
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
-  const quantityOf = useCallback(
-    (productId: string) => cart.find((line) => line.id === productId)?.quantity ?? 0,
-    [cart],
-  );
   const onAddToCart = useCallback(
     (product: Product) => {
       void addToCart(product.id, product.name, product.price, product.emoji);

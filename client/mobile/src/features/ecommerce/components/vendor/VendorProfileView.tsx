@@ -18,6 +18,7 @@ import MartImage from '../mart-home/MartImage';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { useCartStore } from '@/state/cartStore';
 import { PRODUCT_CARD_COLUMNS, PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH } from '@/theme/cards';
 import type { CartItem } from '@/state/cartStore';
 import type { Product, StoreProfile } from '@data/types';
@@ -34,7 +35,6 @@ interface VendorProfileViewProps {
   vendor: StoreProfile;
   products: Product[];
   discountedProducts: Product[];
-  cartItems: CartItem[];
   onBack: () => void;
   onProductClick?: (product: Product) => void;
   onAddToCart: (product: Product) => void;
@@ -57,7 +57,6 @@ export function VendorProfileView({
   vendor,
   products,
   discountedProducts,
-  cartItems,
   onBack,
   onProductClick,
   onAddToCart,
@@ -70,6 +69,9 @@ export function VendorProfileView({
   loading = false,
 }: VendorProfileViewProps) {
   const insets = useSafeAreaInsets();
+  // The vendor view owns its cart subscription (small tree, and the cart bar needs it reactively);
+  // the parent screen stays free of it so a tap never re-renders the mart grid.
+  const cartItems = useCartStore((s) => s.cart);
   const [activeCategory, setActiveCategory] = useState<string>(ALL);
 
   const categories = useMemo(() => {

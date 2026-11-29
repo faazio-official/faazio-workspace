@@ -78,7 +78,7 @@ const AdProductCard = memo(function AdProductCard({
             onDecrement={onDecrement}
             accent={ADD_CONTROL.border}
             onAccent={ADD_CONTROL.text}
-            variant="outline"
+            variant="solid"
             addedAccent={parentRamp.base}
             compact
             label={name}

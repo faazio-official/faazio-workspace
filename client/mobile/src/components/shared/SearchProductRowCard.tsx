@@ -135,7 +135,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
                 onDecrement={onDecrement}
                 accent={ADD_CONTROL.border}
                 onAccent={ADD_CONTROL.text}
-                variant="outline"
+                variant="solid"
                 compact
                 label={displayName}
               />

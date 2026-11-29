@@ -1,11 +1,11 @@
 import { hs, vs } from '@/utils/responsive';
 
-export const HEADER_TOP_GAP = vs(6);
+export const HEADER_TOP_GAP = vs(4);
 /** 24px location/actions row + its 6px paddingBottom (the row's real flow height). */
 export const HEADER_ROW_H = vs(30);
-export const HEADER_ROW_GAP = vs(8);
+export const HEADER_ROW_GAP = vs(6);
 export const HEADER_SEARCH_H = Math.max(44, vs(44));
-export const HEADER_BOTTOM_PAD = vs(16);
+export const HEADER_BOTTOM_PAD = vs(10);
 /** Real measured height of the sector tiles row (art + label + underline). */
 export const HEADER_SECTORS_H = vs(70);
 /** Height of the sector tile art image (collapses to 0 while the header hides). */

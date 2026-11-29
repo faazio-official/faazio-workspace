@@ -516,7 +516,9 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
  that would otherwise be hard-clipped fade out **on the UI thread** (Reanimated, reading only
  shared values — no JS work and no layout per frame):
  - **Top block** (location row + the location nudge, above the search bar) — `fadeTopBlockStyle`,
-    opacity `1 → 0` across `clampProgress 0 → 0.5·cap`. The Mart/Food/Pharma sector **art** shows
+    opacity `1 → 0` across `clampProgress 0.55 → 1`. The fade finishes only once the block has slid
+    fully out, so the row can never be invisible while still reserving blank blue above the search
+    bar. The Mart/Food/Pharma sector **art** shows
     **only while the feed truly rests at the very top**: its image is a fixed-slot `Animated.Image`
     that slides up with `translateY` + `opacity` (never a `height` collapse, which would relayout
     every frame and clip the art to its upper half) and collapses across the tiny

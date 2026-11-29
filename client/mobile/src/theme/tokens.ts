@@ -43,13 +43,13 @@ export type TextTone = keyof typeof TEXT;
 
 /**
  * Add-to-cart pill. One look on every product rail (Mart, Food, Pharma,
- * sponsored): white fill, Faazio Blue hairline, Faazio Blue label. Filled brand
- * colours stay for primary CTAs; this is a ghost action.
+ * sponsored): Faazio Blue fill, bold white label, pill radius. The stepper that
+ * replaces it reads the same blue so the control never changes colour on add.
  */
 export const ADD_CONTROL = {
-  background: '#FFFFFF',
+  background: parentRamp.base,
   border: parentRamp.base,
-  text: parentRamp.base,
+  text: parentRamp.onBase,
 } as const;
 
 /**

@@ -49,7 +49,8 @@ function HubTabBar({ state, navigation }: BottomTabBarProps) {
   const reportHeight = React.useContext(BottomTabBarHeightCallbackContext);
   const bottomNavHidden = useChromeStore((s) => s.bottomNavHidden);
   const tabBarH = TAB_BAR_H;
-  const totalCartQty = useCartStore((s) => s.cart).reduce((acc, curr) => acc + curr.quantity, 0);
+  // Primitive selector: the tab bar repaints only when the *total* changes, not on every cart write.
+  const totalCartQty = useCartStore((s) => s.cart.reduce((acc, curr) => acc + curr.quantity, 0));
   // Slide the capsule away on scroll-down (the same gesture that collapses the Home header).
   // Clear the raised Home shortcut (~ms(48)) so it hides fully too.
   const hideStyle = useNavBarHideStyle(tabBarH + FLOATING_NAV.GAP + ms(56));

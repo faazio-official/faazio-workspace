@@ -5,8 +5,7 @@ import { Star, Heart, Zap, Package } from 'lucide-react-native';
 import AddToCartControl from './AddToCartControl';
 import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
-import { brandTokens, neutral } from '@/theme/brandTokens';
-import { ADD_CONTROL } from '@/theme/tokens';
+import { brandTokens, neutral, parentRamp } from '@/theme/brandTokens';
 import { categorical } from '@/theme/categorical';
 import { resolveBadgeBg, formatRating } from './format';
 import AdLabelBadge from './AdLabelBadge';
@@ -189,10 +188,10 @@ const ProductCardBase = memo(function ProductCardBase({
                     onAdd={() => onAdd?.(product)}
                     onIncrement={onIncrement}
                     onDecrement={onDecrement}
-                    accent={ADD_CONTROL.border}
-                    onAccent={ADD_CONTROL.text}
-                    variant="outline"
-                    addedAccent={tokens.btnAdded}
+                    accent={parentRamp.base}
+                    onAccent={parentRamp.onBase}
+                    variant="solid"
+                    addedAccent={parentRamp.base}
                     compact
                     label={displayName}
                     style={styles.gridAdd}
@@ -270,10 +269,10 @@ const ProductCardBase = memo(function ProductCardBase({
                     onAdd={() => onAdd?.(product)}
                     onIncrement={onIncrement}
                     onDecrement={onDecrement}
-                    accent={ADD_CONTROL.border}
-                    onAccent={ADD_CONTROL.text}
-                    variant="outline"
-                    addedAccent={tokens.btnAdded}
+                    accent={parentRamp.base}
+                    onAccent={parentRamp.onBase}
+                    variant="solid"
+                    addedAccent={parentRamp.base}
                     compact
                     label={displayName}
                   />

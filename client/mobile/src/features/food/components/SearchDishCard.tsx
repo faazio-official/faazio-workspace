@@ -92,7 +92,7 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
             onDecrement={() => updateQuantity(dish.id, -1)}
             accent={ADD_CONTROL.border}
             onAccent={ADD_CONTROL.text}
-            variant="outline"
+            variant="solid"
             compact
             label={dishName}
           />

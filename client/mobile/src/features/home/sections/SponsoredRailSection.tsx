@@ -17,14 +17,17 @@ interface SponsoredRailSectionProps {
  * AD disclosure all live in the shared `SponsoredRail`; Home only supplies its card.
  */
 function SponsoredRailSection({ placement = 'HOME_TOP', onProductClick }: SponsoredRailSectionProps) {
-  const cart = useCartStore((s) => s.cart);
+  const quantityOf = useCallback(
+    (productId: string) => {
+      // Non-reactive on purpose: each card reads its own line (`useCartLineQuantity`), so a tap does
+      // not re-render this rail (or the feed around it).
+      const line = useCartStore.getState().cart.find((entry) => entry.id === productId);
+      return line?.quantity ?? 0;
+    },
+    [],
+  );
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
-
-  const quantityOf = useCallback(
-    (productId: string) => cart.find((line) => line.id === productId)?.quantity ?? 0,
-    [cart],
-  );
 
   return (
     <SponsoredRail
