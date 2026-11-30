@@ -373,6 +373,8 @@ export function TextField({
   type = "text",
   disabled,
   lang,
+  required,
+  error,
 }: {
   label: string;
   value: string;
@@ -382,19 +384,32 @@ export function TextField({
   disabled?: boolean;
   /** BCP-47 tag for the input text (e.g. `ta`), so the browser picks a script-capable font. */
   lang?: string;
+  /** Marks the label and input as required (accessibility + a red asterisk). */
+  required?: boolean;
+  /** Shown below the input; also paints the border as a failed field. */
+  error?: string | null | undefined;
 }) {
   return (
     <label className="block py-2">
-      <span className="mb-1 block text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-muted-foreground">
+        {label}
+        {required ? <span className="ml-0.5 text-brand">*</span> : null}
+      </span>
       <input
         type={type}
         value={value}
         placeholder={placeholder}
         disabled={disabled}
         lang={lang}
+        required={required}
+        aria-invalid={error ? true : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info disabled:opacity-50 md:text-sm"
+        className={cn(
+          "w-full rounded-xl border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info disabled:opacity-50 md:text-sm",
+          error ? "border-brand" : "border-border",
+        )}
       />
+      {error ? <span className="mt-1 block text-[11px] text-brand">{error}</span> : null}
     </label>
   );
 }

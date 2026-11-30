@@ -103,7 +103,7 @@ export default function BannersPage() {
     if (!file) return;
     setUploading(true);
     try {
-      // Any picture is accepted: it is centre-cropped to the hero's 16:10 frame, then uploaded
+      // Any picture is accepted: it is centre-cropped to the hero's 7:2 frame, then uploaded
       // through the gateway (server-side R2 write) so no browser↔R2 CORS is involved.
       const poster = await preparePoster(file);
       const url = await uploadSduiPoster(poster);
@@ -235,7 +235,7 @@ export default function BannersPage() {
                 aria-label="Poster URL"
               />
               <p className="text-[11px] text-muted-foreground">
-                Any size or shape is accepted — it is centre-cropped to 16:10 (1600×1000) before upload.
+                Any size or shape is accepted — it is centre-cropped to 7:2 (1600×457) before upload.
               </p>
             </div>
 
@@ -283,7 +283,7 @@ export default function BannersPage() {
         <div className="space-y-4">
           <SectionCard title="Preview">
             <div className="mx-auto w-full max-w-[280px] overflow-hidden rounded-2xl border border-border bg-card p-2">
-              <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-muted">
+              <div className="relative aspect-[7/2] overflow-hidden rounded-lg bg-muted">
                 {draft.imageUrl ? (
                   <img src={draft.imageUrl} alt="" className="size-full object-cover" />
                 ) : null}

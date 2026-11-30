@@ -1,10 +1,10 @@
 "use client";
-// Banner poster normalisation. The customer hero draws every poster full-bleed at one ratio (16:10),
+// Banner poster normalisation. The customer hero draws every poster full-bleed at one ratio (7:2),
 // so instead of refusing an upload that is too small or wrongly shaped we centre-crop and scale any
 // picture the super admin picks to that exact frame. The result is always a WebP at
 // POSTER_WIDTH×POSTER_HEIGHT, so the same widget renders cleanly on Home, Mart, Food and Pharma.
 export const POSTER_WIDTH = 1600;
-export const POSTER_HEIGHT = 1000;
+export const POSTER_HEIGHT = 457;
 
 async function decode(file: File): Promise<ImageBitmap | null> {
   if (typeof createImageBitmap !== "function") return null;
@@ -16,7 +16,7 @@ async function decode(file: File): Promise<ImageBitmap | null> {
 }
 
 /**
- * Centre-crop `file` to 16:10 and encode it as a WebP at POSTER_WIDTH×POSTER_HEIGHT. Returns the
+ * Centre-crop `file` to 7:2 and encode it as a WebP at POSTER_WIDTH×POSTER_HEIGHT. Returns the
  * original file unchanged when the browser cannot decode/encode it (the gateway accepts JPEG/PNG).
  */
 export async function preparePoster(file: File, quality = 0.9): Promise<File> {

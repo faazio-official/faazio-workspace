@@ -15,20 +15,27 @@
    **Description (Tamil)** — accept the Tamil display copy and validate with `tamilFieldError`
    (`src/lib/tamil.ts`): Tamil letters, digits and light punctuation only; blank means "not translated".
    A non-Tamil character blocks Save; the gateway re-validates with `locale.IsTamilText`.
-   The wizard then collects the structured pack (`packType` chips + `netQty`/`netUnit`) — KG/G/L/ML/PIECE
+   The form is **one page of four stacked sections** — 1 Category, 2 Basics, 3 Pack & price,
+   4 Compliance & stock — with no wizard step gate: every field is visible and scrollable, a chip row
+   at the top jumps to each section, and each section header shows a tick (or "n left" once submit has
+   been attempted). The same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ
+   (Vegetarian for MART/FOOD, Prescription required and Salt composition for PHARMA).
+   Pack & price collects the structured pack (`packType` chips + `netQty`/`netUnit`) — KG/G/L/ML/PIECE
    lock the net unit, and the gateway derives the display `unit` ("500 g", "Pack of 6"). Pricing is
    **selling price + MRP** with a "Same as selling price" toggle (MRP is required in the form; the
-   gateway tolerates omission from legacy clients by defaulting MRP = price and enforces `mrp >= price`).
-   A compliance step captures country of origin, manufacturer/packer, shelf life, storage, return policy,
+   gateway tolerates omission from legacy clients by defaulting MRP = price and enforces `mrp >= price`),
+   with a read-only GST rate card (from the leaf) and the deductions breakdown.
+   Compliance & stock captures country of origin, manufacturer/packer, shelf life, storage, return policy,
    highlights and ingredients (PHARMA adds salt composition), prefilled from the shop's saved
-   `directory.stores.compliance_defaults`. The stock quantity is captured on the same step.
+   `directory.stores.compliance_defaults`, plus the opening stock quantity.
 3. Image upload uses the media pipeline (`POST /media/upload-url` → R2 `PUT` → `POST /media/confirm`).
 4. Save calls `createProduct(input)` (`POST /seller/products`) with `taxonomyCategoryId`, `mrp`,
    `brand`, `packType`/`netQty`/`netUnit`, `galleryKeys` and `attributes` (legal-metrology JSONB); a
    filled Tamil field is sent as `nameTa`/`descriptionTa`, an empty one is omitted. "Add another
    size/shade" opens `/seller/products/new?variantOf=<id>`, which prefills the sibling and writes the
-   shared `variantGroupId`. The review step shows the derived pack size, MRP/discount preview and the
-   compliance summary.
+   shared `variantGroupId`. The bottom action bar carries the only save control — "Submit for
+   review" — with a live "n required fields left" counter; pressing it with gaps fills the section
+   errors, jumps to the first incomplete section and does not call the API.
 5. The gateway verifies the taxonomy id is an **active leaf of the store's app brand**, folds its
    `search_query` + name into `catalog.products.search_tokens` (so the listing is discoverable in the
    category drill-in), then writes `catalog.products` + `inventory.stock` in one transaction and

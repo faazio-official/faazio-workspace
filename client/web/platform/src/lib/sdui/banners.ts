@@ -114,6 +114,9 @@ export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priorit
     type: "HERO_PROMO_BANNER",
     slot: "hero_banner",
     priority,
+    // `aspect_ratio` is validated against the gateway's fixed set and no renderer reads it — the
+    // hero frame is 7:2 in the app — so it keeps the nearest allowed value. The poster itself is
+    // normalised to that 7:2 frame by `preparePoster`.
     media: { kind: "image", url: draft.imageUrl.trim(), aspect_ratio: "16:10" },
     ...(startsAt && endsAt
       ? {

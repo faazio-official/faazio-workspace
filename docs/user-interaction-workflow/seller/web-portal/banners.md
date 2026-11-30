@@ -34,8 +34,8 @@ compete with an authored banner.
 2. Read the summary strip: where the banner appears, which apps it reaches, and whether a banner is
    live on that surface.
 3. **Upload poster** or paste an `https://` CDN URL. Any picture is accepted: `preparePoster`
-   (`src/lib/sdui/poster.ts`) centre-crops and scales it to the hero's single frame (**16:10**,
-   1600×1000) and encodes a WebP in-browser. The bytes are then POSTed to `POST /admin/sdui/media`,
+   (`src/lib/sdui/poster.ts`) centre-crops and scales it to the hero's single frame (**7:2**,
+   1600×457) and encodes a WebP in-browser. The bytes are then POSTed to `POST /admin/sdui/media`,
    which writes the object to R2 server-side and returns the public URL. Uploads never go
    browser→R2 directly, so the page needs no R2 bucket CORS rule.
 4. There is **no call to action and no coupon code**: the banner is a non-tappable poster. (Legacy
@@ -60,7 +60,7 @@ compete with an authored banner.
 - Read live layout: `listSduiVersions({vertical, screen, districtId: ""})` →
   `GET /admin/sdui/versions` → `admins.sdui_layout_versions`; the `isLive` row's payload is the draft
   source and the "Live now" card.
-- Poster upload: `preparePoster()` (centre-crop to 16:10 + WebP) → `uploadSduiPoster()` →
+- Poster upload: `preparePoster()` (centre-crop to 7:2 + WebP) → `uploadSduiPoster()` →
   `POST /admin/sdui/media` (same-origin `/api/gateway` proxy) → gateway `PutObject` to R2 → public CDN
   URL. No browser→R2 PUT, so no bucket CORS rule is required.
 - Publish: `withBanner(layout, surface, draft)` → `publishSduiLayout()` →
@@ -70,7 +70,7 @@ compete with an authored banner.
   mirror, so an unpublished surface simply has no hero (the band is absent, never a stand-in).
 - Client render: `components/sdui/SduiHeroBand` → `SduiHeroCard` on all four screens, polling
   `GET /sdui/layout` every 60 s and on foreground. With no copy the card takes its art-only path and
-  draws the poster full-bleed at 16:10.
+  draws the poster full-bleed at 7:2 (edge to edge, half the height of the old 16:10 card).
 
 ## Success / error / empty
 

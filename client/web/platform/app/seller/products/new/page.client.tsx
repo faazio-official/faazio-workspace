@@ -3,9 +3,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Check } from "lucide-react";
 import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar } from "@/components/sellers/kit";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { createProduct, updateStock } from "@/lib/api";
+import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
 import { useCategoryTree, useProduct, useSellerScope } from "@/lib/api/hooks";
 import { sectorLabel } from "@/lib/sector";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,9 @@ import {
 } from "@/lib/productOptions";
 import type { NetUnit, PackType, Sector } from "@/data/types";
 
-const STEPS = ["Category", "Basics", "Pack & price", "Compliance", "Review"];
+/** One page, four stacked sections — no wizard step gate. Order is the order sellers fill in. */
+const SECTION_IDS = ["sec-category", "sec-basics", "sec-pricing", "sec-compliance"] as const;
+const SECTION_LABELS = ["Category", "Basics", "Pack & price", "Compliance & stock"] as const;
 
 /** Statutory rates mirrored from tax.platform_settings; the gateway remains authoritative. */
 const PLATFORM_GST_PCT = 18;
@@ -52,27 +55,91 @@ function Chip({
   );
 }
 
-function NewProduct() {
+/**
+ * A numbered section of the single-page form. `missing` is recomputed on every render by the
+ * parent, so the badge, the section footer and the submit gate always agree.
+ */
+function Section({
+  id,
+  index,
+  title,
+  hint,
+  missing,
+  showErrors,
+  children,
+}: {
+  id: string;
+  index: number;
+  title: string;
+  hint?: string;
+  missing: string[];
+  showErrors: boolean;
+  children: React.ReactNode;
+}) {
+  const ready = missing.length === 0;
+  return (
+    <section id={id} className="scroll-mt-16 space-y-2">
+      <div className="flex items-start gap-2.5 px-1 pt-3">
+        <span
+          aria-hidden
+          className={cn(
+            "mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold",
+            ready ? "bg-foreground text-background" : "border border-border bg-card text-muted-foreground",
+          )}
+        >
+          {ready ? <Check className="h-3.5 w-3.5" /> : index}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-bold leading-6">{title}</h2>
+          {hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
+        </div>
+        {!ready && showErrors ? (
+          <span className="mt-1 shrink-0 rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand">
+            {missing.length} left
+          </span>
+        ) : null}
+      </div>
+      {children}
+      {showErrors && !ready ? (
+        <ul className="space-y-0.5 px-2 pt-0.5 text-[11px] text-brand">
+          {missing.map((m) => (
+            <li key={m}>· {m}</li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/** Everything the form needs that the route resolves (scope + category tree), so it stays presentational. */
+export interface ProductFormProps {
+  sellerId: string;
+  stores: SellerStoreSummary[];
+  activeStore: SellerStoreSummary | null;
+  sector: Sector;
+  leaves: CategoryRow[];
+  taxonomyParentName: (id: string | null) => string;
+}
+
+export function ProductFormView({
+  sellerId,
+  stores,
+  activeStore,
+  sector,
+  leaves,
+  taxonomyParentName,
+}: ProductFormProps) {
   const router = useRouter();
-  const { sellerId, stores, activeStore, loading } = useSellerScope();
   const [storeId, setStoreId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     if (!storeId && activeStore) setStoreId(activeStore.storeId);
   }, [storeId, activeStore]);
-  const [step, setStep] = useState(0);
+  const [showErrors, setShowErrors] = useState(false);
   const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
   const [taxonomyName, setTaxonomyName] = useState("");
 
   const pickedStore = storeId ? stores.find((s) => s.storeId === storeId) : undefined;
-  const sector: Sector = pickedStore?.sector ?? activeStore?.sector ?? "MART";
-  const tree = useCategoryTree(sector);
-  const leaves = useMemo(() => {
-    const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
-    return tree.filter((c) => !parents.has(c.id));
-  }, [tree]);
-  const taxonomyParentName = (id: string | null) =>
-    id ? tree.find((c) => c.id === id)?.name ?? "" : "";
 
   const [sectorForCategory, setSectorForCategory] = useState("");
   useEffect(() => {
@@ -155,8 +222,6 @@ function NewProduct() {
 
   const [storePicker, setStorePicker] = useState(false);
   const [taxPicker, setTaxPicker] = useState(false);
-  const [packPicker, setPackPicker] = useState(false);
-  const [unitPicker, setUnitPicker] = useState(false);
   const [returnPicker, setReturnPicker] = useState(false);
 
   const pricePaisa = parseRupeesToPaisa(price);
@@ -173,20 +238,61 @@ function NewProduct() {
   const tdsPaisa = Math.round((pricePaisa * TDS_PCT) / 100);
   const sellerNetPaisa = pricePaisa - commissionPaisa - tcsPaisa - tdsPaisa;
   const discountPct = mrpPaisa > pricePaisa ? Math.round(((mrpPaisa - pricePaisa) / mrpPaisa) * 100) : 0;
-  const complianceReady = Boolean(countryOfOrigin.trim() && (manufacturerName.trim() || packerName.trim()));
 
-  const stepValid = [
-    Boolean(sector && storeId && taxonomyCategoryId),
-    name.trim().length > 2 && description.trim().length > 5 && images.length > 0 && !nameTaError && !descriptionTaError,
-    pricePaisa > 0 && mrpPaisa >= pricePaisa && (!packType || Number(netQty) > 0),
-    complianceReady && Number(quantity) >= 0,
-    true,
+  // Every required field, grouped by the section that renders it. Empty array = section is done.
+  const sections = [
+    {
+      id: SECTION_IDS[0],
+      label: SECTION_LABELS[0],
+      missing: [
+        storeId ? "" : "Choose the store that stocks this listing",
+        taxonomyCategoryId ? "" : "Choose a category leaf",
+      ].filter(Boolean),
+    },
+    {
+      id: SECTION_IDS[1],
+      label: SECTION_LABELS[1],
+      missing: [
+        name.trim().length > 2 ? "" : "Product name needs at least 3 characters",
+        description.trim().length > 5 ? "" : "Description needs at least 6 characters",
+        images.length > 0 ? "" : "Add at least one photo",
+        nameTaError ?? "",
+        descriptionTaError ?? "",
+      ].filter(Boolean),
+    },
+    {
+      id: SECTION_IDS[2],
+      label: SECTION_LABELS[2],
+      missing: [
+        pricePaisa > 0 ? "" : "Enter a selling price above ₹0",
+        mrpPaisa >= pricePaisa ? "" : "MRP must be at least the selling price",
+        !packType || Number(netQty) > 0 ? "" : "Enter the quantity in the pack",
+      ].filter(Boolean),
+    },
+    {
+      id: SECTION_IDS[3],
+      label: SECTION_LABELS[3],
+      missing: [
+        countryOfOrigin.trim() ? "" : "Country of origin is required",
+        manufacturerName.trim() || packerName.trim() ? "" : "Add a manufacturer or packer name",
+        quantity.trim() !== "" && Number(quantity) >= 0 ? "" : "Enter the stock quantity",
+      ].filter(Boolean),
+    },
   ];
+  const totalMissing = sections.reduce((n, s) => n + s.missing.length, 0);
+  const allValid = totalMissing === 0;
+
+  function jumpTo(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   async function submit() {
     if (submitting) return;
-    if (mrpPaisa < pricePaisa) {
-      toast.error("MRP cannot be lower than the selling price");
+    const firstMissing = sections.find((s) => s.missing.length > 0);
+    if (firstMissing) {
+      setShowErrors(true);
+      jumpTo(firstMissing.id);
+      toast.error("Not ready to submit", { description: firstMissing.missing[0] });
       return;
     }
     setSubmitting(true);
@@ -248,96 +354,127 @@ function NewProduct() {
     }
   }
 
-  if (!loading && stores.length === 0) {
-    return (
-      <>
-        <PageHeader title="List a new product" sub="Catalog" />
-        <div className="px-4 pt-4">
-          <Card>
-            <EmptyState
-              icon={<span className="text-3xl">🏪</span>}
-              text="Listings belong to a shop. Create your first vendor first, then come back to list products."
-            />
-            <Link
-              href="/seller/onboarding"
-              className="block rounded-xl bg-foreground py-3 text-center text-sm font-semibold text-background"
-            >
-              Create a shop
-            </Link>
-          </Card>
-        </div>
-      </>
-    );
-  }
-
   return (
     <>
-      <PageHeader title="List a new product" sub={`Step ${step + 1} of ${STEPS.length}`} />
+      <PageHeader title="List a new product" sub={`One page · ${sectorLabel(sector)}`} />
 
-      <div className="px-4 pt-3">
-        <div className="flex items-center gap-1.5">
-          {STEPS.map((label, index) => (
-            <div key={label} className="flex-1">
-              <div className={cn("h-1.5 rounded-full", index <= step ? "bg-foreground" : "bg-muted")} />
-              <p
+      <div className="px-4 pt-2">
+        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {sections.map((s, i) => {
+            const ready = s.missing.length === 0;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => jumpTo(s.id)}
                 className={cn(
-                  "mt-1.5 hidden text-center text-[9px] font-semibold uppercase tracking-wide sm:block",
-                  index === step ? "text-foreground" : "text-muted-foreground",
+                  "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold",
+                  ready
+                    ? "border-success/40 bg-success/10 text-success"
+                    : showErrors
+                      ? "border-brand/40 bg-brand/10 text-brand"
+                      : "border-border bg-card text-muted-foreground",
                 )}
               >
-                {label}
-              </p>
-            </div>
-          ))}
+                <span className="opacity-60">{i + 1}</span>
+                {s.label}
+              </button>
+            );
+          })}
         </div>
-        <p className="px-1 pt-2 text-sm font-bold">{STEPS[step]}</p>
         {variantOf ? (
-          <p className="px-1 pt-1 text-[11px] text-info">Adding a variant of {sourceProduct?.name ?? "an existing listing"}</p>
+          <p className="px-1 pt-2 text-[11px] text-info">Adding a variant of {sourceProduct?.name ?? "an existing listing"}</p>
         ) : null}
       </div>
 
-      <div className="space-y-3 px-4 pt-3 pb-36">
-        {step === 0 && (
-          <>
-            <Card>
-              <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Sector</p>
-              <p className="mt-1 text-sm">
-                {sectorLabel(sector)}
-                <span className="ml-2 text-[11px] text-muted-foreground">Fixed by your registration.</span>
-              </p>
-            </Card>
-            <Card onClick={() => setStorePicker(true)} className="cursor-pointer">
-              <p className="text-xs font-medium text-muted-foreground">Store</p>
-              <p className="mt-1 text-sm font-semibold">
-                {stores.find((s) => s.storeId === storeId)?.name ?? "Pick the store that stocks this listing"}
-              </p>
-            </Card>
-            <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
-              <p className="text-xs font-medium text-muted-foreground">Category</p>
-              <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick an approved category"}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Sets the home rail / drill-in leaf and its mandatory GST ({taxRatePct}%).
-              </p>
-            </Card>
-          </>
-        )}
-
-        {step === 1 && (
+      <div className="space-y-3 px-4 pt-1 pb-40">
+        <Section
+          id={sections[0]!.id}
+          index={1}
+          title="Category"
+          hint="Where the listing sits in the store and which GST it carries."
+          missing={sections[0]!.missing}
+          showErrors={showErrors}
+        >
           <Card>
-            <TextField label="Product name" value={name} onChange={setName} />
-            <TextField label="Brand" value={brand} onChange={setBrand} placeholder="e.g. Clinique" />
-            <TextField label="Description" value={description} onChange={setDescription} />
-            <TextField label="Product name (Tamil)" lang="ta" value={nameTa} onChange={setNameTa} placeholder="தமிழில் மட்டும்" />
-            {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
+            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Sector</p>
+            <p className="mt-1 text-sm">
+              {sectorLabel(sector)}
+              <span className="ml-2 text-[11px] text-muted-foreground">Fixed by your registration.</span>
+            </p>
+          </Card>
+          <Card onClick={() => setStorePicker(true)} className="cursor-pointer">
+            <p className="text-xs font-medium text-muted-foreground">
+              Store<span className="ml-0.5 text-brand">*</span>
+            </p>
+            <p className="mt-1 text-sm font-semibold">
+              {stores.find((s) => s.storeId === storeId)?.name ?? "Pick the store that stocks this listing"}
+            </p>
+            {pickedStore ? (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {pickedStore.isLive ? "Live" : "Offline"} · platform fee {feePct}%
+              </p>
+            ) : null}
+          </Card>
+          <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
+            <p className="text-xs font-medium text-muted-foreground">
+              Category<span className="ml-0.5 text-brand">*</span>
+            </p>
+            <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick an approved category"}</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Leaf only — sets the home rail / drill-in and its mandatory GST ({taxRatePct}%).
+            </p>
+          </Card>
+        </Section>
+
+        <Section
+          id={sections[1]!.id}
+          index={2}
+          title="Basics"
+          hint="What the shopper reads and sees first."
+          missing={sections[1]!.missing}
+          showErrors={showErrors}
+        >
+          <Card>
+            <div className="md:grid md:grid-cols-2 md:gap-x-4">
+              <TextField
+                label="Product name"
+                value={name}
+                onChange={setName}
+                required
+                error={showErrors && name.trim().length <= 2 ? "At least 3 characters" : null}
+              />
+              <TextField label="Brand" value={brand} onChange={setBrand} placeholder="e.g. Clinique" />
+            </div>
             <TextField
-              label="Description (Tamil)"
-              lang="ta"
-              value={descriptionTa}
-              onChange={setDescriptionTa}
-              placeholder="தமிழில் மட்டும்"
+              label="Description"
+              value={description}
+              onChange={setDescription}
+              required
+              error={showErrors && description.trim().length <= 5 ? "At least 6 characters" : null}
             />
-            {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
-            <div className="rounded-xl border border-dashed border-border p-3">
+            <div className="md:grid md:grid-cols-2 md:gap-x-4">
+              <div>
+                <TextField label="Product name (Tamil)" lang="ta" value={nameTa} onChange={setNameTa} placeholder="தமிழில் மட்டும்" />
+                {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
+              </div>
+              <div>
+                <TextField
+                  label="Description (Tamil)"
+                  lang="ta"
+                  value={descriptionTa}
+                  onChange={setDescriptionTa}
+                  placeholder="தமிழில் மட்டும்"
+                />
+                {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
+              </div>
+            </div>
+            <div
+              className={cn(
+                "rounded-xl border border-dashed p-3",
+                showErrors && images.length === 0 ? "border-brand" : "border-border",
+              )}
+            >
               <ImageUploader images={images} onChange={setImages} />
               {images.length === 0 && (
                 <p className="mt-2 text-[11px] text-brand">At least one photo is required before this listing can go live.</p>
@@ -361,194 +498,119 @@ function NewProduct() {
               </div>
             )}
           </Card>
-        )}
+        </Section>
 
-        {step === 2 && (
-          <>
-            <Card>
-              <p className="mb-2 text-sm font-bold">Pack size</p>
-              <p className="mb-3 text-[11px] text-muted-foreground">
-                Pick the form, then the amount. This is what shoppers see as “500 g”, “1 kg” or “Pack of 6”.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Chip active={packType === ""} onClick={() => { setPackType(""); setNetQty(""); setNetUnit(""); }}>
-                  No pack size
-                </Chip>
-                {PACK_TYPES.map((p) => (
-                  <Chip
-                    key={p.value}
-                    active={packType === p.value}
-                    onClick={() => {
-                      setPackType(p.value);
-                      const lock = lockedNetUnit(p.value);
-                      setNetUnit(lock ?? "piece");
-                    }}
-                  >
-                    {p.label}
-                  </Chip>
-                ))}
-              </div>
-              {packType ? (
-                <div className="mt-3 space-y-3">
-                  <TextField
-                    label={packType === "KG" || packType === "G" ? "Weight" : packType === "L" || packType === "ML" ? "Volume" : "Quantity in pack"}
-                    type="number"
-                    value={netQty}
-                    onChange={setNetQty}
-                    placeholder={packType === "G" ? "500" : packType === "ML" ? "30" : "1"}
-                  />
-                  {locked ? (
-                    <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm">
-                      Net unit: <b>{locked}</b>
-                      <span className="ml-2 text-[11px] text-muted-foreground">Fixed by the pack type.</span>
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="mb-1 text-xs font-medium text-muted-foreground">Each item is a</p>
-                      <div className="flex flex-wrap gap-2">
-                        {NET_UNITS.slice(0, 4).map((u) => (
-                          <Chip key={u.value} active={netUnit === u.value} onClick={() => setNetUnit(u.value)}>
-                            {u.label}
-                          </Chip>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {derivedUnit ? (
-                    <p className="text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p>
-                  ) : null}
-                  <TextField
-                    label="Variant label (optional)"
-                    value={variantLabel}
-                    onChange={setVariantLabel}
-                    placeholder={derivedUnit || "e.g. Shade 04"}
-                  />
-                </div>
-              ) : null}
-            </Card>
-
-            <Card>
-              <TextField label="Selling price (₹, GST included)" type="number" value={price} onChange={setPrice} />
-              <p className="text-[11px] text-muted-foreground">Shoppers pay this final price. GST is included, not added on top.</p>
-              <div className="mt-3 flex items-center justify-between border-t border-border py-3">
-                <div>
-                  <p className="text-sm font-medium">Same as selling price</p>
-                  <p className="text-[11px] text-muted-foreground">Turn off to declare a higher MRP and show a discount.</p>
-                </div>
-                <Toggle label="Same as selling price" checked={sameAsPrice} onChange={setSameAsPrice} />
-              </div>
-              {!sameAsPrice && (
-                <>
-                  <TextField label="MRP (₹)" type="number" value={mrp} onChange={setMrp} />
-                  {mrpPaisa > 0 && pricePaisa > 0 && mrpPaisa < pricePaisa ? (
-                    <p className="text-[11px] text-brand">MRP cannot be lower than the selling price.</p>
-                  ) : null}
-                  {discountPct > 0 ? (
-                    <p className="text-[12px] font-semibold text-success">
-                      Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
-                    </p>
-                  ) : null}
-                </>
-              )}
-              <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">GST rate</p>
-                <p className="mt-1 text-sm font-bold">{taxRatePct}%</p>
-              </div>
-              {pricePaisa > 0 && (
-                <DeductionsCard
-                  pricePaisa={pricePaisa}
-                  taxablePaisa={taxablePaisa}
-                  productTaxPaisa={productTaxPaisa}
-                  commissionPaisa={commissionPaisa}
-                  platformGstPaisa={platformGstPaisa}
-                  tcsPaisa={tcsPaisa}
-                  tdsPaisa={tdsPaisa}
-                  sellerNetPaisa={sellerNetPaisa}
-                  feePct={feePct}
-                />
-              )}
-            </Card>
-          </>
-        )}
-
-        {step === 3 && (
-          <>
-            <Card>
-              <p className="mb-2 text-sm font-bold">Compliance profile</p>
-              <p className="mb-3 text-[11px] text-muted-foreground">
-                Required for Indian e-commerce. We prefill your shop defaults — edit only when this product differs.
-              </p>
-              <TextField label="Country of origin" value={countryOfOrigin} onChange={setCountryOfOrigin} />
-              <TextField label="Manufacturer name" value={manufacturerName} onChange={setManufacturerName} />
-              <TextField label="Manufacturer address" value={manufacturerAddress} onChange={setManufacturerAddress} />
-              <TextField label="Packer name" value={packerName} onChange={setPackerName} />
-              <TextField label="Packer address" value={packerAddress} onChange={setPackerAddress} />
-              <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
-              <TextField label="Storage instructions" value={storage} onChange={setStorage} />
-              <Card onClick={() => setReturnPicker(true)} className="mt-1 cursor-pointer border-border shadow-none">
-                <p className="text-xs font-medium text-muted-foreground">Return policy</p>
-                <p className="mt-1 text-sm font-semibold">
-                  {RETURN_POLICIES.find((p) => p.value === returnPolicy)?.label ?? "Pick a policy"}
-                </p>
-              </Card>
-              <div className="mt-3 border-t border-border pt-3">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
-                <textarea
-                  value={highlights}
-                  onChange={(e) => setHighlights(e.target.value)}
-                  rows={3}
-                  placeholder={"Dermatologist tested\nFragrance free"}
-                  className="w-full rounded-lg border border-border px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="mt-3">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">Ingredients</p>
-                <textarea
-                  value={ingredients}
-                  onChange={(e) => setIngredients(e.target.value)}
-                  rows={2}
-                  className="w-full rounded-lg border border-border px-3 py-2 text-sm"
-                />
-              </div>
-              {sector === "PHARMA" && (
-                <TextField label="Salt composition" value={saltComposition} onChange={setSaltComposition} />
-              )}
-            </Card>
-            <Card>
-              <TextField label="Stock quantity" type="number" value={quantity} onChange={setQuantity} />
-              <p className="text-[11px] text-muted-foreground">Delivery ETA is platform-owned (30 minutes by default).</p>
-            </Card>
-          </>
-        )}
-
-        {step === 4 && (
+        <Section
+          id={sections[2]!.id}
+          index={3}
+          title="Pack & price"
+          hint="Shoppers pay the selling price; GST is already inside it."
+          missing={sections[2]!.missing}
+          showErrors={showErrors}
+        >
           <Card>
-            <div className="mb-3 flex flex-wrap gap-2">
-              {images.map((src, index) => (
-                <img
-                  key={index}
-                  src={src}
-                  alt={`${name || "Product"} photo ${index + 1}`}
-                  className="h-16 w-16 rounded-lg border border-border object-cover"
-                />
+            <p className="mb-2 text-sm font-bold">Pack size</p>
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              Pick the form, then the amount. This is what shoppers see as “500 g”, “1 kg” or “Pack of 6”.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Chip active={packType === ""} onClick={() => { setPackType(""); setNetQty(""); setNetUnit(""); }}>
+                No pack size
+              </Chip>
+              {PACK_TYPES.map((p) => (
+                <Chip
+                  key={p.value}
+                  active={packType === p.value}
+                  onClick={() => {
+                    setPackType(p.value);
+                    const lock = lockedNetUnit(p.value);
+                    setNetUnit(lock ?? "piece");
+                  }}
+                >
+                  {p.label}
+                </Chip>
               ))}
             </div>
-            <dl className="divide-y divide-border text-sm">
-              <Row label="Sector / category" value={`${sectorLabel(sector)} · ${taxonomyName}`} />
-              <Row label="Name" value={name} />
-              <Row label="Brand" value={brand} />
-              <Row label="Pack size" value={derivedUnit || unit} />
-              <Row label="MRP" value={formatINR(mrpPaisa)} />
-              <Row label="Price (GST incl.)" value={formatINR(pricePaisa)} />
-              <Row label="Discount" value={discountPct > 0 ? `${discountPct}% OFF` : "None"} />
-              <Row label="GST rate" value={`${taxRatePct}%`} />
-              <Row label="Stock" value={`${quantity} units`} />
-              <Row label="Country of origin" value={countryOfOrigin} />
-              <Row label="Manufacturer" value={manufacturerName || "—"} />
-              <Row label="Return policy" value={RETURN_POLICIES.find((p) => p.value === returnPolicy)?.label ?? "—"} />
-              {sector === "PHARMA" && <Row label="Prescription" value={isPrescription ? "Required" : "Not required"} />}
-              <Row label="Status on submit" value="PENDING_REVIEW" />
-            </dl>
+            {packType ? (
+              <div className="mt-3 space-y-3">
+                <TextField
+                  label={packType === "KG" || packType === "G" ? "Weight" : packType === "L" || packType === "ML" ? "Volume" : "Quantity in pack"}
+                  type="number"
+                  value={netQty}
+                  onChange={setNetQty}
+                  required
+                  placeholder={packType === "G" ? "500" : packType === "ML" ? "30" : "1"}
+                  error={
+                    showErrors && packType && !(Number(netQty) > 0)
+                      ? "Enter the quantity in the pack"
+                      : null
+                  }
+                />
+                {locked ? (
+                  <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm">
+                    Net unit: <b>{locked}</b>
+                    <span className="ml-2 text-[11px] text-muted-foreground">Fixed by the pack type.</span>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="mb-1 text-xs font-medium text-muted-foreground">Each item is a</p>
+                    <div className="flex flex-wrap gap-2">
+                      {NET_UNITS.slice(0, 4).map((u) => (
+                        <Chip key={u.value} active={netUnit === u.value} onClick={() => setNetUnit(u.value)}>
+                          {u.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {derivedUnit ? (
+                  <p className="text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p>
+                ) : null}
+                <TextField
+                  label="Variant label (optional)"
+                  value={variantLabel}
+                  onChange={setVariantLabel}
+                  placeholder={derivedUnit || "e.g. Shade 04"}
+                />
+              </div>
+            ) : null}
+          </Card>
+
+          <Card>
+            <TextField
+              label="Selling price (₹, GST included)"
+              type="number"
+              value={price}
+              onChange={setPrice}
+              required
+              error={showErrors && pricePaisa <= 0 ? "Enter a price above ₹0" : null}
+            />
+            <p className="text-[11px] text-muted-foreground">Shoppers pay this final price. GST is included, not added on top.</p>
+            <div className="mt-3 flex items-center justify-between border-t border-border py-3">
+              <div>
+                <p className="text-sm font-medium">Same as selling price</p>
+                <p className="text-[11px] text-muted-foreground">Turn off to declare a higher MRP and show a discount.</p>
+              </div>
+              <Toggle label="Same as selling price" checked={sameAsPrice} onChange={setSameAsPrice} />
+            </div>
+            {!sameAsPrice && (
+              <>
+                <TextField label="MRP (₹)" type="number" value={mrp} onChange={setMrp} required />
+                {mrpPaisa > 0 && pricePaisa > 0 && mrpPaisa < pricePaisa ? (
+                  <p className="text-[11px] text-brand">MRP cannot be lower than the selling price.</p>
+                ) : null}
+                {discountPct > 0 ? (
+                  <p className="text-[12px] font-semibold text-success">
+                    Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
+                  </p>
+                ) : null}
+              </>
+            )}
+            <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">GST rate (from the category)</p>
+              <p className="mt-1 text-sm font-bold">{taxRatePct}%</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Not selectable — the category leaf sets it.</p>
+            </div>
             {pricePaisa > 0 && (
               <DeductionsCard
                 pricePaisa={pricePaisa}
@@ -563,34 +625,116 @@ function NewProduct() {
               />
             )}
           </Card>
-        )}
+        </Section>
+
+        <Section
+          id={sections[3]!.id}
+          index={4}
+          title="Compliance & stock"
+          hint="Legal metrology details the listing must carry, plus the opening stock."
+          missing={sections[3]!.missing}
+          showErrors={showErrors}
+        >
+          <Card>
+            <p className="mb-2 text-sm font-bold">Compliance profile</p>
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              Required for Indian e-commerce. Edit only when this product differs from your shop defaults.
+            </p>
+            <TextField
+              label="Country of origin"
+              value={countryOfOrigin}
+              onChange={setCountryOfOrigin}
+              required
+              error={showErrors && !countryOfOrigin.trim() ? "Required" : null}
+            />
+            <div className="md:grid md:grid-cols-2 md:gap-x-4">
+              <TextField
+                label="Manufacturer name"
+                value={manufacturerName}
+                onChange={setManufacturerName}
+                error={
+                  showErrors && !manufacturerName.trim() && !packerName.trim()
+                    ? "Manufacturer or packer is required"
+                    : null
+                }
+              />
+              <TextField label="Manufacturer address" value={manufacturerAddress} onChange={setManufacturerAddress} />
+              <TextField
+                label="Packer name"
+                value={packerName}
+                onChange={setPackerName}
+                error={
+                  showErrors && !manufacturerName.trim() && !packerName.trim()
+                    ? "Manufacturer or packer is required"
+                    : null
+                }
+              />
+              <TextField label="Packer address" value={packerAddress} onChange={setPackerAddress} />
+              <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
+              <TextField label="Storage instructions" value={storage} onChange={setStorage} />
+            </div>
+            <Card onClick={() => setReturnPicker(true)} className="mt-1 cursor-pointer border-border shadow-none">
+              <p className="text-xs font-medium text-muted-foreground">Return policy</p>
+              <p className="mt-1 text-sm font-semibold">
+                {RETURN_POLICIES.find((p) => p.value === returnPolicy)?.label ?? "Pick a policy"}
+              </p>
+            </Card>
+            <div className="mt-3 border-t border-border pt-3">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
+              <textarea
+                value={highlights}
+                onChange={(e) => setHighlights(e.target.value)}
+                rows={3}
+                placeholder={"Dermatologist tested\nFragrance free"}
+                className="w-full rounded-lg border border-border px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="mt-3">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Ingredients</p>
+              <textarea
+                value={ingredients}
+                onChange={(e) => setIngredients(e.target.value)}
+                rows={2}
+                className="w-full rounded-lg border border-border px-3 py-2 text-sm"
+              />
+            </div>
+            {sector === "PHARMA" && (
+              <TextField label="Salt composition" value={saltComposition} onChange={setSaltComposition} />
+            )}
+          </Card>
+          <Card>
+            <TextField
+              label="Stock quantity"
+              type="number"
+              value={quantity}
+              onChange={setQuantity}
+              required
+              error={showErrors && (quantity.trim() === "" || Number(quantity) < 0) ? "Required" : null}
+            />
+            <p className="text-[11px] text-muted-foreground">Delivery ETA is platform-owned (30 minutes by default).</p>
+          </Card>
+          <p className="px-2 text-[11px] text-muted-foreground">
+            On submit the listing goes to <b>PENDING_REVIEW</b> — an admin approves it before shoppers see it.
+          </p>
+        </Section>
       </div>
 
       <FixedActionBar>
+        <div className="hidden flex-1 flex-col justify-center sm:flex">
+          <p className="text-[11px] font-semibold">
+            {allValid ? "All required fields are filled" : `${totalMissing} required field${totalMissing === 1 ? "" : "s"} left`}
+          </p>
+          <p className="text-[10px] text-muted-foreground">
+            Nothing is saved until you submit.
+          </p>
+        </div>
         <button
-          disabled={step === 0}
-          onClick={() => setStep((s) => Math.max(0, s - 1))}
-          className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold disabled:opacity-40"
+          disabled={submitting}
+          onClick={() => void submit()}
+          className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40 sm:flex-none sm:px-6"
         >
-          Back
+          {submitting ? "Submitting..." : "Submit for review"}
         </button>
-        {step < STEPS.length - 1 ? (
-          <button
-            disabled={!stepValid[step]}
-            onClick={() => setStep((s) => s + 1)}
-            className="flex-[2] rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-          >
-            Continue
-          </button>
-        ) : (
-          <button
-            disabled={!stepValid[0] || pricePaisa <= 0 || submitting}
-            onClick={() => void submit()}
-            className="flex-[2] rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-          >
-            {submitting ? "Submitting..." : "Submit for review"}
-          </button>
-        )}
       </FixedActionBar>
 
       <Sheet open={storePicker} onClose={() => setStorePicker(false)} title="Store">
@@ -644,6 +788,51 @@ function NewProduct() {
         ))}
       </Sheet>
     </>
+  );
+}
+
+function NewProduct() {
+  const { sellerId, stores, activeStore, loading } = useSellerScope();
+  const sector: Sector = activeStore?.sector ?? "MART";
+  const tree = useCategoryTree(sector);
+  const leaves = useMemo(() => {
+    const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
+    return tree.filter((c) => !parents.has(c.id));
+  }, [tree]);
+  const taxonomyParentName = (id: string | null) =>
+    id ? tree.find((c) => c.id === id)?.name ?? "" : "";
+
+  if (!loading && stores.length === 0) {
+    return (
+      <>
+        <PageHeader title="List a new product" sub="Catalog" />
+        <div className="px-4 pt-4">
+          <Card>
+            <EmptyState
+              icon={<span className="text-3xl">🏪</span>}
+              text="Listings belong to a shop. Create your first vendor first, then come back to list products."
+            />
+            <Link
+              href="/seller/onboarding"
+              className="block rounded-xl bg-foreground py-3 text-center text-sm font-semibold text-background"
+            >
+              Create a shop
+            </Link>
+          </Card>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <ProductFormView
+      sellerId={sellerId}
+      stores={stores}
+      activeStore={activeStore}
+      sector={sector}
+      leaves={leaves}
+      taxonomyParentName={taxonomyParentName}
+    />
   );
 }
 
@@ -702,15 +891,6 @@ function DeductionsCard({
       <p className="px-3 py-2 text-[11px] text-muted-foreground">
         Estimate using your shop&apos;s fee and the approved GST rate. The gateway recomputes the final split at settlement.
       </p>
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between gap-3 py-2.5">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-right font-medium">{value || "—"}</dd>
     </div>
   );
 }
