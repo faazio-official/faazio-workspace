@@ -45,7 +45,8 @@ const MAX_ZOOM = 4;
  * out inside that frame. On apply the visible region is re-rendered to `POSTER_WIDTH×POSTER_HEIGHT`.
  */
 export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) {
-  const frameRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const frameObserver = useRef<ResizeObserver | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{ id: number; startX: number; startY: number; origin: PosterOffset } | null>(
     null,
@@ -70,16 +71,31 @@ export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) 
   }, [source?.file]);
 
   // Measure the frame (it only exists while the dialog is open). Width drives height via 7:2.
-  useEffect(() => {
+  // A callback ref, not an effect on `open`: Radix mounts the dialog content a commit after `open`
+  // flips, so an effect reads the ref too early and the frame would stay 0×0 (image hidden, drag
+  // and zoom dead, Apply a silent no-op).
+  const measureFrame = useCallback(() => {
     const el = frameRef.current;
-    if (!open || !el) return;
-    const measure = () =>
-      setFrame({ width: el.clientWidth, height: el.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [open, source?.url]);
+    if (!el) return;
+    const width = el.clientWidth;
+    const height = el.clientHeight;
+    if (!width || !height) return;
+    setFrame((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+  }, []);
+
+  const attachFrame = useCallback(
+    (el: HTMLDivElement | null) => {
+      frameObserver.current?.disconnect();
+      frameObserver.current = null;
+      frameRef.current = el;
+      if (!el) return;
+      measureFrame();
+      const observer = new ResizeObserver(measureFrame);
+      observer.observe(el);
+      frameObserver.current = observer;
+    },
+    [measureFrame],
+  );
 
   const cover = useMemo(() => posterCoverScale(frame, natural), [frame, natural]);
   const scale = cover * zoom;
@@ -200,7 +216,7 @@ export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) 
         </DialogHeader>
 
         <div
-          ref={frameRef}
+          ref={attachFrame}
           role="img"
           aria-label="Poster crop preview. Drag to reposition."
           tabIndex={0}
