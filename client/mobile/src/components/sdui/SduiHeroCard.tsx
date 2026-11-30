@@ -24,6 +24,16 @@ function mmss(remainingMs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/** The frame the control plane authored for this poster ("7:2", "16:10", …), defaulting to 7:2. */
+export function heroFrameRatio(ratio: string | undefined): number {
+  const match = /^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/.exec(ratio ?? '');
+  if (!match) return 7 / 2;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!(w > 0) || !(h > 0)) return 7 / 2;
+  return Math.min(4.5, Math.max(1.2, w / h));
+}
+
 /**
  * SDUI promo hero (schema 1.2, `HERO_PROMO_BANNER`). One poster, full-bleed edge to edge, with the
  * authored copy over it and one action. It renders for every banner surface (Home, Mart, Food,
@@ -47,6 +57,8 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
     !copy.headline &&
     !copy.body &&
     !copy.code;
+  /** The poster frame the control plane authored — the same shape the portal preview shows. */
+  const frameRatio = heroFrameRatio(widget.media?.aspect_ratio);
 
   const body = (
     <View style={styles.content}>
@@ -97,13 +109,13 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
         {artOnly ? (
           <Image
             source={{ uri: widget.media!.url! }}
-            style={styles.artOnly}
+            style={[styles.artOnly, { aspectRatio: frameRatio }]}
             resizeMode="cover"
           />
         ) : widget.media?.url ? (
           <ImageBackground
             source={{ uri: widget.media.url }}
-            style={styles.card}
+            style={[styles.card, { aspectRatio: frameRatio, minHeight: vs(168) }]}
             resizeMode="cover"
           >
             <View style={styles.scrim}>{body}</View>

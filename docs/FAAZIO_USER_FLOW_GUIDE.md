@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.61 |
+| Version | 1.64 |
 | Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -246,7 +246,10 @@ flowchart TD
   GATE["Coverage page<br/>not serviceable"]
 
   REQ -->|"Allow location access"| GPS
-  GPS -->|"Yes"| LOAD
+  GPS -->|"Precise"| LOAD
+  GPS -->|"Approximate (Android 12+ / iOS reduced)"| APX["Precise location sheet<br/>Your area, not your doorstep"]
+  APX -->|"Use precise location"| GPS
+  APX -->|"Keep approximate — set pin manually"| MAN
   GPS -->|"Blocked / denied"| ERR
   ERR -->|"Open settings"| GPS
   REQ -->|"Enter location manually"| MAN
@@ -259,7 +262,9 @@ flowchart TD
 
 | Screen | Button / control | Action |
 |---|---|---|
-| Primer | **Allow location access** | Spend the one OS permission prompt |
+| Primer | **Allow location access** | Spend the one OS permission prompt (the OS-owned Precise / Approximate choice stays in the dialog) |
+| Precise location sheet | **Use precise location** | Upgrade an "Approximate" grant — iOS temporary full-accuracy sheet, Android re-prompt for precise location, then app Settings |
+| Precise location sheet | **Keep approximate — I'll set my pin manually** | Continue with the coarse fix; the manual picker/pin is the precision fallback |
 | Primer | **Enter location manually** | Skip GPS, open the search picker |
 | Primer | **Open settings** (on error) | Open device settings to re-enable location |
 | Manual picker | Search field | Type an area, street or apartment name |
@@ -282,9 +287,13 @@ flowchart TD
   CONF["Confirm point"]
   ERR["Inline permission message"]
   SET["Origin set (source: pinned)"]
+  APX["Precise location sheet<br/>Your area, not your doorstep"]
 
   PIN -->|"Use my location"| LOC
-  LOC -->|"Granted"| DRAG
+  LOC -->|"Precise grant"| DRAG
+  LOC -->|"Approximate grant"| APX
+  APX -->|"Use precise location"| DRAG
+  APX -->|"Keep approximate"| DRAG
   LOC -->|"Blocked / denied"| ERR
   PIN -->|"Tap or drag map"| DRAG
   DRAG -->|"Confirm point"| CONF
@@ -293,7 +302,7 @@ flowchart TD
 
 | Screen | Button / control | Action |
 |---|---|---|
-| Pin map | **Use my location** | Request GPS; the map animates so the balloon tip lands on the fix, then re-resolves the address |
+| Pin map | **Use my location** | Request GPS; the map animates so the balloon tip lands on the fix, then re-resolves the address. An "Approximate" grant still centres the map and opens the precise-location sheet (upgrade or keep approximate + manual pin) |
 | Pin map | Drag / pan the map | Move the centre point; the address re-resolves when the map settles |
 | Pin map | **Confirm point** | Set the delivery origin → coverage re-check → back to Home |
 | Pin map | **← Back** (or OS back gesture) | Leave without changing the origin |
@@ -1504,6 +1513,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.64 | 30 Nov 2026 | **"Approximate" location is handled instead of silently treated as a denial.** Android now declares both `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION` and requests both in one OS dialog, so the Precise / Approximate choice users pick on Android 12+ and iOS 14+ is detected (`requestLocationAccess` → `approximate`, store `accuracy: 'reduced'`). A coarse fix is accepted — stores, fees and ETAs still load — and the new **Precise location sheet** appears over the onboarding picker and the **Use my location** pin picker: **Use precise location** opens the iOS full-accuracy sheet or the Android precise re-prompt (falling back to app Settings once the OS stops asking), and **Keep approximate — I'll set my pin manually** continues with the coarse area and the manual pin. Precision is re-read on every foreground resume, so a change in Settings lands without a restart. |
 | 1.63 | 30 Nov 2026 | **The duplicate "Fa" splash before the welcome screen is gone, and notifications are asked on Home.** The app root now hydrates the funnel stage and location under the branded splash and only mounts the navigator once they settle, so `AppNavigator` no longer paints a second **Fa / Product of FA CREATORS** screen right before **Onboarding**. Notification permission is now checked every time the app opens while **Home** is showing: if alerts are not granted the sheet's OS dialog is raised on each launch; if granted, nothing appears. The old 0.9 s-after-sign-in ask is removed. No routes or buttons changed. |
 | 1.61 | 30 Nov 2026 | **The banner poster is now positioned by hand instead of blind centre-crop.** Uploading a poster on **Growth → Banners** opens a crop dialog with a frame locked to the hero's 7:2 shape — the admin **drags** the picture to move it and **slides / scrolls** to zoom, so only the chosen region is uploaded at 1600×457 (WebP). **Adjust crop** reopens the same picture, and the **Preview** card shows the exact 7:2 fit before publishing. No mobile screens, routes or buttons changed. |
 | 1.60 | 30 Nov 2026 | **Blood requests broadcast to a district, not a hand-picked donor.** The **Ask Blood** sheet is now one form — blood group, a searchable **District** dropdown (district master), **Patient name**, and a **Contact number** with a fixed `+91` prefix and a **Same as my login number** checkbox — and the donor search/result step is gone. Posting notifies every customer in that district, the board keeps listing active *and* expired requests, and the request page's **Call** dials `tel:+91…` through the native dialer. The `BLOOD_REQUEST_NEW` notification opens the request itself, or the board when the payload has no id. |

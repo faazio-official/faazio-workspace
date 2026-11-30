@@ -40,7 +40,10 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
 - **Use my location:** calls `refreshLiveLocation(true)` (runtime permission → device Location
   switch → high-accuracy fix), then animates the map to the fix with `MapView.animateToRegion` at a
   tight delta (`0.0025`) so the balloon tip lands on the device position, and re-resolves the
-  address. The map visibly travels to the user instead of snapping the marker.
+  address. The map visibly travels to the user instead of snapping the marker. An "Approximate"
+  grant (coarse-only, the OS Precise/Approximate choice) still centres the map on the coarse fix
+  and opens the `PreciseLocationSheet`; "Keep approximate" closes it and the manual pin-drop flow
+  is the precision fallback.
 - **Confirm point:** writes `setActiveLocation({ coordinates, address, place, source: 'pinned' })`;
   the origin's reverse geocode carries `place` so the pincode/district sync still fires. The
   app-level `useServiceability` re-checks the new coordinate. A viewport-only fallback (Karaikal
@@ -59,26 +62,35 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
    - **Allow:** calls `requestAndRefreshLocation()` in strict order — runtime permission first, then
      the device Location master switch, then a high-accuracy fix + reverse geocode, then
      `adoptDeviceAsActive()` (an explicit "follow me" clears any override) and proximity auto-select.
-     - On Android, two native OS dialogs are chained: first `PermissionsAndroid.request(ACCESS_FINE_LOCATION)`
-       shows the system "Allow" / "Don't allow" app-permission dialog, then — if the device-wide
-       toggle is off — the native `FaazioGeocoder.requestEnableLocation` (Play Services
+     - On Android, two native OS dialogs are chained: first
+       `PermissionsAndroid.requestMultiple([ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION])`
+       shows the system app-permission dialog — with the OS-owned **Precise / Approximate**
+       choice on Android 12+ (no app can remove it) — then, if the device-wide toggle is off, the
+       native `FaazioGeocoder.requestEnableLocation` (Play Services
        `SettingsClient.checkLocationSettings` + `ResolvableApiException.startResolutionForResult`)
        shows the Google-Maps-style "Turn on" / "No thanks" device-location dialog. No custom
        turn-on sheet is used. Accepting either path runs the fix without another tap.
-       - **Precise only, no "Approximate":** the manifest declares `ACCESS_FINE_LOCATION` and
-         deliberately not `ACCESS_COARSE_LOCATION`, so the Android 12+ permission dialog grants
-         precise location or nothing — there is no accuracy toggle to fall back to. A user who
-         previously granted approximate location is re-prompted once after the update (the coarse
-         grant is dropped with the declaration).
+       - **Approximate is a grant, not a denial:** both permissions are declared in the manifest
+         because Android 12+ drops the fine grant when the user picks Approximate, and a fine-only
+         manifest would then leave the app with no usable grant. `requestLocationAccess()` reports
+         `'approximate'` when coarse was granted without fine; `getLocationAccuracyAuthorization()`
+         (coarse without fine → `reduced`) exposes the same fact to the store (`accuracy`).
+         The coarse fix is accepted so the map and feeds still work, and the **PreciseLocationSheet**
+         (`src/components/shared/PreciseLocationSheet.tsx`) opens over the picker: "Use precise
+         location" re-requests `ACCESS_FINE_LOCATION` (Android re-shows the dialog until the user
+         declines fine twice, then the sheet opens the app's Settings page via
+         `Linking.openSettings()`), and "Keep approximate — I'll set my pin manually" continues
+         onboarding with the coarse fix (the manual pin-drop is the fallback). The sheet never
+         dead-ends: closing it always proceeds.
      - On iOS the global switch has no in-app prompt; the screen shows an inline Settings hint and
        the "Open settings" link (`Linking.openSettings()`).
-       - **Precise only:** iOS keeps its own "Precise" switch inside the permission dialog and it
-         cannot be removed, so the app enforces precision after the grant. When the grant is
-         reduced accuracy, `requestPreciseAccuracy()` calls the native
+       - iOS keeps its own "Precise" switch inside the permission dialog and it cannot be removed.
+         When the grant is reduced accuracy, `requestPreciseAccuracy()` calls the native
          `FaazioGeocoder.requestFullAccuracy` (`CLLocationManager.requestTemporaryFullAccuracyAuthorization`,
          purpose key `FaazioPreciseLocation` from `NSLocationTemporaryUsageDescriptionDictionary`)
-         and iOS shows its "Allow precise location?" sheet. Declining leaves a kilometre-scale fix;
-         the grant still stands.
+         and iOS shows its "Allow precise location?" sheet. If the user declines, the same
+         `PreciseLocationSheet` appears after the fix so they can retry or open Settings; the
+         kilometre-scale grant still stands and onboarding continues.
    - **Enter location manually:** skips the OS dialog entirely and goes to `manual`.
    - **No escape:** the former guest close button and "Browse without a location" link are gone;
      a guest who skipped phone auth must pick an origin before the catalogue.

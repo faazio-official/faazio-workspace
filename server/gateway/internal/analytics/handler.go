@@ -53,7 +53,7 @@ func (h *Handler) sellerLedger(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, ledger)
+	httpx.ConditionalJSON(w, r, http.StatusOK, ledger)
 }
 
 // traffic returns marketplace product visits per IST day and per store with the orders they
@@ -64,7 +64,7 @@ func (h *Handler) traffic(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, overview)
+	httpx.ConditionalJSON(w, r, http.StatusOK, overview)
 }
 
 func parseDays(raw string) int {

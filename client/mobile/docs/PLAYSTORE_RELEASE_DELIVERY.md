@@ -147,7 +147,9 @@ providers processing on the developer's behalf, which Play exempts from "sharing
 | Device or other IDs | Device or other IDs | **Yes** |
 
 > **Location:** requested while the rider is **online** only; the app has no
-> `ACCESS_BACKGROUND_LOCATION`. The Android manifest declares coarse + fine location and the
+> `ACCESS_BACKGROUND_LOCATION`. The Android manifest declares coarse + fine location (the OS shows
+> its own Precise/Approximate choice on Android 12+; a coarse-only grant is still accepted and the
+> app offers an in-app precise upgrade) and the
 > delivery flavor adds `FOREGROUND_SERVICE_LOCATION` for the go-online heartbeat.
 >
 > **Photos:** document capture is live-only (`DocumentCapture`; gallery uploads are blocked). The
