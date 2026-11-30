@@ -110,9 +110,11 @@ hash, Play Services reads it silently and the native SDK surfaces the session th
 `onAuthStateChanged` (the installed v27 modular API has no `onVerificationCompleted` callback);
 `LoginScreen`, delivery `OtpVerifyScreen`, and the `DeleteAccountScreen` re-auth consume that session
 and skip code entry. If auto-retrieval races a manual `confirm()`, `firebaseAuth` recovers the
-already-signed-in user instead of surfacing a false invalid-code error. Without the app hash in the
-SMS template (or without Play Services) the user types the code. iOS needs no native path —
-`textContentType="oneTimeCode"` drives QuickType. No SMS body, sender, phone number or code is
+already-signed-in user instead of surfacing a false invalid-code error; if it lands *after* the
+send itself failed or hit its 20 s ceiling, the pending request is kept and the session is handed
+to the code screen — a verified user is never signed back out and told the send failed. Without the
+app hash in the SMS template (or without Play Services) the user types the code. iOS needs no native
+path — `textContentType="oneTimeCode"` drives QuickType. No SMS body, sender, phone number or code is
 logged.
 
 **Play Services is checked, never assumed.** `services/playServices.ts` probes
@@ -120,7 +122,10 @@ logged.
 session hydration and without blocking it (customer `App.tsx`, delivery `DeliveryPartnerApp.tsx`).
 `sendOtp` arms the native auto-retrieval watcher only when the verdict is `available`; an
 HMS-only Huawei phone, a de-bloated/custom ROM, a missing native module, a probe error or a timeout
-all resolve `unavailable` and are swallowed. The watcher also self-clears after 120 s. Auto-fill is
+all resolve `unavailable` and are swallowed. The watcher stays armed for the life of the pending
+request rather than a fixed window: after 120 s it runs one final sweep, and the listener itself is
+torn down only when the request is consumed, verified, cancelled or replaced, so a late sign-in
+still reaches the open code screen. Auto-fill is
 always a bonus: the six-segment code input stays manual, so the user can type the SMS code with no
 crash, spinner or blocking prompt regardless of Google's presence. Delivery uses the same probe;
 the seller partner app does not use Firebase Auth.

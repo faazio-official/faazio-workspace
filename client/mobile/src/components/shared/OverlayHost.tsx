@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { NavigationContext, NavigationRouteContext } from '@react-navigation/native';
 import { useOverlayStore } from '@/state/overlayStore';
@@ -13,14 +13,16 @@ import { OverlayHostContext } from './overlayHostContext';
  * `useNavigation()` still resolve their own navigator instead of the root.
  *
  * Every entry is wrapped in its own absolute-fill layer, so two open surfaces stack (the later one on
- * top) instead of splitting the screen between them.
+ * top) instead of splitting the screen between them. `children` are host-level surfaces (rendered by
+ * the app root, e.g. the notification-permission sheet) that portal through the same host.
  */
-const OverlayHost = memo(function OverlayHost() {
+const OverlayHost = memo(function OverlayHost({ children }: { children?: ReactNode }) {
   const entries = useOverlayStore((s) => s.entries);
   const setEntry = useOverlayStore((s) => s.setEntry);
 
   return (
     <OverlayHostContext.Provider value={setEntry}>
+      {children}
       {entries.length === 0 ? null : (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           {entries.map((entry) => (

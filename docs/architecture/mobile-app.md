@@ -1170,13 +1170,17 @@ message or notification tap to `AcceptRejectScreen`, and `src/services/deliveryL
 from `GET /delivery/route/{id}` so a cold start needs only the order id; the server's `expiresAt`
 drives the countdown.
 
-**Customer push.** `src/services/customerPush.ts` requests notification permission, registers the
-customer FCM token (`POST /notifications/register`), re-registers on token refresh, and listens for
-foreground messages plus notification taps. The durable inbox is `NotificationsScreen` (root route
-`Notifications`, opened from the My Orders bell), which reads `GET /notifications`; push delivery is
-best-effort via the gateway's embedded FCM sender (Android; `FCM_SERVICE_ACCOUNT_JSON` +
-`FCM_PROJECT_ID` on the gateway — see `RUNBOOKS/FIREBASE_AUTH.md`) and the inbox still works without
-FCM/APNs. In-app read state is server-owned (`read_at`, migration `0085`): opening a row marks it
+**Customer push.** `src/services/customerPush.ts` registers the customer FCM token
+(`POST /notifications/register`), re-registers on token refresh, and listens for foreground messages
+plus notification taps. It never raises the OS permission dialog: `services/notificationPermission.ts`
+reads the real status (`hasPermission`) and `state/notificationPermissionStore.ts` decides when the
+root-mounted `NotificationPermissionSheet` opens — 0.9 s after sign-in, on order confirmed and on
+prescription submitted, with a 3-day/14-day cooldown; undetermined raises the system dialog, denied
+routes to `Linking.openSettings()`, granted re-syncs the token (also on foreground). The durable
+inbox is `NotificationsScreen` (root route `Notifications`, opened from the My Orders bell), which
+reads `GET /notifications`; push delivery is best-effort via the gateway's embedded FCM sender
+(Android; `FCM_SERVICE_ACCOUNT_JSON` + `FCM_PROJECT_ID` on the gateway — see
+`RUNBOOKS/FIREBASE_AUTH.md`) and the inbox still works without FCM/APNs. In-app read state is server-owned (`read_at`, migration `0085`): opening a row marks it
 read (`POST /notifications/{id}/read`), a header action clears the badge
 (`POST /notifications/read-all`), and the My Orders / blood-donor bell badge counts only **unread**
 rows.
@@ -1233,8 +1237,11 @@ hash (or without Play Services) the user types the code; the six-segment inputs 
 number or code is logged. Play Services availability is probed once under the layer-2 splash
 (`App.tsx` → `services/playServices.ts`, in parallel with hydration and never awaited by it) and
 `sendOtp` arms the auto-retrieval watcher only when it is confirmed available; HMS-only Huawei and
-de-bloated/custom ROMs silently skip auto-read (the watcher also self-clears after 120 s), leaving
-the manual six-digit entry as the path. See `docs/RUNBOOKS/FIREBASE_AUTH.md`.
+de-bloated/custom ROMs silently skip auto-read, leaving the manual six-digit entry as the path. The
+watcher is bound to the pending request — a 120 s sweep for a sign-in the auth-state listener
+missed, then the listener stays until the request is consumed, verified, cancelled or replaced — and
+a session auto-retrieval created while the send itself failed or timed out is kept for the code
+screen rather than dropped and reported as a failed send. See `docs/RUNBOOKS/FIREBASE_AUTH.md`.
 
 **Background tracking.** While online, Android runs `DeliveryTrackingService` with
 `foregroundServiceType="location"` and a persistent low-importance notification, waking

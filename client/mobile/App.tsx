@@ -30,6 +30,8 @@ import { useLanguageStore } from './src/state/languageStore';
 import { useOnboardingStore } from './src/state/onboardingStore';
 import { hydrateUserStores } from './src/services/sessionStores';
 import { startCustomerPush } from './src/services/customerPush';
+import { askForNotificationPermission, useNotificationPermissionStore } from './src/state/notificationPermissionStore';
+import NotificationPermissionSheet from './src/components/shared/NotificationPermissionSheet';
 import {
   bootstrapCalling,
   flushPendingActiveCall,
@@ -246,6 +248,16 @@ export default function App() {
     }
   }, [fontsLoaded, ready]);
 
+  // A customer who turns notifications on in OS Settings comes back to the app: re-read the status
+  // so the token registers and the blocked sheet closes without another login.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void useNotificationPermissionStore.getState().resync();
+    });
+    return () => sub.remove();
+  }, [isAuthenticated]);
+
   // Session-scoped server state: pull the user's cart/favourites/orders/rewards after login or a
   // restored session, and register this device for push. Both are best-effort and independent.
   useEffect(() => {
@@ -259,8 +271,13 @@ export default function App() {
         else cleanup();
       })
       .catch(() => undefined);
+    // First ask of the journey: read the real OS status and, when we still have a say, offer the
+    // sheet (which triggers the system dialog). Deferred one frame past the login hand-off so the
+    // sheet does not fight the home screen's first paint.
+    const askTimer = setTimeout(() => askForNotificationPermission('sign-in'), 900);
     return () => {
       active = false;
+      clearTimeout(askTimer);
       stopPush?.();
     };
   }, [isAuthenticated]);
@@ -437,7 +454,9 @@ export default function App() {
           </View>
         ) : null}
       </AppLayout>
-      <OverlayHost />
+      <OverlayHost>
+        <NotificationPermissionSheet />
+      </OverlayHost>
     </SafeAreaProvider>
   );
 }

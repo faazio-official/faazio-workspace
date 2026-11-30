@@ -6,6 +6,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import type { StoreProfile } from '@data/types';
 import type { FulfillmentMode } from '@data/types';
 import { PHARMA_TEAL, PHARMA_INK } from '@/theme/pharmaTokens';
+import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 
 interface PrescriptionOrderConfirmedViewProps {
   orderId: string;
@@ -38,6 +39,11 @@ const PrescriptionOrderConfirmedView = memo(function PrescriptionOrderConfirmedV
     loop.start();
     return () => loop.stop();
   }, [pulseAnim]);
+
+  // Prescription submitted: "medicine ready" is only useful if alerts can reach this phone.
+  useEffect(() => {
+    askForNotificationPermission('prescription');
+  }, []);
 
   return (
     <ScrollView

@@ -12,10 +12,10 @@ import {
   getInitialNotification,
   getMessaging,
   getToken,
+  hasPermission,
   onMessage,
   onNotificationOpenedApp,
   onTokenRefresh,
-  requestPermission,
 } from '@react-native-firebase/messaging';
 import type { RemoteMessage } from '@react-native-firebase/messaging';
 import { gateway } from './api/GatewayClient';
@@ -98,7 +98,9 @@ export async function startCustomerPush(onNotification?: () => void): Promise<()
   }
   try {
     const messaging = getMessaging();
-    if (permissionGranted(await requestPermission(messaging))) await syncToken();
+    // Never fire the OS dialog from here: the ask belongs to `notificationPermission` /
+    // NotificationPermissionSheet, which reads the status first and offers Settings after a denial.
+    if (permissionGranted(await hasPermission(messaging))) await syncToken();
 
     const unsubToken = onTokenRefresh(messaging, (token) => {
       void gateway.registerPushToken(token, platform).catch(() => undefined);

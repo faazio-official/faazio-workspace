@@ -53,10 +53,31 @@
 onboarding (`SELLER_APPROVED`/`SELLER_REJECTED`) and `incoming_call` do **not** appear here (the
 latter is the call surface).
 
+## OS notification permission (system alerts)
+
+**Owner:** `src/services/notificationPermission.ts` (status read / request / Settings) +
+`src/state/notificationPermissionStore.ts` (when the sheet opens) +
+`src/components/shared/NotificationPermissionSheet.tsx` (mounted once in `App.tsx`).
+**Status:** Shipped
+
+- `startCustomerPush` no longer calls `requestPermission` blindly: it registers the token only while
+  `hasPermission` already reads as granted, so the OS dialog is raised from exactly one place.
+- The sheet reads the real status before promising anything —
+  `granted` → re-sync the token silently and stay closed; `undetermined` → rationale + **Allow
+  notifications** (this raises the OS dialog); `denied` → **Open settings** (`Linking.openSettings()`,
+  the only route back, since Android 13+/iOS never re-show the dialog); `unavailable` (build without
+  a native Firebase app) → nothing.
+- Ask moments: 900 ms after sign-in / session restore (`App.tsx`), order confirmed
+  (`CartView` step `RECEIPT`), prescription submitted (`PrescriptionOrderConfirmedView`).
+- Cooldown, so it never nags: re-shown at most every 3 days while undetermined, every 14 days after a
+  denial (`faazio.notification-permission.last-asked`). Permission granted in OS Settings is picked up
+  on the next foreground (`resync`), which registers the token and closes the sheet.
+
 ## Known gaps
 
 - No pagination: the inbox serves the newest 50 (server max 200); older rows are unreachable.
 - No delete/dismiss and no customer notification preferences yet.
+- Foregrounded pushes are not surfaced as a banner (no in-app toast / local notification yet).
 
 ## Linked docs
 

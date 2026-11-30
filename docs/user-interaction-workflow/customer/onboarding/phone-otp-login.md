@@ -27,6 +27,11 @@ skip.
      occluded presenter), the native promise never settles; the timeout clears the pending request,
      releases **Send code** (a `finally` always resets `isSending`), and shows
      "Verification timed out. Check your connection and try again." under the field.
+   - **Exception — Android auto-retrieval already verified.** If the native SDK signed the user in
+     while the send was in flight (Play Services read the SMS), the timeout/error is not surfaced:
+     the pending request keeps that session, the screen still advances to the OTP step, and the
+     mount-time `consumeAutoVerifiedOtp` completes the login without a typed code. A verified user
+     is never signed out and told the send failed.
    - The timeout counts **foreground time only**: it pauses while the app is backgrounded and
      resumes when the app returns. This matters on Android, where the sideloaded/CI build falls
      back to the **legacy reCAPTCHA v2 browser flow** (no Play Integrity, no reCAPTCHA Enterprise

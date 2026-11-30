@@ -43,6 +43,7 @@ import type { PlaceOrderPayload } from '@/features/cart/payment/PaymentOptionsSc
 import PaymentStatusScreen from '@/features/cart/payment/PaymentStatusScreen';
 import PaymentFailedScreen from '@/features/cart/payment/PaymentFailedScreen';
 import { buildUpiIntent, launchUpiPayment } from '@/features/cart/payment/UpiIntent';
+import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import { detectUpiApps, type UpiApp } from '@/services/upi';
 import BreakdownCard from '@/features/cart/payment/components/BreakdownCard';
 import { computeTotals, DEFAULT_DELIVERY_FEE_PAISA } from './utils';
@@ -164,6 +165,11 @@ export default function CartView({
   // scoped to focus (not a mount effect): the Cart tab stays mounted after a tab switch, so an
   // unmount-only cleanup would leak the hidden flag onto Home and every other tab.
   const navHidden = step === 'BAG' || step === 'FULFILLMENT' || step === 'PAYMENT';
+  // Order confirmed: the moment a customer most needs alerts (packing, shipping, the OTP). The
+  // sheet only opens when the OS still lets us ask and the cooldown has passed.
+  useEffect(() => {
+    if (step === 'RECEIPT') askForNotificationPermission('order');
+  }, [step]);
   useFocusEffect(
     useCallback(() => {
       setBottomNavHidden(navHidden);

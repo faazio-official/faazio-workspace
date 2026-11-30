@@ -94,48 +94,64 @@ function clearAutoWatch(): void {
  * This watcher never treats a pre-existing session as a successful OTP (delete-account re-auth)
  * and yields to a manual `confirm()` that is already in flight.
  */
+/** True when `user` is the identity that already existed before this send, not a fresh sign-in. */
+function isPreExistingSession(current: PendingOtp, user: User): boolean {
+  return Boolean(
+    current.initialUid &&
+      user.uid === current.initialUid &&
+      user.metadata.lastSignInTime === current.initialSignIn,
+  );
+}
+
+/**
+ * Store the session native Firebase created for the pending OTP and wake the screens waiting on
+ * it. Best-effort throughout: any failure leaves the always-available manual code entry as the path.
+ */
+async function captureAutoSession(auth: Auth, current: PendingOtp): Promise<void> {
+  if (pending !== current || current.manualVerifyStarted) return;
+  const user = auth.currentUser;
+  if (!user || user.phoneNumber !== current.phone) return;
+  if (isPreExistingSession(current, user)) return;
+  try {
+    const token = await user.getIdTokenResult();
+    if (pending !== current || current.manualVerifyStarted) return;
+    current.autoSession = toSession(
+      user,
+      token.token,
+      Math.floor(new Date(token.expirationTime).getTime() / 1000),
+    );
+    clearAutoWatch();
+    autoVerifiedListeners.forEach((listener) => {
+      try {
+        listener();
+      } catch {
+        // A screen listener must never break the auth state machine.
+      }
+    });
+  } catch {
+    // Auto-verification is best-effort; manual code entry remains available.
+  }
+}
+
 function armAutoVerificationWatch(auth: Auth, current: PendingOtp): void {
   clearAutoWatch();
   try {
-    autoWatchUnsubscribe = auth.onAuthStateChanged(async (user) => {
-      if (pending !== current || current.manualVerifyStarted) return;
-      if (!user || user.phoneNumber !== current.phone) return;
-      if (
-        current.initialUid &&
-        user.uid === current.initialUid &&
-        user.metadata.lastSignInTime === current.initialSignIn
-      ) {
-        return;
-      }
-      try {
-        const token = await user.getIdTokenResult();
-        if (pending !== current || current.manualVerifyStarted) return;
-        current.autoSession = toSession(
-          user,
-          token.token,
-          Math.floor(new Date(token.expirationTime).getTime() / 1000),
-        );
-        clearAutoWatch();
-        autoVerifiedListeners.forEach((listener) => {
-          try {
-            listener();
-          } catch {
-            // A screen listener must never break the auth state machine.
-          }
-        });
-      } catch {
-        // Auto-verification is best-effort; manual code entry remains available.
-      }
+    autoWatchUnsubscribe = auth.onAuthStateChanged(() => {
+      void captureAutoSession(auth, current);
     });
   } catch {
     // The native auth module is unavailable or missing Play Services: never arm, never throw.
     autoWatchUnsubscribe = null;
     return;
   }
-  // The SMS is irrelevant after this window; drop the listener instead of leaking it.
+  // The SMS stops mattering after this window, but the watcher must not: auto-retrieval can still
+  // sign the user in while the code screen is open, and the pending request is that session's only
+  // consumer. The listener is torn down with the request itself (`clearAutoWatch` on consume,
+  // verify, cancel and the next send), so keeping it armed is bounded, not a leak. This tick is a
+  // final sweep for a sign-in the auth-state listener missed.
   autoWatchTimeout = setTimeout(() => {
     autoWatchTimeout = null;
-    clearAutoWatch();
+    void captureAutoSession(auth, current);
   }, OTP_AUTO_WATCH_TIMEOUT_MS);
 }
 
@@ -181,13 +197,7 @@ async function recoverSessionFromCurrentUser(
 ): Promise<FirebaseSession | null> {
   const user = auth.currentUser;
   if (!user || user.phoneNumber !== current.phone) return null;
-  if (
-    current.initialUid &&
-    user.uid === current.initialUid &&
-    user.metadata.lastSignInTime === current.initialSignIn
-  ) {
-    return null;
-  }
+  if (isPreExistingSession(current, user)) return null;
   try {
     const token = await user.getIdTokenResult();
     return toSession(
@@ -497,6 +507,15 @@ async function sendOtpForScope(phoneDigits: string, scope: OtpScope): Promise<vo
   try {
     current.confirmation = await requestSmsCode(auth, phone);
   } catch (err) {
+    // Native auto-retrieval can land after the SDK request itself failed or timed out. The user is
+    // signed in at that point, so tearing the request down (and signing them out) would tell a
+    // verified user their code never arrived — the exact auto-retrieval symptom. Keep the request
+    // pending instead: the code screen consumes `autoSession` on mount and finishes the login
+    // without a typed code, and a manual entry resolves it too.
+    if (scope === 'primary' && current.autoSession) {
+      clearAutoWatch();
+      return;
+    }
     if (pending === current) {
       pending = null;
       clearAutoWatch();
