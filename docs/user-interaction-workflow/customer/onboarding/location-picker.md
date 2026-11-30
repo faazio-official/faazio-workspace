@@ -50,6 +50,10 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
 
 1. A returning user with `useLocationStore.activeLocation` starts in `manual`; a first-time user
    starts in `request`.
+   - The OS location permission dialog is **only** spent by the primer's **Allow location access**
+     CTA. Signing in does not prompt: the app-level readiness check (`App.tsx`) does a *silent*
+     refresh of an already-granted fix and never opens the OS dialog, so the prompt cannot appear on
+     the language screen before the user reaches this page.
 2. **Primer (pre-permission):** the `request` step shows a benefit card ("Find stores delivering
    near you") plus "Allow location access" and "Enter location manually".
    - **Allow:** calls `requestAndRefreshLocation()` in strict order — runtime permission first, then
@@ -91,17 +95,18 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
 4. Selecting a place or a confirmed fix calls `useLocationStore.setActiveLocation(...)` —
    `source: 'pinned'` for a picked area, `source: 'gps'` for the GPS path — and moves to `loader`.
    A picked place is reverse-geocoded once so the origin carries its `postalCode`/district/region.
-5. After a short confirmation dwell, the screen navigates to `MainTabs` only when
+5. After a ~5 s confirmation dwell (enough for the live map tiles and street names to paint), the screen navigates to `MainTabs` only when
    `status === 'ready'` and the origin is not `(0, 0)` — the same `selectOrigin` guard the feeds
    use. Otherwise it returns to `manual` with an error.
    - **The loader backdrop** is a real map preview of the confirmed point
-     (`LoaderMapPreview` in `LocationScreen.tsx`), not the old hand-drawn street art: a
-     `react-native-maps` `MapView` with every gesture disabled and no `googleMapId`, so Android
-     serves it from the unlimited Maps SDK SKU (Dynamic Maps billing only starts with a cloud map
-     ID) and iOS uses MapKit; Android additionally renders it in `liteMode` (one static bitmap, no
-     GL map). It mounts only when the stored origin is usable, so no map load happens for a
-     `(0, 0)` sentinel. Inside it, the pulsing locator rings and bouncing pin mark the centre, above
-     them the "Delivering to" card.
+     (`LoaderMapPreview` in `LocationScreen.tsx`), not hand-drawn street art or a flat static
+     snapshot: a `react-native-maps` `MapView` with every gesture disabled and no `googleMapId`, so
+     Android serves it from the unlimited Maps SDK SKU (Dynamic Maps billing only starts with a cloud
+     map ID) and iOS uses MapKit. It opens on a tight street-level `initialCamera` with `pitch: 45`
+     (tilted 3D view with street names, `showsBuildings`/POIs on) rather than `liteMode`. It mounts
+     only when the stored origin is usable, so no map load happens for a `(0, 0)` sentinel. A red
+     balloon (`DeliveryBalloon`, shared with the pin-drop page) is fixed at the map centre with its
+     tip on the confirmed point, and the "Delivering to" card sits above it.
    - **Guest:** after a confirmed origin the funnel is complete — `useAuthFunnelStore` is set to
      `home` and the screen navigates to `MainTabs`, skipping the authenticated serviceability
      check (the coverage store returns `unknown` without a session). The stored stage means a

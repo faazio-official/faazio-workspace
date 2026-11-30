@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SplashFallback } from '@/components/SplashFallback';
@@ -18,9 +18,6 @@ import { resetLocalUserState } from '@/services/logout';
 export type { RootStackParamList, MainTabParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-
-/** Upper bound on waiting for the persisted location before routing anyway. */
-const LOCATION_GATE_TIMEOUT_MS = 3000;
 
 // Non-initial routes are lazy-loaded so only the first-frame screens (Onboarding
 // / Login → MainTabs/Home) are evaluated at startup. Each still suspends into the
@@ -80,7 +77,6 @@ export function AppNavigator() {
   const locationStatus = useLocationStore((s) => s.status);
   const hydrateLocation = useLocationStore((s) => s.hydrate);
   const wasAuthenticated = useRef(isAuthenticated);
-  const [gateExpired, setGateExpired] = useState(false);
   const funnelStage = useAuthFunnelStore((s) => s.stage);
   const funnelHydrated = useAuthFunnelStore((s) => s.hydrated);
   const hydrateFunnel = useAuthFunnelStore((s) => s.hydrate);
@@ -93,15 +89,12 @@ export function AppNavigator() {
     void hydrateFunnel();
   }, [funnelHydrated, hydrateFunnel]);
 
-  // The authenticated start route depends on the persisted location, so the
-  // navigator must not mount before that read settles (otherwise a user with no
-  // location lands on a Home tab with nothing to show). A hard timeout keeps a
-  // slow/hung storage module from blocking startup.
+  // The authenticated start route depends on the persisted location. The app root hydrates it under
+  // the branded splash before this navigator mounts; re-hydrating here is an idempotent safety net
+  // and no longer needs to block the render.
   useEffect(() => {
     if (locationHydrated) return;
     void hydrateLocation();
-    const timer = setTimeout(() => setGateExpired(true), LOCATION_GATE_TIMEOUT_MS);
-    return () => clearTimeout(timer);
   }, [locationHydrated, hydrateLocation]);
 
   // A dead/revoked session is cleared by GatewayClient.recoverSession, which also resets
@@ -122,12 +115,6 @@ export function AppNavigator() {
       wasAuthenticated.current = isAuthenticated;
     }
   }, [hydrated, isAuthenticated, setFunnelStage]);
-
-  // Only an authenticated cold start is gated on location; signed-out users resume wherever the
-  // mandatory funnel left them (phone auth or location), and legacy guests still start on MainTabs.
-  const locationGateResolved = !isAuthenticated
-    ? (locationHydrated || gateExpired) && (funnelHydrated || gateExpired)
-    : locationHydrated || gateExpired;
 
   // Signed-out cold start resumes the persisted funnel stage: carousel (first run) → phone auth
   // (after skipping the welcome) → location (after skipping phone auth) → app. A name typed but
@@ -156,10 +143,7 @@ export function AppNavigator() {
         }
       }}
     >
-      {!locationGateResolved ? (
-        <SplashFallback />
-      ) : (
-        <Suspense fallback={<SplashFallback />}>
+      <Suspense fallback={<SplashFallback />}>
           <Stack.Navigator
             screenOptions={{ headerShown: false }}
             initialRouteName={initialRouteName}
@@ -346,7 +330,6 @@ export function AppNavigator() {
             />
           </Stack.Navigator>
         </Suspense>
-      )}
     </ErrorBoundary>
   );
 }

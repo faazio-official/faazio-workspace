@@ -23,14 +23,15 @@ import {
   isServiceabilityPending,
   originKeyFor,
 } from './src/state/serviceabilityStore';
-import { requestAndRefreshLocation, useLiveLocation } from './src/hooks/useLiveLocation';
+import { refreshLiveLocation, useLiveLocation } from './src/hooks/useLiveLocation';
 import { useCustomerLocationSync } from './src/hooks/useCustomerLocationSync';
 import { useServiceability } from './src/hooks/useServiceability';
 import { useLanguageStore } from './src/state/languageStore';
 import { useOnboardingStore } from './src/state/onboardingStore';
+import { useAuthFunnelStore } from './src/state/authFunnelStore';
 import { hydrateUserStores } from './src/services/sessionStores';
 import { startCustomerPush } from './src/services/customerPush';
-import { askForNotificationPermission, useNotificationPermissionStore } from './src/state/notificationPermissionStore';
+import { useNotificationPermissionStore } from './src/state/notificationPermissionStore';
 import NotificationPermissionSheet from './src/components/shared/NotificationPermissionSheet';
 import {
   bootstrapCalling,
@@ -110,6 +111,10 @@ export default function App() {
   const hydrateAuth = useAuthStore((s) => s.hydrate);
   const hydrateLanguage = useLanguageStore((s) => s.hydrate);
   const hydrateOnboarding = useOnboardingStore((s) => s.hydrate);
+  const hydrateFunnel = useAuthFunnelStore((s) => s.hydrate);
+  const funnelHydrated = useAuthFunnelStore((s) => s.hydrated);
+  const hydrateLocation = useLocationStore((s) => s.hydrate);
+  const locationHydrated = useLocationStore((s) => s.hydrated);
   const { palette, barStyle } = useThemeMode();
   const language = useLanguageStore((s) => s.language);
   const navigationTheme = useMemo(
@@ -219,6 +224,11 @@ export default function App() {
           withTimeout(hydrateAuth(), 4000, 'hydrateAuth'),
           withTimeout(hydrateLanguage(), 4000, 'hydrateLanguage'),
           withTimeout(hydrateOnboarding(), 4000, 'hydrateOnboarding'),
+          // Hydrated here, under the branded splash, so the navigator never mounts before its
+          // start route (funnel stage / saved location) is known — that used to make AppNavigator
+          // paint a second "Fa" splash right before the welcome screen.
+          withTimeout(hydrateFunnel(), 4000, 'hydrateFunnel'),
+          withTimeout(hydrateLocation(), 4000, 'hydrateLocation'),
         ]);
       } catch (error) {
         // A hanging/failing storage module must not block startup or become a
@@ -271,13 +281,10 @@ export default function App() {
         else cleanup();
       })
       .catch(() => undefined);
-    // First ask of the journey: read the real OS status and, when we still have a say, offer the
-    // sheet (which triggers the system dialog). Deferred one frame past the login hand-off so the
-    // sheet does not fight the home screen's first paint.
-    const askTimer = setTimeout(() => askForNotificationPermission('sign-in'), 900);
+    // Notification permission is asked from the Home screen (every app open, skipped when already
+    // granted) rather than here, so signing in never pops the sheet over the language/location step.
     return () => {
       active = false;
-      clearTimeout(askTimer);
       stopPush?.();
     };
   }, [isAuthenticated]);
@@ -289,6 +296,10 @@ export default function App() {
   const wasAuthenticated = useRef(isAuthenticated);
   const [serviceabilityGateExpired, setServiceabilityGateExpired] = useState(false);
   const [navigatorEverMounted, setNavigatorEverMounted] = useState(false);
+  // Bounded fallback for the funnel/location hydration gate below: a hung storage module must not
+  // strand the splash forever.
+  const [hydrateGateExpired, setHydrateGateExpired] = useState(false);
+  const hydrateGateResolved = locationHydrated && funnelHydrated;
 
   // A cold start must not flash the home page before the session's own position is known. The
   // coverage gate therefore waits for two things to settle: the first silent fix attempt of this
@@ -328,10 +339,10 @@ export default function App() {
     serviceabilityStatus === 'unserviceable';
   // The navigator is the fall-through surface, so this mirrors the render order below.
   // Android and iOS can grant "allow once", which is revoked when the app leaves the foreground.
-  // The check fires while the branded splash is still up, so the system prompt, the first fix and
-  // the coverage read settle inside the splash window (layer 1/2) and Home mounts with a usable
-  // origin the moment the splash ends. The ask is bounded: a refusal settles the gate and the app
-  // proceeds to its normal denied-location surface.
+  // This runs while the branded splash is still up and only *silently* refreshes an already-granted
+  // fix — it never spends the OS permission dialog. The first prompt belongs to the location
+  // primer (LocationScreen's "Allow location access"), so signing in never pops the OS dialog on the
+  // language screen before the user reaches that page.
   const permissionAsk = useRef<'idle' | 'asking' | 'settled'>('idle');
   const [permissionSettled, setPermissionSettled] = useState(false);
   useEffect(() => {
@@ -341,7 +352,7 @@ export default function App() {
       return;
     }
     permissionAsk.current = 'asking';
-    void requestAndRefreshLocation()
+    void refreshLiveLocation(false)
       .catch(() => undefined)
       .finally(() => {
         permissionAsk.current = 'settled';
@@ -353,9 +364,16 @@ export default function App() {
     ready &&
     minSplashDone &&
     permissionSettled &&
+    (hydrateGateResolved || hydrateGateExpired) &&
     !coldStartOffline &&
     !holdForServiceability &&
     !coverageBlocked;
+
+  useEffect(() => {
+    if (hydrateGateResolved || hydrateGateExpired) return;
+    const timer = setTimeout(() => setHydrateGateExpired(true), 3000);
+    return () => clearTimeout(timer);
+  }, [hydrateGateResolved, hydrateGateExpired]);
 
   useEffect(() => {
     if (!holdForServiceability) return;

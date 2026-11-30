@@ -1041,10 +1041,11 @@ Entry is `Onboarding` on first launch; for a returning signed-out user the persi
 stage decides (`useAuthFunnelStore`, key `faazio:funnel:stage`): `auth` → `Login` (phone step),
 `location` → `Location`, `home` (or no stage stored, i.e. pre-funnel guests) → `MainTabs`. When
 authenticated, entry is `Location` if `useLocationStore.status === 'idle'` (never asked / no
-origin), otherwise `MainTabs`. The authenticated branch waits for the persisted location to hydrate
-(3 s bound) so a returning user with no origin is not stranded on an empty Home tab;
-`denied`/`blocked` still open `MainTabs` with the Home nudge banner. The signed-out branch waits
-for the same bound on the funnel stage. Decided in `AppNavigator.tsx` from
+origin), otherwise `MainTabs`. Both the funnel stage and the location are hydrated in the app root
+(`App.tsx`) under the branded splash (4 s `withTimeout`), and the navigator is not mounted until they
+settle (3 s hard fallback), so a returning user with no origin is not stranded on an empty Home tab
+and `AppNavigator` no longer paints its own "Fa" splash before the first route;
+`denied`/`blocked` still open `MainTabs` with the Home nudge banner. Decided in `AppNavigator.tsx` from
 `useAuthStore.isAuthenticated` + the hydrated onboarding, funnel and location stores.
 
 **Sign-in funnel (mandatory skip path).** `Onboarding` **Skip** / **Get Started** reset the stack to
@@ -2129,8 +2130,9 @@ coverage read is `failed`, not `unserviceable`, so a network failure cannot lock
 `LocationScreen` awaits the same check before navigating, and only a settled `serviceable` advances
 (a `failed`/`unknown` result returns to the picker instead of guessing).
 
-`AppNavigator` is location-aware on an authenticated cold start: it waits for
-`useLocationStore.hydrate()` (3 s bound) and routes `status === 'idle'` to `Location` (primer) and
+`AppNavigator` is location-aware on an authenticated cold start. The app root hydrates
+`useLocationStore` (and the funnel) under the branded splash before the navigator mounts, so
+`AppNavigator` routes `status === 'idle'` to `Location` (primer) and
 `ready`/`denied`/`blocked` to `MainTabs` only when coverage is serviceable (otherwise the app-level
 coverage page owns the screen). Consent is explicit and primed: `LocationScreen` shows a
 pre-permission primer card whose "Allow location access" CTA calls `requestAndRefreshLocation()`

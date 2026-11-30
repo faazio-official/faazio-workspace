@@ -59,7 +59,7 @@ const PIN_W = ms(60);
 const PIN_H = (PIN_W * 120) / 100;
 
 /** Big red balloon pin. Its pointed tip is the exact map centre — the confirm coordinate. */
-function DeliveryBalloon() {
+export function DeliveryBalloon() {
   return (
     <Svg viewBox="0 0 100 120" width={PIN_W} height={PIN_H}>
       <Path

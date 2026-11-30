@@ -266,7 +266,7 @@ flowchart TD
 | Manual picker | **Use my current location** | Request GPS again |
 | Manual picker | **Try again** (on error) | Retry the place search |
 | Manual picker | Place suggestion row | Resolve address, verify coverage, continue |
-| Confirming | **Delivering to …** card | Shows the chosen address while checking coverage |
+| Confirming | **Delivering to …** card | Shows the chosen address while checking coverage, over a live tilted street map with the red balloon pin at the confirmed point |
 
 ### Pin your delivery point (map)
 
@@ -725,11 +725,12 @@ The app reads the phone's real notification setting instead of firing the OS dia
 |---|---|
 | Allow notifications | Raise the OS permission dialog (only when the OS will still show it) |
 | Open settings | OS notification settings for Faazio — the only way back after a denial |
-| Not now | Dismiss; re-asked at most every 3 days (14 days after a denial) |
+| Not now | Dismiss; on the next app open on Home it is asked again, while business-moment asks keep a 3-day (14-day after a denial) cooldown |
 
-Asked 0.9 s after sign-in, on order confirmed (receipt step) and on prescription submitted. Already
-granted → nothing appears, the push token just re-registers. Foreground return after granting in
-Settings registers the token and closes the sheet.
+Asked on every app open while **Home** is showing (unless notifications are already granted, in which
+case nothing appears and the push token just re-registers), plus on order confirmed (receipt step) and
+on prescription submitted. Foreground return after granting in Settings registers the token and closes
+the sheet.
 
 ---
 
@@ -1503,6 +1504,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.63 | 30 Nov 2026 | **The duplicate "Fa" splash before the welcome screen is gone, and notifications are asked on Home.** The app root now hydrates the funnel stage and location under the branded splash and only mounts the navigator once they settle, so `AppNavigator` no longer paints a second **Fa / Product of FA CREATORS** screen right before **Onboarding**. Notification permission is now checked every time the app opens while **Home** is showing: if alerts are not granted the sheet's OS dialog is raised on each launch; if granted, nothing appears. The old 0.9 s-after-sign-in ask is removed. No routes or buttons changed. |
 | 1.61 | 30 Nov 2026 | **The banner poster is now positioned by hand instead of blind centre-crop.** Uploading a poster on **Growth → Banners** opens a crop dialog with a frame locked to the hero's 7:2 shape — the admin **drags** the picture to move it and **slides / scrolls** to zoom, so only the chosen region is uploaded at 1600×457 (WebP). **Adjust crop** reopens the same picture, and the **Preview** card shows the exact 7:2 fit before publishing. No mobile screens, routes or buttons changed. |
 | 1.60 | 30 Nov 2026 | **Blood requests broadcast to a district, not a hand-picked donor.** The **Ask Blood** sheet is now one form — blood group, a searchable **District** dropdown (district master), **Patient name**, and a **Contact number** with a fixed `+91` prefix and a **Same as my login number** checkbox — and the donor search/result step is gone. Posting notifies every customer in that district, the board keeps listing active *and* expired requests, and the request page's **Call** dials `tel:+91…` through the native dialer. The `BLOOD_REQUEST_NEW` notification opens the request itself, or the board when the payload has no id. |
 | 1.59 | 30 Nov 2026 | **Pharma's banner now fuses with its header exactly like Mart.** The published `pharma/home` SDUI hero is still the first scrolling row below the pinned search header, but while it is live the header drops its rounded bottom and a Pharma-teal backdrop continues the header gradient behind the poster, so header + banner read as one rounded-bottom band. The wrapper fetches the `pharma` layout itself (same as `mart`) so it knows when a hero is live instead of the band self-polling. No routes or buttons changed. |

@@ -28,8 +28,9 @@ interface NotificationPermissionSheetState {
   status: NotificationPermissionState;
   busy: boolean;
   /** Read the real OS status first: granted re-syncs the token silently, undetermined/denied opens
-   * the sheet (respecting the cooldown) so the customer gets the dialog or the Settings route. */
-  ask: (moment?: NotificationAskMoment) => Promise<void>;
+   * the sheet (respecting the cooldown) so the customer gets the dialog or the Settings route.
+   * `force` skips the cooldown — used for the "ask on every app open while Home shows" trigger. */
+  ask: (moment?: NotificationAskMoment, options?: { force?: boolean }) => Promise<void>;
   /** Primary action: system dialog when the OS will still show it, Settings when it will not. */
   grant: () => Promise<void>;
   openSettings: () => Promise<void>;
@@ -66,7 +67,7 @@ export const useNotificationPermissionStore = create<NotificationPermissionSheet
   status: 'undetermined',
   busy: false,
 
-  ask: async (moment = 'sign-in') => {
+  ask: async (moment = 'sign-in', options) => {
     if (get().visible) return;
     const status = await readNotificationPermission();
     if (status === 'granted') {
@@ -75,7 +76,7 @@ export const useNotificationPermissionStore = create<NotificationPermissionSheet
       return;
     }
     if (status === 'unavailable') return;
-    if (await withinCooldown(status)) return;
+    if (!options?.force && (await withinCooldown(status))) return;
     await markAsked();
     set({ visible: true, moment, status });
   },
@@ -114,6 +115,9 @@ export const useNotificationPermissionStore = create<NotificationPermissionSheet
 }));
 
 /** Fire-and-forget ask for business moments (order confirmed, prescription submitted). */
-export function askForNotificationPermission(moment: NotificationAskMoment): void {
-  void useNotificationPermissionStore.getState().ask(moment);
+export function askForNotificationPermission(
+  moment: NotificationAskMoment,
+  options?: { force?: boolean },
+): void {
+  void useNotificationPermissionStore.getState().ask(moment, options);
 }

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { neutral } from '@/theme/brandTokens';
 import { SHADOW_COLOR } from '@/theme/tokens';
-import { View, StyleSheet, Pressable, Image, ScrollView, Platform, KeyboardAvoidingView, Animated, Easing, Linking, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, Pressable, Image, ScrollView, Platform, KeyboardAvoidingView, Animated, Linking, ActivityIndicator } from 'react-native';
 import { hs, vs, ms, wp, hp } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,7 +15,6 @@ import {
   Search,
   X,
 } from 'lucide-react-native';
-import Svg, { Path, Circle } from 'react-native-svg';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import locationAccessPageImg from '@/assets/location_access_page.webp';
 import AppTextInput from '@/components/AppTextInput';
@@ -33,20 +32,21 @@ import { useAuthStore } from '@/state/authStore';
 import { useAuthFunnelStore } from '@/state/authFunnelStore';
 import { parentRamp } from '@/theme/brandTokens';
 import { semantic } from '@/theme/brandTokens';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { DeliveryBalloon } from '@/components/shared/PinLocationPicker';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Location'>;
 
 /**
- * The real map behind the onboarding loader instead of the old hand-drawn street art.
+ * The real map behind the onboarding loader instead of a hand-drawn street art or a flat static
+ * snapshot.
  *
  * Cost and call discipline:
  * - No `googleMapId` is passed, so Android serves the load from the unlimited Maps SDK SKU rather
  *   than the billed Dynamic Maps SKU (which only triggers when a cloud map ID is used).
- * - Android renders it in `liteMode`: a single static bitmap, not a GL map, so there are no gesture
- *   handlers, no marker/POI hit-testing and no tile churn behind a screen shown for ~1.5 s.
+ * - A tight street-level camera with a `pitch` gives the tilted 3D view and street names, so the
+ *   confirmed point lands on the actual street/building rather than a featureless bitmap.
  * - iOS uses MapKit (the default provider), which is not a Google request at all.
- * - Every interactive prop is off, so the preview cannot be panned away from the confirmed point.
+ * - Every interactive prop is off, so the preview cannot be panned/tilted away from the point.
  * - A null origin mounts nothing, so there is no map load at all.
  */
 function LoaderMapPreview({ origin }: { origin: { latitude: number; longitude: number } | null }) {
@@ -57,167 +57,27 @@ function LoaderMapPreview({ origin }: { origin: { latitude: number; longitude: n
       <MapView
         style={StyleSheet.absoluteFill}
         provider={isAndroid ? PROVIDER_GOOGLE : undefined}
-        liteMode={isAndroid}
         mapType="standard"
-        initialRegion={{
-          latitude: origin.latitude,
-          longitude: origin.longitude,
-          latitudeDelta: 0.0035,
-          longitudeDelta: 0.0035,
+        initialCamera={{
+          center: origin,
+          pitch: 45,
+          heading: 0,
+          zoom: 17,
+          altitude: 900,
         }}
         scrollEnabled={false}
         zoomEnabled={false}
         rotateEnabled={false}
-        pitchEnabled={false}
         toolbarEnabled={false}
         showsCompass={false}
-        showsBuildings={false}
+        showsBuildings
         showsIndoors={false}
         showsTraffic={false}
         showsUserLocation={false}
         showsMyLocationButton={false}
-        showsPointsOfInterests={false}
+        showsPointsOfInterests
       />
     </View>
-  );
-}
-
-function PulsingLocator() {
-  const ring1Anim = useRef(new Animated.Value(0)).current;
-  const ring2Anim = useRef(new Animated.Value(0)).current;
-  const reduceMotion = useReducedMotion();
-
-  useEffect(() => {
-    if (reduceMotion) {
-      ring1Anim.setValue(1);
-      ring2Anim.setValue(1);
-      return;
-    }
-    const loop1 = Animated.loop(
-      Animated.timing(ring1Anim, { toValue: 1, duration: 2200, useNativeDriver: true })
-    );
-    const loop2 = Animated.loop(
-      Animated.timing(ring2Anim, { toValue: 1, duration: 2200, useNativeDriver: true })
-    );
-    loop1.start();
-    const delay = setTimeout(() => loop2.start(), 700);
-    return () => { loop1.stop(); loop2.stop(); clearTimeout(delay); };
-  }, [ring1Anim, ring2Anim, reduceMotion]);
-
-  const ring1Scale = ring1Anim.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1.4] });
-  const ring1Opacity = ring1Anim.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0] });
-  const ring2Scale = ring2Anim.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1.1] });
-  const ring2Opacity = ring2Anim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-
-  return (
-      <View style={{ width: ms(224), height: ms(224), alignItems: 'center', justifyContent: 'center' }}>
-        <Animated.View
-          style={{
-            position: 'absolute',
-            width: ms(112),
-            height: ms(112),
-            borderRadius: ms(56),
-            borderWidth: 4,
-            borderColor: 'rgba(16,185,129,0.3)',
-            backgroundColor: 'rgba(16,185,129,0.05)',
-            transform: [{ scale: ring1Scale }],
-            opacity: ring1Opacity,
-          }}
-        />
-        <Animated.View
-          style={{
-            position: 'absolute',
-            width: ms(112),
-            height: ms(112),
-            borderRadius: ms(56),
-            borderWidth: 2,
-            borderColor: 'rgba(52,211,153,0.4)',
-            transform: [{ scale: ring2Scale }],
-            opacity: ring2Opacity,
-          }}
-        />
-        <View
-          style={{
-            width: ms(48),
-            height: ms(48),
-            borderRadius: ms(24),
-            backgroundColor: 'rgba(16,185,129,0.2)',
-            alignItems: 'center',
-            justifyContent: 'center',
-            shadowColor: semantic.success,
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.15,
-            shadowRadius: 12,
-            elevation: 6,
-          }}
-        >
-          <View
-            style={{
-              width: ms(24),
-              height: ms(24),
-              borderRadius: ms(12),
-              backgroundColor: semantic.success,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <View style={{ width: ms(10), height: ms(10), borderRadius: ms(5), backgroundColor: neutral.card }} />
-          </View>
-        </View>
-      </View>
-  );
-}
-
-function BouncingPin() {
-  const bounceAnim = useRef(new Animated.Value(0)).current;
-  const reduceMotion = useReducedMotion();
-  useEffect(() => {
-    if (reduceMotion) {
-      bounceAnim.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bounceAnim, {
-          toValue: 1,
-          duration: 800,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(bounceAnim, {
-          toValue: 0,
-          duration: 800,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [bounceAnim, reduceMotion]);
-
-  const translateY = bounceAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-14, -28],
-  });
-
-  return (
-    <Animated.View
-      style={{
-        position: 'absolute',
-        top: vs(-10),
-        transform: [{ translateY }],
-      }}
-    >
-      <Svg viewBox="0 0 100 120" width={ms(56)} height={ms(64)}>
-        <Path
-          d="M 50,115 C 50,115 20,75 12,58 C 4,40 10,12 40,4 C 70,-4 92,10 92,34 C 92,54 75,75 50,115 Z"
-          fill={neutral.ink}
-        />
-        <Circle cx="50" cy="38" r="14" fill={neutral.card} />
-        <Circle cx="50" cy="38" r="7" fill={semantic.success} />
-      </Svg>
-    </Animated.View>
   );
 }
 
@@ -402,7 +262,7 @@ export function LocationScreen({ navigation }: Props) {
         }
         navigation.navigate('MainTabs');
       })();
-    }, 1500);
+    }, 5000);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -741,10 +601,10 @@ export function LocationScreen({ navigation }: Props) {
         <Animated.View style={[styles.loaderContainer, { opacity: loaderFade }]}>
           <LoaderMapPreview origin={loaderOrigin} />
 
-          <View style={styles.loaderLocatorArea}>
-            <View style={styles.locatorBox}>
-              <PulsingLocator />
-              <BouncingPin />
+          {/* Red balloon fixed at the map centre — the confirmed point — matching the pin-drop page. */}
+          <View pointerEvents="none" style={styles.centrePin}>
+            <View style={styles.pinLift}>
+              <DeliveryBalloon />
             </View>
           </View>
 
@@ -1008,21 +868,27 @@ resultsHeader: {
     backgroundColor: neutral.surface,
     position: 'relative',
   },
-  loaderLocatorArea: {
-    flex: 1,
+  centrePin: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: vs(64),
-    zIndex: 10,
+    zIndex: 5,
   },
-  locatorBox: {
-    width: ms(224),
-    height: ms(224),
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
+  // Half the balloon height lifts the box so its bottom edge (the tip) sits on the map centre.
+  pinLift: {
+    width: ms(60),
+    height: (ms(60) * 120) / 100,
+    transform: [{ translateY: -((ms(60) * 120) / 100) / 2 }],
   },
   loaderCardArea: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     width: '100%',
     paddingHorizontal: hs(20),
     paddingBottom: SPACE.LIST_BOTTOM,

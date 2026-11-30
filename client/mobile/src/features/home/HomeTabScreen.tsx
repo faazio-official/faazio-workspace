@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { neutral, parentRamp } from '@/theme/brandTokens';
-import { StyleSheet, View, TouchableOpacity, StatusBar, Linking } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, StatusBar, Linking, AppState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { hs, vs, ms } from '@/utils/responsive';
@@ -40,6 +40,7 @@ import type { SubAppId } from '@/state/uiStore';
 import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
+import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import type { CategoryRailItem } from '@/services/categoryRail';
 import { useLocationStore } from '@/state/locationStore';
 import { revealNavBar } from '@/hooks/useAutoHideNavBar';
@@ -74,6 +75,25 @@ export function HomeTabScreen({ navigation }: Props) {
     (locationStatus === 'denied' ||
       locationStatus === 'blocked' ||
       (!permissionGranted && locationStatus !== 'ready'));
+
+  // Notifications: whenever the app opens on Home, check the OS status and offer the permission ask
+  // if it is not granted yet. `force` bypasses the store cooldown so a not-yet-granted user is asked
+  // on every launch; an already-granted user is skipped inside the store (silent token sync only).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => askForNotificationPermission('sign-in', { force: true }), 600);
+    };
+    ask();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') ask();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      sub.remove();
+    };
+  }, []);
 
   // The Home header sits on the blue gradient, so the status-bar icons must be
   // light while this tab is focused. Restore dark icons when it blurs.

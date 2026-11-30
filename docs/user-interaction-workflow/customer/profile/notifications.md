@@ -67,11 +67,15 @@ latter is the call surface).
   notifications** (this raises the OS dialog); `denied` → **Open settings** (`Linking.openSettings()`,
   the only route back, since Android 13+/iOS never re-show the dialog); `unavailable` (build without
   a native Firebase app) → nothing.
-- Ask moments: 900 ms after sign-in / session restore (`App.tsx`), order confirmed
-  (`CartView` step `RECEIPT`), prescription submitted (`PrescriptionOrderConfirmedView`).
-- Cooldown, so it never nags: re-shown at most every 3 days while undetermined, every 14 days after a
-  denial (`faazio.notification-permission.last-asked`). Permission granted in OS Settings is picked up
-  on the next foreground (`resync`), which registers the token and closes the sheet.
+- Ask moments: on **every app open while Home is showing** (`HomeTabScreen` mount + `AppState`
+  `active`, `askForNotificationPermission('sign-in', { force: true })`) — a not-yet-granted user is
+  asked on each launch (`force` bypasses the cooldown), an already-granted user is skipped inside the
+  store (silent token sync only). Also order confirmed (`CartView` step `RECEIPT`), prescription
+  submitted (`PrescriptionOrderConfirmedView`) — those keep the cooldown.
+- Cooldown, so business-moment asks never nag: re-shown at most every 3 days while undetermined,
+  every 14 days after a denial (`faazio.notification-permission.last-asked`). Permission granted in
+  OS Settings is picked up on the next foreground (`resync`), which registers the token and closes
+  the sheet.
 
 ## Known gaps
 
