@@ -10,6 +10,11 @@ export interface AppRefreshControlProps {
   onRefresh: () => void;
   /** Shift the spinner below an overlay header (Android). */
   progressViewOffset?: number;
+  /**
+   * Android only. False while the current gesture began mid-list, so a fling that reaches the top is
+   * not read as a pull — see `usePullToRefreshGate`.
+   */
+  enabled?: boolean;
   accessibilityLabel?: string;
 }
 
@@ -32,11 +37,13 @@ export function AppRefreshControl({
   ...rest
 }: AppRefreshControlProps & Omit<RefreshControlProps, 'refreshing' | 'onRefresh'>) {
   // The pull is gesture-only, so the "toing" is its audible confirmation. Wrapped here so every
-  // surface that pulls to reload gets it without repeating the call.
+  // surface that pulls to reload gets it without repeating the call. This is the only caller of
+  // `onRefresh` — never fire it from a scroll handler — and a pull already in flight is ignored.
   const handleRefresh = React.useCallback(() => {
+    if (refreshing) return;
     playRefreshToing();
     onRefresh();
-  }, [onRefresh]);
+  }, [onRefresh, refreshing]);
 
   return (
     <RefreshControl

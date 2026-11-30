@@ -15,7 +15,10 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
   top, mirroring Home. It is not mounted in the fixed header.
 - **Pharma** — the first scroll row of the Pharma feed (below the pinned search bar); scrolls
   behind the header and returns at the top, mirroring Home.
-- **Food** — below `FoodHeader`, above the category rail (unchanged).
+- **Food** — below `FoodHeader`, above the category rail, flush: while a promo is published the
+  header drops its foot padding and the search row its bottom margin (`flushBottom`), and the
+  poster loses its top inset (`flushTop`), so no gap band shows between them. With no published
+  promo the header keeps its normal breathing room.
 
 ## Steps
 
@@ -34,7 +37,8 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
    network call); `LOCK_OVERLAY` keeps it so the banner dims with "Offer ended" and the tap is
    disabled; a not-yet-started hero never blocks a live one.
 4. `SduiHeroCard` draws the poster (`media.url`). A new-style banner is image-only, so it takes the
-   **art-only** path: the poster fills the frame at 16:10 with no scrim, copy column or CTA. Legacy
+   **art-only** path: the poster fills the edge-to-edge frame at 7:2 with no scrim, copy column or CTA.
+   Legacy
    widgets that still carry copy (eyebrow, headline, body, coupon) render that copy over a scrim and
    one action. A countdown shows only while the window is open, computed against the server clock —
    a changed device clock cannot keep an ended offer up.

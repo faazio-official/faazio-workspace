@@ -6,6 +6,7 @@ import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
+import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { foodTheme } from '../constants/theme';
@@ -55,6 +56,7 @@ const RestaurantGrid = memo(function RestaurantGrid({
   onRefresh,
 }: RestaurantGridProps) {
   const [sort, setSort] = useState<RestaurantSort>('nearest');
+  const refreshGate = usePullToRefreshGate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [gridY, setGridY] = useState<number | null>(null);
@@ -162,10 +164,16 @@ const RestaurantGrid = memo(function RestaurantGrid({
         contentContainerStyle={{ paddingBottom: vs(104) - vs(8) }}
         keyboardShouldPersistTaps="handled"
         onScroll={onScroll}
+        onScrollBeginDrag={refreshGate.onScrollBeginDrag}
+        onScrollEndDrag={refreshGate.onScrollEndDrag}
         scrollEventThrottle={16}
         refreshControl={
           onRefresh ? (
-            <AppRefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} />
+            <AppRefreshControl
+              enabled={refreshGate.enabled}
+              refreshing={Boolean(refreshing)}
+              onRefresh={onRefresh}
+            />
           ) : undefined
         }
       />

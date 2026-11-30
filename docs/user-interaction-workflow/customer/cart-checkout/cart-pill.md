@@ -8,9 +8,9 @@
 ## What it is
 
 One durable cart (`inventory.carts`) is shared by Mart, Food and Pharma, and every line is tagged
-with the vertical (`app`) and the vendor (`storeId`) that sells it. A compact pill hugging the
-bottom-right corner sits just above the bottom bar and shows how many units belong to the surface
-you are looking at. Tapping it opens `Cart` with that surface's scope, so checkout shows only those
+with the vertical (`app`) and the vendor (`storeId`) that sells it. A right-aligned capsule the
+height of the bottom navbar (`FLOATING_NAV.BAR_H`, same capsule radius and shadow) sits just above
+the bottom bar and shows how many units belong to the surface you are looking at. Tapping it opens `Cart` with that surface's scope, so checkout shows only those
 lines. The sub-app header cart button, the Mart vendor page's basket button and the product-detail
 cart button open the same scoped cart, not the all-lines one.
 

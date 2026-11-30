@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
 import { neutral, parentRamp } from '@/theme/brandTokens';
+import { RADIUS } from '@/theme/tokens';
 import type { SduiWidget } from '@/services/api/sduiLayout';
 import { heroExpired, resolveHeroTarget } from './heroResolver';
 
@@ -24,9 +25,9 @@ function mmss(remainingMs: number): string {
 }
 
 /**
- * SDUI promo hero (schema 1.2, `HERO_PROMO_BANNER`). One 16:9 photo with the
- * authored copy over it and one action. It renders for every banner surface
- * (Home, Mart, Food, Pharma), so nothing here is sub-app specific.
+ * SDUI promo hero (schema 1.2, `HERO_PROMO_BANNER`). One poster, full-bleed edge to edge, with the
+ * authored copy over it and one action. It renders for every banner surface (Home, Mart, Food,
+ * Pharma), so nothing here is sub-app specific.
  *
  * A widget is tappable only when its deep link resolves to a route the app can
  * honour; anything else renders the copy with no button rather than a dead CTA.
@@ -103,7 +104,6 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
           <ImageBackground
             source={{ uri: widget.media.url }}
             style={styles.card}
-            imageStyle={styles.cardImage}
             resizeMode="cover"
           >
             <View style={styles.scrim}>{body}</View>
@@ -131,12 +131,16 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
 export default SduiHeroCard;
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: hs(16), paddingTop: vs(8) },
+  wrap: { paddingTop: vs(8) },
   wrapFlush: { paddingTop: 0 },
-  card: { borderRadius: ms(14), overflow: 'hidden', backgroundColor: neutral.ink },
+  card: {
+    overflow: 'hidden',
+    backgroundColor: neutral.ink,
+    borderBottomLeftRadius: RADIUS.xl,
+    borderBottomRightRadius: RADIUS.xl,
+  },
   cardPressed: { opacity: 0.92 },
-  cardImage: { borderRadius: ms(14) },
-  artOnly: { width: '100%', aspectRatio: 16 / 10, backgroundColor: neutral.ink },
+  artOnly: { width: '100%', aspectRatio: 7 / 2, backgroundColor: neutral.ink },
   plain: { backgroundColor: parentRamp.deep },
   scrim: { backgroundColor: 'rgba(15, 23, 42, 0.52)' },
   content: {

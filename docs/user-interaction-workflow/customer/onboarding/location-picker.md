@@ -80,7 +80,16 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
    `source: 'pinned'` for a picked area, `source: 'gps'` for the GPS path — and moves to `loader`.
    A picked place is reverse-geocoded once so the origin carries its `postalCode`/district/region.
 5. After a short confirmation dwell, the screen navigates to `MainTabs` only when
-   `status === 'ready'` and the origin is not `(0, 0)`. Otherwise it returns to `manual` with an error.
+   `status === 'ready'` and the origin is not `(0, 0)` — the same `selectOrigin` guard the feeds
+   use. Otherwise it returns to `manual` with an error.
+   - **The loader backdrop** is a real map preview of the confirmed point
+     (`LoaderMapPreview` in `LocationScreen.tsx`), not the old hand-drawn street art: a
+     `react-native-maps` `MapView` with every gesture disabled and no `googleMapId`, so Android
+     serves it from the unlimited Maps SDK SKU (Dynamic Maps billing only starts with a cloud map
+     ID) and iOS uses MapKit; Android additionally renders it in `liteMode` (one static bitmap, no
+     GL map). It mounts only when the stored origin is usable, so no map load happens for a
+     `(0, 0)` sentinel. Inside it, the pulsing locator rings and bouncing pin mark the centre, above
+     them the "Delivering to" card.
    - **Guest:** after a confirmed origin the funnel is complete — `useAuthFunnelStore` is set to
      `home` and the screen navigates to `MainTabs`, skipping the authenticated serviceability
      check (the coverage store returns `unknown` without a session). The stored stage means a

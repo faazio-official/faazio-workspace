@@ -46,8 +46,11 @@
    the images collapse once the feed passes a small scroll threshold and return only within a few px
    of the top, each animating once via `withTiming`, with a dead-band between the edges — so a
    slight or held scroll (micro-jitter) leaves them untouched and they never flicker. The labels and
-   rail reclaim the space in the same beat, and the feed lifts by the same art height so its first
-   row always meets the header's bottom edge instead of leaving a blank band below the sector row.
+   rail reclaim the space in the same beat, and the feed closes the same art height inside its own
+   **content** (a top spacer in `HomeView`) so its first row always meets the header's bottom edge
+   instead of leaving a blank band below the sector row. The feed's frame never moves: translating
+   the scroll view under a resting finger changes the touch coordinate Android's `RecyclerView`
+   reads from, which returns as a phantom `onScroll` delta and re-triggers the art latch.
    The Mart sub-app header pins its rail the same
    way. On the same gesture the floating **bottom nav slides down on scroll-down and back in on
    scroll-up** (`hooks/useAutoHideNavBar.ts`); the sub-app (Mart/Pharma/Food) navs do the same, and
@@ -59,7 +62,9 @@
    layout jump when chips arrive.
 10. Pull-to-refresh (`AppRefreshControl`) on the body re-fetches the feed and bumps the shared
    `refreshStore` `home` counter, which also re-fetches the sibling header category rail
-   (`HeaderCategoryRail` → `usePagedRail`). Stale rows stay visible while the spinner runs; a failed
+   (`HeaderCategoryRail` → `usePagedRail`). It only counts as a pull when the finger touched down
+   with the feed already at the top (`usePullToRefreshGate`): a fling back to the top stops cleanly
+   without a spinner. Stale rows stay visible while the spinner runs; a failed
    rail fetch keeps the already-loaded chips (only an `app` scope change clears them) and logs the
    failure in dev.
 11. If the rail has never loaded and the fetch fails, `HeaderCategoryRail` renders a single **Retry**

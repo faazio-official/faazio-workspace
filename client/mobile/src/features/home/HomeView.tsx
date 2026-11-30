@@ -1,7 +1,7 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SPACE } from '@/theme/spacing';
-import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { homeSections } from '@data/home/sections';
 import type { HomeSectionKind } from '@data/home/sections';
@@ -11,6 +11,8 @@ import type { StoreRecord } from '@data/directory/stores';
 import type { SubAppId } from '@/state/uiStore';
 import { gateway } from '@/services/api/GatewayClient';
 import { useHomeFeed } from './hooks/useHomeFeed';
+import { SECTOR_ART_H } from './hubHeader';
+import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { useCartStore } from '@/state/cartStore';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
@@ -57,6 +59,8 @@ interface HomeViewProps {
   viewportH: SharedValue<number>;
   /** Top padding so the first section sits flush below the expanded (overlay) header. */
   contentPaddingTop: number;
+  /** 0 = sector artwork shown, 1 = collapsed. Drives the content-top spacer, never the frame. */
+  artProgress: SharedValue<number>;
 }
 
 interface HomeRow {
@@ -79,6 +83,7 @@ export default function HomeView({
   collapseCap,
   viewportH,
   contentPaddingTop,
+  artProgress,
 }: HomeViewProps) {
   /**
    * Cards read their own cart line (`useCartLineQuantity`), so this screen does NOT subscribe to the
@@ -156,22 +161,37 @@ export default function HomeView({
   // made content travel faster than the finger (the "surge" while panning down).
   const DAMPING = 1.0;
 
-  // Pull-to-refresh must be a pull, not a fling. A fast swipe to the top rubber-bands past the top
-  // and the native control fires onRefresh, which used to reload the feed mid-gesture. We only
-  // honour a refresh that started with the finger already at the top: a fling that reaches the top
-  // began mid-list, so its drag never arms this.
-  const pullArmed = useRef(false);
+  // The collapsing sector artwork shrinks the header by SECTOR_ART_H, and that gap is closed inside
+  // the list's CONTENT (the spacer below), never by translating the FlatList. Moving the scrollable's
+  // frame changes the local touch coordinate Android's RecyclerView reads, which comes back through
+  // onScroll as a phantom delta and re-triggers the art latch while a finger rests on the screen.
+  const collapsedHeaderH = Math.max(0, contentPaddingTop - SECTOR_ART_H);
+  const headerSpacerH = contentPaddingTop - collapsedHeaderH;
+  const headerSpacerStyle = useAnimatedStyle(
+    () => ({ height: headerSpacerH * (1 - artProgress.value) }),
+    [headerSpacerH],
+  );
+
+  // Pull-to-refresh must be a pull, not a fling: a swipe that reaches the top mid-gesture must not
+  // reload the feed. The shared gate disables the native control for that gesture; this ref rejects
+  // the pull anyway if the JS state update landed a frame late.
+  const refreshGate = usePullToRefreshGate();
   const guardedRefresh = useCallback(() => {
-    if (!pullArmed.current) return;
-    pullArmed.current = false;
+    if (!refreshGate.atTopOnDragStart.current) return;
     refresh();
-  }, [refresh]);
+  }, [refresh, refreshGate.atTopOnDragStart]);
 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (e) => {
       const y = e.contentOffset.y;
       const dy = y - scrollY.value;
       scrollY.value = y;
+
+      // Bottom rubber-band: the last content px is reached, so further travel is the spring, not a
+      // scroll. Feeding it to `clamp`/the nav bar flips the header and the bottom bar on a bounce
+      // the user never asked for.
+      const maxY = e.contentSize.height - e.layoutMeasurement.height;
+      if (maxY > 0 && y >= maxY - 0.5) return;
 
       if (y <= 0) {
         // The feed is at (or overscrolled past) the top, so the header must end fully expanded.
@@ -265,22 +285,20 @@ export default function HomeView({
       style={styles.list}
       contentContainerStyle={[
         styles.content,
-        { paddingTop: contentPaddingTop, paddingBottom: SPACE.LIST_BOTTOM + tabBarClearance },
+        { paddingTop: collapsedHeaderH, paddingBottom: SPACE.LIST_BOTTOM + tabBarClearance },
       ]}
       data={rows}
       keyExtractor={(item) => item.id}
+      ListHeaderComponent={<Animated.View style={headerSpacerStyle} />}
       renderItem={renderItem}
       showsVerticalScrollIndicator={false}
       onScroll={scrollHandler}
       scrollEventThrottle={16}
-      onScrollBeginDrag={(e) => {
-        pullArmed.current = e.nativeEvent.contentOffset.y <= 0;
-      }}
-      onScrollEndDrag={() => {
-        if (scrollY.value > 0) pullArmed.current = false;
-      }}
+      onScrollBeginDrag={refreshGate.onScrollBeginDrag}
+      onScrollEndDrag={refreshGate.onScrollEndDrag}
       refreshControl={
         <AppRefreshControl
+          enabled={refreshGate.enabled}
           refreshing={refreshing}
           onRefresh={guardedRefresh}
           progressViewOffset={contentPaddingTop}
@@ -290,7 +308,6 @@ export default function HomeView({
       maxToRenderPerBatch={10}
       windowSize={10}
       updateCellsBatchingPeriod={30}
-      removeClippedSubviews={true}
       ListEmptyComponent={emptyState}
     />
   );

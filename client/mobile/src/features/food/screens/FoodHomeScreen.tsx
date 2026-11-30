@@ -29,7 +29,7 @@ import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
 import { gateway } from '@/services/api/GatewayClient';
-import { SduiHeroBand, useSduiScreenLayout } from '@/components/sdui';
+import { SduiHeroBand, selectHeroWidget, useSduiScreenLayout } from '@/components/sdui';
 import Button from '@/components/Button';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
@@ -142,6 +142,10 @@ export function FoodHomeScreen({ navigation }: Props) {
     if (!feed) return null;
     const specials = feed.specials.filter((d) => dishMatches(dietFilter, d));
     const mind = feed.topFoods.filter((f) => venueMatches(dietFilter, f));
+    // Published promo for this screen: the header drops its foot gap so the poster meets it flush.
+    const hasHero = sdui.layout
+      ? selectHeroWidget(sdui.layout.widgets, Date.now() + sdui.clockOffset) !== null
+      : false;
     return (
       <>
         <Animated.View entering={FadeIn.duration(260)}>
@@ -150,12 +154,13 @@ export function FoodHomeScreen({ navigation }: Props) {
             onSearch={() => openSearch()}
             locationLabel={districtName ?? 'All India'}
             theme={sdui.layout?.header_theme}
+            flushBottom={hasHero}
           />
         </Animated.View>
         <Animated.View entering={FadeIn.duration(260)}>
           <SduiHeroBand
             vertical="food"
-            style={styles.heroWrap}
+            flushTop
             layout={sdui.layout}
             clockOffset={sdui.clockOffset}
             onCoupon={(code) =>
@@ -171,9 +176,11 @@ export function FoodHomeScreen({ navigation }: Props) {
             onVenue={(venue) => void openVenue((venue as { id: string }).id)}
           />
         </Animated.View>
-        <Animated.View entering={FadeInDown.duration(340)} style={styles.categoryRailWrap}>
+        {/* Plain (non-animated) block: a layout entry inside the FlashList header starts the rail
+            offset under the hero at opacity 0 and leaves it invisible if that entry is interrupted. */}
+        <View style={styles.categoryRailWrap}>
           <FoodCategoryRail />
-        </Animated.View>
+        </View>
         <Animated.View entering={FadeInDown.duration(360)}>
           <View style={styles.sectionHeaderWrap}>
             <SectionHeader title="Today's Special Near You" />
@@ -296,10 +303,6 @@ const styles = StyleSheet.create({
   errorButton: {
     marginTop: 20,
     alignSelf: 'stretch',
-  },
-  heroWrap: {
-    paddingHorizontal: hs(12),
-    marginTop: SPACE.BLOCK,
   },
   categoryRailWrap: {
     marginTop: SPACE.BLOCK,

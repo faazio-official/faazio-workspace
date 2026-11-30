@@ -26,7 +26,8 @@
    profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
 5. Product tap → `ProductDetail`.
 6. Pull-to-refresh is available on the drill-in body (`AppRefreshControl`): one pull re-runs both
-   `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). Category chips
+   `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). A pull only
+   counts when the drag began at the top (`usePullToRefreshGate`). Category chips
    are not server-cached, so they update instantly. Stale rows stay visible while the spinner runs.
 
 ## State

@@ -1,4 +1,4 @@
-import { useLocationStore } from '../locationStore';
+import { selectOrigin, useLocationStore } from '../locationStore';
 
 const KARAIL = { latitude: 10.9254, longitude: 79.838 };
 const CHENNAI = { latitude: 13.0827, longitude: 80.2707 };
@@ -179,5 +179,38 @@ describe('locationStore — device fix vs active location', () => {
     expect(s.activeLocation?.address).toBe('Lalgudi');
     expect(s.deviceFix?.latitude).toBe(KARAIL.latitude);
     expect(s.status).toBe('ready');
+  });
+});
+
+describe('locationStore — selectOrigin guard (loader confirm gate + map mount)', () => {
+  const active = (latitude: number, longitude: number) => ({
+    latitude,
+    longitude,
+    address: 'Test address',
+    source: 'pinned' as const,
+    updatedAt: 0,
+  });
+
+  it('returns the confirmed point once the origin is ready', () => {
+    useLocationStore.getState().setActiveLocation({ coordinates: CHENNAI, address: 'Anna Nagar', source: 'pinned' });
+    expect(selectOrigin(useLocationStore.getState())).toEqual({
+      latitude: CHENNAI.latitude,
+      longitude: CHENNAI.longitude,
+    });
+  });
+
+  it('rejects the (0, 0) "no fix yet" sentinel so no map is loaded for it', () => {
+    useLocationStore.setState({ status: 'ready', activeLocation: active(0, 0) });
+    expect(selectOrigin(useLocationStore.getState())).toBeNull();
+  });
+
+  it('keeps a legitimate single zero (equator / prime meridian)', () => {
+    useLocationStore.setState({ status: 'ready', activeLocation: active(0, 79.838) });
+    expect(selectOrigin(useLocationStore.getState())).toEqual({ latitude: 0, longitude: 79.838 });
+  });
+
+  it('returns null while the origin is not ready', () => {
+    useLocationStore.setState({ status: 'loading', activeLocation: active(CHENNAI.latitude, CHENNAI.longitude) });
+    expect(selectOrigin(useLocationStore.getState())).toBeNull();
   });
 });

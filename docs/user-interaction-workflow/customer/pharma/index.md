@@ -20,7 +20,7 @@
 - `PharmaScreen` loads `fetchPharmaSections` (`GET /sdui/pharma`), `fetchStores('PHARMA')`,
   coupons (`GET /coupons?app=PHARMA`), and server discounts (`GET /promo/active-discounts`).
 - Pull-to-refresh on the Pharma home feed (`AppRefreshControl`) re-runs `usePharmaFeed`
-  (`{ feed, refreshing, refresh }`). A failed read keeps the current rails and stops the spinner —
+  (`{ feed, refreshing, refresh }`), and only when the drag began at the top (`usePullToRefreshGate`). A failed read keeps the current rails and stops the spinner —
   it never fabricates or blanks. The underlying 300 s Valkey cache means a pull can return the same
   doc until the key lapses (see [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md)).
 - `MedicalShopDetailsScreen` loads `getStore` + products.

@@ -1,6 +1,5 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { neutral } from '@/theme/brandTokens';
-import { semanticTint } from '@/theme/brandTokens';
 import { SHADOW_COLOR } from '@/theme/tokens';
 import { View, StyleSheet, Pressable, Image, ScrollView, Platform, KeyboardAvoidingView, Animated, Easing, Linking, ActivityIndicator } from 'react-native';
 import { hs, vs, ms, wp, hp } from '@/utils/responsive';
@@ -16,13 +15,8 @@ import {
   Search,
   X,
 } from 'lucide-react-native';
-import Svg, {
-  Path,
-  Circle,
-  Line,
-  G,
-  Rect,
-} from 'react-native-svg';
+import Svg, { Path, Circle } from 'react-native-svg';
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import locationAccessPageImg from '@/assets/location_access_page.webp';
 import AppTextInput from '@/components/AppTextInput';
 import AppText from '@/components/AppText';
@@ -33,7 +27,7 @@ import {
 } from '@/hooks/usePlaceAutocomplete';
 import { requestAndRefreshLocation, useLiveOrigin } from '@/hooks/useLiveLocation';
 import { isLocationServicesEnabled, reverseGeocode } from '@/services/location';
-import { useLocationStore } from '@/state/locationStore';
+import { selectOrigin, useLocationStore } from '@/state/locationStore';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useAuthStore } from '@/state/authStore';
 import { useAuthFunnelStore } from '@/state/authFunnelStore';
@@ -43,34 +37,48 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Location'>;
 
-function StreetMapSVG() {
+/**
+ * The real map behind the onboarding loader instead of the old hand-drawn street art.
+ *
+ * Cost and call discipline:
+ * - No `googleMapId` is passed, so Android serves the load from the unlimited Maps SDK SKU rather
+ *   than the billed Dynamic Maps SKU (which only triggers when a cloud map ID is used).
+ * - Android renders it in `liteMode`: a single static bitmap, not a GL map, so there are no gesture
+ *   handlers, no marker/POI hit-testing and no tile churn behind a screen shown for ~1.5 s.
+ * - iOS uses MapKit (the default provider), which is not a Google request at all.
+ * - Every interactive prop is off, so the preview cannot be panned away from the confirmed point.
+ * - A null origin mounts nothing, so there is no map load at all.
+ */
+function LoaderMapPreview({ origin }: { origin: { latitude: number; longitude: number } | null }) {
+  if (!origin) return null;
+  const isAndroid = Platform.OS === 'android';
   return (
-    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} viewBox="0 0 500 700">
-      <Rect width="100%" height="100%" fill={neutral.surface} />
-      <Path d="M -20,100 C 100,120 180,60 300,110 L 500,150 L 500,-50 L -20,-50 Z" fill={parentRamp.tint} />
-      <Rect x={250} y={30} width={120} height={80} rx={16} fill={semanticTint.success} opacity={0.8} />
-      <Rect x={-40} y={480} width={180} height={150} rx={24} fill={semanticTint.success} opacity={0.6} />
-      <Rect x={280} y={550} width={200} height={180} rx={24} fill={semanticTint.success} opacity={0.6} />
-      <G stroke={neutral.surfaceAlt} strokeWidth={6} strokeLinecap="round">
-        <Line x1={-50} y1={200} x2={500} y2={200} />
-        <Line x1={-50} y1={360} x2={500} y2={360} stroke={neutral.surfaceAlt} strokeWidth={12} />
-        <Line x1={-50} y1={520} x2={500} y2={520} />
-        <Line x1={80} y1={-50} x2={80} y2={900} />
-        <Line x1={240} y1={-50} x2={240} y2={900} stroke={neutral.surfaceAlt} strokeWidth={10} />
-        <Line x1={400} y1={-50} x2={400} y2={900} />
-      </G>
-      <G stroke={neutral.surface} strokeWidth={3} strokeLinecap="round">
-        <Line x1={-50} y1={120} x2={500} y2={120} />
-        <Line x1={-50} y1={280} x2={500} y2={280} />
-        <Line x1={-50} y1={440} x2={500} y2={440} />
-        <Line x1={-50} y1={600} x2={500} y2={600} />
-        <Line x1={160} y1={-50} x2={160} y2={900} />
-        <Line x1={320} y1={-50} x2={320} y2={900} />
-        <Line x1={460} y1={-50} x2={460} y2={900} />
-      </G>
-      <Path d="M -50,60 Q 180,320 500,480" fill="none" stroke={neutral.surfaceAlt} strokeWidth={6} />
-      <Path d="M -50,300 C 150,150 350,450 500,280" fill="none" stroke={neutral.surfaceAlt} strokeWidth={5} />
-    </Svg>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <MapView
+        style={StyleSheet.absoluteFill}
+        provider={isAndroid ? PROVIDER_GOOGLE : undefined}
+        liteMode={isAndroid}
+        mapType="standard"
+        initialRegion={{
+          latitude: origin.latitude,
+          longitude: origin.longitude,
+          latitudeDelta: 0.0035,
+          longitudeDelta: 0.0035,
+        }}
+        scrollEnabled={false}
+        zoomEnabled={false}
+        rotateEnabled={false}
+        pitchEnabled={false}
+        toolbarEnabled={false}
+        showsCompass={false}
+        showsBuildings={false}
+        showsIndoors={false}
+        showsTraffic={false}
+        showsUserLocation={false}
+        showsMyLocationButton={false}
+        showsPointsOfInterests={false}
+      />
+    </View>
   );
 }
 
@@ -345,6 +353,13 @@ export function LocationScreen({ navigation }: Props) {
   const slideAnim = useRef(new Animated.Value(0)).current;
   const loaderFade = useRef(new Animated.Value(0)).current;
   const cardAnim = useRef(new Animated.Value(0)).current;
+  const storedActive = useLocationStore((s) => s.activeLocation);
+  // The loader map is centred on the confirmed point; a missing or (0, 0) origin mounts no map at all.
+  const loaderOrigin = useMemo(() => {
+    if (!storedActive) return null;
+    if (storedActive.latitude === 0 && storedActive.longitude === 0) return null;
+    return { latitude: storedActive.latitude, longitude: storedActive.longitude };
+  }, [storedActive]);
 
   useEffect(() => {
     if (step !== 'loader') return;
@@ -352,13 +367,9 @@ export function LocationScreen({ navigation }: Props) {
     const timer = setTimeout(() => {
       void (async () => {
         const state = useLocationStore.getState();
-        const active = state.activeLocation;
         // A valid origin needs both axes; (0, 0) is the "no fix yet" sentinel, while a single
         // legitimate zero (equator/prime meridian) must not be rejected.
-        const confirmed =
-          state.status === 'ready' &&
-          active != null &&
-          !(active.latitude === 0 && active.longitude === 0);
+        const confirmed = selectOrigin(state) != null;
         if (!confirmed) {
           if (cancelled) return;
           // Never advance on a location we could not confirm — send the user back to pick one.
@@ -728,7 +739,7 @@ export function LocationScreen({ navigation }: Props) {
 
       {step === 'loader' && (
         <Animated.View style={[styles.loaderContainer, { opacity: loaderFade }]}>
-          <StreetMapSVG />
+          <LoaderMapPreview origin={loaderOrigin} />
 
           <View style={styles.loaderLocatorArea}>
             <View style={styles.locatorBox}>

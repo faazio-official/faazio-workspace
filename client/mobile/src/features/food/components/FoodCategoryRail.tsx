@@ -118,6 +118,9 @@ const styles = StyleSheet.create({
   rail: {
     flexGrow: 0,
     flexShrink: 0,
+    // Icon + gap + one label line: keeps the rail a real, measurable block inside the FlashList
+    // header instead of collapsing to a zero-height strip; a two-line label still grows it.
+    minHeight: ms(60) + vs(6) + ms(15),
   },
   content: {
     paddingHorizontal: hs(12),

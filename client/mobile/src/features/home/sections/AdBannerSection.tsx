@@ -5,7 +5,6 @@ import { SduiHeroBand } from '@/components/sdui';
 import { AppGradient } from '@/components/shared/AppGradient';
 import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { neutral, parentRamp } from '@/theme/brandTokens';
-import { vs } from '@/utils/responsive';
 import type { SectionProps } from './common';
 
 /** Solid Faazio blue behind the poster, then a smooth fade into the white feed. */
@@ -52,7 +51,6 @@ const styles = StyleSheet.create({
   band: {
     marginTop: -SECTOR_ART_H,
     paddingTop: SECTOR_ART_H,
-    paddingBottom: vs(12),
   },
 });
 

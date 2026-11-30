@@ -216,12 +216,10 @@ export function HomeTabScreen({ navigation }: Props) {
     transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
   }));
 
-  // The feed lifts by the same art height, so its first row always meets the header's bottom edge.
-  // Without it the header releases `SECTOR_ART_H` (blue band + pinned rows) while the feed's top
-  // padding stays at the expanded height, leaving a blank band below the sector row.
-  const feedLiftStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
-  }));
+  // The feed's top gap is closed inside the list CONTENT (HomeView's header spacer), not by
+  // translating the feed's frame here: moving the scrollable under a resting finger changes the
+  // local touch coordinate Android's RecyclerView reads from, which returns as a phantom onScroll
+  // delta and re-triggers the art latch. See HomeView's `headerSpacerStyle`.
 
   // Slide exactly the top block (location row + its gaps) out of view; the pinned search bar then
   // sits at the status-bar inset. Independent of the sector row, so it stays correct as the art
@@ -348,7 +346,7 @@ export function HomeTabScreen({ navigation }: Props) {
         </Animated.View>
       </Animated.View>
 
-      <Animated.View style={[styles.viewport, feedLiftStyle]}>
+      <View style={styles.viewport}>
         <HomeView
           onLaunchSubApp={handleLaunchSubApp}
           onProductClick={handleProductClick}
@@ -360,8 +358,9 @@ export function HomeTabScreen({ navigation }: Props) {
           collapseCap={collapseCap}
           viewportH={viewportH}
           contentPaddingTop={stackH}
+          artProgress={sectorArtProgress}
         />
-      </Animated.View>
+      </View>
 
       {/* Common cart: every line across Mart / Food / Pharma, in the teal anchor. */}
       <SectorCartPill count={commonCartCount} tone="COMMON" dock="tabs" onPress={handleOpenCommonCart} />

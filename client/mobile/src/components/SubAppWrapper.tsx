@@ -342,7 +342,6 @@ export default function SubAppWrapper({
   const headerHeroBanner = showHeaderHero ? (
     <SduiHeroBand
       vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
-      style={styles.headerHeroSlot}
       layout={subAppId === 'FA_MART' ? martSdui.layout : undefined}
       clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : undefined}
       backdrop={martHeroLive ? <MartHeroBackdrop /> : undefined}
@@ -588,10 +587,6 @@ const styles = StyleSheet.create({
   viewport: {
     flex: 1,
     backgroundColor: '#ffffff',
-  },
-  /** Bottom breathing room for the SDUI hero when it renders inside the header band. */
-  headerHeroSlot: {
-    paddingBottom: vs(12),
   },
   /** Mart banner backdrop: fills the hero band and rounds only its bottom two corners. */
   martHeroBackdrop: {

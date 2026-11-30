@@ -13,6 +13,7 @@ import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
+import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { ReportIssueButton } from '@/components/shared/ReportIssueButton';
 import type { CategoryApp, Product } from '@data/types';
@@ -119,6 +120,7 @@ export function CategoryDrillInPanel({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [sectionOffsets, setSectionOffsets] = useState<Record<string, number>>({});
+  const refreshGate = usePullToRefreshGate();
   const handleSectionLayout = useCallback((id: string, y: number) => {
     setSectionOffsets((prev) => ({ ...prev, [id]: y }));
   }, []);
@@ -200,8 +202,11 @@ export function CategoryDrillInPanel({
     contentContainerStyle={styles.bodyContent}
     showsVerticalScrollIndicator={false}
     keyboardShouldPersistTaps="handled"
+    onScrollBeginDrag={refreshGate.onScrollBeginDrag}
+    onScrollEndDrag={refreshGate.onScrollEndDrag}
     refreshControl={
       <AppRefreshControl
+        enabled={refreshGate.enabled}
         refreshing={treeRefreshing}
         onRefresh={handleRefresh}
       />

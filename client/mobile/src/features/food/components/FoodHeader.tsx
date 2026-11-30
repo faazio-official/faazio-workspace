@@ -17,6 +17,8 @@ interface FoodHeaderProps {
   locationLabel?: string;
   /** SDUI `header_theme`: tints the native header surface + search bar to match the hero. */
   theme?: SduiHeaderTheme;
+  /** A promo hero renders directly below: drop the header's foot gap so the poster meets it. */
+  flushBottom?: boolean;
 }
 
 /**
@@ -27,7 +29,13 @@ interface FoodHeaderProps {
  * When an SDUI layout is live it also renders the location + search row in the payload's
  * `header_theme` colours, so the top of the screen matches the published banner.
  */
-const FoodHeader = memo(function FoodHeader({ onBack, onSearch, locationLabel, theme }: FoodHeaderProps) {
+const FoodHeader = memo(function FoodHeader({
+  onBack,
+  onSearch,
+  locationLabel,
+  theme,
+  flushBottom,
+}: FoodHeaderProps) {
   const insets = useSafeAreaInsets();
   const themed = theme !== undefined;
 
@@ -37,6 +45,7 @@ const FoodHeader = memo(function FoodHeader({ onBack, onSearch, locationLabel, t
         styles.container,
         { paddingTop: insets.top + vs(8) },
         theme ? { backgroundColor: theme.background_hex } : null,
+        flushBottom ? styles.containerFlush : null,
       ]}
     >
       <View style={styles.row}>
@@ -64,7 +73,7 @@ const FoodHeader = memo(function FoodHeader({ onBack, onSearch, locationLabel, t
 
       {theme ? (
         <TouchableOpacity
-          style={[styles.searchRow, { backgroundColor: theme.search_bar_bg_hex }]}
+          style={[styles.searchRow, { backgroundColor: theme.search_bar_bg_hex }, flushBottom ? styles.searchRowFlush : null]}
           onPress={onSearch}
           activeOpacity={0.85}
           accessibilityRole="button"
@@ -91,6 +100,7 @@ const styles = StyleSheet.create({
     paddingBottom: vs(10),
     backgroundColor: foodTheme.background,
   },
+  containerFlush: { paddingBottom: 0 },
   row: {
     minHeight: vs(72),
     flexDirection: 'row',
@@ -130,6 +140,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(14),
     marginBottom: vs(8),
   },
+  searchRowFlush: { marginBottom: 0 },
   location: {
     color: '#FFFFFF',
     fontWeight: '600',

@@ -12,7 +12,7 @@ import { ArrowRight, ShoppingCart } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { countLabel } from '@/utils/cartScope';
 import { CART_PILL_TONES, type CartPillTone } from '@/theme/cartPill';
-import { FLOATING_NAV, GUTTER } from '@/theme/spacing';
+import { FLOATING_NAV } from '@/theme/spacing';
 import { hs, ms, vs } from '@/utils/responsive';
 
 export type CartPillDock = 'tabs' | 'screen';
@@ -71,7 +71,7 @@ const SectorCartPill = memo(function SectorCartPill({
         accessibilityLabel={`${count} ${count === 1 ? 'item' : 'items'} in cart. View cart`}
       >
         <View style={[styles.iconWrap, { backgroundColor: colors.soft }]}>
-          <ShoppingCart color={colors.ink} size={ms(14)} />
+          <ShoppingCart color={colors.ink} size={ms(20)} />
         </View>
         <AppText style={[styles.count, { color: colors.ink }]} numberOfLines={1}>
           {countLabel(count)}
@@ -79,7 +79,7 @@ const SectorCartPill = memo(function SectorCartPill({
         <AppText style={[styles.cta, { color: colors.ink }]} numberOfLines={1}>
           Order Now
         </AppText>
-        <ArrowRight color={colors.ink} size={ms(13)} />
+        <ArrowRight color={colors.ink} size={ms(18)} />
       </TouchableOpacity>
     </Animated.View>
   );
@@ -90,38 +90,38 @@ export default SectorCartPill;
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    right: GUTTER,
+    right: FLOATING_NAV.MARGIN,
     zIndex: 40,
     alignItems: 'flex-end',
   },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: hs(6),
-    height: vs(36),
-    paddingLeft: hs(4),
-    paddingRight: hs(10),
-    borderRadius: 18,
+    gap: hs(8),
+    height: FLOATING_NAV.BAR_H,
+    paddingLeft: hs(8),
+    paddingRight: hs(18),
+    borderRadius: FLOATING_NAV.BAR_H / 2,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 12,
   },
   iconWrap: {
-    width: vs(28),
-    height: vs(28),
-    borderRadius: 14,
+    width: vs(42),
+    height: vs(42),
+    borderRadius: vs(21),
     alignItems: 'center',
     justifyContent: 'center',
   },
   count: {
-    fontSize: ms(13),
+    fontSize: ms(18),
     fontWeight: '800',
     letterSpacing: 0.2,
   },
   cta: {
-    fontSize: ms(12),
+    fontSize: ms(15),
     fontWeight: '700',
     letterSpacing: 0.2,
   },

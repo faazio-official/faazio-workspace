@@ -37,6 +37,7 @@ import { usePharmaFeed } from './hooks/usePharmaFeed';
 import { usePharmaStores } from './hooks/usePharmaStores';
 import PharmaHomeSkeleton from './components/skeletons/PharmaHomeSkeleton';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
+import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { DonorDashboard } from './blood-donor/DonorDashboard';
 import { useOrdersStore, type PlacedOrder } from '@/state/ordersStore';
 import { brandRamp } from '@/theme/brandTokens';
@@ -130,6 +131,7 @@ export function PharmaScreen({
   const { feed, refreshing, refresh } = usePharmaFeed();
   const { stores, source: storesSource } = usePharmaStores();
   // Hide the Pharma sub-app bottom nav while its feeds scroll, mirroring the hub header.
+  const refreshGate = usePullToRefreshGate();
   const onNavScroll = useNavBarScrollHandler();
 
   // History tab: real orders (in-session + durable `GET /orders`) filtered to Pharma, newest first.
@@ -367,10 +369,16 @@ export function PharmaScreen({
         showsVerticalScrollIndicator={false}
         bounces={false}
         onScroll={onNavScroll}
+        onScrollBeginDrag={refreshGate.onScrollBeginDrag}
+        onScrollEndDrag={refreshGate.onScrollEndDrag}
         scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset }}
         refreshControl={
-          <AppRefreshControl refreshing={refreshing} onRefresh={refresh} />
+          <AppRefreshControl
+            enabled={refreshGate.enabled}
+            refreshing={refreshing}
+            onRefresh={refresh}
+          />
         }
       >
         {headerBanner}
