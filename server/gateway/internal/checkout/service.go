@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
-	"github.com/faazio/server/gateway/internal/directory"
 	"github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/platform/taxmath"
 	"github.com/faazio/server/gateway/internal/pricing"
 	"github.com/jackc/pgx/v5"
@@ -401,7 +401,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 		// Active hours gate (0155): MART / FOOD / PHARMA refuse an instant order outside the seller's
 		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
-		if !directory.StoreOpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
+		if !storehours.OpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
 		taxLines = append(taxLines, taxmath.Line{

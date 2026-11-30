@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -623,37 +623,10 @@ func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, a
 
 // sellerStoreColumns is the shared projection for vendor writes (CreateStore/UpdateStore/SetStoreFee).
 // The pin is included so the portal can tell whether a shop is routable and pre-fill its picker.
-// StoreOpenNow reports whether a store is inside its active hours. open/close are local IST clocks
-// (HH:MM, migration 0155); a close earlier than open means an overnight window (20:00–02:00). A
-// malformed or missing window is treated as open so a data gap never blackholes an order.
+// StoreOpenNow reports whether a store is inside its active hours (migration 0155). The rule lives in
+// platform/storehours so checkout enforces exactly what the store cards render.
 func StoreOpenNow(open, close string, now time.Time) bool {
-	openM, okOpen := clockMinutes(open)
-	closeM, okClose := clockMinutes(close)
-	if !okOpen || !okClose || openM == closeM {
-		return true
-	}
-	ist, err := time.LoadLocation("Asia/Kolkata")
-	if err != nil {
-		ist = time.FixedZone("IST", 5*3600+1800)
-	}
-	local := now.In(ist)
-	nowM := local.Hour()*60 + local.Minute()
-	if openM < closeM {
-		return nowM >= openM && nowM < closeM
-	}
-	return nowM >= openM || nowM < closeM
-}
-
-func clockMinutes(clock string) (int, bool) {
-	if len(clock) != 5 || clock[2] != ':' {
-		return 0, false
-	}
-	h, errH := strconv.Atoi(clock[:2])
-	m, errM := strconv.Atoi(clock[3:])
-	if errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
-		return 0, false
-	}
-	return h*60 + m, true
+	return storehours.OpenNow(open, close, now)
 }
 
 const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''), coalesce(s.state_code,''),
