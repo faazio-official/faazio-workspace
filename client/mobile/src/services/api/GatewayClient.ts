@@ -750,6 +750,10 @@ export interface SellerApplicationVendor {
   fssaiNumber?: string;
   fssaiCertKey?: string;
   fssaiCertAssetId?: string;
+  /** PHARMA drug-selling licence (number + object key), stored on its own columns. */
+  drugLicenseNumber?: string;
+  drugLicenseCertKey?: string;
+  drugLicenseCertAssetId?: string;
   /** Public shop-front gallery (AVIF keys + media ids, parallel arrays). */
   photoKeys?: string[];
   photoAssetIds?: string[];

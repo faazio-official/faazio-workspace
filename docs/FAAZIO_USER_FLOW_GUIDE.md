@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.52 |
+| Version | 1.55 |
 | Date | 29 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -512,7 +512,7 @@ The cart is a single wizard used from any sub-app and from the Cart tab. The rea
 
 ### Scoped cart pills
 
-Every line in the one shared cart carries its vertical and vendor. A compact pill hugging the bottom-right corner shows the units for the surface you are on and opens the cart scoped to it:
+Every line in the one shared cart carries its vertical and vendor. A right-aligned capsule the height of the bottom navbar shows the units for the surface you are on and opens the cart scoped to it:
 
 | Where | Pill colour | Counts | Opens Cart with |
 |---|---|---|---|
@@ -861,7 +861,8 @@ The customer app also contains the seller application wizard. On approval the ap
 flowchart TD
   START["Sell with us"] --> STATUS{"Already applied?"}
   STATUS -->|"No"| STEP1["Step 1 Business account<br/>owner, shop, category,<br/>photo, shop pin"]
-  STATUS -->|"Under review"| REVIEW["Under-review screen"]
+  STATUS -->|"Under review"| REVIEW["Under-review screen<br/>submitted shop summary<br/>+ licence status"]
+  STATUS -->|"Rejected"| REJECT["Rejected card<br/>reason + What to fix"]
   STATUS -->|"Active seller"| ACTIVE["Active seller screen<br/>Open seller app / portal"]
   STEP1 -->|"Next"| STEP2["Step 2 Owner PAN & licence<br/>payout bank, passbook"]
   STEP2 --> BACK["Back to business account"]
@@ -869,6 +870,8 @@ flowchart TD
   STEP2 -->|"Submit"| REVIEW
   REVIEW -->|"Admin requested a document"| DOCREQ["Requested document card<br/>Capture & upload"]
   DOCREQ --> REVIEW
+  REJECT -->|"Fix in the seller portal"| PORTAL["Portal /seller/stores<br/>or /seller/settings<br/>(sign-in)"]
+  REJECT -->|"Correct the fields below<br/>and submit again"| STEP1
 ```
 
 | Area | Controls |
@@ -881,7 +884,8 @@ flowchart TD
 | Shop number | `+91` as plain inline text at the start of the field (no separate box) + 10 national digits (digits only, capped at 10); label left-aligned like every other field; with a **Same as owner number** tick below it: ticked copies the owner number and keeps them in step, with the field read-only |
 | Shop location | **Pin your shop** full-screen map: tap the map / drag the pin onto the shop door, search the address, or **Use my current location**; sets state, district and the customer-visible map position |
 | Submit | **Back to business account** returns to step 1; the large **Submit** button is always enabled — if fields are missing it shows a red inline message naming what to fill in (no OTP signature step and no agreement tick-boxes) |
-| Post-submit | Under-review status; on approval open the seller app / portal |
+| Post-submit | Under-review card listing the submitted shop (Shop, Category, Licence number + document state, Address, Phone, Submitted date) with Application ID, Contract and Compliance; on approval open the seller app / portal |
+| Rejected | Rejection reason + compliance note, a **What to fix** list for each blank submitted field (licence number, licence document, shop address, shop photo, owner PAN), and **Fix in the seller portal** → the portal page that edits the first failing field (`/seller/stores` for shop/licence, `/seller/settings` for PAN) after sign-in |
 | Requested document | If an admin taps **Request** on a KYC row, this screen shows "Faazio has requested you to upload your <document>" with **Capture & upload** — the applicant uploads and the request clears |
 
 ---
@@ -1011,7 +1015,7 @@ flowchart TD
 |---|---|
 | `/seller/orders/[id]` | Orders board → order row |
 | `/seller/order-history` | Orders / dashboard |
-| `/seller/products/new` | Products → **Add product** |
+| `/seller/products/new` | Products → **Add product** (one page: Category → Basics → Pack & price → Compliance & stock) |
 | `/seller/products/[id]/edit` | Products → edit |
 | `/seller/products/trash` | Products → trash |
 | `/seller/fee-history` | Platform fee page → history (page no longer in the menu) |
@@ -1074,7 +1078,7 @@ flowchart TD
 
 | Workflow | Steps / controls |
 |---|---|
-| Add product | Products → **New** → fill details → upload media → Save |
+| Add product | Products → **New** → one page: Category, Basics, Pack & price, Compliance & stock → Submit for review |
 | Edit product | Products → row → **Edit** → save |
 | Trash | Products → **Trash** → restore or delete forever |
 | Menu creation (Food) | Menu → section → leaf sub-category → dish + photo → **Publish / Draft** |
@@ -1082,7 +1086,7 @@ flowchart TD
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
 | Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
-| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster (auto-cropped to 16:10) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
+| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster (auto-cropped to 7:2, 1600×457) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
 ## 3.5 District admin console
@@ -1472,8 +1476,15 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.58 | 30 Nov 2026 | **A rejected Sell with us application resubmits in place.** Submitting again from the rejected card now rewrites the applicant's own REJECTED application (`Repo.matchRejectedApplication` in `CreateExtended` — match by account, phone or contact email), returns it to **Under review**, clears the rejection reason, keeps the rejection history, and replaces the old shops and documents (the shop gallery is inherited when none is re-sent). Previously the second submit collided with the contact-email unique index and failed with `409 email_taken`. |
+| 1.57 | 30 Nov 2026 | Sell with us, after submitting: the **under-review card** now lists the application exactly as the gateway stored it — **Shop**, **Category**, **Licence** (FSSAI / drug licence per category, with *document attached* or *document missing*), **Address**, **Phone** and the **Submitted** date, above the existing Application ID / Contract / Compliance rows. A **rejected** application shows the moderator's reason, the compliance note when validation failed, a **What to fix** list naming each submitted field that is actually blank (licence number, licence document, shop address, shop photo, owner PAN), and **Fix in the seller portal**, which opens the portal at the page that edits the first failing field (`/seller/stores` or `/seller/settings`) after sign-in. |
+| 1.56 | 30 Nov 2026 | **No white gap between the Food header and its banner.** While a promo is published for **Food**, the search bar drops its bottom margin and `FoodHeader` its foot padding, and the poster loses its top inset, so the SDUI banner meets the header flush edge to edge (the header keeps normal breathing room when no promo is live). No screens, routes or buttons changed. |
+| 1.55 | 30 Nov 2026 | **The cart pill is the height of the bottom navbar.** The pill grew from a 36 px badge to a full bottom-bar-height capsule (same `FLOATING_NAV.BAR_H`), with a larger icon, count and **Order Now** label, the same capsule radius and navbar shadow, right-aligned with the navbar's own screen-edge margin on Home, Mart, Food and Pharma. It still hugs its content and stays right-aligned. No routes or behaviour changed. |
 | 1.54 | 29 Nov 2026 | **No white safe-area strip at the bottom of the app.** The customer root is now fully edge-to-edge — each screen's own background reaches the bottom edge instead of a fixed white band showing below the floating bottom nav. The floating navs, cart pill, pay/cart footers and the offline page add the real device inset themselves, so they stay the same distance above the gesture bar. No screen, route or button changes. |
+| 1.55 | 30 Nov 2026 | **Scrolling back to the top no longer pulls a refresh.** On the customer Home, Food, Pharma and category drill-in surfaces the pull-to-refresh control is only armed when the finger touched down with the list already at the top (`usePullToRefreshGate`), so a fling into the top edge stops cleanly — no spinner, no reload, no "toing". A deliberate second pull at the top refreshes as before. |
+| 1.54 | 30 Nov 2026 | **The Home feed no longer moves its scroll frame.** When the **Mart / Food / Pharma** sector images collapse, the reclaimed height is now closed inside the feed's own content (a top spacer) instead of by translating the `FlatList`: moving the scroll view under a resting finger changed the touch coordinate Android's `RecyclerView` reads from, which came back as a phantom `onScroll` delta and could re-trigger the collapse/expand latch mid-gesture. A bottom rubber-band no longer flips the header or the bottom nav. Look, screens and buttons are unchanged. |
 | 1.53 | 29 Nov 2026 | **The Home header no longer jumps on a slight scroll.** Reaching the top used to snap the collapse accumulator to zero in one frame, slamming the location row and the **Mart / Food / Pharma** sector row open — a visible jump. The header now reaches the top smoothly (downward deltas only; the rubber-band spring-back is ignored), and the sector images became a latched, hysteretic toggle (collapse after a small scroll, return only at the top, `withTiming` on each edge) with a dead-band, so a slight/held scroll can no longer make them flicker between hide and show. No screen, route or button changes. |
+| 1.53 | 30 Nov 2026 | **The banner is a full-width strip, half as tall.** The SDUI hero (Home · Mart · Food · Pharma) now runs edge to edge on the x axis — the card's 16 dp gutter, its rounded corners and the Food screen's extra gutter are gone — and its frame is 7:2 instead of 16:10, so the poster is half its previous height. It squares off at the header and rounds its two bottom corners, and no band colour shows below it (the 12 dp foot gap under Home, Mart and Pharma is gone). Super-admin **Banners** previews and normalises uploads at the same 7:2 frame (1600×457 WebP). No screen, route or button changes. |
 | 1.50 | 29 Nov 2026 | **The pin-your-delivery-point map is its own page.** Tapping the Home header location chip now pushes a dedicated **PinLocation** screen (slide-in, own **← Back** header and native back gesture) instead of opening the map as an in-place overlay over the feed. The map, balloon, **Use my location** and **Confirm point** behaviour are unchanged; confirming writes the same `pinned` origin and returns to Home. The saved-address editor still reuses the same map inline. |
 | 1.52 | 29 Nov 2026 | **The cart pill label is "Order Now".** The compact badge reads icon · count · **Order Now** · arrow on Home, Mart, Food and Pharma. No routes or behaviour changed. |
 | 1.51 | 29 Nov 2026 | **The cart pill says "Order all".** The compact badge now reads icon · count · **Order all** · arrow on Home, Mart, Food and Pharma, so the tap target states its action. No routes or behaviour changed. |

@@ -635,17 +635,68 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Is this merchant already an open web enquiry? Match on the normalised phone or the lower-cased
+	// Is this merchant already an open web enquiry, or an application this account is resubmitting
+	// after a rejection? Match on the owner account first, then the normalised phone / lower-cased
 	// email — the same identity rules the old lead link used, now applied at the row level.
 	existingID, inheritedPhotos, err := r.matchOpenInquiry(ctx, tx, s.ContactPhone, s.ContactEmail)
 	if err != nil {
 		return Seller{}, err
 	}
+	resuming := false
+	if existingID == "" {
+		existingID, inheritedPhotos, err = r.matchRejectedApplication(ctx, tx, userID, s.ContactPhone, s.ContactEmail)
+		if err != nil {
+			return Seller{}, err
+		}
+		resuming = existingID != ""
+	}
 	s.Source = "app"
 	s.Status = "PENDING_REVIEW"
 
 	var created Seller
-	if existingID != "" {
+	if resuming {
+		// The corrected application replaces the shops and documents that were under review before,
+		// so the reviewer never sees a duplicate shop. A shop that already went live (a seller
+		// rejected after activation) keeps its row and listings; only pending shops are replaced.
+		// Past compliance checks stay in sellers.compliance_validations as history.
+		for _, q := range []string{
+			`delete from directory.stores where seller_id = $1 and is_live = false`,
+			`delete from sellers.kyc_documents where seller_id = $1`,
+		} {
+			if _, derr := tx.Exec(ctx, q, existingID); derr != nil {
+				return Seller{}, derr
+			}
+		}
+		created, err = scanSeller(tx.QueryRow(ctx, `
+			update sellers.sellers set
+			  user_id = coalesce(nullif($2,''), user_id),
+			  owner_name = $3, gstin = $4, pan = $5, address = $6,
+			  phone = nullif($7,''), contact_email = $8, state_code = $9,
+			  district_code = nullif($10,''), latitude = $11, longitude = $12,
+			  otp_verified = $13, otp_verified_at = $14, status = 'PENDING_REVIEW'::seller_status,
+			  source = 'app', rejection_reason = null,
+			  terms_accepted_at = $15, terms_accepted_ip = $16, terms_accepted_account_id = $17,
+			  partner_agreement_accepted_at = $18, partner_agreement_accepted_ip = $19,
+			  partner_agreement_accepted_account_id = $20,
+			  ip_license_granted_at = $21, ip_license_granted_ip = $22,
+			  ip_license_granted_account_id = $23,
+			  contract_tier = nullif($24,''), rate_card_version = nullif($25,''),
+			  commission_pct = nullif($26,0), settlement_terms = nullif($27,''),
+			  compliance_status = $28, compliance_note = nullif($29,''),
+			  validated_at = $30, validated_by = nullif($31,''),
+			  updated_at = now()
+			 where seller_id = $1
+			 returning `+sellerColumns,
+			existingID, userID, s.OwnerName, s.GSTIN, s.PAN, s.BusinessAddress,
+			s.ContactPhone, s.ContactEmail, s.StateCode, s.DistrictCode, s.Latitude, s.Longitude,
+			s.OTPVerified, otpAt,
+			timeOrNil(s.TermsAcceptedAt), nullIfEmpty(s.TermsAcceptedIP), nullIfEmpty(s.TermsAcceptedAccountID),
+			timeOrNil(s.PartnerAgreementAcceptedAt), nullIfEmpty(s.PartnerAgreementAcceptedIP),
+			nullIfEmpty(s.PartnerAgreementAcceptedAcct),
+			timeOrNil(s.IPLicenseGrantedAt), nullIfEmpty(s.IPLicenseGrantedIP), nullIfEmpty(s.IPLicenseGrantedAccountID),
+			s.ContractTier, s.RateCardVersion, s.CommissionPct, s.SettlementTerms,
+			s.ComplianceStatus, s.ComplianceNote, timeOrNil(s.ValidatedAt), s.ValidatedBy))
+	} else if existingID != "" {
 		created, err = scanSeller(tx.QueryRow(ctx, `
 			update sellers.sellers set
 			  user_id = coalesce(nullif($2,''), user_id),
@@ -804,6 +855,33 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 		   and ((nullif($1,'') is not null and phone = $1)
 		     or (nullif($2,'') is not null and lower(contact_email) = lower($2)))
 		 order by created_at desc limit 1`, phone, email).Scan(&id, &photos)
+	if err != nil {
+		if isNoRows(err) {
+			return "", nil, nil
+		}
+		return "", nil, err
+	}
+	return id, decodeShopPhotos(photos), nil
+}
+
+// matchRejectedApplication finds a rejected application this account is resubmitting, by owner
+// account (the customer-app user) or by contact phone/email. Resubmitting rewrites that row instead
+// of inserting a second application, which the contact-email unique index would refuse.
+func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier, userID, phone, email string) (string, []ShopPhoto, error) {
+	if userID == "" && phone == "" && email == "" {
+		return "", nil, nil
+	}
+	var (
+		id     string
+		photos []byte
+	)
+	err := q.QueryRow(ctx, `
+		select seller_id, shop_photos from sellers.sellers
+		 where status = 'REJECTED'
+		   and ((nullif($1,'') is not null and user_id = $1)
+		     or (nullif($2,'') is not null and phone = $2)
+		     or (nullif($3,'') is not null and lower(contact_email) = lower($3)))
+		 order by updated_at desc limit 1`, userID, phone, email).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil

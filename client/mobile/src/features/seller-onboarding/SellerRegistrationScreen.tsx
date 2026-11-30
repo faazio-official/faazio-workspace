@@ -12,11 +12,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
   Camera,
   ChevronLeft,
+  ExternalLink,
   LocateFixed,
   Store,
   X,
@@ -55,6 +57,9 @@ import {
   type SellerDraft,
 } from './sellerDraft';
 import { DocumentRow, PaperField } from './components/FormControls';
+import { openTrustedUrl } from '@/lib/externalLinks';
+import { WEB_PORTAL_URL } from '@/lib/config';
+import { portalEditPath, submissionChecks, submittedSummary } from './sellerSubmission';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SellWithUs'>;
 
@@ -766,6 +771,23 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   }, []);
 
   const licence = licenceFor(shop);
+  // The application as the gateway stored it: the under-review card lists these rows so the
+  // merchant sees what was submitted, and the rejected card names the fields left blank.
+  const submittedRows = submittedSummary(result);
+  const rejectionChecks = submissionChecks(result);
+  // The portal keeps the licence on the store page and PAN/bank on the profile page; land the
+  // applicant on the page that edits the first failing field.
+  const portalEditUrl = `${WEB_PORTAL_URL}/login?next=${encodeURIComponent(
+    portalEditPath(result),
+  )}`;
+
+  const handleOpenPortalEditor = useCallback(() => {
+    void openTrustedUrl(portalEditUrl).then((opened) => {
+      if (!opened) {
+        Alert.alert('Unable to open', 'Could not open the seller portal link.');
+      }
+    });
+  }, [portalEditUrl]);
 
   return (
     <View style={styles.container}>
@@ -797,6 +819,39 @@ export function SellerRegistrationScreen({ navigation }: Props) {
             <AppText style={styles.statusNoticeBody}>
               {result?.rejectionReason?.trim() ||
                 'Please review your details below and submit again.'}
+            </AppText>
+            {result?.complianceNote?.trim() ? (
+              <AppText style={styles.statusNoticeNote}>
+                {`Verification note: ${result.complianceNote.trim()}`}
+              </AppText>
+            ) : null}
+            {rejectionChecks.length > 0 ? (
+              <View style={styles.reviewCheckList}>
+                <AppText style={styles.reviewCheckHeading}>What to fix</AppText>
+                {rejectionChecks.map((check) => (
+                  <View key={check.key} style={styles.reviewCheckRow}>
+                    <AlertCircle size={ms(14)} color={semantic.danger} strokeWidth={2.4} />
+                    <View style={styles.reviewCheckCopy}>
+                      <AppText style={styles.reviewCheckKey}>{check.key}</AppText>
+                      <AppText style={styles.reviewCheckHint}>{check.hint}</AppText>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            <TouchableOpacity
+              style={styles.portalEditBtn}
+              activeOpacity={0.9}
+              onPress={handleOpenPortalEditor}
+              accessibilityRole="button"
+              accessibilityLabel="Fix these details in the seller portal"
+            >
+              <AppText style={styles.portalEditText}>Fix in the seller portal</AppText>
+              <ExternalLink size={ms(15)} color={semantic.danger} strokeWidth={2.4} />
+            </TouchableOpacity>
+            <AppText style={styles.portalEditNote}>
+              Needs your seller portal login (issued when a shop is approved). No login yet? Fix
+              the fields below and submit again from this app.
             </AppText>
           </View>
         ) : applicationStatus === 'SUSPENDED' ? (
@@ -857,7 +912,15 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 <AppText style={styles.reviewMetaValue}>{result.sellerId}</AppText>
               </View>
             ) : null}
-            {displayedApps.length > 0 ? (
+            {submittedRows.map((row) => (
+              <View key={row.key} style={styles.reviewMetaRow}>
+                <AppText style={styles.reviewMetaKey}>{row.key}</AppText>
+                <AppText style={styles.reviewMetaValue} numberOfLines={3}>
+                  {row.value}
+                </AppText>
+              </View>
+            ))}
+            {submittedRows.length === 0 && displayedApps.length > 0 ? (
               <View style={styles.reviewMetaRow}>
                 <AppText style={styles.reviewMetaKey}>Shops</AppText>
                 <AppText style={styles.reviewMetaValue}>{displayedApps.join(' / ')}</AppText>
@@ -1588,7 +1651,61 @@ const styles = StyleSheet.create({
     borderBottomColor: neutral.border,
   },
   reviewMetaKey: { fontSize: ms(12), fontWeight: '700', color: neutral.inkSubtle },
-  reviewMetaValue: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  reviewMetaValue: {
+    fontSize: ms(13),
+    fontWeight: '800',
+    color: neutral.ink,
+    flexShrink: 1,
+    marginLeft: hs(12),
+    textAlign: 'right',
+  },
+  statusNoticeNote: {
+    fontSize: ms(12),
+    fontWeight: '700',
+    color: semantic.danger,
+    lineHeight: ms(17),
+    marginTop: vs(6),
+  },
+  reviewCheckList: { alignSelf: 'stretch', marginTop: SPACE.BLOCK },
+  reviewCheckHeading: {
+    fontSize: ms(11),
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: semantic.danger,
+    marginBottom: vs(6),
+  },
+  reviewCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: vs(5),
+  },
+  reviewCheckCopy: { flex: 1, marginLeft: hs(8) },
+  reviewCheckKey: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  reviewCheckHint: {
+    fontSize: ms(12),
+    color: neutral.inkSubtle,
+    lineHeight: ms(17),
+    marginTop: vs(1),
+  },
+  portalEditBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    gap: hs(6),
+    marginTop: SPACE.BLOCK,
+    paddingVertical: vs(10),
+    borderRadius: ms(12),
+    backgroundColor: neutral.card,
+  },
+  portalEditText: { fontSize: ms(13), fontWeight: '800', color: semantic.danger },
+  portalEditNote: {
+    fontSize: ms(11),
+    color: neutral.inkSubtle,
+    lineHeight: ms(16),
+    marginTop: vs(6),
+  },
   reviewDone: { alignSelf: 'stretch', marginTop: SPACE.SECTION },
   activeCard: {
     backgroundColor: neutral.card,

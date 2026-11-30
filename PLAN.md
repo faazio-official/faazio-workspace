@@ -82,10 +82,10 @@ Acceptance: opening *You → Sell with us* shows step 1 only; Next validates and
 category shows its own licence; submitting sends one shop to `POST /sellers` and the screen shows the
 *under review* card on reload.
 
-## Phase 2: Post-submission clarity (later, not now)
+## Phase 2: Post-submission clarity
 Goal: make the waiting state self-service.
 
-- [ ] Show submitted shop summary + licence status on the under-review card
-- [ ] Link a rejected applicant to the portal edit path
+- [x] Show submitted shop summary + licence status on the under-review card
+- [x] Link a rejected applicant to the portal edit path
 
 Acceptance: a rejected applicant can see exactly which field failed and what to change.

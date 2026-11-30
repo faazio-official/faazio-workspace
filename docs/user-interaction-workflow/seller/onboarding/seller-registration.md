@@ -104,6 +104,23 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
     this `SellWithUs` screen. The captured file uploads and fulfils the request
     (`POST /sellers/me/document-requests/{id}/fulfill`), which writes a fresh unverified KYC document
     and removes the card. See [`kyc-documents.md`](./kyc-documents.md).
+11. **Under-review card** lists the application exactly as the gateway stored it, so a reload shows
+    the submitted values instead of an empty form (`features/seller-onboarding/sellerSubmission.ts`):
+    **Shop**, **Category** (Mart / Food / Pharma), **Licence** (`FSSAI licence` / `Drug licence` /
+    `Shop certificate` — number plus `document attached` or `document missing`), **Address**,
+    **Phone**, **Submitted** date, then **Application ID**, **Contract** and **Compliance**.
+    The licence row reads the vendor's `fssaiNumber`/`fssaiCertKey` or, for Pharma,
+    `drugLicenseNumber`/`drugLicenseCertKey` from `GET /sellers/me`.
+12. **Rejected card** shows the moderator's `rejectionReason` and, when `complianceStatus` is
+    `FAILED`, the compliance note. Below it, **What to fix** names each submitted field that is
+    actually blank — licence number, licence document, shop address, shop photo, owner PAN — with the
+    fix for that field, so the applicant is not sent back to a generic "check your details". The
+    **Fix in the seller portal** button opens
+    `https://app.faazio.com/login?next=<page>`: `/seller/stores` when a shop or licence field fails,
+    `/seller/settings` when the owner PAN does, with `next` set so the portal returns there after
+    sign-in. Portal credentials are provisioned on approval, so an applicant without them corrects the
+    fields in the form below the card and submits again — `POST /sellers` rewrites the same rejected
+    row (see Known gaps).
 
 ## State
 
@@ -164,9 +181,16 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
   the account `PENDING`. A real provider is a server-side adapter (`Handler.WithCompliance`).
 - Compliance `PENDING` does not block activation; only `FAILED` does. The district admin's manual KYC
   review is still the verification authority until a provider is linked.
-- The customer app submits a rejected application through `POST /sellers`, which collides with the
-  `contact_email` unique index; `POST /sellers/{id}/edit` requires a SELLER role the applicant does
-  not have before approval.
+- A rejected application resubmits in place: `POST /sellers` matches the caller's own `REJECTED` row
+  (`Repo.matchRejectedApplication`: `user_id`, then phone, then contact email), rewrites it with the
+  corrected fields, sets `PENDING_REVIEW`, clears `rejection_reason`, keeps `rejection_history`, and
+  replaces the old pending shops / `sellers.kyc_documents` rows (the shop gallery is inherited when
+  the resubmission sends none; a shop that already went live keeps its row). `POST /sellers/{id}/edit`
+  still needs a SELLER role the applicant only gets on approval, so the app uses `POST /sellers`.
+- The rejected card's **Fix in the seller portal** link lands on the portal sign-in: portal
+  credentials are issued by the activate step, so an applicant rejected straight out of the app has
+  none yet and must use the in-app form. Opening the portal edit pages to a rejected applicant needs a
+  signed, single-use link from the gateway.
 - See [`../../../KNOWN_GAPS.md`](../../../KNOWN_GAPS.md).
 
 ## Local verification (no Firebase / SMS)
