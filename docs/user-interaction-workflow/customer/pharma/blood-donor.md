@@ -34,20 +34,36 @@
    (`POST /donor-match-requests`).
 5. Recipient sees `gateway.getIncomingDonorMatches()` (`GET /donor-match-requests/incoming`) and
    responds with `gateway.setDonorMatchStatus(id, status)` (`PUT /donor-match-requests/{id}/status`).
-6. Posting a public request: `gateway.createBloodRequest(input)` (`POST /blood-requests`). The server
-   requires a city (3+ chars, exact-city recipient match — an empty city never becomes a nationwide
-   broadcast), caps the account at `maxBloodPostsPerDay` posts per UTC day (`cache.BloodPostRate`),
-   then stamps and persists, purges the whole board cache namespace, and best-effort enqueues
-   `BLOOD_REQUEST_NEW` to consented, available donors matching the request's blood group + city
-   (`bloodRepo.AlertableDonorIDs`, honouring the donor's `emergencyAlerts` preference and excluding
-   donors with no `push` token) via `Notifier.EnqueueMany` — one capped bulk insert, never a
-   per-donor loop. Payload is PII-free (kind only); the receiving device refetches the board rather
-   than trusting a push payload. A `400`/`429` is reported as `rejected` and is **not** queued in the
-   offline retry outbox, because replaying it can never succeed.
-7. The board detail screen (`BloodRequestDescriptionScreen`) shows **Patient** and **Ask for** (the
-   contact person) above age/gender/contact/location, and the share text names both. All three
-   identity fields are server-owned PII: a signed-in caller receives them, an anonymous caller gets
-   them redacted (blank), and they are never backfilled from a fixture.
+6. Posting a public request — the **Ask for Blood** sheet
+   (`components/AskBloodSheet.tsx`) — is a single form with no donor to pick: blood group chips,
+   a searchable **District** dropdown (`gateway.fetchDistricts()` → `GET /geo/districts`, the
+   `admins.district_master` rows), **Patient name**, and **Contact number** behind a fixed `+91`
+   prefix with a **Same as my login number** checkbox that fills and locks the field from
+   `useAuthStore.user.phone` (the checkbox is disabled with a note when the account has no phone).
+   The post button stays disabled until group + district + 2-char name + a valid 10-digit Indian
+   mobile (`lib/phone` `isValidPhone` semantics) are present. Submitting calls
+   `gateway.createBloodRequest({ districtCode, city, bloodGroup, patientName, contactPerson, contact })`
+   (`POST /blood-requests`). The server resolves `districtCode` against `admins.district_master`
+   (deriving `city`/`state`; `unknown district` → 400), caps the account at
+   `maxBloodPostsPerDay` posts per UTC day (`cache.BloodPostRate`), stamps and persists, purges the
+   whole board cache namespace, and best-effort fans `BLOOD_REQUEST_NEW` out to **every customer in
+   that district** (`bloodRepo.DistrictRecipientIDs` over `checkout.users.district_code`, no consent
+   or blood-group filter) through `Notifier.EnqueueManyInbox` — one capped bulk insert where
+   tokenless users get a `SENT` inbox row instead of being dropped. Payload is PII-free
+   (`kind` + `requestId`); the receiving device refetches the board rather than trusting a push
+   payload, and tapping the notification opens the request detail (or the board when the id is
+   missing). A `400`/`429` is reported as `rejected` and is **not** queued in the offline retry
+   outbox, because replaying it can never succeed. The sheet's four outcomes are posted, queued
+   offline, signed out, and rejected.
+7. The board lists every row `GET /blood-requests` returns — **active or expired** — so a served
+   request still opens and still shows its call button.
+8. The board detail screen (`BloodRequestDescriptionScreen`) shows **Patient** and **Ask for** (the
+   patient name, which now stands in for the retired contact-person field) above
+   age/gender/contact/location, and the share text names both. All three identity fields are
+   server-owned PII: a signed-in caller receives them, an anonymous caller gets them redacted
+   (blank), and they are never backfilled from a fixture. The primary action dials the stored number
+   through the native dialer as `tel:+91…` (`toE164`), matching the Sell With Us form's `+91`
+   convention, next to share and map.
 
 ## State
 

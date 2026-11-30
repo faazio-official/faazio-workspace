@@ -1289,6 +1289,7 @@ CREATE TABLE blood.requests (
   patient_name TEXT NOT NULL DEFAULT '',             -- (0121) PII: redacted for anon
   contact_person TEXT NOT NULL DEFAULT '',           -- (0121) who receives a donor's call; PII, redacted for anon
   created_by TEXT NOT NULL DEFAULT '',               -- (0061) author checkout.users id; erased on account deletion
+  district_code TEXT,                                -- (0157) admins.district_master code the alert broadcasts to; NULL on legacy city-only rows
   posted_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ
 );
 CREATE TABLE blood.interests (request_id, donor_user_id, kind, PRIMARY KEY (request_id, donor_user_id, kind));
@@ -1305,17 +1306,25 @@ daily) to prune expired requests.
 Donor directory is uncached; the request board is cached 60 s
 (`faazio:v1:blood:requests:{bloodGroup};{city}`), and a request post or moderation removal purges
 the whole `faazio:v1:blood:requests:` namespace by prefix so filtered boards drop immediately. A
-post also enqueues `BLOOD_REQUEST_NEW` in `notifications.outbox` for consented, available donors
-matching the request's blood group + city (`notif ->> 'emergencyAlerts'` honoured; PII-free payload),
-which refreshes an open board on another device without polling. The fan-out is one capped bulk
-insert (`Notifier.EnqueueMany`, `maxEnqueueMany`) rather than a per-donor loop, and it excludes
-donors with no `push` token in `notifications.push_tokens` — `Pending()` joins that table, so an
-undrainable row would sit `PENDING` forever and widen every later outbox scan. `POST /blood-requests`
-also requires a city (3+ chars; exact-city match, so an empty city never broadcasts nationwide) and
-is capped per user per UTC day (`cache.BloodPostRate`).
+post also enqueues `BLOOD_REQUEST_NEW` in `notifications.outbox`.
+**District broadcast (0157):** a request is now a district-wide broadcast, not a donor hand-pick.
+`POST /blood-requests` accepts `districtCode`; the gateway resolves it against
+`admins.district_master` and derives `city`/`state` server-side (client text is never trusted), or
+returns 400 `unknown district`. The fan-out targets every `checkout.users` row with that
+`district_code` — no consent, availability or blood-group filter (the board and its call button are
+what narrow it, not who the requester picked) — through `Notifier.EnqueueManyInbox` in one capped
+bulk insert (`maxEnqueueMany`). That variant keeps the in-app promise for tokenless users: a
+recipient with a `push` token is left `PENDING` for the drain, one without is written `SENT` with
+`sent_at` stamped, so nothing undrainable enters the shared FIFO (`Pending()` joins
+`notifications.push_tokens`). The payload stays PII-free — `kind` plus the random `requestId` for
+deep-linking. Legacy clients that post only a `city` still create a city-only row and fall back to
+the consented-donor match (`blood.requests.district_code IS NULL`). The board's `GET /blood-requests`
+deliberately has no active/expired filter: expired requests stay listed and callable. `POST
+/blood-requests` still requires a district or a city (3+ chars) and is capped per user per UTC day
+(`cache.BloodPostRate`).
 **Author stamp (0061):** `POST /blood-requests` writes the caller's `checkout.users.user_id` into
-`blood.requests.created_by` from the bearer token (the client payload carries `{bloodGroup, city,
-patientName, contactPerson, contact}` and never an author id);
+`blood.requests.created_by` from the bearer token (the client payload carries `{districtCode,
+bloodGroup, patientName, contact}` and never an author id);
 `DELETE /users/me` deletes the author's rows (their `contact`/`address`/identity PII) — interests on
 them cascade. Seed rows are hospital-posted so they keep `created_by = ''`.
 **Request identity (0121):** `patient_name` and `contact_person` join `contact` as PII stripped from

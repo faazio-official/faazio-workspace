@@ -94,8 +94,9 @@ export function NotificationsScreen({ navigation }: Props) {
     }, [load]),
   );
 
-  // Tapping a notification marks it read and, when it refers to an order, opens the order in
-  // context. Other kinds (seller-onboarding, rewards) just open the inbox.
+  // Tapping a notification marks it read and opens it in context: a seller-doc request in the
+  // seller wizard, a blood nudge on the district board (or straight onto the request when the payload
+  // carries its id), and anything with an order id in that order.
   const openNotification = useCallback(
     (item: NotificationRecord) => {
       markRead(item.id);
@@ -103,10 +104,19 @@ export function NotificationsScreen({ navigation }: Props) {
         navigation.navigate('SellWithUs');
         return;
       }
-      const data = item.data as { orderId?: unknown } | undefined;
+      const data = item.data as { orderId?: unknown; requestId?: unknown } | undefined;
       const orderId = typeof data?.orderId === 'string' ? data.orderId : undefined;
       if (orderId) {
         navigation.navigate('MyOrders', { highlightOrderId: orderId });
+        return;
+      }
+      if (item.kind === 'BLOOD_REQUEST_NEW') {
+        const requestId = typeof data?.requestId === 'string' ? data.requestId : undefined;
+        if (requestId) {
+          navigation.navigate('BloodRequestDescription', { requestId });
+        } else {
+          navigation.navigate('BloodDonor');
+        }
       }
     },
     [markRead, navigation],

@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.59 |
+| Version | 1.61 |
 | Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -832,7 +832,8 @@ flowchart TD
 
 ## 2.15 Blood donor flow
 
-A five-step registration wizard followed by a donor dashboard and an "Ask Blood" search.
+A five-step registration wizard followed by a donor dashboard and a district-wide **Ask for Blood**
+request form (no donor to pick — everyone in the district is notified).
 
 ```mermaid
 flowchart TD
@@ -842,8 +843,10 @@ flowchart TD
   B4["4. Alerts"]
   B5["5. Review"]
   DASH["Donor dashboard"]
-  ASK["Ask Blood sheet"]
-  REQ["Blood request details"]
+  ASK["Ask for Blood sheet<br/>group · district · patient · +91 contact"]
+  NOTIF["District notification<br/>every customer in that district"]
+  BOARD["Request board<br/>active + expired rows"]
+  REQ["Blood request details<br/>Call +91 · Share · Map"]
 
   B1 -->|"Next"| B2
   B2 -->|"Next"| B3
@@ -851,7 +854,10 @@ flowchart TD
   B4 -->|"Next"| B5
   B5 -->|"Submit / Register"| DASH
   DASH -->|"Ask Blood"| ASK
-  ASK -->|"Tap a donor / request"| REQ
+  ASK -->|"Post request"| NOTIF
+  NOTIF -->|"Tap notification"| REQ
+  DASH -->|"Open a request row"| BOARD
+  BOARD -->|"Tap a request card"| REQ
 ```
 
 | Step | What is collected |
@@ -861,12 +867,16 @@ flowchart TD
 | Availability | Donation type and preferred location |
 | Alerts | Who may notify the donor |
 | Review | Consent + submit |
+| Ask for Blood | Blood group, district (searchable dropdown), patient name, contact number with a `+91` prefix and a **Same as my login number** checkbox |
 
 | Control | Action |
 |---|---|
-| **Ask Blood** floating button | Search for matching donors / raise a request |
-| Donor result row | Open donor profile |
-| Request row | Open blood request description |
+| **Ask Blood** floating button | Open the request form (no donor search) |
+| **Post request** | Posts to the board and notifies every customer in the chosen district |
+| District dropdown | Searchable list of districts from the district master |
+| **Same as my login number** | Fills and locks the contact field with the account's phone |
+| Request card | Open blood request details (active or expired) |
+| **Call** | Native dialer with `tel:+91…` on the requester's number |
 
 ---
 
@@ -1103,7 +1113,7 @@ flowchart TD
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
 | Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
-| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster (auto-cropped to 7:2, 1600×457) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
+| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster, then **drag + zoom** it in the fixed 7:2 crop frame (1600×457 WebP) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
 ## 3.5 District admin console
@@ -1493,6 +1503,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.61 | 30 Nov 2026 | **The banner poster is now positioned by hand instead of blind centre-crop.** Uploading a poster on **Growth → Banners** opens a crop dialog with a frame locked to the hero's 7:2 shape — the admin **drags** the picture to move it and **slides / scrolls** to zoom, so only the chosen region is uploaded at 1600×457 (WebP). **Adjust crop** reopens the same picture, and the **Preview** card shows the exact 7:2 fit before publishing. No mobile screens, routes or buttons changed. |
+| 1.60 | 30 Nov 2026 | **Blood requests broadcast to a district, not a hand-picked donor.** The **Ask Blood** sheet is now one form — blood group, a searchable **District** dropdown (district master), **Patient name**, and a **Contact number** with a fixed `+91` prefix and a **Same as my login number** checkbox — and the donor search/result step is gone. Posting notifies every customer in that district, the board keeps listing active *and* expired requests, and the request page's **Call** dials `tel:+91…` through the native dialer. The `BLOOD_REQUEST_NEW` notification opens the request itself, or the board when the payload has no id. |
 | 1.59 | 30 Nov 2026 | **Pharma's banner now fuses with its header exactly like Mart.** The published `pharma/home` SDUI hero is still the first scrolling row below the pinned search header, but while it is live the header drops its rounded bottom and a Pharma-teal backdrop continues the header gradient behind the poster, so header + banner read as one rounded-bottom band. The wrapper fetches the `pharma` layout itself (same as `mart`) so it knows when a hero is live instead of the band self-polling. No routes or buttons changed. |
 | 1.58 | 30 Nov 2026 | **A rejected Sell with us application resubmits in place.** Submitting again from the rejected card now rewrites the applicant's own REJECTED application (`Repo.matchRejectedApplication` in `CreateExtended` — match by account, phone or contact email), returns it to **Under review**, clears the rejection reason, keeps the rejection history, and replaces the old shops and documents (the shop gallery is inherited when none is re-sent). Previously the second submit collided with the contact-email unique index and failed with `409 email_taken`. |
 | 1.57 | 30 Nov 2026 | Sell with us, after submitting: the **under-review card** now lists the application exactly as the gateway stored it — **Shop**, **Category**, **Licence** (FSSAI / drug licence per category, with *document attached* or *document missing*), **Address**, **Phone** and the **Submitted** date, above the existing Application ID / Contract / Compliance rows. A **rejected** application shows the moderator's reason, the compliance note when validation failed, a **What to fix** list naming each submitted field that is actually blank (licence number, licence document, shop address, shop photo, owner PAN), and **Fix in the seller portal**, which opens the portal at the page that edits the first failing field (`/seller/stores` or `/seller/settings`) after sign-in. |

@@ -283,7 +283,7 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
               style={styles.phoneFab}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityLabel={`Call ${request.hospital}`}
+              accessibilityLabel={`Call ${request.patientName || 'the requester'}`}
             >
               <Phone size={ms(18)} color="#ffffff" strokeWidth={2.4} />
             </TouchableOpacity>

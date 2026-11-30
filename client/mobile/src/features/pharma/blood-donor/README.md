@@ -1,61 +1,62 @@
 # Blood Donor Module
 
 Blood Donor is a Pharma sub-app feature entered through the Droplet/Donor tab. It
-supports donor registration, targeted donor discovery, user-specific requests, and the
-existing hospital donation-request feed.
+supports donor registration, targeted donor requests, and the district-wide donation-request
+board.
 
 ## Entry and navigation
 
 - `SubAppWrapper` → Pharma → Donor: unregistered users open `BloodDonor` registration;
   registered users see `DonorDashboard` inside the Pharma wrapper.
 - `BloodDonorDetails` is a root-stack route opened from Ask Blood matching results.
-- `BloodRequestDescription` remains the root-stack route for hospital-originated requests.
+- `BloodRequestDescription` is the root-stack route for board requests; a `BLOOD_REQUEST_NEW`
+  notification opens it directly when its payload carries `requestId`, else the `BloodDonor` board.
 
 ## Current workflows
 
 - Registration remains the five-step wizard: blood details, health and eligibility,
   availability and location, alerts, and review/consent.
-- Ask Blood opens a two-stage sheet. The user enters only a city and blood group, taps
-  Continue, reviews matching available donors, and opens a donor profile.
-- `DonorDetailsScreen` shows safe donor information and sends a request to exactly the
-  selected donor. Duplicate pending requests for the same requester/donor/search are
-  ignored.
-- The selected donor sees the request in the dashboard's `Requests for You` section. The
-  incoming set is **recipient-scoped on the server** (`GET /donor-match-requests/incoming`,
-  `blood.match_requests.donor_user_id = caller`), so it arrives on the recipient's own device,
-  not only the requester's. Incoming requests are **not** added to the common hospital-request feed.
-- The recipient accepts or declines a pending incoming request from
-  `IncomingDonorRequestCard` (`respondToMatch` → `PUT /donor-match-requests/{id}/status`,
-  recipient-only, pending-only, outcome-returning). The server enqueues a PII-free
-  `MATCH_ACCEPTED`/`MATCH_DECLINED` notification to the requester; the requester's outgoing row
-  shows the live status. **Contact is not disclosed on acceptance** (reveal-gated future).
-- `AskBloodSheet` also offers **Post to the public board**: it collects city, blood group, **patient
-  name, contact person and contact number** (the post button stays disabled until the names are 2+
-  chars and the number is a valid 10-digit Indian mobile), writes them to `POST /blood-requests`
-  (outcome-returning, never a fabricated local row) and reloads the board. Identity fields are PII:
-  the server strips them from the public/anon projection, so only signed-in donors see who the
-  patient is and who to call.
+- **Ask Blood is a single public-request form — there is no donor to pick.** It collects the blood
+  group, the **district** (searchable dropdown fed by `GET /geo/districts`), the **patient name**,
+  and the **contact number** with a `+91` prefix and a **Same as my login number** checkbox (disabled
+  with a note when the account has no phone). The post button stays disabled until a group, a
+  district, a 2+ character name and a valid 10-digit Indian mobile are present.
+- The post goes to `POST /blood-requests` as `{ districtCode, bloodGroup, patientName, contact }`
+  (outcome-returning; never a fabricated local row). The gateway resolves city/state from
+  `admins.district_master`, so client text is never trusted, and fans `BLOOD_REQUEST_NEW` out to
+  every customer whose `checkout.users.district_code` matches — not only consented donors. Identity
+  fields are PII: the server strips them from the public/anon projection, so only signed-in viewers
+  see who the patient is and who to call. `contactPerson` is not asked for any more; the patient
+  name is stored in both fields so legacy card copy still reads sensibly.
+- The requester still sees the four honest write outcomes: posted, queued offline (the `request`
+  outbox op replays it), signed out, and rejected (daily rate limit / unknown district).
+- Targeted donor requests are unchanged and remain a separate flow: `DonorDetailsScreen` sends a
+  request to exactly the selected donor, the recipient sees it in `Requests for You`, and
+  `IncomingDonorRequestCard` accepts or declines (`PUT /donor-match-requests/{id}/status`,
+  recipient-only, pending-only, outcome-returning; the server enqueues a PII-free
+  `MATCH_ACCEPTED`/`MATCH_DECLINED`). **Contact is not disclosed on acceptance** (reveal-gated future).
 - Board freshness is explicit, not incidental: `useBloodRequests` refetches on the caller-local
   `reloadKey`, on the store's `requestsReloadKey` (bumped in `applyOutcome` only once a `request` op
   is `synced`, never on the optimistic enqueue), on a foreground `BLOOD_REQUEST_NEW` push
   (`services/pushRefresh.ts` `subscribeBoardRefresh`, fed by `services/customerPush.ts`), and on
-  refocus. A request posted from another phone therefore appears without a manual reload and
-  without polling — the push is the trigger, the fetch is still the source of truth. Concurrent loads
-  are ticket-guarded (newest wins). The push is produced server-side in
-  `internal/blood.notifyNewRequest`, which fans `BLOOD_REQUEST_NEW` out to consented, available
-  donors matching the request's blood group + city (honouring `emergencyAlerts`) with a PII-free
-  payload.
-- The hospital-request feed is fully server-backed (`GET /blood-requests` via
-  `useBloodRequests`): a server `200 []` is an honest empty, and offline shows a labelled
-  stale/offline chip — never fixture rows. The feed keeps its filters (chips + the funnel
-  `FilterSheet`), search, details page, Interested action, Accept & Proceed action, share, phone,
-  map, and nearby-request behavior.
+  refocus. Concurrent loads are ticket-guarded (newest wins).
+- The board lists **every** request in the database, active or expired — it is a record of what was
+  asked for, so a served request stays openable and callable. Each card opens
+  `BloodRequestDescription`, whose primary action dials the stored number through the native dialer
+  as `tel:+91…` (`toE164` from `lib/phone`, the same +91 convention as the Sell With Us form), next
+  to share and map.
+- The request feed is fully server-backed (`GET /blood-requests` via `useBloodRequests`): a server
+  `200 []` is an honest empty, and offline shows a labelled stale/offline chip — never fixture rows.
+  The feed keeps its filters (chips + the funnel `FilterSheet`), search, details page, Interested
+  action, Accept & Proceed action, share, phone, map, and nearby-request behavior.
 
 ## Key files
 
 - `BloodDonorScreen.tsx` — registration wizard and registered-dashboard mode gate.
-- `DonorDashboard.tsx` — incoming targeted requests plus the existing hospital feed.
-- `components/AskBloodSheet.tsx` — city/blood-group search and matching-results states.
+- `DonorDashboard.tsx` — incoming targeted requests plus the district request board.
+- `components/AskBloodSheet.tsx` — the public district request form and its outcome states.
+- `components/SelectField.tsx` — bottom-sheet select; `searchable` adds a filter box for long
+  sources such as the 777-row district master.
 - `components/MatchingDonorCard.tsx` — safe donor search result card.
 - `DonorDetailsScreen.tsx` — selected donor details and targeted request action.
 - `components/IncomingDonorRequestCard.tsx` — donor-specific incoming request card.
@@ -93,8 +94,7 @@ Un-tapping interest calls
 `GatewayClient.clearBloodInterest` (`DELETE /blood-requests/{id}/interest`), queued as an
 `interest-remove` outbox op when offline.
 
-The Go Chi gateway owns donor search, authorization, targeted request creation, incoming
-(recipient-scoped) reads, and status transitions; it enqueues a PII-free notification to the
-requester. Still future: secure contact disclosure after an
-accepted response (reveal gate), a notification inbox screen + push delivery, and real
-geo distance (device coords + an earthdistance/lat-lng index).
+The Go Chi gateway owns donor search, authorization, request creation, district fan-out,
+recipient-scoped incoming reads, and status transitions. Still future: secure contact disclosure
+after an accepted response (reveal gate), per-district board filtering on the client, and real geo
+distance (device coords + an earthdistance/lat-lng index).
