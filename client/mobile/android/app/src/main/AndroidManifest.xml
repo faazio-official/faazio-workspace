@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- Precise only: no ACCESS_COARSE_LOCATION on purpose. Android 12+ offers the
-       "Precise / Approximate" choice in the runtime dialog only while coarse is declared, so
-       declaring fine alone makes the dialog grant precise location or nothing — which is what
-       the nearby feeds (stores, food, delivery ETAs) are keyed on. -->
+  <!-- Both are declared. Android 12+ keeps the "Precise / Approximate" choice inside the OS dialog
+       (no app can remove it) whenever fine is requested. If the user picks Approximate the system
+       grants coarse only and drops fine, so coarse MUST be declared or the app is left with no
+       grant at all. The app then detects the coarse-only grant and offers an in-app upgrade
+       (PreciseLocationSheet) instead of reporting a dead-end denial. -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
   <!-- Foreground-only location; no ACCESS_BACKGROUND_LOCATION by design. -->
   <uses-feature android:name="android.hardware.location.gps" android:required="false"/>

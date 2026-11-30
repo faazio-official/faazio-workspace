@@ -25,6 +25,7 @@ import {
   type PlaceSuggestion,
 } from '@/hooks/usePlaceAutocomplete';
 import { requestAndRefreshLocation, useLiveOrigin } from '@/hooks/useLiveLocation';
+import PreciseLocationSheet from '@/components/shared/PreciseLocationSheet';
 import { isLocationServicesEnabled, reverseGeocode } from '@/services/location';
 import { selectOrigin, useLocationStore } from '@/state/locationStore';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
@@ -96,6 +97,9 @@ export function LocationScreen({ navigation }: Props) {
   const [permissionError, setPermissionError] = useState('');
   const [manualError, setManualError] = useState('');
   const [placesRetry, setPlacesRetry] = useState(0);
+  // Shown when the user kept the OS "Approximate" option: the coarse fix is accepted, the sheet
+  // offers the precise upgrade, and onboarding continues either way when it closes.
+  const [accuracySheetVisible, setAccuracySheetVisible] = useState(false);
   const checkServiceability = useServiceabilityStore((s) => s.check);
   const liveOrigin = useLiveOrigin();
   const {
@@ -153,6 +157,21 @@ export function LocationScreen({ navigation }: Props) {
         setPermissionError(
           'We could not get your location right now. Try again, or enter an area manually.',
         );
+        return;
+      }
+      if (result === 'approximate') {
+        const state = useLocationStore.getState();
+        const active = state.activeLocation;
+        if (state.status !== 'ready' || !active) {
+          setPermissionError(
+            'We could not get your location right now. Try again, or enter an area manually.',
+          );
+          return;
+        }
+        setSelectedLocation(
+          active.address || `${active.latitude.toFixed(4)}, ${active.longitude.toFixed(4)}`,
+        );
+        setAccuracySheetVisible(true);
         return;
       }
       if (result !== 'ready') {
@@ -636,6 +655,15 @@ export function LocationScreen({ navigation }: Props) {
           </View>
         </Animated.View>
       )}
+
+      <PreciseLocationSheet
+        visible={accuracySheetVisible}
+        onClose={() => {
+          setAccuracySheetVisible(false);
+          // Continue with the coarse fix — onboarding must not dead-end on "Approximate".
+          setStep('loader');
+        }}
+      />
     </Screen>
   );
 }

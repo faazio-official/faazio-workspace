@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import type { Coordinates, ReverseGeocodeResult } from '@/services/location';
+import type {
+  AccuracyAuthorization,
+  Coordinates,
+  ReverseGeocodeResult,
+} from '@/services/location';
 
 /**
  * The user's location. Two separate facts live here, deliberately:
@@ -130,6 +134,12 @@ export interface LocationState {
     granted: boolean,
     servicesEnabled?: boolean,
   ) => void;
+  /**
+   * Precision of the OS grant ("Precise" vs "Approximate"). Session-only: re-read from the platform
+   * on launch and every foreground resume, so an upgrade in Settings lands without a restart.
+   */
+  accuracy: AccuracyAuthorization;
+  setAccuracy: (accuracy: AccuracyAuthorization) => void;
   setDenied: () => void;
   reset: () => void;
   hydrate: () => Promise<void>;
@@ -169,9 +179,14 @@ export const useLocationStore = create<LocationState>()((set, get) => ({
   activeLocation: null,
   overrideActive: false,
   permissionGranted: false,
+  accuracy: 'unavailable',
   servicesEnabled: true,
   hydrated: false,
   fixAttemptedAt: null,
+
+  setAccuracy: (accuracy) => {
+    if (get().accuracy !== accuracy) set({ accuracy });
+  },
 
   markFixAttempt: () => {
     if (get().fixAttemptedAt !== null) return;
@@ -332,6 +347,7 @@ export const useLocationStore = create<LocationState>()((set, get) => ({
       activeLocation: null,
       overrideActive: false,
       permissionGranted: false,
+      accuracy: 'unavailable',
       fixAttemptedAt: null,
     });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});

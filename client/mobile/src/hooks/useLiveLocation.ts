@@ -4,6 +4,7 @@ import {
   distanceMeters,
   getCoarsePosition,
   getHighAccuracyPosition,
+  getLocationAccuracyAuthorization,
   getLocationAuthorizationStatus,
   isLocationServicesEnabled,
   requestEnableLocation,
@@ -60,32 +61,38 @@ function applyDevicePosition(coordinates: Coordinates): void {
  */
 export async function refreshLiveLocation(
   prompt = false,
-): Promise<boolean> {
+): Promise<LocationRequestResult> {
   const store = useLocationStore.getState();
-  if (!prompt && !store.permissionGranted) return false;
+  if (!prompt && !store.permissionGranted) return 'denied';
   if (!prompt && !(await isLocationServicesEnabled())) {
     // Master switch off: no fix is possible. Surface it without wiping a chosen origin.
     store.setPermissionStatus('blocked', false, false);
-    return false;
+    return 'blocked';
   }
+  let approximate = false;
   if (prompt) {
     // Runtime permission first: the OS permission dialog is what a user expects to see, and a
     // settled grant keeps the later Play Services settings check unambiguous.
     const access = await requestLocationAccess();
-    if (access !== 'granted') {
+    if (access !== 'granted' && access !== 'approximate') {
       store.setPermissionStatus(
         access === 'blocked' ? 'blocked' : 'denied',
         false,
         await isLocationServicesEnabled(),
       );
-      return false;
+      store.setAccuracy('unavailable');
+      return access === 'blocked' ? 'blocked' : 'denied';
     }
+    // "Approximate" is still a usable coarse fix — keep it and let the caller offer the upgrade
+    // sheet. Anything less would turn a legitimate grant into a dead end.
+    approximate = access === 'approximate';
+    store.setAccuracy(approximate ? 'reduced' : 'full');
     // Then the device Location master switch. Android shows its own "Turn on location" dialog.
     if (!(await isLocationServicesEnabled())) {
       const enableStatus = await requestEnableLocation();
       if (enableStatus !== 'enabled') {
         store.setPermissionStatus('idle', true, false);
-        return false;
+        return 'services-off';
       }
     }
   }
@@ -101,7 +108,7 @@ export async function refreshLiveLocation(
     if (sameOrigin(previous, coordinates) && store.deviceFix?.address) {
       store.setDeviceFix({ coordinates });
       applyDevicePosition(coordinates);
-      return true;
+      return approximate ? 'approximate' : 'ready';
     }
     const place = await reverseGeocode(
       coordinates.latitude,
@@ -115,10 +122,10 @@ export async function refreshLiveLocation(
         `${coordinates.latitude.toFixed(4)}, ${coordinates.longitude.toFixed(4)}`,
     });
     applyDevicePosition(coordinates);
-    return true;
+    return approximate ? 'approximate' : 'ready';
   } catch {
     if (prompt) store.setDenied();
-    return false;
+    return 'failed';
   }
 }
 
@@ -126,11 +133,15 @@ export async function refreshLiveLocation(
  * Outcome of an explicit "use my location" request. `blocked` means the OS will
  * not show the permission dialog again (iOS denial / Android "don't ask again");
  * the caller must send the user to Settings instead of retrying the prompt.
+ * `approximate` means the user kept the OS "Approximate" option: a coarse fix
+ * was taken and stored, but doorstep-grade precision is missing until they
+ * accept the precise-location upgrade.
  * `services-off` means the device Location master switch is off, so no fix is
  * possible until the user turns it on.
  */
 export type LocationRequestResult =
   | 'ready'
+  | 'approximate'
   | 'denied'
   | 'blocked'
   | 'services-off'
@@ -159,9 +170,10 @@ export async function requestAndRefreshLocation(): Promise<LocationRequestResult
     return 'services-off';
   }
 
-  // Step A — runtime permission first.
+  // Step A — runtime permission first. A coarse-only "Approximate" grant is accepted: the fix
+  // proceeds and the result tells the caller to offer the precise upgrade.
   const access = await requestLocationAccess();
-  if (access !== 'granted') {
+  if (access !== 'granted' && access !== 'approximate') {
     store.setPermissionStatus(
       access === 'blocked' ? 'blocked' : 'denied',
       false,
@@ -169,6 +181,7 @@ export async function requestAndRefreshLocation(): Promise<LocationRequestResult
     );
     return access === 'blocked' ? 'blocked' : 'denied';
   }
+  store.setAccuracy(access === 'approximate' ? 'reduced' : 'full');
 
   // Step B — device Location master switch.
   if (!(await isLocationServicesEnabled())) {
@@ -198,7 +211,7 @@ export async function requestAndRefreshLocation(): Promise<LocationRequestResult
     const latest = useLocationStore.getState();
     latest.adoptDeviceAsActive();
     latest.syncActiveToDevice(nearbyFor(coordinates));
-    return 'ready';
+    return access === 'approximate' ? 'approximate' : 'ready';
   } catch {
     store.setDenied();
     return 'failed';
@@ -228,6 +241,9 @@ async function reconcilePermissionOnResume(): Promise<void> {
     }
 
     if (access === 'granted') {
+      // The Precise/Approximate choice can be flipped in OS Settings while backgrounded, so the
+      // accuracy view is refreshed here on every resume — not just at request time.
+      store.setAccuracy(await getLocationAccuracyAuthorization());
       if (!store.permissionGranted) {
         // Newly granted outside the app: adopt it, then fetch silently.
         store.setPermissionStatus('idle', true, true);
@@ -241,11 +257,13 @@ async function reconcilePermissionOnResume(): Promise<void> {
 
     if (access === 'blocked') {
       store.setPermissionStatus('blocked', false, true);
+      store.setAccuracy('unavailable');
       return;
     }
 
     if (access === 'denied') {
       store.setPermissionStatus('denied', false, true);
+      store.setAccuracy('unavailable');
     }
   } finally {
     // The coverage gate holds the cold-start splash until the session's first fix attempt has

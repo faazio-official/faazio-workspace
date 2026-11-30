@@ -256,9 +256,11 @@ placements: `HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaM
 `caching-cloudflare-valkey.md` §5a.
 
 **SDUI banner heroes** (`components/sdui/`): the top-of-surface counterpart to the rail — a labelled
-16:9 promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
+promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
 (`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
-serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another:
+serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another
+(the card renders the frame the widget authors — `media.aspect_ratio`, defaulting to 7:2 — so a
+republished poster's shape is honoured without a new app build):
 `AdBannerSection` on Home (the first feed row, flush under the header), `SubAppWrapper` on Mart and
 Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, so it scrolls behind the pinned sub-app
 header and returns at the top), and `FoodHomeScreen` on Food (below `FoodHeader`). Tap
@@ -855,7 +857,7 @@ still separate files; consolidating them is tracked in `client/mobile/PENDING_WO
 | `remoteConfigStore` | Central remote config (the "Central Digital Menu", `admins.app_config` `0059`): boots `gateway.getAppConfig()` (`GET /app-config`, public, variant-filtered) best-effort under the splash, keeps a flat key→value map, and **never blocks startup** (failure keeps the bake-time `config.ts` defaults). Baked values are the safe defaults; a remote row overrides its key only when present; `GATEWAY_URL`/`APP_VARIANT` are never overridden. Selectors: `selectPlacesApiKey` (wired → `usePlaceAutocomplete` — a `maps.places_api_key` edit is live on the next boot), `selectMaintenanceEnabled` (available, no screen consumes it yet), `resolvePlacesApiKey` (non-hook read for `resolvePlaceLocation`). Not persisted — refetched every cold boot |
 | `connectivityStore` | Live device connectivity (no NetInfo dep): `GET {GATEWAY_URL}/health` with a 5 s timeout, polled every 30 s while foregrounded, re-checked on `AppState` → `active`. Any HTTP response (even 4xx/5xx) means online; only a thrown fetch/timeout means offline. Holds `isOnline` (`null` until the first probe so no cold-start flash), `hasConnected` (first-ever online, distinguishes cold-start offline), `pendingNavigation` + `navigationBlocked` for the offline guard. `checkConnectivity`/`startMonitoring`/`stopMonitoring`. With no gateway configured it reports **unknown** (`isOnline: null`) — it never claims online and never blocks navigation. State only — no UI |
 | `serviceabilityStore` | Enabled-district coverage for the live origin. `check(force)` reads `GET /geo/states` + `GET /geo/districts` (active `admins.district_master` rows, 60 s in-memory TTL) and matches the on-device reverse-geocoded `adminDistrict` (revenue district) / `city` / `region` / formatted address locally — no coordinates are sent. It matches `activeLocation.place` first (GPS/saved/pinned origin) and falls back to `deviceFix.place`, so a chosen point is never judged by the phone's unrelated hardware position. Names are compared with a diacritic fold plus a repeated-letter fold (`Tiruchirappalli` ≈ `Tiruchirapalli`); the native geocoder returns English names regardless of device language. When the name match finds no district (a platform geocoder can omit `adminDistrict` for a taluk), the origin's coordinates resolve the nearest active district in the matched state via the district centroids (`0133`, ≤100 km) — a fallback only, never an override. `status` (`unknown`/`serviceable`/`unserviceable`/`failed`) with `reason`, matched codes/names and `locationKey`; `checking` is a separate flag so a re-check never reopens the gate before a new result. `failed` (offline/HTTP) is never treated as unserviceable, and `isServiceabilityPending(state, currentOriginKey)` reports "no settled verdict for this origin" — the splash hold keys on that so a stale verdict cannot decide the gate. The app-level hard gate in `App.tsx` renders `ServiceAreaBlockedPage` (no shopping navigator) while unserviceable; `LocationScreen` awaits the same check **forced** before `MainTabs`. Reset on sign-out/origin reset |
-| `locationStore` | The user's location as **two separate facts** (see "Live location" below): `deviceFix` (hardware only, written by a real GPS read, keeps updating while an address override is active) and `activeLocation` (where the order goes / feeds sort from, `source: 'gps' \| 'saved' \| 'pinned'`, with the origin's reverse-geocoded `place` when known), plus `overrideActive`, `status`, permission flags. Persisted `faazio:location:v2`. `setActiveLocation` sets the override; `adoptDeviceAsActive` clears it ("use my location"); `syncActiveToDevice(candidate)` runs proximity auto-select. `useCustomerLocationSync` reports the covered origin's state/district/pincode to `PUT /profile/location` |
+| `locationStore` | The user's location as **two separate facts** (see "Live location" below): `deviceFix` (hardware only, written by a real GPS read, keeps updating while an address override is active) and `activeLocation` (where the order goes / feeds sort from, `source: 'gps' \| 'saved' \| 'pinned'`, with the origin's reverse-geocoded `place` when known), plus `overrideActive`, `status`, permission flags and the session-only `accuracy` (`full`/`reduced`/`unavailable`, re-read from the platform on launch and resume). Persisted `faazio:location:v2`. `setActiveLocation` sets the override; `adoptDeviceAsActive` clears it ("use my location"); `syncActiveToDevice(candidate)` runs proximity auto-select. `useCustomerLocationSync` reports the covered origin's state/district/pincode to `PUT /profile/location` |
 | `addressesStore` | Server-cached saved addresses for proximity auto-select (the location poller has no screen to fetch from). `refresh()` reads `GET /profile/addresses`; `setAddresses` lets the Saved Addresses screen push its write result. Server-only — an offline read keeps the last known list, never a fixture |
 
 | `bootCacheStore` | Session-scoped, memory-only results of the **splash warm reads** (`services/startupWarmup.ts`, fired at `App` mount under splash layer 2): `homeFeed`/`homeFeedAt` (60 s reuse window) and `categoryRail`/`categoryRailAt` (5 min, raw `taxonomy.categories` rows so a language switch re-maps without a request). `useHomeFeed`/`usePagedRail` seed from it, so a warm launch paints rows on the first frame and skips the duplicate mount request; the read is single-flighted, so the splash and Home share one request. Never persisted; `clear()`d on sign-out and session expiry so one account's rows are never painted for the next |
@@ -1509,6 +1511,7 @@ ad SDKs, no data brokers, no third-party advertising, so no category is used for
 | Health & Fitness | Health | `pharma.prescriptions` (images + note) | Yes |
 | Financial Info | Payment Info | seller-onboarding bank account/IFSC/beneficiary | Yes |
 | Location | Precise Location | nearby stores, delivery fee, address auto-fill | Yes |
+| Location | Coarse Location | same surfaces when the user keeps the OS "Approximate" option (upgrade offered in-app) | Yes |
 | User Content | Photos or Videos | prescription + seller KYC captures (private object keys) | Yes |
 | User Content | Other User Content | product reviews, vendor ratings, order feedback | Yes |
 | Search History | Search History | device-local `AsyncStorage` (`faazio:recentSearches`) only | No |
@@ -2076,6 +2079,21 @@ permission view without fabricating coordinates, and a chosen origin stays usabl
 An `activeLocation` may also carry the origin's reverse-geocoded `place` (postalCode/district/region):
 a pinned/manual pick is reverse-geocoded once so it has one, while GPS origins inherit
 `deviceFix.place`.
+
+**Grant precision ("Precise" vs "Approximate").** Neither OS lets the app remove the accuracy
+choice from its permission dialog, so the app treats a coarse grant as a real grant instead of a
+denial. Android declares both `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` — Android 12+
+drops fine when the user picks Approximate, so a fine-only manifest would leave no usable grant.
+`requestLocationAccess()` requests both in one dialog and returns `'approximate'` for a
+coarse-only grant; `getLocationAccuracyAuthorization()` (coarse without fine → `reduced`, iOS via
+`FaazioGeocoder`) feeds the session-only `accuracy` field on `locationStore`. A coarse fix is stored
+so the map, feeds and ETAs still work, and the caller (`LocationScreen` after onboarding's
+"Allow location access", and `PinLocationPicker`'s "Use my location") opens
+`PreciseLocationSheet`: "Use precise location" calls `requestPreciseAccuracy()` — on iOS the
+temporary-full-accuracy sheet, on Android a re-request of fine location (the OS re-prompts until
+the user declines fine twice) with `Linking.openSettings()` as the final fallback — and
+"Keep approximate" continues with the coarse fix plus the manual pin. Every foreground resume
+re-reads the accuracy so a Settings change lands without a restart.
 
 **Profile location sync.** `src/hooks/useCustomerLocationSync.ts` (mounted in `App.tsx` beside
 `useLiveLocation`/`useServiceability`) reports a `serviceable` origin with a 6-digit pincode to

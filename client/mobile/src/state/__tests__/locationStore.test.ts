@@ -10,6 +10,7 @@ function reset() {
     activeLocation: null,
     overrideActive: false,
     permissionGranted: false,
+    accuracy: 'unavailable',
     servicesEnabled: true,
     hydrated: true,
     fixAttemptedAt: null,
@@ -179,6 +180,34 @@ describe('locationStore — device fix vs active location', () => {
     expect(s.activeLocation?.address).toBe('Lalgudi');
     expect(s.deviceFix?.latitude).toBe(KARAIL.latitude);
     expect(s.status).toBe('ready');
+  });
+});
+
+describe('locationStore — grant precision ("Precise" vs "Approximate")', () => {
+  it('defaults to unavailable and records the platform accuracy', () => {
+    expect(useLocationStore.getState().accuracy).toBe('unavailable');
+    useLocationStore.getState().setAccuracy('reduced');
+    expect(useLocationStore.getState().accuracy).toBe('reduced');
+    useLocationStore.getState().setAccuracy('full');
+    expect(useLocationStore.getState().accuracy).toBe('full');
+  });
+
+  it('an approximate grant still records a usable fix', () => {
+    useLocationStore.getState().setAccuracy('reduced');
+    useLocationStore.getState().setDeviceFix({ coordinates: KARAIL, address: 'Lalgudi' });
+    useLocationStore.getState().adoptDeviceAsActive();
+    const s = useLocationStore.getState();
+    // Coarse coordinates are a real grant — they must not be treated as a denial.
+    expect(s.permissionGranted).toBe(true);
+    expect(s.status).toBe('ready');
+    expect(s.accuracy).toBe('reduced');
+    expect(s.activeLocation?.latitude).toBe(KARAIL.latitude);
+  });
+
+  it('reset clears the accuracy view back to unavailable', () => {
+    useLocationStore.getState().setAccuracy('reduced');
+    useLocationStore.getState().reset();
+    expect(useLocationStore.getState().accuracy).toBe('unavailable');
   });
 });
 

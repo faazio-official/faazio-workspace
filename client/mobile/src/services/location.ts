@@ -37,7 +37,10 @@ export interface ReverseGeocodeResult {
 
 /**
  * Foreground location grant state.
- * - `granted` — the app may read position.
+ * - `granted` — the app may read position at full precision.
+ * - `approximate` — the OS granted coarse location only (Android 12+ "Approximate", iOS 14+
+ *   "Precise" switched off). Position reads work, but at neighbourhood accuracy; the app offers an
+ *   in-app upgrade instead of treating this as a denial.
  * - `denied` — refused, but the OS may still show the dialog on a later request (Android).
  * - `blocked` — refused permanently (iOS denied/restricted, or Android "don't ask again");
  *   the OS will not prompt again and the only recovery is the Settings app.
@@ -46,16 +49,20 @@ export interface ReverseGeocodeResult {
  */
 export type LocationAccess =
   | 'granted'
+  | 'approximate'
   | 'denied'
   | 'blocked'
   | 'undetermined'
   | 'unavailable';
 
 /**
- * Precision of a granted fix. Android is always `full`: the manifest declares fine location only,
- * so the runtime dialog grants precise access or nothing. iOS keeps its own "Precise" switch inside
- * the system dialog — `reduced` means the user turned it off and the fix is kilometre-scale until
- * the temporary full-accuracy sheet is accepted.
+ * Precision of a granted fix. Neither OS lets an app remove the Precise/Approximate choice:
+ * - Android 12+ shows it whenever fine location is requested; picking Approximate grants coarse
+ *   only and drops fine, so the app declares both and detects the coarse-only grant.
+ * - iOS 14+ keeps its own "Precise" switch inside the system dialog; `reduced` means the user
+ *   turned it off and the fix is kilometre-scale until the temporary full-accuracy sheet is
+ *   accepted.
+ * `unavailable` means there is no grant to measure.
  */
 export type AccuracyAuthorization = 'full' | 'reduced' | 'unavailable';
 
@@ -65,7 +72,7 @@ interface NativeGeocoder {
     longitude: number,
   ): Promise<ReverseGeocodeResult | null>;
   getLocationAuthorizationStatus?: () => Promise<LocationAccess>;
-  /** iOS 14+: "full" | "reduced", or "unavailable" without a grant. Android always "full". */
+  /** iOS 14+: "full" | "reduced", or "unavailable" without a grant. */
   getLocationAccuracyAuthorization?: () => Promise<AccuracyAuthorization>;
   /** iOS 14+: system "Allow precise location?" sheet when the grant is reduced accuracy. */
   requestFullAccuracy?: () => Promise<AccuracyAuthorization>;
@@ -82,18 +89,48 @@ export function isReverseGeocodingAvailable(): boolean {
   return Boolean(nativeGeocoder?.reverseGeocode);
 }
 
-/** Current iOS authorization — never prompts. Android reports only "granted" or "undetermined". */
+/**
+ * Current authorization — never prompts. On Android either grant (fine or coarse) counts as
+ * "granted"; call `getLocationAccuracyAuthorization` to tell a coarse-only grant apart.
+ */
 export async function getLocationAuthorizationStatus(): Promise<LocationAccess> {
   if (Platform.OS === 'android') {
-    const granted = await PermissionsAndroid.check(
-      PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-    );
-    return granted ? 'granted' : 'undetermined';
+    const [fine, coarse] = await Promise.all([
+      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION),
+      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION),
+    ]);
+    return fine || coarse ? 'granted' : 'undetermined';
   }
 
   if (!nativeGeocoder?.getLocationAuthorizationStatus) return 'unavailable';
   try {
     return await nativeGeocoder.getLocationAuthorizationStatus();
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
+ * Precision of the current grant — never prompts. Android: coarse granted without fine is the
+ * "Approximate" choice from the Android 12+ dialog. iOS: CoreLocation's accuracy authorization.
+ */
+export async function getLocationAccuracyAuthorization(): Promise<AccuracyAuthorization> {
+  if (Platform.OS === 'android') {
+    try {
+      const [fine, coarse] = await Promise.all([
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION),
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION),
+      ]);
+      if (fine) return 'full';
+      return coarse ? 'reduced' : 'unavailable';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  if (!nativeGeocoder?.getLocationAccuracyAuthorization) return 'unavailable';
+  try {
+    return await nativeGeocoder.getLocationAccuracyAuthorization();
   } catch {
     return 'unavailable';
   }
@@ -109,9 +146,7 @@ export async function isLocationServicesEnabled(): Promise<boolean> {
   if (!nativeGeocoder?.isLocationServicesEnabled) {
     // Android always has the permission API available; the master switch is unknown without it.
     if (Platform.OS === 'android') {
-      return PermissionsAndroid.check(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-      );
+      return (await getLocationAuthorizationStatus()) !== 'undetermined';
     }
     return true;
   }
@@ -150,20 +185,34 @@ export async function requestEnableLocation(): Promise<EnableLocationResult> {
 }
 
 /**
- * iOS only: make sure a granted fix is precise, not kilometre-scale.
+ * Try to upgrade a coarse ("Approximate") grant to precise location.
  *
- * iOS's "Precise" switch lives inside the system permission dialog and cannot be removed, so when
- * the user turned it off CoreLocation answers with reduced accuracy. Asking for temporary full
- * accuracy shows the second system sheet configured by
- * `NSLocationTemporaryUsageDescriptionDictionary` (purpose key `FaazioPreciseLocation`). Android
- * needs nothing here — a grant is precise by definition because only fine location is declared.
+ * - iOS 14+: the "Precise" switch lives inside the system dialog and cannot be removed, so when
+ *   it is off CoreLocation answers with reduced accuracy. Asking for temporary full accuracy shows
+ *   the second system sheet configured by `NSLocationTemporaryUsageDescriptionDictionary` (purpose
+ *   key `FaazioPreciseLocation`).
+ * - Android 12+: the OS re-shows the Precise/Approximate dialog when fine location is requested
+ *   again; after the user has declined fine twice the system stops prompting, and only the
+ *   Settings app can upgrade it — the caller's sheet offers that path.
  *
  * Never throws: a reduced fix still works, so the grant must not fail over the upgrade sheet.
  */
 export async function requestPreciseAccuracy(): Promise<AccuracyAuthorization> {
-  if (Platform.OS !== 'ios' || !nativeGeocoder?.requestFullAccuracy) {
-    return 'full';
+  if (Platform.OS === 'android') {
+    try {
+      const current = await getLocationAccuracyAuthorization();
+      if (current !== 'reduced') return current;
+      const result = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+      );
+      if (result === PermissionsAndroid.RESULTS.GRANTED) return 'full';
+      return await getLocationAccuracyAuthorization();
+    } catch {
+      return 'unavailable';
+    }
   }
+
+  if (!nativeGeocoder?.requestFullAccuracy) return 'unavailable';
   try {
     const current =
       (await nativeGeocoder.getLocationAccuracyAuthorization?.()) ?? 'full';
@@ -186,23 +235,38 @@ export async function requestPreciseAccuracy(): Promise<AccuracyAuthorization> {
 export async function requestLocationAccess(): Promise<LocationAccess> {
   if (Platform.OS === 'android') {
     const current = await getLocationAuthorizationStatus();
-    if (current === 'granted') return 'granted';
+    if (current === 'granted') {
+      return (await getLocationAccuracyAuthorization()) === 'reduced'
+        ? 'approximate'
+        : 'granted';
+    }
 
-    // Fine only, matching the manifest: Android 12+ offers "Precise / Approximate" in this dialog
-    // only while coarse location is declared, so the user grants precise access or declines.
-    const result = await PermissionsAndroid.request(
+    // Both permissions in one dialog, matching the manifest. Android 12+ shows its own
+    // Precise/Approximate choice here — no app can remove it. Approximate grants coarse and
+    // denies fine, so the coarse grant is what keeps the user's position readable.
+    const results = await PermissionsAndroid.requestMultiple([
       PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-    );
-    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
-    if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'blocked';
+      PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+    ]);
+    const fine = results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+    const coarse = results[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION];
+    if (fine === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+    if (coarse === PermissionsAndroid.RESULTS.GRANTED) return 'approximate';
+    if (
+      fine === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN &&
+      coarse === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
+    ) {
+      return 'blocked';
+    }
     return 'denied';
   }
 
   const current = await getLocationAuthorizationStatus();
   if (current === 'blocked') return current;
   if (current === 'granted') {
-    await requestPreciseAccuracy();
-    return 'granted';
+    return (await requestPreciseAccuracy()) === 'reduced'
+      ? 'approximate'
+      : 'granted';
   }
 
   const access = await new Promise<LocationAccess>((resolve) => {
@@ -233,16 +297,19 @@ export async function requestLocationAccess(): Promise<LocationAccess> {
     );
   });
 
-  if (access === 'granted') await requestPreciseAccuracy();
-  return access;
+  if (access !== 'granted') return access;
+  return (await requestPreciseAccuracy()) === 'reduced' ? 'approximate' : 'granted';
 }
 
 /**
- * Ask the OS for foreground location access. Returns true when granted.
+ * Ask the OS for foreground location access. Returns true when the user granted either precision
+ * (a coarse-only "Approximate" grant still allows position reads; use
+ * `getLocationAccuracyAuthorization` to tell it apart).
  * The caller must show its own consent copy before invoking this.
  */
 export async function requestLocationPermission(): Promise<boolean> {
-  return (await requestLocationAccess()) === 'granted';
+  const access = await requestLocationAccess();
+  return access === 'granted' || access === 'approximate';
 }
 
 export interface PositionOptions {

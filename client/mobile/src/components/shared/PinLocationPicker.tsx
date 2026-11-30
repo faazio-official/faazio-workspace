@@ -19,6 +19,7 @@ import {
   type ReverseGeocodeResult,
 } from '@/services/location';
 import { refreshLiveLocation } from '@/hooks/useLiveLocation';
+import PreciseLocationSheet from '@/components/shared/PreciseLocationSheet';
 import { useLocationStore } from '@/state/locationStore';
 import { neutral, semantic, semanticTint } from '@/theme/brandTokens';
 
@@ -113,6 +114,7 @@ export function PinLocationBody({
   const [place, setPlace] = useState<ReverseGeocodeResult | null>(null);
   const [resolving, setResolving] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [accuracySheet, setAccuracySheet] = useState(false);
   // A pin only counts once it is real — an existing point, or a deliberate tap/drag. The fallback
   // is a viewport centre for orientation and must never be confirmed as the delivery point.
   const [picked, setPicked] = useState(initial != null || stored != null);
@@ -179,9 +181,14 @@ export function PinLocationBody({
 
   const useMyLocation = async () => {
     setLocating(true);
-    const ok = await refreshLiveLocation(true);
+    const outcome = await refreshLiveLocation(true);
     setLocating(false);
-    if (!ok) return;
+    if (outcome === 'approximate') {
+      // Coarse grant accepted: the map centres on the neighbourhood fix and the sheet offers the
+      // precise upgrade. The pin-drop flow itself is the manual fallback, so onboarding continues.
+      setAccuracySheet(true);
+    }
+    if (outcome !== 'ready' && outcome !== 'approximate') return;
     const fix = useLocationStore.getState().deviceFix;
     if (!fix) return;
     const point = { latitude: fix.latitude, longitude: fix.longitude };
@@ -286,6 +293,10 @@ export function PinLocationBody({
             </Pressable>
           </View>
         </View>
+        <PreciseLocationSheet
+          visible={accuracySheet}
+          onClose={() => setAccuracySheet(false)}
+        />
     </View>
   );
 }
