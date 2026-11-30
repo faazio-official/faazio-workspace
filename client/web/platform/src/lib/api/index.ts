@@ -343,17 +343,6 @@ export interface SellerPayoutSummary {
   payoutId?: string;
 }
 
-/** Super/state admin: seller payout board (owed + paid + balance per seller per cycle). */
-export async function listSellerPayouts(
-  filter: { state?: string; district?: string } = {},
-): Promise<SellerPayoutSummary[]> {
-  const q = new URLSearchParams();
-  if (filter.state) q.set("state", filter.state.toUpperCase());
-  if (filter.district) q.set("district", filter.district.toUpperCase());
-  const qs = q.toString();
-  return remote.get<SellerPayoutSummary[]>(`/admin/seller/payouts${qs ? `?${qs}` : ""}`);
-}
-
 /** Superadmin-only: record a manual seller payout. The typed amount may be less than owed — the
  * balance carries forward to the same cycle (paid_amount_paisa accumulates). */
 export async function markSellerPayoutPaid(
