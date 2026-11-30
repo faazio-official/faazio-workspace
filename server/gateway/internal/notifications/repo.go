@@ -135,6 +135,52 @@ func (r *Repo) EnqueueMany(ctx context.Context, userIDs []string, kind, title, b
 	return nil
 }
 
+// EnqueueManyInbox is the district-wide counterpart of EnqueueMany: one row per recipient, and every
+// recipient actually gets one. A recipient with a `push` token is left PENDING for the drain; one
+// without a token is written 'SENT' with sent_at stamped, because there is nothing to deliver but the
+// in-app inbox row is still the point of the broadcast. Writing those rows PENDING instead would put
+// undrainable work in the shared FIFO, which is exactly what EnqueueMany drops.
+func (r *Repo) EnqueueManyInbox(ctx context.Context, userIDs []string, kind, title, body string, data map[string]any) error {
+	if r.pool == nil || len(userIDs) == 0 {
+		return nil
+	}
+	recipients := userIDs
+	if len(recipients) > maxEnqueueMany {
+		recipients = recipients[:maxEnqueueMany]
+	}
+	var raw []byte
+	if len(data) > 0 {
+		b, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		raw = b
+	}
+	_, err := r.pool.Exec(ctx, `
+		insert into notifications.outbox (id, user_id, kind, title, body, data, status, sent_at)
+		select 'ntf-' || substr(md5(random()::text || u.user_id), 1, 10), u.user_id, $2, $3, $4, $5,
+		       case when exists (
+		              select 1 from notifications.push_tokens pt
+		               where pt.user_id = u.user_id and pt.token_kind = 'push'
+		            ) then 'PENDING' else 'SENT' end,
+		       case when exists (
+		              select 1 from notifications.push_tokens pt
+		               where pt.user_id = u.user_id and pt.token_kind = 'push'
+		            ) then null else now() end
+		  from unnest($1::text[]) as u(user_id)`, recipients, kind, title, body, nullJSON(raw))
+	if err != nil {
+		return err
+	}
+	if r.cache != nil {
+		keys := make([]string, 0, len(recipients)*2)
+		for _, userID := range recipients {
+			keys = append(keys, cache.Notifications(userID), cache.NotificationsUnread(userID))
+		}
+		r.cache.Del(ctx, keys...)
+	}
+	return nil
+}
+
 // EnqueueSeller fans a PENDING row out to the active owner login(s) of the sellers owning the given
 // stores, gated by that seller's alert preferences. Store ids only — the outbox row never carries
 // customer PII. Sub-user staff logins do not receive account alerts (the owner is the account).

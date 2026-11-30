@@ -42,6 +42,10 @@ export function postedLabel(hours: number): string {
 export function BloodRequestCard({ request, onPress }: BloodRequestCardProps) {
   const badge = URGENCY_BADGE[request.urgency];
   const locationLine = `${request.city}, ${request.state}`;
+  // District broadcast requests carry a patient name and no hospital; hospital-only legacy rows keep
+  // their heading. Never render an empty card title.
+  const title = request.patientName || request.hospital || 'Blood request';
+  const forLine = request.patientContext || (title === request.hospital ? request.patientName : '');
 
   return (
     <TouchableOpacity
@@ -49,7 +53,7 @@ export function BloodRequestCard({ request, onPress }: BloodRequestCardProps) {
       style={styles.card}
       activeOpacity={0.85}
       accessibilityRole="button"
-      accessibilityLabel={`${request.hospital}, ${request.bloodGroup} blood request`}
+      accessibilityLabel={`${title}, ${request.bloodGroup} blood request, ${locationLine}`}
     >
       <View style={styles.topRow}>
         <View style={[styles.badge, { backgroundColor: badge.bg }]}>
@@ -62,7 +66,7 @@ export function BloodRequestCard({ request, onPress }: BloodRequestCardProps) {
       </View>
 
       <View style={styles.hospitalRow}>
-        <AppText style={styles.hospital} numberOfLines={1}>{request.hospital}</AppText>
+        <AppText style={styles.hospital} numberOfLines={1}>{title}</AppText>
         <AppText style={styles.location} numberOfLines={1}>
           <MapPin size={ms(11)} color={BLOOD_TEXT_MUTED} strokeWidth={2.2} />{' '}
           {locationLine}
@@ -79,12 +83,14 @@ export function BloodRequestCard({ request, onPress }: BloodRequestCardProps) {
         </AppText>
       </View>
 
-      <AppText
-        style={[styles.forText, request.urgency === 'urgent' && styles.forTextUrgent]}
-        numberOfLines={1}
-      >
-        For: {request.patientContext}
-      </AppText>
+      {forLine ? (
+        <AppText
+          style={[styles.forText, request.urgency === 'urgent' && styles.forTextUrgent]}
+          numberOfLines={1}
+        >
+          For: {forLine}
+        </AppText>
+      ) : null}
 
       <View style={styles.chipRow}>
         <View style={styles.deadlineChip}>

@@ -217,7 +217,7 @@ export interface DonorMatchRequest {
 export const ASK_BLOOD_COPY = {
   fabLabel: 'Ask Blood',
   sheetTitle: 'Ask for Blood',
-  searchSubtitle: 'Find registered donors by city and blood group.',
-  resultsSubtitle: 'Matching donors near your selected city.',
-  continueLabel: 'Continue',
+  requestSubtitle:
+    'Post what the patient needs. Every signed-in customer in that district is notified and can open your request to call you.',
+  postLabel: 'Post request',
 };

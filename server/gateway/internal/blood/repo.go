@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,13 +108,15 @@ func (r *Repo) Directory(ctx context.Context, bloodGroup, city string) ([]contra
 	return out, rows.Err()
 }
 
-// Requests lists active requests matching an optional blood group / city, newest first.
+// Requests lists every request matching an optional blood group / city, newest first. There is no
+// active/expired filter by design: the board shows a request whether it is still open or already
+// served, so a viewer can see its history and call even after `expires_at` has passed.
 func (r *Repo) Requests(ctx context.Context, bloodGroup, city string) ([]contracts.BloodRequest, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("blood: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, `
-		select id, hospital, city, state, blood_group, units, patient_context, needed_within,
+		select id, hospital, city, state, coalesce(district_code,''), blood_group, units, patient_context, needed_within,
 		       verified, urgency, coalesce(contact,''), coalesce(address,''), coalesce(remarks,''),
 		       coalesce(created_by,''), coalesce(patient_name,''), coalesce(contact_person,''),
 		       posted_at, expires_at
@@ -132,7 +135,7 @@ func (r *Repo) Requests(ctx context.Context, bloodGroup, city string) ([]contrac
 			postedAt  time.Time
 			expiresAt *time.Time
 		)
-		if err := rows.Scan(&req.ID, &req.Hospital, &req.City, &req.State, &req.BloodGroup, &req.UnitsRequired,
+		if err := rows.Scan(&req.ID, &req.Hospital, &req.City, &req.State, &req.DistrictCode, &req.BloodGroup, &req.UnitsRequired,
 			&req.PatientContext, &req.NeededWithin, &req.Verified, &req.Urgency, &req.Contact, &req.Address, &req.Remarks,
 			&req.CreatedBy, &req.PatientName, &req.ContactPerson, &postedAt, &expiresAt); err != nil {
 			return nil, err
@@ -168,10 +171,10 @@ func (r *Repo) CreateRequest(ctx context.Context, req contracts.BloodRequest) (c
 	)
 	err := r.pool.QueryRow(ctx, `
 		insert into blood.requests
-		  (id, hospital, city, state, blood_group, units, patient_context, needed_within, urgency, contact, address, remarks, created_by, patient_name, contact_person, expires_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now() + interval '14 days')
+		  (id, hospital, city, state, district_code, blood_group, units, patient_context, needed_within, urgency, contact, address, remarks, created_by, patient_name, contact_person, expires_at)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now() + interval '14 days')
 		returning posted_at, expires_at`,
-		req.ID, req.Hospital, req.City, req.State, req.BloodGroup, req.UnitsRequired, req.PatientContext,
+		req.ID, req.Hospital, req.City, req.State, nullIfEmpty(req.DistrictCode), req.BloodGroup, req.UnitsRequired, req.PatientContext,
 		req.NeededWithin, req.Urgency, nullIfEmpty(req.Contact), nullIfEmpty(req.Address), nullIfEmpty(req.Remarks), req.CreatedBy,
 		req.PatientName, req.ContactPerson).
 		Scan(&postedAt, &expiresAt)
@@ -183,6 +186,62 @@ func (r *Repo) CreateRequest(ctx context.Context, req contracts.BloodRequest) (c
 		req.ExpiresAt = expiresAt.UTC().Format(time.RFC3339)
 	}
 	return req, nil
+}
+
+// District resolves a district code to its display name and state. Only an active district in the
+// master is accepted, so a request can never broadcast to a retired or typo'd code.
+func (r *Repo) District(ctx context.Context, districtCode string) (name, state string, ok bool, err error) {
+	if r.pool == nil {
+		return "", "", false, fmt.Errorf("blood: database not configured")
+	}
+	err = r.pool.QueryRow(ctx, `
+		select district_name, state_code
+		  from admins.district_master
+		 where district_code = $1 and is_active`, strings.ToUpper(strings.TrimSpace(districtCode))).
+		Scan(&name, &state)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	return name, state, true, nil
+}
+
+// DistrictRecipientIDs returns every customer account in a district — no donor consent, availability
+// or blood-group filter. A public request is a district-wide broadcast now: the board and the call
+// button are what narrow it down, not who the requester happened to pick.
+//
+// Unlike AlertableDonorIDs this does not require a push token: the caller enqueues with
+// EnqueueManyInbox, which keeps a tokenless user's row in the inbox as SENT instead of dropping it.
+// Ordering is by user_id so the capped slice is reproducible.
+func (r *Repo) DistrictRecipientIDs(ctx context.Context, districtCode string) ([]string, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("blood: database not configured")
+	}
+	code := strings.ToUpper(strings.TrimSpace(districtCode))
+	if code == "" {
+		return nil, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select user_id
+		  from checkout.users
+		 where district_code = $1
+		 order by user_id
+		 limit $2`, code, maxAlertRecipients)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		out = append(out, userID)
+	}
+	return out, rows.Err()
 }
 
 // maxAlertRecipients bounds one board broadcast at the source. Notifier.EnqueueMany caps again, but

@@ -932,6 +932,8 @@ export interface BloodRequestRecord {
   hospital: string;
   city: string;
   state: string;
+  /** admins.district_master code the request broadcasts to; absent on legacy city-only rows. */
+  districtCode?: string;
   /** Author checkout.users id; set from the bearer token on create, redacted for anon. */
   createdBy?: string;
   bloodGroup: string;

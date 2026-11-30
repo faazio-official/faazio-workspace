@@ -19,6 +19,10 @@
 
 - `PharmaScreen` loads `fetchPharmaSections` (`GET /sdui/pharma`), `fetchStores('PHARMA')`,
   coupons (`GET /coupons?app=PHARMA`), and server discounts (`GET /promo/active-discounts`).
+- The Pharma home hero is the published `pharma/home` SDUI layout (`GET /sdui/layout`) rendered as
+  the first scroll row below the pinned header. While a hero is live, `SubAppWrapper` squares the
+  header bottom and paints a Pharma-teal backdrop behind the poster (same band treatment as Mart),
+  and it owns the `pharma` layout read so the live check and the band share one fetch.
 - Pull-to-refresh on the Pharma home feed (`AppRefreshControl`) re-runs `usePharmaFeed`
   (`{ feed, refreshing, refresh }`), and only when the drag began at the top (`usePullToRefreshGate`). A failed read keeps the current rails and stops the spinner —
   it never fabricates or blanks. The underlying 300 s Valkey cache means a pull can return the same

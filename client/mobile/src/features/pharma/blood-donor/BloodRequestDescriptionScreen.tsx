@@ -36,6 +36,7 @@ import { BLOOD_REQUEST_DETAIL_COPY } from '@data/index';
 import { gateway } from '@/services/api/GatewayClient';
 import { useBloodDonorStore } from '@/state/bloodDonorStore';
 import type { RootStackParamList } from '@/navigation/types';
+import { formatAsYouType, toE164 } from '@/lib/phone';
 import { BloodRequestInfoGrid } from './components/BloodRequestInfoGrid';
 import { NearbyRequestCard } from './components/NearbyRequestCard';
 import { postedLabel } from './components/BloodRequestCard';
@@ -126,6 +127,12 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
     );
   }
 
+  // Dial with the country code so the native dialer places an Indian call from any phone; the stored
+  // row holds only the 10-digit national number. Same +91 convention as the Sell With Us form.
+  const contactDigits = (request.hospitalContact || '').replace(/\D/g, '');
+  const callNumber = toE164(contactDigits, 'IN') || `+91${contactDigits}`;
+  const displayNumber = `+91 ${formatAsYouType(contactDigits)}`;
+
   const handleShare = () => {
     const lines = [
       `Blood donation request — ${request.hospital}`,
@@ -134,7 +141,7 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
       request.patientName ? `Patient: ${request.patientName}` : '',
       request.hospitalAddress ? request.hospitalAddress : '',
       request.hospitalContact
-        ? `Contact ${request.contactPerson ? `${request.contactPerson} on ` : ''}${request.hospitalContact}`
+        ? `Contact ${request.contactPerson ? `${request.contactPerson} on ` : ''}${displayNumber}`
         : '',
     ].filter(Boolean);
     Share.share({ message: lines.join('\n') }).catch(() => {
@@ -143,7 +150,7 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
   };
 
   const handleCall = () => {
-    Linking.openURL(`tel:${request.hospitalContact.replace(/\s+/g, '')}`).catch(() => {
+    Linking.openURL(`tel:${callNumber}`).catch(() => {
       Alert.alert('Call unavailable', 'Your device cannot place this call.');
     });
   };
@@ -257,7 +264,7 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
           )}
           <View style={styles.hospitalCopy}>
             <AppText style={styles.hospitalName} numberOfLines={2}>
-              {request.hospital}
+              {request.patientName || request.hospital || 'Blood request'}
             </AppText>
             <View style={styles.verifiedChip}>
               <CircleCheck size={ms(12)} color={semantic.success} strokeWidth={2.4} />
@@ -344,7 +351,7 @@ export function BloodRequestDescriptionScreen({ navigation, route }: Props) {
               <View style={styles.contactWrap}>
                 <TouchableOpacity onPress={handleCall} style={styles.contactChip} activeOpacity={0.8}>
                   <Phone size={ms(11)} color={BLOOD_RED_DARK} strokeWidth={2.4} />
-                  <AppText style={styles.contactText}>{request.hospitalContact}</AppText>
+                  <AppText style={styles.contactText}>{displayNumber}</AppText>
                 </TouchableOpacity>
               </View>
             </View>

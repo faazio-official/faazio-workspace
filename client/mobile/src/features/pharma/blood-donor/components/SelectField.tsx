@@ -1,5 +1,5 @@
-import React, { useState, type ReactNode } from 'react';
-import { StyleSheet, View, TouchableOpacity } from 'react-native';
+import React, { useMemo, useState, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, TextInput, View, TouchableOpacity } from 'react-native';
 import { ChevronDown, ChevronRight, Check } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { hs, vs, ms } from '@/utils/responsive';
@@ -22,6 +22,12 @@ interface SelectFieldProps<T extends string> {
   leadingIcon?: ReactNode;
   /** Trailing chevron direction (defaults to `down`). */
   chevron?: 'down' | 'right';
+  /**
+   * Adds a filter box and a scrollable option list. Use it for long sources (the district master runs
+   * to hundreds of rows); short fixed lists stay as they were.
+   */
+  searchable?: boolean;
+  searchPlaceholder?: string;
 }
 
 /** Pressable field that opens a bottom sheet of selectable options. */
@@ -34,9 +40,18 @@ export function SelectField<T extends string>({
   required = false,
   leadingIcon,
   chevron = 'down',
+  searchable = false,
+  searchPlaceholder = 'Search',
 }: SelectFieldProps<T>) {
   const [visible, setVisible] = useState(false);
+  const [query, setQuery] = useState('');
   const selected = options.find((o) => o.value === value);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.label.toLowerCase().includes(q));
+  }, [options, query]);
 
   return (
     <View style={styles.block}>
@@ -65,31 +80,52 @@ export function SelectField<T extends string>({
         <View style={styles.sheetHeader}>
           <AppText style={styles.sheetTitle}>{label}</AppText>
         </View>
-        {options.map((option) => {
-          const isSelected = option.value === value;
-          return (
-            <TouchableOpacity
-              key={option.value}
-              style={styles.option}
-              activeOpacity={0.7}
-              onPress={() => {
-                onChange(option.value);
-                setVisible(false);
-              }}
-            >
-              <AppText style={[styles.optionText, isSelected && styles.optionTextSelected]}>
-                {option.label}
-              </AppText>
-              {isSelected ? (
-                <View style={styles.checkBox}>
-                  <Check size={ms(13)} color="#ffffff" strokeWidth={3} />
-                </View>
-              ) : (
-                <View style={styles.emptyCircle} />
-              )}
-            </TouchableOpacity>
-          );
-        })}
+        {searchable ? (
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder={searchPlaceholder}
+            placeholderTextColor={BLOOD_TEXT_MUTED}
+            style={styles.search}
+            autoCorrect={false}
+            accessibilityLabel={searchPlaceholder}
+          />
+        ) : null}
+        <ScrollView
+          style={searchable ? styles.optionScroll : undefined}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={searchable}
+        >
+          {filtered.map((option) => {
+            const isSelected = option.value === value;
+            return (
+              <TouchableOpacity
+                key={option.value}
+                style={styles.option}
+                activeOpacity={0.7}
+                onPress={() => {
+                  onChange(option.value);
+                  setQuery('');
+                  setVisible(false);
+                }}
+              >
+                <AppText style={[styles.optionText, isSelected && styles.optionTextSelected]}>
+                  {option.label}
+                </AppText>
+                {isSelected ? (
+                  <View style={styles.checkBox}>
+                    <Check size={ms(13)} color="#ffffff" strokeWidth={3} />
+                  </View>
+                ) : (
+                  <View style={styles.emptyCircle} />
+                )}
+              </TouchableOpacity>
+            );
+          })}
+          {searchable && filtered.length === 0 ? (
+            <AppText style={styles.noMatch}>No match for “{query.trim()}”.</AppText>
+          ) : null}
+        </ScrollView>
       </SlideUpSheet>
     </View>
   );
@@ -137,6 +173,26 @@ const styles = StyleSheet.create({
     fontSize: ms(16),
     fontWeight: '800',
     color: BLOOD_TEXT,
+    textAlign: 'center',
+  },
+  search: {
+    height: ms(46),
+    borderRadius: BLOOD_RADII.chip,
+    borderWidth: 1.5,
+    borderColor: BLOOD_BORDER,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: hs(14),
+    fontSize: ms(14),
+    color: BLOOD_TEXT,
+    marginBottom: vs(6),
+  },
+  optionScroll: {
+    maxHeight: ms(380),
+  },
+  noMatch: {
+    paddingVertical: vs(18),
+    fontSize: ms(13),
+    color: BLOOD_TEXT_MUTED,
     textAlign: 'center',
   },
   option: {

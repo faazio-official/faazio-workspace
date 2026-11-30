@@ -177,13 +177,29 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid blood group")
 		return
 	}
-	// City is required: it is the recipient filter for the board nudge, and an empty city would
-	// otherwise broadcast to every consented donor of that group nationwide. The app enforces a
-	// 3-character minimum, but the server cannot rely on that.
-	body.City = strings.TrimSpace(body.City)
-	if len(body.City) < 3 {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "city is required")
-		return
+	// A district is the recipient filter now: the requester picks one from the master, the gateway
+	// derives City/State from it and the nudge goes to every customer in that district. Client text is
+	// never trusted. A client without a district (older builds) still posts a legacy city-only row.
+	if code := strings.ToUpper(strings.TrimSpace(body.DistrictCode)); code != "" {
+		name, state, ok, err := h.repo.District(r.Context(), code)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "request_failed", "could not post request")
+			return
+		}
+		if !ok {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "unknown district")
+			return
+		}
+		body.DistrictCode, body.City, body.State = code, name, state
+	} else {
+		// City is required: without a district or a city the fan-out has no recipient filter, and an
+		// empty one would broadcast nationwide. The app enforces a 3-character minimum; the server
+		// cannot rely on that.
+		body.City = strings.TrimSpace(body.City)
+		if len(body.City) < 3 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "district or city is required")
+			return
+		}
 	}
 	// Patient and contact identity are what make a board post actionable — without them a donor
 	// sees "someone needs O+" and cannot act. Optional at the wire level for older clients (the
@@ -228,24 +244,40 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, req)
 }
 
-// notifyNewRequest pushes a board-changed signal to the donors the new request concerns, so a board
-// already open on their device refetches instead of waiting for a manual reload. Best-effort: the
-// request is already persisted, so a notification failure must never fail the post. The payload is
-// PII-free — the kind alone, no hospital, contact, or clinical detail — and the copy is deliberately
-// generic because the recipient set is blood-group/city matched, not individually known.
+// notifyNewRequest notifies the district the new request belongs to, so donors and helpers alike see
+// it in their inbox and any open board refetches instead of waiting for a manual reload. Best-effort:
+// the request is already persisted, so a notification failure must never fail the post.
+//
+// A district request broadcasts to every customer in that district (no consent or blood-group
+// filter); EnqueueManyInbox gives tokenless users an in-app row instead of dropping them. Legacy
+// city-only rows fall back to the consented-donor match. The payload stays PII-free — kind plus the
+// random request id for deep-linking, never the hospital, contact, or clinical detail — and the copy
+// is generic because the audience is a whole district, not individually known.
 func (h *Handler) notifyNewRequest(r *http.Request, req contracts.BloodRequest) {
 	if h.notifier == nil {
+		return
+	}
+	data := map[string]any{"kind": "BLOOD_REQUEST_NEW", "requestId": req.ID}
+	if req.DistrictCode != "" {
+		recipients, err := h.repo.DistrictRecipientIDs(r.Context(), req.DistrictCode)
+		if err != nil || len(recipients) == 0 {
+			return
+		}
+		_ = h.notifier.EnqueueManyInbox(r.Context(), recipients, "BLOOD_REQUEST_NEW",
+			"A new blood request in your district",
+			"Open the blood board and see if you can help.",
+			data)
 		return
 	}
 	donors, err := h.repo.AlertableDonorIDs(r.Context(), req.BloodGroup, req.City)
 	if err != nil || len(donors) == 0 {
 		return // an unmatched board is still correct; the next board read picks the row up
 	}
-	// One bulk insert, capped, token-filtered — never a per-donor loop in the POST path.
+	// One bulk insert, capped, token-filtered — never a per-recipient loop in the POST path.
 	_ = h.notifier.EnqueueMany(r.Context(), donors, "BLOOD_REQUEST_NEW",
 		"A new blood request needs donors",
 		"Open the blood board to see if you can help.",
-		map[string]any{"kind": "BLOOD_REQUEST_NEW"})
+		data)
 }
 
 func (h *Handler) interest(w http.ResponseWriter, r *http.Request) {

@@ -38,6 +38,9 @@ type BloodRequest struct {
 	Hospital       string `json:"hospital"`
 	City           string `json:"city"`
 	State          string `json:"state"`
+	// DistrictCode is the `admins.district_master` code the request broadcasts to. City/State are
+	// derived from it server-side on create; empty on legacy city-only rows.
+	DistrictCode   string `json:"districtCode,omitempty"`
 	CreatedBy      string `json:"createdBy,omitempty"`
 	BloodGroup     string `json:"bloodGroup"`
 	UnitsRequired  int64  `json:"unitsRequired"`
@@ -548,6 +551,11 @@ type Notifier interface {
 	// (the drain only claims token-backed rows) and would bloat the shared outbox scan. Used for
 	// board-broadcast nudges where the board itself remains the source of truth.
 	EnqueueMany(ctx context.Context, userIDs []string, kind, title, body string, data map[string]any) error
+	// EnqueueManyInbox is EnqueueMany for a district-wide audience: every listed recipient gets an
+	// inbox row, and only those with a push token are left PENDING for the drain. Recipients without
+	// a token get a 'SENT' row (in-app only) so a tokenless user still sees the notification in the
+	// app instead of being silently dropped — without ever queueing a row the drain cannot resolve.
+	EnqueueManyInbox(ctx context.Context, userIDs []string, kind, title, body string, data map[string]any) error
 	// EnqueueSeller fans a notification out to every active portal login that owns one of the
 	// given stores. Used for the seller app's new-order ping (no customer PII in data).
 	EnqueueSeller(ctx context.Context, storeIDs []string, kind, title, body string, data map[string]any) error

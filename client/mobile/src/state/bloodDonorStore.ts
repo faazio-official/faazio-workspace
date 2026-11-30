@@ -52,6 +52,8 @@ interface PendingDonorOp {
   donorUserId?: string;
   bloodGroup?: string;
   city?: string;
+  /** District code for a `request` op; absent on ops queued before districts (legacy city-only). */
+  districtCode?: string;
   /** Patient name for a `request` op (PII; needed so a queued post replays complete). */
   patientName?: string;
   /** Who receives a donor's call for a `request` op (PII). */
@@ -231,6 +233,9 @@ interface BloodDonorState {
 
 /** A public board post. The identity fields are PII and stay out of any log. */
 export interface PublicBloodRequestInput {
+  /** District picked from the master list; the server derives city/state and fans the alert out. */
+  districtCode: string;
+  /** District display name, kept only so an offline/queued post still reads sensibly. */
   city: string;
   bloodGroup: BloodGroup;
   /** Patient the request is for. */
@@ -481,12 +486,14 @@ export const useBloodDonorStore = create<BloodDonorState>()((set, get) => ({
     const id = opId();
     const op: PendingDonorOp = {
       id, kind: 'request', targetId: id, bloodGroup: input.bloodGroup, city,
+      districtCode: input.districtCode.trim() || undefined,
       patientName, contactPerson, contact, createdAt: nowIso(), attempts: 0,
     };
     set((s) => ({ pendingOps: enqueueOp(s.pendingOps, op), lastWriteStatus: 'queued' }));
     persistAll();
     const outcome = await gateway.createBloodRequest({
-      bloodGroup: input.bloodGroup, city, patientName, contactPerson, contact,
+      bloodGroup: input.bloodGroup, city, districtCode: input.districtCode.trim() || undefined,
+      patientName, contactPerson, contact,
     });
     return applyOutcome(op, outcome);
   },
@@ -555,6 +562,7 @@ async function flushPendingOps(): Promise<void> {
         outcome = await gateway.createBloodRequest({
           bloodGroup: op.bloodGroup ?? 'O+',
           city: op.city ?? '',
+          districtCode: op.districtCode,
           patientName: op.patientName ?? '',
           contactPerson: op.contactPerson ?? '',
           contact: op.contact ?? '',
