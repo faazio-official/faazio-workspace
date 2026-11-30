@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
@@ -26,12 +26,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { remoteConfigured } from "@/lib/config";
+import { useLiveJson } from "@/lib/api/live";
 import { districtName } from "@/lib/api/reference";
 import { useDistricts } from "@/lib/api/hooks";
 import { useSession } from "@/lib/hooks/useSession";
 import {
-  listSellerPayouts,
   markSellerPayoutPaid,
   getPayoutInvoice,
   type SellerPayoutSummary,
@@ -51,42 +50,35 @@ export function SellerPayoutBoard({
 }) {
   const session = useSession();
   const districts = useDistricts();
-  const [rows, setRows] = useState<SellerPayoutSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [district, setDistrict] = useState("");
+
+  // Live poll on the payout read: the board keeps itself current (ETag 304s make unchanged ticks
+  // free) while the tab is visible, so there is no refresh button and no skeleton flash.
+  const path = useMemo(() => {
+    const query = new URLSearchParams();
+    if (scope === "SUPER") {
+      if (district) query.set("district", district.toUpperCase());
+    } else if (session?.stateCode) {
+      query.set("state", session.stateCode.toUpperCase());
+    }
+    const qs = query.toString();
+    return `/admin/seller/payouts${qs ? `?${qs}` : ""}`;
+  }, [district, scope, session?.stateCode]);
+  const {
+    data,
+    error,
+    loading,
+    refresh: load,
+  } = useLiveJson<SellerPayoutSummary[]>(path);
+
+  const rows = useMemo(
+    () => (sellerId ? (data ?? []).filter((row) => row.sellerId === sellerId) : data ?? []),
+    [data, sellerId],
+  );
 
   const [selected, setSelected] = useState<SellerPayoutSummary | null>(null);
   const [amountRupees, setAmountRupees] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!remoteConfigured()) {
-      setRows([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const filter: { state?: string; district?: string } = {};
-      if (scope === "SUPER") {
-        if (district) filter.district = district;
-      } else if (session?.stateCode) {
-        filter.state = session.stateCode;
-      }
-      const items = await listSellerPayouts(filter);
-      setRows(sellerId ? items.filter((row) => row.sellerId === sellerId) : items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The gateway rejected the request.");
-    } finally {
-      setLoading(false);
-    }
-  }, [district, scope, sellerId, session?.stateCode]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const open = useCallback((row: SellerPayoutSummary) => {
     setSelected(row);
@@ -180,9 +172,6 @@ export function SellerPayoutBoard({
             </select>
           </div>
         ) : null}
-        <Button variant="outline" onClick={() => void load()} disabled={loading}>
-          Refresh
-        </Button>
         <span className="num ml-auto text-[12px] text-muted-foreground">
           Balance owed {formatINR(totals.owed)} · Paid {formatINR(totals.paid)}
         </span>

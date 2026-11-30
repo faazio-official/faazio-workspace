@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.65 |
+| Version | 1.66 |
 | Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -1307,7 +1307,8 @@ flowchart TD
 | Today / 7 days / 30 days | Rolling IST-day window for every figure | `GET /admin/sellers/{id}/ledger?days=` |
 | Edit fee | Dialog → saves the store's platform fee % | `PATCH /sellers/{id}/platform-fee` |
 | Category / Price / Sort | Filters the product table client-side | — |
-| Mark as paid | Records a manual payout against the seller's balance | payouts ledger |
+| Payout board | Live: re-polls itself while the tab is visible (304s while unchanged), so it needs no refresh button | `GET /admin/seller/payouts` |
+| Mark as paid | Records a manual payout against the seller's balance; the board revalidates at once | payouts ledger |
 | Payout cycle line | Read-only; the seller sets it in their portal | `GET /seller/payout-cycle` |
 
 **Product visits** (`/admin/super/product-views`) shows the marketplace daily visit count with the

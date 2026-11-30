@@ -84,11 +84,21 @@ func tiffOrientation(t []byte) int {
 		if order.Uint16(t[off:off+2]) != 0x0112 {
 			continue
 		}
-		// Orientation is a SHORT with count 1; its value sits inline in the first two value bytes.
-		if order.Uint16(t[off+2:off+4]) != 3 || order.Uint32(t[off+4:off+8]) < 1 {
+		// A count-1 value sits inline in the 4 value bytes, so it can be read without following an
+		// offset. The tag is specced as a SHORT, but some writers store it as a LONG; any other type
+		// or a count above one would need an offset we do not follow, so it is ignored.
+		if order.Uint32(t[off+4:off+8]) != 1 {
 			return 0
 		}
-		v := int(order.Uint16(t[off+8 : off+10]))
+		var v int
+		switch order.Uint16(t[off+2 : off+4]) {
+		case 3: // SHORT
+			v = int(order.Uint16(t[off+8 : off+10]))
+		case 4: // LONG
+			v = int(order.Uint32(t[off+8 : off+12]))
+		default:
+			return 0
+		}
 		if v >= 1 && v <= 8 {
 			return v
 		}

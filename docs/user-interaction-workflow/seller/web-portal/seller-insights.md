@@ -22,7 +22,9 @@ from the customer app reporting each product page open.
    ledger so the recalculated fee column is live; a rejection shows a toast with the gateway message.
 5. The page embeds `<SellerPayoutBoard scope="SUPER" sellerId={id} embedded />`, so the seller's
    balance, owed amount and **Mark as paid** action (existing manual payout ledger) sit under the
-   same seller context. A recorded payout reloads the board.
+   same seller context. The board is SWR-only (`useLiveJson` on `GET /admin/seller/payouts`): it
+   re-polls while the tab is visible (weak-ETag `304`s while unchanged), a recorded payout
+   revalidates it immediately, and there is no refresh button.
 6. `/admin/super/product-views` calls `fetchProductViews(days)` → `GET /admin/product-views?days=`
    and shows the marketplace daily visits (`VisitTrend`), totals, and per-store views vs orders with
    a **Seller ledger** link per row.
@@ -36,7 +38,8 @@ from the customer app reporting each product page open.
 
 - Page-local React state for the window, table filters and the fee dialog; no new store.
 - `src/lib/api/index.ts` — `fetchSellerLedger`, `fetchProductViews`, `fetchPayoutCycle`,
-  `updatePayoutCycle`; `src/lib/api/hooks.ts` — `usePayoutCycle`.
+  `updatePayoutCycle`; `src/lib/api/hooks.ts` — `usePayoutCycle`; `src/lib/api/live.ts` —
+  `useLiveJson` (the live payout board read and the ledger poll).
 - `catalog.product_views` (one row per signed-in customer per product per IST day) and
   `sellers.sellers.payout_cycle` — migration `0151`, documented in `db-schema.md` §12.52.
 

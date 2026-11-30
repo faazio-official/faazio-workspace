@@ -145,7 +145,7 @@ func (h *Handler) adminSummaries(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "payouts_unavailable", "payouts unavailable")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, items)
+	httpx.ConditionalJSON(w, r, http.StatusOK, items)
 }
 
 // markPaid records a manual seller payout (super admin; amount paisa in the body). The balance
