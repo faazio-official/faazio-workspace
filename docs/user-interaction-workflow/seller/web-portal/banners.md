@@ -33,11 +33,15 @@ compete with an authored banner.
 
 2. Read the summary strip: where the banner appears, which apps it reaches, and whether a banner is
    live on that surface.
-3. **Upload poster** or paste an `https://` CDN URL. Any picture is accepted: `preparePoster`
-   (`src/lib/sdui/poster.ts`) centre-crops and scales it to the hero's single frame (**7:2**,
-   1600×457) and encodes a WebP in-browser. The bytes are then POSTed to `POST /admin/sdui/media`,
-   which writes the object to R2 server-side and returns the public URL. Uploads never go
-   browser→R2 directly, so the page needs no R2 bucket CORS rule.
+3. **Upload poster** or paste an `https://` CDN URL. Uploading any picture opens the **crop dialog**
+   (`components/sdui/PosterCropper.tsx`): the frame is locked to the hero's single shape (**7:2**,
+   `1600×457`) — it cannot be reshaped — and the admin **drags** the picture to reposition it and
+   **slides / scroll-wheels** to zoom in or out inside that frame. "Use this crop" re-renders only the
+   visible region to a `1600×457` WebP in-browser (`renderPosterCrop`, `src/lib/sdui/poster.ts`); the
+   bytes are POSTed to `POST /admin/sdui/media`, which writes the object to R2 server-side and returns
+   the public URL. **Adjust crop** reopens the same picture to nudge it without re-picking. Uploads
+   never go browser→R2 directly, so the page needs no R2 bucket CORS rule. A pasted URL is not
+   re-cropped — it must already be 7:2.
 4. There is **no call to action and no coupon code**: the banner is a non-tappable poster. (Legacy
    widgets that already carry copy/CTA still render; new publishes are image-only.)
 5. **Starts** / **Ends** are **optional** and independent of a publish. Leave both blank and the
@@ -47,20 +51,25 @@ compete with an authored banner.
    it leaves the browser; `validateLayout()` (Zod, schema 1.2) re-checks the whole payload.
 7. **Remove** drops this surface's widget (refused when it is the layout's only widget — the schema
    forbids an empty widget list).
-8. The **Live now** card shows the compiled widget the app will actually receive: poster, window,
-   version and publish time.
+8. The **Preview** card shows the published `/ cropped` poster inside the same fixed 7:2 frame, so the
+   admin sees exactly how it will sit at the top of the app before publishing. The **Live now** card
+   shows the compiled widget the app will actually receive: poster, window, version and publish time.
 
 ## State
 
 - Form draft is page-local (`useState<BannerDraft>`), seeded from the live widget on every surface
   switch, so editing never starts blank. `dirty` is a JSON comparison against the live draft.
+- The picked file is held as a `PosterSource` (`{ file, url }`, an object URL freed on replace,
+  surface switch and unmount) so the crop dialog can reopen it; the zoom/offset live inside
+  `PosterCropper` and persist while the same picture is open.
 
 ## Data path
 
 - Read live layout: `listSduiVersions({vertical, screen, districtId: ""})` →
   `GET /admin/sdui/versions` → `admins.sdui_layout_versions`; the `isLive` row's payload is the draft
   source and the "Live now" card.
-- Poster upload: `preparePoster()` (centre-crop to 7:2 + WebP) → `uploadSduiPoster()` →
+- Poster upload: pick a file → `PosterCropper` (fixed 7:2 frame; drag + zoom) → `renderPosterCrop()`
+  draws the chosen region to `1600×457` and encodes a WebP → `uploadSduiPoster()` →
   `POST /admin/sdui/media` (same-origin `/api/gateway` proxy) → gateway `PutObject` to R2 → public CDN
   URL. No browser→R2 PUT, so no bucket CORS rule is required.
 - Publish: `withBanner(layout, surface, draft)` → `publishSduiLayout()` →
@@ -89,6 +98,9 @@ compete with an authored banner.
   would need a new SDUI surface with its own picker; the `ads.campaigns` columns they used are dead.
 - **One poster per surface.** The page authors a single image with no copy/CTA/coupon; a tappable or
   scheduled-copy hero would need new fields (and a client renderer) added back deliberately.
+- **Pasted URLs are not cropped.** Only an uploaded file goes through the cropper; a hosted URL is
+  published as-is, so it must already be 7:2 (the app still `cover`-fits it, but off-ratio art loses
+  the edges). Re-crop is offered only for a picture picked in the current session.
 
 ## Linked docs
 

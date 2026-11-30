@@ -3,8 +3,8 @@
 // rendered by `components/sdui/SduiHeroBand` on Home, Mart, Food and Pharma.
 //
 // A banner is one poster image (the artwork carries any copy), optionally scheduled. The same
-// upload — already centre-cropped to 16:10 by `preparePoster` — is published to any surface. There
-// is no house/editorial fallback: an unset or unpublished surface simply has no hero.
+// upload — already cropped to the hero's 7:2 frame by the poster cropper — is published to any
+// surface. There is no house/editorial fallback: an unset or unpublished surface simply has no hero.
 import type { SduiLayoutPayload, SduiScreen, SduiVertical, SduiWidget } from "@/lib/sdui/layoutSchema";
 
 export const BANNER_SURFACE_KEYS = ["HOME", "MART", "FOOD", "PHARMA"] as const;
@@ -115,8 +115,8 @@ export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priorit
     slot: "hero_banner",
     priority,
     // `aspect_ratio` is validated against the gateway's fixed set and no renderer reads it — the
-    // hero frame is 7:2 in the app — so it keeps the nearest allowed value. The poster itself is
-    // normalised to that 7:2 frame by `preparePoster`.
+    // hero frame is 7:2 in the app — so it keeps any allowed value. The poster itself is cropped to
+    // that 7:2 frame by the super-admin cropper before upload.
     media: { kind: "image", url: draft.imageUrl.trim(), aspect_ratio: "16:10" },
     ...(startsAt && endsAt
       ? {

@@ -441,10 +441,10 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     app: ["consumer"],
   },  "/admin/super/banners": {
     what: "The hero banner on each customer surface: Home, Mart, Food and Pharma.",
-    how: "Pick a surface, upload the 16:9 poster, write the headline and call to action, then publish.",
+    how: "Pick a surface, upload a poster and crop it to the 7:2 frame (drag to move, slide to zoom), set an optional window, then publish.",
     whyCreated: "So Faazio owns every banner while sellers only buy product rails.",
-    boundedWorkflow: "Banner authority: pick a surface → creative + copy → optional window → publish.",
-    changesMade: "Publishing replaces that surface's banner; removing it leaves the editorial fallback.",
+    boundedWorkflow: "Banner authority: pick a surface → crop the poster → optional window → publish.",
+    changesMade: "Publishing replaces that surface's banner; removing it leaves the surface with no hero.",
     app: ["consumer"],
   },
   "/admin/super/sdui": {

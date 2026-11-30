@@ -1,18 +1,18 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ImagePlus, Loader2, RotateCcw, Send, Trash2 } from "lucide-react";
+import { Crop, ImagePlus, Loader2, RotateCcw, Send, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PosterCropper, type PosterSource } from "@/components/sdui/PosterCropper";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { usePortalLoading } from "@/lib/api/hooks";
 import { listSduiVersions, publishSduiLayout, uploadSduiPoster, type SduiLayoutVersion } from "@/lib/api/sduiLayouts";
-import { preparePoster } from "@/lib/sdui/poster";
 import { validateLayout, type SduiLayoutPayload } from "@/lib/sdui/layoutSchema";
 import {
   BANNER_SURFACES,
@@ -47,6 +47,10 @@ export default function BannersPage() {
   const [draft, setDraft] = useState<BannerDraft>(EMPTY_BANNER_DRAFT);
   const [uploading, setUploading] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  /** The picture the admin picked, kept so the cropper can reopen it ("Adjust crop"). */
+  const [source, setSource] = useState<PosterSource | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const sourceRef = useRef<PosterSource | null>(null);
 
   // The live compiled widget for this surface — the honest "what ships right now" read.
   useEffect(() => {
@@ -99,22 +103,58 @@ export default function BannersPage() {
     return JSON.stringify(live ?? EMPTY_BANNER_DRAFT) !== JSON.stringify(draft);
   }, [draft, liveWidget]);
 
-  const pickPoster = useCallback(async (file: File | undefined) => {
+  const dropSource = useCallback(() => {
+    const prev = sourceRef.current;
+    if (prev) URL.revokeObjectURL(prev.url);
+    sourceRef.current = null;
+    setSource(null);
+    setCropOpen(false);
+  }, []);
+
+  // A different surface starts from a fresh poster; the previous picture's object URL is freed.
+  useEffect(() => {
+    dropSource();
+  }, [surfaceKey, dropSource]);
+
+  // Free the last object URL when the page unmounts.
+  useEffect(
+    () => () => {
+      const prev = sourceRef.current;
+      if (prev) URL.revokeObjectURL(prev.url);
+    },
+    [],
+  );
+
+  const pickPoster = useCallback((file: File | undefined) => {
     if (!file) return;
-    setUploading(true);
-    try {
-      // Any picture is accepted: it is centre-cropped to the hero's 7:2 frame, then uploaded
-      // through the gateway (server-side R2 write) so no browser↔R2 CORS is involved.
-      const poster = await preparePoster(file);
-      const url = await uploadSduiPoster(poster);
-      patch({ imageUrl: url });
-      toast.success("Poster uploaded to the CDN");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "That image could not be uploaded");
-    } finally {
-      setUploading(false);
+    if (!file.type.startsWith("image/")) {
+      toast.error("Pick an image file (WebP, JPEG or PNG).");
+      return;
     }
-  }, [patch]);
+    const prev = sourceRef.current;
+    if (prev) URL.revokeObjectURL(prev.url);
+    const next: PosterSource = { file, url: URL.createObjectURL(file) };
+    sourceRef.current = next;
+    setSource(next);
+    setCropOpen(true);
+  }, []);
+
+  const applyCrop = useCallback(
+    async (cropped: File) => {
+      setUploading(true);
+      try {
+        // The crop is generated in-browser, then POSTed to the gateway (server-side R2 write) so no
+        // browser↔R2 CORS rule is involved.
+        const url = await uploadSduiPoster(cropped);
+        patch({ imageUrl: url });
+        setCropOpen(false);
+        toast.success("Poster cropped and uploaded to the CDN");
+      } finally {
+        setUploading(false);
+      }
+    },
+    [patch],
+  );
 
   const publish = useCallback(async () => {
     if (issues.length > 0) {
@@ -216,6 +256,17 @@ export default function BannersPage() {
                   {uploading ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
                   Upload poster
                 </Button>
+                {source ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={uploading}
+                    onClick={() => setCropOpen(true)}
+                  >
+                    <Crop className="size-4" /> Adjust crop
+                  </Button>
+                ) : null}
                 <span className="text-[12px] text-muted-foreground">or paste a hosted URL</span>
               </div>
               <input
@@ -224,7 +275,7 @@ export default function BannersPage() {
                 accept="image/*"
                 className="hidden"
                 onChange={(e) => {
-                  void pickPoster(e.target.files?.[0]);
+                  pickPoster(e.target.files?.[0]);
                   e.target.value = "";
                 }}
               />
@@ -235,7 +286,8 @@ export default function BannersPage() {
                 aria-label="Poster URL"
               />
               <p className="text-[11px] text-muted-foreground">
-                Any size or shape is accepted — it is centre-cropped to 7:2 (1600×457) before upload.
+                Pick any picture and crop it to the hero frame: drag to reposition, slide to zoom.
+                Only the region inside the fixed 7:2 box (1600×457) is uploaded.
               </p>
             </div>
 
@@ -281,14 +333,19 @@ export default function BannersPage() {
         </SectionCard>
 
         <div className="space-y-4">
-          <SectionCard title="Preview">
-            <div className="mx-auto w-full max-w-[280px] overflow-hidden rounded-2xl border border-border bg-card p-2">
+          <SectionCard title="Preview" description="Exactly how the poster sits in the app header.">
+            <div className="mx-auto w-full max-w-[320px] overflow-hidden rounded-2xl border border-border bg-card p-2">
               <div className="relative aspect-[7/2] overflow-hidden rounded-lg bg-muted">
                 {draft.imageUrl ? (
                   <img src={draft.imageUrl} alt="" className="size-full object-cover" />
+                ) : source ? (
+                  <img src={source.url} alt="" className="size-full object-cover opacity-70" />
                 ) : null}
               </div>
             </div>
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">
+              Fixed 7:2 frame — 1600×457 at upload. The crop you set here is what ships.
+            </p>
           </SectionCard>
 
           <SectionCard title="Live now">
@@ -327,6 +384,14 @@ export default function BannersPage() {
           </SectionCard>
         </div>
       </div>
+
+      <PosterCropper
+        open={cropOpen && Boolean(source)}
+        source={source}
+        busy={uploading}
+        onCancel={() => setCropOpen(false)}
+        onApply={applyCrop}
+      />
     </div>
   );
 }
