@@ -51,9 +51,16 @@ func Encode(src []byte, opt Options) (out []byte, width, height int, err error) 
 	if opt.Quality <= 0 || opt.Quality > 100 {
 		opt.Quality = DefaultQuality
 	}
-	img, _, err := image.Decode(bytes.NewReader(src))
+	img, format, err := image.Decode(bytes.NewReader(src))
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	// image/jpeg ignores EXIF; apply the orientation tag so a portrait phone capture is not stored
+	// sideways once the metadata is dropped by the re-encode below.
+	if format == "jpeg" {
+		if o := jpegExifOrientation(src); o > 1 {
+			img = applyOrientation(img, o)
+		}
 	}
 	if opt.MaxLongEdge > 0 {
 		img = downscale(img, opt.MaxLongEdge)

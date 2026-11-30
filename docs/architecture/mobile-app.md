@@ -1744,7 +1744,8 @@ number + certificate together, and an admin verifies them during review. UI copy
 internal code keeps "vendor". Labels/placeholders still come from `SELLER_SETUP_FIELDS`
 (`@data/seller/sellerSetup.ts`, where `gstin.required` is now `false`).
 
-Documents are captured with `DocumentCapture` (Vision Camera, consent-gated), uploaded straight to
+Documents are captured with `DocumentCapture` (Vision Camera, consent-gated; flash defaults to auto
+with an auto/on/off toggle and a full-frame retake review), uploaded straight to
 the private R2 bucket through `GatewayClient.uploadSellerDocument` (`/media/upload-url` presigned
 PUT → `/media/confirm`), and only the object key + asset id reach the application. Submission is
 blocked until the mandatory passbook photo and the shared location of every shop are complete

@@ -5,8 +5,16 @@ import {
   useCameraDevice,
   useCameraFormat,
   useCameraPermission,
+  type TakePhotoOptions,
 } from 'react-native-vision-camera';
-import { Camera as CameraIcon, ChevronLeft, RefreshCw, X } from 'lucide-react-native';
+import {
+  Camera as CameraIcon,
+  ChevronLeft,
+  RefreshCw,
+  X,
+  Zap,
+  ZapOff,
+} from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -18,6 +26,24 @@ interface Props {
   title: string;
   onClose: () => void;
   onCaptured: (uri: string) => void;
+  /** Guidance shown under the shutter. Defaults to the document-capture copy. */
+  hint?: string;
+}
+
+const DEFAULT_HINT = 'Lay the document flat, fill the frame and avoid glare.';
+const REVIEW_HINT = 'Dark or blurry? Tap Retake — the review team needs a clear photo.';
+
+type FlashMode = NonNullable<TakePhotoOptions['flash']>;
+
+/** auto → on → off → auto. Auto keeps the flash off in good light and fires it when it is dim. */
+function nextFlash(mode: FlashMode): FlashMode {
+  if (mode === 'auto') return 'on';
+  if (mode === 'on') return 'off';
+  return 'auto';
+}
+
+function flashLabel(mode: FlashMode): string {
+  return mode === 'auto' ? 'Flash auto' : mode === 'on' ? 'Flash on' : 'Flash off';
 }
 
 /**
@@ -27,7 +53,7 @@ interface Props {
  * A capture is reviewed before it is used: Retake throws the shot away and starts a fresh camera
  * session, so a bad frame never reaches the upload or the form.
  */
-export default function DocumentCapture({ visible, title, onClose, onCaptured }: Props) {
+export default function DocumentCapture({ visible, title, onClose, onCaptured, hint }: Props) {
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice('back');
   // Cap the capture at 1280px on the long edge — the exact size the gateway downscales to before its
@@ -39,6 +65,10 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
   const cameraRef = useRef<Camera>(null);
   const [shot, setShot] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  // Flash defaults to AUTO: KYC documents and shop fronts are often captured in poor light, and a
+  // hardcoded 'off' produced near-black pixels (max ~40/255) that the review team could not read.
+  // The reviewer can still cycle auto → on → off.
+  const [flash, setFlash] = useState<FlashMode>('auto');
   // Remount key: bumping it tears the camera session down and starts a new one for the retake.
   const [sessionKey, setSessionKey] = useState(0);
 
@@ -53,12 +83,12 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
     if (!cameraRef.current || capturing) return;
     setCapturing(true);
     try {
-      const photo = await cameraRef.current.takePhoto({ flash: 'off' });
+      const photo = await cameraRef.current.takePhoto({ flash });
       if (photo?.path) setShot(`file://${photo.path}`);
     } finally {
       setCapturing(false);
     }
-  }, [capturing]);
+  }, [capturing, flash]);
 
   const retake = useCallback(() => {
     setShot(null);
@@ -85,14 +115,33 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
             <ChevronLeft size={ms(24)} color={neutral.card} strokeWidth={2.2} />
           </TouchableOpacity>
           <AppText style={styles.title}>{title}</AppText>
-          <TouchableOpacity
-            style={styles.iconButton}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel"
-          >
-            <X size={ms(22)} color={neutral.card} strokeWidth={2.2} />
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={styles.iconButton}
+              onPress={() => setFlash((mode) => nextFlash(mode))}
+              accessibilityRole="button"
+              accessibilityLabel={flashLabel(flash)}
+            >
+              {flash === 'off' ? (
+                <ZapOff size={ms(21)} color={neutral.card} strokeWidth={2.2} />
+              ) : (
+                <Zap
+                  size={ms(21)}
+                  color={neutral.card}
+                  strokeWidth={2.2}
+                  fill={flash === 'on' ? neutral.card : 'transparent'}
+                />
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconButton}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+            >
+              <X size={ms(22)} color={neutral.card} strokeWidth={2.2} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {!hasPermission ? (
@@ -125,33 +174,34 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
                 format={format}
                 isActive={!shot}
                 photo
-                photoHdr={false}
-                photoQualityBalance="speed"
               />
             ) : null}
             {shot ? (
               <View style={styles.reviewWrap}>
-                <Image source={{ uri: shot }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                <Image source={{ uri: shot }} style={StyleSheet.absoluteFill} resizeMode="contain" />
                 <View style={styles.reviewBar}>
-                  <TouchableOpacity
-                    style={[styles.reviewButton, styles.retakeButton]}
-                    onPress={retake}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retake photo"
-                  >
-                    <RefreshCw size={ms(15)} color={neutral.card} strokeWidth={2.4} />
-                    <AppText style={styles.retakeText}>Retake</AppText>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.reviewButton, styles.useButton]}
-                    onPress={useShot}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel="Use this photo"
-                  >
-                    <AppText style={styles.useText}>Use photo</AppText>
-                  </TouchableOpacity>
+                  <AppText style={styles.reviewHint}>{REVIEW_HINT}</AppText>
+                  <View style={styles.reviewButtons}>
+                    <TouchableOpacity
+                      style={[styles.reviewButton, styles.retakeButton]}
+                      onPress={retake}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityLabel="Retake photo"
+                    >
+                      <RefreshCw size={ms(15)} color={neutral.card} strokeWidth={2.4} />
+                      <AppText style={styles.retakeText}>Retake</AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.reviewButton, styles.useButton]}
+                      onPress={useShot}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityLabel="Use this photo"
+                    >
+                      <AppText style={styles.useText}>Use photo</AppText>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </View>
             ) : (
@@ -168,9 +218,7 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured }:
                     <View style={styles.shutterInner} />
                   </TouchableOpacity>
                 </View>
-                <AppText style={styles.hint}>
-                  Lay the document flat, fill the frame and avoid glare.
-                </AppText>
+                <AppText style={styles.hint}>{hint ?? DEFAULT_HINT}</AppText>
               </>
             )}
           </View>
@@ -193,6 +241,7 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   title: { fontSize: ms(14), fontWeight: '800', color: neutral.card },
   consentWrap: {
     flex: 1,
@@ -260,9 +309,15 @@ const styles = StyleSheet.create({
     left: hs(16),
     right: hs(16),
     bottom: vs(40),
-    flexDirection: 'row',
-    gap: hs(12),
+    gap: vs(10),
   },
+  reviewHint: {
+    textAlign: 'center',
+    fontSize: ms(12),
+    fontWeight: '600',
+    color: neutral.border,
+  },
+  reviewButtons: { flexDirection: 'row', gap: hs(12) },
   reviewButton: {
     flex: 1,
     minHeight: Math.max(48, vs(48)),

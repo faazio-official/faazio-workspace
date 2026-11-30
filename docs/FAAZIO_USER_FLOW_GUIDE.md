@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.64 |
+| Version | 1.65 |
 | Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -915,6 +915,7 @@ flowchart TD
 |---|---|
 | Business identity | Owner name, PAN, GSTIN (optional), phone |
 | KYC | Passbook/document upload |
+| Photo capture | Full-screen camera with **auto → on → off** flash (defaults to auto), a **Retake / Use photo** review that shows the whole frame, and a "dark or blurry? retake" prompt so a near-black capture is not submitted |
 | Payout | Bank account details |
 | Shops | One card per shop: category, address, FSSAI / drug licence, photos (up to 5) |
 | Category | Required: the Mart / Food / Pharma chips start unselected; **Next** shows *"Choose a category — Mart, Food or Pharma."* until one is picked (a restored draft keeps its saved choice) |
@@ -1513,6 +1514,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.65 | 30 Nov 2026 | Sell with us **photo capture is light-safe**: the camera flash defaults to **auto** with an auto → on → off toggle (it was hardcoded off, so dim KYC/shop captures were stored near-black), the review step shows the whole frame (`contain`) with a "dark or blurry? retake" prompt, and shop photos carry their own framing hint. On the admin side, the seller page renders shop photos at natural aspect instead of square crops, and the gateway applies the JPEG EXIF orientation before the AVIF re-encode so portrait captures are not stored sideways. |
 | 1.64 | 30 Nov 2026 | **"Approximate" location is handled instead of silently treated as a denial.** Android now declares both `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION` and requests both in one OS dialog, so the Precise / Approximate choice users pick on Android 12+ and iOS 14+ is detected (`requestLocationAccess` → `approximate`, store `accuracy: 'reduced'`). A coarse fix is accepted — stores, fees and ETAs still load — and the new **Precise location sheet** appears over the onboarding picker and the **Use my location** pin picker: **Use precise location** opens the iOS full-accuracy sheet or the Android precise re-prompt (falling back to app Settings once the OS stops asking), and **Keep approximate — I'll set my pin manually** continues with the coarse area and the manual pin. Precision is re-read on every foreground resume, so a change in Settings lands without a restart. |
 | 1.63 | 30 Nov 2026 | **The duplicate "Fa" splash before the welcome screen is gone, and notifications are asked on Home.** The app root now hydrates the funnel stage and location under the branded splash and only mounts the navigator once they settle, so `AppNavigator` no longer paints a second **Fa / Product of FA CREATORS** screen right before **Onboarding**. Notification permission is now checked every time the app opens while **Home** is showing: if alerts are not granted the sheet's OS dialog is raised on each launch; if granted, nothing appears. The old 0.9 s-after-sign-in ask is removed. No routes or buttons changed. |
 | 1.61 | 30 Nov 2026 | **The banner poster is now positioned by hand instead of blind centre-crop.** Uploading a poster on **Growth → Banners** opens a crop dialog with a frame locked to the hero's 7:2 shape — the admin **drags** the picture to move it and **slides / scrolls** to zoom, so only the chosen region is uploaded at 1600×457 (WebP). **Adjust crop** reopens the same picture, and the **Preview** card shows the exact 7:2 fit before publishing. No mobile screens, routes or buttons changed. |

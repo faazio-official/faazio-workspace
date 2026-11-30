@@ -70,11 +70,15 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
    old 10 s deadline cancelled the asset-row insert mid-submit, surfacing as a 500
    (`media_unavailable`, "could not register image") for real phone photos. The client uploads
    these one at a time so several full-resolution photos cannot oversubscribe the encoder.
-   Client-side hardening: `DocumentCapture` selects a ≤1600px camera format (`useCameraFormat`
+   Client-side hardening: `DocumentCapture` selects a ≤1280px camera format (`useCameraFormat`
    `photoResolution`) so captures stop sending full-sensor 12–50 MP bodies, and `uploadShopPhoto`
    fails fast locally with `photo_too_large` when a body still exceeds 4 MiB (shown as the
    "retake" copy); `media_unavailable` itself now reads as "converter busy — try again", since it
-   is a server fault rather than a bad photo. The
+   is a server fault rather than a bad photo. The capture defaults to **flash auto** with an
+   auto → on → off toggle (a hardcoded flash-off produced near-black KYC/shop frames in poor
+   light), the review step uses `contain` so the whole frame is visible with a "dark or blurry?
+   retake" prompt, and the JPEG's EXIF orientation is applied server-side before the AVIF re-encode
+   so a portrait shot is never stored sideways. The
    application then sends each vendor's ids as `shopPhotoIds`.
 6. `gateway.submitSellerApplication(input)` → `POST /sellers` stores `sellers.sellers.user_id` from
    the auth subject, the `vendors[]` payload, the acceptance audit (timestamp, IP hash, account id),
@@ -234,9 +238,9 @@ in the merchant's own order, so a reviewer checks the application the way it was
 
 Each block shows labelled 12px labels over 14px values, two columns on desktop and one on phones. The
 shop itself renders inside block 1 as its own card with live/paused state, address, phone, hours,
-category, map pin, licence number + **View certificate**, shop photos (96px tiles) and the inline
-platform-fee editor. **Decision** (verify & activate, reject, suspend) and the one-time **Seller login**
-credential follow the forms.
+category, map pin, licence number + **View certificate**, shop photos (natural-aspect previews,
+not square crops) and the inline platform-fee editor. **Decision** (verify & activate, reject,
+suspend) and the one-time **Seller login** credential follow the forms.
 
 ## Linked docs
 

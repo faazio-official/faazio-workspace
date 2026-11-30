@@ -1345,6 +1345,11 @@ export function SellerRegistrationScreen({ navigation }: Props) {
           setCapture(null);
           setCaptureVendorKey(null);
         }}
+        hint={
+          capture === 'shop'
+            ? 'Fill the frame with your shop front. Move to better light if it looks dark.'
+            : undefined
+        }
         onCaptured={(uri) => {
           if (capture === 'fssai' && captureVendorKey) {
             updateVendor(captureVendorKey, { fssaiUri: uri });

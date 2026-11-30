@@ -185,16 +185,31 @@ export function SellerShopCard({
       </dl>
 
       {photos.length ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {photos.map((url, i) => (
-            <a key={url} href={url} target="_blank" rel="noopener noreferrer" title={`Shop photo ${i + 1}`}>
-              <img
-                src={url}
-                alt={`${vendor.name} shop photo ${i + 1}`}
-                className="size-24 rounded-lg border border-border object-cover"
-              />
-            </a>
-          ))}
+        <div className="mt-3">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Shop photos · tap to open full size
+          </p>
+          <div className="flex flex-wrap items-start gap-2">
+            {photos.map((url, i) => (
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Open shop photo ${i + 1}`}
+                className="block overflow-hidden rounded-lg border border-border bg-muted"
+              >
+                {/* Natural aspect: a portrait shop-front capture must not be cropped to a square
+                    sliver by object-cover. object-contain shows the whole frame at a bounded height. */}
+                <img
+                  src={url}
+                  alt={`${vendor.name} shop photo ${i + 1}`}
+                  loading="lazy"
+                  className="h-32 w-auto max-w-[14rem] object-contain"
+                />
+              </a>
+            ))}
+          </div>
         </div>
       ) : photoKeys.length ? (
         <p className="mt-3 text-[13px] text-muted-foreground">

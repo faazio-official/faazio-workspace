@@ -244,13 +244,13 @@ rendered on the error card** (plus the first stack frame in a dev build) — tha
   can take longer than the router's 10 s request timeout on a shared instance; the old timeout
   cancelled the asset-row insert and surfaced as a 500. The handler now runs the conversion on a
   detached 45 s deadline and caps the long edge at 1280 px. The client side was also hardened:
-  `DocumentCapture` picks a ≤1600px camera format (`useCameraFormat` `photoResolution`) so full-sensor
+  `DocumentCapture` picks a ≤1280px camera format (`useCameraFormat` `photoResolution`) so full-sensor
   captures never reach the wire, and `GatewayClient.uploadShopPhoto` rejects a body over 4 MiB locally
   with a `photo_too_large` error (the "retake" copy) instead of a 20 s upload that ends in
   `media_unavailable` (which now reads as "converter busy, try again" — a server fault, not a bad
   photo). Verified live 2026-11-27: before the fix a 4032×3024 camera JPEG reproduced the 500;
   after the Render deploy the same images return 201 in 15–23 s (the converter is CPU-bound on a
-  shared instance, so the client caps captures at 1600 px). The HTTP server's `WriteTimeout` is now
+  shared instance, so the client caps captures at 1280 px). The HTTP server's `WriteTimeout` is now
   60 s so the socket outlives the 45 s detached conversion bound. If it still
   fails after deploy, check instance CPU/memory and the R2 credentials; the client reads the gateway
   `media_unavailable` code, and a KYC/passbook failure is re-tagged `document_upload_failed` so it is
