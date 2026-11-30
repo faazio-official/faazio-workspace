@@ -48,7 +48,9 @@
   — i.e. `status` is `denied`/`blocked`, or permission is missing without a manual origin. It reads
   "Location following is off", offers **Open Settings** (`Linking.openSettings()`) and **Enter
   address** (`Location`), and is dismissible for the session. It is a nudge, never a blocker: the
-  feed still renders. A `manual` origin is a deliberate choice and never gets the banner.
+  feed still renders. A `manual` origin is a deliberate choice and never gets the banner. An
+  "Approximate" grant is not a denial: the coarse fix still backs the feed, and upgrading happens
+  through the precise-location sheet on the location screens, not through this banner.
 
 ## State
 
