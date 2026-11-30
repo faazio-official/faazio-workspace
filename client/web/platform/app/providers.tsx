@@ -11,8 +11,10 @@ import { SeedModeBanner } from "@/components/patterns/SeedModeBanner";
 import { OfflineGuard } from "@/components/layout/OfflineGuard";
 import { restoreSession } from "@/lib/api";
 import { hydrateFromGateway } from "@/lib/api/sync";
+import { PortalAutoRefresh, revalidatePortal } from "@/lib/api/revalidate";
 import { notifyAuthResolved } from "@/lib/appContext";
 import { armVisibilityRefresh } from "@/lib/portal/auth";
+import { useDeploymentWatch } from "@/lib/portal/appVersion";
 import { usePortalStore } from "@/lib/api/store";
 
 // Transient gateway failures (cold start / Cloudflare blip) never log the user out: the refresh
@@ -21,6 +23,9 @@ const TRANSIENT_BACKOFF_MS = [1000, 3000, 8000];
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());
+  // Long-lived sessions (the seller app's WebView never closes) move onto a new deployment and
+  // re-read their data without anyone tapping refresh.
+  useDeploymentWatch();
 
   // Restore a persisted session from the HttpOnly refresh cookie, then hydrate the store from the
   // gateway. On success the proactive keep-alive timer is armed (restoreSession) so the session
@@ -57,7 +62,7 @@ export function Providers({ children }: { children: ReactNode }) {
     const detachVisibility = armVisibilityRefresh(() => {
       // Returning to the tab restores a still-valid session silently (the keep-alive re-arms)
       void restoreSession().then((result) => {
-        if (result.status === "signed-in" && !cancelled) void hydrateFromGateway();
+        if (result.status === "signed-in" && !cancelled) void revalidatePortal();
       });
     });
     return () => {
@@ -72,6 +77,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <QueryClientProvider client={queryClient}>
           <TooltipProvider delayDuration={120}>
             <OfflineGuard>{children}</OfflineGuard>
+          <PortalAutoRefresh />
           </TooltipProvider>
           <SeedModeBanner />
           {/* On phones the sticky seller headers sit at the top with a safe-area

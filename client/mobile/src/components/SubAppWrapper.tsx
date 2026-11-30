@@ -52,15 +52,15 @@ import { revealNavBar, useNavBarHideStyle } from '@/hooks/useAutoHideNavBar';
 type SubAppKey = 'FA_MART' | 'FOOD' | 'PHARMA';
 
 /**
- * Mart-yellow backdrop behind the promo poster. It continues the header gradient (`baseLift` at the
- * seam, `base` at the foot) and carries the rounded bottom corners, so header + banner read as one
- * Faazio-yellow band (the header itself is squared off while this is shown).
+ * Brand-coloured backdrop behind the promo poster. It continues the header gradient (`baseLift` at
+ * the seam, `base` at the foot) and carries the rounded bottom corners, so header + banner read as
+ * one band (the header itself is squared off while this is shown).
  */
-function MartHeroBackdrop() {
+function SubAppHeroBackdrop({ brand }: { brand: 'MART' | 'PHARMA' }) {
   return (
     <AppGradient
-      style={styles.martHeroBackdrop}
-      colors={[brandRamp.MART.baseLift, brandRamp.MART.base]}
+      style={styles.heroBackdrop}
+      colors={[brandRamp[brand].baseLift, brandRamp[brand].base]}
     />
   );
 }
@@ -160,10 +160,11 @@ export default function SubAppWrapper({
   const searchInputRef = useRef<TextInput | null>(null);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  // Mart's own SDUI read, so the wrapper knows whether a hero is live (to square the header bottom
-  // and paint the yellow banner backdrop) and can hand the same layout to the band without a
-  // duplicate fetch. Other sub-apps opt out (null → no poll).
+  // Mart's and Pharma's own SDUI reads, so the wrapper knows whether a hero is live (to square the
+  // header bottom and paint the brand banner backdrop) and can hand the same layout to the band
+  // without a duplicate fetch. Other sub-apps opt out (null → no poll).
   const martSdui = useSduiScreenLayout(subAppId === 'FA_MART' ? 'mart' : null, 'home');
+  const pharmaSdui = useSduiScreenLayout(subAppId === 'PHARMA' ? 'pharma' : null, 'home');
 
   // Deep-link vendor resolution: the drill-in is seeded from the server directory (`GET /store/:id`,
   // the same id-space the rail + ad targets speak). A failed or absent read leaves the vendor null
@@ -331,20 +332,26 @@ export default function SubAppWrapper({
     navigation.navigate('Cart', { app: sectorScope.app, storeId: sectorScope.storeId });
   }, [navigation, sectorScope]);
 
-  // A live Mart hero joins the yellow header into one rounded-bottom band: the header's bottom
-  // stays square and the banner backdrop owns the rounded corners.
+  // A live hero joins the brand header into one rounded-bottom band: the header's bottom stays
+  // square and the banner backdrop owns the rounded corners.
   const martHeroLive =
     subAppId === 'FA_MART' &&
     showHeaderHero &&
     martSdui.layout != null &&
     selectHeroWidget(martSdui.layout.widgets, Date.now() + martSdui.clockOffset) != null;
+  const pharmaHeroLive =
+    subAppId === 'PHARMA' &&
+    showHeaderHero &&
+    pharmaSdui.layout != null &&
+    selectHeroWidget(pharmaSdui.layout.widgets, Date.now() + pharmaSdui.clockOffset) != null;
+  const heroLive = martHeroLive || pharmaHeroLive;
 
   const headerHeroBanner = showHeaderHero ? (
     <SduiHeroBand
       vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
-      layout={subAppId === 'FA_MART' ? martSdui.layout : undefined}
-      clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : undefined}
-      backdrop={martHeroLive ? <MartHeroBackdrop /> : undefined}
+      layout={subAppId === 'FA_MART' ? martSdui.layout : pharmaSdui.layout}
+      clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : pharmaSdui.clockOffset}
+      backdrop={heroLive ? <SubAppHeroBackdrop brand={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'} /> : undefined}
       onProduct={handleHeaderHeroProduct}
       onStore={handleHeaderHeroStore}
       onVenue={handleHeaderHeroVenue}
@@ -487,7 +494,7 @@ export default function SubAppWrapper({
           searchPlaceholder={searchPlaceholder}
           inputRef={searchInputRef}
           hideBrandRow={compactHeader}
-          roundedBottom={compactHeader && !martHeroLive}
+          roundedBottom={compactHeader && !heroLive}
           onHeightChange={setMeasuredHeaderH}
           belowSearchSlot={
             subAppId === 'FA_MART' ? (
@@ -588,8 +595,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#ffffff',
   },
-  /** Mart banner backdrop: fills the hero band and rounds only its bottom two corners. */
-  martHeroBackdrop: {
+  /** Sub-app hero backdrop: fills the hero band and rounds only its bottom two corners. */
+  heroBackdrop: {
     position: 'absolute',
     top: 0,
     left: 0,

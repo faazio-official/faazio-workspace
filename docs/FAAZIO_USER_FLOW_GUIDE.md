@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.55 |
-| Date | 29 November 2026 |
+| Version | 1.59 |
+| Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -374,7 +374,10 @@ flowchart TD
 
 Each sub-app has its own look and catalog but shares the cart, checkout and account. Cart lines are
 tagged with their vertical and vendor, so each surface shows its own counted pill and opens the cart
-scoped to it (see §2.8).
+scoped to it (see §2.8). Mart and Pharma both render the published SDUI banner as the first row of
+the scrolling feed directly below the pinned search header; while a banner is live the header squares
+off and a brand-coloured backdrop (Mart yellow / Pharma teal) fuses header and banner into one
+rounded-bottom band.
 
 ```mermaid
 flowchart TD
@@ -713,6 +716,20 @@ Rules shown to the user: earn coins per spend, redeem in whole rupees at checkou
 
 The inbox is the durable notification outbox — the same events that power order and promo updates.
 A `SELLER_DOC_REQUEST` push tap also deep-links straight to **Sell with us** (not the inbox).
+
+### Notification permission sheet (system alerts)
+
+The app reads the phone's real notification setting instead of firing the OS dialog blindly.
+
+| Control | Action |
+|---|---|
+| Allow notifications | Raise the OS permission dialog (only when the OS will still show it) |
+| Open settings | OS notification settings for Faazio — the only way back after a denial |
+| Not now | Dismiss; re-asked at most every 3 days (14 days after a denial) |
+
+Asked 0.9 s after sign-in, on order confirmed (receipt step) and on prescription submitted. Already
+granted → nothing appears, the push token just re-registers. Foreground return after granting in
+Settings registers the token and closes the sheet.
 
 ---
 
@@ -1476,6 +1493,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.59 | 30 Nov 2026 | **Pharma's banner now fuses with its header exactly like Mart.** The published `pharma/home` SDUI hero is still the first scrolling row below the pinned search header, but while it is live the header drops its rounded bottom and a Pharma-teal backdrop continues the header gradient behind the poster, so header + banner read as one rounded-bottom band. The wrapper fetches the `pharma` layout itself (same as `mart`) so it knows when a hero is live instead of the band self-polling. No routes or buttons changed. |
 | 1.58 | 30 Nov 2026 | **A rejected Sell with us application resubmits in place.** Submitting again from the rejected card now rewrites the applicant's own REJECTED application (`Repo.matchRejectedApplication` in `CreateExtended` — match by account, phone or contact email), returns it to **Under review**, clears the rejection reason, keeps the rejection history, and replaces the old shops and documents (the shop gallery is inherited when none is re-sent). Previously the second submit collided with the contact-email unique index and failed with `409 email_taken`. |
 | 1.57 | 30 Nov 2026 | Sell with us, after submitting: the **under-review card** now lists the application exactly as the gateway stored it — **Shop**, **Category**, **Licence** (FSSAI / drug licence per category, with *document attached* or *document missing*), **Address**, **Phone** and the **Submitted** date, above the existing Application ID / Contract / Compliance rows. A **rejected** application shows the moderator's reason, the compliance note when validation failed, a **What to fix** list naming each submitted field that is actually blank (licence number, licence document, shop address, shop photo, owner PAN), and **Fix in the seller portal**, which opens the portal at the page that edits the first failing field (`/seller/stores` or `/seller/settings`) after sign-in. |
 | 1.56 | 30 Nov 2026 | **No white gap between the Food header and its banner.** While a promo is published for **Food**, the search bar drops its bottom margin and `FoodHeader` its foot padding, and the poster loses its top inset, so the SDUI banner meets the header flush edge to edge (the header keeps normal breathing room when no promo is live). No screens, routes or buttons changed. |
@@ -1507,6 +1525,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.34 | 29 Nov 2026 | **No fallback banners in the app.** The editorial house-banner layer is gone: `SduiHeroBand` renders only a published `GET /sdui/layout` promo widget and otherwise nothing, and `HouseHero` is deleted with the `heroBanners` / `heroCouponCode` feed fields. Home, Mart, Food and Pharma behave the same (no stand-in poster), and the super-admin **Banners** page is the only place a hero is authored. |
 | 1.33 | 29 Nov 2026 | **Payment Options is stripped to the money and the methods.** The pale-blue "to pay" card becomes a plain white card with only **Total**, **GST** (included) and **Discount** (`-` when none applied) — ordered-value, delivery-fee, surge rows and the fee/secure explanatory copy are removed. The address card drops the "Delivery in / Ready for pickup in" ETA line. The floating bottom navigation is hidden on the PAYMENT step. |
 | 1.32 | 29 Nov 2026 | **The fulfilment step asks one question.** All prices, fee sentences, per-row order totals, the "Your delivery bill" statement and the footer total are removed from the delivery-or-pickup step — it shows only the headline, the two rows and **Continue to payment**, now the same green as the bag's Continue. The floating tab bar is hidden on the BAG and FULFILMENT steps and returns afterwards. |
+| 1.32 | 30 Nov 2026 | **Customer app asks for notification permission properly.** A new sheet (Allow notifications / Open settings / Not now) is the single owner of the OS dialog: asked 0.9 s after sign-in, on order confirmed and on prescription submitted, with a 3-day (undetermined) / 14-day (denied) cooldown. The status is read first, so an undetermined answer raises the real OS dialog, a denial routes to the phone's notification settings, and an already-granted phone just re-registers the push token (also on foreground). `startCustomerPush` no longer fires `requestPermission` blindly. Docs: `customer/profile/notifications.md`. |
 | 1.31 | 29 Nov 2026 | **Checkout asks "Delivery or pickup?" before payment, as a bill.** The fulfilment step (new Step 2 between BAG and PAYMENT) is restyled as a quiet paper statement: eyebrow *Delivery or pickup*, the headline "How would you like it?", each row stating its own order total ("₹245.42 for this order"), an itemised Items / Delivery / GST statement card with the total in plain words once a row is picked, and **Continue to payment**. The **Delivery / Pickup toggle is removed from the payment step** — it is priced for the mode chosen in the previous step. The super-admin **Order pricing** page is rebuilt as a rate sheet (Menu markup / GST & other charges / Delivery card / Surge & offers in one panel) with the phone preview drawn on the same warm paper. Docs: `choose-fulfilment.md` updated. |
 | 1.31 | 29 Nov 2026 | **Home hub header and sector row.** The Faazio wordmark is gone from the header: the row is the location chip (pin, address, chevron) on the left and **account** / **wallet** icons on the right (You tab, FaazioRewards). **Mart / Food / Pharma** are image tiles (transparent cutouts, label underneath, hairline dividers) instead of pill buttons; routes are unchanged. The SDUI Home hero gained an **art-only** mode: a widget with no eyebrow/headline/subtitle/code renders its poster full-bleed at 16:10 with no copy column, CTA or scrim. |
 | 1.30 | 29 Nov 2026 | Customer app headings and cards: every decorative dot before a section title is gone (sponsored rail on Home, Mart and the Deals landing page included) and section titles are ink at weight 800. Every Home item now carries the **Add** pill — the Hot Brand Deals ad cards and the sponsored rail included — so the paid placements no longer differ from editorial cards. The 'i' buttons are removed across the customer app: the sponsored rail's "Why sponsored?" sheet, the FaazioCoins explainer sheet (the earn/redeem rule now sits inline) and the decorative 'i' beside *Other Requests Nearby*. |

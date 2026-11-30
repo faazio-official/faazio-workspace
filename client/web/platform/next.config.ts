@@ -1,6 +1,17 @@
 import type { NextConfig } from "next";
 
+// Build identity, inlined into both the server bundle and the client bundle. `/api/version` reports
+// it and the client compares it with the id it was compiled with, so a tab can notice a new
+// deployment without a manual reload. CI/hosting may pin it; otherwise the commit, else a stamp.
+const buildId =
+  process.env["NEXT_PUBLIC_PORTAL_BUILD"] ??
+  process.env["VERCEL_GIT_COMMIT_SHA"] ??
+  process.env["RENDER_GIT_COMMIT"] ??
+  process.env["GITHUB_SHA"] ??
+  `local-${Date.now()}`;
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_PORTAL_BUILD: buildId },
   allowedDevOrigins: ["*.vercel.run"],
   // The portal renders real catalogue photos with plain <img> so the UI matches
   // the Vite reference byte-for-byte; image optimisation is intentionally off.

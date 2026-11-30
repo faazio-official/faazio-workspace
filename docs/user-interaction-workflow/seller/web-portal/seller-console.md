@@ -154,6 +154,18 @@ defaults** and **Compliance defaults** blocks are removed (`0155`/`0156`).
   super `settings` save.
 - See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 
+## Auto refresh (no manual reload)
+
+- **Trigger:** any gateway write (this tab or another device), return to the tab, reconnect, or the
+  native seller shell resuming (`window.__faazioResume`).
+- **Steps:** write lands → `notifyPortalWrite` → 700 ms debounce → one hydration pass (single-flight,
+  ≥8 s apart) → every store slice and every live board re-reads.
+- **New deployment:** `/api/version` returns the live build id; a mismatch reloads the page
+  automatically when the tab is hidden or no field is focused, else shows
+  "A new version is available — Reload" and keeps the form contents.
+- **Success:** lists and boards show the change without a manual reload. **Error:** a failed
+  re-hydration leaves the existing slices untouched (no empty-state flash).
+
 ## Linked docs
 
 - `docs/architecture/web-portal.md`

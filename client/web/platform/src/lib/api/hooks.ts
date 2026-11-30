@@ -1,5 +1,8 @@
 "use client";
 // Reactive read hooks over the service layer. Pages use these instead of src/data/**.
+// Every live read also re-fetches when a gateway write lands or the tab resumes (usePortalDataVersion),
+// so a change made on another device or by another admin appears without a manual refresh.
+import { usePortalDataVersion } from "./freshness";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
 import { remote } from "@/lib/api/http";
@@ -102,6 +105,7 @@ export function useLiveProducts(filter: api.ProductFilter = {}): LiveProductsSta
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -131,7 +135,7 @@ export function useLiveProducts(filter: api.ProductFilter = {}): LiveProductsSta
     return () => {
       cancelled = true;
     };
-  }, [key, version]);
+  }, [key, version, dataVersion]);
 
   return { data: rows, loading, error, refresh };
 }
@@ -179,6 +183,7 @@ function useAdminOrdersSource(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!remoteConfigured()) {
@@ -204,7 +209,7 @@ function useAdminOrdersSource(
     return () => {
       cancelled = true;
     };
-  }, [fetcher, key, version]);
+  }, [fetcher, key, version, dataVersion]);
   return { data, loading, error, refresh };
 }
 
@@ -243,6 +248,7 @@ export function useSellerInquiries(
   const [inquiries, setInquiries] = useState<SellerRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const key = JSON.stringify(filter);
+  const dataVersion = usePortalDataVersion();
 
   useEffect(() => {
     if (!remoteConfigured()) {
@@ -266,7 +272,7 @@ export function useSellerInquiries(
     return () => {
       cancelled = true;
     };
-  }, [key, version]);
+  }, [key, version, dataVersion]);
 
   return { inquiries, loading };
 }
@@ -283,6 +289,7 @@ export function useSellerStores(): {
   const [stores, setStores] = useState<api.SellerStoreSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!remoteConfigured()) {
@@ -305,7 +312,7 @@ export function useSellerStores(): {
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [version, dataVersion]);
   return { stores, loading, reload };
 }
 
@@ -321,6 +328,7 @@ export function useSellerFeeChangeRequests(sellerId: string): {
   const [requests, setRequests] = useState<FeeChangeRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!sellerId || !remoteConfigured()) {
@@ -343,7 +351,7 @@ export function useSellerFeeChangeRequests(sellerId: string): {
     return () => {
       cancelled = true;
     };
-  }, [sellerId, version]);
+  }, [sellerId, version, dataVersion]);
   return { requests, loading, reload };
 }
 
@@ -361,6 +369,7 @@ export function useNotifications(): {
   const [items, setItems] = useState<api.PortalNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -384,7 +393,7 @@ export function useNotifications(): {
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [version, dataVersion]);
 
   const markRead = useCallback((id: string) => {
     setItems((current) =>
@@ -487,6 +496,7 @@ export function useAdminNotifications(status: string): {
   const [items, setItems] = useState<api.AdminNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -515,7 +525,7 @@ export function useAdminNotifications(status: string): {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [status, version]);
+  }, [status, version, dataVersion]);
 
   return { items, loading, reload };
 }
@@ -610,6 +620,7 @@ export function useAdminDistricts(stateCode?: string) {
   const [items, setItems] = useState<api.AdminDistrictRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dataVersion = usePortalDataVersion();
 
   const reload = useCallback(() => {
     if (!remoteConfigured()) {
@@ -633,7 +644,7 @@ export function useAdminDistricts(stateCode?: string) {
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, dataVersion]);
 
   return { items, loading, error, reload };
 }
@@ -642,6 +653,7 @@ export function useAdminDistricts(stateCode?: string) {
   const [items, setItems] = useState<api.AdminDistrictRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dataVersion = usePortalDataVersion();
 
   const reload = useCallback(() => {
     if (!remoteConfigured()) {
@@ -665,7 +677,7 @@ export function useAdminDistricts(stateCode?: string) {
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, dataVersion]);
 
   return { items, loading, error, reload };
 }
@@ -779,6 +791,7 @@ export function useGSTRateCategories() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const dataVersion = usePortalDataVersion();
   useEffect(() => {
     if (!remoteConfigured()) {
       setItems([]);
@@ -802,7 +815,7 @@ export function useGSTRateCategories() {
     return () => {
       cancelled = true;
     };
-  }, [nonce]);
+  }, [nonce, dataVersion]);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { items, loading, error, reload };
 }
@@ -815,6 +828,7 @@ export function useDeletedCategories(app?: api.CategoryApp | "ALL") {
   const [items, setItems] = useState<api.CategoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dataVersion = usePortalDataVersion();
 
   const reload = useCallback(() => {
     if (!remoteConfigured()) {
@@ -838,7 +852,7 @@ export function useDeletedCategories(app?: api.CategoryApp | "ALL") {
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, dataVersion]);
 
   return { items, loading, error, reload };
 }
@@ -1045,6 +1059,7 @@ export function useAdminOrder(orderId: string): {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!orderId || !remoteConfigured()) {
@@ -1071,7 +1086,7 @@ export function useAdminOrder(orderId: string): {
     return () => {
       cancelled = true;
     };
-  }, [orderId, version]);
+  }, [orderId, version, dataVersion]);
   return { order, loading, error, refresh };
 }
 
@@ -1092,6 +1107,7 @@ export function useBankAccount(sellerId: string): {
   const accounts = usePortalStore((s) => s.bankAccounts);
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!sellerId || !remoteConfigured()) {
@@ -1111,7 +1127,7 @@ export function useBankAccount(sellerId: string): {
     return () => {
       cancelled = true;
     };
-  }, [sellerId, version]);
+  }, [sellerId, version, dataVersion]);
   const account = useMemo(() => api.getBankAccount(sellerId), [accounts, sellerId]);
   return { account, loading, reload };
 }
@@ -1161,6 +1177,7 @@ export function useCustomers(filter: api.CustomersFilter = {}): api.CustomersSta
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!remoteConfigured()) {
@@ -1193,7 +1210,7 @@ export function useCustomers(filter: api.CustomersFilter = {}): api.CustomersSta
     return () => {
       cancelled = true;
     };
-  }, [key, version]);
+  }, [key, version, dataVersion]);
   return { data, total, totalOrders, totalSpendPaisa, loading, error, refresh };
 }
 
@@ -1232,6 +1249,7 @@ export function usePayoutCycle(enabled = true): {
   const [cycle, setCycle] = useState<api.PayoutCycle | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!enabled || !remoteConfigured()) {
@@ -1254,6 +1272,6 @@ export function usePayoutCycle(enabled = true): {
     return () => {
       cancelled = true;
     };
-  }, [enabled, version]);
+  }, [enabled, version, dataVersion]);
   return { cycle, loading, reload };
 }

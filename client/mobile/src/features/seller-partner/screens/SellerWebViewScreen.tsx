@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   Linking,
   PermissionsAndroid,
@@ -188,7 +189,7 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
   const wasInPortal = useRef(false);
   const portalAuthResolved = useRef(false);
   const pendingOrder = useRef<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -360,9 +361,44 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
     return () => subscription.remove();
   }, []);
 
+  // Loading is progress-driven, not start/end-driven. A main-frame load that never reaches
+  // `onLoadEnd` (a superseded redirect, a response the WebView hands to the download manager, a
+  // client-side handoff) used to pin this spinner over the portal header forever. Any of: progress
+  // 1, a settled navigation state, or the watchdog clears it, and a load that finishes inside
+  // 250 ms never shows it at all.
+  const loadTimers = useRef<{ show?: ReturnType<typeof setTimeout>; watchdog?: ReturnType<typeof setTimeout> }>({});
+  const clearLoadTimers = useCallback(() => {
+    if (loadTimers.current.show) clearTimeout(loadTimers.current.show);
+    if (loadTimers.current.watchdog) clearTimeout(loadTimers.current.watchdog);
+    loadTimers.current = {};
+  }, []);
+  const finishLoading = useCallback(() => {
+    clearLoadTimers();
+    setLoading(false);
+  }, [clearLoadTimers]);
+  const startLoading = useCallback(() => {
+    clearLoadTimers();
+    loadTimers.current.show = setTimeout(() => setLoading(true), 250);
+    loadTimers.current.watchdog = setTimeout(() => setLoading(false), 15000);
+  }, [clearLoadTimers]);
+  useEffect(() => clearLoadTimers, [clearLoadTimers]);
+
+  // A React Native WebView often never fires `visibilitychange` when the phone app is backgrounded,
+  // so the portal would keep serving data from before the phone slept. Nudge its freshness bus on
+  // every return to the foreground (the portal exposes `window.__faazioResume` in Providers).
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') inject('window.__faazioResume && window.__faazioResume();');
+    });
+    return () => subscription.remove();
+  }, [inject]);
+
   const onNavigationChange = useCallback(
     (nav: WebViewNavigation) => {
       canGoBack.current = nav.canGoBack;
+      // The settled navigation state is the reliable "this load is over" signal on Android, where
+      // `onLoadEnd` can be skipped for a superseded or downloaded main-frame load.
+      if (!nav.loading) finishLoading();
       let path = '';
       try {
         path = new URL(nav.url).pathname;
@@ -384,7 +420,7 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         webviewRef.current?.clearCache(true);
       }
     },
-    [announceAuthResolved],
+    [announceAuthResolved, finishLoading],
   );
 
   // Fallback: a signed-out seller stays on `/login`, so release the splash after a bound instead of
@@ -439,11 +475,14 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         allowsBackForwardNavigationGestures
         onLoadStart={() => {
           loaded.current = false;
-          setLoading(true);
+          startLoading();
+        }}
+        onLoadProgress={(event: { nativeEvent: { progress: number } }) => {
+          if (event.nativeEvent.progress >= 1) finishLoading();
         }}
         onLoadEnd={(event: { nativeEvent: { url?: string } }) => {
           loaded.current = true;
-          setLoading(false);
+          finishLoading();
           // `onLoadEnd` fires for the first painted page, which for a returning seller is `/login`
           // (the portal redirects client-side afterwards). Only a `/seller/*` load means the session
           // already resolved — otherwise leave the splash up until the navigation change or timeout.
@@ -457,11 +496,12 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         }}
         onError={(event: { nativeEvent: { description?: string } }) => {
           loaded.current = false;
-          setLoading(false);
+          finishLoading();
           setError(event.nativeEvent.description || 'The portal could not be loaded.');
           announceAuthResolved();
         }}
         onHttpError={(event: { nativeEvent: { statusCode: number } }) => {
+          finishLoading();
           if (event.nativeEvent.statusCode >= 500) {
             setError(`The portal returned ${event.nativeEvent.statusCode}.`);
             announceAuthResolved();

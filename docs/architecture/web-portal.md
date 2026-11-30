@@ -956,3 +956,28 @@ Vercel's Node runtime and call the gateway server-side, so the gateway's
 origin). The gateway still needs `PORTAL_JWT_SECRET` + `PORTAL_PEPPER` and
 migrations `0032` + `0033` + `0034` + `0038` applied before the first login (deploy order in
 `docs/RUNBOOKS/PORTAL_AUTH.md`).
+## Freshness and new deployments
+
+The portal never asks the user to reload. Two mechanisms keep a long-lived tab (the seller app's
+WebView is never closed) current:
+
+- **Data.** `src/lib/api/freshness.ts` is a small bus with two signals: a gateway write
+  (`notifyPortalWrite`, fired from `http.ts` after every successful POST/PUT/PATCH/DELETE) and a
+  resume (`notifyPortalResume`, fired on `visibilitychange`→visible, window focus, `online`, and the
+  native shell's `window.__faazioResume`). `PortalAutoRefresh` (`src/lib/api/revalidate.ts`, mounted
+  in `app/providers.tsx`) re-runs the one hydration pass shortly after a write — single-flight,
+  debounced 700 ms, at most once per 8 s — so every store-backed slice re-reads. Every live read in
+  `src/lib/api/hooks.ts` also carries `usePortalDataVersion()` in its effect deps, so boards that
+  fetch their own page (products/pricing, orders, inquiries, seller roster, fee requests,
+  notifications, districts, GST, trash) re-fetch on the same signals. Reads are uncached above
+  (seller/admin reads bypass Valkey), so a refetch shows the write immediately.
+- **Builds.** `next.config.ts` inlines a build id (`NEXT_PUBLIC_PORTAL_BUILD`, defaulting to the
+  commit SHA, else a build stamp). `GET /api/version` (`app/api/version/route.ts`, `force-dynamic`,
+  `no-store`) reports the id of the deployment that is live. `useDeploymentWatch`
+  (`src/lib/portal/appVersion.ts`) polls it every 60 s and on each resume; a mismatch reloads
+  automatically when the tab is hidden or no form control is focused, and otherwise offers a
+  "A new version is available — Reload" toast so a half-filled form is never discarded. One
+  automatic reload per deployment id (sessionStorage guard), so a persistent mismatch cannot loop.
+
+A checkout with no build stamp (`local-*`) still works: the id matches on both sides, and
+`/api/version` is simply never compared against a real deployment.

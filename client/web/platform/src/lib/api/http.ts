@@ -4,6 +4,7 @@
 import { toast } from "sonner";
 import { remoteConfigured } from "@/lib/config";
 import { useConnectivityStore } from "@/lib/connectivityStore";
+import { notifyPortalWrite } from "./freshness";
 
 export class ApiError extends Error {
   constructor(
@@ -132,6 +133,11 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       bounceToLogin();
     }
     throw new ApiError(res.status, code, message, conflictingRole, conflictingId);
+  }
+  if ((options.method ?? "GET") !== "GET") {
+    // Any landed write moves server rows other slices (and other devices) read: let the store and
+    // every live board re-read instead of waiting for a manual refresh.
+    notifyPortalWrite();
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
