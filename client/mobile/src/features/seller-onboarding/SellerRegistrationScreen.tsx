@@ -77,6 +77,7 @@ const DOC_REQUEST_LABELS: Record<string, string> = {
   SHOP_LICENSE: 'shop licence',
   PASSBOOK: 'bank passbook',
   FSSAI: 'FSSAI licence',
+  SHOP_PHOTO: 'shop photos',
 };
 
 /**

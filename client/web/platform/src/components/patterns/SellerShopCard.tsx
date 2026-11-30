@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ExternalLink, MapPin } from "lucide-react";
+import { ExternalLink, ImageIcon, MapPin, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
 import { SectorPill } from "@/components/patterns/Pills";
 import { fetchPrivateDocumentUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -38,19 +39,31 @@ function ShopFact({
 /**
  * One shop of a seller application, at body size: name, address, phone, hours, category, map pin,
  * licence and photos in a labelled grid instead of a run-on meta line. The platform fee is editable
- * inline (the gateway enforces the same floor).
+ * inline (the gateway enforces the same floor). Photos and the licence preview in a dialog, and the
+ * admin can ask the seller to re-upload either one (the ask shows in their Sell with us screen).
  */
 export function SellerShopCard({
   vendor,
   busy,
   onSave,
+  isInquiry = false,
+  pendingLicenceRequest = false,
+  pendingPhotoRequest = false,
+  onRequestLicence,
+  onRequestPhotos,
 }: {
   vendor: SellerVendorRecord;
   busy: boolean;
   onSave: (pct: number) => Promise<void>;
+  isInquiry?: boolean | undefined;
+  pendingLicenceRequest?: boolean | undefined;
+  pendingPhotoRequest?: boolean | undefined;
+  onRequestLicence?: (() => Promise<void>) | undefined;
+  onRequestPhotos?: (() => Promise<void>) | undefined;
 }) {
   const [fee, setFee] = useState(String(vendor.platformFeePct));
   const [openingLicence, setOpeningLicence] = useState(false);
+  const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
   useEffect(() => setFee(String(vendor.platformFeePct)), [vendor.platformFeePct]);
 
   const floor = vendor.app === "FOOD" ? 5 : 1;
@@ -78,7 +91,7 @@ export function SellerShopCard({
     setOpeningLicence(true);
     try {
       const url = await fetchPrivateDocumentUrl(licence.assetId);
-      if (url) window.open(url, "_blank", "noopener,noreferrer");
+      if (url) setPreview({ items: [{ url, label: `${licence.label} — ${vendor.name}` }], index: 0 });
       else toast.error("This licence has no downloadable file");
     } catch {
       toast.error("Could not open this licence");
@@ -175,29 +188,57 @@ export function SellerShopCard({
                 disabled={busy || openingLicence}
                 onClick={() => void openLicence()}
               >
-                View certificate
+                Preview
               </Button>
             ) : (
               <span className="text-[12px] text-destructive">No certificate file uploaded</span>
             )}
+            {onRequestLicence && !isInquiry ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || pendingLicenceRequest}
+                onClick={() => void onRequestLicence()}
+              >
+                <RefreshCw className="size-3.5" aria-hidden />
+                {pendingLicenceRequest ? "Re-upload requested" : "Request re-upload"}
+              </Button>
+            ) : null}
           </dd>
         </div>
       </dl>
 
       {photos.length ? (
         <div className="mt-3">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Shop photos · tap to open full size
-          </p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Shop photos · tap to preview
+            </p>
+            {onRequestPhotos && !isInquiry ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || pendingPhotoRequest}
+                onClick={() => void onRequestPhotos()}
+              >
+                <ImageIcon className="size-3.5" aria-hidden />
+                {pendingPhotoRequest ? "Photos requested" : "Request new photos"}
+              </Button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-start gap-2">
             {photos.map((url, i) => (
-              <a
+              <button
                 key={url}
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={`Open shop photo ${i + 1}`}
-                className="block overflow-hidden rounded-lg border border-border bg-muted"
+                type="button"
+                title={`Preview shop photo ${i + 1}`}
+                onClick={() =>
+                  setPreview({
+                    items: photos.map((u, n) => ({ url: u, label: `${vendor.name} shop photo ${n + 1}` })),
+                    index: i,
+                  })
+                }
+                className="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 {/* Natural aspect: a portrait shop-front capture must not be cropped to a square
                     sliver by object-cover. object-contain shows the whole frame at a bounded height. */}
@@ -207,17 +248,56 @@ export function SellerShopCard({
                   loading="lazy"
                   className="h-32 w-auto max-w-[14rem] object-contain"
                 />
-              </a>
+              </button>
             ))}
           </div>
         </div>
       ) : photoKeys.length ? (
-        <p className="mt-3 text-[13px] text-muted-foreground">
-          {photoKeys.length} AVIF shop photo{photoKeys.length === 1 ? "" : "s"} stored (preview unavailable)
-        </p>
+        <div className="mt-3">
+          <p className="text-[13px] text-muted-foreground">
+            {photoKeys.length} AVIF shop photo{photoKeys.length === 1 ? "" : "s"} stored (preview unavailable)
+          </p>
+          {onRequestPhotos && !isInquiry ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-1 px-0"
+              disabled={busy || pendingPhotoRequest}
+              onClick={() => void onRequestPhotos()}
+            >
+              <ImageIcon className="size-3.5" aria-hidden />
+              {pendingPhotoRequest ? "Photos requested" : "Request new photos"}
+            </Button>
+          ) : null}
+        </div>
       ) : (
-        <p className="mt-3 text-[13px] text-muted-foreground">No shop photos stored.</p>
+        <div className="mt-3">
+          <p className="text-[13px] text-muted-foreground">No shop photos stored.</p>
+          {onRequestPhotos && !isInquiry ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-1 px-0"
+              disabled={busy || pendingPhotoRequest}
+              onClick={() => void onRequestPhotos()}
+            >
+              <ImageIcon className="size-3.5" aria-hidden />
+              {pendingPhotoRequest ? "Photos requested" : "Request photos"}
+            </Button>
+          ) : null}
+        </div>
       )}
+
+      <ImagePreviewDialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+        items={preview?.items ?? []}
+        index={preview?.index ?? 0}
+        loading={openingLicence}
+        title={`${vendor.name} files`}
+      />
     </div>
   );
 }

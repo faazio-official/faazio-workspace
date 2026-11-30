@@ -67,7 +67,7 @@ interface RawSeller {
   rating: number;
   createdAt: string;
   contactEmail?: string;
-  otpVerified?: boolean;
+  otpVerified?: boolean | null;
   otpVerifiedAt?: string;
   rejectionReason?: string;
   rejectionHistory?: unknown;

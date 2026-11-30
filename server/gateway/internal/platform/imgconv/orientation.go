@@ -15,6 +15,13 @@ import (
 // single Orientation tag and applying it here keeps the stored AVIF upright while still never touching
 // GPS or any other EXIF field (only the eight transforms are used; no metadata is carried through).
 
+// TIFF field types (TIFF 6.0 §2) that can hold a count-1 Orientation inline. Orientation is specced
+// as SHORT; some writers store it as LONG instead.
+const (
+	tiffTypeShort = 3
+	tiffTypeLong  = 4
+)
+
 // jpegExifOrientation returns the EXIF Orientation (1–8) of a JPEG, or 1 when absent/unsupported.
 func jpegExifOrientation(src []byte) int {
 	// SOI.
@@ -92,9 +99,9 @@ func tiffOrientation(t []byte) int {
 		}
 		var v int
 		switch order.Uint16(t[off+2 : off+4]) {
-		case 3: // SHORT
+		case tiffTypeShort:
 			v = int(order.Uint16(t[off+8 : off+10]))
-		case 4: // LONG
+		case tiffTypeLong:
 			v = int(order.Uint32(t[off+8 : off+12]))
 		default:
 			return 0

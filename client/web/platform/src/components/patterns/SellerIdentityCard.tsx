@@ -78,7 +78,11 @@ export function SellerIdentityCard({
     .join(" · ");
 
   const signature = [
-    seller.otpVerified ? "Phone verified" : "Phone not verified",
+    seller.otpVerified == null
+      ? "Phone verification not recorded"
+      : seller.otpVerified
+        ? "Phone verified"
+        : "Phone not verified",
     seller.termsAcceptedAt ? `terms accepted ${formatDate(seller.termsAcceptedAt)}` : "",
     seller.partnerAgreementAcceptedAt ? "partner agreement accepted" : "",
     seller.ipLicenseGrantedAt ? "content/IP licence granted" : "",

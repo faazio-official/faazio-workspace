@@ -2174,10 +2174,11 @@ ALTER TABLE sellers.sellers ADD COLUMN latitude FLOAT8, ADD COLUMN longitude FLO
   `payments.payouts` records manual mark-paid amounts only.
 - KYC bytes live in the private R2 bucket; `kyc_documents` stores the object key + `asset_id`, never a
   URL/bytes. `/media/private/{id}` mints a 300 s GET for the creator or an admin.
-- `otp_verified` is the digital-signature gate (set only after a client OTP round-trip); submission is
-  rejected when false and, in a production deployment, the bearer Firebase ID token's `phone_number`
-  claim must match `contact_phone` (`auth.OTPSigned`, `401 otp_unverified`) — the flag is never trusted
-  on its own. The OTP runs on a disposable Firebase app so the shopper session is untouched.
+- `otp_verified` is **tri-state since `0158`** (nullable, no default): `true`/`false` record an actual
+  verification outcome, `null` = not recorded. An app submission no longer stamps it — the gate is the
+  OTP-signed token itself (`auth.OTPSigned`, `401 otp_unverified` when the bearer token's
+  `phone_number` claim does not match `contact_phone`); the flag is never trusted on its own. The OTP
+  runs on a disposable Firebase app so the shopper session is untouched.
 - Rejection appends to `rejection_history`; `seller_request_history` records each changed field on
   resubmission. Both are deleted when an admin sets `ACTIVE` (clean state after approval).
 - RLS: seller reads their own rows; district admin their district (legacy rows without a district
@@ -3606,6 +3607,12 @@ create unique index seller_document_requests_one_pending_idx
   `POST /sellers/me/document-requests/{id}/fulfill` (body `{fileKey, assetId}`) writes a new
   `sellers.kyc_documents` row of that type (delete-then-insert, unverified so it re-enters review) and
   flips the request to `FULFILLED` in one transaction.
+- **Shop photos (`0158`):** `SHOP_PHOTO` joins `kyc_doc_type` and `store_id` (nullable,
+  `directory.stores.id`) says which shop the ask targets. The buyer-side screen is the same Sell with
+  us capture; fulfilment **appends** `{fileKey, assetId}` to that shop's
+  `directory.stores.photo_keys` / `photo_asset_ids` instead of touching `kyc_documents`, then marks the
+  request `FULFILLED` with `fulfilled_kyc_id` null. Shop licence re-uploads reuse the existing
+  `FSSAI` (FOOD) / `SHOP_LICENSE` types, so they still land in the KYC set.
 - **Admin read:** `GET /sellers/{id}` now carries `documentRequests` so the review page shows which
   asks are open and hides the **Request** action once one is pending.
 

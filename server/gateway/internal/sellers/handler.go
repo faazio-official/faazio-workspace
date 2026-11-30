@@ -616,7 +616,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		GSTIN: req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
 		ContactPhone: req.ContactPhone, ContactEmail: req.ContactEmail, StateCode: req.StateCode,
 		DistrictCode: req.DistrictCode,
-		Latitude:     req.Latitude, Longitude: req.Longitude, OTPVerified: true,
+		Latitude:     req.Latitude, Longitude: req.Longitude,
 		TermsAcceptedAt:              now,
 		TermsAcceptedIP:              ipHash,
 		TermsAcceptedAccountID:       accountID,
@@ -1869,6 +1869,8 @@ func (h *Handler) replaceKYC(w http.ResponseWriter, r *http.Request) {
 type documentRequestBody struct {
 	DocType string `json:"docType"`
 	Note    string `json:"note"`
+	// StoreID targets a shop for SHOP_PHOTO requests (ignored for KYC document types).
+	StoreID string `json:"storeId"`
 }
 
 // requestDocument is the admin "ask the applicant to (re)upload this document" action. It replaces the
@@ -1894,8 +1896,32 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid document type")
 		return
 	}
+	storeID := ""
+	if docType == "SHOP_PHOTO" {
+		storeID = strings.TrimSpace(req.StoreID)
+		if storeID == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId is required for a shop-photo request")
+			return
+		}
+		vendors, err := h.repo.Vendors(r.Context(), s.SellerID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "document_request_failed", "could not request document")
+			return
+		}
+		owned := false
+		for _, v := range vendors {
+			if v.StoreID == storeID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId does not belong to this seller")
+			return
+		}
+	}
 	created, err := h.repo.CreateDocumentRequest(r.Context(), s.SellerID, docType,
-		strings.TrimSpace(req.Note), h.actor(r))
+		strings.TrimSpace(req.Note), h.actor(r), storeID)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "document_request_failed", "could not request document")
 		return
@@ -1993,6 +2019,8 @@ func documentLabel(docType string) string {
 		return "bank passbook"
 	case "FSSAI":
 		return "FSSAI licence"
+	case "SHOP_PHOTO":
+		return "shop photos"
 	default:
 		return "document"
 	}
@@ -2169,7 +2197,7 @@ func validSellerStatus(s string) bool {
 
 func validDocType(d string) bool {
 	switch d {
-	case "GSTIN", "PAN", "BANK_PROOF", "SHOP_LICENSE", "PASSBOOK", "FSSAI":
+	case "GSTIN", "PAN", "BANK_PROOF", "SHOP_LICENSE", "PASSBOOK", "FSSAI", "SHOP_PHOTO":
 		return true
 	default:
 		return false

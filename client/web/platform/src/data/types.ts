@@ -72,7 +72,8 @@ export interface SellerRecord {
   createdAt: string;
   /** Private onboarding extensions (migration 0039). */
   contactEmail?: string | undefined;
-  otpVerified?: boolean | undefined;
+  /** null = not recorded; app submissions no longer stamp this (migration 0158). */
+  otpVerified?: boolean | null | undefined;
   otpVerifiedAt?: string | undefined;
   /** Shop pin captured in the app (public business location, not customer PII). */
   latitude?: number | undefined;
@@ -113,7 +114,7 @@ export type InquiryStage = "NEW" | "CONTACTED" | "APPROVED" | "REJECTED";
 export interface KycDocument {
   kycId: string;
   sellerId: string;
-  docType: "GSTIN" | "PAN" | "BANK_PROOF" | "SHOP_LICENSE" | "PASSBOOK" | "FSSAI";
+  docType: "GSTIN" | "PAN" | "BANK_PROOF" | "SHOP_LICENSE" | "PASSBOOK" | "FSSAI" | "SHOP_PHOTO";
   /** Fixture URL (seed mode). Live rows carry the private R2 key + media asset id instead. */
   fileUrl?: string | undefined;
   fileKey?: string | undefined;
@@ -132,6 +133,8 @@ export interface SellerDocumentRequest {
   requestedBy?: string | undefined;
   requestedAt: string;
   fulfilledAt?: string | undefined;
+  /** directory.stores.id for a SHOP_PHOTO request; absent for KYC document requests. */
+  storeId?: string | undefined;
 }
 
 /** sellers.bank_accounts */

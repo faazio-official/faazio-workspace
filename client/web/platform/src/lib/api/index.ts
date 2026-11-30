@@ -1680,7 +1680,7 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
       rating: number;
       createdAt: string;
       contactEmail?: string;
-      otpVerified?: boolean;
+      otpVerified?: boolean | null;
       otpVerifiedAt?: string;
       rejectionReason?: string;
       source?: "web" | "app";
@@ -2155,19 +2155,21 @@ export async function requestSellerDocument(
   sellerId: string,
   docType: KycDocument["docType"],
   note = "",
+  storeId?: string,
 ): Promise<SellerDetail> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
   const detail = toCamel(
     await remote.post<SellerDetail>(`/sellers/${encodeURIComponent(sellerId)}/document-requests`, {
       docType,
       note,
+      ...(storeId ? { storeId } : {}),
     }),
   );
   audit({
     action: "DOCUMENT_REQUEST",
     entity: "sellers.sellers",
     entityId: sellerId,
-    after: { docType },
+    after: { docType, storeId: storeId ?? null },
   });
   return detail;
 }

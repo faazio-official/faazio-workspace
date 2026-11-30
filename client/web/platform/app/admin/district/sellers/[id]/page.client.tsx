@@ -13,6 +13,7 @@ import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
 import { maskPan } from "@/components/patterns/SellerIdentityCard";
 import { SellerShopCard } from "@/components/patterns/SellerShopCard";
+import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -86,6 +87,8 @@ function SellerReview() {
   const [busy, setBusy] = useState(false);
   const [credential, setCredential] = useState<SellerLoginCredential | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const loadDetail = useCallback(async () => {
     try {
@@ -150,19 +153,35 @@ function SellerReview() {
   };
 
   const openDoc = async (doc: KycDocument) => {
+    setPreviewLoading(true);
+    setPreview({ items: [{ url: "", label: doc.docType.replace(/_/g, " ") }], index: 0 });
     try {
       const url = doc.assetId ? await fetchPrivateDocumentUrl(doc.assetId) : doc.fileUrl;
-      if (url) window.open(url, "_blank", "noopener,noreferrer");
-      else toast.error("This document has no downloadable file");
+      if (url) setPreview({ items: [{ url, label: doc.docType.replace(/_/g, " ") }], index: 0 });
+      else {
+        setPreview(null);
+        toast.error("This document has no downloadable file");
+      }
     } catch {
+      setPreview(null);
       toast.error("Could not open this document");
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
-  const requestDoc = async (docType: KycDocument["docType"]) => {
+  const previewDoc = (doc: KycDocument) => {
+    if (doc.fileUrl && !doc.assetId) {
+      setPreview({ items: [{ url: doc.fileUrl, label: doc.docType.replace(/_/g, " ") }], index: 0 });
+      return;
+    }
+    void openDoc(doc);
+  };
+
+  const requestDoc = async (docType: KycDocument["docType"], storeId?: string) => {
     setBusy(true);
     try {
-      const next = await requestSellerDocument(seller.sellerId, docType);
+      const next = await requestSellerDocument(seller.sellerId, docType, "", storeId);
       setDetail(next);
       toast.success(`Requested ${docType.replace(/_/g, " ")} re-upload from the seller`);
     } catch {
@@ -300,6 +319,9 @@ function SellerReview() {
         revealed={revealed}
         busy={busy}
         onSave={saveProfile}
+        isInquiry={isInquiry}
+        pendingDocRequests={pendingDocRequests}
+        onRequestDoc={requestDoc}
         onSaveFee={async (storeId, pct) => {
           setBusy(true);
           try {
@@ -329,7 +351,7 @@ function SellerReview() {
             pendingDocRequests={pendingDocRequests}
             missingDocTypes={missingDocTypes}
             onVerify={(doc) => void verifyDoc(doc)}
-            onOpen={(doc) => void openDoc(doc)}
+            onOpen={(doc) => previewDoc(doc)}
             onRequest={(docType) => void requestDoc(docType)}
           />
         }
@@ -395,6 +417,16 @@ function SellerReview() {
           />
         </SectionCard>
       ) : null}
+      <ImagePreviewDialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+        items={preview?.items ?? []}
+        index={preview?.index ?? 0}
+        loading={previewLoading}
+        title="Seller documents"
+      />
     </div>
   );
 }
@@ -409,12 +441,18 @@ function BusinessAccountForm({
   busy,
   onSave,
   onSaveFee,
+  isInquiry,
+  pendingDocRequests,
+  onRequestDoc,
 }: {
   seller: SellerDetail;
   revealed: boolean;
   busy: boolean;
   onSave: (patch: SellerProfilePatch) => Promise<void>;
   onSaveFee: (storeId: string, pct: number) => Promise<void>;
+  isInquiry: boolean;
+  pendingDocRequests: Set<KycDocument["docType"]>;
+  onRequestDoc: (docType: KycDocument["docType"], storeId?: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({
@@ -501,11 +539,13 @@ function BusinessAccountForm({
           <Fact
             label="OTP verified"
             value={
-              seller.otpVerified
-                ? seller.otpVerifiedAt
-                  ? `Yes, ${formatDate(seller.otpVerifiedAt)}`
-                  : "Yes"
-                : "No"
+              seller.otpVerified == null
+                ? "Not recorded"
+                : seller.otpVerified
+                  ? seller.otpVerifiedAt
+                    ? `Yes, ${formatDate(seller.otpVerifiedAt)}`
+                    : "Yes"
+                  : "No"
             }
           />
           <Fact
@@ -527,6 +567,23 @@ function BusinessAccountForm({
               key={vendor.storeId}
               vendor={vendor}
               busy={busy}
+              isInquiry={isInquiry}
+              pendingLicenceRequest={
+                pendingDocRequests.has(vendor.app === "FOOD" ? "FSSAI" : "SHOP_LICENSE")
+              }
+              pendingPhotoRequest={
+                pendingDocRequests.has("SHOP_PHOTO") &&
+                (seller.documentRequests ?? []).some(
+                  (r) =>
+                    r.docType === "SHOP_PHOTO" &&
+                    r.status === "PENDING" &&
+                    (!r.storeId || r.storeId === vendor.storeId),
+                )
+              }
+              onRequestLicence={() =>
+                onRequestDoc(vendor.app === "FOOD" ? "FSSAI" : "SHOP_LICENSE")
+              }
+              onRequestPhotos={() => onRequestDoc("SHOP_PHOTO", vendor.storeId)}
               onSave={(pct) => onSaveFee(vendor.storeId, pct)}
             />
           ))

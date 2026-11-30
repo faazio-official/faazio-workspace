@@ -48,7 +48,9 @@ type Seller struct {
 	// Shop pin captured during onboarding (public business location, not customer PII).
 	Latitude         *float64        `json:"latitude,omitempty"`
 	Longitude        *float64        `json:"longitude,omitempty"`
-	OTPVerified      bool            `json:"otpVerified"`
+	// OTPVerified is tri-state (migration 0158): nil = not recorded, which is what an app submission
+	// leaves behind; true/false record an actual verification outcome.
+	OTPVerified      *bool           `json:"otpVerified"`
 	OTPVerifiedAt    string          `json:"otpVerifiedAt,omitempty"`
 	RejectionReason  string          `json:"rejectionReason,omitempty"`
 	RejectionHistory json.RawMessage `json:"rejectionHistory,omitempty"`
@@ -154,6 +156,8 @@ type DocumentRequest struct {
 	RequestedBy string `json:"requestedBy,omitempty"`
 	RequestedAt string `json:"requestedAt"`
 	FulfilledAt string `json:"fulfilledAt,omitempty"`
+	// StoreID is the shop a SHOP_PHOTO request targets; empty for KYC document requests.
+	StoreID string `json:"storeId,omitempty"`
 }
 
 // SellerActivity is one operator-facing event derived from the seller tables (registration, document
@@ -619,7 +623,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		return Seller{}, fmt.Errorf("sellers: database not configured")
 	}
 	var otpAt any
-	if s.OTPVerified {
+	if s.OTPVerified != nil && *s.OTPVerified {
 		if s.OTPVerifiedAt == "" {
 			otpAt = time.Now().UTC()
 		} else if t, err := time.Parse(time.RFC3339, s.OTPVerifiedAt); err == nil {
@@ -1231,7 +1235,7 @@ func insertKYC(ctx context.Context, q execQuerier, d KycDocument) (KycDocument, 
 }
 
 // documentRequestColumns is the shared projection for sellers.document_requests reads.
-const documentRequestColumns = `request_id, seller_id, doc_type::text, status, note, requested_by, requested_at, fulfilled_at`
+const documentRequestColumns = `request_id, seller_id, doc_type::text, status, note, requested_by, requested_at, fulfilled_at, coalesce(store_id,'')`
 
 // scanDocumentRequest fills one row from documentRequestColumns.
 func scanDocumentRequest(row pgx.Row) (DocumentRequest, error) {
@@ -1241,7 +1245,7 @@ func scanDocumentRequest(row pgx.Row) (DocumentRequest, error) {
 		fulfilledAt *time.Time
 	)
 	if err := row.Scan(&d.RequestID, &d.SellerID, &d.DocType, &d.Status, &d.Note, &d.RequestedBy,
-		&requestedAt, &fulfilledAt); err != nil {
+		&requestedAt, &fulfilledAt, &d.StoreID); err != nil {
 		return DocumentRequest{}, err
 	}
 	d.RequestedAt = requestedAt.UTC().Format(time.RFC3339)
@@ -1302,19 +1306,21 @@ func (r *Repo) PendingDocumentRequests(ctx context.Context, sellerID string) ([]
 
 // CreateDocumentRequest records (or refreshes) the admin ask for one KYC document. The partial unique
 // index means a second request for the same seller+doc_type updates the open row instead of queuing a
-// duplicate, so repeated taps are idempotent.
-func (r *Repo) CreateDocumentRequest(ctx context.Context, sellerID, docType, note, requestedBy string) (DocumentRequest, error) {
+// duplicate, so repeated taps are idempotent. storeID is only meaningful for SHOP_PHOTO requests
+// (which shop the photos belong to).
+func (r *Repo) CreateDocumentRequest(ctx context.Context, sellerID, docType, note, requestedBy, storeID string) (DocumentRequest, error) {
 	if r.pool == nil {
 		return DocumentRequest{}, fmt.Errorf("sellers: database not configured")
 	}
 	id := "dreq-" + shortID()
 	return scanDocumentRequest(r.pool.QueryRow(ctx, `
-		insert into sellers.document_requests (request_id, seller_id, doc_type, note, requested_by)
-		values ($1,$2,$3::kyc_doc_type,$4,$5)
+		insert into sellers.document_requests (request_id, seller_id, doc_type, note, requested_by, store_id)
+		values ($1,$2,$3::kyc_doc_type,$4,$5,$6)
 		on conflict (seller_id, doc_type) where status = 'PENDING'
-		do update set note = excluded.note, requested_by = excluded.requested_by, requested_at = now()
+		do update set note = excluded.note, requested_by = excluded.requested_by,
+		              requested_at = now(), store_id = excluded.store_id
 		returning `+documentRequestColumns,
-		id, sellerID, docType, note, requestedBy))
+		id, sellerID, docType, note, requestedBy, storeID))
 }
 
 // FulfillDocumentRequest consumes a PENDING request: the seller-supplied upload replaces (or adds) the
@@ -1338,21 +1344,46 @@ func (r *Repo) FulfillDocumentRequest(ctx context.Context, requestID, sellerID, 
 	if err != nil {
 		return DocumentRequest{}, err
 	}
-	if _, err := tx.Exec(ctx, `
-		delete from sellers.kyc_documents where seller_id = $1 and doc_type = $2::kyc_doc_type`,
-		sellerID, d.DocType); err != nil {
-		return DocumentRequest{}, err
-	}
-	doc, err := insertKYC(ctx, tx, KycDocument{
-		SellerID: sellerID, DocType: d.DocType, FileKey: fileKey, AssetID: assetID,
-	})
-	if err != nil {
-		return DocumentRequest{}, err
+	var fulfilledKycID any
+	if d.DocType == "SHOP_PHOTO" {
+		// A shop-photo ask appends the new upload to the target shop's gallery, not the KYC set.
+		storeID := d.StoreID
+		if storeID == "" {
+			if err := tx.QueryRow(ctx, `
+				select id from directory.stores where seller_id = $1
+				 order by created_at limit 1`, sellerID).Scan(&storeID); err != nil {
+				return DocumentRequest{}, err
+			}
+		}
+		tag, err := tx.Exec(ctx, `
+			update directory.stores
+			   set photo_keys = array_append(photo_keys, $2),
+			       photo_asset_ids = array_append(photo_asset_ids, $3)
+			 where id = $1 and seller_id = $4`, storeID, fileKey, assetID, sellerID)
+		if err != nil {
+			return DocumentRequest{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return DocumentRequest{}, pgx.ErrNoRows
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			delete from sellers.kyc_documents where seller_id = $1 and doc_type = $2::kyc_doc_type`,
+			sellerID, d.DocType); err != nil {
+			return DocumentRequest{}, err
+		}
+		doc, err := insertKYC(ctx, tx, KycDocument{
+			SellerID: sellerID, DocType: d.DocType, FileKey: fileKey, AssetID: assetID,
+		})
+		if err != nil {
+			return DocumentRequest{}, err
+		}
+		fulfilledKycID = doc.KycID
 	}
 	if _, err := tx.Exec(ctx, `
 		update sellers.document_requests
 		   set status = 'FULFILLED', fulfilled_at = now(), fulfilled_kyc_id = $2
-		 where request_id = $1`, requestID, doc.KycID); err != nil {
+		 where request_id = $1`, requestID, fulfilledKycID); err != nil {
 		return DocumentRequest{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1498,6 +1529,7 @@ type rowScanner interface {
 
 type sellerScan struct {
 	s           Seller
+	otp         *bool
 	otpAt       *time.Time
 	termsAt     *time.Time
 	partnerAt   *time.Time
@@ -1517,7 +1549,7 @@ func (sc *sellerScan) dest() []any {
 	return []any{
 		&sc.s.SellerID, &sc.s.OwnerName, &sc.s.GSTIN, &sc.s.PAN,
 		&sc.s.BusinessAddress, &sc.s.ContactPhone, &sc.s.ContactEmail, &sc.s.StateCode, &sc.s.DistrictCode, &sc.s.Status, &sc.s.Rating,
-		&sc.s.OTPVerified, &sc.otpAt, &sc.s.RejectionReason, &sc.history, &sc.createdAt,
+		&sc.otp, &sc.otpAt, &sc.s.RejectionReason, &sc.history, &sc.createdAt,
 		&sc.lat, &sc.lng,
 		&sc.termsAt, &sc.s.TermsAcceptedIP, &sc.s.TermsAcceptedAccountID,
 		&sc.partnerAt, &sc.s.PartnerAgreementAcceptedIP, &sc.s.PartnerAgreementAcceptedAcct,
@@ -1531,6 +1563,7 @@ func (sc *sellerScan) dest() []any {
 
 func (sc *sellerScan) seller() Seller {
 	s := sc.s
+	s.OTPVerified = sc.otp
 	if sc.otpAt != nil {
 		s.OTPVerifiedAt = sc.otpAt.UTC().Format(time.RFC3339)
 	}
