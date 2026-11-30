@@ -48,7 +48,10 @@ compete with an authored banner.
    poster stays live **until you replace it**; set both for a scheduled banner with
    `on_expire_action: LOCK_OVERLAY`, so the app dims it with "Offer ended" at the closing second.
 6. **Publish banner** / **Update banner**. Inline `bannerIssues()` validation blocks the write before
-   it leaves the browser; `validateLayout()` (Zod, schema 1.2) re-checks the whole payload.
+   it leaves the browser; `validateLayout()` (Zod, schema 1.2) re-checks the whole payload. The page
+   also loads the poster URL and reads its natural size: a picture that is not 7:2 (an old 16:10
+   upload or a pasted URL) is listed in the warning block as `1600×1000 (1.60:1)` and **Publish stays
+   disabled**, because the app hero would zoom-crop it.
 7. **Remove** drops this surface's widget (refused when it is the layout's only widget — the schema
    forbids an empty widget list).
 8. The **Preview** card shows the published `/ cropped` poster inside the same fixed 7:2 frame, so the
@@ -88,8 +91,9 @@ compete with an authored banner.
   optimistically applied.
 - **Empty:** a surface with no widget shows "No banner on this surface" — the app collapses the band.
   No placeholder banner, fixture or editorial stand-in is fabricated.
-- **Guards:** **Publish** is disabled while the draft has issues or matches the live banner; **Remove**
-  explains why it refuses when it would empty the layout.
+- **Guards:** **Publish** is disabled while the draft has issues, while the poster is off the 7:2 frame,
+  or while it matches the live banner; **Remove** explains why it refuses when it would empty the
+  layout.
 
 ## Known gaps
 
@@ -98,9 +102,9 @@ compete with an authored banner.
   would need a new SDUI surface with its own picker; the `ads.campaigns` columns they used are dead.
 - **One poster per surface.** The page authors a single image with no copy/CTA/coupon; a tappable or
   scheduled-copy hero would need new fields (and a client renderer) added back deliberately.
-- **Pasted URLs are not cropped.** Only an uploaded file goes through the cropper; a hosted URL is
-  published as-is, so it must already be 7:2 (the app still `cover`-fits it, but off-ratio art loses
-  the edges). Re-crop is offered only for a picture picked in the current session.
+- **Pasted URLs are not re-cropped.** A hosted URL is published as-is, so it must already be 7:2 — an
+  off-ratio URL is now refused at publish (it is named with its measured size) rather than shipping a
+  poster the app would zoom-crop. Re-crop is offered only for a picture picked in the current session.
 
 ## Linked docs
 

@@ -21,6 +21,24 @@ export interface PosterSize {
   height: number;
 }
 
+/** A poster this far from the 7:2 frame is zoom-cropped by the app hero, so it must not ship. */
+const POSTER_ASPECT_TOLERANCE = 0.04;
+
+/**
+ * True when a poster's own shape is off the hero frame. The app draws a fixed 7:2 box with
+ * `resizeMode="cover"`, so anything else loses its edges (a 16:10 poster is zoomed into a strip).
+ */
+export function posterOffFrame(size: PosterSize | null): boolean {
+  if (!size || !size.width || !size.height) return false;
+  return Math.abs(size.width / size.height - POSTER_ASPECT) > POSTER_ASPECT * POSTER_ASPECT_TOLERANCE;
+}
+
+/** "1600×1000 (16:10)" — for telling the super admin what the stored picture actually is. */
+export function posterSizeLabel(size: PosterSize): string {
+  const ratio = size.width / size.height;
+  return `${size.width}×${size.height} (${ratio.toFixed(2)}:1)`;
+}
+
 export interface PosterOffset {
   x: number;
   y: number;

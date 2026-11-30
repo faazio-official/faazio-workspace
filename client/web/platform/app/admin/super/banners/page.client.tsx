@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PosterCropper, type PosterSource } from "@/components/sdui/PosterCropper";
+import { posterOffFrame, posterSizeLabel, type PosterSize } from "@/lib/sdui/poster";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { usePortalLoading } from "@/lib/api/hooks";
@@ -102,6 +103,27 @@ export default function BannersPage() {
     const live = draftFromWidget(liveWidget);
     return JSON.stringify(live ?? EMPTY_BANNER_DRAFT) !== JSON.stringify(draft);
   }, [draft, liveWidget]);
+  /** Natural size of the poster URL in the form, so a picture that is off the 7:2 frame is caught. */
+  const [posterSize, setPosterSize] = useState<PosterSize | null>(null);
+  const posterUrl = draft.imageUrl.trim();
+  useEffect(() => {
+    setPosterSize(null);
+    if (!posterUrl) return;
+    let alive = true;
+    const probe = new window.Image();
+    probe.onload = () => {
+      if (alive) setPosterSize({ width: probe.naturalWidth, height: probe.naturalHeight });
+    };
+    probe.src = posterUrl;
+    return () => {
+      alive = false;
+    };
+  }, [posterUrl]);
+  const wrongPoster = posterOffFrame(posterSize);
+  const posterIssue =
+    wrongPoster && posterSize
+      ? `This picture is ${posterSizeLabel(posterSize)} — the app hero is a fixed 7:2 frame, so it would be zoom-cropped. Pick and re-crop it before publishing.`
+      : null;
 
   const dropSource = useCallback(() => {
     const prev = sourceRef.current;
@@ -161,6 +183,10 @@ export default function BannersPage() {
       toast.error("Fix the highlighted fields before publishing");
       return;
     }
+    if (posterIssue) {
+      toast.error(posterIssue);
+      return;
+    }
     const next = withBanner(scope.layout, surface, draft);
     const check = validateLayout(next);
     if (!check.data) {
@@ -185,7 +211,7 @@ export default function BannersPage() {
     } finally {
       setPublishing(false);
     }
-  }, [draft, issues, scope.layout, surface]);
+  }, [draft, issues, posterIssue, scope.layout, surface]);
 
   const clear = useCallback(async () => {
     if (!scope.layout) return;
@@ -306,8 +332,9 @@ export default function BannersPage() {
               </p>
             </div>
 
-            {issues.length > 0 ? (
+            {issues.length > 0 || posterIssue ? (
               <ul className="space-y-1 rounded-md bg-warning-soft px-3 py-2 text-[12px] text-warning" aria-live="polite">
+                {posterIssue ? <li>{posterIssue}</li> : null}
                 {issues.map((issue) => (
                   <li key={issue}>{issue}</li>
                 ))}
@@ -315,7 +342,7 @@ export default function BannersPage() {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-              <Button onClick={publish} disabled={publishing || issues.length > 0 || !dirty}>
+              <Button onClick={publish} disabled={publishing || issues.length > 0 || Boolean(posterIssue) || !dirty}>
                 {publishing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
                 {liveWidget ? "Update banner" : "Publish banner"}
               </Button>

@@ -54,7 +54,7 @@ var (
 	hexColorRe   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	widgetIDRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{2,63}$`)
 	couponRe     = regexp.MustCompile(`^[A-Z0-9]{3,24}$`)
-	aspectRatios = map[string]bool{"16:10": true, "16:9": true, "1:1": true, "4:3": true, "3:2": true, "2:3": true, "9:16": true}
+	aspectRatios = map[string]bool{"7:2": true, "16:10": true, "16:9": true, "1:1": true, "4:3": true, "3:2": true, "2:3": true, "9:16": true}
 	mediaKinds   = map[string]bool{"image": true} // lottie/video had no client player
 	expireActs   = map[string]bool{"SWAP_TO_FALLBACK": true, "LOCK_OVERLAY": true}
 	actionTypes  = map[string]bool{"DEEP_LINK": true, "NONE": true}

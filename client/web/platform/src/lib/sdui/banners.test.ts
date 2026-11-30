@@ -57,7 +57,7 @@ describe("withBanner", () => {
     expect(layout.widgets[0]?.widget_id).toBe("hero_home");
     expect(layout.widgets[0]?.priority).toBe(1);
     expect(layout.widgets[0]?.media?.url).toBe(draft.imageUrl);
-    expect(layout.widgets[0]?.media?.aspect_ratio).toBe("16:10");
+    expect(layout.widgets[0]?.media?.aspect_ratio).toBe("7:2");
     expect(layout.widgets[0]?.copy).toBeUndefined();
     expect(layout.widgets[0]?.action).toBeUndefined();
     expect(layout.widgets[0]?.schedule).toBeUndefined();

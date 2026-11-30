@@ -24,7 +24,7 @@ export const SDUI_WIDGET_TYPES = ["HERO_PROMO_BANNER"] as const;
 
 export const SDUI_MEDIA_KINDS = ["image"] as const;
 export const SDUI_EXPIRE_ACTIONS = ["SWAP_TO_FALLBACK", "LOCK_OVERLAY"] as const;
-export const SDUI_ASPECT_RATIOS = ["16:10", "16:9", "1:1", "4:3", "3:2", "2:3", "9:16"] as const;
+export const SDUI_ASPECT_RATIOS = ["7:2", "16:10", "16:9", "1:1", "4:3", "3:2", "2:3", "9:16"] as const;
 
 const hex = z.string().regex(/^#[0-9A-Fa-f]{6}$/, "must be a #RRGGBB hex colour");
 const widgetId = z

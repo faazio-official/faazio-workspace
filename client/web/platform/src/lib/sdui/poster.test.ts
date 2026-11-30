@@ -4,6 +4,8 @@ import {
   clampPosterOffset,
   posterCoverScale,
   posterCropRect,
+  posterOffFrame,
+  posterSizeLabel,
 } from "./poster";
 
 describe("POSTER_ASPECT", () => {
@@ -56,5 +58,26 @@ describe("posterCropRect", () => {
       width: 280,
       height: 80,
     });
+  });
+});
+
+describe("posterOffFrame", () => {
+  const frameHeight = Math.round(1600 / POSTER_ASPECT);
+
+  it("accepts a poster cropped to the 7:2 frame", () => {
+    expect(posterOffFrame({ width: 1600, height: frameHeight })).toBe(false);
+  });
+
+  it("rejects a 16:10 original the app would zoom-crop", () => {
+    expect(posterOffFrame({ width: 1600, height: 1000 })).toBe(true);
+  });
+
+  it("stays quiet until the picture has loaded", () => {
+    expect(posterOffFrame(null)).toBe(false);
+    expect(posterOffFrame({ width: 0, height: 0 })).toBe(false);
+  });
+
+  it("names the stored size so the admin knows what to fix", () => {
+    expect(posterSizeLabel({ width: 1600, height: 1000 })).toBe("1600×1000 (1.60:1)");
   });
 });
