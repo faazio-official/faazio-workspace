@@ -81,3 +81,60 @@ func TestJSONAndFailEnvelope(t *testing.T) {
 		t.Fatalf("body = %s", got)
 	}
 }
+
+func TestConditionalJSONETag(t *testing.T) {
+	payload := map[string]any{"sellerId": "sel-1", "totals": map[string]any{"orders": 3}}
+	first := httptest.NewRecorder()
+	ConditionalJSON(first, httptest.NewRequest(http.MethodGet, "/admin/sellers/sel-1/ledger", nil), http.StatusOK, payload)
+
+	if first.Code != http.StatusOK {
+		t.Fatalf("first read status = %d, want 200", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if !strings.HasPrefix(etag, `W/"`) || !strings.HasSuffix(etag, `"`) {
+		t.Fatalf("ETag = %q, want a weak quoted tag", etag)
+	}
+	if got := first.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want private, no-cache", got)
+	}
+	if !strings.Contains(first.Body.String(), "sel-1") {
+		t.Fatalf("body missing payload: %q", first.Body.String())
+	}
+
+	same := httptest.NewRequest(http.MethodGet, "/admin/sellers/sel-1/ledger", nil)
+	same.Header.Set("If-None-Match", etag)
+	second := httptest.NewRecorder()
+	ConditionalJSON(second, same, http.StatusOK, payload)
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("revalidated status = %d, want 304", second.Code)
+	}
+	if second.Body.Len() != 0 {
+		t.Fatalf("304 carried a body: %q", second.Body.String())
+	}
+	if second.Header().Get("ETag") != etag {
+		t.Fatalf("304 ETag = %q, want %q", second.Header().Get("ETag"), etag)
+	}
+
+	// The weak prefix is optional on the request side, and a list must match on any member.
+	for _, header := range []string{strings.TrimPrefix(etag, "W/"), `"nope", ` + etag, "*"} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/sellers/sel-1/ledger", nil)
+		req.Header.Set("If-None-Match", header)
+		rec := httptest.NewRecorder()
+		ConditionalJSON(rec, req, http.StatusOK, payload)
+		if rec.Code != http.StatusNotModified {
+			t.Fatalf("If-None-Match %q status = %d, want 304", header, rec.Code)
+		}
+	}
+
+	moved := map[string]any{"sellerId": "sel-1", "totals": map[string]any{"orders": 4}}
+	stale := httptest.NewRequest(http.MethodGet, "/admin/sellers/sel-1/ledger", nil)
+	stale.Header.Set("If-None-Match", etag)
+	third := httptest.NewRecorder()
+	ConditionalJSON(third, stale, http.StatusOK, moved)
+	if third.Code != http.StatusOK {
+		t.Fatalf("changed payload status = %d, want 200", third.Code)
+	}
+	if third.Header().Get("ETag") == etag {
+		t.Fatal("changed payload reused the old ETag")
+	}
+}

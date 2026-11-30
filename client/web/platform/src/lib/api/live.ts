@@ -1,0 +1,154 @@
+"use client";
+// SWR polling for the portal consoles. No socket, no manual refresh: each live read keeps the last
+// body the browser saw and re-polls the same-origin gateway proxy, which attaches the HttpOnly
+// bearer server-side. Polls stop while the tab is hidden and resume the moment it is focused.
+//
+// Revalidation is conditional: the previous response's ETag travels back as If-None-Match, so an
+// unchanged read answers 304 with no body — the client keeps its data object by reference and React
+// skips the subtree, which is what keeps charts from re-animating on every tick.
+import { useRef, useState } from "react";
+import useSWR from "swr";
+import { remoteConfigured } from "@/lib/config";
+import { useConnectivityStore } from "@/lib/connectivityStore";
+import { ApiError } from "./http";
+
+/** Poll cadence while a read is still moving. */
+const LIVE_INTERVAL_MS = 8_000;
+/** Cadence once several consecutive polls came back unchanged. */
+const LIVE_IDLE_MS = 30_000;
+/** Unchanged polls in a row before the cadence stretches. */
+const IDLE_AFTER = 6;
+/** Cap on retry backoff after a failed poll. */
+const RETRY_CAP_MS = 60_000;
+
+interface Held {
+  etag: string;
+  data: unknown;
+}
+
+// Last successful body per URL. The ETag and the data live together so a 304 can be answered
+// locally without a second request.
+const held = new Map<string, Held>();
+
+/** Drop every cached body (sign-out, account switch): the next read starts clean. */
+export function clearLiveCache(): void {
+  held.clear();
+}
+
+async function liveFetcher<T>(key: string): Promise<T> {
+  if (!remoteConfigured()) {
+    throw new ApiError(0, "offline", "Gateway is not configured");
+  }
+  const previous = held.get(key);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (previous?.etag) headers["If-None-Match"] = previous.etag;
+
+  let res: Response;
+  try {
+    res = await fetch(key, { headers, cache: "no-store", credentials: "same-origin" });
+  } catch (error) {
+    // A thrown fetch (offline / DNS) is a connectivity signal; OfflineGuard reacts to the store.
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      useConnectivityStore.getState().setOnline(false);
+    }
+    throw error;
+  }
+
+  if (res.status === 304 && previous) return previous.data as T;
+
+  if (!res.ok) {
+    let code = "request_failed";
+    let message = `Request failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { error?: string; code?: string; message?: string };
+      if (body.code) code = body.code;
+      if (body.error) message = body.error;
+      else if (body.message) message = body.message;
+    } catch {
+      // non-JSON error body
+    }
+    throw new ApiError(res.status, code, message);
+  }
+
+  const data = (await res.json()) as T;
+  held.set(key, { etag: res.headers.get("etag") ?? "", data });
+  return data;
+}
+
+export interface LiveRead<T> {
+  data: T | undefined;
+  /** Message for an empty shell; only the latest failure, cleared by the next success. */
+  error: string | null;
+  /** True only while there is no body for this key yet (first load, or a new window/filter). */
+  loading: boolean;
+  /** A background poll is in flight over data already on screen. */
+  refreshing: boolean;
+  /** Revalidate now — call after a write so the panel shows the new value immediately. */
+  refresh: () => Promise<T | undefined>;
+}
+
+/**
+ * Live read of a gateway path (`/admin/sellers/x/ledger`). Pass `null` to pause.
+ *
+ * Delivery guarantee: eventual, within one cadence, on the poll that observes the change. Ordering
+ * is irrelevant — every response is a full server snapshot, so the newest answer always wins and a
+ * poll that lands late cannot resurrect an older state.
+ */
+export function useLiveJson<T>(
+  path: string | null,
+  opts: {
+    /** Poll cadence while the read keeps changing. */
+    intervalMs?: number;
+    /** Cadence once the read has been idle for a while. */
+    idleIntervalMs?: number;
+    /** Skip polling for records that never change on their own (archived ledgers, closed orders). */
+    poll?: boolean;
+  } = {},
+): LiveRead<T> {
+  const { intervalMs = LIVE_INTERVAL_MS, idleIntervalMs = LIVE_IDLE_MS, poll = true } = opts;
+  const key = path ? `/api/gateway${path}` : null;
+
+  const [cadence, setCadence] = useState(intervalMs);
+  const lastEtag = useRef<string | null>(null);
+  const unchanged = useRef(0);
+
+  const { data, error, isLoading, isValidating, mutate } = useSWR<T>(key, liveFetcher, {
+    // A function-free number keeps SWR's interval timer in sync with the stored cadence.
+    refreshInterval: poll ? cadence : 0,
+    refreshWhenHidden: false,
+    refreshWhenOffline: false,
+    revalidateOnFocus: true,
+    revalidateOnReconnect: true,
+    focusThrottleInterval: 5_000,
+    dedupingInterval: 2_000,
+    keepPreviousData: true,
+    onSuccess: (_next, url) => {
+      const etag = url ? (held.get(url)?.etag ?? "") : "";
+      if (etag !== lastEtag.current) {
+        // Data moved (or this is the first body): stay on the fast cadence.
+        lastEtag.current = etag;
+        unchanged.current = 0;
+        if (cadence !== intervalMs) setCadence(intervalMs);
+        return;
+      }
+      unchanged.current += 1;
+      if (unchanged.current >= IDLE_AFTER && cadence !== idleIntervalMs) setCadence(idleIntervalMs);
+    },
+    onErrorRetry: (err, _url, _config, revalidate, { retryCount }) => {
+      // A dead or denied session never heals by polling: stop and let the auth gate take over.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      const base = Math.min(RETRY_CAP_MS, 2_000 * 2 ** retryCount);
+      // Jitter stops every open console from retrying in lockstep after a gateway blip.
+      const delay = base / 2 + Math.random() * (base / 2);
+      setTimeout(() => void revalidate({ retryCount }), delay);
+    },
+  });
+
+  return {
+    data,
+    error: error instanceof Error ? error.message : error ? "Could not reach the gateway" : null,
+    loading: isLoading && data === undefined,
+    refreshing: isValidating && data !== undefined,
+    refresh: () => mutate(undefined, { revalidate: true }),
+  };
+}

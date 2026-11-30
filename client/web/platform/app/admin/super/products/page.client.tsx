@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
@@ -386,15 +386,6 @@ function SuperProducts() {
             />
             <ComponentHelp id="product-search" label="About searching the catalog" />
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={all.loading}
-            onClick={() => all.refresh()}
-          >
-            <RefreshCw className={cn("size-3.5", all.loading && "animate-spin")} />
-            {all.loading ? "Refreshing" : "Refresh"}
-          </Button>
           {SECTORS.map((option) => (
             <FilterChip
               key={option}

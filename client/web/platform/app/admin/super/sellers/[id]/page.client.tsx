@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useLiveJson } from "@/lib/api/live";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -31,7 +32,6 @@ import {
 } from "@/components/ui/table";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
 import {
-  fetchSellerLedger,
   updateVendorPlatformFee,
   type SellerLedger,
 } from "@/lib/api";
@@ -54,10 +54,12 @@ type SortKey = "views" | "orders" | "gmv";
 
 export default function SellerLedgerPage() {
   const { id } = useParams<{ id: string }>();
-  const [ledger, setLedger] = useState<SellerLedger | null>(null);
   const [days, setDays] = useState<number>(30);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Live poll: the ledger re-reads on its own cadence, on focus and after any write, so there is
+  // no refresh button and no skeleton flash between ticks (ETag 304s keep the same data object).
+  const { data: ledger, error, loading, refresh } = useLiveJson<SellerLedger>(
+    id ? `/admin/sellers/${encodeURIComponent(id)}/ledger?days=${days}` : null,
+  );
 
   const [category, setCategory] = useState("ALL");
   const [band, setBand] = useState<string>("ALL");
@@ -66,23 +68,6 @@ export default function SellerLedgerPage() {
   const [feeStore, setFeeStore] = useState<{ storeId: string; shopName: string } | null>(null);
   const [feeInput, setFeeInput] = useState("");
   const [savingFee, setSavingFee] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const nextLedger = await fetchSellerLedger(id, days);
-      setLedger(nextLedger);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The gateway rejected the request.");
-    } finally {
-      setLoading(false);
-    }
-  }, [days, id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const products = useMemo(() => {
     if (!ledger) return [];
@@ -120,7 +105,9 @@ export default function SellerLedgerPage() {
       await updateVendorPlatformFee(id, feeStore.storeId, pct);
       toast.success(`Platform fee set to ${pct}% for ${feeStore.shopName}`);
       setFeeStore(null);
-      await load();
+      // The fee panel and the totals both come from the ledger: revalidate instead of waiting
+      // for the next poll tick.
+      await refresh();
     } catch (err) {
       toast.error("Could not update the platform fee", {
         description: err instanceof Error ? err.message : undefined,
@@ -128,7 +115,7 @@ export default function SellerLedgerPage() {
     } finally {
       setSavingFee(false);
     }
-  }, [feeInput, feeStore, id, load]);
+  }, [feeInput, feeStore, id, refresh]);
 
   const title = ledger?.sellerName ?? (loading ? "Seller ledger" : "Seller not found");
   const shop = ledger?.shopName ?? "";
@@ -158,21 +145,16 @@ export default function SellerLedgerPage() {
         title={title}
         description={
           shop
-            ? `${shop} · Platform split and settlement for this seller. Payout cycle is set by the seller in their portal settings.`
-            : "Platform split and settlement for this seller."
+            ? `${shop} · Platform split and settlement for this seller. Updates live — payouts stay on the cycle the seller set in their portal settings.`
+            : "Platform split and settlement for this seller. Updates live."
         }
         actions={
-          <>
-            <Link
-              href="/admin/super/sellers"
-              className="focus-ringed rounded-md border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground hover:text-foreground"
-            >
-              All sellers
-            </Link>
-            <Button variant="outline" onClick={() => void load()} disabled={loading}>
-              Refresh
-            </Button>
-          </>
+          <Link
+            href="/admin/super/sellers"
+            className="focus-ringed rounded-md border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+          >
+            All sellers
+          </Link>
         }
       />
 

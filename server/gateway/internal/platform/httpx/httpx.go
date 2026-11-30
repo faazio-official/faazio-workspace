@@ -3,7 +3,9 @@
 package httpx
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -26,6 +28,50 @@ func JSON(w http.ResponseWriter, status int, v any) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ConditionalJSON writes v as JSON with a weak ETag derived from the body, and answers a matching
+// If-None-Match with a bodyless 304. Dashboard clients poll these reads on SWR; a poll whose data
+// has not moved costs one header exchange instead of a payload parse + React re-render.
+// The body is serialised once: the hash and the response share the same bytes.
+func ConditionalJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		Fail(w, http.StatusInternalServerError, "encode_failed", "could not encode response")
+		return
+	}
+	sum := sha256.Sum256(body)
+	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
+	// The read is auth-scoped: per-user caching stays in the browser's SWR store, never at the edge.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Vary", "Authorization, If-None-Match")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// etagMatches reports whether an If-None-Match header covers etag. Handles the comma-separated
+// list, the weak prefix and the `*` wildcard per RFC 9110 §13.1.2.
+func etagMatches(header, etag string) bool {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return false
+	}
+	if header == "*" {
+		return true
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	for _, candidate := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(candidate), "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // Fail writes a JSON error with a safe message.

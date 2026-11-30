@@ -64,6 +64,10 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     const headers: Record<string, string> = { Accept: "application/json", "X-Request-Id": id };
     if (token) headers["Authorization"] = `Bearer ${token}`;
     if (contentType) headers["Content-Type"] = contentType;
+    // Conditional read: the browser holds the last body and polls with its ETag, so an unchanged
+    // dashboard read answers 304 instead of re-sending the payload.
+    const ifNoneMatch = req.headers.get("if-none-match");
+    if (ifNoneMatch) headers["If-None-Match"] = ifNoneMatch;
     const init: RequestInit = { method: req.method, headers };
     if (body && body.byteLength > 0) init.body = body;
     return callGateway(target, init);
@@ -104,7 +108,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       id,
     );
   }
-  log(upstream.ok ? "ok" : "upstream_error", upstream.status);
+  log(upstream.ok || upstream.status === 304 ? "ok" : "upstream_error", upstream.status);
 
   const headers: Record<string, string> = {
     "Content-Type": upstream.headers.get("content-type") ?? "application/json",
@@ -112,8 +116,14 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   };
   const nextCursor = upstream.headers.get("x-next-cursor");
   if (nextCursor) headers["X-Next-Cursor"] = nextCursor;
+  const etag = upstream.headers.get("etag");
+  if (etag) headers["ETag"] = etag;
 
-  const out = new NextResponse(upstream.body, { status: upstream.status, headers });
+  // A 304 carries no body; NextResponse rejects a stream on that status.
+  const out = new NextResponse(upstream.status === 304 ? null : upstream.body, {
+    status: upstream.status,
+    headers,
+  });
   if (rotated) setAuthCookies(out, rotated.accessToken, rotated.refreshToken, rememberPersisted(req));
   return withRequestID(out, id);
 }

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -16,7 +16,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
-import { fetchProductViews, type TrafficOverview } from "@/lib/api";
+import { useLiveJson } from "@/lib/api/live";
+import type { TrafficOverview } from "@/lib/api";
 
 /** Daily · weekly · monthly visit windows, all rolling IST days the gateway counts. */
 const WINDOWS = [
@@ -26,26 +27,12 @@ const WINDOWS = [
 ] as const;
 
 export default function ProductViewsPage() {
-  const [overview, setOverview] = useState<TrafficOverview | null>(null);
   const [days, setDays] = useState<number>(30);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setOverview(await fetchProductViews(days));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The gateway rejected the request.");
-    } finally {
-      setLoading(false);
-    }
-  }, [days]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // Live poll on the analytics read: the board keeps itself current (ETag 304s make unchanged
+  // ticks free), so there is no refresh button and no skeleton flash between ticks.
+  const { data: overview, error, loading } = useLiveJson<TrafficOverview>(
+    `/admin/product-views?days=${days}`,
+  );
 
   const stores = useMemo(() => {
     if (!overview) return [];

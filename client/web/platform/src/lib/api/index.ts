@@ -4,6 +4,8 @@
 import { usePortalStore, type PortalState } from "@/lib/api/store";
 import { remoteConfigured } from "@/lib/config";
 import { ApiError, remote, toCamel, writeAwaited } from "@/lib/api/http";
+import { clearLiveCache } from "@/lib/api/live";
+import { mutate as mutateSWRCache } from "swr";
 import { toast } from "sonner";
 import {
   armProactiveRefresh,
@@ -179,9 +181,18 @@ export async function restoreSession(): Promise<SessionRestore> {
     state().set((s) => ({ session: s.session, sessionStatus: "reconnecting" }));
     return { status: "reconnecting", user: state().session };
   }
+  // A dead session means another account may sign in on this tab: no poll may hand the next user
+  // the previous one's cached ledger.
+  await dropLiveData();
   state().set(() => ({ session: null, sessionStatus: "signed-out" }));
   cancelProactiveRefresh();
   return { status: "signed-out", user: null };
+}
+
+/** Drop every polled body: the ETag cache and SWR's own store. Called on sign-out and dead session. */
+async function dropLiveData(): Promise<void> {
+  clearLiveCache();
+  await mutateSWRCache(() => true, undefined, { revalidate: false });
 }
 
 export async function signOut(): Promise<void> {
@@ -190,6 +201,7 @@ export async function signOut(): Promise<void> {
   await remote.delete("/notifications/register").catch(() => undefined);
   await logoutPortal();
   cancelProactiveRefresh();
+  await dropLiveData();
   state().set(() => ({ session: null, sessionStatus: "signed-out" }));
 }
 

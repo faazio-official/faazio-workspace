@@ -3,6 +3,7 @@
 // Every live read also re-fetches when a gateway write lands or the tab resumes (usePortalDataVersion),
 // so a change made on another device or by another admin appears without a manual refresh.
 import { usePortalDataVersion } from "./freshness";
+import { useLiveJson } from "./live";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
 import { remote } from "@/lib/api/http";
@@ -94,50 +95,27 @@ export interface LiveProductsState {
 
 /**
  * Authoritative moderation board read (`GET /seller/pricing`, scoped by the gateway: a super admin
- * sees every district, a district admin their own). The hydration slice is written once per login and
- * persisted in localStorage, so a newly submitted seller request — or a status change another admin
- * just made — never appears until re-login. This hook fetches on mount and exposes `refresh`, so the
- * products board reflects the server after every moderation action instead of filtering a stale copy.
+ * sees every district, a district admin their own). It is polled live, so a newly submitted seller
+ * request or a status change another admin just made lands without a manual refresh; `refresh` still
+ * revalidates immediately after this tab's own moderation writes.
  */
 export function useLiveProducts(filter: api.ProductFilter = {}): LiveProductsState {
   const key = JSON.stringify(filter);
-  const [rows, setRows] = useState<ProductRecord[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
-  const dataVersion = usePortalDataVersion();
-  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const { data: raw, error, loading, refresh } = useLiveJson<api.SellerConsoleRow[]>(
+    remoteConfigured() ? "/seller/pricing" : null,
+  );
 
-  useEffect(() => {
-    if (!remoteConfigured()) {
-      setRows([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    api
-      .fetchSellerPricing()
-      .then((raw) => {
-        if (cancelled) return;
-        const all = raw.map(mapSellerProductRow);
-        const f = JSON.parse(key) as api.ProductFilter;
-        setRows(api.filterProducts(all, f));
-        setError(null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setRows([]);
-        setError("Could not load the catalog");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, version, dataVersion]);
+  const data = useMemo(() => {
+    if (!raw) return [];
+    return api.filterProducts(raw.map(mapSellerProductRow), JSON.parse(key) as api.ProductFilter);
+  }, [raw, key]);
 
-  return { data: rows, loading, error, refresh };
+  return {
+    data,
+    loading: loading && raw === undefined,
+    error: raw === undefined && error ? "Could not load the catalog" : null,
+    refresh: () => void refresh(),
+  };
 }
 
 export function useStock(sellerId?: string, storeId?: string) {
