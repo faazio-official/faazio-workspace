@@ -51,12 +51,24 @@ export type LocationAccess =
   | 'undetermined'
   | 'unavailable';
 
+/**
+ * Precision of a granted fix. Android is always `full`: the manifest declares fine location only,
+ * so the runtime dialog grants precise access or nothing. iOS keeps its own "Precise" switch inside
+ * the system dialog — `reduced` means the user turned it off and the fix is kilometre-scale until
+ * the temporary full-accuracy sheet is accepted.
+ */
+export type AccuracyAuthorization = 'full' | 'reduced' | 'unavailable';
+
 interface NativeGeocoder {
   reverseGeocode(
     latitude: number,
     longitude: number,
   ): Promise<ReverseGeocodeResult | null>;
   getLocationAuthorizationStatus?: () => Promise<LocationAccess>;
+  /** iOS 14+: "full" | "reduced", or "unavailable" without a grant. Android always "full". */
+  getLocationAccuracyAuthorization?: () => Promise<AccuracyAuthorization>;
+  /** iOS 14+: system "Allow precise location?" sheet when the grant is reduced accuracy. */
+  requestFullAccuracy?: () => Promise<AccuracyAuthorization>;
   isLocationServicesEnabled?: () => Promise<boolean>;
   /** Android: show the OS "Turn on location" dialog. iOS: resolves the current switch only. */
   requestEnableLocation?: () => Promise<EnableLocationResult>;
@@ -138,6 +150,31 @@ export async function requestEnableLocation(): Promise<EnableLocationResult> {
 }
 
 /**
+ * iOS only: make sure a granted fix is precise, not kilometre-scale.
+ *
+ * iOS's "Precise" switch lives inside the system permission dialog and cannot be removed, so when
+ * the user turned it off CoreLocation answers with reduced accuracy. Asking for temporary full
+ * accuracy shows the second system sheet configured by
+ * `NSLocationTemporaryUsageDescriptionDictionary` (purpose key `FaazioPreciseLocation`). Android
+ * needs nothing here — a grant is precise by definition because only fine location is declared.
+ *
+ * Never throws: a reduced fix still works, so the grant must not fail over the upgrade sheet.
+ */
+export async function requestPreciseAccuracy(): Promise<AccuracyAuthorization> {
+  if (Platform.OS !== 'ios' || !nativeGeocoder?.requestFullAccuracy) {
+    return 'full';
+  }
+  try {
+    const current =
+      (await nativeGeocoder.getLocationAccuracyAuthorization?.()) ?? 'full';
+    if (current !== 'reduced') return current;
+    return await nativeGeocoder.requestFullAccuracy();
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
  * Ask the OS for foreground location access and report why it could not be granted.
  * The caller must show its own consent copy before invoking this.
  *
@@ -151,6 +188,8 @@ export async function requestLocationAccess(): Promise<LocationAccess> {
     const current = await getLocationAuthorizationStatus();
     if (current === 'granted') return 'granted';
 
+    // Fine only, matching the manifest: Android 12+ offers "Precise / Approximate" in this dialog
+    // only while coarse location is declared, so the user grants precise access or declines.
     const result = await PermissionsAndroid.request(
       PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
     );
@@ -160,14 +199,18 @@ export async function requestLocationAccess(): Promise<LocationAccess> {
   }
 
   const current = await getLocationAuthorizationStatus();
-  if (current === 'granted' || current === 'blocked') return current;
+  if (current === 'blocked') return current;
+  if (current === 'granted') {
+    await requestPreciseAccuracy();
+    return 'granted';
+  }
 
-  return new Promise<LocationAccess>((resolve) => {
+  const access = await new Promise<LocationAccess>((resolve) => {
     let settled = false;
-    const finish = (access: LocationAccess) => {
+    const finish = (result: LocationAccess) => {
       if (settled) return;
       settled = true;
-      resolve(access);
+      resolve(result);
     };
 
     const timer = setTimeout(
@@ -189,6 +232,9 @@ export async function requestLocationAccess(): Promise<LocationAccess> {
       },
     );
   });
+
+  if (access === 'granted') await requestPreciseAccuracy();
+  return access;
 }
 
 /**

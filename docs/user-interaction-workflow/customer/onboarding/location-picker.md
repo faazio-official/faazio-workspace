@@ -61,8 +61,20 @@ returns to Home. The same body is reused **inline as an overlay** by the saved-a
        `SettingsClient.checkLocationSettings` + `ResolvableApiException.startResolutionForResult`)
        shows the Google-Maps-style "Turn on" / "No thanks" device-location dialog. No custom
        turn-on sheet is used. Accepting either path runs the fix without another tap.
+       - **Precise only, no "Approximate":** the manifest declares `ACCESS_FINE_LOCATION` and
+         deliberately not `ACCESS_COARSE_LOCATION`, so the Android 12+ permission dialog grants
+         precise location or nothing — there is no accuracy toggle to fall back to. A user who
+         previously granted approximate location is re-prompted once after the update (the coarse
+         grant is dropped with the declaration).
      - On iOS the global switch has no in-app prompt; the screen shows an inline Settings hint and
        the "Open settings" link (`Linking.openSettings()`).
+       - **Precise only:** iOS keeps its own "Precise" switch inside the permission dialog and it
+         cannot be removed, so the app enforces precision after the grant. When the grant is
+         reduced accuracy, `requestPreciseAccuracy()` calls the native
+         `FaazioGeocoder.requestFullAccuracy` (`CLLocationManager.requestTemporaryFullAccuracyAuthorization`,
+         purpose key `FaazioPreciseLocation` from `NSLocationTemporaryUsageDescriptionDictionary`)
+         and iOS shows its "Allow precise location?" sheet. Declining leaves a kilometre-scale fix;
+         the grant still stands.
    - **Enter location manually:** skips the OS dialog entirely and goes to `manual`.
    - **No escape:** the former guest close button and "Browse without a location" link are gone;
      a guest who skipped phone auth must pick an origin before the catalogue.

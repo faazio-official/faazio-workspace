@@ -14,6 +14,10 @@ import React
  */
 @objc(FaazioGeocoder)
 class FaazioGeocoder: NSObject {
+  /// Strong reference for the duration of a full-accuracy upgrade: `CLLocationManager` must outlive
+  /// the call, or CoreLocation drops the completion before the system sheet is answered.
+  private var accuracyManager: CLLocationManager?
+
   @objc static func requiresMainQueueSetup() -> Bool {
     false
   }
@@ -44,6 +48,67 @@ class FaazioGeocoder: NSObject {
       resolve("undetermined")
     @unknown default:
       resolve("undetermined")
+    }
+  }
+
+  /**
+   * iOS's own Precise/Approximate switch lives inside the system permission dialog and cannot be
+   * removed, so precision is enforced after the grant instead: report whether the current grant is
+   * full or reduced accuracy. Android always reports "full" — the manifest declares fine location
+   * only, so a grant there is precise by definition.
+   */
+  @objc(getLocationAccuracyAuthorization:rejecter:)
+  func getLocationAccuracyAuthorization(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter _: @escaping RCTPromiseRejectBlock
+  ) {
+    guard #available(iOS 14.0, *) else {
+      resolve("full")
+      return
+    }
+    resolve(CLLocationManager().accuracyAuthorization == .fullAccuracy ? "full" : "reduced")
+  }
+
+  /**
+   * Ask iOS to upgrade a reduced-accuracy grant to full accuracy for this session. Shows the system
+   * "Allow precise location?" sheet built from `NSLocationTemporaryUsageDescriptionDictionary`
+   * (purpose key `FaazioPreciseLocation`) the first time; afterwards CoreLocation answers without a
+   * sheet. Resolves the accuracy that holds once the call settles: "full", "reduced", or
+   * "unavailable" when there is no location grant to upgrade.
+   */
+  @objc(requestFullAccuracy:rejecter:)
+  func requestFullAccuracy(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter _: @escaping RCTPromiseRejectBlock
+  ) {
+    guard #available(iOS 14.0, *) else {
+      resolve("full")
+      return
+    }
+
+    // The prompt is UI: CoreLocation requires the main thread for it.
+    DispatchQueue.main.async {
+      let manager = CLLocationManager()
+      let status = manager.authorizationStatus
+      guard status == .authorizedWhenInUse || status == .authorizedAlways else {
+        resolve("unavailable")
+        return
+      }
+      if manager.accuracyAuthorization == .fullAccuracy {
+        resolve("full")
+        return
+      }
+
+      self.accuracyManager = manager
+      manager.requestTemporaryFullAccuracyAuthorization(
+        withPurposeKey: "FaazioPreciseLocation"
+      ) { error in
+        DispatchQueue.main.async {
+          let full = error == nil && manager.accuracyAuthorization == .fullAccuracy
+          self.accuracyManager = nil
+          resolve(full ? "full" : "reduced")
+        }
+      }
     }
   }
 
