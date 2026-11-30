@@ -1,5 +1,12 @@
 -- Move every customer-app hero banner onto the SDUI control plane (migration 0153).
 --
+-- SUPERSEDED ON A DB THAT ALREADY PUBLISHED LAYOUTS: the seed inserts below use fixed
+-- `version_num`s (food v2, home/mart/pharma v1), which collide with `sdui_layout_versions_scope_version_idx`
+-- once a layout has been published through /admin/super/banners. On such a database apply
+-- `0159_banner_single_hero_normalise.sql` instead — it applies the same ad-server retirement and
+-- canonicalises every live layout to one hero without the conflicting seeds. This file remains the
+-- correct bootstrap for a fresh database.
+--
 -- Before this migration a banner could be authored two ways and served from two pipelines:
 --   1. `ads.campaigns` (seller self-serve wizard, `GET /ads/hero`) - read by Home / Mart / Food / Pharma,
 --   2. the SDUI control plane (`admins.sdui_layout_versions`, `GET /sdui/layout`) - read by Food only.

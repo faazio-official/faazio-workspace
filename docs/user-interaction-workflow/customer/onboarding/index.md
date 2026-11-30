@@ -46,6 +46,9 @@
 2. Removed Tamil option from languages.ts (font + native registration issue prevented proper rendering).
 3. `handleContinue` writes `useLanguageStore.setLanguage(id)` and navigates to `Location`.
 4. Back returns to `Login` when there is no history.
+5. On mount the screen also asks for notification permission (`askForNotificationPermission('sign-in',
+   { force: true })` → the root `NotificationPermissionSheet`), so the OS prompt is offered on this
+   first page; an already-granted/unavailable build shows nothing.
 
 **State:** `useLanguageStore` (`src/state/languageStore.ts`), persisted in AsyncStorage; the value is
 read app-wide (fonts via `AppText`/`AppTextInput`, nav theme, catalog labels via

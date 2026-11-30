@@ -1177,9 +1177,10 @@ drives the countdown.
 (`POST /notifications/register`), re-registers on token refresh, and listens for foreground messages
 plus notification taps. It never raises the OS permission dialog: `services/notificationPermission.ts`
 reads the real status (`hasPermission`) and `state/notificationPermissionStore.ts` decides when the
-root-mounted `NotificationPermissionSheet` opens — 0.9 s after sign-in, on order confirmed and on
-prescription submitted, with a 3-day/14-day cooldown; undetermined raises the system dialog, denied
-routes to `Linking.openSettings()`, granted re-syncs the token (also on foreground). The durable
+root-mounted `NotificationPermissionSheet` opens — on the initial language page, whenever the app opens
+on Home, on order confirmed and on prescription submitted, with a 3-day/14-day cooldown; undetermined
+raises the system dialog, denied routes to `Linking.openSettings()`, granted re-syncs the token (also
+on foreground). The durable
 inbox is `NotificationsScreen` (root route `Notifications`, opened from the My Orders bell), which
 reads `GET /notifications`; push delivery is best-effort via the gateway's embedded FCM sender
 (Android; `FCM_SERVICE_ACCOUNT_JSON` + `FCM_PROJECT_ID` on the gateway — see

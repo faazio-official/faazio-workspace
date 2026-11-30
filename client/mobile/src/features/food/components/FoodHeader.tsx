@@ -1,9 +1,9 @@
 import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import { ArrowLeft, MapPin, Search } from 'lucide-react-native';
+import { ArrowLeft, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, ms, vs } from '@/utils/responsive';
-import AppText from '@/components/AppText';
+import AppTextInput from '@/components/AppTextInput';
 import { foodTheme } from '../constants/theme';
 import DietToggle from './DietToggle';
 import ScheduleToggle from './ScheduleToggle';
@@ -11,10 +11,10 @@ import type { SduiHeaderTheme } from '@/services/api/sduiLayout';
 
 interface FoodHeaderProps {
   onBack?: () => void;
-  /** Opens the Food search screen (rendered inside the themed SDUI header). */
-  onSearch?: () => void;
-  /** Location shown in the search bar, e.g. the active district or "All India". */
-  locationLabel?: string;
+  /** Controlled search text — filters the restaurant grid and the dish rail below the header. */
+  searchValue?: string;
+  /** Called on keystroke (and on clear) so the grid and dish rail can filter. */
+  onSearchChange?: (text: string) => void;
   /** SDUI `header_theme`: tints the native header surface + search bar to match the hero. */
   theme?: SduiHeaderTheme;
   /** A promo hero renders directly below: drop the header's foot gap so the poster meets it. */
@@ -26,18 +26,21 @@ interface FoodHeaderProps {
  * the status-bar inset. The toggle is uncontrolled, so it reads/writes the
  * shared `foodFilterStore` like the rest of the Food home.
  *
- * When an SDUI layout is live it also renders the location + search row in the payload's
- * `header_theme` colours, so the top of the screen matches the published banner.
+ * The search row is a live input: typing filters both the restaurant grid and the
+ * "Today's Special Near You" dish rail below it. When an SDUI layout is live it
+ * renders in the payload's `header_theme` colours so the top matches the published
+ * banner. There is no district label — the header is search only.
  */
 const FoodHeader = memo(function FoodHeader({
   onBack,
-  onSearch,
-  locationLabel,
+  searchValue = '',
+  onSearchChange,
   theme,
   flushBottom,
 }: FoodHeaderProps) {
   const insets = useSafeAreaInsets();
   const themed = theme !== undefined;
+  const hasSearch = searchValue.length > 0;
 
   return (
     <View
@@ -71,23 +74,41 @@ const FoodHeader = memo(function FoodHeader({
         <View style={styles.spacer} />
       </View>
 
-      {theme ? (
-        <TouchableOpacity
-          style={[styles.searchRow, { backgroundColor: theme.search_bar_bg_hex }, flushBottom ? styles.searchRowFlush : null]}
-          onPress={onSearch}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel={`Search restaurants near ${locationLabel ?? 'you'}`}
-        >
-          <MapPin size={ms(15)} color="#FFFFFF" strokeWidth={2.4} />
-          <AppText style={styles.location}>{locationLabel ?? 'Your city'}</AppText>
-          <View style={styles.divider} />
-          <Search size={ms(15)} color="rgba(255,255,255,0.7)" strokeWidth={2.2} />
-          <AppText style={styles.searchPlaceholder} numberOfLines={1}>
-            Search restaurants...
-          </AppText>
-        </TouchableOpacity>
-      ) : null}
+      <View
+        style={[
+          styles.searchRow,
+          themed
+            ? { backgroundColor: theme.search_bar_bg_hex }
+            : { backgroundColor: foodTheme.primarySoft },
+          flushBottom ? styles.searchRowFlush : null,
+        ]}
+      >
+        <Search
+          size={ms(15)}
+          color={themed ? 'rgba(255,255,255,0.7)' : foodTheme.textMuted}
+          strokeWidth={2.2}
+        />
+        <AppTextInput
+          style={[styles.searchInput, themed ? styles.searchInputThemed : styles.searchInputLight]}
+          value={searchValue}
+          onChangeText={onSearchChange}
+          placeholder="Search dishes or restaurants..."
+          placeholderTextColor={themed ? 'rgba(255,255,255,0.62)' : foodTheme.textMuted}
+          autoCorrect={false}
+          returnKeyType="search"
+          accessibilityLabel="Search dishes and restaurants"
+        />
+        {hasSearch ? (
+          <TouchableOpacity
+            onPress={() => onSearchChange?.('')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+          >
+            <X size={ms(16)} color={themed ? 'rgba(255,255,255,0.82)' : foodTheme.textMuted} strokeWidth={2.2} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 });
@@ -141,20 +162,15 @@ const styles = StyleSheet.create({
     marginBottom: vs(8),
   },
   searchRowFlush: { marginBottom: 0 },
-  location: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: ms(13),
-  },
-  divider: {
-    width: 1,
-    height: vs(15),
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    marginHorizontal: hs(2),
-  },
-  searchPlaceholder: {
+  searchInput: {
     flex: 1,
-    color: 'rgba(255,255,255,0.62)',
     fontSize: ms(13),
+    padding: 0,
+  },
+  searchInputThemed: {
+    color: '#FFFFFF',
+  },
+  searchInputLight: {
+    color: foodTheme.textPrimary,
   },
 });

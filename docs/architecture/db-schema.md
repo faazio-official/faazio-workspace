@@ -3636,6 +3636,18 @@ compiled home-feed source):
 Writes go through `POST /admin/sdui/layouts/publish` / `rollback` (`internal/sdui/control_repo.go`,
 transactional); reads through `GET /sdui/layout` / `GET /sdui/epoch`.
 
+**One hero per surface (migration `0159`).** A layout may hold only one `HERO_PROMO_BANNER` for its
+screen; the app renders the first live hero by `priority`, so a second hero at a lower priority
+(e.g. the `0148` bootstrap `hero_rush_091`) would outrank the poster published on
+`/admin/super/banners`. `0159` therefore: (1) applies the `0152`/`0153` ad-server retirement that
+never reached production (all banner/contextual `ads.placements.is_active = false`, their LIVE
+`ads.campaigns` rows `REJECTED`), (2) keeps only the canonical `hero_<vertical>` widget at priority 1
+in every live layout and appends a new immutable version (history preserved), and (3) drops a district
+override that has no canonical hero so the district falls back to PAN_INDIA. The portal's
+`withBanner` (`client/web/platform/src/lib/sdui/banners.ts`) now evicts any other hero on publish, so
+the invariant holds for new publishes too. `0153` is a fresh-DB bootstrap only — its fixed
+`version_num` seeds collide with `sdui_layout_versions_scope_version_idx` once a layout exists.
+
 ### 12.51 One shop per seller, no business name (migrations `0149`, `0150`)
 
 - `0149` (`stores_one_per_seller_uniq`) — a seller account owns exactly one

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Check } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar } from "@/components/sellers/kit";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
@@ -222,12 +222,22 @@ export function ProductFormView({
 
   const [storePicker, setStorePicker] = useState(false);
   const [taxPicker, setTaxPicker] = useState(false);
+  const [taxQuery, setTaxQuery] = useState("");
   const [returnPicker, setReturnPicker] = useState(false);
 
   const pricePaisa = parseRupeesToPaisa(price);
   const mrpPaisa = sameAsPrice ? pricePaisa : parseRupeesToPaisa(mrp);
   const taxRatePct = leaves.find((c) => c.id === taxonomyCategoryId)?.gstRatePct ?? 5;
   const feePct = pickedStore?.platformFeePct ?? 0;
+
+  const taxQueryNormalized = taxQuery.trim().toLowerCase();
+  const filteredLeaves = taxQueryNormalized
+    ? leaves.filter(
+        (c) =>
+          c.name.toLowerCase().includes(taxQueryNormalized) ||
+          taxonomyParentName(c.parentId).toLowerCase().includes(taxQueryNormalized),
+      )
+    : leaves;
 
   const taxablePaisa =
     taxRatePct > 0 ? Math.round((pricePaisa * 100) / (100 + taxRatePct)) : pricePaisa;
@@ -752,25 +762,44 @@ export function ProductFormView({
         ))}
       </Sheet>
 
-      <Sheet open={taxPicker} onClose={() => setTaxPicker(false)} title="Category">
+      <Sheet open={taxPicker} onClose={() => { setTaxPicker(false); setTaxQuery(""); }} title="Category">
         {leaves.length === 0 ? (
           <p className="px-1 py-3 text-[12px] text-muted-foreground">
             No categories are configured for {sectorLabel(sector)} yet. Ask an admin to add one.
           </p>
         ) : (
-          leaves.map((c) => (
-            <RadioRow
-              key={c.id}
-              label={c.name}
-              sub={`${taxonomyParentName(c.parentId) || "Top level"} · GST ${c.gstRatePct ?? 5}%`}
-              checked={taxonomyCategoryId === c.id}
-              onClick={() => {
-                setTaxonomyCategoryId(c.id);
-                setTaxonomyName(c.name);
-                setTaxPicker(false);
-              }}
-            />
-          ))
+          <>
+            <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <input
+                autoFocus
+                value={taxQuery}
+                onChange={(e) => setTaxQuery(e.target.value)}
+                placeholder="Search categories"
+                className="w-full bg-transparent text-sm outline-none"
+              />
+            </div>
+            {filteredLeaves.length === 0 ? (
+              <p className="px-1 py-3 text-[12px] text-muted-foreground">
+                No categories match “{taxQuery.trim()}”.
+              </p>
+            ) : (
+              filteredLeaves.map((c) => (
+                <RadioRow
+                  key={c.id}
+                  label={c.name}
+                  sub={`${taxonomyParentName(c.parentId) || "Top level"} · GST ${c.gstRatePct ?? 5}%`}
+                  checked={taxonomyCategoryId === c.id}
+                  onClick={() => {
+                    setTaxonomyCategoryId(c.id);
+                    setTaxonomyName(c.name);
+                    setTaxPicker(false);
+                    setTaxQuery("");
+                  }}
+                />
+              ))
+            )}
+          </>
         )}
       </Sheet>
 

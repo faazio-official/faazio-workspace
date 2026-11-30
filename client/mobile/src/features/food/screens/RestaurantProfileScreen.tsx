@@ -16,7 +16,6 @@ import {
   Search,
   MapPin,
   Star,
-  Receipt,
   CheckCircle2,
   UtensilsCrossed,
   ChevronRight,
@@ -252,14 +251,6 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
                     ? `${restaurant.ratingCount} reviews`
                     : 'No reviews yet'}
               </AppText>
-            </View>
-            <View style={styles.highlightDivider} />
-            <View style={styles.highlightItem}>
-              <View style={styles.iconCircle}>
-                <Receipt color={foodTheme.primary} size={ms(16)} />
-              </View>
-              <AppText style={styles.highlightTitle}>₹{restaurant.priceForTwo}</AppText>
-              <AppText style={styles.highlightSub}>approx. for two</AppText>
             </View>
           </View>
 
@@ -531,7 +522,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   highlightSub: { fontSize: ms(10), color: foodTheme.textSecondary, textAlign: 'center', marginTop: 2 },
-  highlightDivider: { width: 1, backgroundColor: '#F3F4F6' },
   offerBanner: {
     marginHorizontal: hs(16),
     marginTop: SPACE.BLOCK,

@@ -12,10 +12,14 @@
    - Mart: `getMartFeed` (`GET /sdui/mart`) + `getStores('MART')` + `getStoresNearby`.
    - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` + `fetchVenues('FOOD')` — the
      restaurant grid is the union of seller-owned FOOD stores and dining venues. The `FOOD_HERO` ad
-     banner renders directly below the diet-toggle `FoodHeader` (paid fill only — no house fallback
-     when empty), followed by the FOOD taxonomy root rail (`FoodCategoryRail`); there is no
-     Top Rated rail. Food chips open `FoodCategoryDrillIn`, not the Mart/Pharma `CategoryDrillIn`
-     (see [`food-categories.md`](./food-categories.md)).
+   banner renders directly below the diet-toggle `FoodHeader` (paid fill only — no house fallback
+   when empty), followed by the FOOD taxonomy root rail (`FoodCategoryRail`); there is no
+   Top Rated rail. The header is **search only** (no district label) and that search is a live
+   input: typing filters both the **Restaurants** grid (name/cuisine/address) and the
+   **Today's Special Near You** dish rail (name/restaurant/cuisine/description, English and Tamil),
+   with an **✕** to clear; the dish rail hides when nothing matches, and there is no separate search
+   bar under the "Restaurants" title. Food chips open `FoodCategoryDrillIn`, not the
+   Mart/Pharma `CategoryDrillIn` (see [`food-categories.md`](./food-categories.md)).
    - Pharma: `fetchPharmaSections` (`GET /sdui/pharma`) + `fetchStores('PHARMA')`.
 3. Mart/Pharma category tap → `CategoryDrillIn`; the hook `useCategoryVendors` groups server search
    results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Food category chips use the
@@ -24,6 +28,8 @@
    Store rating renders through `formatRating(store.rating)` (1 dp) — the gateway already rounds the
    value; no raw float is printed. The Mart in-wrapper drill-in (`VendorProfileView`) renders the same
    profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
+   The `RestaurantProfileScreen` highlights row now shows **rating + review count only** — the
+   price-for-two tile (`₹{priceForTwo}` / "approx. for two") was removed (2026-11-30).
 5. Product tap → `ProductDetail`.
 6. Pull-to-refresh is available on the drill-in body (`AppRefreshControl`): one pull re-runs both
    `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). A pull only

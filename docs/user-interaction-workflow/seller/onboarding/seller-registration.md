@@ -57,8 +57,9 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
    `src/routes/seller-terms.tsx`; `/partner-terms` 301-redirects there); the acceptance audit stays
    server-side.
 4. No OTP signature step: the Signature card (Send OTP, 6-digit code, Verify, resend countdown,
-   "OTP verified" panel) is gone, and `otpVerified` is sent as `true`. The applicant is already a
-   signed-in customer-app user, and the gateway separately rejects a bearer token whose phone claim
+   "OTP verified" panel) is gone, and `otpVerified` is no longer sent as a claim — migration `0158`
+   made the column tri-state and the gateway leaves it `null` on submission. The applicant is already
+   a signed-in customer-app user, and the gateway separately rejects a bearer token whose phone claim
    does not match `contactPhone` (`401 otp_unverified`). Seller OTP helpers
    (`sendSellerOtp`/`verifySellerOtp`, Firebase phone auth) are no longer used by this screen.
 5. KYC documents upload (`uploadSellerDocument`), and per-vendor **shop photos**: each picked image is
@@ -158,7 +159,8 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
     inactive/unservable `stateCode` (validated against `admins.states`, 0073), a missing `districtCode`
     (`district is required`), or a `districtCode` whose parent state does not match `stateCode`.
   - `400 unknown_district` — `districtCode` is not in the active master (`admins.district_master`).
-  - `400 otp_required` — `otpVerified` is false (this screen always sends it true).
+  - `400 otp_required` — `otpVerified` was sent as `false` (the screen no longer sends the flag at
+    all; since `0158` the column stays `null` on submission).
   - `400 agreements_required` — any consent flag is missing (this screen always sends all three).
   - `400 invalid_contract_tier` — the selected tier is absent/inactive.
   - `401 otp_unverified` — the bearer token's phone claim does not match `contactPhone`.
@@ -227,20 +229,26 @@ The district admin detail page mirrors the app's two-part Sell with us form as *
 in the merchant's own order, so a reviewer checks the application the way it was filled in:
 
 1. **1 · Business account** — owner name, owner number, contact email (masked until **Show hidden
-   details**), shop name and shop address, plus OTP-verified and terms-accepted timestamps. Its own
+   details**), shop name and shop address, plus OTP-verified ("Not recorded" until an operator records
+   one, since `0158`) and terms-accepted timestamps. Its own
    **Edit** writes owner name, phone and address (an address change re-enters review).
 2. **2 · Owner PAN & licence** — owner PAN (masked until revealed), GSTIN (checksum-validated), the
    category licence number and contract tier, and, inside the same block, **Documents on file**: every
    KYC document with **View**, **Verify** and **Request** (re-upload), plus request buttons for the
-   missing document types.
+   missing document types. **View** opens the file in an in-page preview dialog (image or PDF embed)
+   instead of a new tab.
 3. **2 · Payout account** — beneficiary, bank name, masked account number and IFSC with its own
    **Edit**; a corrected IFSC clears a compliance block on save.
 
 Each block shows labelled 12px labels over 14px values, two columns on desktop and one on phones. The
 shop itself renders inside block 1 as its own card with live/paused state, address, phone, hours,
-category, map pin, licence number + **View certificate**, shop photos (natural-aspect previews,
-not square crops) and the inline platform-fee editor. **Decision** (verify & activate, reject,
-suspend) and the one-time **Seller login** credential follow the forms.
+category, map pin, licence number + **View certificate** (same in-page preview dialog), shop photos
+(natural-aspect previews, not square crops — tapping one opens the preview dialog with prev/next
+across the gallery) and the inline platform-fee editor. The shop card also carries
+**Request re-upload** (licence: `FSSAI` for FOOD, `SHOP_LICENSE` otherwise — the ask lands in the KYC
+set) and **Request new photos** (`SHOP_PHOTO` with the shop's `storeId` — fulfilment appends to that
+shop's `directory.stores` gallery). Each button disables while its request is pending. **Decision**
+(verify & activate, reject, suspend) and the one-time **Seller login** credential follow the forms.
 
 ## Linked docs
 

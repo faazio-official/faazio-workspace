@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -14,6 +14,7 @@ import { Check, ArrowRight, ChevronLeft } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import { Screen } from '@/components/shared';
 import { useLanguageStore } from '@/state/languageStore';
+import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { parentRamp } from '@/theme/brandTokens';
@@ -31,6 +32,14 @@ export default function LanguageSelectionScreen({ navigation }: Props) {
   const [selectedId, setSelectedId] = useState<string>('en');
   const insets = useSafeAreaInsets();
   const setLanguage = useLanguageStore((s) => s.setLanguage);
+
+  // First-run ask: offer notifications on the initial language page. The root-mounted
+  // NotificationPermissionSheet reads the OS status first, so an already-granted or
+  // unavailable build never shows anything (silent token sync only).
+  useEffect(() => {
+    const timer = setTimeout(() => askForNotificationPermission('sign-in', { force: true }), 400);
+    return () => clearTimeout(timer);
+  }, []);
 
   const languages = useMemo(() => LANGUAGES, []);
 

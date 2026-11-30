@@ -35,7 +35,10 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
 3. `selectHeroWidget` picks the hero: highest priority among windows that are open; an expired
    hero with `SWAP_TO_FALLBACK` follows the pre-delivered `fallback_widget_id` chain (no extra
    network call); `LOCK_OVERLAY` keeps it so the banner dims with "Offer ended" and the tap is
-   disabled; a not-yet-started hero never blocks a live one.
+   disabled; a not-yet-started hero never blocks a live one. A layout is expected to carry exactly
+   one `HERO_PROMO_BANNER` (migration `0159` enforces this in stored data and `withBanner` enforces it
+   on publish); if a payload ever holds more, `priority` (lowest number first) decides, never array
+   order.
 4. `SduiHeroCard` draws the poster (`media.url`). A new-style banner is image-only, so it takes the
    **art-only** path: the poster fills the edge-to-edge frame at 7:2 with no scrim, copy column or CTA.
    Legacy
@@ -80,6 +83,11 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
 - The route table is fixed; a new target type needs a `resolveHeroTarget` entry plus a host handler.
 - Banners publish only to the control plane — there is no Mongo `sdui_layouts` mirror, so an
   unpublished surface has no hero. Image-only banners have no tap target by design.
+- **District overrides shadow PAN_INDIA.** The Banners page always publishes to All India
+  (`district_id = ''`); a district row in `admins.sdui_layout_pointers` wins for shoppers in that
+  district. `0159` removed the only stale override; `/admin/super/layouts` lists any new one, and a
+  district override should publish the same canonical `hero_<vertical>` widget id or it will not be
+  rendered as that surface's hero.
 
 ## Linked docs
 

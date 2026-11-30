@@ -2,7 +2,10 @@
 
 **App / route:** customer · FoodStack `Search` (`features/food/screens/FoodSearchScreen.tsx`)
 **Status:** Shipped
-**Trigger:** FoodHome search entry (`FoodHomeScreen.tsx`) or a Food search deep link.
+**Trigger:** Food search tab / bottom nav (`FoodHomeScreen.tsx`) or a Food search deep link. The
+Food home header is a separate **inline** filter that narrows the dish rail and the restaurant grid on
+the same screen (`dishMatchesQuery` + `RestaurantGrid`), not this screen; it matches dishes and
+restaurants in English and Tamil.
 
 ## Steps
 

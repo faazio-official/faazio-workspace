@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.66 |
+| Version | 1.68 |
 | Date | 30 November 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -464,7 +464,7 @@ flowchart TD
 
 | Control | Action | Destination |
 |---|---|---|
-| Themed header (maroon in a live festive layout) | Search row in the header tint | Food search |
+| Header search bar (themed or plain) | Type a dish or restaurant name — the **Today's Special Near You** rail (retitled **Dishes** while searching) and the **Restaurants** grid below filter live by name/cuisine/address in English and Tamil; **✕** clears | Same screen (filtered dish rail + grid) |
 | SDUI hero **Order Now** (`faazio://food/offers/<CODE>`) | Apply the campaign coupon | Cart with the code prefilled |
 | SDUI hero when the window ends | `SWAP_TO_FALLBACK` cross-fades to the payload's fallback hero; `LOCK_OVERLAY` dims it, shows "Offer ended" and disables the tap | Same screen |
 | SDUI hero with no resolvable deep link | Renders as a static banner with **no** CTA | — |
@@ -1053,7 +1053,7 @@ flowchart TD
 |---|---|
 | `/seller/orders/[id]` | Orders board → order row |
 | `/seller/order-history` | Orders / dashboard |
-| `/seller/products/new` | Products → **Add product** (one page: Category → Basics → Pack & price → Compliance & stock) |
+| `/seller/products/new` | Products → **Add product** (one page: Category → Basics → Pack & price → Compliance & stock; the Category sheet has a search box) |
 | `/seller/products/[id]/edit` | Products → edit |
 | `/seller/products/trash` | Products → trash |
 | `/seller/fee-history` | Platform fee page → history (page no longer in the menu) |
@@ -1116,7 +1116,7 @@ flowchart TD
 
 | Workflow | Steps / controls |
 |---|---|
-| Add product | Products → **New** → one page: Category, Basics, Pack & price, Compliance & stock → Submit for review |
+| Add product | Products → **New** → one page: Category (searchable sheet), Basics, Pack & price, Compliance & stock → Submit for review |
 | Edit product | Products → row → **Edit** → save |
 | Trash | Products → **Trash** → restore or delete forever |
 | Menu creation (Food) | Menu → section → leaf sub-category → dish + photo → **Publish / Draft** |
@@ -1124,7 +1124,7 @@ flowchart TD
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
 | Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
-| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster, then **drag + zoom** it in the fixed 7:2 crop frame (1600×457 WebP) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`) |
+| Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster, then **drag + zoom** it in the fixed 7:2 crop frame (1600×457 WebP) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`). Publishing replaces the surface's hero: any other hero in that layout is evicted, so the poster you publish is the one that renders |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
 ## 3.5 District admin console
@@ -1205,8 +1205,13 @@ flowchart TD
 
 | Control | Effect |
 |---|---|
+| **View** (per KYC row) | Opens the document in an in-page preview dialog (image contained at full size, PDF embedded) instead of a new tab |
 | **Verify** (per KYC row) | Verifies that document (`POST /sellers/{id}/verify-doc/{docType}`) |
 | **Request** (per KYC row) | Asks the applicant to re-upload that document |
+| **View certificate** (shop card) | Same in-page preview dialog for the shop licence |
+| Shop photo thumbnail | Opens the preview dialog on that photo, with prev/next across the shop's gallery |
+| **Request re-upload** (shop card) | Asks the applicant to re-upload the shop licence (`FSSAI` for Food, `SHOP_LICENSE` otherwise) |
+| **Request new photos** (shop card) | Asks for fresh shop photos (`SHOP_PHOTO`, targeted at that shop); the upload is appended to the shop's gallery |
 | **Edit** (Registered details) | Corrects GSTIN/PAN/address and the payout bank name, IFSC and account holder; the account number stays masked |
 | **Save details** | Always clickable (the field-level error shows on click). Validates the GSTIN (15 chars + checksum; blank allowed) and IFSC (11 chars, e.g. `HDFC0001234`) format, then saves the profile and, if changed, the payout account; compliance is recomputed immediately |
 | **Verify KYC & activate** | Re-runs compliance, then activates and returns the one-time seller login; refused with the reason if a check is still `FAILED` |
@@ -1515,6 +1520,12 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.70 | 30 Nov 2026 | **The Food header is search-only, and that search covers dishes as well as restaurants.** the district label is removed from the Food home header, so the top bar is just the search field. Typing now filters the **Today's Special Near You** rail (retitled **Dishes** while searching, Tamil names included) as well as the **Restaurants** grid, the dish rail hides when nothing matches, and the grid's empty copy reads "No dishes or restaurants match your search." when neither matches. The separate search bar under "Restaurants" remains gone. No routes or other buttons changed. |
+| 1.71 | 30 Nov 2026 | **The notification permission is now offered on the first language page.** `LanguageSelectionScreen` asks on mount (root `NotificationPermissionSheet`), so the OS prompt appears during onboarding instead of waiting for Home; an already-granted or unavailable build shows nothing. Home still re-checks on each launch. |
+| 1.70 | 30 Nov 2026 | **Seller category picking is searchable, and the restaurant profile drops "approx. for two".** On portal `/seller/products/new` the **Category** sheet now has a search box that filters taxonomy leaves by name or parent name. On the customer restaurant profile the highlights row shows rating + reviews only — the price-for-two tile (`₹… / approx. for two`) is removed. |
+| 1.69 | 30 Nov 2026 | **A banner published on Growth → Banners now actually replaces the surface's banner.** The layout could hold several hero widgets and the app rendered the first *live* one by priority, so a poster published for **Food** was appended behind the `0148` bootstrap heroes (`hero_rush_091`, `hero_default_001`) and never appeared. Publishing now keeps exactly one hero — the surface's `hero_<vertical>` at priority 1 — and evicts any other hero; the client resolver also sorts by priority instead of trusting array order. Migration `0159` normalises the stored layouts the same way and removes a stale Chennai (`TCH`) district override that was serving an old test creative, so a district falls back to the All-India banner. No screens, routes or buttons changed. |
+| 1.68 | 30 Nov 2026 | **Food home search moved into the header.** The separate restaurant search bar below the "Restaurants" title is gone; the header's location + search row (themed or plain) is now a live input that filters the restaurant grid by name as you type, with an **✕** to clear. The Food search tab/screen is unchanged. |
+| 1.67 | 30 Nov 2026 | **Seller images preview in a popup, and the shop itself is requestable.** On `/admin/district/sellers/[id]`, every image — KYC rows (**View**), the shop licence (**View certificate**) and shop photos — opens in an in-page preview dialog (whole frame, prev/next across the gallery, PDF embedded) instead of a new tab. The shop card gains **Request re-upload** (licence) and **Request new photos** (`SHOP_PHOTO`, targeted at that shop; the upload appends to the shop's `directory.stores` gallery), and each button disables while its ask is pending. `otp_verified` is now tri-state and left `null` on submission (migration `0158`), so the panel reads **Not recorded** instead of a permanent **Yes**. |
 | 1.66 | 30 Nov 2026 | **The seller payout board no longer has a Refresh button.** On the super-admin seller ledger (`/admin/super/sellers/[id]`) and **Manual payouts**, the board is SWR-only: it re-polls `GET /admin/seller/payouts` while the tab is visible (weak-ETag `304`s while nothing changed), revalidates at once after **Mark as paid**, and updates without a click. No routes or other buttons changed. |
 | 1.65 | 30 Nov 2026 | Sell with us **photo capture is light-safe**: the camera flash defaults to **auto** with an auto → on → off toggle (it was hardcoded off, so dim KYC/shop captures were stored near-black), the review step shows the whole frame (`contain`) with a "dark or blurry? retake" prompt, and shop photos carry their own framing hint. On the admin side, the seller page renders shop photos at natural aspect instead of square crops, and the gateway applies the JPEG EXIF orientation before the AVIF re-encode so portrait captures are not stored sideways. |
 | 1.64 | 30 Nov 2026 | **"Approximate" location is handled instead of silently treated as a denial.** Android now declares both `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION` and requests both in one OS dialog, so the Precise / Approximate choice users pick on Android 12+ and iOS 14+ is detected (`requestLocationAccess` → `approximate`, store `accuracy: 'reduced'`). A coarse fix is accepted — stores, fees and ETAs still load — and the new **Precise location sheet** appears over the onboarding picker and the **Use my location** pin picker: **Use precise location** opens the iOS full-accuracy sheet or the Android precise re-prompt (falling back to app Settings once the OS stops asking), and **Keep approximate — I'll set my pin manually** continues with the coarse area and the manual pin. Precision is re-read on every foreground resume, so a change in Settings lands without a restart. |

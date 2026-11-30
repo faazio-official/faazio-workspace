@@ -1,4 +1,4 @@
-import React, { useCallback, useState, type ReactNode } from 'react';
+import React, { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { View, StyleSheet, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSharedValue } from 'react-native-reanimated';
@@ -15,6 +15,7 @@ import type { FoodRestaurant, SpecialDish, FoodType } from '../types';
 import { dishToProduct } from '@data/food/specials';
 import { useFoodFilterStore } from '@/state/foodFilterStore';
 import { venueMatches, dishMatches } from '../utils/dietFilter';
+import { dishMatchesQuery } from '../utils/foodSearch';
 import FoodHeader from '../components/FoodHeader';
 import FoodCategoryRail from '../components/FoodCategoryRail';
 import SectionHeader from '../components/SectionHeader';
@@ -45,14 +46,26 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
 export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
   const [activeTab, setActiveTab] = useState<FoodTab>('Home');
+  const [searchQuery, setSearchQuery] = useState('');
   const scrollY = useSharedValue(0);
   const dietFilter = useFoodFilterStore((s) => s.dietFilter);
   const scheduleOnly = useFoodFilterStore((s) => s.scheduleOnly);
   const districtCode = useServiceabilityStore((s) => s.districtCode);
-  const districtName = useServiceabilityStore((s) => s.districtName);
   // Published SDUI layout for this district (PAN_INDIA when null). Null payload = no layout,
   // and the home keeps its own paid hero + untinted header.
   const sdui = useSduiScreenLayout('food', 'home', districtCode ?? undefined);
+
+  // Header search narrows the dish rail as well as the restaurant grid. Empty query = no filtering.
+  const searching = searchQuery.trim().length > 0;
+  const visibleSpecials = useMemo(
+    () =>
+      feed
+        ? feed.specials.filter(
+            (d) => dishMatches(dietFilter, d) && dishMatchesQuery(d, searchQuery),
+          )
+        : [],
+    [feed, dietFilter, searchQuery],
+  );
 
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -140,7 +153,7 @@ export function FoodHomeScreen({ navigation }: Props) {
 
   const renderTopSections = useCallback((): ReactNode => {
     if (!feed) return null;
-    const specials = feed.specials.filter((d) => dishMatches(dietFilter, d));
+    const specials = visibleSpecials;
     const mind = feed.topFoods.filter((f) => venueMatches(dietFilter, f));
     // Published promo for this screen: the header drops its foot gap so the poster meets it flush.
     const hasHero = sdui.layout
@@ -151,8 +164,8 @@ export function FoodHomeScreen({ navigation }: Props) {
         <Animated.View entering={FadeIn.duration(260)}>
           <FoodHeader
             onBack={goBack}
-            onSearch={() => openSearch()}
-            locationLabel={districtName ?? 'All India'}
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
             theme={sdui.layout?.header_theme}
             flushBottom={hasHero}
           />
@@ -161,6 +174,7 @@ export function FoodHomeScreen({ navigation }: Props) {
           <SduiHeroBand
             vertical="food"
             flushTop
+            style={styles.heroBandTopGap}
             layout={sdui.layout}
             clockOffset={sdui.clockOffset}
             onCoupon={(code) =>
@@ -181,20 +195,22 @@ export function FoodHomeScreen({ navigation }: Props) {
         <View style={styles.categoryRailWrap}>
           <FoodCategoryRail />
         </View>
-        <Animated.View entering={FadeInDown.duration(360)}>
-          <View style={styles.sectionHeaderWrap}>
-            <SectionHeader title="Today's Special Near You" />
-          </View>
-          {specials.length > 0 ? (
-            <FeaturedDishCarousel dishes={specials} onPress={openDishProduct} />
-          ) : feed.specials.length === 0 ? (
-            <View style={styles.sectionEmpty}>
-              <AppText style={styles.emptySub}>No specials available right now.</AppText>
+        {!searching || specials.length > 0 ? (
+          <Animated.View entering={FadeInDown.duration(360)}>
+            <View style={styles.sectionHeaderWrap}>
+              <SectionHeader title={searching ? 'Dishes' : "Today's Special Near You"} />
             </View>
-          ) : (
-            <DietEmptyNote />
-          )}
-        </Animated.View>
+            {specials.length > 0 ? (
+              <FeaturedDishCarousel dishes={specials} onPress={openDishProduct} />
+            ) : feed.specials.length === 0 ? (
+              <View style={styles.sectionEmpty}>
+                <AppText style={styles.emptySub}>No specials available right now.</AppText>
+              </View>
+            ) : (
+              <DietEmptyNote />
+            )}
+          </Animated.View>
+        ) : null}
         {mind.length > 0 ? (
           <Animated.View entering={FadeInDown.duration(380)}>
             <FoodSectionHeader title="What's on your mind?" />
@@ -211,8 +227,9 @@ export function FoodHomeScreen({ navigation }: Props) {
     goBack,
     openVenue,
     navigation,
-    openSearch,
-    districtName,
+    searchQuery,
+    searching,
+    visibleSpecials,
     sdui.layout,
     sdui.clockOffset,
   ]);
@@ -261,6 +278,12 @@ export function FoodHomeScreen({ navigation }: Props) {
     <View style={styles.container}>
       <RestaurantGrid
         restaurants={restaurants}
+        searchQuery={searchQuery}
+        searchEmptyText={
+          visibleSpecials.length === 0
+            ? 'No dishes or restaurants match your search.'
+            : 'No restaurants match your search.'
+        }
         header={renderTopSections()}
         empty={gridEmpty}
         onPress={openRestaurant}
@@ -306,6 +329,9 @@ const styles = StyleSheet.create({
   },
   categoryRailWrap: {
     marginTop: SPACE.BLOCK,
+  },
+  heroBandTopGap: {
+    marginTop: 2,
   },
   sectionHeaderWrap: {
     paddingHorizontal: hs(12),

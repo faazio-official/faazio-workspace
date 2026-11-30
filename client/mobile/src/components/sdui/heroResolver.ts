@@ -38,7 +38,11 @@ function followFallback(byId: Map<string, SduiWidget>, id: string, now: number):
  * empty for this screen — the caller then shows its house banners.
  */
 export function selectHeroWidget(widgets: SduiWidget[], now: number): SduiWidget | null {
-  const heroes = widgets.filter((w) => w.type === 'HERO_PROMO_BANNER');
+  // Priority decides, as the contract above states. Sorting (rather than trusting array order) means a
+  // payload whose widgets are ordered differently from their priorities still resolves deterministically.
+  const heroes = widgets
+    .filter((w) => w.type === 'HERO_PROMO_BANNER')
+    .sort((a, b) => a.priority - b.priority);
   if (heroes.length === 0) return null;
   const byId = new Map(heroes.map((w) => [w.widget_id, w]));
 

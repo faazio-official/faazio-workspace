@@ -70,6 +70,43 @@ describe("withBanner", () => {
     expect(second.widgets[0]?.media?.url).toBe("https://img.faazio.in/new.webp");
   });
 
+  it("evicts a stale higher-priority hero so the published poster wins the slot", () => {
+    // The shape production shipped: a `0148` bootstrap hero at priority 1 plus its fallback at 2,
+    // and the poster the admin just uploaded appended at priority 3. The app renders the first live
+    // hero, so the poster could never appear until the older heroes are gone.
+    const stale = {
+      schema_version: "1.2" as const,
+      header_theme: { background_hex: "#2B0909", search_bar_bg_hex: "#421414", status_bar_style: "light" as const },
+      widgets: [
+        {
+          widget_id: "hero_rush_091",
+          type: "HERO_PROMO_BANNER" as const,
+          slot: "hero_banner" as const,
+          priority: 1,
+          copy: { headline: "Flat 40% OFF", code: "FESTIVE40" },
+        },
+        {
+          widget_id: "hero_default_001",
+          type: "HERO_PROMO_BANNER" as const,
+          slot: "hero_banner" as const,
+          priority: 2,
+          copy: { headline: "Hot meals, 30 minutes" },
+        },
+      ],
+    };
+    const published = withBanner(stale, surfaceByKey("FOOD"), draft);
+    expect(published.widgets).toHaveLength(1);
+    expect(published.widgets[0]?.widget_id).toBe("hero_food");
+    expect(published.widgets[0]?.priority).toBe(1);
+    expect(published.widgets[0]?.media?.url).toBe(draft.imageUrl);
+  });
+
+  it("promotes the surface hero to priority 1 and renumbers the rest", () => {
+    const layout = withBanner(null, home, draft);
+    const result = withBanner({ ...layout, widgets: [...layout.widgets] }, home, draft);
+    expect(result.widgets.map((w) => w.priority)).toEqual([1]);
+  });
+
   it("emits a schedule only when both dates are set", () => {
     const scheduled = withBanner(null, home, { ...draft, startsAt: "2026-12-01", endsAt: "2026-12-31" });
     const widget = scheduled.widgets[0];

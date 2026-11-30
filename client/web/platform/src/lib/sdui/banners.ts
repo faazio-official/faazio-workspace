@@ -129,13 +129,35 @@ export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priorit
   };
 }
 
-function nextPriority(widgets: SduiWidget[]): number {
-  return widgets.reduce((max, w) => Math.max(max, w.priority), 0) + 1;
+/**
+ * Keep exactly one hero in the published layout: this surface's. A screen has one hero slot, so any
+ * other banner left in the scope (an older seed, a district override, a hand-applied test creative)
+ * would compete for that slot. The surface hero takes priority 1 and the rest are renumbered 2..n, so
+ * no earlier widget can outrank the poster the admin just published.
+ */
+function keepOnlySurfaceHero(
+  widgets: SduiWidget[],
+  surface: BannerSurface,
+  replacement: SduiWidget,
+): SduiWidget[] {
+  const survivors = widgets.filter(
+    (w) => w.widget_id === surface.widgetId || w.type !== "HERO_PROMO_BANNER",
+  );
+  const hasSurface = survivors.some((w) => w.widget_id === surface.widgetId);
+  const ordered = hasSurface ? survivors : [replacement, ...survivors];
+  return ordered
+    .sort((a, b) =>
+      a.widget_id === surface.widgetId ? -1 : b.widget_id === surface.widgetId ? 1 : 0,
+    )
+    .map((w, i) =>
+      w.widget_id === surface.widgetId ? { ...replacement, priority: i + 1 } : { ...w, priority: i + 1 },
+    );
 }
 
 /**
- * Insert or replace this surface's banner in a layout, keeping every other widget intact. A null
- * layout starts from a minimal one-widget layout (the schema requires at least one widget).
+ * Insert or replace this surface's banner in a layout. A null layout starts from a minimal
+ * one-widget layout (the schema requires at least one widget). The published layout carries exactly
+ * one hero — this surface's — so a stale higher-priority hero cannot win the slot.
  */
 export function withBanner(
   layout: SduiLayoutPayload | null,
@@ -147,12 +169,8 @@ export function withBanner(
     header_theme: { background_hex: "#1627E9", search_bar_bg_hex: "#2F80ED", status_bar_style: "light" },
     widgets: [],
   };
-  const existing = base.widgets.find((w) => w.widget_id === surface.widgetId);
-  const widget = bannerWidget(surface, draft, existing?.priority ?? nextPriority(base.widgets));
-  const widgets = existing
-    ? base.widgets.map((w) => (w.widget_id === surface.widgetId ? widget : w))
-    : [...base.widgets, widget];
-  return { ...base, widgets };
+  const widget = bannerWidget(surface, draft, 1);
+  return { ...base, widgets: keepOnlySurfaceHero(base.widgets, surface, widget) };
 }
 
 /** Drop this surface's banner. Null when it is the layout's only widget (the schema forbids empty). */

@@ -7,7 +7,8 @@
 ## Steps
 
 1. Seller picks the store, then a **Category** — the active taxonomy **leaf** for that store's app
-   (`GET /categories?app=`, `taxonomy.categories`). The charged GST is not picked separately: the
+   (`GET /categories?app=`, `taxonomy.categories`). The category sheet has a **search box** that
+   filters leaves by name or parent name as the seller types. The charged GST is not picked separately: the
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
    `catalog.products.taxonomy_category_id`, never from the free-text `catalog.products.category` label.

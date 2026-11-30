@@ -1,10 +1,9 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { View, TouchableOpacity, StyleSheet, Pressable, type LayoutChangeEvent, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { ChevronDown, Search, X } from 'lucide-react-native';
+import { ChevronDown } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
-import AppTextInput from '@/components/AppTextInput';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
 import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -27,6 +26,8 @@ const SORT_OPTIONS: RestaurantSort[] = ['nearest', 'rating', 'price'];
 interface RestaurantGridProps {
   restaurants: FoodRestaurant[];
   searchQuery?: string;
+  /** Copy shown when the search hides every restaurant (defaults to a grid-only message). */
+  searchEmptyText?: string;
   autoScrollToGrid?: boolean;
   header?: ReactNode;
   /** Rendered after the grid header when the list is empty (e.g. an authoritative empty state). */
@@ -47,6 +48,7 @@ interface RestaurantGridProps {
 const RestaurantGrid = memo(function RestaurantGrid({
   restaurants,
   searchQuery = '',
+  searchEmptyText = 'No restaurants match your search.',
   autoScrollToGrid = false,
   header,
   empty,
@@ -58,17 +60,17 @@ const RestaurantGrid = memo(function RestaurantGrid({
   const [sort, setSort] = useState<RestaurantSort>('nearest');
   const refreshGate = usePullToRefreshGate();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [gridY, setGridY] = useState<number | null>(null);
   const listRef = useRef<FlashListRef<FoodRestaurant>>(null);
 
   const filtered = useMemo(() => {
-    const q = (query || searchQuery).trim().toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
     let list = restaurants;
     if (q) {
       list = list.filter(
         (r) =>
           r.name.toLowerCase().includes(q) ||
+          (r.nameTa ?? '').toLowerCase().includes(q) ||
           r.cuisine.toLowerCase().includes(q) ||
           r.address.toLowerCase().includes(q),
       );
@@ -78,7 +80,7 @@ const RestaurantGrid = memo(function RestaurantGrid({
     else if (sort === 'rating') sorted.sort((a, b) => b.rating - a.rating);
     else sorted.sort((a, b) => a.priceForTwo - b.priceForTwo);
     return sorted;
-  }, [restaurants, searchQuery, query, sort]);
+  }, [restaurants, searchQuery, sort]);
 
   const onGridLayout = useCallback((e: LayoutChangeEvent) => {
     setGridY(e.nativeEvent.layout.y);
@@ -111,34 +113,9 @@ const RestaurantGrid = memo(function RestaurantGrid({
             <ChevronDown size={ms(15)} color={foodTheme.primary} strokeWidth={2.6} />
           </TouchableOpacity>
         </View>
-        <View style={styles.searchWrap}>
-          <View style={styles.searchPill}>
-            <Search size={ms(19)} color={foodTheme.textMuted} strokeWidth={2.2} />
-            <AppTextInput
-              style={styles.searchInput}
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search restaurants"
-              placeholderTextColor={foodTheme.textMuted}
-              autoCorrect={false}
-              returnKeyType="search"
-              accessibilityLabel="Search restaurants"
-            />
-            {query.length > 0 ? (
-              <TouchableOpacity
-                onPress={() => setQuery('')}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-              >
-                <X size={ms(16)} color={foodTheme.textMuted} strokeWidth={2.2} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
       </View>
     ),
-    [sort, query, onGridLayout],
+    [sort, onGridLayout],
   );
 
   const listHeader = useMemo(
@@ -151,6 +128,15 @@ const RestaurantGrid = memo(function RestaurantGrid({
     [header, headerRow],
   );
 
+  const searching = searchQuery.trim().length > 0;
+  const listEmpty = searching && restaurants.length > 0 ? (
+    <View style={styles.searchEmpty}>
+      <AppText style={styles.searchEmptyText}>{searchEmptyText}</AppText>
+    </View>
+  ) : empty ? (
+    <>{empty}</>
+  ) : undefined;
+
   return (
     <>
       <FlashList
@@ -160,7 +146,7 @@ const RestaurantGrid = memo(function RestaurantGrid({
         renderItem={renderItem}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={listHeader}
-        ListEmptyComponent={empty ? <>{empty}</> : undefined}
+        ListEmptyComponent={listEmpty}
         contentContainerStyle={{ paddingBottom: vs(104) - vs(8) }}
         keyboardShouldPersistTaps="handled"
         onScroll={onScroll}
@@ -254,26 +240,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: foodTheme.primaryDeep,
   },
-  searchWrap: {
-    paddingHorizontal: hs(12),
-    marginBottom: SPACE.BLOCK,
-  },
-  searchPill: {
-    height: vs(42),
-    borderRadius: ms(22),
-    backgroundColor: foodTheme.white,
-    flexDirection: 'row',
+  searchEmpty: {
+    paddingHorizontal: hs(24),
+    paddingVertical: vs(40),
     alignItems: 'center',
-    paddingHorizontal: hs(14),
-    gap: hs(8),
-    ...foodTheme.shadowSoft,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: ms(13),
-    fontWeight: '500',
-    color: foodTheme.textPrimary,
-    padding: 0,
+  searchEmptyText: {
+    fontSize: ms(14),
+    color: foodTheme.textSecondary,
+    textAlign: 'center',
   },
   menuOverlay: {
     flex: 1,
