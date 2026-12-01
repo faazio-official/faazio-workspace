@@ -23,7 +23,7 @@ class SplashModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun hideNativeSplash() {
     val release = Runnable { SplashHoldState.keepOnScreen = false }
-    val activity = currentActivity
+    val activity = reactApplicationContext.currentActivity
     if (activity != null) {
       activity.runOnUiThread(release)
     } else {
