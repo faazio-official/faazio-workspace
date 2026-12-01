@@ -17,7 +17,9 @@ import Animated, {
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { StoreProfile } from '@data/types';
+import type { Product, StoreProfile } from '@data/types';
+import { gateway } from '@/services/api/GatewayClient';
+import { storeProfileToFoodRestaurant } from '@/features/food/utils/restaurantForProduct';
 import ExploreSectorsSection from '@/features/home/sections/ExploreSectorsSection';
 import HomeView from '@/features/home/HomeView';
 import AppText from '@/components/AppText';
@@ -111,12 +113,44 @@ export function HomeTabScreen({ navigation }: Props) {
     (product: any) => navigation.navigate('ProductDetail', { product }),
     [navigation],
   );
+  const handleOpenYou = useCallback(() => navigation.navigate('You'), [navigation]);
 
   /** SDUI hero store target → the vendor page, or the medical-shop page for Pharma. */
   const handleStoreClick = useCallback(
     (store: StoreProfile) => {
       if (store.app === 'PHARMA') navigation.navigate('MedicalShopDetails', { storeId: store.id });
       else navigation.navigate('VendorDetails', { storeId: store.id, app: 'FA_MART' });
+    },
+    [navigation],
+  );
+
+  /**
+   * After an Add increments the line to 1, open the product's own store: the restaurant profile for
+   * FOOD, the medical-shop page for PHARMA, and the vendor page for MART. Rows without a store id
+   * (authored copy) stay a safe no-op.
+   */
+  const handleAddOpenStore = useCallback(
+    (product: Product) => {
+      const storeId = product.storeId;
+      if (!storeId) return;
+      if (product.app === 'PHARMA') {
+        navigation.navigate('MedicalShopDetails', { storeId });
+        return;
+      }
+      if (product.app === 'FOOD') {
+        void gateway
+          .getStore(storeId)
+          .then((row) => {
+            if (!row) return;
+            navigation.navigate('FoodApp', {
+              screen: 'RestaurantProfile',
+              params: { restaurant: storeProfileToFoodRestaurant(row) },
+            });
+          })
+          .catch(() => {});
+        return;
+      }
+      navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
     },
     [navigation],
   );
@@ -382,7 +416,9 @@ export function HomeTabScreen({ navigation }: Props) {
           onLaunchSubApp={handleLaunchSubApp}
           onProductClick={handleProductClick}
           onStoreClick={handleStoreClick}
+          onAddOpenStore={handleAddOpenStore}
           onOpenDeals={handleOpenDeals}
+          onOpenYou={handleOpenYou}
           onCoupon={handleCoupon}
           scrollY={scrollY}
           clamp={clamp}

@@ -5,7 +5,7 @@ import { Star, Heart, Zap, Package } from 'lucide-react-native';
 import AddToCartControl from './AddToCartControl';
 import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
-import { brandTokens, neutral, parentRamp, PRICE_COLOR } from '@/theme/brandTokens';
+import { brandTokens, neutral, parentRamp, PRICE_COLOR, semanticTint } from '@/theme/brandTokens';
 import { categorical } from '@/theme/categorical';
 import { resolveBadgeBg, formatRating } from './format';
 import AdLabelBadge from './AdLabelBadge';
@@ -50,6 +50,8 @@ interface ProductCardBaseProps {
   compactPrice?: boolean;
   /** Render this instead of the numeric price (e.g. Pharma's "Price on prescription"). */
   priceLabel?: string;
+  /** Delivery promise line under the title (e.g. "14 mins"). Omitted when not supplied. */
+  etaText?: string;
 }
 
 const ProductCardBase = memo(function ProductCardBase({
@@ -60,7 +62,7 @@ const ProductCardBase = memo(function ProductCardBase({
   showHeart = false, showBadge = true, showAdLabel = false, originalPrice,
   roundedImageBottom = false, imageAspect = 3 / 4, nameLines = 2,
   showPrice = true, showAddButton = true, ratingOnImage = false, compactPrice = false,
-  priceLabel,
+  priceLabel, etaText,
 }: ProductCardBaseProps) {
   const tokens = brandTokens[appBrand];
   const language = useLanguageStore((s) => s.language);
@@ -71,11 +73,15 @@ const ProductCardBase = memo(function ProductCardBase({
   const displayDesc = localizedDesc(product, language);
   const isRail = variant === 'rail' || variant === 'flash';
   const isGrid2 = variant === 'grid2';
-  // Item cards share one body order: unit + Add under the image, then price, then name.
+  // Item cards share one body order: unit pill + Add over the image bottom edge, then price, name.
   const usesUnderImageBody = isGrid2 || isRail;
   const unitText =
     product.unit?.trim() ||
     (product.netQty !== undefined && product.netUnit ? `${product.netQty} ${product.netUnit}` : '');
+  const hasOriginalPrice = originalPrice !== undefined && originalPrice > product.price;
+  const discountPct = hasOriginalPrice
+    ? Math.round(((originalPrice - product.price) / originalPrice) * 100)
+    : null;
 
   const cardStyle = {
     width: width || (isRail ? PRODUCT_CARD_WIDTH : ((SCREEN_W - hs(32) - hs(12)) / 2) as any),
@@ -84,7 +90,6 @@ const ProductCardBase = memo(function ProductCardBase({
     borderWidth: 1,
     borderColor: '#ffffff',
     marginBottom: isRail ? 0 : vs(12),
-    ...(isRail ? { marginRight: hs(8) } : null),
     overflow: 'hidden' as const,
   };
 
@@ -163,7 +168,13 @@ const ProductCardBase = memo(function ProductCardBase({
           </View>
         )}
         {showAdLabel && (
-          <View style={styles.adLabelWrap}>
+          <View
+            style={[
+              styles.adLabelWrap,
+              usesUnderImageBody ? styles.adLabelWrapOverlay : null,
+              usesUnderImageBody && showHeart ? styles.adLabelWrapOverlayHeart : null,
+            ]}
+          >
             <AdLabelBadge />
           </View>
         )}
@@ -173,32 +184,32 @@ const ProductCardBase = memo(function ProductCardBase({
             <AppText style={styles.imageRatingText}>{formatRating(product.rating)}</AppText>
           </View>
         ) : null}
+        {usesUnderImageBody && unitText.length > 0 ? (
+          <View style={[styles.imageUnitPill, ratingOnImage ? styles.imageUnitPillLifted : null]}>
+            <AppText style={styles.imageUnitText} numberOfLines={1}>{unitText}</AppText>
+          </View>
+        ) : null}
+        {usesUnderImageBody && showAddButton && !closed ? (
+          <View style={styles.imageAdd}>
+            <AddToCartControl
+              quantity={quantity}
+              onAdd={() => onAdd?.(product)}
+              onIncrement={onIncrement}
+              onDecrement={onDecrement}
+              accent={parentRamp.base}
+              onAccent={parentRamp.onBase}
+              variant="solid"
+              addedAccent={parentRamp.base}
+              compact
+              elevated
+              label={displayName}
+            />
+          </View>
+        ) : null}
       </View>
-      <View style={styles.body}>
+      <View style={[styles.body, usesUnderImageBody ? styles.bodyOverlay : null]}>
         {usesUnderImageBody ? (
           <>
-            {(unitText.length > 0 || showAddButton) && (
-              <View style={styles.gridMetaRow}>
-                {unitText.length > 0 ? (
-                  <AppText style={styles.unitText} numberOfLines={1}>{unitText}</AppText>
-                ) : null}
-                {showAddButton && (
-                  <AddToCartControl
-                    quantity={quantity}
-                    onAdd={() => onAdd?.(product)}
-                    onIncrement={onIncrement}
-                    onDecrement={onDecrement}
-                    accent={parentRamp.base}
-                    onAccent={parentRamp.onBase}
-                    variant="solid"
-                    addedAccent={parentRamp.base}
-                    compact
-                    label={displayName}
-                    style={styles.gridAdd}
-                  />
-                )}
-              </View>
-            )}
             {showPrice && (
               <View style={styles.gridPriceRow}>
                 {priceLabel ? (
@@ -206,8 +217,13 @@ const ProductCardBase = memo(function ProductCardBase({
                 ) : (
                   <>
                     <AppText numberOfLines={1} style={[styles.price, compactPrice ? styles.priceCompact : { color: tokens.priceColor }]}>₹{product.price}</AppText>
-                    {originalPrice !== undefined && originalPrice > product.price && (
+                    {hasOriginalPrice && (
                       <AppText numberOfLines={1} style={styles.originalPrice}>₹{originalPrice}</AppText>
+                    )}
+                    {discountPct !== null && (
+                      <View style={styles.discountBadge}>
+                        <AppText style={styles.discountBadgeText}>{discountPct}% off</AppText>
+                      </View>
                     )}
                   </>
                 )}
@@ -219,6 +235,12 @@ const ProductCardBase = memo(function ProductCardBase({
             >
               {displayName}
             </AppText>
+            {etaText ? (
+              <View style={styles.etaRow}>
+                <Zap size={ms(10)} color={neutral.inkMuted} strokeWidth={2.5} />
+                <AppText style={styles.etaText} numberOfLines={1}>{etaText}</AppText>
+              </View>
+            ) : null}
             {showDescription && displayDesc ? (
               <AppText style={styles.desc} numberOfLines={1}>{displayDesc}</AppText>
             ) : null}
@@ -309,6 +331,30 @@ const styles = StyleSheet.create({
   flashBadge: { position: 'absolute', top: vs(6), right: hs(6), backgroundColor: '#ef4444', paddingHorizontal: hs(6), paddingVertical: vs(2), borderRadius: ms(4), flexDirection: 'row', alignItems: 'center', gap: 2 },
   flashText: { fontSize: ms(11), fontWeight: '600', color: '#ffffff' },
   adLabelWrap: { position: 'absolute', bottom: vs(4), right: hs(4) },
+  adLabelWrapOverlay: { bottom: undefined, top: vs(6) },
+  adLabelWrapOverlayHeart: { right: hs(34) },
+  /** Unit/pack pill sitting on the image's bottom-left corner. */
+  imageUnitPill: {
+    position: 'absolute',
+    left: hs(6),
+    bottom: vs(6),
+    maxWidth: '62%',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
+  },
+  imageUnitPillLifted: { bottom: vs(26) },
+  imageUnitText: { fontSize: ms(10), fontWeight: '600', color: neutral.inkMuted },
+  /**
+   * Add/stepper straddling the image's bottom-right edge. Positioning only: the control paints the
+   * blue fill edge to edge, so any backing plate here would show as a pale rim around the pill.
+   */
+  imageAdd: {
+    position: 'absolute',
+    right: hs(6),
+    bottom: -ms(6),
+  },
   imageRating: {
     position: 'absolute',
     bottom: vs(6),
@@ -325,26 +371,23 @@ const styles = StyleSheet.create({
   heartBtn: { position: 'absolute', top: vs(2), right: hs(2), width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   heartCircle: { width: ms(28), height: ms(28), borderRadius: ms(14), backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
   body: { paddingHorizontal: hs(8), paddingTop: hs(4), paddingBottom: hs(8) },
-  gridMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: ms(28),
-    marginBottom: vs(2),
+  /** Image-overlay cards start their body below the Add control's lower edge. */
+  bodyOverlay: { paddingTop: ms(12) },
+  gridPriceRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', marginBottom: vs(2) },
+  discountBadge: {
+    marginLeft: hs(4),
+    backgroundColor: semanticTint.success,
+    borderRadius: ms(4),
+    paddingHorizontal: hs(4),
+    paddingVertical: vs(1),
   },
-  unitText: {
-    flexShrink: 1,
-    marginRight: hs(6),
-    fontSize: ms(10.5),
-    fontWeight: '500',
-    color: neutral.inkMuted,
-  },
-  gridAdd: { marginLeft: 'auto', marginRight: -hs(8) },
-  gridPriceRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(2) },
+  discountBadgeText: { fontSize: ms(9.5), fontWeight: '700', color: PRICE_COLOR },
+  etaRow: { flexDirection: 'row', alignItems: 'center', gap: hs(3), marginTop: vs(3) },
+  etaText: { fontSize: ms(10), fontWeight: '500', color: neutral.inkMuted },
   gridRatingRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(2) },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(2) },
   ratingText: { fontSize: ms(11), fontWeight: '500', color: '#64748b', marginLeft: hs(3) },
-  name: { fontSize: ms(12), fontWeight: '700', color: neutral.ink, minHeight: ms(32) },
+  name: { fontSize: ms(12), fontWeight: '700', color: neutral.ink, lineHeight: ms(16), minHeight: ms(32) },
   nameSingleLine: { minHeight: 0 },
   desc: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', marginTop: vs(2) },
   priceRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(4) },

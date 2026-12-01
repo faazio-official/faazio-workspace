@@ -8,6 +8,9 @@ import SpecialDishCard from './SpecialDishCard';
 interface FeaturedDishCarouselProps {
   dishes: SpecialDish[];
   onPress?: (dish: SpecialDish) => void;
+  onAdd?: (dish: SpecialDish) => void;
+  onIncrement?: (dish: SpecialDish) => void;
+  onDecrement?: (dish: SpecialDish) => void;
 }
 
 /**
@@ -16,10 +19,21 @@ interface FeaturedDishCarouselProps {
 const FeaturedDishCarousel = memo(function FeaturedDishCarousel({
   dishes,
   onPress,
+  onAdd,
+  onIncrement,
+  onDecrement,
 }: FeaturedDishCarouselProps) {
   const renderItem = useCallback(
-    ({ item }: { item: SpecialDish }) => <SpecialDishCard dish={item} onPress={onPress} />,
-    [onPress],
+    ({ item }: { item: SpecialDish }) => (
+      <SpecialDishCard
+        dish={item}
+        onPress={onPress}
+        onAdd={onAdd}
+        onIncrement={onIncrement}
+        onDecrement={onDecrement}
+      />
+    ),
+    [onPress, onAdd, onIncrement, onDecrement],
   );
 
   return (
@@ -42,5 +56,6 @@ const styles = StyleSheet.create({
     paddingLeft: hs(12),
     paddingRight: hs(4),
     paddingBottom: vs(8),
+    gap: hs(8),
   },
 });

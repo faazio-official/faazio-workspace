@@ -3,7 +3,7 @@ import { View, ScrollView, StyleSheet } from 'react-native';
 import { hs, ms } from '@/utils/responsive';
 import { GUTTER, SPACE } from '@/theme/spacing';
 import { neutral } from '@/theme/brandTokens';
-import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { useRailCardWidth } from '@/theme/cards';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { usePricedProducts } from './common';
 import type { SectionProps } from './common';
@@ -22,6 +22,7 @@ function RecentlyViewedRailSection({
   onProductClick, quantityOf, onAddToCart, onUpdateQuantity,
 }: RecentlyViewedRailSectionProps) {
   const priced = usePricedProducts(products);
+  const railWidth = useRailCardWidth();
   return (
     <>
       <View style={styles.header}>
@@ -35,7 +36,7 @@ function RecentlyViewedRailSection({
               key={product.id}
               product={product}
               variant="rail"
-              width={PRODUCT_CARD_WIDTH}
+              width={railWidth}
               imageAspect={1}
               quantity={quantity}
               isAdded={quantity > 0}
@@ -76,5 +77,6 @@ const styles = StyleSheet.create({
     paddingLeft: GUTTER,
     paddingRight: hs(4),
     paddingBottom: SPACE.BLOCK,
+    gap: hs(8),
   },
 });

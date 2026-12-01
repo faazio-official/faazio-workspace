@@ -179,6 +179,12 @@ type Store struct {
 	Address  string `json:"address,omitempty"` // PII — auth-scoped only
 	Phone    string `json:"phone,omitempty"`   // PII
 	Hours    string `json:"hours,omitempty"`
+	// FSSAINumber is the shop's food licence — displayed on the restaurant profile, so it is public
+	// catalog data (never PII); empty when a vendor has not supplied one.
+	FSSAINumber string `json:"fssaiNumber,omitempty"`
+	// DrugLicenseNumber is the pharmacy's drug-selling licence — displayed on the medical-shop
+	// profile, so it is public catalog data (never PII); empty when not supplied (0076 is opt-in).
+	DrugLicenseNumber string `json:"drugLicenseNumber,omitempty"`
 	// Active hours (0155): the local IST window the shop accepts orders in. The customer app greys
 	// a closed shop's cards from these two clocks (StoreOpenNow holds the rule), so they are always
 	// serialized — unlike Hours, which is display text.

@@ -23,14 +23,13 @@ import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { semantic } from '@/theme/brandTokens';
 import { useRewardsStore } from '@/state/rewardsStore';
-import { resolveEarnRates } from '@/features/rewards/rewardsLogic';
-import { withRefreshToing } from '@/services/refreshToing';
 import {
-  STREAK_TARGET_DAYS,
-  STREAK_MILESTONES,
-  DISCOUNT_CARD_PERCENT,
-  COIN_REDEEM_RATE,
-} from '@data/rewards/rewards';
+  effectiveStreakDays,
+  resolveEarnRates,
+  resolveMilestones,
+} from '@/features/rewards/rewardsLogic';
+import { withRefreshToing } from '@/services/refreshToing';
+import { STREAK_TARGET_DAYS, DISCOUNT_CARD_PERCENT, COIN_REDEEM_RATE } from '@data/rewards/rewards';
 import type { RootStackParamList } from '@/navigation/types';
 import type { RewardLedgerEntry } from '@/state/rewardsStore';
 import { parentRamp } from '@/theme/brandTokens';
@@ -42,7 +41,7 @@ const LEDGER_META: Record<
   { label: string; color: string; sign: (e: RewardLedgerEntry) => string }
 > = {
   EARN: { label: 'Coins earned', color: semantic.success, sign: () => '+' },
-  REDEEM: { label: 'Coins redeemed', color: semantic.warning, sign: () => '−' },
+  REDEEM: { label: 'Offer applied · food order', color: semantic.warning, sign: () => '−' },
   EXPIRE: { label: 'Card expired', color: '#94A3B8', sign: () => '' },
   STREAK: { label: '7-day streak reward', color: '#7C3AED', sign: () => '+' },
 };
@@ -56,11 +55,16 @@ export function FaazioRewardsScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const coinBalance = useRewardsStore((s) => s.coinBalance);
   const streakCount = useRewardsStore((s) => s.streakCount);
+  const lastOrderDay = useRewardsStore((s) => s.lastOrderDay);
   const discountCard = useRewardsStore((s) => s.discountCard);
   const ledger = useRewardsStore((s) => s.ledger);
   const syncError = useRewardsStore((s) => s.syncError);
   const earnRates = useRewardsStore((s) => s.earnRates);
   const rates = resolveEarnRates(earnRates);
+  const serverMilestones = useRewardsStore((s) => s.milestones);
+  const milestones = useMemo(() => resolveMilestones(serverMilestones), [serverMilestones]);
+  const streakTarget = milestones[milestones.length - 1]?.day ?? STREAK_TARGET_DAYS;
+  const streakDays = effectiveStreakDays(streakCount, lastOrderDay, undefined, streakTarget);
   const reconcile = useRewardsStore((s) => s.reconcile);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -152,8 +156,8 @@ export function FaazioRewardsScreen({ navigation }: Props) {
         <View style={styles.card}>
           <AppText style={styles.cardTitle}>Order streak</AppText>
           <View style={styles.streakRow}>
-            {Array.from({ length: STREAK_TARGET_DAYS }).map((_, i) => {
-              const filled = i < streakCount;
+            {Array.from({ length: streakTarget }).map((_, i) => {
+              const filled = i < streakDays;
               return (
                 <View key={i} style={[styles.streakDot, filled && styles.streakDotFilled]}>
                   {filled && <Check size={ms(12)} color="#FFFFFF" strokeWidth={2} />}
@@ -162,9 +166,9 @@ export function FaazioRewardsScreen({ navigation }: Props) {
             })}
           </View>
           <AppText style={styles.streakCaption}>
-            {streakCount > 0
-              ? `${streakCount} of ${STREAK_TARGET_DAYS} days — order today to keep your streak.`
-              : `Order ${STREAK_MILESTONES[0].day} days in a row for ${STREAK_MILESTONES[0].percent}% off, ${STREAK_TARGET_DAYS} for ${DISCOUNT_CARD_PERCENT}% off.`}
+            {streakDays > 0
+              ? `${streakDays} of ${streakTarget} days — order today to keep your streak.`
+              : `Order ${milestones[0].day} days in a row for ${milestones[0].percent}% off, ${streakTarget} for ${milestones[milestones.length - 1]?.percent ?? DISCOUNT_CARD_PERCENT}% off.`}
           </AppText>
           <AppText style={styles.streakNote}>Miss a day and it resets.</AppText>
         </View>
@@ -188,7 +192,7 @@ export function FaazioRewardsScreen({ navigation }: Props) {
             <View style={styles.emptyReward}>
               <Gift size={ms(20)} color="#94A3B8" strokeWidth={2} />
               <AppText style={styles.emptyRewardText}>
-                Complete a {STREAK_TARGET_DAYS}-day streak to unlock your discount card.
+                Complete a {streakTarget}-day streak to unlock your discount card.
               </AppText>
             </View>
           )}
@@ -196,7 +200,7 @@ export function FaazioRewardsScreen({ navigation }: Props) {
 
         {/* Ledger */}
         <View style={styles.card}>
-          <AppText style={styles.cardTitle}>Activity</AppText>
+          <AppText style={styles.cardTitle}>Coins & applied offers</AppText>
           {ledger.length === 0 ? (
             <View style={styles.emptyLedger}>
               <Clock size={ms(18)} color="#CBD5E1" strokeWidth={2} />

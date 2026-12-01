@@ -2,13 +2,17 @@
 
 **App / route:** `Notifications` (`client/mobile/src/features/notifications/NotificationsScreen.tsx`)
 **Entry points:** the bell in the **My Account** header (`AccountView.tsx`, wired by `AccountScreen` /
-`YouScreen`), the bell in **My Orders** (`MyOrdersScreen.tsx`) and the bell at the right end of the
-**Home** location row (`HomeTabScreen.tsx`); also opened on a push tap.
+`YouScreen`), the bell in **My Orders** (`MyOrdersScreen.tsx`), the bell at the right end of the
+**Home** location row (`HomeTabScreen.tsx`) and the **Alerts** (bell) tab in the Pharma bottom navbar
+(`SubAppWrapper.tsx`, PHARMA preset — it opens the same inbox, where the medicals' order
+confirmations arrive as `ORDER_*` / `RX_READY` rows); also opened on a push tap.
 **Status:** Shipped
 
 ## Trigger
 
 - A bell in the My Account header (badge = server unread count) or My Orders header.
+- The **Alerts** tab in the Pharma bottom navbar (bell icon) opens the same inbox; it carries no
+  badge of its own, so the unread count is read on the inbox itself.
 - Tapping an order/Rx push notification (`notifications.outbox` row) opens the inbox; if the payload
   carries an `orderId`, the inbox routes to `MyOrders` with that order highlighted.
 

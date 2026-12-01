@@ -27,8 +27,13 @@
 ## State
 
 - `useCartStore` — add-to-cart.
+- **Home-feed Add opens the store:** on the Home hub, Mart home, Food home (Today's Special) and
+  Pharma home, tapping a card's **Add** increments the line to **1** and then opens that item's own
+  `VendorDetails` / `RestaurantProfile` / `MedicalShopDetails`, resolved from the row's `storeId`
+  (`MartDeal`/`MartEssential`/`PharmaPopularMedicine` now carry it). Rows without a store id stay a
+  safe no-op.
 - `useFavoriteStore` — favourites.
-- `useFoodFilterStore` — Food veg/non-veg filter + the Pre-order (schedule) filter (`0142`).
+- `useFoodFilterStore` — Food veg/non-veg filter.
 - `useSearchStore` — recent searches.
 - `useLocationStore` — nearby origin.
 
@@ -56,8 +61,7 @@
 - Food vendors: `fetchStores('FOOD')` + `fetchVenues('FOOD')` → `directory.stores` (FOOD delivery
   kitchens, `is_live`-filtered) ∪ `directory.dining_venues` — the restaurant grid unions both. Both
   feeds carry `instantDelivery` / `acceptsScheduledOrders` / `scheduleLeadTimeMinutes` /
-  `scheduleSlots` (`0142`); the header **Pre-order** chip filters the grid to
-  `acceptsScheduledOrders = true` and shows a dedicated empty state when it hides everything.
+  `scheduleSlots` (`0142`) for display; the Food home no longer has a **Pre-order** filter chip.
 - Menus: `fetchMenu` → `directory.menus` (`venue_id` resolves a store or a dining venue).
 - Mart, Food and Pharma use no `@data/*` substitution on a failed live read: empty/error is honest.
   Pharma's category grid shows a retryable error instead of authored rows; Food's restaurant grid,

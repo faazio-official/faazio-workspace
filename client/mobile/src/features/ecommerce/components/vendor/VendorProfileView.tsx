@@ -21,7 +21,7 @@ import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useCartStore } from '@/state/cartStore';
-import { PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH, MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH } from '@/theme/cards';
+import { useGridMetrics, useRailCardWidth } from '@/theme/cards';
 import type { CartItem } from '@/state/cartStore';
 import type { Product, StoreProfile } from '@data/types';
 import VendorHighlights from './VendorHighlights';
@@ -29,9 +29,6 @@ import VendorCategoryChips from './VendorCategoryChips';
 import { VENDOR_YELLOW, GREEN, TEXT_DARK, TEXT_LIGHT } from './theme';
 import { neutral, semantic, semanticTint } from '@/theme/brandTokens';
 import { formatRating } from '@/components/shared/format';
-
-const CARD_W = MART_GRID_CARD_WIDTH;
-const CARD_W_RAIL = PRODUCT_CARD_WIDTH;
 
 interface VendorProfileViewProps {
   vendor: StoreProfile;
@@ -73,6 +70,9 @@ export function VendorProfileView({
 }: VendorProfileViewProps) {
   const insets = useSafeAreaInsets();
   const language = useLanguageStore((s) => s.language);
+  const grid = useGridMetrics(3);
+  const railCardWidth = useRailCardWidth();
+  const cardWidth = grid.itemWidth;
   const vendorName = localizedName(vendor, language);
   // The vendor view owns its cart subscription (small tree, and the cart bar needs it reactively);
   // the parent screen stays free of it so a tap never re-renders the mart grid.
@@ -102,7 +102,7 @@ export function VendorProfileView({
     return (
       <MartProductCard
         product={p}
-        width={CARD_W}
+        width={cardWidth}
         quantity={qty}
         isAdded={qty > 0}
         onPress={() => onProductClick?.(p)}
@@ -141,8 +141,11 @@ export function VendorProfileView({
       <FlatList
         data={filteredProducts}
         keyExtractor={(item) => item.id}
-        numColumns={MART_GRID_COLUMNS}
-        columnWrapperStyle={styles.productRow}
+        numColumns={3}
+        columnWrapperStyle={[
+          styles.productRow,
+          { paddingHorizontal: grid.gutter, gap: grid.gap },
+        ]}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         onViewableItemsChanged={onViewableItemsChanged}
@@ -217,7 +220,7 @@ export function VendorProfileView({
                   product={p}
                   originalPrice={p.originalPrice}
                   variant="rail"
-                  width={CARD_W_RAIL}
+                  width={railCardWidth}
                   imageAspect={1}
                   showDescription
                   quantity={qty}
@@ -312,7 +315,7 @@ const styles = StyleSheet.create({
   },
   productRow: {
     paddingHorizontal: hs(12),
-    gap: PRODUCT_CARD_GAP,
+    gap: hs(8),
   },
   board: {
     backgroundColor: neutral.card,
@@ -434,9 +437,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   discountScroll: {
-    paddingLeft: hs(16),
+    paddingLeft: hs(12),
     paddingRight: hs(8),
     paddingBottom: vs(4),
+    gap: hs(8),
   },
   chipsWrap: {
     marginBottom: vs(16),

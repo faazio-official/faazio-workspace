@@ -13,6 +13,8 @@ export interface FoodRestaurant {
   neighborhood: string;
   offerTag?: string;
   address: string;
+  /** The seller's FSSAI food licence number (public; shown on the restaurant profile). */
+  fssaiNumber?: string;
   latitude: number;
   longitude: number;
   isFavourite: boolean;

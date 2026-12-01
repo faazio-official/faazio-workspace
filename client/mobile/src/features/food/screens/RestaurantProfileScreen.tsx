@@ -30,6 +30,7 @@ import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
 import { VendorReviewsSection } from '@/components/shared';
+import FssaiMark from '@/components/shared/FssaiMark';
 import RemoteImage from '../components/RemoteImage';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import MenuItemRow from '../components/MenuItemRow';
@@ -75,6 +76,28 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // decorative `offerTag` when there is no live coupon.
   const bestCoupon = useBestCoupon('FOOD');
 
+  // Seller identity for the footer: the list projection omits the pickup address, so this single
+  // store read fills in the seller's registered address (and FSSAI when the feed row lacks it).
+  const [sellerRecord, setSellerRecord] = useState<{ address?: string; fssaiNumber?: string }>({});
+  useEffect(() => {
+    let alive = true;
+    void gateway
+      .getStore(restaurant.id)
+      .then((store) => {
+        if (!alive || !store) return;
+        setSellerRecord({ address: store.address, fssaiNumber: store.fssaiNumber });
+      })
+      .catch(() => {
+        /* not a seller store, or offline — the footer renders blank lines instead */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [restaurant.id]);
+
+  const sellerAddress = sellerRecord.address || restaurant.address;
+  const fssaiNumber = sellerRecord.fssaiNumber || restaurant.fssaiNumber;
+
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
@@ -97,8 +120,8 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // y inside the list. Summing them at tap time (not in render) keeps them valid after the diet
   // filter relayouts the sections.
   const scrollRef = useRef<ScrollView>(null);
-  const boardY = useRef(0);
   const listY = useRef(0);
+  const stickyH = useRef(0);
   const sectionOffsets = useRef<Record<string, number>>({});
 
   const { menu: dishes, loading: menuLoading } = useRestaurantMenu(restaurant);
@@ -135,16 +158,16 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   }, [navigation, restaurant, dietFilter]);
 
   /** Menu disc → section: close the sheet, then scroll so the section title clears the pinned
-   *  toolbar. Offsets are captured from onLayout, so a filtered/empty section simply no-ops. */
+   *  search bar. Offsets are captured from onLayout, so a filtered/empty section simply no-ops. */
   const jumpToSection = useCallback(
     (title: string) => {
       setMenuSheetOpen(false);
       const offset = sectionOffsets.current[title];
       if (offset === undefined) return;
-      const y = Math.max(0, boardY.current + listY.current + offset - (insets.top + vs(56)));
+      const y = Math.max(0, listY.current + offset - stickyH.current);
       scrollRef.current?.scrollTo({ y, animated: true });
     },
-    [insets.top],
+    [],
   );
 
   const openRateVendor = useCallback(() => {
@@ -204,6 +227,18 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
+      {/* TOP BAR — laid out above the scroll view so the sticky menu bar pins beneath it. */}
+      <View style={[styles.header, { paddingTop: insets.top + vs(8) }]}>
+        <TouchableOpacity
+          style={styles.headerIconBg}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <ArrowLeft color="#fff" size={ms(20)} />
+        </TouchableOpacity>
+      </View>
+
       <ScrollView
         ref={scrollRef}
         showsVerticalScrollIndicator={false}
@@ -211,17 +246,10 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         onScroll={onScroll}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
+        stickyHeaderIndices={[1]}
       >
-        {/* Status-bar clearance — the header overlay floats above the board. */}
-        <View style={{ height: insets.top + vs(52) }} />
-
-        {/* OVERLAPPING WHITE BOARD */}
-        <View
-          style={[styles.mainBoard, styles.mainBoardFlat]}
-          onLayout={(e: LayoutChangeEvent) => {
-            boardY.current = e.nativeEvent.layout.y;
-          }}
-        >
+        {/* WHITE BOARD — store card, offers and seller info scroll away beneath the pinned bar. */}
+        <View style={[styles.mainBoard, styles.mainBoardFlat]}>
           {/* STORE INFO CARD */}
           <View style={styles.storeInfoRow}>
             <View style={styles.logoContainer}>
@@ -338,19 +366,31 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
             </>
           )}
 
-          {/* MENU SECTION HEADER */}
-          <View style={styles.menuHeaderContainer}>
+          <View style={styles.menuTitleRow}>
             <AppText style={styles.sectionTitle}>Menu</AppText>
-            <TouchableOpacity
-              style={styles.menuSearchBox}
-              onPress={openMenuSearch}
-              accessibilityRole="button"
-              accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
-            >
-              <Search color={foodTheme.textSecondary} size={ms(16)} />
-              <AppText style={styles.menuSearchPlaceholder}>{`Search in ${localizedName(restaurant, language)}`}</AppText>
-            </TouchableOpacity>
           </View>
+        </View>
+
+        {/* STICKY MENU BAR — sits under the board at rest, pins to the top once scrolled past. */}
+        <View
+          style={styles.stickyBar}
+          onLayout={(e: LayoutChangeEvent) => {
+            stickyH.current = e.nativeEvent.layout.height;
+          }}
+        >
+          <TouchableOpacity
+            style={styles.menuSearchBox}
+            onPress={openMenuSearch}
+            accessibilityRole="button"
+            accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
+          >
+            <Search color={foodTheme.textSecondary} size={ms(16)} />
+            <AppText style={styles.menuSearchPlaceholder}>{`Search in ${localizedName(restaurant, language)}`}</AppText>
+          </TouchableOpacity>
+          <View style={styles.dietToggleRow} pointerEvents="box-none">
+            <DietToggle value={dietFilter} onChange={setDietFilter} />
+          </View>
+        </View>
 
           {/* MENU — one title per cuisine section, its dishes underneath; the menu disc (bottom
               right) indexes the same sections. */}
@@ -404,33 +444,39 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
             )}
           </View>
 
-          {/* Padding for sticky footer */}
-          <View style={styles.footerPad} />
-        </View>
-      </ScrollView>
+          {/* DISCLAIMER + SELLER IDENTITY — the standing restaurant disclaimer, then the seller's
+              FSSAI licence and registered address. A seller with neither on record keeps this
+              block's lines blank instead of showing placeholders. */}
+          <View style={styles.disclaimerBlock}>
+            <AppText style={styles.disclaimerTitle}>Disclaimer</AppText>
+            <AppText style={styles.disclaimerLine}>
+              1. Restaurant decides all menu and pricing details.
+            </AppText>
+            <AppText style={styles.disclaimerLine}>
+              2. Nutritional info (if any) is approximate and can vary.
+            </AppText>
+            <AppText style={styles.disclaimerLine}>
+              3. Some assets are AI-generated to improve clarity.
+            </AppText>
 
-      {/* PINNED TOP TOOLBAR — overlays hero + scrolled content */}
-      <View style={[styles.header, { paddingTop: insets.top + vs(8) }]}>
-        <TouchableOpacity
-          style={styles.headerIconBg}
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ArrowLeft color="#fff" size={ms(20)} />
-        </TouchableOpacity>
-        <DietToggle value={dietFilter} onChange={setDietFilter} />
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={styles.headerIconBg}
-            onPress={openMenuSearch}
-            accessibilityRole="button"
-            accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
-          >
-            <Search color="#fff" size={ms(20)} />
-          </TouchableOpacity>
-        </View>
-      </View>
+            {fssaiNumber ? (
+              <View style={styles.fssaiRow}>
+                <View style={styles.fssaiMark}>
+                  <FssaiMark />
+                </View>
+                <AppText style={styles.fssaiText}>{`License No: ${fssaiNumber}`}</AppText>
+              </View>
+            ) : null}
+
+            <AppText style={styles.sellerName}>{localizedName(restaurant, language)}</AppText>
+            {sellerAddress ? (
+              <AppText style={styles.sellerAddress}>{sellerAddress}</AppText>
+            ) : null}
+          </View>
+
+        {/* Padding for the sticky cart footer */}
+        <View style={styles.footerPad} />
+      </ScrollView>
 
       {/* MENU DISC — stacks above the cart pill and opens the section index sheet */}
       {sections.length > 0 && (
@@ -487,18 +533,14 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: neutral.surfaceAlt },
   scrollContent: { paddingBottom: SPACE.LIST_BOTTOM },
   header: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: hs(12),
+    paddingBottom: vs(8),
+    backgroundColor: neutral.surfaceAlt,
   },
   headerIconBg: { backgroundColor: 'rgba(0,0,0,0.5)', padding: 8, borderRadius: 20 },
-  headerActions: { flexDirection: 'row', gap: 12 },
+  dietToggleRow: { alignSelf: 'stretch', alignItems: 'flex-start', paddingTop: vs(10) },
   mainBoard: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 32,
@@ -540,7 +582,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 8,
   },
-  ratingText: { color: '#fff', fontSize: ms(10), fontWeight: 'bold', marginRight: 2 },
+  ratingText: { color: '#fff', fontSize: ms(11), fontWeight: 'bold', marginRight: 2 },
   storeDetails: { flex: 1 },
   storeNameRow: { flexDirection: 'row', alignItems: 'center' },
   storeName: { fontSize: ms(20), fontWeight: 'bold', color: foodTheme.textPrimary },
@@ -550,7 +592,7 @@ const styles = StyleSheet.create({
   locationText: { fontSize: ms(12), color: foodTheme.textPrimary, marginLeft: 4 },
   statusRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
   openBadge: { backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
-  openText: { color: GREEN, fontSize: ms(10), fontWeight: '700' },
+  openText: { color: GREEN, fontSize: ms(11), fontWeight: '600' },
   highlightsContainer: {
     flexDirection: 'row',
     marginHorizontal: hs(16),
@@ -576,7 +618,7 @@ const styles = StyleSheet.create({
     color: foodTheme.textPrimary,
     textAlign: 'center',
   },
-  highlightSub: { fontSize: ms(10), color: foodTheme.textSecondary, textAlign: 'center', marginTop: 2 },
+  highlightSub: { fontSize: ms(11), color: foodTheme.textSecondary, textAlign: 'center', marginTop: 2 },
   offerBanner: {
     marginHorizontal: hs(16),
     marginTop: SPACE.BLOCK,
@@ -628,11 +670,18 @@ const styles = StyleSheet.create({
     marginRight: 4,
   },
   newPrice: { fontSize: ms(14), fontWeight: 'bold', color: RED },
-  menuHeaderContainer: {
+  menuTitleRow: {
     paddingHorizontal: hs(12),
     marginTop: SPACE.SECTION,
     marginBottom: 12,
-    gap: SPACE.BLOCK,
+  },
+  stickyBar: {
+    backgroundColor: foodTheme.background,
+    paddingHorizontal: hs(12),
+    paddingTop: vs(6),
+    paddingBottom: vs(10),
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: foodTheme.divider,
   },
   menuSearchBox: {
     flexDirection: 'row',
@@ -690,13 +739,41 @@ const styles = StyleSheet.create({
     elevation: 7,
   },
   menuDiscLabel: {
-    fontSize: ms(9),
-    fontWeight: '700',
+    fontSize: ms(11),
+    fontWeight: '600',
     color: foodTheme.white,
     letterSpacing: 0.3,
   },
-  productList: { paddingHorizontal: hs(16) },
+  productList: { paddingHorizontal: hs(16), backgroundColor: foodTheme.background },
   emptyText: { color: foodTheme.textSecondary, textAlign: 'center', marginVertical: 24 },
   menuLoading: { marginVertical: 24 },
+  disclaimerBlock: {
+    paddingHorizontal: hs(16),
+    paddingTop: SPACE.SECTION,
+    paddingBottom: vs(24),
+    backgroundColor: foodTheme.background,
+  },
+  disclaimerTitle: {
+    fontSize: ms(15),
+    fontWeight: '700',
+    color: foodTheme.textPrimary,
+    marginBottom: 6,
+  },
+  disclaimerLine: { fontSize: ms(13), color: foodTheme.textMuted, lineHeight: ms(19) },
+  fssaiRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(18) },
+  fssaiMark: { marginRight: hs(10) },
+  fssaiText: { fontSize: ms(13), color: foodTheme.textMuted },
+  sellerName: {
+    marginTop: vs(16),
+    fontSize: ms(14),
+    fontWeight: '700',
+    color: foodTheme.textPrimary,
+  },
+  sellerAddress: {
+    marginTop: 4,
+    fontSize: ms(13),
+    color: foodTheme.textMuted,
+    lineHeight: ms(19),
+  },
   footerPad: { height: vs(100) },
 });

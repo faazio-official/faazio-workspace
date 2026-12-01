@@ -9,13 +9,25 @@ import { ms } from '@/utils/responsive';
  * triangle-in-a-square for non-vegetarian. Screen-reader text is explicit; this is never the only
  * signal for a dietary claim.
  */
-export default function VegMark({ isVeg, showLabel = false }: { isVeg: boolean; showLabel?: boolean }) {
-  const color = isVeg ? categorical.green : categorical.brown;
+export default function VegMark({
+  isVeg,
+  showLabel = false,
+  color: colorOverride,
+  decorative = false,
+}: {
+  isVeg: boolean;
+  showLabel?: boolean;
+  /** Override the mark colour (e.g. white on a dark active pill). */
+  color?: string;
+  /** Mark is decoration inside an already-labelled control — drop its own a11y node. */
+  decorative?: boolean;
+}) {
+  const color = colorOverride ?? (isVeg ? categorical.green : categorical.brown);
   return (
     <View
       style={styles.row}
-      accessible
-      accessibilityLabel={isVeg ? 'Vegetarian' : 'Non-vegetarian'}
+      accessible={!decorative}
+      accessibilityLabel={decorative ? undefined : isVeg ? 'Vegetarian' : 'Non-vegetarian'}
     >
       <View style={[styles.box, { borderColor: color }]}>
         {isVeg ? (

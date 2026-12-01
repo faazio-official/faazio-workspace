@@ -3,6 +3,7 @@ import { View, StyleSheet, LayoutChangeEvent, TouchableOpacity } from 'react-nat
 import { AppImage } from '@/components/shared/AppImage';
 import { hs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { useGridMetrics } from '@/theme/cards';
 import { useDerivedValue, useSharedValue, runOnJS, type SharedValue } from 'react-native-reanimated';
 import { filterChips, filterFeedPools } from '@data/home/filterFeed';
 import type { FilterChipId } from '@data/home/filterFeed';
@@ -13,8 +14,6 @@ import FilterChipsRail from '@/features/home/cards/FilterChipsRail';
 import {
   SectionHeader,
   usePricedProducts,
-  HOME_GRID_CARD_WIDTH,
-  HOME_GRID_GAP,
 } from './common';
 import type { SectionProps } from './common';
 import { useBatchedFeed } from '@/hooks/useBatchedFeed';
@@ -91,6 +90,8 @@ function FilterFeedSection({
   const pool = offline ? filterFeedPools[activeChip] ?? [] : feedPool ?? [];
   const pricedPool = usePricedProducts(pool);
   const { visibleItems, hasMore, loadMore, total, visibleCount } = useBatchedFeed(pricedPool, BATCH_SIZE);
+  const grid = useGridMetrics();
+  const gridStyle = { columnGap: grid.gap, paddingHorizontal: grid.gutter };
 
   const sectionTop = useSharedValue(0);
   const sectionH = useSharedValue(0);
@@ -141,12 +142,12 @@ function FilterFeedSection({
       <SectionHeader title="Discover" />
       <FilterChipsRail chips={filterChips} activeId={activeChip} onSelect={setActiveChip} />
       {!offline && fetchState === 'loading' ? (
-        <View style={styles.grid}>
+        <View style={[styles.grid, gridStyle]}>
           {[0, 1, 2, 3, 4, 5].map((index) => (
             <SkeletonBlock
               key={index}
-              width={HOME_GRID_CARD_WIDTH}
-              height={HOME_GRID_CARD_WIDTH + ms(56)}
+              width={grid.itemWidth}
+              height={grid.itemWidth + ms(56)}
               radius={ms(14)}
             />
           ))}
@@ -160,14 +161,14 @@ function FilterFeedSection({
         </View>
       ) : (
         <>
-          <View style={styles.grid}>
+          <View style={[styles.grid, gridStyle]}>
             {visibleItems.map((product) => {
               const quantity = quantityOf?.(product.id) ?? 0;
               return (
                 <UniversalFeedCard
                   key={product.id}
                   product={product}
-                  width={HOME_GRID_CARD_WIDTH}
+                  width={grid.itemWidth}
                   imageAspect={1}
                   nameLines={2}
                   quantity={quantity}
@@ -200,8 +201,6 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    columnGap: HOME_GRID_GAP,
-    paddingHorizontal: hs(12),
   },
   stateWrap: {
     alignItems: 'center',

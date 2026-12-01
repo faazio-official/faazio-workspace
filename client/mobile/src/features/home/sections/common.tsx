@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
-import { PRODUCT_CARD_COLUMNS, PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { PRODUCT_CARD_COLUMNS } from '@/theme/cards';
 import { SPACE, GUTTER } from '@/theme/spacing';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import { ICON } from '@/theme/tokens';
@@ -14,8 +14,6 @@ import AppText from '@/components/AppText';
 
 /** Home grids are a compact 3-up layout: square images, 1-line names. */
 export const HOME_GRID_COLUMNS = PRODUCT_CARD_COLUMNS;
-export const HOME_GRID_GAP = PRODUCT_CARD_GAP;
-export const HOME_GRID_CARD_WIDTH = PRODUCT_CARD_WIDTH;
 
 export interface SectionProps {
   onLaunchSubApp: (subAppId: SubAppId) => void;

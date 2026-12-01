@@ -1,0 +1,13 @@
+diff --git a/node_modules/@react-native-community/geolocation/android/src/main/java/com/reactnativecommunity/geolocation/PlayServicesLocationManager.java b/node_modules/@react-native-community/geolocation/android/src/main/java/com/reactnativecommunity/geolocation/PlayServicesLocationManager.java
+index 423f7a5..a3d7427 100644
+--- a/node_modules/@react-native-community/geolocation/android/src/main/java/com/reactnativecommunity/geolocation/PlayServicesLocationManager.java
++++ b/node_modules/@react-native-community/geolocation/android/src/main/java/com/reactnativecommunity/geolocation/PlayServicesLocationManager.java
+@@ -168,4 +168,5 @@ public class PlayServicesLocationManager extends BaseLocationManager {
+                 callbackHolder.success(location);
+-
+-                mFusedLocationClient.removeLocationUpdates(mSingleLocationCallback);
+-                mSingleLocationCallback = null;
++                mFusedLocationClient.removeLocationUpdates(this);
++                if (mSingleLocationCallback == this) {
++                    mSingleLocationCallback = null;
++                }

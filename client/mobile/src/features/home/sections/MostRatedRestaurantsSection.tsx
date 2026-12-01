@@ -5,6 +5,9 @@ import { SPACE } from '@/theme/spacing';
 import type { StoreProfile } from '@data/types';
 import type { StoreRecord } from '@data/directory/stores';
 import NearbyRestaurantRow from '@/features/food/components/NearbyRestaurantRow';
+import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import type { LatLng } from '@/utils/distance';
+import { haversineKm } from '@/utils/distance';
 import { SectionHeader, subAppIdFor } from './common';
 import type { SectionProps } from './common';
 
@@ -21,11 +24,25 @@ interface RestaurantStore {
   categories: string[];
   rating: number;
   distance: string;
+  distanceKm?: number;
+  latitude?: number;
+  longitude?: number;
   app: StoreProfile['app'];
 }
 
-function toRow(store: RestaurantStore) {
-  const distance = parseFloat(store.distance) || 0;
+/**
+ * Straight-line km from the shopper's live fix, falling back to whatever the row carries. The
+ * SDUI store join leaves `distance` empty, so without this the rating badge stands alone.
+ */
+function rowDistanceKm(store: RestaurantStore, origin: LatLng | null): number {
+  if (origin && store.latitude && store.longitude) {
+    return haversineKm(origin, { latitude: store.latitude, longitude: store.longitude });
+  }
+  const carried = store.distanceKm ?? parseFloat(store.distance);
+  return Number.isFinite(carried) ? carried : 0;
+}
+
+function toRow(store: RestaurantStore, origin: LatLng | null) {
   return {
     id: store.id,
     name: store.name,
@@ -33,7 +50,7 @@ function toRow(store: RestaurantStore) {
     image: store.coverImage,
     cuisine: store.categories[0] ?? 'Restaurant',
     rating: store.rating,
-    distance,
+    distance: rowDistanceKm(store, origin),
     priceForTwo: 0,
     tags: [],
     dietType: 'both' as const,
@@ -41,6 +58,7 @@ function toRow(store: RestaurantStore) {
 }
 
 function MostRatedRestaurantsSection({ stores, onLaunchSubApp }: MostRatedRestaurantsSectionProps) {
+  const origin = useLiveOrigin();
   const source: RestaurantStore[] = stores ?? [];
   const topRated = [...source].sort((a, b) => b.rating - a.rating).slice(0, 3);
   // No stores → no section. An empty "Most Rated" header with a blank rail is
@@ -57,7 +75,7 @@ function MostRatedRestaurantsSection({ stores, onLaunchSubApp }: MostRatedRestau
         {topRated.map((store) => (
           <NearbyRestaurantRow
             key={store.id}
-            restaurant={toRow(store)}
+            restaurant={toRow(store, origin)}
             style={styles.railItem}
             onPress={() => onLaunchSubApp(subAppIdFor(store.app))}
           />

@@ -27,18 +27,18 @@ const TopOfferCard = memo(function TopOfferCard({ item, width, onPress }: TopOff
       activeOpacity={0.9}
     >
       <View style={styles.iconWrap}>
-        <Icon size={ms(20)} color={PHARMA_TEAL_DARK} strokeWidth={2.2} />
+        <Icon size={ms(18)} color={PHARMA_TEAL_DARK} strokeWidth={2.2} />
       </View>
-      <View style={styles.content}>
-        <AppText style={styles.title} numberOfLines={1}>
-          {item.title}
+      <AppText style={styles.title} numberOfLines={2}>
+        {item.title}
+      </AppText>
+      <AppText style={styles.subtitle} numberOfLines={2}>
+        {item.subtitle}
+      </AppText>
+      <View style={styles.codePill}>
+        <AppText style={styles.codeText} numberOfLines={1}>
+          Use code: {item.code}
         </AppText>
-        <AppText style={styles.subtitle} numberOfLines={1}>
-          {item.subtitle}
-        </AppText>
-        <View style={styles.codePill}>
-          <AppText style={styles.codeText}>Use code: {item.code}</AppText>
-        </View>
       </View>
     </TouchableOpacity>
   );
@@ -52,44 +52,43 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: '#A9D6CF',
-    borderRadius: ms(8),
-    flexDirection: 'row',
-    padding: ms(12),
-    alignItems: 'center',
+    borderRadius: ms(12),
+    padding: ms(10),
+    justifyContent: 'flex-start',
   },
   iconWrap: {
-    width: ms(40),
-    height: ms(40),
-    borderRadius: ms(20),
+    width: ms(30),
+    height: ms(30),
+    borderRadius: ms(15),
     backgroundColor: 'rgba(255,255,255,0.75)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: hs(10),
-  },
-  content: {
-    flex: 1,
+    marginBottom: vs(8),
   },
   title: {
-    fontSize: ms(13),
+    fontSize: ms(11.5),
     fontWeight: '900',
     color: PHARMA_INK,
+    lineHeight: ms(15),
   },
   subtitle: {
-    fontSize: ms(9.5),
+    fontSize: ms(9),
     fontWeight: '500',
     color: PHARMA_GREY,
     marginTop: vs(2),
+    lineHeight: ms(12),
   },
   codePill: {
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     backgroundColor: PHARMA_TEAL,
     borderRadius: ms(5),
-    paddingHorizontal: hs(7),
+    paddingHorizontal: hs(6),
     paddingVertical: vs(2),
     marginTop: vs(6),
   },
   codeText: {
-    fontSize: ms(8.5),
+    fontSize: ms(8),
     fontWeight: '800',
     color: '#FFFFFF',
   },

@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useRef } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { hs, vs } from '@/utils/responsive';
-import { MART_GRID_CARD_WIDTH, MART_GRID_COLUMNS, PRODUCT_CARD_GAP } from '@/theme/cards';
+import { useRailCardWidth } from '@/theme/cards';
 import type { MartDeal } from '../../types';
 import MartSectionHeader from './MartSectionHeader';
 import MartDealCard from './MartDealCard';
@@ -31,6 +31,7 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
   onItemView,
 }: DealsOfDayRailProps) {
   const language = useLanguageStore((s) => s.language);
+  const cardWidth = useRailCardWidth();
   const viewedRef = useRef(false);
   useEffect(() => {
     if (viewedRef.current || deals.length === 0) return;
@@ -38,34 +39,37 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
     deals.forEach((deal) => onItemView?.(deal));
   }, [deals, onItemView]);
 
-  const renderItem = useCallback(
-    ({ item }: { item: MartDeal }) => (
+  const renderCard = useCallback(
+    (item: MartDeal) => (
       <MartDealCard
+        key={item.id}
         image={item.imageUrl}
         name={localizedName(item, language)}
         price={item.price}
         originalPrice={item.originalPrice}
         unit={item.size}
-        width={MART_GRID_CARD_WIDTH}
+        width={cardWidth}
         quantity={quantityOf?.(item.id) ?? 0}
         onPress={() => onDealPress?.(item)}
         onAdd={onAdd ? () => onAdd(item) : undefined}
         onIncrement={onIncrement ? () => onIncrement(item.id) : undefined}
         onDecrement={onDecrement ? () => onDecrement(item.id) : undefined}
-        style={styles.gridCard}
       />
     ),
-    [onDealPress, language, quantityOf, onAdd, onIncrement, onDecrement],
+    [onDealPress, language, cardWidth, quantityOf, onAdd, onIncrement, onDecrement],
   );
 
   return (
     <View style={styles.wrap}>
       <MartSectionHeader title="Deals of the Day" onViewAll={onViewAll} />
-      <View style={styles.grid}>
-        {deals.map((item) => (
-          <View key={item.id}>{renderItem({ item })}</View>
-        ))}
-      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.scroll}
+        testID="deals-of-day-rail"
+      >
+        {deals.map(renderCard)}
+      </ScrollView>
     </View>
   );
 });
@@ -76,14 +80,9 @@ const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  scroll: {
     paddingHorizontal: hs(12),
-    columnGap: PRODUCT_CARD_GAP,
-    rowGap: vs(8),
-  },
-  gridCard: {
-    marginRight: 0,
+    paddingBottom: vs(4),
+    gap: hs(8),
   },
 });

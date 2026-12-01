@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, FlatList, TouchableOpacity, Dimensions, ActivityIndicator, type ListRenderItemInfo } from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, type ListRenderItemInfo } from 'react-native';
 import { ArrowLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH, MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH } from '@/theme/cards';
+import { useGridMetrics, useRailCardWidth, MART_GRID_COLUMNS } from '@/theme/cards';
 import AppText from '@/components/AppText';
 import type { Product } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
@@ -21,9 +21,6 @@ import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
 
-const CARD_GAP = hs(12);
-const SCREEN_W = Dimensions.get('window').width;
-const GRID_CARD_W = (SCREEN_W - hs(32) - CARD_GAP) / 2;
 /**
  * Deals landing page — one page, four entry modes:
  * - `campaign`: a brand campaign's full product grid (from the Home "Deals of the
@@ -40,12 +37,14 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const isListMode = mode === 'martDeals' || mode === 'martEssentials';
-  // Daily Essentials mirrors the dense Mart grid: 4-up, square images, 2-line
-  // names, no rating badge, no add control. Deals keeps its 2-up shopping grid.
+  // Both modes share the Mart 3-up grid: square images, 2-line names. Daily Essentials keeps no
+  // rating badge and no add control.
   const isEssentialsGrid = mode === 'martEssentials';
-  const columns = isEssentialsGrid ? MART_GRID_COLUMNS : 2;
-  const gridGap = isEssentialsGrid ? PRODUCT_CARD_GAP : CARD_GAP;
-  const gridCardW = isEssentialsGrid ? MART_GRID_CARD_WIDTH : GRID_CARD_W;
+  const columns = MART_GRID_COLUMNS;
+  const grid = useGridMetrics(columns);
+  const railWidth = useRailCardWidth();
+  const gridGap = grid.gap;
+  const gridCardW = grid.itemWidth;
 
   // Local campaign fixture is the explicit offline shell only; while the gateway is enabled the
   // server-backed drill-in below is the sole origin. It is never used as an error fallback.
@@ -298,7 +297,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         <MartProductCard
           key={product.id}
           product={product as unknown as Product}
-          width={PRODUCT_CARD_WIDTH}
+          width={railWidth}
           variant="rail"
           imageAspect={1}
           showAdLabel

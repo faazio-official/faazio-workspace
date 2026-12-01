@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, Dimensions, TouchableOpacity, FlatList } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, FlatList } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { MART_GRID_CARD_WIDTH } from '@/theme/cards';
+import { MART_GRID_COLUMNS, useGridMetrics } from '@/theme/cards';
 import { neutral } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
+import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import { useCartStore } from '@/state/store';
 import type { Product, StoreProfile } from '@data/types';
 import type { RootStackParamList } from '@/navigation/types';
@@ -34,8 +35,6 @@ import LocalVendorRail from './components/mart-home/LocalVendorRail';
 import SponsoredRail from '@/components/shared/SponsoredRail';
 import { VendorProfileView } from './components/vendor';
 
-const SCREEN_W = Dimensions.get('window').width;
-
 interface FaMartScreenProps {
   searchQuery?: string;
   onProductClick?: (product: any) => void;
@@ -58,8 +57,6 @@ interface FaMartScreenProps {
  * `catalog.products` filtered by `store_id` + `status = ACTIVE`). The local empty fallback keeps the
  * drill-in renderable offline; the server is the origin.
  */
-const CARD_GAP = hs(12);
-const CARD_W = (SCREEN_W - hs(32) - CARD_GAP) / 2;
 
 export function FaMartScreen({
   searchQuery = '',
@@ -72,6 +69,7 @@ export function FaMartScreen({
   contentBottomInset = 0,
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
+  const grid = useGridMetrics(MART_GRID_COLUMNS);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   /**
@@ -84,6 +82,7 @@ export function FaMartScreen({
     [],
   );
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const handleOpenYou = useCallback(() => navigation.navigate('You'), [navigation]);
   // Hide the Mart sub-app bottom nav while its feed scrolls, mirroring the hub header.
   const onNavScroll = useNavBarScrollHandler();
 
@@ -247,22 +246,29 @@ export function FaMartScreen({
         app: 'MART',
         storeId: vendor?.id,
       });
+      // Adding from a feed/search card (not already inside a vendor page) opens that vendor.
+      const storeId = product.storeId;
+      if (!vendor && storeId) {
+        navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
+      }
     },
-    [addToCart, vendor?.id],
+    [addToCart, navigation, vendor],
   );
 
   const handleDealAdd = useCallback(
     (deal: MartDeal) => {
       addToCart(deal.id, deal.name, deal.price, 'mart', undefined, undefined, undefined, undefined, { app: 'MART' });
+      if (deal.storeId) navigation.navigate('VendorDetails', { storeId: deal.storeId, app: 'FA_MART' });
     },
-    [addToCart],
+    [addToCart, navigation],
   );
 
   const handleEssentialAdd = useCallback(
     (item: MartEssential) => {
       addToCart(item.id, item.name, item.price, item.emoji, undefined, undefined, undefined, undefined, { app: 'MART' });
+      if (item.storeId) navigation.navigate('VendorDetails', { storeId: item.storeId, app: 'FA_MART' });
     },
-    [addToCart],
+    [addToCart, navigation],
   );
 
   // Section nodes keyed by the registry id; the paid/organic order comes from MART_FEED_SECTIONS
@@ -276,6 +282,11 @@ export function FaMartScreen({
         layout="grid"
         onProductClick={onProductClick}
         addToCart={addToCart}
+        onAdded={(product) => {
+          if (product.storeId) {
+            navigation.navigate('VendorDetails', { storeId: product.storeId, app: 'FA_MART' });
+          }
+        }}
         quantityOf={quantityOf}
         onIncrement={(id) => void updateQuantity(id, 1)}
         onDecrement={(id) => void updateQuantity(id, -1)}
@@ -284,7 +295,7 @@ export function FaMartScreen({
           <MartProductCard
             key={product.id}
             product={product as unknown as Product}
-            width={MART_GRID_CARD_WIDTH}
+            width={grid.itemWidth}
             variant="grid2"
             imageAspect={1}
             showAdLabel
@@ -311,16 +322,19 @@ export function FaMartScreen({
       />
     ),
     essentials: (
-      <DailyEssentialsRail
-        items={pricedEssentials}
-        onItemPress={handleEssentialPress}
-        onViewAll={handleViewAllEssentials}
-        quantityOf={quantityOf}
-        onAdd={handleEssentialAdd}
-        onIncrement={(id) => void updateQuantity(id, 1)}
-        onDecrement={(id) => void updateQuantity(id, -1)}
-        onItemView={handleEssentialView}
-      />
+      <>
+        <CoinsPromoBanners onOpenYou={handleOpenYou} />
+        <DailyEssentialsRail
+          items={pricedEssentials}
+          onItemPress={handleEssentialPress}
+          onViewAll={handleViewAllEssentials}
+          quantityOf={quantityOf}
+          onAdd={handleEssentialAdd}
+          onIncrement={(id) => void updateQuantity(id, 1)}
+          onDecrement={(id) => void updateQuantity(id, -1)}
+          onItemView={handleEssentialView}
+        />
+      </>
     ),
   };
 
@@ -339,7 +353,7 @@ export function FaMartScreen({
     ({ item }: { item: Product }) => (
       <MartProductCard
         product={item}
-        width={CARD_W}
+        width={grid.itemWidth}
         onPress={() => onProductClick?.(item)}
         onAdd={() => handleAddProduct(item)}
         onIncrement={() => updateQuantity(item.id, 1)}
@@ -383,12 +397,12 @@ export function FaMartScreen({
         <FlatList
           data={searchResults}
           keyExtractor={(item) => item.id}
-          numColumns={2}
+          numColumns={MART_GRID_COLUMNS}
           contentContainerStyle={[
             styles.productGrid,
             { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
           ]}
-          columnWrapperStyle={styles.productRow}
+          columnWrapperStyle={[styles.productRow, { gap: grid.gap }]}
           showsVerticalScrollIndicator={false}
           renderItem={renderProductItem}
           onViewableItemsChanged={onViewableItemsChanged}
@@ -505,9 +519,7 @@ const styles = StyleSheet.create({
     padding: hs(16),
     paddingBottom: SPACE.LIST_BOTTOM,
   },
-  productRow: {
-    gap: CARD_GAP,
-  },
+  productRow: {},
   emptyWrap: {
     paddingTop: vs(60),
     alignItems: 'center',

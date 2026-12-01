@@ -219,7 +219,6 @@ export const TAMIL_UI: Record<string, string> = {
   'No pharmacy orders yet': 'இன்னும் மருந்தக ஆர்டர்கள் இல்லை',
   'No specials available right now.': 'இப்போது சிறப்பு உணவுகள் இல்லை.',
   'No discounted dishes right now': 'இப்போது தள்ளுபடி உணவுகள் இல்லை',
-  'No pre-order restaurants': 'முன்பதிவு உணவகங்கள் இல்லை',
   'No activity yet — place an order to earn coins.': 'இன்னும் செயல்பாடு இல்லை — நாணயங்களைப் பெற ஒரு ஆர்டர் செய்யுங்கள்.',
   'No notifications yet': 'இன்னும் அறிவிப்புகள் இல்லை',
   'No saved addresses yet': 'இன்னும் சேமித்த முகவரிகள் இல்லை',
@@ -270,9 +269,6 @@ export const TAMIL_UI: Record<string, string> = {
   // Food
   'Restaurants': 'உணவகங்கள்',
   'Most Rated Restaurants': 'அதிக மதிப்பீடு பெற்ற உணவகங்கள்',
-  'Only restaurants accepting pre-orders': 'முன்பதிவு ஏற்கும் உணவகங்கள் மட்டும்',
-  'Pre-order': 'முன்பதிவு',
-  'Turn off Pre-order to see all restaurants.': 'அனைத்து உணவகங்களையும் பார்க்க முன்பதிவை அணைக்கவும்.',
   'Loading menu': 'மெனு ஏற்றப்படுகிறது',
   'Could not load dishes': 'உணவுகளை ஏற்ற முடியவில்லை',
   'Could not load restaurants': 'உணவகங்களை ஏற்ற முடியவில்லை',

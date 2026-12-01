@@ -30,7 +30,9 @@
 - **Discount-streak card:** sits directly on the hero artwork (no dark wash). The streak row shows
   five larger flames for the first five days, then the 6th and 7th slots as big `5%` and `10%`
   milestone numbers — per-flame percentage captions are gone. The `n/7` counter, current/next reward
-  headline, FaazioCoins chip and **Order now** pill follow below.
+  headline and FaazioCoins chip follow below, then the footer row: the gold-outline **My coins** pill
+  (opens FaazioRewards for the balance and applied-offers history) on the left and the **Order now**
+  pill (returns to the Home tab) beside it.
 - **Guest mode:** when `useAuthStore.isAuthenticated` is false the page renders a "Sign in to
   Faazio" card, gated Orders / Favourites / FaazioCoins rows, and the Preferences (Language) row.
   Account nav (`GET /account-nav`), live rewards/notification data, addresses and logout are not

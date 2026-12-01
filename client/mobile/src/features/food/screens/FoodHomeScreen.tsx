@@ -17,6 +17,7 @@ import { useFoodFilterStore } from '@/state/foodFilterStore';
 import { venueMatches, dishMatches } from '../utils/dietFilter';
 import { dishMatchesQuery } from '../utils/foodSearch';
 import FoodHeader from '../components/FoodHeader';
+import FoodDietBar from '../components/FoodDietBar';
 import FoodCategoryRail from '../components/FoodCategoryRail';
 import SectionHeader from '../components/SectionHeader';
 import FeaturedDishCarousel from '../components/FeaturedDishCarousel';
@@ -45,11 +46,12 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
  */
 export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
+  const addToCart = useCartStore((s) => s.addToCart);
+  const updateQuantity = useCartStore((s) => s.updateQuantity);
   const [activeTab, setActiveTab] = useState<FoodTab>('Home');
   const [searchQuery, setSearchQuery] = useState('');
   const scrollY = useSharedValue(0);
   const dietFilter = useFoodFilterStore((s) => s.dietFilter);
-  const scheduleOnly = useFoodFilterStore((s) => s.scheduleOnly);
   const districtCode = useServiceabilityStore((s) => s.districtCode);
   // Published SDUI layout for this district (PAN_INDIA when null). Null payload = no layout,
   // and the home keeps its own paid hero + untinted header.
@@ -113,6 +115,46 @@ export function FoodHomeScreen({ navigation }: Props) {
   const openSearch = useCallback(
     (query?: string) => navigation.navigate('Search', query ? { initialQuery: query } : undefined),
     [navigation],
+  );
+
+  /** Add a "Today's Special" dish (increments to 1) and open that dish's restaurant profile. */
+  const addDishAndOpen = useCallback(
+    (dish: SpecialDish) => {
+      const restaurantId = dish.restaurantId;
+      void addToCart(
+        dish.id,
+        dish.dishName,
+        dish.price,
+        'dining',
+        restaurantId,
+        undefined,
+        undefined,
+        undefined,
+        restaurantId ? { app: 'FOOD', storeId: restaurantId } : { app: 'FOOD' },
+      );
+      if (!restaurantId) return;
+      const known = feed?.restaurants.find((r) => r.id === restaurantId);
+      if (known) {
+        openRestaurant(known);
+        return;
+      }
+      void gateway
+        .getStore(restaurantId)
+        .then((store) => {
+          if (store) openRestaurant(storeToRestaurant(store));
+        })
+        .catch(() => {});
+    },
+    [addToCart, feed, openRestaurant],
+  );
+
+  const incrementDish = useCallback(
+    (dish: SpecialDish) => void updateQuantity(dish.id, 1),
+    [updateQuantity],
+  );
+  const decrementDish = useCallback(
+    (dish: SpecialDish) => void updateQuantity(dish.id, -1),
+    [updateQuantity],
   );
 
   const openMindSearch = useCallback((item: FoodType) => openSearch(item.name), [openSearch]);
@@ -189,6 +231,8 @@ export function FoodHomeScreen({ navigation }: Props) {
             onVenue={(venue) => void openVenue((venue as { id: string }).id)}
           />
         </Animated.View>
+        {/* All / Veg / Non-Veg filter under the hero banner (moved out of the header). */}
+        <FoodDietBar />
         {/* Plain (non-animated) block: a layout entry inside the FlashList header starts the rail
             offset under the hero at opacity 0 and leaves it invisible if that entry is interrupted. */}
         <View style={styles.categoryRailWrap}>
@@ -200,7 +244,13 @@ export function FoodHomeScreen({ navigation }: Props) {
               <SectionHeader title={searching ? 'Dishes' : "Today's Special Near You"} />
             </View>
             {specials.length > 0 ? (
-              <FeaturedDishCarousel dishes={specials} onPress={openDishProduct} />
+              <FeaturedDishCarousel
+                dishes={specials}
+                onPress={openDishProduct}
+                onAdd={addDishAndOpen}
+                onIncrement={incrementDish}
+                onDecrement={decrementDish}
+              />
             ) : feed.specials.length === 0 ? (
               <View style={styles.sectionEmpty}>
                 <AppText style={styles.emptySub}>No specials available right now.</AppText>
@@ -222,6 +272,9 @@ export function FoodHomeScreen({ navigation }: Props) {
     feed,
     dietFilter,
     openDishProduct,
+    addDishAndOpen,
+    incrementDish,
+    decrementDish,
     openMindSearch,
     goBack,
     openVenue,
@@ -250,21 +303,13 @@ export function FoodHomeScreen({ navigation }: Props) {
     );
   }
 
-  const restaurants = feed.restaurants.filter(
-    (r) => venueMatches(dietFilter, r) && (!scheduleOnly || r.acceptsScheduledOrders),
-  );
+  const restaurants = feed.restaurants.filter((r) => venueMatches(dietFilter, r));
 
   // Honest empty state: the server authoritatively lists no vendors (all delisted / state-filtered)
-  // and no filter is hiding anything — don't fall back to stale fixture restaurants. A schedule
-  // filter that hides everything gets its own copy so the user knows which chip to switch off.
+  // and no filter is hiding anything — don't fall back to stale fixture restaurants.
   const gridEmpty =
     restaurants.length > 0 ? undefined
-    : scheduleOnly && feed.restaurants.length > 0 ? (
-      <View style={styles.emptyState}>
-        <AppText style={styles.emptyTitle}>No pre-order restaurants</AppText>
-        <AppText style={styles.emptySub}>Turn off Pre-order to see all restaurants.</AppText>
-      </View>
-    ) : feed.vendorsAuthoritative && feed.restaurants.length === 0 ? (
+    : feed.vendorsAuthoritative && feed.restaurants.length === 0 ? (
       <View style={styles.emptyState}>
         <AppText style={styles.emptyTitle}>No restaurants available right now</AppText>
         <AppText style={styles.emptySub}>Please check back soon.</AppText>

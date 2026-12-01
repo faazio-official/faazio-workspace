@@ -179,6 +179,28 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
     };
   }, [localStore, route.params.storeId]);
   const store = localStore ?? fetchedStore;
+  // Seller identity for the footer: the list projection omits the pickup address (PII), so this
+  // single-store read fills it in (and the licence when the list row lacks it) — same pattern as
+  // RestaurantProfileScreen. A missing record simply renders the footer's identity lines blank.
+  const [sellerRecord, setSellerRecord] = useState<{ address?: string; drugLicenseNumber?: string }>({});
+  useEffect(() => {
+    if (!localStore) return;
+    let alive = true;
+    void gateway
+      .getStore(localStore.id)
+      .then((row) => {
+        if (!alive || !row) return;
+        setSellerRecord({ address: row.address, drugLicenseNumber: row.drugLicenseNumber });
+      })
+      .catch(() => {
+        /* offline / not a seller store — keep the footer without the extra lines */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [localStore]);
+  const storeAddress = sellerRecord.address || store?.address;
+  const drugLicenseNumber = sellerRecord.drugLicenseNumber || store?.drugLicenseNumber;
   // Canonical store inventory: server `GET /stores/{id}/products` with approved festival discounts
   // overlaid (same hook the Mart vendor drill-in uses) — the local `@data` pool is the offline fallback.
   const { products, loading: productsLoading } = useVendorProducts(route.params.storeId);
@@ -294,6 +316,29 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
             )}
           </View>
         }
+        ListFooterComponent={
+          <View style={styles.disclaimerBlock}>
+            <AppText style={styles.disclaimerTitle}>Disclaimer</AppText>
+            <AppText style={styles.disclaimerLine}>
+              1. Medical store decides medicine availability and pricing.
+            </AppText>
+            <AppText style={styles.disclaimerLine}>
+              2. Prescription medicines are dispensed only against a valid prescription.
+            </AppText>
+            <AppText style={styles.disclaimerLine}>
+              3. Medicine information here is not a substitute for professional medical advice.
+            </AppText>
+            {drugLicenseNumber ? (
+              <View style={styles.licenseRow}>
+                <AppText style={styles.licenseText}>{`Drug License No: ${drugLicenseNumber}`}</AppText>
+              </View>
+            ) : null}
+            <AppText style={styles.disclaimerStoreName}>{localizedName(store, language)}</AppText>
+            {storeAddress ? (
+              <AppText style={styles.disclaimerAddress}>{storeAddress}</AppText>
+            ) : null}
+          </View>
+        }
         contentContainerStyle={[styles.listContent, { paddingBottom: vs(96) }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -378,6 +423,33 @@ const styles = StyleSheet.create({
   productsTitle: { fontSize: ms(14), fontWeight: '600', color: PHARMA_INK },
   productsCount: { fontSize: ms(12), fontWeight: '500', color: neutral.inkMuted },
   listContent: { paddingTop: vs(2) },
+  disclaimerBlock: {
+    paddingHorizontal: hs(16),
+    paddingTop: SPACE.SECTION,
+    paddingBottom: vs(24),
+    backgroundColor: neutral.card,
+  },
+  disclaimerTitle: {
+    fontSize: ms(15),
+    fontWeight: '600',
+    color: PHARMA_INK,
+    marginBottom: 6,
+  },
+  disclaimerLine: { fontSize: ms(13), color: neutral.inkMuted, lineHeight: ms(19) },
+  licenseRow: { flexDirection: 'row', alignItems: 'center', gap: hs(8), marginTop: vs(18) },
+  licenseText: { flex: 1, fontSize: ms(13), color: neutral.inkMuted },
+  disclaimerStoreName: {
+    marginTop: vs(16),
+    fontSize: ms(14),
+    fontWeight: '700',
+    color: PHARMA_INK,
+  },
+  disclaimerAddress: {
+    marginTop: 4,
+    fontSize: ms(13),
+    color: neutral.inkMuted,
+    lineHeight: ms(19),
+  },
   emptyProducts: { alignItems: 'center', paddingVertical: SPACE.LIST_BOTTOM, paddingHorizontal: hs(24) },
   emptyTitle: { fontSize: ms(14), fontWeight: '600', color: PHARMA_INK },
   emptySub: { marginTop: vs(5), fontSize: ms(12), fontWeight: '500', textAlign: 'center', color: neutral.inkMuted },

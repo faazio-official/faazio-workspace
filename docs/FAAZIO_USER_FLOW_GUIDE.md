@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.75 |
+| Version | 1.93 |
 | Date | 1 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -353,13 +353,13 @@ flowchart TD
 |---|---|---|
 | Ad banner | Rotating promotional banners (Home/Mart/Food/Pharma) | Banner → sub-app |
 | Hot brand deals | Brand campaign cards | Campaign → Deals landing |
-| Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → Cart; card → Product detail |
-| Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | Product → Product detail |
+| Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's vendor/restaurant/medical page; card → Product detail |
+| Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | **Add** → line shows 1, then opens the item's store page; product → Product detail |
 | Most rated dining | Top restaurants | Restaurant → Food profile |
-| Recently viewed — Mart / Food / Pharma | Continue-where-you-left-off rails (unit + **Add**, price, name) | **Add** → Cart; card → Product detail |
-| Nearby offers | Local offers rail (unit + **Add**, price, name) | **Add** → Cart; card → Product detail |
-| Men / Women / Children / Hair & skin | 3-column product grids (unit + **Add** under the image, price, name) | **Add** → Cart; card → Product detail |
-| Filter feed | Chip-filtered 3-column product feed (unit + **Add** under the image, price, name) | **Add** → Cart; card → Product detail |
+| Recently viewed — Mart / Food / Pharma | Continue-where-you-left-off rails (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
+| Nearby offers | Local offers rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
+| Men / Women / Children / Hair & skin | 3-column product grids (unit + **Add** under the image, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
+| Filter feed | Chip-filtered 3-column product feed (unit + **Add** under the image, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
 
 ### Home header controls
 
@@ -397,6 +397,7 @@ flowchart TD
   MART["Mart home"]
   FOOD["Food stack"]
   PHARMA["Pharma home"]
+  NOTIFBOX["Notifications inbox<br/>(medical order confirmations)"]
 
   HOME -->|"Mart button"| MART
   HOME -->|"Food button"| FOOD
@@ -421,6 +422,7 @@ flowchart TD
   PHARMA -->|"Medical shop"| MSHOP["Medical shop details"]
   PHARMA -->|"Prescription"| RX["Prescription flow"]
   PHARMA -->|"Blood donor"| BLOOD["Blood donor flow"]
+  PHARMA -->|"Alerts (bell tab)"| NOTIFBOX
   PHCAT -->|"Product"| PD
 ```
 
@@ -430,7 +432,9 @@ flowchart TD
 |---|---|---|
 | **Mart** | Search, category tabs, vendor rail, deals rail, product cards, add-to-bag | Vendor details, Deals landing, Product detail, Cart |
 | **Food** | Search, cuisine/category rail, restaurant cards, menu, offers | Restaurant profile/menu/offers, Product detail, restaurant-scoped Cart |
-| **Pharma** | Category chips, shop list, previous pharma orders, **Prescription**, **Blood donor** | Medical shop, Prescription flow, Blood donor, Product detail |
+| **Pharma** | Category chips, shop list, previous pharma orders, **Prescription**, **Blood donor**, bottom-navbar **Alerts** (bell) | Medical shop, Prescription flow, Blood donor, Product detail, Notifications inbox |
+
+> **Add on every home feed (Home hub, Mart, Food, Pharma):** tapping **Add** increments the line to **1** and, in the same tap, opens that item's own **vendor / restaurant / medical-shop details** page. The **Upload Prescription** floating pill on Pharma home is stacked above the floating bottom navbar (and above the cart pill when one is showing) so it is never hidden.
 
 ---
 
@@ -472,6 +476,7 @@ flowchart TD
 | Control | Action | Destination |
 |---|---|---|
 | Header search bar (themed or plain) | Type a dish or restaurant name — the **Today's Special Near You** rail (retitled **Dishes** while searching) and the **Restaurants** grid below filter live by name/cuisine/address in English and Tamil; **✕** clears | Same screen (filtered dish rail + grid) |
+| **Today's Special** dish card **Add** | Add the dish (line shows 1), then open that dish's restaurant | Restaurant profile |
 | Search field **mic** (server-backed search: Home hub, Mart, Food, Pharma) | Speak a dish or product name; the mic becomes a stop square while listening. Up to three recognizer alternatives are sent to `GET /search/voice` (English/Tamil, native aliases), then the field fills with the best match and the results update. Errors show an inline banner and keep keyboard search working | Same screen (voice results) |
 | SDUI hero **Order Now** (`faazio://food/offers/<CODE>`) | Apply the campaign coupon | Cart with the code prefilled |
 | SDUI hero when the window ends | `SWAP_TO_FALLBACK` cross-fades to the payload's fallback hero; `LOCK_OVERLAY` dims it, shows "Offer ended" and disables the tap | Same screen |
@@ -496,6 +501,18 @@ flowchart TD
 | Product card | Open product | Product detail |
 | **View All** (discounts) | Open all discounted items | Deals landing |
 | **Rate** store | Open rating form | Rate vendor |
+
+The restaurant profile ends with a **Disclaimer** block (menu/pricing decided by the restaurant,
+nutrition approximate, some assets AI-generated), then the seller's **FSSAI Licence No** and its
+registered pickup address under the restaurant name — each seller's own values; a seller with none
+on file shows no licence/address line.
+
+The **medical shop details** page ends with the same kind of footer, in Pharma's own words: the store
+(not Faazio) decides availability and pricing, prescription medicines need a valid prescription, and
+the copy is not medical advice. When the pharmacy's store record carries one, its **Drug License No**
+appears there with the store name and registered address; a pharmacy with no licence on file shows
+the block without that line. Like the restaurant's FSSAI number, the drug-licence number is public
+business data returned by the public store read (never customer PII).
 
 ### Product detail
 
@@ -720,7 +737,9 @@ flowchart TD
 | Coins balance card | Shows balance and the earn/redeem rate; no explainer sheet (the 'i' button was removed) |
 | Streak strip | Shows progress across the streak target |
 | Discount card | Unlocked after a full streak |
-| Ledger row | Shows earned / redeemed coins |
+| Ledger row | Shows earned / redeemed coins; a spend reads **Offer applied · food order** |
+| **My coins** pill (You page) | Sits left of **Order now** on the streak card and opens FaazioRewards (coins + applied-offers history) |
+| Coins promo cards (Home, Mart, Pharma) | Two deep-navy cards with gold coins above "Daily Essentials" (Home, Mart) and "Health essentials" (Pharma); **Earn Faazio Coins / Get food offers** and **Win Streak / Get offers** both open the You tab's streak page |
 
 Rules shown to the user: earn coins per spend, redeem in whole rupees at checkout, streak-based discount card.
 
@@ -761,7 +780,7 @@ sheet.
 
 "**My Account**" is built from a server-driven menu. The tree below reflects the signed-in catalog. A guest sees a **Sign in to Faazio** card plus **Orders**, **Favourites** and **FaazioCoins** rows; tapping any of them opens Login and resumes at that screen after sign-in. Preferences (Language) stays available.
 
-The page opens on a burgundy-and-gold hero band (artwork backdrop): a back button and the bell on the top row, then the identity block (avatar initial, name capped at 22 characters with a trailing ellipsis, phone/email, and the white **Edit** pill pinned to the right edge of the row — it opens My Profile) and the **discount-streak card** — gold ticket art sitting directly on the artwork (no brown wash), five larger flames followed by the 6th slot as a big `5%` and the 7th as a big `10%` (no percentage captions under the flames), the `n/7` counter, the reward headline (the unlocked milestone, or the next one while climbing), the FaazioCoins balance chip (opens FaazioRewards) and the **Order now** pill (returns to the Home tab). Everything below the band is the usual light settings canvas. The band carries no "My Account" title; the name is the band's heading. Guests see no identity block, so no Edit pill.
+The page opens on a burgundy-and-gold hero band (artwork backdrop): a back button and the bell on the top row, then the identity block (avatar initial, name capped at 22 characters with a trailing ellipsis, phone/email, and the white **Edit** pill pinned to the right edge of the row — it opens My Profile) and the **discount-streak card** — gold ticket art sitting directly on the artwork (no brown wash), five larger flames followed by the 6th slot as a `5%` and the 7th as a `10%` milestone (smaller labels, no percentage captions under the flames), the `n/7` counter, the reward headline (the unlocked milestone, or the next one while climbing), the FaazioCoins balance chip (opens FaazioRewards) and, on its left, the **My coins** pill (gold outline, opens FaazioRewards for the coins balance and the applied-offers history), followed by the **Order now** pill (returns to the Home tab). The counter and the lit flames read the same live server streak (the page reconciles `/rewards` on focus), so a missed day shows `0/7` with no flame. Everything below the band is the usual light settings canvas. The band carries no "My Account" title; the name is the band's heading. Guests see no identity block, so no Edit pill.
 
 ```mermaid
 flowchart TD
@@ -770,6 +789,7 @@ flowchart TD
   ACC --> EDIT["Edit pill (white, far right)<br/>UserDetails"]
   ACC --> BELL["Bell<br/>Notifications"]
   ACC --> COINS["FaazioCoins chip on streak card<br/>Open FaazioRewards"]
+  ACC --> MYCOINS["My coins pill, left of Order now<br/>Open FaazioRewards (applied offers)"]
   ACC --> ORDER["Order now on streak card<br/>Home tab"]
   ACC --> G1["Profile settings"]
   ACC --> G2["Privacy and security"]
@@ -1441,7 +1461,7 @@ flowchart LR
 | 24 | Favourites | All/Mart/Food/Pharma, sort, heart, product |
 | 25 | FaazioRewards | Coins balance (no 'i' sheet), ledger, discount card |
 | 26 | Notifications | Notification rows |
-| 27 | My Account | Burgundy hero band (no title — name is the heading, white Edit pill at the far right of the identity row, bell, identity, discount-streak card with Order now), all menu rows, Log out (guest: Sign in card + gated Orders/Favourites/Coins rows) |
+| 27 | My Account | Burgundy hero band (no title — name is the heading, white Edit pill at the far right of the identity row, bell, identity, discount-streak card with **My coins** + Order now), all menu rows, Log out (guest: Sign in card + gated Orders/Favourites/Coins rows) |
 | 28 | My Profile | Profile rows / edit |
 | 29 | Addresses | Deliver here, Edit, Delete, tag, pin, default, Save |
 | 30 | Language (profile) | English, Tamil, Save |
@@ -1541,6 +1561,18 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.93 | 1 Dec 2026 | **Coins promo banners on Home, Mart and Pharma, and a My coins pill on the You page.** A new `CoinsPromoBanners` pair (deep-navy plate, gold coins, stars) sits above **Daily Essentials** on Home and Mart and above **Health essentials** on Pharma: **Earn Faazio Coins / Get food offers** and **Win Streak / Get offers** both open the You tab's streak page. The You-page streak card gains a gold-outline **My coins** pill to the left of **Order now** that opens FaazioRewards; the ledger now labels a spend **Offer applied · food order** and the activity card reads **Coins & applied offers**. Coins stay spendable on Food orders only (the existing `coins_not_redeemable` server guard). No new routes: the cards reuse the `You` tab and the existing FaazioRewards screen. |
+| 1.92 | 1 Dec 2026 | **Medical-shop details gains a Pharma-specific disclaimer and licence footer.** The page ends with availability/pricing responsibility, prescription and medical-advice notices, then the pharmacy's actual Drug License No and registered address when present; missing licence data remains hidden. The public store contract now includes the optional drug-licence number for PHARMA stores. No routes changed. |
+| 1.91 | 1 Dec 2026 | **Home "Add" opens the item's store; Pharma prescription pill clears the navbar.** On the Home hub, Mart, Food and Pharma home feeds, tapping **Add** still increments the line to **1** and now also opens that item's **vendor / restaurant / medical-shop details** page in the same tap (rows without a store id stay a no-op). Food home's **Today's Special** cards gain the **Add** control that does the same. The Pharma **Upload Prescription** floating pill is lifted above the floating bottom navbar (and above the cart pill when one is showing). No routes changed. |
+| 1.90 | 1 Dec 2026 | **The discount-streak counter matches the live streak.** My Account no longer lights a phantom first flame at `0/7`: the `n/7` counter and the flames/dots both use the effective server streak (a missed calendar day reads 0), and both account wrappers reconcile `GET /rewards` on focus. The server now counts streak days on the IST calendar and heals an expired stored streak to 0 on read. The 6th/7th milestone labels (**5%**, **10%**) are a little smaller. No routes changed. |
+| 1.89 | 1 Dec 2026 | **The Pharma bottom navbar trades Search for Alerts.** The PHARMA preset of `SubAppWrapper.tsx` now renders **Home / Alerts / Cart / History / Donor**: the **Search** tab is gone and a **bell** tab opens the shared `Notifications` inbox, where the medicals' order confirmations land as `ORDER_*` / `RX_READY` rows. Medicine search still runs from the pinned header's search field. No routes changed. |
+| 1.88 | 1 Dec 2026 | **The Food home header loses its Pre-order switch.** `FoodHeader` now carries only the back chevron and the search field; the **Pre-order** filter chip (`ScheduleToggle`) is removed from the header and the Food home grid no longer filters by `acceptsScheduledOrders`. The unused `ScheduleToggle` component and the store's `scheduleOnly` field are deleted. No routes changed. |
+| 1.87 | 1 Dec 2026 | **The Food home diet filter drops out of the header and sits under the banner.** `FoodHeader` now carries only the back chevron and the pre-order switch; the **All / Veg / Non-Veg** pills (the full `DietToggle`, with the green-dot / red-triangle veg marks) render centred on their own line in `FoodDietBar` directly below the Food hero banner and above the category rail. The restaurant profile's footer now shows the drawn **FSSAI mark** in the label's own orange / dark blue / green / brown instead of a grey "fssai" word mark. No routes changed. |
+| 1.86 | 1 Dec 2026 | **The restaurant profile pins its search bar and diet pills.** The top bar on `RestaurantProfile` carries only the back button. The **Search in {restaurant name}** box sits below the **Menu** title with the **All / Veg / Non-Veg** pills under it; that bar is sticky — scrolled past, it pins directly under the back bar while the store card, offers and store info scroll away beneath it, and it returns to its in-page position at the top of the page. A **Menu** disc tap scrolls each section title clear of the pinned bar. No routes changed. |
+| 1.85 | 1 Dec 2026 | **The restaurant profile ends with a Disclaimer + seller identity block.** Below the menu, the page shows the standing disclaimer (restaurant decides menu & pricing; nutrition approximate; some assets AI-generated), then the seller's **FSSAI Licence No** with the fssai mark and its registered pickup address under the restaurant name. Both are the seller's own store record (`stores.fssai_number`, `stores.address`); a seller with neither shows no licence/address line. The store API now returns `fssaiNumber`. No routes changed. |
+| 1.84 | 1 Dec 2026 | **The full-menu page pins its search bar and diet pill.** `RestaurantMenu`'s header now carries only the back button: the **Search in {restaurant name}** box and the **All / Veg / Non-Veg** pills sit in one sticky bar that stays at the top while the restaurant name and dish sections scroll underneath. No routes changed. |
+| 1.83 | 1 Dec 2026 | **The diet pill is three separate pills with FSSAI marks.** `DietToggle` now renders **All / Veg / Non-Veg** as spaced rounded pills: the active pill is **black** (was green/red/brown) with white text and a white veg mark; inactive pills are light with a thin border, dark text and the green-dot / red-triangle mark. The Food home & search headers use the same pills in a compact (mark-less) variant to fit the header row. No routes changed. |
+| 1.82 | 1 Dec 2026 | **The restaurant profile header is down to the back button.** The **All / Veg / Non-Veg** diet pill and the header search icon are gone from `RestaurantProfile`'s pinned top bar; the pill now sits just under the **Search in {restaurant name}** box at the top of the menu list, and searching the menu happens only through that box (and the **Menu** disc's sheet). The full-menu page (`RestaurantMenu`) keeps the pill in its header. No routes changed. |
 | 1.81 | 1 Dec 2026 | **The restaurant menu is a sectioned list, and a Menu disc jumps between sections.** The horizontal cuisine chip rail (with its default **Bestsellers** pill) is removed from both the restaurant profile and the full-menu page: dishes now list under one title per cuisine, with the dish count on the right, and no-cuisine dishes appear in a trailing **Other dishes** section. A black round **Menu** disc sits bottom-right just above the cart pill on the restaurant profile; it opens a bottom sheet with an X, a search box over the menu and one row per section (dish count shown) — picking a row closes the sheet and scrolls the page to that section. No routes changed. |
 | 1.80 | 1 Dec 2026 | **Badges become dots.** The Home notification bell and the bottom-navbar **Cart** icon now show a plain red dot when anything is unread / in the cart, instead of a count. The bell keeps the unread count in its accessibility label and on the **Notifications** page; the cart count itself is unchanged everywhere it is shown as a number. No routes changed. |
 | 1.79 | 1 Dec 2026 | **The Home header gains a notification bell.** The right end of the logo/location row now carries a white bell that opens the durable notification inbox, with a red unread badge (`9+` cap) fed by `GET /notifications/unread-count` and refreshed on every Home focus while signed in. Guests see the bell with no badge. No routes changed. |

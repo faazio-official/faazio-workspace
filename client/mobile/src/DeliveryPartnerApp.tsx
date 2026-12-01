@@ -85,20 +85,21 @@ export default function DeliveryPartnerApp() {
 
   return (
     <SafeAreaProvider>
-      <Layout>
-        <StatusBar barStyle="dark-content" />
-        <NavigationContainer
-          ref={deliveryNavigationRef}
-          theme={navigationTheme}
-          onReady={() => {
-            flushPendingDeliveryOffer();
-            flushPendingActiveCall();
-          }}
-        >
-          <DeliveryPartnerNavigator />
-        </NavigationContainer>
-      </Layout>
-      <OverlayHost />
+      <OverlayHost>
+        <Layout>
+          <StatusBar barStyle="dark-content" />
+          <NavigationContainer
+            ref={deliveryNavigationRef}
+            theme={navigationTheme}
+            onReady={() => {
+              flushPendingDeliveryOffer();
+              flushPendingActiveCall();
+            }}
+          >
+            <DeliveryPartnerNavigator />
+          </NavigationContainer>
+        </Layout>
+      </OverlayHost>
     </SafeAreaProvider>
   );
 }

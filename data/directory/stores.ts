@@ -35,6 +35,10 @@ export interface StoreRecord {
   phone?: string;
   /** Pickup hours for the store. */
   hours?: string;
+  /** Shop's public FSSAI food licence number; absent when not supplied. */
+  fssaiNumber?: string;
+  /** Pharmacy's public drug-selling licence number; absent when not supplied. */
+  drugLicenseNumber?: string;
   /**
    * Active hours (0155), `HH:MM` in IST — the window the shop accepts orders in. Cards of a closed
    * shop render greyscale; absent/equal clocks mean "always open" (see `utils/storeHours`).
@@ -72,6 +76,8 @@ function fromStoreProfile(store: StoreProfile): StoreRecord {
     address: store.address,
     phone: store.phone,
     hours: store.hours,
+    fssaiNumber: store.fssaiNumber,
+    drugLicenseNumber: store.drugLicenseNumber,
     openTime: store.openTime,
     closeTime: store.closeTime,
     latitude,

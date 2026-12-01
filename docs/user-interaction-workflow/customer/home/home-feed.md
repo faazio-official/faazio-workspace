@@ -85,6 +85,10 @@
   (`AdProductCard`) and the sponsored rail alike — mounts the card-level **Add** control (white
   fill, Faazio Blue border and label, then the `− qty +` stepper). The card body stays unit →
   **Add** on one line, price, then name. Paid cards keep their **AD** pill.
+- Tapping **Add** increments the line to **1** and, in the same tap, **opens that item's own store
+  page** (`HomeTabScreen.handleAddOpenStore`): the restaurant profile for FOOD (resolved from the
+  product's `storeId`), the medical-shop page for PHARMA, and the vendor page for MART. Rows with
+  no `storeId` (authored copy) stay a safe no-op. The card tap still opens Product detail.
 - Home grids (Men/Women/Kids, Hair & Skin Care, Discover) render as a compact **3-column** layout
   with square images; every Home section uses two-line product names (`nameLines={2}`) and hides
   the card rating (`showRating={false}`).
@@ -112,6 +116,12 @@
   `hitSlop` instead of inflating the row and pushing the whole feed apart.
 - Net effect: the gap between two rails is ~24dp (`SECTION` + `BLOCK`) rather than ~36dp, so the
   viewport stays filled on the Y axis without scrolling through dead space.
+- **Coins promo banner pair** (`components/shared/CoinsPromoBanners`) renders once above the
+  `dealsOfDay` ("Daily Essentials") section — and therefore above `nearbyOffers` too — and above
+  Mart's "Daily essentials" rail and Pharma's "Health essentials" rail. It is a static, always-on
+  promo (no network read): a deep-navy plate with gold coins, title + subline
+  ("Earn Faazio Coins / Get food offers", "Win Streak / Get offers"), and both cards navigate to
+  the `You` tab's streak page (`navigation.navigate('You')`).
 
 ## Data path
 

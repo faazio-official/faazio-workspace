@@ -9,8 +9,7 @@ import AppText from '@/components/AppText';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
-import { ADD_CONTROL } from '@/theme/tokens';
-import { parentRamp, PRICE_COLOR } from '@/theme/brandTokens';
+import { neutral, parentRamp, PRICE_COLOR, semanticTint } from '@/theme/brandTokens';
 
 interface AdProductCardProps {
   product: Product;
@@ -24,12 +23,11 @@ interface AdProductCardProps {
 }
 
 /**
- * Minimal, presentational ad product card — deliberately modeled on `MartDealCard`,
- * NOT `ProductCardBase`. Ad impressions: a big **square** image with only the 'AD'
- * pill (bottom-right), a 2-line title, slashed grey MRP + bold black price and the
- * shared Add pill (white fill, blue border and label) that becomes a stepper once
- * the line exists. No badge, no rating. The card body is the tap target. Stretches
- * to fill its row (`flex: 1`) unless a fixed `width` is supplied.
+ * Minimal, presentational ad product card sharing `ProductCardBase`'s anatomy: a square
+ * image carrying the 'AD' pill (top-right), the pack/unit pill on its bottom-left edge
+ * and the Add/stepper straddling its bottom-right edge — then price, slashed MRP, % off
+ * and a 2-line title. No badge, no rating. Stretches to fill its row (`flex: 1`) unless
+ * a fixed `width` is supplied.
  */
 const AdProductCard = memo(function AdProductCard({
   product,
@@ -44,8 +42,14 @@ const AdProductCard = memo(function AdProductCard({
   // Active hours (0155): an ad for a closed shop greys out and loses its add control.
   const closed = useStoreClosed(product.storeId);
   const name = localizedName(product, language);
+  const unitText =
+    product.unit?.trim() ||
+    (product.netQty !== undefined && product.netUnit ? `${product.netQty} ${product.netUnit}` : '');
   const hasDiscount =
     product.originalPrice !== undefined && product.originalPrice > product.price;
+  const discountPct = hasDiscount
+    ? Math.round(((product.originalPrice! - product.price) / product.originalPrice!) * 100)
+    : null;
 
   return (
     <TouchableOpacity
@@ -53,7 +57,7 @@ const AdProductCard = memo(function AdProductCard({
       onPress={() => onPress?.(product)}
       activeOpacity={0.92}
       accessibilityRole="button"
-      accessibilityLabel={name}
+      accessibilityLabel={`${name}, ₹${product.price}`}
     >
       <View style={styles.imageWrap}>
         <MartImage
@@ -64,33 +68,51 @@ const AdProductCard = memo(function AdProductCard({
         <View style={styles.adLabelWrap}>
           <AdLabelBadge />
         </View>
+        {unitText.length > 0 ? (
+          <View style={styles.imageUnitPill}>
+            <AppText style={styles.imageUnitText} numberOfLines={1}>
+              {unitText}
+            </AppText>
+          </View>
+        ) : null}
+        {onAdd && !closed ? (
+          <View style={styles.imageAdd}>
+            <AddToCartControl
+              quantity={quantity}
+              onAdd={() => onAdd(product)}
+              onIncrement={onIncrement}
+              onDecrement={onDecrement}
+              accent={parentRamp.base}
+              onAccent={parentRamp.onBase}
+              variant="solid"
+              addedAccent={parentRamp.base}
+              compact
+              elevated
+              label={name}
+            />
+          </View>
+        ) : null}
       </View>
 
-      <AppText style={styles.name} numberOfLines={2}>
-        {name}
-      </AppText>
-
-      <View style={styles.footer}>
+      <View style={styles.body}>
         <View style={styles.priceRow}>
+          <AppText numberOfLines={1} style={styles.price}>
+            ₹{product.price}
+          </AppText>
           {hasDiscount ? (
-            <AppText style={styles.originalPrice}>₹{product.originalPrice}</AppText>
+            <AppText numberOfLines={1} style={styles.originalPrice}>
+              ₹{product.originalPrice}
+            </AppText>
           ) : null}
-          <AppText style={styles.price}>₹{product.price}</AppText>
+          {discountPct !== null ? (
+            <View style={styles.discountBadge}>
+              <AppText style={styles.discountBadgeText}>{discountPct}% off</AppText>
+            </View>
+          ) : null}
         </View>
-        {onAdd && !closed ? (
-          <AddToCartControl
-            quantity={quantity}
-            onAdd={() => onAdd(product)}
-            onIncrement={onIncrement}
-            onDecrement={onDecrement}
-            accent={ADD_CONTROL.border}
-            onAccent={ADD_CONTROL.text}
-            variant="solid"
-            addedAccent={parentRamp.base}
-            compact
-            label={name}
-          />
-        ) : null}
+        <AppText style={styles.name} numberOfLines={2}>
+          {name}
+        </AppText>
       </View>
     </TouchableOpacity>
   );
@@ -102,7 +124,7 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#ffffff',
     borderRadius: ms(14),
-    overflow: 'hidden',
+    overflow: 'visible',
     padding: hs(6),
   },
   cardFlex: {
@@ -113,40 +135,54 @@ const styles = StyleSheet.create({
     width: '100%',
     position: 'relative',
     borderRadius: ms(12),
-    overflow: 'hidden',
+    overflow: 'visible',
     backgroundColor: '#f8fafc',
   },
   image: {
     width: '100%',
     height: '100%',
+    borderRadius: ms(12),
   },
   imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   adLabelWrap: {
     position: 'absolute',
-    bottom: vs(6),
+    top: vs(6),
     right: hs(6),
   },
-  name: {
-    fontSize: ms(12),
-    fontWeight: '700',
-    color: '#1E2022',
-    lineHeight: ms(15),
-    marginTop: vs(4),
+  /** Pack/unit pill on the image's bottom-left corner. */
+  imageUnitPill: {
+    position: 'absolute',
+    left: hs(6),
+    bottom: vs(6),
+    maxWidth: '62%',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: ms(6),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(2),
   },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: hs(4),
-    rowGap: vs(4),
-    marginTop: vs(4),
+  imageUnitText: { fontSize: ms(10), fontWeight: '600', color: neutral.inkMuted },
+  /** Add/stepper straddling the image's bottom-right edge (positioning only, fill is the pill). */
+  imageAdd: {
+    position: 'absolute',
+    right: hs(6),
+    bottom: -ms(6),
+  },
+  /** Starts the body below the Add control's lower edge. */
+  body: {
+    paddingHorizontal: hs(2),
+    paddingTop: ms(12),
+    paddingBottom: hs(2),
   },
   priceRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    flexWrap: 'wrap',
-    gap: hs(5),
+    alignItems: 'center',
+    flexWrap: 'nowrap',
+    marginBottom: vs(2),
+  },
+  price: {
+    fontSize: ms(13),
+    fontWeight: '900',
+    color: PRICE_COLOR,
     flexShrink: 1,
   },
   originalPrice: {
@@ -154,10 +190,22 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#94a3b8',
     textDecorationLine: 'line-through',
+    marginLeft: hs(4),
+    flexShrink: 1,
   },
-  price: {
-    fontSize: ms(13),
-    fontWeight: '900',
-    color: PRICE_COLOR,
+  discountBadge: {
+    marginLeft: hs(4),
+    backgroundColor: semanticTint.success,
+    borderRadius: ms(4),
+    paddingHorizontal: hs(4),
+    paddingVertical: vs(1),
+  },
+  discountBadgeText: { fontSize: ms(9.5), fontWeight: '700', color: PRICE_COLOR },
+  name: {
+    fontSize: ms(12),
+    fontWeight: '700',
+    color: '#1E2022',
+    lineHeight: ms(16),
+    minHeight: ms(32),
   },
 });

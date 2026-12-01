@@ -1,14 +1,10 @@
-import React, { memo, useCallback } from 'react';
+import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
-import { hs, vs } from '@/utils/responsive';
+import { vs } from '@/utils/responsive';
 import type { PharmaTopOffer } from '../../types';
 import PharmaSectionHeader from './PharmaSectionHeader';
+import PharmaGrid, { usePharmaGridItemWidth } from './PharmaGrid';
 import TopOfferCard from './cards/TopOfferCard';
-
-const OFFER_W = hs(220);
-
-const OfferSeparator = () => <View style={styles.separator} />;
 
 interface TopOffersRailProps {
   offers: PharmaTopOffer[];
@@ -21,26 +17,20 @@ const TopOffersRail = memo(function TopOffersRail({
   onPress,
   onViewAll,
 }: TopOffersRailProps) {
-  const renderItem = useCallback(
-    ({ item }: { item: PharmaTopOffer }) => (
-      <TopOfferCard item={item} width={OFFER_W} onPress={() => onPress?.(item)} />
-    ),
-    [onPress],
-  );
-
+  const itemWidth = usePharmaGridItemWidth();
   return (
     <View style={styles.wrap}>
       <PharmaSectionHeader title="Top Offers" onViewAll={onViewAll} />
-      <FlashList
-        data={offers}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        ItemSeparatorComponent={OfferSeparator}
-        bounces={false}
-      />
+      <PharmaGrid>
+        {offers.map((offer) => (
+          <TopOfferCard
+            key={offer.id}
+            item={offer}
+            width={itemWidth}
+            onPress={() => onPress?.(offer)}
+          />
+        ))}
+      </PharmaGrid>
     </View>
   );
 });
@@ -50,11 +40,5 @@ export default TopOffersRail;
 const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
-  },
-  content: {
-    paddingHorizontal: hs(12),
-  },
-  separator: {
-    width: hs(12),
   },
 });

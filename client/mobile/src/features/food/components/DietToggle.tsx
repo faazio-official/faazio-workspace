@@ -1,13 +1,15 @@
 import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import AppText from '@/components/AppText';
+import VegMark from '@/components/shared/VegMark';
+import { neutral } from '@/theme/brandTokens';
 import { hs, ms, vs } from '@/utils/responsive';
 import { useFoodFilterStore, type DietFilter } from '@/state/foodFilterStore';
 
-const SEGMENTS: { value: DietFilter; label: string; activeBg: string }[] = [
-  { value: 'all', label: 'All', activeBg: '#111827' },
-  { value: 'veg', label: 'Veg', activeBg: '#16A34A' },
-  { value: 'nonveg', label: 'Non-Veg', activeBg: '#DC2626' },
+const SEGMENTS: { value: DietFilter; label: string; isVeg?: boolean }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'veg', label: 'Veg', isVeg: true },
+  { value: 'nonveg', label: 'Non-Veg', isVeg: false },
 ];
 
 interface DietToggleProps {
@@ -15,6 +17,8 @@ interface DietToggleProps {
   value?: DietFilter;
   /** Controlled change handler; omit to write the shared `foodFilterStore`. */
   onChange?: (filter: DietFilter) => void;
+  /** Drop the Veg/Non-Veg marks and tighten padding — for the cramped Food headers. */
+  compact?: boolean;
 }
 
 /**
@@ -26,7 +30,7 @@ interface DietToggleProps {
  * screen-local override without touching the store — used on RestaurantProfile
  * so the restaurant toggle seeds from home but never leaks back.
  */
-const DietToggle = memo(function DietToggle({ value, onChange }: DietToggleProps) {
+const DietToggle = memo(function DietToggle({ value, onChange, compact = false }: DietToggleProps) {
   const storeValue = useFoodFilterStore((s) =>
     value === undefined ? s.dietFilter : undefined,
   );
@@ -41,13 +45,20 @@ const DietToggle = memo(function DietToggle({ value, onChange }: DietToggleProps
         return (
           <TouchableOpacity
             key={seg.value}
-            style={[styles.segment, active && { backgroundColor: seg.activeBg }]}
+            style={[styles.pill, compact && styles.pillCompact, active && styles.pillActive]}
             onPress={() => handleChange(seg.value)}
             activeOpacity={0.8}
             accessibilityRole="tab"
             accessibilityLabel={seg.label}
             accessibilityState={{ selected: active }}
           >
+            {!compact && seg.isVeg !== undefined ? (
+              <VegMark
+                isVeg={seg.isVeg}
+                decorative
+                color={active ? neutral.card : undefined}
+              />
+            ) : null}
             <AppText style={[styles.label, active && styles.labelActive]}>
               {seg.label}
             </AppText>
@@ -63,21 +74,34 @@ export default DietToggle;
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    backgroundColor: '#ECECEC',
-    borderRadius: ms(20),
-    padding: vs(2),
+    alignItems: 'center',
+    gap: hs(6),
   },
-  segment: {
-    paddingHorizontal: hs(10),
-    paddingVertical: vs(5),
-    borderRadius: ms(18),
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: ms(5),
+    paddingHorizontal: hs(12),
+    paddingVertical: vs(6),
+    borderRadius: ms(999),
+    borderWidth: 1,
+    borderColor: neutral.border,
+    backgroundColor: neutral.surface,
+  },
+  pillCompact: {
+    paddingHorizontal: hs(9),
+    gap: 0,
+  },
+  pillActive: {
+    borderColor: neutral.ink,
+    backgroundColor: neutral.ink,
   },
   label: {
-    fontSize: ms(11),
+    fontSize: ms(12),
     fontWeight: '700',
-    color: '#6B7280',
+    color: neutral.ink,
   },
   labelActive: {
-    color: '#FFFFFF',
+    color: neutral.card,
   },
 });

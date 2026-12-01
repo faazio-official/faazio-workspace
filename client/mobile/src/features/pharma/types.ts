@@ -7,6 +7,8 @@ export interface PharmaQuickReorderItem {
   price: number;
   /** List price (MRP) when an approved server discount lowered `price`; absent otherwise. */
   mrp?: number;
+  /** Medical store this item belongs to; present on server rows. */
+  storeId?: string;
 }
 
 export interface PharmaTopOffer {
@@ -28,6 +30,8 @@ export interface PharmaPopularMedicine {
   /** List price (MRP) when an approved server discount lowered `price`; absent otherwise. */
   mrp?: number;
   imageUrl: string;
+  /** Medical store this medicine belongs to; present on server rows. */
+  storeId?: string;
 }
 
 export interface PharmaHealthEssential {

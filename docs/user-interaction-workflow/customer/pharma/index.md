@@ -16,6 +16,8 @@
 ## Pharmacy discovery
 
 - All product cards (e.g., in `PharmaScreen` and `MedicalShopDetailsScreen`) hide the price, displaying a "Price on prescription" placeholder. The underlying price is still used for cart/checkout logic.
+- Tapping **Add** on a medicine (category grid, search results, Popular Medicines) increments the line to **1** and then opens the medicine's `MedicalShopDetails` page, resolved from the row's `storeId`; a row with no store id stays a safe no-op.
+- The **Upload Prescription** floating pill (`UploadPrescriptionFAB`) is stacked above the floating bottom navbar — and above the cart pill when one is showing — via `prescriptionFabBottom` from `SubAppWrapper`, so it is never hidden behind the nav.
 
 - `PharmaScreen` loads `fetchPharmaSections` (`GET /sdui/pharma`), `fetchStores('PHARMA')`,
   coupons (`GET /coupons?app=PHARMA`), and server discounts (`GET /promo/active-discounts`).
@@ -23,12 +25,27 @@
   the first scroll row below the pinned header. While a hero is live, `SubAppWrapper` squares the
   header bottom and paints a Pharma-teal backdrop behind the poster (same band treatment as Mart),
   and it owns the `pharma` layout read so the live check and the band share one fetch.
+- Every Pharma home section — Quick Reorder, Top Offers, Popular Medicines, Health Essentials,
+  Featured Brands, Health Corner and Local Medicals — renders as a fixed three-column grid
+  (`pharma-home/PharmaGrid.tsx`), not a horizontal carousel; cell width is floored from the live
+  window width so three cells plus their gaps never overflow.
 - Pull-to-refresh on the Pharma home feed (`AppRefreshControl`) re-runs `usePharmaFeed`
   (`{ feed, refreshing, refresh }`), and only when the drag began at the top (`usePullToRefreshGate`). A failed read keeps the current rails and stops the spinner —
   it never fabricates or blanks. The underlying 300 s Valkey cache means a pull can return the same
   doc until the key lapses (see [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md)).
-- `MedicalShopDetailsScreen` loads `getStore` + products.
+- `MedicalShopDetailsScreen` loads `getStore` + products. The page ends with a **Disclaimer** block
+  (medical store decides availability & pricing; prescription medicines need a valid prescription;
+  the copy is not medical advice), then the pharmacy's **Drug License No** when its store record
+  carries `drugLicenseNumber`, and the store name + registered address. A pharmacy with no licence on
+  file shows the block without the licence line (no placeholder).
 - Product detail uses the shared PDP path.
+
+## Bottom navbar
+
+The Pharma capsule (`SubAppWrapper.tsx`, PHARMA preset) carries **Home / Alerts / Cart / History /
+Donor**. **Alerts** is the bell tab: it opens the shared `Notifications` inbox (no search tab — the
+pinned header's search field still searches medicines inline). See
+[`../profile/notifications.md`](../profile/notifications.md).
 
 ## State
 

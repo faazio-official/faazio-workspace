@@ -12,8 +12,10 @@
    - Mart: `getMartFeed` (`GET /sdui/mart`) + `getStores('MART')` + `getStoresNearby`.
    - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` + `fetchVenues('FOOD')` — the
      restaurant grid is the union of seller-owned FOOD stores and dining venues. The `FOOD_HERO` ad
-   banner renders directly below the diet-toggle `FoodHeader` (paid fill only — no house fallback
-   when empty), followed by the FOOD taxonomy root rail (`FoodCategoryRail`); there is no
+   banner renders directly below the search-only `FoodHeader` (paid fill only — no house fallback
+   when empty), then the centred **All / Veg / Non-Veg** pills row (`FoodDietBar`, with the green/red
+   veg marks — moved out of the header on 2026-12-01), followed by the FOOD taxonomy root rail
+   (`FoodCategoryRail`); there is no
    Top Rated rail. The header is **search only** (no district label) and that search is a live
    input: typing filters both the **Restaurants** grid (name/cuisine/address) and the
    **Today's Special Near You** dish rail (name/restaurant/cuisine/description, English and Tamil),
@@ -37,10 +39,32 @@
    cuisine sections — title, dish count, then that section's dish rows — and a black **Menu** disc
    pinned bottom-right above the cart pill opens `MenuJumpSheet`: header X, a search box over the
    menu, and one row per visible section. Tapping a row closes the sheet and scrolls the page to that
-   section. `RestaurantMenu` (the full-menu page) renders the same sections under its own search bar.
+   section. The top bar carries only the back button (the header search icon was removed 2026-12-01).
+   The **Search in {restaurant name}** box and the **All / Veg / Non-Veg** pills sit below the **Menu**
+   title, the pills under the box. That bar is sticky: once the page scrolls past it, it pins directly
+   beneath the back bar — the store card, offers and store info scroll away underneath — and scrolling
+   back to the top returns it to its in-page position (2026-12-01). A `MenuJumpSheet` tap scrolls each
+   section title just clear of the pinned bar.
+   `RestaurantMenu` (the full-menu page) renders the same sections under a sticky bar — the
+   **Search in {restaurant name}** box plus the **All / Veg / Non-Veg** pills — that pins to the top
+   while the restaurant name and dishes scroll beneath it; its header carries only the back button.
    Sections come from `getMenuSections` (`features/food/utils/menuSections.ts`) — empty-cuisine dishes
    appear in a trailing **Other dishes** section. The sections are the *filtered* list, so the sheet
    only offers sections that still have dishes.
+4c. Restaurant profile footer (2026-12-01): below the menu the page ends with a **Disclaimer** block
+   — "Restaurant decides all menu and pricing details", "Nutritional info (if any) is approximate and
+   can vary", "Some assets are AI-generated to improve clarity" — then the seller's **FSSAI Licence
+   No** (beside the drawn `FssaiMark` — the label's official orange/blue/green/brown mark, not a
+   grey word mark) and its registered pickup address under the restaurant name. Both come
+   from the seller's own store record (`GET /store/{id}` → `stores.fssai_number`, `stores.address`);
+   the list projection still nulls the address as PII, so the profile reads the single-store record.
+   A seller with no licence or address on file renders the block without those lines (no placeholder
+   text).
+4d. Medical-shop footer: the details page ends with a Pharma-specific disclaimer (availability and
+   pricing are set by the medical store; prescription medicines require a valid prescription; product
+   copy is not medical advice), then the store's **Drug License No** when supplied and its registered
+   name/address. The drug-licence number is returned by the public `GET /store/{id}` and `GET /stores`
+   projections only for PHARMA stores; if none is on file, no licence line is shown.
 5. Mart vendor search mirrors the restaurant menu search: the drill-in's header search icon and the
    "Search in {vendor name}" box under **All Products** are buttons (not inline inputs) that push
    `VendorDetails` with `autoFocusSearch: true`, so a dedicated store-search page opens with the

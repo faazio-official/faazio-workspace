@@ -1,15 +1,10 @@
 import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { hs } from '@/utils/responsive';
+import { useGridMetrics } from '@/theme/cards';
 import { hairSkinPicks } from '@data/home/demographics';
 import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
-import {
-  SectionHeader,
-  usePricedProducts,
-  HOME_GRID_CARD_WIDTH,
-  HOME_GRID_GAP,
-} from './common';
+import { SectionHeader, usePricedProducts } from './common';
 import type { SectionProps } from './common';
 
 interface HairSkinCareSectionProps extends SectionProps {
@@ -27,17 +22,18 @@ function HairSkinCareSection({
   onUpdateQuantity,
 }: HairSkinCareSectionProps) {
   const priced = usePricedProducts(products);
+  const grid = useGridMetrics();
   return (
     <>
       <SectionHeader title="Hair & Skin Care" />
-      <View style={styles.grid}>
+      <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;
           return (
             <UniversalFeedCard
               key={product.id}
               product={product}
-              width={HOME_GRID_CARD_WIDTH}
+              width={grid.itemWidth}
               imageAspect={1}
               nameLines={2}
               quantity={quantity}
@@ -63,7 +59,5 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    columnGap: HOME_GRID_GAP,
-    paddingHorizontal: hs(12),
   },
 });

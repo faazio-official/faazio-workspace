@@ -172,10 +172,7 @@ export function AccountView({
   const avatarInitial = (displayName.match(/[a-z0-9]/i)?.[0] ?? 'F').toUpperCase();
   const milestones = useMemo(() => resolveMilestones(serverMilestones), [serverMilestones]);
   const streakTarget = milestones[milestones.length - 1]?.day ?? STREAK_TARGET_DAYS;
-  // Server-driven streak: a missed day reads as 0 until the next order. Day 1 always counts though —
-  // the first flame stays lit so a broken run still shows "start today".
   const streakDays = effectiveStreakDays(streakCount, lastOrderDay, undefined, streakTarget);
-  const litDays = Math.max(1, streakDays);
   // The card headline shows what the streak is worth now, or the next milestone it is climbing to.
   const headlinePercent =
     unlockedStreakPercent(streakDays, milestones) || nextStreakPercent(streakDays, milestones);
@@ -349,7 +346,7 @@ export function AccountView({
                   <View style={styles.streakFlameRow}>
                     {Array.from({ length: streakTarget }).map((_, i) => {
                       const day = i + 1;
-                      const filled = i < litDays;
+                      const filled = i < streakDays;
                       const milestone = milestones.find((m) => m.day === day);
                       if (milestone) {
                         return (
@@ -375,6 +372,19 @@ export function AccountView({
                   </View>
 
                   <View style={styles.streakFooter}>
+                    <TouchableOpacity
+                      onPress={() => onOpenRewards?.()}
+                      disabled={!onOpenRewards}
+                      style={styles.myCoinsPill}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityLabel="My coins — open Faazio Coins and the history of applied offers"
+                      accessibilityState={{ disabled: !onOpenRewards }}
+                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                    >
+                      <Coins size={ms(13)} color={hero.gold} strokeWidth={2.4} />
+                      <AppText style={styles.myCoinsPillText}>My coins</AppText>
+                    </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => (onStartOrder ? onStartOrder() : onOpenRewards?.())}
                       style={styles.orderPill}
@@ -816,7 +826,7 @@ const createStyles = (palette: AppPalette) =>
     marginRight: hs(2),
   },
   streakMilestone: {
-    fontSize: ms(22),
+    fontSize: ms(18),
     fontWeight: '900',
     color: hero.onHero,
     marginRight: hs(3),
@@ -829,7 +839,23 @@ const createStyles = (palette: AppPalette) =>
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
+    gap: hs(8),
     marginTop: vs(8),
+  },
+  myCoinsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(5),
+    height: ms(32),
+    paddingHorizontal: hs(12),
+    borderRadius: ms(16),
+    borderWidth: 1.2,
+    borderColor: hero.gold,
+  },
+  myCoinsPillText: {
+    fontSize: ms(12),
+    fontWeight: '700',
+    color: hero.gold,
   },
   orderPill: {
     flexDirection: 'row',

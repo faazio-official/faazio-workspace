@@ -7,7 +7,8 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
 
 interface FoodDetailTopBarProps {
-  title: string;
+  /** Omit to leave the bar as back button + trailing slot only. */
+  title?: string;
   onBack: () => void;
   /** Optional trailing node (e.g. a diet toggle) shown at the right edge. */
   right?: React.ReactNode;
@@ -30,9 +31,13 @@ const FoodDetailTopBar = memo(function FoodDetailTopBar({ title, onBack, right }
       >
         <ArrowLeft size={ms(20)} color={foodTheme.textPrimary} strokeWidth={2.4} />
       </TouchableOpacity>
-      <AppText style={styles.title} numberOfLines={1}>
-        {title}
-      </AppText>
+      {title ? (
+        <AppText style={styles.title} numberOfLines={1}>
+          {title}
+        </AppText>
+      ) : (
+        <View style={styles.titleGap} />
+      )}
       {right ? <View style={styles.rightSlot}>{right}</View> : <View style={styles.spacer} />}
     </View>
   );
@@ -62,6 +67,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: foodTheme.textPrimary,
     textAlign: 'center',
+    marginHorizontal: hs(8),
+  },
+  titleGap: {
+    flex: 1,
     marginHorizontal: hs(8),
   },
   spacer: {

@@ -3,6 +3,7 @@ package rewards
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
@@ -95,6 +96,37 @@ func TestRatesAndLedger(t *testing.T) {
 	}
 	if len(ledger) != 1 || ledger[0].Coins != 5 {
 		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+// TestLiveStreak locks the read-time reset: a run that missed a calendar day reads 0 (and the stored
+// balance is healed by View), while the same day / next day keeps the server count.
+func TestLiveStreak(t *testing.T) {
+	today := "2026-12-01"
+	cases := []struct {
+		name         string
+		streak       int64
+		lastOrderDay string
+		want         int64
+	}{
+		{"no order yet", 0, "", 0},
+		{"same day", 1, today, 1},
+		{"yesterday", 3, "2026-11-30", 3},
+		{"missed one day", 3, "2026-11-29", 0},
+		{"stale seed", 1, "2026-11-23", 0},
+	}
+	for _, tc := range cases {
+		if got := liveStreak(tc.streak, tc.lastOrderDay, today, 7); got != tc.want {
+			t.Fatalf("%s: liveStreak(%d, %q) = %d, want %d", tc.name, tc.streak, tc.lastOrderDay, got, tc.want)
+		}
+	}
+}
+
+func TestLiveStreakDayBoundary(t *testing.T) {
+	// 00:15 IST on 2 Dec is still 1 Dec UTC; the IST calendar must count it as the 2nd.
+	istNow := time.Date(2026, 12, 2, 0, 15, 0, 0, ist)
+	if got := liveStreak(2, "2026-12-01", istNow.Format("2006-01-02"), 7); got != 2 {
+		t.Fatalf("IST day boundary: got %d, want 2", got)
 	}
 }
 

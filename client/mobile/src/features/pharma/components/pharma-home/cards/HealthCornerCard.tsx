@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { hs, ms, vs } from '@/utils/responsive';
+import { ms, vs } from '@/utils/responsive';
 import type { PharmaHealthCornerArticle } from '../../../types';
 import { PHARMA_GREY, PHARMA_INK, PHARMA_TEAL } from '@/theme/pharmaTokens';
 import PharmaImage from '../PharmaImage';
@@ -21,7 +21,9 @@ const HealthCornerCard = memo(function HealthCornerCard({
 }: HealthCornerCardProps) {
   const body = (
     <>
-      <PharmaImage uri={item.imageUrl} style={styles.thumb} contentFit="cover" />
+      <View style={styles.thumbWrap}>
+        <PharmaImage uri={item.imageUrl} style={styles.thumb} contentFit="cover" />
+      </View>
       <View style={styles.body}>
         <AppText style={styles.title} numberOfLines={2}>
           {item.title}
@@ -57,30 +59,32 @@ const styles = StyleSheet.create({
     borderRadius: ms(12),
     borderWidth: 1,
     borderColor: '#EFEFEF',
-    flexDirection: 'row',
-    padding: ms(12),
-    alignItems: 'center',
+    overflow: 'hidden',
   },
-  thumb: {
-    width: ms(72),
-    height: ms(72),
-    borderRadius: ms(10),
+  thumbWrap: {
+    width: '100%',
+    aspectRatio: 1.6,
     backgroundColor: '#FAFAFA',
   },
+  thumb: {
+    width: '100%',
+    height: '100%',
+  },
   body: {
-    flex: 1,
-    marginLeft: hs(12),
+    padding: ms(10),
   },
   title: {
-    fontSize: ms(13),
+    fontSize: ms(11.5),
     fontWeight: '800',
     color: PHARMA_INK,
+    lineHeight: ms(15),
   },
   subtitle: {
-    fontSize: ms(10),
+    fontSize: ms(9.5),
     fontWeight: '500',
     color: PHARMA_GREY,
     marginTop: vs(3),
+    lineHeight: ms(12),
   },
   readRow: {
     flexDirection: 'row',
@@ -88,7 +92,7 @@ const styles = StyleSheet.create({
     marginTop: vs(8),
   },
   readText: {
-    fontSize: ms(11),
+    fontSize: ms(10),
     fontWeight: '700',
     color: PHARMA_TEAL,
   },

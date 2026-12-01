@@ -5,8 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, ms, vs } from '@/utils/responsive';
 import AppTextInput from '@/components/AppTextInput';
 import { foodTheme } from '../constants/theme';
-import DietToggle from './DietToggle';
-import ScheduleToggle from './ScheduleToggle';
 import type { SduiHeaderTheme } from '@/services/api/sduiLayout';
 
 interface FoodHeaderProps {
@@ -22,9 +20,11 @@ interface FoodHeaderProps {
 }
 
 /**
- * Dedicated Food header — back chevron + centered diet toggle. Renders below
- * the status-bar inset. The toggle is uncontrolled, so it reads/writes the
- * shared `foodFilterStore` like the rest of the Food home.
+ * Dedicated Food header — back chevron + search. Renders below the status-bar
+ * inset.
+ *
+ * The All / Veg / Non-Veg filter lives below the hero banner on the Food home
+ * (`FoodDietBar`), so this header carries back navigation and search only.
  *
  * The search row is a live input: typing filters both the restaurant grid and the
  * "Today's Special Near You" dish rail below it. When an SDUI layout is live it
@@ -62,16 +62,6 @@ const FoodHeader = memo(function FoodHeader({
           <ArrowLeft size={ms(20)} color={themed ? '#FFFFFF' : foodTheme.textPrimary} strokeWidth={2.4} />
         </TouchableOpacity>
 
-        <View style={styles.toggleWrap}>
-          <View style={styles.toggleRow}>
-            <DietToggle />
-            <View style={styles.scheduleWrap}>
-              <ScheduleToggle />
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.spacer} />
       </View>
 
       <View
@@ -134,20 +124,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
-  },
-  toggleWrap: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  scheduleWrap: {
-    marginLeft: hs(6),
-  },
-  spacer: {
-    width: ms(40),
   },
   iconBtnThemed: {
     backgroundColor: 'rgba(255,255,255,0.14)',

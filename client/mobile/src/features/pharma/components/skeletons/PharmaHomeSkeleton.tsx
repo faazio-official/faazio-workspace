@@ -3,12 +3,16 @@ import { View, StyleSheet } from 'react-native';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { SkeletonBlock } from '@/components/shared/Skeleton';
+import { usePharmaGridItemWidth } from '../pharma-home/PharmaGrid';
+import { useRailCardWidth } from '@/theme/cards';
 
 /**
  * Pharma home loading skeleton — mirrors the Pharma feed layout (feature chips,
- * hero banner, category rail, quick reorder, top offers, popular medicines).
+ * hero banner, category rail, horizontal peek product rails).
  */
 const PharmaHomeSkeleton = memo(function PharmaHomeSkeleton() {
+  const itemWidth = usePharmaGridItemWidth();
+  const railWidth = useRailCardWidth();
   return (
     <View style={styles.container}>
       <View style={styles.chipRow}>
@@ -28,8 +32,9 @@ const PharmaHomeSkeleton = memo(function PharmaHomeSkeleton() {
 
       <SkeletonBlock width="38%" height={vs(16)} radius={ms(6)} style={styles.title} />
       <View style={styles.railRow}>
-        <SkeletonBlock width={hs(150)} height={vs(170)} radius={ms(16)} />
-        <SkeletonBlock width={hs(150)} height={vs(170)} radius={ms(16)} />
+        {[0, 1, 2, 3].map((i) => (
+          <SkeletonBlock key={i} width={railWidth} height={vs(210)} radius={ms(16)} />
+        ))}
       </View>
     </View>
   );

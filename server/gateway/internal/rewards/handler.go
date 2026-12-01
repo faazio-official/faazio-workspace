@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
@@ -52,6 +53,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	// served live from the single rates row while only the per-user balance + ledger (the heavy,
 	// per-user part) ride the long-TTL cache. A rate edit therefore applies on the next read.
 	rs := h.repo.Rates(r.Context())
+	if changed, err := h.repo.resetExpiredStreak(r.Context(), userID); err == nil && changed {
+		h.cache.Del(r.Context(), cache.Rewards(userID))
+	}
 	var cached View
 	if h.cache.GetJSON(r.Context(), cache.Rewards(userID), &cached) {
 		h.applyRates(&cached, rs)
@@ -73,6 +77,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 
 // applyRates fills the live (non-cached) program fields of a rewards view.
 func (h *Handler) applyRates(v *View, rs RateSet) {
+	v.Streak = liveStreak(v.Streak, v.LastOrderDay, time.Now().In(ist).Format("2006-01-02"), rs.StreakTargetDays)
 	v.Milestones = Milestones{
 		Day6Percent: rs.Milestone6Percent,
 		Day7Percent: rs.DiscountCardPercent,

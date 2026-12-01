@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -12,6 +12,7 @@ import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
 import PharmaProductCard from '@/features/pharma/cards/PharmaProductCard';
 import AppTextInput from '@/components/AppTextInput';
 import AppText from '@/components/AppText';
+import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import { PHARMA_PRODUCTS_DB } from '@data/pharma/products';
 import type { Product, StoreProfile } from '@data/types';
 import type { PharmaDBItem } from '@data/pharma/products';
@@ -104,6 +105,8 @@ interface PharmaScreenProps {
   headerBanner?: React.ReactNode;
   /** Static bottom clearance so the last row clears the floating nav (no layout animation). */
   contentBottomInset?: number;
+  /** Bottom offset (px) that keeps the Upload Prescription FAB stacked above the floating nav. */
+  prescriptionFabBottom?: number;
 }
 
 export function PharmaScreen({
@@ -118,6 +121,7 @@ export function PharmaScreen({
   searchQuery = '',
   headerBanner,
   contentBottomInset = 0,
+  prescriptionFabBottom,
 }: PharmaScreenProps) {
   const [currentView, setCurrentView] = useState<'HOME' | 'CATEGORY_PRODUCTS'>('HOME');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -128,6 +132,7 @@ export function PharmaScreen({
   const [categoryReloadNonce, setCategoryReloadNonce] = useState(0);
 
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const handleOpenYou = useCallback(() => navigation.navigate('You'), [navigation]);
   const { feed, refreshing, refresh } = usePharmaFeed();
   const { stores, source: storesSource } = usePharmaStores();
   // Hide the Pharma sub-app bottom nav while its feeds scroll, mirroring the hub header.
@@ -206,13 +211,14 @@ export function PharmaScreen({
     [],
   );
 
-  const handleAddWithFeedback = (id: string, name: string, price: number, emoji: string) => {
+  const handleAddWithFeedback = (id: string, name: string, price: number, emoji: string, storeId?: string) => {
     if (addToCart) {
       addToCart(id, name, price, emoji, undefined, undefined, undefined, undefined, { app: 'PHARMA' });
     }
     setAddedAnimationId(id);
     if (addedTimer.current) clearTimeout(addedTimer.current);
     addedTimer.current = setTimeout(() => setAddedAnimationId(null), 1200);
+    if (storeId) navigation.navigate('MedicalShopDetails', { storeId });
   };
 
   const goBack = () => {
@@ -276,6 +282,7 @@ export function PharmaScreen({
         app: 'PHARMA',
       });
     }
+    if (item.storeId) navigation.navigate('MedicalShopDetails', { storeId: item.storeId });
   };
 
   const quantityOf = (id: string) => cartItems?.find((i) => i.id === id)?.quantity ?? 0;
@@ -346,12 +353,13 @@ export function PharmaScreen({
                   quantity={qty}
                   isAdded={qty > 0}
                   onPress={() => onProductClick && onProductClick(product)}
-                  onAdd={() =>
-  addToCart &&
-  addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
-    app: 'PHARMA',
-  })
-}
+                  onAdd={() => {
+                    if (!addToCart) return;
+                    addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
+                      app: 'PHARMA',
+                    });
+                    if (product.storeId) navigation.navigate('MedicalShopDetails', { storeId: product.storeId });
+                  }}
                   onIncrement={() => updateCartQuantity && updateCartQuantity(product.id, 1)}
                   onDecrement={() => updateCartQuantity && updateCartQuantity(product.id, -1)}
                 />
@@ -403,6 +411,7 @@ export function PharmaScreen({
           onIncrement={(item) => void updateCartQuantity?.(item.id, 1)}
           onDecrement={(item) => void updateCartQuantity?.(item.id, -1)}
         />
+        <CoinsPromoBanners onOpenYou={handleOpenYou} />
         <HealthEssentialsRail
           items={feed.healthEssentials}
           onPress={handleHealthEssentialPress}
@@ -427,6 +436,7 @@ export function PharmaScreen({
         <LocalMedicalsRail stores={stores} onMedicalPress={handleMedicalPress} />
       </ScrollView>
       <UploadPrescriptionFAB
+        bottom={prescriptionFabBottom}
         onPress={() => runAuthGate(() => navigation.navigate('PrescriptionFlow'))}
       />
     </View>
@@ -506,7 +516,15 @@ export function PharmaScreen({
                 quantity={quantityOf(product.id)}
                 isAdded={quantityOf(product.id) > 0 || addedAnimationId === product.id}
                 onPress={() => onProductClick?.(cardProduct)}
-                onAdd={() => handleAddWithFeedback(product.id, product.name, displayPrice(product), product.emoji)}
+                onAdd={() =>
+                  handleAddWithFeedback(
+                    product.id,
+                    product.name,
+                    displayPrice(product),
+                    product.emoji,
+                    categoryServerById?.[product.id]?.storeId,
+                  )
+                }
                 onIncrement={() => void updateCartQuantity?.(product.id, 1)}
                 onDecrement={() => void updateCartQuantity?.(product.id, -1)}
               />

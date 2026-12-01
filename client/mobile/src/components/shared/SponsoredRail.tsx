@@ -15,12 +15,15 @@ import {
 } from '@/services/adsLedger';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { neutral } from '@/theme/brandTokens';
+import { useGridItemWidth, useRailCardWidth } from '@/theme/cards';
 import AppText from '@/components/AppText';
 
 /** Per-card wiring handed to the caller's `renderCard` so the paid shelf stays card-agnostic. */
 export interface SponsoredCardHandlers {
   quantity: number;
   isAdded: boolean;
+  /** Rail card width (~3.15 cards visible); peers the next card in from the right edge. */
+  cardWidth: number;
   onPress: () => void;
   onAdd: () => void;
   onIncrement?: () => void;
@@ -36,6 +39,8 @@ interface SponsoredRailProps {
   renderCard: (product: SponsoredProduct, handlers: SponsoredCardHandlers) => ReactNode;
   onProductClick?: (product: any) => void;
   addToCart?: (id: string, name: string, price: number, emoji: string) => void;
+  /** Fired after a paid card is added — lets the host open the product's store page. */
+  onAdded?: (product: SponsoredProduct) => void;
   /** Live cart quantity for a paid card (host-owned; absent on read-only Home shelves). */
   quantityOf?: (id: string) => number;
   onIncrement?: (id: string) => void;
@@ -64,6 +69,7 @@ function SponsoredRail({
   renderCard,
   onProductClick,
   addToCart,
+  onAdded,
   quantityOf,
   onIncrement,
   onDecrement,
@@ -78,6 +84,10 @@ function SponsoredRail({
   const ownDiscounts = useActiveDiscounts(discounts ? [] : products.map((p) => p.id));
   const priceMap = discounts ?? ownDiscounts;
   const priced = useMemo(() => applyActiveDiscounts(products, priceMap), [products, priceMap]);
+  // One card width per layout so the paid shelf keeps the same rhythm as the feed around it.
+  const railWidth = useRailCardWidth();
+  const gridWidth = useGridItemWidth();
+  const cardWidth = layout === 'grid' ? gridWidth : railWidth;
 
   useEffect(() => {
     let active = true;
@@ -162,8 +172,9 @@ function SponsoredRail({
         () => setAddedId((cur) => (cur === product.id ? null : cur)),
         1500,
       );
+      onAdded?.(product);
     },
-    [addToCart],
+    [addToCart, onAdded],
   );
 
   // A tap records the (billable, deduped) click and remembers the slot so checkout can attribute
@@ -188,6 +199,7 @@ function SponsoredRail({
           {renderCard(item, {
             quantity,
             isAdded: quantity > 0 || addedId === item.id,
+            cardWidth,
             onPress: () => handlePress(item),
             onAdd: () => handleAdd(item),
             onIncrement: onIncrement ? () => onIncrement(item.id) : undefined,
@@ -196,7 +208,7 @@ function SponsoredRail({
         </>
       );
     },
-    [addedId, handleAdd, handlePress, onDecrement, onIncrement, quantityOf, renderCard],
+    [addedId, cardWidth, handleAdd, handlePress, onDecrement, onIncrement, quantityOf, renderCard],
   );
 
   if (priced.length === 0) return null;

@@ -32,6 +32,46 @@ const (
 	milestone6Day       = 6
 )
 
+var ist = func() *time.Location {
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		return time.FixedZone("IST", 5*3600+1800)
+	}
+	return loc
+}()
+
+func calendarDayGap(from, to string) int {
+	fromDay, fromErr := time.Parse("2006-01-02", from)
+	toDay, toErr := time.Parse("2006-01-02", to)
+	if fromErr != nil || toErr != nil {
+		return 0
+	}
+	return int(toDay.Sub(fromDay).Hours() / 24)
+}
+
+func liveStreak(streak int64, lastOrderDay, today string, target int64) int64 {
+	if lastOrderDay != "" && calendarDayGap(lastOrderDay, today) >= 2 {
+		return 0
+	}
+	if target > 0 && streak > target {
+		return target
+	}
+	return streak
+}
+
+func (r *Repo) resetExpiredStreak(ctx context.Context, userID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("rewards: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update rewards.balances
+		   set streak = 0, updated_at = now()
+		 where user_id = $1
+		   and streak <> 0
+		   and last_order_day <= (now() at time zone 'Asia/Kolkata')::date - 2`, userID)
+	return tag.RowsAffected() > 0, err
+}
+
 // RateSet is the tunable rewards program (rewards.rates). It mirrors the constants above; the admin
 // console edits the row, and Earn reads it live so a change applies to the next order. Ear*Rate
 // columns are rupees spent per coin earned, per app_brand; RedeemApp is the only app_brand on which
@@ -54,7 +94,7 @@ func defaultRates() RateSet {
 	return RateSet{
 		CoinEarnRate: coinEarnRate, EarnMartRate: earnMartRate, EarnFoodRate: earnFoodRate,
 		EarnPharmaRate: earnPharmaRate, RedeemApp: redeemAppDefault,
-		CoinRedeemRate: coinRedeemRate,
+		CoinRedeemRate:   coinRedeemRate,
 		StreakTargetDays: streakTargetDays, DiscountCardPercent: discountCardPercent,
 		CardValidityDays: cardValidityDays, Milestone6Percent: milestone6Percent,
 	}
@@ -192,9 +232,9 @@ type LedgerEntry struct {
 // Milestones carries the superadmin-editable streak milestone percents so the client never
 // hardcodes them (the day-7 percent is the completed-streak discount card).
 type Milestones struct {
-	Day6Percent  int64 `json:"day6Percent"`
-	Day7Percent  int64 `json:"day7Percent"`
-	TargetDays   int64 `json:"targetDays"`
+	Day6Percent int64 `json:"day6Percent"`
+	Day7Percent int64 `json:"day7Percent"`
+	TargetDays  int64 `json:"targetDays"`
 }
 
 // Achiever is one customer who reached a streak milestone, with the admin directory details.
@@ -212,9 +252,9 @@ type Achiever struct {
 // EarnRates is the client-facing earn preview: rupees spent per coin, per app_brand, plus the one
 // app_brand on which coins may be redeemed.
 type EarnRates struct {
-	Mart   int64  `json:"mart"`
-	Food   int64  `json:"food"`
-	Pharma int64  `json:"pharma"`
+	Mart      int64  `json:"mart"`
+	Food      int64  `json:"food"`
+	Pharma    int64  `json:"pharma"`
 	RedeemApp string `json:"redeemApp"`
 }
 
@@ -264,15 +304,15 @@ func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coi
 		return err
 	}
 
-	now := time.Now().UTC()
+	now := time.Now().In(ist)
 	todayKey := now.Format("2006-01-02")
 
-	// Streak evaluation (calendar-date based; mirrors features/rewards/rewardsLogic.evaluateStreak).
+	// Streak evaluation (IST calendar-date based; mirrors features/rewards/rewardsLogic.evaluateStreak).
 	streakChanged := false
 	if lastDay == nil {
 		streak, streakChanged = 1, true
 	} else {
-		gap := int(now.Truncate(24*time.Hour).Sub(lastDay.Truncate(24*time.Hour)).Hours() / 24)
+		gap := calendarDayGap(lastDay.Format("2006-01-02"), todayKey)
 		switch {
 		case gap <= 0:
 			// same day — unchanged
@@ -458,6 +498,7 @@ func (r *Repo) View(ctx context.Context, userID string) (View, error) {
 	}
 	if lastDay != nil {
 		v.LastOrderDay = lastDay.Format("2006-01-02")
+		v.Streak = liveStreak(v.Streak, v.LastOrderDay, time.Now().In(ist).Format("2006-01-02"), 0)
 	}
 	v.Card = json.RawMessage(card)
 	v.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)

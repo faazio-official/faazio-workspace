@@ -2,7 +2,7 @@
 
 **App / route:** customer · `FaazioRewards` (`features/rewards/FaazioRewardsScreen.tsx`)
 **Status:** Shipped (server-authoritative)
-**Trigger:** Profile → Faazio Rewards, or post-checkout reconcile. Account-bound: guests do not see the rewards entry point; the rewards card is hidden on the guest account page.
+**Trigger:** Profile → Faazio Rewards, or post-checkout reconcile. Account-bound: guests do not see the rewards entry point; the rewards card is hidden on the guest account page. Also opened from the **coins promo banners** on Home (above "Daily Essentials"), Mart (above "Daily essentials") and Pharma (above "Health essentials") — both cards ("Earn Faazio Coins / Get food offers", "Win Streak / Get offers") navigate to the You tab's streak page — and from the **"My coins" pill** beside "Order now" on the You-page streak card. The ledger labels a spend as "Offer applied · food order".
 
 ## Steps
 
@@ -22,10 +22,13 @@
    `rates.milestone6Percent` and `rates.discountCardPercent`, which a superadmin edits on
    `/admin/super/rewards` (migration `0162`); `rewardsLogic.resolveMilestones` falls back to
    `STREAK_MILESTONES` only while the server view has not loaded. The account-page streak card
-   shows the day counter where the coin chip used to sit, always lights the first flame (day 1
-   counts even after a broken streak), and colours the 6th/7th flame percentages white until
-   reached and gold once reached. The card grant itself still fires only on the completed 7-day
-   streak; the cart coupon follows `discountCardPercent`.
+    shows the day counter beside the flames and they both read the same live value
+    (`effectiveStreakDays`: a missed calendar day reads 0), so the card can never say `0/7` while
+    a flame is lit. The account page reconciles `GET /rewards` on every focus, and the server
+    equally reads a stale run as 0 and heals `rewards.balances.streak` on the next view. The
+    6th/7th milestone percentages render smaller, white until reached and gold once reached. The
+    card grant itself still fires only on the completed 7-day streak; the cart coupon follows
+    `discountCardPercent`.
 7. The superadmin rewards page lists everyone who reached the milestone
    (`GET /rewards/achievers?milestone=<target-1>`) with username, phone, orders, spend and best
    streak, and a **View** dialog per customer.
@@ -44,7 +47,8 @@
 
 ## Success / error / empty
 
-- **Success:** server balance + capped ledger.
+- **Success:** server balance + capped ledger. A missed streak calendar day reads as `0/7`; counter
+  and progress dots match, and the gateway heals the stored expired streak to 0.
 - **Error/offline:** cached read-through value, clearly not a new earn; reconcile retries.
 - **Empty:** zero-balance state with no fabricated history.
 

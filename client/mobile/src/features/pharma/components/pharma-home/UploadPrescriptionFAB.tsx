@@ -7,14 +7,17 @@ import { PHARMA_TEAL } from '@/theme/pharmaTokens';
 
 interface UploadPrescriptionFABProps {
   onPress?: () => void;
+  /** Lifts the pill above the floating bottom nav (and the cart pill when one is showing). */
+  bottom?: number;
 }
 
 const UploadPrescriptionFAB = memo(function UploadPrescriptionFAB({
   onPress,
+  bottom,
 }: UploadPrescriptionFABProps) {
   return (
     <TouchableOpacity
-      style={styles.fab}
+      style={[styles.fab, bottom !== undefined ? { bottom } : null]}
       onPress={onPress}
       activeOpacity={0.9}
       accessibilityRole="button"

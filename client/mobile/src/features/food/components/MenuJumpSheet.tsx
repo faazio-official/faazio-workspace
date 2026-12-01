@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { ChevronRight, Search, X } from 'lucide-react-native';
 import type { SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
@@ -81,12 +81,7 @@ const MenuJumpSheet = memo(function MenuJumpSheet({ visible, sections, onClose, 
         ) : null}
       </View>
 
-      <ScrollView
-        style={styles.list}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
+      <View style={styles.list}>
         {results.map((section) => (
           <TouchableOpacity
             key={section.title}
@@ -110,7 +105,7 @@ const MenuJumpSheet = memo(function MenuJumpSheet({ visible, sections, onClose, 
             {query.trim() ? 'No dishes match your search.' : 'No categories in this menu yet.'}
           </AppText>
         ) : null}
-      </ScrollView>
+      </View>
     </SlideUpSheet>
   );
 });
@@ -122,6 +117,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    alignSelf: 'stretch',
     paddingBottom: vs(12),
   },
   title: { fontSize: ms(18), fontWeight: '800', color: foodTheme.textPrimary },
@@ -136,6 +132,7 @@ const styles = StyleSheet.create({
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'stretch',
     backgroundColor: neutral.surface,
     borderRadius: ms(12),
     minHeight: vs(44),
@@ -144,8 +141,7 @@ const styles = StyleSheet.create({
     borderColor: neutral.border,
   },
   searchInput: { flex: 1, fontSize: ms(14), marginLeft: hs(8), color: foodTheme.textPrimary, padding: 0 },
-  list: { maxHeight: vs(380), marginTop: vs(8) },
-  listContent: { paddingBottom: vs(8) },
+  list: { alignSelf: 'stretch', marginTop: vs(8) },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

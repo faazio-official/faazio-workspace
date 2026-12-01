@@ -180,6 +180,8 @@ removed — Pharma rails' "View all" opens the first-class Search route, not the
 while using `useVendorProducts` (`GET /stores/{id}/products`, festival-overlaid) and
 `SearchPharmaProductCard` for its live product list.
 Its shop info block includes the cover, contact details, hours and pickup address, and its
+footer ends with the Pharma disclaimer + the pharmacy's own public `drugLicenseNumber` (when on
+record) and registered address, mirroring the restaurant profile's FSSAI footer. Its
 `UploadPrescriptionFAB` opens `PrescriptionFlow` with the pharmacy preselected. The hours row
 derives a real **Open now / Closed now** pill from the free-text `hours` string
 (`utils/storeHours.ts` parses the common `open – close` formats, handles overnight ranges, and
@@ -862,7 +864,7 @@ still separate files; consolidating them is tracked in `client/mobile/PENDING_WO
 | `languageStore` | Selected language — `en` (default) or `ta`; drives Tamil fonts (`theme/fonts.ts`), catalog labels (`lib/localizedText.ts`) and the navigation theme. Persisted AsyncStorage `faazio:selectedLanguage`. Changed at first run (`LanguageSelectionScreen`) or anytime from Account → Preferences → Language (`LanguageScreen`) |
 | `uiStore` | Sub-app id (`FA_MART`/`FOOD`/`PHARMA`), tab name |
 | `foodFilterStore` | Food sub-app Veg / Non-Veg diet filter (`all`/`veg`/`nonveg`), session-scoped |
-| `rewardsStore` | FaazioCoins balance, streak, discount card + ledger — **server-authoritative** (`GET /rewards`); AsyncStorage `faazio/rewards/v1` is an offline read-through cache only and there is no client earn/redeem (coins are written inside the checkout order transaction). Also carries the server-sent `earnRates` (rupees per coin per app + the redeemable app) and `milestones`; rate maths falls back to `@data/rewards` constants only when the server value is missing. `reconcile()` on login/focus, reset on logout; the seeded 245-coin/5-streak fiction is gone. A server reconcile result is race-guarded so a slow AsyncStorage hydration read can never overwrite fresh balances |
+| `rewardsStore` | FaazioCoins balance, streak, discount card + ledger — **server-authoritative** (`GET /rewards`); AsyncStorage `faazio/rewards/v1` is an offline read-through cache only and there is no client earn/redeem (coins are written inside the checkout order transaction). Also carries the server-sent `earnRates` (rupees per coin per app + the redeemable app) and `milestones`; rate maths falls back to `@data/rewards` constants only when the server value is missing. `reconcile()` on login/focus, reset on logout; the seeded 245-coin/5-streak fiction is gone. A server reconcile result is race-guarded so a slow AsyncStorage hydration read can never overwrite fresh balances. Entry points: Profile → Faazio Rewards, the You-page **My coins** pill (left of Order now on the streak card), and the shared `CoinsPromoBanners` pair (`components/shared/CoinsPromoBanners.tsx`) above Home/Mart "Daily Essentials" and Pharma "Health essentials" — both navy cards ("Earn Faazio Coins / Get food offers", "Win Streak / Get offers") navigate to the `You` tab's streak page |
 | `ordersStore` | In-session placed orders (`PlacedOrder`: items or prescription kind) + durable `serverOrders` merged from `gateway.getOrders()` **and** `gateway.getPrescriptions()` (`refresh()` on login + My Orders focus); `recordServerOrder(row)` adopts the server order after checkout; `recordOrder` records a just-placed prescription (keyed by the server Rx id); `getOrderById` prefers server history; reset on logout |
 | `vendorRatingStore` | The signed-in user's live vendor ratings (one per `(user, vendor)`, latest wins) + verified-purchase `orderIds`; persisted AsyncStorage `faazio/vendor-ratings/v1`, reset on logout |
 | `deliveryPartnerStore` | Partner-app only: verified application phone + the rider/detail projection from `GET /delivery/me`. The Firebase session itself stays in `authStore`/Keychain and is never duplicated here |
@@ -1507,8 +1509,10 @@ root route (see below). The former `payments` (Payments) and `support` (Customer
 groups and the `recently-viewed` row were removed — each was an unwired placeholder that
 violated App Store completeness (Guideline 2.1); re-add them only alongside a real
 destination screen.
-A FaazioCoins streak card (title + balance + a row of 7 flame icons, filled per
-`streakCount`) sits above the nav groups and pushes the `FaazioRewards` screen.
+A FaazioCoins streak card (title + balance + a row of 7 flame icons, filled per the
+effective live streak) sits above the nav groups and pushes the `FaazioRewards` screen;
+both account wrappers reconcile `GET /rewards` on focus, so the counter and flames
+always reflect the current server state.
 
 ## App Privacy Data Declaration
 
@@ -1841,9 +1845,11 @@ cannot earn or redeem coins on its own:
   coupon + coin redemption) and cannot be forged. `CartView` calls `rewardsStore.reconcile()`
   after placement to pull the confirmed balance. Pure display math (`coinsEarnedFor`,
   `computeRedeemableRupees`, `isCardActive`, …) lives in `features/rewards/rewardsLogic.ts`.
-- **Streak:** evaluated server-side on order placement (`lastOrderDay` vs today). Same-day orders
-  count once; a missed day resets to 1. At `STREAK_TARGET_DAYS` (7) a `DISCOUNT_CARD_PERCENT` (10%)
-  card is granted (`grantedAt` + `expiresAt` 5 days out) and the streak resets to 0.
+- **Streak:** evaluated server-side on the **IST calendar** (`lastOrderDay` vs today). Same-day
+  orders count once; a missed day starts a new run at 1 on the next order, and a run that missed a
+  calendar day reads as 0 — `GET /rewards` heals the stored `streak` back to 0 so the balance never
+  disagrees with the card. At `STREAK_TARGET_DAYS` (7) a `DISCOUNT_CARD_PERCENT` (10%) card is
+  granted (`grantedAt` + `expiresAt` 5 days out) and the streak resets to 0.
 - **Redeem:** the payment step shows an opt-in `CoinsRedeemRow` (only when the server balance ≥
   `COIN_REDEEM_MIN`) that redeems whole rupees of coins and lowers the pay total; `POST /orders`
   re-validates the redemption against the server-held balance (`400 insufficient_coins`).
@@ -1851,10 +1857,11 @@ cannot earn or redeem coins on its own:
   "Faazio Streak — 10% OFF" and reuses the existing `appliedDiscount` machinery (opt-in).
 - **Card expiry:** `expireStaleCard()` hides an expired card locally at hydration/read time; no
   timers, no client grant.
-- **Visibility:** the Account page (`AccountView`) shows a FaazioCoins streak card (title +
-  balance + 7 flame icons filled per `streakCount`); `FaazioRewardsScreen` (route
-  `FaazioRewards`) reconciles on focus, supports pull-to-refresh, and shows the balance card,
-  7-dot streak strip, active discount card, and the activity ledger.
+- **Visibility:** the Account page (`AccountView`) and `FaazioRewardsScreen` both derive their
+  counter/progress from the same effective streak (`lastOrderDay` + server `streak`), and both
+  account wrappers reconcile on focus. A zero counter therefore has no filled flame/dot. The rewards
+  route supports pull-to-refresh and shows the balance card, target-sized streak strip, active
+  discount card, and activity ledger.
 - **Persistence:** AsyncStorage (`faazio/rewards/v1`) is an offline read-through cache only;
   `reconcile()` overwrites it from `GET /rewards`, and `reset()` on logout clears it. Rates come
   from `rewards.rates` (admin-tunable; defaults mirror `@data/rewards/rewards.ts`).
@@ -2006,9 +2013,9 @@ is a fallback only (no price promise) when no coupon exists.
   with its dish count. Picking a row closes the sheet and scrolls the page to that section; the
   offsets are summed from `onLayout` (board y + list y + section y) minus the pinned-toolbar
   clearance, so a section the diet filter has emptied simply no-ops.
-- `RestaurantMenuScreen` shows the restaurant name below the `FoodDetailTopBar` (whose title is now
-  just **"Menu"**) and above the full-width search bar, so long names get a full-width two-line
-  heading instead of being truncated in the toolbar. It adds the full-width search bar (filters on
+- `RestaurantMenuScreen` shows the restaurant name below the `FoodDetailTopBar` (which carries no
+  title — back button and diet toggle only) and above the full-width search bar, so long names get a
+  full-width two-line heading instead of being truncated in the toolbar. It adds the full-width search bar (filters on
   dish name/description) over the same sectioned list and the diet toggle; the list ScrollView owns
   `flex: 1`. It adds/steppers through the same restaurant-scoped cart slice as the
   profile, so the scoped cart pill's count stays in sync between both.

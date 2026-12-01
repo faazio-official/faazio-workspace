@@ -2,7 +2,7 @@ import React, { memo, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View, TouchableOpacity } from 'react-native';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { useRailCardWidth } from '@/theme/cards';
 import { MART_DEALS, dealToProduct } from '@data/mart/deals';
 import type { Product } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
@@ -12,8 +12,6 @@ import type { SectionProps } from './common';
 import AppText from '@/components/AppText';
 import { SkeletonBlock } from '@/components/shared/Skeleton';
 import { neutral } from '@/theme/brandTokens';
-
-const DEAL_CARD_W = PRODUCT_CARD_WIDTH;
 
 /** The authored projection is the offline shell only — never rendered as live data online. */
 const FIXTURE_PRODUCTS: Product[] = MART_DEALS.map(dealToProduct);
@@ -65,6 +63,7 @@ function DealsOfDaySection({
   }, [products, offline, reloadNonce]);
 
   const rows = offline ? FIXTURE_PRODUCTS : serverProducts;
+  const railWidth = useRailCardWidth();
 
   return (
     <>
@@ -72,7 +71,7 @@ function DealsOfDaySection({
       {!offline && fetchState === 'loading' ? (
         <View style={styles.skeletonRail}>
           {[0, 1, 2].map((index) => (
-            <SkeletonBlock key={index} width={DEAL_CARD_W} height={DEAL_CARD_W + vs(64)} radius={ms(14)} />
+            <SkeletonBlock key={index} width={railWidth} height={railWidth + vs(64)} radius={ms(14)} />
           ))}
         </View>
       ) : !offline && fetchState === 'error' ? (
@@ -94,7 +93,7 @@ function DealsOfDaySection({
                 product={product}
                 originalPrice={product.originalPrice}
                 variant="rail"
-                width={DEAL_CARD_W}
+                width={railWidth}
                 imageAspect={1}
                 showDescription
                 quantity={quantity}
@@ -123,6 +122,7 @@ const styles = StyleSheet.create({
     paddingLeft: hs(12),
     paddingRight: hs(4),
     paddingBottom: SPACE.BLOCK,
+    gap: hs(8),
   },
   stateWrap: {
     alignItems: 'center',

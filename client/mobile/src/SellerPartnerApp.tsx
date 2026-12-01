@@ -75,20 +75,21 @@ export default function SellerPartnerApp() {
 
   return (
     <SafeAreaProvider>
-      <Layout>
-        <StatusBar barStyle={splashVisible ? 'light-content' : 'dark-content'} />
-        <ErrorBoundary scope="Seller">
-          <NavigationContainer theme={navigationTheme}>
-            <SellerPartnerNavigator onPortalReady={markPortalReady} />
-          </NavigationContainer>
-        </ErrorBoundary>
-      </Layout>
-      <OverlayHost />
-      {splashVisible ? (
-        <View style={styles.splashOverlay}>
-          <SplashFallback />
-        </View>
-      ) : null}
+      <OverlayHost>
+        <Layout>
+          <StatusBar barStyle={splashVisible ? 'light-content' : 'dark-content'} />
+          <ErrorBoundary scope="Seller">
+            <NavigationContainer theme={navigationTheme}>
+              <SellerPartnerNavigator onPortalReady={markPortalReady} />
+            </NavigationContainer>
+          </ErrorBoundary>
+        </Layout>
+        {splashVisible ? (
+          <View style={styles.splashOverlay}>
+            <SplashFallback />
+          </View>
+        ) : null}
+      </OverlayHost>
     </SafeAreaProvider>
   );
 }

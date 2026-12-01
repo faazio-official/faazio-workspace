@@ -136,7 +136,7 @@ legacy fixtures (never hand-copied), so the two surfaces can't drift:
 | Table | Simulates (scaling stage) | Consolidates | Production origin |
 |---|---|---|---|
 | `catalog/products.ts` | Rust + Tantivy search index | all product records, deduped by `id`; `getProductById` | Supabase `catalog` + Postgres FTS |
-| `directory/stores.ts` | Go + PostgreSQL | mart + food stores | Supabase `directory` |
+| `directory/stores.ts` | Go + PostgreSQL | mart + food + pharma stores; public FSSAI / PHARMA drug-licence display fields | Supabase `directory` |
 | `storeGeo.ts` | (shared helper) | deterministic fixture coordinates (`approximateGeo`, `withStoreGeo`); live rows carry real `latitude`/`longitude` from `directory.stores` (0041) | — |
 | `directory/vendors.ts` | Go + PostgreSQL | vendor identity view (stores + `food/diningVenues`) — `resolveVendorForProduct` | Supabase `directory` (derived view) |
 | `food/diningVenues.ts` | Go + PostgreSQL | restaurant-venue ids/names only (identity; no booking fields; exports `restaurantVenues`) | Supabase `directory` (identity) |

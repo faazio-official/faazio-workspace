@@ -28,11 +28,11 @@ import type { DietFilter } from '@/state/foodFilterStore';
 type Props = NativeStackScreenProps<FoodStackParamList, 'RestaurantMenu'>;
 
 /**
- * Full restaurant menu page — the restaurant's complete dish list with its own
- * autofocused search bar and the diet toggle seeded from the profile, grouped
- * under cuisine titles like the profile. Add/stepper writes to the same
- * restaurant-isolated cart slice as the profile, so the scoped cart pill's count
- * stays in sync between both screens.
+ * Full restaurant menu page — the restaurant's complete dish list grouped under
+ * cuisine titles like the profile. The autofocused search bar and the diet pill
+ * sit in one sticky bar that pins to the top while the title and dishes scroll
+ * beneath it. Add/stepper writes to the same restaurant-isolated cart slice as
+ * the profile, so the scoped cart pill's count stays in sync between both screens.
  */
 export function RestaurantMenuScreen({ navigation, route }: Props) {
   const { restaurant } = route.params;
@@ -147,48 +147,50 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
-      <FoodDetailTopBar
-        title="Menu"
-        onBack={() => navigation.goBack()}
-        right={<DietToggle value={dietFilter} onChange={setDietFilter} />}
-      />
-
-      <View style={styles.titleBlock}>
-        <AppText style={styles.restaurantName} numberOfLines={2}>
-          {localizedName(restaurant, language)}
-        </AppText>
-      </View>
-
-      <View style={styles.searchBox}>
-        <Search color={foodTheme.textSecondary} size={ms(18)} />
-        <AppTextInput
-          ref={searchRef}
-          placeholder={`Search in ${localizedName(restaurant, language)}`}
-          placeholderTextColor={foodTheme.textSecondary}
-          style={styles.searchInput}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          returnKeyType="search"
-          accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
-        />
-        {searchQuery.length > 0 ? (
-          <TouchableOpacity
-            onPress={() => setSearchQuery('')}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel="Clear search"
-          >
-            <X color={foodTheme.textSecondary} size={ms(18)} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      <FoodDetailTopBar onBack={() => navigation.goBack()} />
 
       <ScrollView
         style={styles.list}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
+        stickyHeaderIndices={[1]}
       >
+        <View style={styles.titleBlock}>
+          <AppText style={styles.restaurantName} numberOfLines={2}>
+            {localizedName(restaurant, language)}
+          </AppText>
+        </View>
+
+        <View style={styles.stickyBar}>
+          <View style={styles.searchBox}>
+            <Search color={foodTheme.textSecondary} size={ms(18)} />
+            <AppTextInput
+              ref={searchRef}
+              placeholder={`Search in ${localizedName(restaurant, language)}`}
+              placeholderTextColor={foodTheme.textSecondary}
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              returnKeyType="search"
+              accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
+            />
+            {searchQuery.length > 0 ? (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <X color={foodTheme.textSecondary} size={ms(18)} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <View style={styles.dietRow}>
+            <DietToggle value={dietFilter} onChange={setDietFilter} />
+          </View>
+        </View>
+
         <View style={styles.productList}>
           {sections.map((section) => (
             <View key={section.title} style={styles.menuSection}>
@@ -283,6 +285,15 @@ const styles = StyleSheet.create({
     marginLeft: hs(8),
     color: foodTheme.textPrimary,
     padding: 0,
+  },
+  stickyBar: {
+    backgroundColor: foodTheme.background,
+    paddingBottom: vs(10),
+  },
+  dietRow: {
+    flexDirection: 'row',
+    paddingHorizontal: hs(16),
+    paddingTop: vs(10),
   },
   list: { flex: 1 },
   listContent: { paddingBottom: vs(100) },

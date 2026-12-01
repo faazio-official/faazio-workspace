@@ -34,6 +34,11 @@ export interface AddToCartControlProps {
   disabled?: boolean;
   /** Product name used to build the accessibility labels. */
   label: string;
+  /**
+   * Lift the pill off the card. Used when the control floats over the product image, so the shadow
+   * sits on the blue fill itself instead of a backing plate behind it.
+   */
+  elevated?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -56,6 +61,7 @@ export function AddToCartControl({
   compact = false,
   disabled = false,
   label,
+  elevated = false,
   style,
 }: AddToCartControlProps) {
   const expanded = quantity > 0;
@@ -154,6 +160,7 @@ export function AddToCartControl({
             backgroundColor: solid ? accent : neutral.card,
             borderColor: accent,
           },
+          elevated ? styles.floating : null,
           addStyle,
         ]}
       >
@@ -189,6 +196,7 @@ export function AddToCartControl({
             backgroundColor: solid ? stepAccent : neutral.card,
             borderColor: stepAccent,
           },
+          elevated ? styles.floating : null,
           stepperStyle,
         ]}
       >
@@ -244,6 +252,14 @@ const styles = StyleSheet.create({
   },
   addLayer: {
     right: 0,
+  },
+  /** Shadow for a control that floats over an image; lives on the fill, not a backing plate. */
+  floating: {
+    shadowColor: neutral.ink,
+    shadowOpacity: 0.22,
+    shadowRadius: ms(6),
+    shadowOffset: { width: 0, height: ms(2) },
+    elevation: 5,
   },
   row: {
     flexDirection: 'row',

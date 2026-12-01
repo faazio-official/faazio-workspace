@@ -98,6 +98,7 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
     neighborhood: s.address ?? '',
     offerTag: s.offerTag,
     address: s.address ?? '',
+    ...(s.fssaiNumber ? { fssaiNumber: s.fssaiNumber } : {}),
     latitude: s.latitude ?? 0,
     longitude: s.longitude ?? 0,
     isFavourite: false,

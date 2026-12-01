@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import type { SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
+import VegMark from '@/components/shared/VegMark';
 import AddToCartControl from '@/components/shared/AddToCartControl';
 import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
@@ -54,8 +55,8 @@ const MenuItemRow = memo(function MenuItemRow({
         accessibilityLabel={onPress ? `${dishName}, ₹${dish.price}. Opens details` : undefined}
       >
         <View style={styles.vegRow}>
-          <View style={[styles.vegMark, dish.isVeg ? styles.vegMarkVeg : styles.vegMarkNonVeg]}>
-            <View style={[styles.vegDot, dish.isVeg ? styles.vegDotVeg : styles.vegDotNonVeg]} />
+          <View style={styles.vegMark}>
+            <VegMark isVeg={dish.isVeg} decorative />
           </View>
           <AppText style={styles.listTitle} numberOfLines={2}>{dishName}</AppText>
         </View>
@@ -106,20 +107,7 @@ const styles = StyleSheet.create({
   },
   listDetails: { flex: 1, paddingRight: 16 },
   vegRow: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(6), marginBottom: 4 },
-  vegMark: {
-    width: 14,
-    height: 14,
-    borderRadius: 3,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 3,
-  },
-  vegMarkVeg: { borderColor: '#15803D' },
-  vegMarkNonVeg: { borderColor: '#B91C1C' },
-  vegDot: { width: 6, height: 6, borderRadius: 3 },
-  vegDotVeg: { backgroundColor: '#15803D' },
-  vegDotNonVeg: { backgroundColor: '#B91C1C' },
+  vegMark: { marginTop: 3 },
   listTitle: { flexShrink: 1, fontSize: ms(16), fontWeight: '600', color: foodTheme.textPrimary, marginBottom: 4 },
   listDesc: { fontSize: ms(13), color: foodTheme.textSecondary, lineHeight: 18, marginBottom: 8 },
   listPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6) },

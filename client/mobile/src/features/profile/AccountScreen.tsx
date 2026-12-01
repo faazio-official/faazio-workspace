@@ -9,6 +9,7 @@ import { AccountView } from '@/features/profile/AccountView';
 import { useThemeMode } from '@/hooks/useThemeMode';
 import { useNotificationsStore } from '@/state/notificationsStore';
 import { useAuthStore } from '@/state/authStore';
+import { useRewardsStore } from '@/state/rewardsStore';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 
 type Props = CompositeScreenProps<
@@ -25,6 +26,7 @@ export function AccountScreen({ navigation }: Props) {
   const { palette } = useThemeMode();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const refreshUnread = useNotificationsStore((s) => s.refreshUnread);
+  const reconcileRewards = useRewardsStore((s) => s.reconcile);
 
   useFocusEffect(
     useCallback(() => {
@@ -32,9 +34,12 @@ export function AccountScreen({ navigation }: Props) {
       // this screen is focused (Home uses the same push/pop pattern).
       const statusBar = StatusBar.pushStackEntry({ barStyle: 'light-content' });
       // `/notifications` is auth-scoped; a guest account page has no inbox to refresh.
-      if (isAuthenticated) void refreshUnread().catch(() => {});
+      if (isAuthenticated) {
+        void refreshUnread().catch(() => {});
+        void reconcileRewards().catch(() => {});
+      }
       return () => StatusBar.popStackEntry(statusBar);
-    }, [isAuthenticated, refreshUnread]),
+    }, [isAuthenticated, reconcileRewards, refreshUnread]),
   );
 
   const handleSignIn = useCallback(() => {

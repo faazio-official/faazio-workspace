@@ -51,7 +51,9 @@ caller) and are event-purged on store live toggle and product edit/status change
   `/sdui/food` (Food-only sections), `/sdui/pharma` (Pharma-only sections),
   `/home/campaigns` + `/home/campaigns/:id` (anon compiled editorial campaigns, store + products linked),
   `/product/:id`, `/product/:id/reviews`,
-  `/vendors/:id/reviews` (+ `/summary`), `/stores`, `/stores/nearby?lat=&lng=&radius=&app=`,
+  `/vendors/:id/reviews` (+ `/summary`), `/stores` (public rows carry `fssaiNumber`; PHARMA rows also
+  carry `drugLicenseNumber` for the store-profile footer, certificate keys/assets stay private),
+  `/stores/nearby?lat=&lng=&radius=&app=`,
   `/store/:id`, `/products/nearby?lat=&lng=&radius=&app=`, `/venues`, `/venues/:id/menu`,
   `/stock/:id`, `/orders`, `/profile` (GET; PUT `{name}` = sign-in name write-through), `/profile/details`, `/profile/addresses` (GET/PUT/DELETE),
   `DELETE /users/me` (account deletion: anonymises the user row, erases PII tables — incl. the
@@ -70,7 +72,8 @@ caller) and are event-purged on store live toggle and product edit/status change
   writes `POST/PUT/DELETE /cart…`, `POST /orders` (festival-discount + coupon settlement +
   streak discount-card settlement — `useDiscountCard` reads the caller's server-held card, applies
   its percent once and clears it after the order commits — + ad attribution + optional live drop fix
-  for auto-dispatch + dynamic delivery fee),
+  for auto-dispatch + dynamic delivery fee); `GET /rewards` serves the DB-backed live streak using
+  IST calendar days, heals expired streaks in `rewards.balances`, and invalidates its cached view,
   `POST /checkout/validate-coupon`, `GET /checkout/delivery-fee?storeId=&lat=&lng=` (auth-scoped,
   server-authoritative road-distance delivery-fee quote), `POST /ads/events` (signed-in `u:<id>` or
   anonymous `d:<device>`, deduped daily), `POST /ads/events/claim` (merge a device's IST-day keys onto

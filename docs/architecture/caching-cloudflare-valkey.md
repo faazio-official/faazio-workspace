@@ -365,7 +365,9 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
 > `directory:menu:{venueId}`. Customer monitoring (`/customers`) reads the `checkout.users_admin`
 > projection and is **never cached** (auth-scoped, join-heavy). `rewards.rates` is a single admin-editable
 > row read live (no key); the rewards *view* keeps `faazio:v1:rewards:view:{userId}` 24 h and the ledger
-> stays append-only under the server-only writer. The state support queue is auth-scoped, never cached.
+> stays append-only under the server-only writer. On `GET /rewards`, an expired streak is reset in
+> `rewards.balances` and this per-user view key is invalidated before the response is served. The state
+> support queue is auth-scoped, never cached.
 
 ---
 

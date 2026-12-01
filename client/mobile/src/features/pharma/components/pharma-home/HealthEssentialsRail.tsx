@@ -1,14 +1,10 @@
 import React, { memo, useCallback } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { hs, vs } from '@/utils/responsive';
+import { useRailCardWidth } from '@/theme/cards';
 import type { PharmaHealthEssential } from '../../types';
 import PharmaSectionHeader from './PharmaSectionHeader';
 import HealthEssentialCard from './cards/HealthEssentialCard';
-
-const ITEM_W = hs(108);
-
-const EssentialSeparator = () => <View style={styles.separator} />;
 
 interface HealthEssentialsRailProps {
   items: PharmaHealthEssential[];
@@ -16,31 +12,37 @@ interface HealthEssentialsRailProps {
   onViewAll?: () => void;
 }
 
+/** Horizontal peek rail — ~3.15 cards visible so the next one edges in from the right. */
 const HealthEssentialsRail = memo(function HealthEssentialsRail({
   items,
   onPress,
   onViewAll,
 }: HealthEssentialsRailProps) {
-  const renderItem = useCallback(
-    ({ item }: { item: PharmaHealthEssential }) => (
-      <HealthEssentialCard item={item} width={ITEM_W} onPress={() => onPress?.(item)} />
+  const cardWidth = useRailCardWidth();
+
+  const renderCard = useCallback(
+    (item: PharmaHealthEssential) => (
+      <HealthEssentialCard
+        key={item.id}
+        item={item}
+        width={cardWidth}
+        onPress={() => onPress?.(item)}
+      />
     ),
-    [onPress],
+    [cardWidth, onPress],
   );
 
   return (
     <View style={styles.wrap}>
       <PharmaSectionHeader title="Health Essentials" onViewAll={onViewAll} />
-      <FlashList
-        data={items}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
+      <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        ItemSeparatorComponent={EssentialSeparator}
-        bounces={false}
-      />
+        contentContainerStyle={styles.scroll}
+        testID="health-essentials-rail"
+      >
+        {items.map(renderCard)}
+      </ScrollView>
     </View>
   );
 });
@@ -51,10 +53,9 @@ const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
   },
-  content: {
+  scroll: {
     paddingHorizontal: hs(12),
-  },
-  separator: {
-    width: hs(12),
+    paddingBottom: vs(4),
+    gap: hs(8),
   },
 });

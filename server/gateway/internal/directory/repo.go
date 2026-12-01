@@ -42,8 +42,9 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(state_code,''), latitude, longitude, null::float8 as distance_km,
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,'')
-from directory.stores`
+       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
+       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
+ from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
 // so they cannot reach the gateway, the wire, or the edge cache. Product detail keeps storeSelect.
@@ -53,8 +54,9 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(state_code,''), latitude, longitude, null::float8 as distance_km,
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,'')
-from directory.stores`
+       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
+       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
+ from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
 func (r *Repo) ByApp(ctx context.Context, app string) ([]contracts.Store, error) {
@@ -139,7 +141,8 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		       )))) as distance_km,
 		       coalesce(name_ta, ''), coalesce(desc_text_ta, ''), true as is_live,
 		       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-		       coalesce(open_time::text,''), coalesce(close_time::text,'')
+		       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
+		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
 		from directory.stores
 		where is_live
 		  and latitude is not null and longitude is not null
@@ -397,7 +400,7 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&offerTag, &isVeg, &address, &phone, &hours, &s.StateCode,
 			&lat, &lng, &distance, &s.NameTA, &s.DescTA, &s.IsLive,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
-			&s.OpenTime, &s.CloseTime,
+			&s.OpenTime, &s.CloseTime, &s.FSSAINumber, &s.DrugLicenseNumber,
 		); err != nil {
 			return nil, err
 		}

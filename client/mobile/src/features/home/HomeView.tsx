@@ -28,6 +28,7 @@ import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
 import BrandCampaignsSection from '@/features/home/sections/BrandCampaignsSection';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
+import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import SponsoredRailSection from '@/features/home/sections/SponsoredRailSection';
 import MostRatedRestaurantsSection from '@/features/home/sections/MostRatedRestaurantsSection';
 import RecentlyViewedRailSection from '@/features/home/sections/RecentlyViewedRailSection';
@@ -49,7 +50,11 @@ interface HomeViewProps {
   onLaunchSubApp: (subAppId: SubAppId) => void;
   onProductClick?: (product: any) => void;
   onStoreClick?: (store: StoreProfile) => void;
+  /** After an Add increments to 1, open the product's vendor/restaurant/medical store page. */
+  onAddOpenStore?: (product: Product) => void;
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+  /** Coins promo cards above the shopping rails open the "You" streak page. */
+  onOpenYou?: () => void;
   /** A promo hero that carries a coupon hands its code to the cart. */
   onCoupon?: (code: string) => void;
   scrollY: SharedValue<number>;
@@ -76,8 +81,10 @@ export default function HomeView({
   onLaunchSubApp,
   onProductClick,
   onStoreClick,
+  onAddOpenStore,
   onOpenDeals,
   onCoupon,
+  onOpenYou,
   scrollY,
   clamp,
   collapseCap,
@@ -103,8 +110,9 @@ export default function HomeView({
   const onAddToCart = useCallback(
     (product: Product) => {
       void addToCart(product.id, product.name, product.price, product.emoji);
+      onAddOpenStore?.(product);
     },
-    [addToCart],
+    [addToCart, onAddOpenStore],
   );
   const onUpdateQuantity = useCallback(
     (productId: string, delta: number) => {
@@ -123,8 +131,9 @@ export default function HomeView({
       quantityOf,
       onAddToCart,
       onUpdateQuantity,
+      onAddOpenStore,
     }),
-    [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, onCoupon, quantityOf, onAddToCart, onUpdateQuantity],
+    [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, onCoupon, quantityOf, onAddToCart, onUpdateQuantity, onAddOpenStore],
   );
 
   // Server-driven SDUI registry: section order and joined product/store rows come from the
@@ -226,7 +235,13 @@ export default function HomeView({
         case 'feedLoading':
           return <HomeFeedSkeleton />;
         case 'hotBrandDeals': return <BrandCampaignsSection {...sectionProps} campaigns={campaigns} />;
-        case 'dealsOfDay': return <DealsOfDaySection {...sectionProps} products={products} />;
+        case 'dealsOfDay':
+          return (
+            <>
+              {onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null}
+              <DealsOfDaySection {...sectionProps} products={products} />
+            </>
+          );
         case 'sponsoredRail': return <SponsoredRailSection {...sectionProps} />;
         case 'mostRatedDining': return <MostRatedRestaurantsSection {...sectionProps} stores={stores} />;
         case 'recentlyViewedMart':
@@ -255,7 +270,7 @@ export default function HomeView({
         default: return null;
       }
     },
-    [sectionProps, scrollY, viewportH, offline],
+    [sectionProps, scrollY, viewportH, offline, onOpenYou],
   );
 
   const renderItem = useCallback(

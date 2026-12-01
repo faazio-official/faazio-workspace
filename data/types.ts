@@ -111,6 +111,12 @@ export interface StoreProfile {
   /** Pickup hours for the store. */
   hours?: string;
   /**
+   * Public shop licence numbers (shown on the store profile). FOOD shops carry FSSAI; PHARMA shops
+   * carry their drug-selling licence. Absent when the vendor has not supplied one.
+   */
+  fssaiNumber?: string;
+  drugLicenseNumber?: string;
+  /**
    * Active hours (0155), `HH:MM` in IST — the window the shop accepts orders in. Cards of a closed
    * shop render greyscale; absent/equal clocks mean "always open" (see `utils/storeHours`).
    */
@@ -139,6 +145,8 @@ export interface MartDeal {
   rating?: number;
   /** Optional green claim line under the price (e.g. "Lowest price in 30 days"). */
   priceNote?: string;
+  /** Vendor/store this deal is sold by; present on server rows, absent on authored copy. */
+  storeId?: string;
 }
 
 export interface NearbyOffer extends Product {

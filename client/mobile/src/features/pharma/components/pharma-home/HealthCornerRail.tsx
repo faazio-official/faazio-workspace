@@ -1,14 +1,10 @@
-import React, { memo, useCallback } from 'react';
+import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
-import { hs, vs } from '@/utils/responsive';
+import { vs } from '@/utils/responsive';
 import type { PharmaHealthCornerArticle } from '../../types';
 import PharmaSectionHeader from './PharmaSectionHeader';
+import PharmaGrid, { usePharmaGridItemWidth } from './PharmaGrid';
 import HealthCornerCard from './cards/HealthCornerCard';
-
-const ARTICLE_W = hs(280);
-
-const ArticleSeparator = () => <View style={styles.separator} />;
 
 interface HealthCornerRailProps {
   items: PharmaHealthCornerArticle[];
@@ -21,26 +17,20 @@ const HealthCornerRail = memo(function HealthCornerRail({
   onPress,
   onViewAll,
 }: HealthCornerRailProps) {
-  const renderItem = useCallback(
-    ({ item }: { item: PharmaHealthCornerArticle }) => (
-      <HealthCornerCard item={item} width={ARTICLE_W} onPress={() => onPress?.(item)} />
-    ),
-    [onPress],
-  );
-
+  const itemWidth = usePharmaGridItemWidth();
   return (
     <View style={styles.wrap}>
       <PharmaSectionHeader title="Health Corner" onViewAll={onViewAll} />
-      <FlashList
-        data={items}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        ItemSeparatorComponent={ArticleSeparator}
-        bounces={false}
-      />
+      <PharmaGrid>
+        {items.map((item) => (
+          <HealthCornerCard
+            key={item.id}
+            item={item}
+            width={itemWidth}
+            onPress={onPress ? () => onPress(item) : undefined}
+          />
+        ))}
+      </PharmaGrid>
     </View>
   );
 });
@@ -50,11 +40,5 @@ export default HealthCornerRail;
 const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
-  },
-  content: {
-    paddingHorizontal: hs(12),
-  },
-  separator: {
-    width: hs(12),
   },
 });

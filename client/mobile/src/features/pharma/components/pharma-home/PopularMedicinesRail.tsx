@@ -1,14 +1,10 @@
 import React, { memo, useCallback } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { hs, vs } from '@/utils/responsive';
+import { useRailCardWidth } from '@/theme/cards';
 import type { PharmaPopularMedicine } from '../../types';
 import PharmaSectionHeader from './PharmaSectionHeader';
 import PopularMedicineCard from './cards/PopularMedicineCard';
-
-const MEDICINE_W = hs(140);
-
-const MedicineSeparator = () => <View style={styles.separator} />;
 
 interface PopularMedicinesRailProps {
   items: PharmaPopularMedicine[];
@@ -20,6 +16,7 @@ interface PopularMedicinesRailProps {
   onViewAll?: () => void;
 }
 
+/** Horizontal peek rail — ~3.15 cards visible so the next one edges in from the right. */
 const PopularMedicinesRail = memo(function PopularMedicinesRail({
   items,
   onPress,
@@ -29,34 +26,35 @@ const PopularMedicinesRail = memo(function PopularMedicinesRail({
   onDecrement,
   onViewAll,
 }: PopularMedicinesRailProps) {
-  const renderItem = useCallback(
-    ({ item }: { item: PharmaPopularMedicine }) => (
+  const cardWidth = useRailCardWidth();
+
+  const renderCard = useCallback(
+    (item: PharmaPopularMedicine) => (
       <PopularMedicineCard
+        key={item.id}
         item={item}
-        width={MEDICINE_W}
+        width={cardWidth}
         quantity={quantityOf?.(item.id) ?? 0}
         onPress={() => onPress?.(item)}
-        onAdd={() => onAdd?.(item)}
+        onAdd={onAdd ? () => onAdd(item) : undefined}
         onIncrement={onIncrement ? () => onIncrement(item) : undefined}
         onDecrement={onDecrement ? () => onDecrement(item) : undefined}
       />
     ),
-    [onPress, onAdd, quantityOf, onIncrement, onDecrement],
+    [cardWidth, quantityOf, onPress, onAdd, onIncrement, onDecrement],
   );
 
   return (
     <View style={styles.wrap}>
       <PharmaSectionHeader title="Popular Medicines" onViewAll={onViewAll} />
-      <FlashList
-        data={items}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
+      <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        ItemSeparatorComponent={MedicineSeparator}
-        bounces={false}
-      />
+        contentContainerStyle={styles.scroll}
+        testID="popular-medicines-rail"
+      >
+        {items.map(renderCard)}
+      </ScrollView>
     </View>
   );
 });
@@ -67,10 +65,9 @@ const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
   },
-  content: {
+  scroll: {
     paddingHorizontal: hs(12),
-  },
-  separator: {
-    width: hs(12),
+    paddingBottom: vs(4),
+    gap: hs(8),
   },
 });

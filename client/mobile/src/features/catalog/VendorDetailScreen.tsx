@@ -27,13 +27,13 @@ import type { RootStackParamList } from '@/navigation/types';
 import SearchPharmaProductCard from '@/features/pharma/components/SearchPharmaProductCard';
 import ProductCardBase from '@/components/shared/ProductCardBase';
 import { useCartProductActions } from '@/components/shared/hooks';
-import { MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH, PRODUCT_CARD_GAP } from '@/theme/cards';
+import { MART_GRID_COLUMNS, useGridMetrics } from '@/theme/cards';
 import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 import { formatRating } from '@/components/shared/format';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'VendorDetails'>;
 
-/** One-per-row product card for Pharma — the Mart store uses the 4-up grid below. */
+/** One-per-row product card for Pharma — the Mart store uses the 3-up grid below. */
 const ProductRow = memo(function ProductRow({
   product,
   onPress,
@@ -44,7 +44,7 @@ const ProductRow = memo(function ProductRow({
   return <SearchPharmaProductCard product={product} onPress={onPress} showStoreHeader={false} />;
 });
 
-/** Mart store-search result: the same 4-up grid card the vendor page uses (own cart line). */
+/** Mart store-search result: the same 3-up grid card the vendor page uses (own cart line). */
 const MartGridItem = memo(function MartGridItem({
   product,
   onPress,
@@ -53,12 +53,13 @@ const MartGridItem = memo(function MartGridItem({
   onPress?: (product: Product) => void;
 }) {
   const cart = useCartProductActions(product);
+  const grid = useGridMetrics(MART_GRID_COLUMNS);
   return (
     <ProductCardBase
       product={product}
       appBrand="MART"
       variant="grid2"
-      width={MART_GRID_CARD_WIDTH}
+      width={grid.itemWidth}
       imageAspect={1}
       roundedImageBottom
       showRating={false}
@@ -83,6 +84,7 @@ export function VendorDetailScreen({ navigation, route }: Props) {
   const { storeId, app, initialQuery, autoFocusSearch } = route.params;
   const insets = useSafeAreaInsets();
   const language = useLanguageStore((s) => s.language);
+  const grid = useGridMetrics(MART_GRID_COLUMNS);
   const [query, setQuery] = useState(initialQuery ?? '');
   const searchRef = useRef<TextInput>(null);
 
@@ -211,7 +213,11 @@ export function VendorDetailScreen({ navigation, route }: Props) {
         data={filtered}
         keyExtractor={(item) => item.id}
         numColumns={app === 'FA_MART' ? MART_GRID_COLUMNS : 1}
-        columnWrapperStyle={app === 'FA_MART' ? styles.gridRow : undefined}
+        columnWrapperStyle={
+          app === 'FA_MART'
+            ? [styles.gridRow, { paddingHorizontal: grid.gutter, gap: grid.gap }]
+            : undefined
+        }
         renderItem={renderItem}
         ListHeaderComponent={
           <View>
@@ -338,8 +344,7 @@ const styles = StyleSheet.create({
     paddingBottom: SPACE.LIST_BOTTOM,
   },
   gridRow: {
-    paddingHorizontal: hs(12),
-    gap: PRODUCT_CARD_GAP,
+    flexDirection: 'row',
   },
   board: {
     paddingHorizontal: hs(12),

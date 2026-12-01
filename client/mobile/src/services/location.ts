@@ -322,16 +322,25 @@ export interface PositionOptions {
   timeout?: number;
 }
 
+/**
+ * The native Play Services manager keeps one mutable `mSingleLocationCallback` and removes it by
+ * that field after a fix. Two overlapping one-shot requests therefore let the older callback null
+ * the newer one, and the next result throws `Listener must not be null` (SIGABRT on Android).
+ * Share one in-flight fix so only a single native request is registered at a time.
+ */
+let inFlightPosition: Promise<Coordinates> | null = null;
+
 /** One-shot fix. Triggers the OS permission prompt when not yet granted. */
 export function getCurrentPosition(
   options: PositionOptions = {},
 ): Promise<Coordinates> {
+  if (inFlightPosition) return inFlightPosition;
   const {
     highAccuracy = false,
     maximumAge = 60000,
     timeout = 15000,
   } = options;
-  return new Promise((resolve, reject) => {
+  const request = new Promise<Coordinates>((resolve, reject) => {
     Geolocation.getCurrentPosition(
       (position) =>
         resolve({
@@ -342,6 +351,10 @@ export function getCurrentPosition(
       { enableHighAccuracy: highAccuracy, timeout, maximumAge },
     );
   });
+  inFlightPosition = request.finally(() => {
+    inFlightPosition = null;
+  });
+  return inFlightPosition;
 }
 
 /**

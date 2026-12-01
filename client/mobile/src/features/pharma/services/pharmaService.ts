@@ -29,6 +29,7 @@ const PHARMA_PLACEHOLDER_IMG = sduiPosterFallbacks.pharma;
  *  no image/rating, so a medicine icon placeholder and a default rating are used. */
 export const quickReorderToProduct = (item: PharmaQuickReorderItem): Product => ({
   id: item.id,
+  ...(item.storeId ? { storeId: item.storeId } : {}),
   app: 'PHARMA',
   category: 'medicine',
   name: item.name,
@@ -52,6 +53,7 @@ function toPopularMedicine(p: ProductView, discountPercent = 0): PharmaPopularMe
   const mrp = listPrice(p);
   return {
     id: p.id,
+    ...(p.storeId ? { storeId: p.storeId } : {}),
     name: p.name,
     ...(p.nameTa ? { nameTa: p.nameTa } : {}),
     details: p.desc ?? '',

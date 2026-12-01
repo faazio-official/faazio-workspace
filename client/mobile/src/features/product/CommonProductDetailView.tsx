@@ -26,9 +26,8 @@ import {
   ChevronUp,
   FileText,
 } from 'lucide-react-native';
-import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
-const CARD_GAP = hs(12);
-const CARD_WIDTH = (SCREEN_W - hs(32) - CARD_GAP) / 2;
+import { hs, vs, ms } from '@/utils/responsive';
+import { useGridMetrics } from '@/theme/cards';
 import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
@@ -170,6 +169,7 @@ export default function CommonProductDetailView({
   activeDiscountPercent,
 }: ProductDetailViewProps) {
   const product = propProduct;
+  const grid = useGridMetrics();
   const safePrice = Number(product?.price) || 0;
   const safeOriginal = Number(product?.originalPrice) || 0;
   const safeRating =
@@ -717,7 +717,7 @@ export default function CommonProductDetailView({
                 <AppText style={styles.relatedSubtitle}>
                   {relatedSource === 'personal' ? 'Picked for you' : `More from ${store.name}`}
                 </AppText>
-                <View style={styles.relatedGrid}>
+                <View style={[styles.relatedGrid, { columnGap: grid.gap }]}>
                   {pricedRelatedProducts.map((p) => {
                     const qty = cartItems.find((i) => i.id === p.id)?.quantity ?? 0;
                     return (
@@ -726,7 +726,7 @@ export default function CommonProductDetailView({
                         product={p}
                         appBrand={product.app === 'PHARMA' ? 'PHARMA' : 'MART'}
                         variant="grid2"
-                        width={CARD_WIDTH}
+                        width={grid.itemWidth}
                         showDescription
                         nameLines={2}
                         showRating={product.app === 'PHARMA'}
@@ -752,7 +752,7 @@ export default function CommonProductDetailView({
           <SurfaceCard style={styles.sectionGap}>
             <AppText style={styles.sectionLabel}>Recommended</AppText>
             <AppText style={styles.relatedSubtitle}>Picked for you</AppText>
-            <View style={styles.relatedGrid}>
+            <View style={[styles.relatedGrid, { columnGap: grid.gap }]}>
               {pricedRelatedProducts.map((p) => {
                 const qty = cartItems.find((i) => i.id === p.id)?.quantity ?? 0;
                 return (
@@ -761,7 +761,7 @@ export default function CommonProductDetailView({
                     product={p}
                     appBrand={product.app === 'PHARMA' ? 'PHARMA' : 'MART'}
                     variant="grid2"
-                    width={CARD_WIDTH}
+                    width={grid.itemWidth}
                     showDescription
                     nameLines={2}
                     showRating={product.app === 'PHARMA'}
@@ -813,14 +813,14 @@ export default function CommonProductDetailView({
                 ? 'Picked for you'
                 : `More dishes from ${product.shop ?? 'this restaurant'}`}
             </AppText>
-            <View style={styles.relatedGrid}>
+            <View style={[styles.relatedGrid, { columnGap: grid.gap }]}>
               {pricedRelatedProducts.map((p) => (
                 <ProductCardBase
                   key={p.id}
                   product={p}
                   appBrand="FOOD"
                   variant="grid2"
-                  width={CARD_WIDTH}
+                  width={grid.itemWidth}
                   showDescription
                   originalPrice={p.originalPrice}
                   onPress={onOpenProduct}
@@ -1066,7 +1066,7 @@ const styles = StyleSheet.create({
   viewVendorLink: { fontSize: ms(12), fontWeight: '600', color: semantic.info, paddingVertical: vs(4), paddingHorizontal: hs(4) },
   relatedTitle: { fontSize: ms(13), fontWeight: '600', color: neutral.ink, marginTop: SPACE.BLOCK, marginBottom: SPACE.BLOCK },
   relatedSubtitle: { fontSize: ms(11), color: neutral.inkSubtle, marginTop: -SPACE.BLOCK / 2, marginBottom: SPACE.BLOCK },
-  relatedGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', width: '100%' },
+  relatedGrid: { flexDirection: 'row', flexWrap: 'wrap', width: '100%' },
   ratingSummaryRow: { flexDirection: 'row', gap: hs(16), alignItems: 'center' },
   ratingBig: { width: ms(84), alignItems: 'center' },
   ratingBigValue: { fontSize: ms(30), fontWeight: '600', color: neutral.ink },

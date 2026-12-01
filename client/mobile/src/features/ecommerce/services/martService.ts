@@ -39,6 +39,7 @@ function dealFromProduct(p: ProductView): MartDeal {
     p.badge ?? (original > p.price ? `${Math.round((1 - p.price / original) * 100)}% OFF` : '');
   return {
     id: p.id,
+    ...(p.storeId ? { storeId: p.storeId } : {}),
     brand,
     name: p.name,
     ...(p.nameTa ? { nameTa: p.nameTa } : {}),
@@ -64,6 +65,7 @@ function essentialFromProduct(p: ProductView): MartEssential {
     p.badge ?? (original > p.price ? `${Math.round((1 - p.price / original) * 100)}% OFF` : '');
   return {
     id: p.id,
+    ...(p.storeId ? { storeId: p.storeId } : {}),
     brand,
     name: p.name,
     ...(p.nameTa ? { nameTa: p.nameTa } : {}),

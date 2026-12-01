@@ -454,27 +454,27 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <AppLayout backgroundColor={palette.background}>
-        <StatusBar barStyle={barStyle} />
-        <NavigationContainer
-          ref={navigationRef}
-          theme={navigationTheme}
-          onReady={() => {
-            flushPendingPaymentCallback();
-            flushPendingActiveCall();
-          }}
-          onStateChange={handleNavigationStateChange}
-        >
-          <AppNavigator />
-        </NavigationContainer>
-        {isOnline === false ? <OfflineToast /> : null}
-        {navigationBlocked && isOnline === false ? (
-          <View style={[styles.blocker, { backgroundColor: palette.background }]}>
-            <OfflinePage />
-          </View>
-        ) : null}
-      </AppLayout>
       <OverlayHost>
+        <AppLayout backgroundColor={palette.background}>
+          <StatusBar barStyle={barStyle} />
+          <NavigationContainer
+            ref={navigationRef}
+            theme={navigationTheme}
+            onReady={() => {
+              flushPendingPaymentCallback();
+              flushPendingActiveCall();
+            }}
+            onStateChange={handleNavigationStateChange}
+          >
+            <AppNavigator />
+          </NavigationContainer>
+          {isOnline === false ? <OfflineToast /> : null}
+          {navigationBlocked && isOnline === false ? (
+            <View style={[styles.blocker, { backgroundColor: palette.background }]}>
+              <OfflinePage />
+            </View>
+          ) : null}
+        </AppLayout>
         <NotificationPermissionSheet />
       </OverlayHost>
     </SafeAreaProvider>

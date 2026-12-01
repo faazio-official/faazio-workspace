@@ -647,8 +647,8 @@ windows in `state/storeHoursStore.ts`. `0155` also drops the unused restock colu
 `schedule_slots TEXT[] NOT NULL DEFAULT '{}'` (HH:MM labels) are set once on the store profile
 (`/seller/stores`, `PUT /seller/stores/{id}`) and carried on `GET /stores`. A FOOD store update
 mirrors the same values to its `directory.dining_venues` row (same id), so the customer venue feed and
-the seller-owned store feed agree. The Food home **Pre-order** chip filters the authoritative
-store ∪ venue grid to `accepts_scheduled_orders = true`.
+the seller-owned store feed agree. The values are carried on the store/venue feed for the seller side;
+the Food home no longer exposes a **Pre-order** filter chip.
 
 **Vendor ownership (0068–0076):** `directory.stores` is the VENDOR (the real shop). It now also carries
  `seller_id` (TEXT NOT NULL, FK `stores_seller_fk` → `sellers.sellers(id)` ON DELETE RESTRICT — 0069/0071),
@@ -656,7 +656,9 @@ store ∪ venue grid to `accepts_scheduled_orders = true`.
  CHECK (1..100)`, `seller_category_id TEXT REFERENCES taxonomy.categories(id)`, and
  `fssai_number`/`fssai_cert_key`/`fssai_cert_asset_id` (0069). PHARMA shops additionally carry their
  drug-selling licence `drug_license_number`/`drug_license_cert_key`/`drug_license_cert_asset_id` (0076,
- opt-in: a pharmacy may go live before the licence is attached). A shop may also override the account
+ opt-in: a pharmacy may go live before the licence is attached; the public store projection carries it
+ as `drugLicenseNumber` for PHARMA rows, alongside `fssaiNumber` for FOOD, so the app can show the
+ shop's licence on its profile). A shop may also override the account
  payout account with `bank_name`/`bank_account_number` (masked tail only)/`bank_ifsc`/
  `bank_beneficiary_name` (0083, empty = fall back to `sellers.bank_accounts`). One seller ACCOUNT owns
  exactly one vendor (0149: `stores_one_per_seller_uniq` on `directory.stores(seller_id)`); the earlier
@@ -687,7 +689,9 @@ redact. The **list** endpoint (`GET /stores`) reads a PII-free projection (`stor
 and phone never selected) and paginates by `(app, rating DESC, id ASC)` via
 `stores_app_rating_id_idx`; only detail (`GET /store/:id`) reads the full row.
 `GET /stores/nearby` reads the same PII-free projection, prefilters with `stores_geo_idx` and orders
-by Haversine distance (server-computed `distanceKm`).
+by Haversine distance (server-computed `distanceKm`). Both list and detail projections carry the
+public shop licences (`fssaiNumber`, and `drugLicenseNumber` for PHARMA only) because the app renders
+them on the store profile; the seller certificate keys/assets stay private.
 
 ### 7.6 `reviews.reviews` / `reviews.specs` / `reviews.highlights` — source `data/reviews/reviews.ts`
 
@@ -1209,8 +1213,8 @@ unchanged. See `super-admin-categories.md`.
 
 **Store order availability (`0142`, additive):** `directory.dining_venues` carries the same
 `instant_delivery` / `accepts_scheduled_orders` / `schedule_lead_time_minutes` / `schedule_slots`
-columns as `directory.stores`; a FOOD store save mirrors them by id. `GET /venues` exposes them so the
-Food home **Pre-order** chip can filter to venues accepting advance orders. See §7.5.
+columns as `directory.stores`; a FOOD store save mirrors them by id. `GET /venues` exposes them for
+the seller side and schedule slot display. See §7.5.
 
 **FOOD expansion v3 (`0143`, additive):** 20 more top-level categories from the app flow (Rolls,
 Milkshake, Chicken Fried Rice, Paratha, Rice, Fries, Shake, South Indian, Desserts, Ice Cream,

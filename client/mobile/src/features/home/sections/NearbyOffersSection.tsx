@@ -2,7 +2,7 @@ import React, { memo, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { hs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { useRailCardWidth } from '@/theme/cards';
 import { nearbyOffers } from '@data/home/nearbyOffers';
 import type { Product } from '@data/types';
 import { gateway, type ProductView } from '@/services/api/GatewayClient';
@@ -85,6 +85,7 @@ function NearbyOffersSection({
 
   const source = live ?? products;
   const priced = usePricedProducts(source);
+  const railWidth = useRailCardWidth();
 
   return (
     <>
@@ -97,7 +98,7 @@ function NearbyOffersSection({
               key={product.id}
               product={product}
               variant="rail"
-              width={PRODUCT_CARD_WIDTH}
+              width={railWidth}
               imageAspect={1}
               showDescription
               quantity={quantity}
@@ -125,5 +126,6 @@ const styles = StyleSheet.create({
     paddingLeft: hs(12),
     paddingRight: hs(4),
     paddingBottom: SPACE.BLOCK,
+    gap: hs(8),
   },
 });

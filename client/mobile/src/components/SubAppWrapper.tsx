@@ -13,6 +13,7 @@ import {
   Minus,
   IndianRupee,
   Search,
+  Bell,
   Droplet,
   User,
 } from 'lucide-react-native';
@@ -100,7 +101,7 @@ const SUB_APP_PRESETS: Record<SubAppKey, SubAppPreset> = {
     textColor: brandRamp.PHARMA.deep,
     tabs: [
       { name: 'Home', icon: Home },
-      { name: 'Search', icon: Search },
+      { name: 'Alerts', icon: Bell },
       { name: 'Cart', icon: ShoppingBag },
       { name: 'History', icon: FileText },
       { name: 'Donor', icon: Droplet },
@@ -328,6 +329,16 @@ export default function SubAppWrapper({
     [subAppId, martVendor],
   );
   const sectorCartCount = useCartStore((s) => scopeCount(s.cart, sectorScope));
+  // Keep the Pharma "Upload Prescription" FAB above the floating bottom nav; when a sector cart pill
+  // is showing, stack it above that too so the two pills never overlap.
+  const prescriptionFabBottom =
+    sectorCartCount > 0
+      ? (isChromeHidden ? insets.bottom + vs(14) : navBarClearance + vs(8)) +
+        FLOATING_NAV.BAR_H +
+        vs(12)
+      : isChromeHidden
+        ? insets.bottom + vs(16)
+        : navBarClearance + vs(16);
   const handleSectorCartPress = useCallback(() => {
     navigation.navigate('Cart', { app: sectorScope.app, storeId: sectorScope.storeId });
   }, [navigation, sectorScope]);
@@ -404,6 +415,7 @@ export default function SubAppWrapper({
           searchQuery={searchQuery}
           headerBanner={headerHeroBanner}
           contentBottomInset={contentBottomInset}
+          prescriptionFabBottom={prescriptionFabBottom}
         />
       );
     }
@@ -548,6 +560,7 @@ export default function SubAppWrapper({
                     const lower = tab.name.toLowerCase();
                     if (lower.includes('cart')) onCartPress?.();
                     else if (tab.name === 'Search') onSearchPress?.();
+                    else if (tab.name === 'Alerts') navigation.navigate('Notifications');
                     else if (tab.name === 'You') navigation.navigate('You');
                     else if (tab.name === 'Donor') {
                       // Registered → dashboard inside the Pharma wrapper (navbar
