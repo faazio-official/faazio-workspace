@@ -227,7 +227,10 @@ layouts through a three-tier path — Valkey (60 s + 25 % expiry jitter, cold-mi
 `Cloudflare-CDN-Cache-Control` 30 s + SWR 30 s + stale-if-error 24 h; 304s and errors are edge
 `no-store`) and a device-persisted last layout (`sduiLayoutCache.ts`) — flushed together on every
 publish/rollback (`DelPrefix` + Cloudflare URL purge across PAN_INDIA + all active districts, via
-`ControlOptions.Edge`). The public `GET /sdui/mart` read (`internal/sdui`, cache
+`ControlOptions.Edge`). The hero frame is a single server constant (`HeroAspectRatio` = `7:2`):
+publish rejects any other `media.aspect_ratio` and the compiled read rewrites it to `7:2`, so Home,
+Mart, Food and Pharma bands cannot end up different heights. The public `GET /sdui/mart` read
+(`internal/sdui`, cache
 `faazio:v1:gateway:sdui:{locale}:/mart`) serves the Mart-only section subset, `GET /sdui/food`
 (cache `faazio:v1:gateway:sdui:{locale}:/food`) the Food-only subset (`foodHero` fields the house
 hero, `foodSpecials` the "Today's Special" dish order, `mostRatedVenues` the venue-id catalogue —

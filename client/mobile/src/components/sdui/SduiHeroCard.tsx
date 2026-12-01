@@ -24,15 +24,13 @@ function mmss(remainingMs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-/** The frame the control plane authored for this poster ("7:2", "16:10", …), defaulting to 7:2. */
-export function heroFrameRatio(ratio: string | undefined): number {
-  const match = /^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/.exec(ratio ?? '');
-  if (!match) return 7 / 2;
-  const w = Number(match[1]);
-  const h = Number(match[2]);
-  if (!(w > 0) || !(h > 0)) return 7 / 2;
-  return Math.min(4.5, Math.max(1.2, w / h));
-}
+/**
+ * The hero frame: one shape for every banner surface. Super-admin **Banners** crops and uploads every
+ * poster into this exact frame (the portal's `POSTER_ASPECT`), so the app draws 7:2 whatever a stored
+ * payload still declares — a layout published before the 7:2 crop cannot give one surface a
+ * different band height from another.
+ */
+export const HERO_FRAME_RATIO = 7 / 2;
 
 /**
  * SDUI promo hero (schema 1.2, `HERO_PROMO_BANNER`). One poster, full-bleed edge to edge, with the
@@ -57,8 +55,8 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
     !copy.headline &&
     !copy.body &&
     !copy.code;
-  /** The poster frame the control plane authored — the same shape the portal preview shows. */
-  const frameRatio = heroFrameRatio(widget.media?.aspect_ratio);
+  /** One frame for every surface — the poster is cropped to it upstream, never the frame to the poster. */
+  const frameRatio = HERO_FRAME_RATIO;
 
   const body = (
     <View style={styles.content}>
@@ -152,7 +150,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: RADIUS.xl,
   },
   cardPressed: { opacity: 0.92 },
-  artOnly: { width: '100%', aspectRatio: 7 / 2, backgroundColor: neutral.ink },
+  artOnly: { width: '100%', aspectRatio: HERO_FRAME_RATIO, backgroundColor: neutral.ink },
   /** No poster: the copy column is the frame, so it keeps the band's stated minimum height. */
   plain: { backgroundColor: parentRamp.deep, minHeight: vs(168) },
   /** Copy sits on the bottom of the authored frame instead of stretching it. */

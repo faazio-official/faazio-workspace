@@ -54,12 +54,16 @@ var (
 	hexColorRe   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	widgetIDRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{2,63}$`)
 	couponRe     = regexp.MustCompile(`^[A-Z0-9]{3,24}$`)
-	aspectRatios = map[string]bool{"7:2": true, "16:10": true, "16:9": true, "1:1": true, "4:3": true, "3:2": true, "2:3": true, "9:16": true}
 	mediaKinds   = map[string]bool{"image": true} // lottie/video had no client player
 	expireActs   = map[string]bool{"SWAP_TO_FALLBACK": true, "LOCK_OVERLAY": true}
 	actionTypes  = map[string]bool{"DEEP_LINK": true, "NONE": true}
 	statusStyles = map[string]bool{"light": true, "dark": true}
 )
+
+// HeroAspectRatio is the single hero frame. The portal's poster cropper locks every upload to this
+// shape and publishes it as such; the app draws it for Home, Mart, Food and Pharma alike, so a
+// stored layout cannot give one surface's banner a different height.
+const HeroAspectRatio = "7:2"
 
 // HeaderTheme tints the native top area (status bar, header surface, search bar) to match the hero.
 type HeaderTheme struct {
@@ -227,8 +231,8 @@ func (p *Payload) Validate() *ValidationError {
 			if w.Media.FallbackImageURL != "" && !strings.HasPrefix(w.Media.FallbackImageURL, "https://") {
 				add(base+".media.fallback_image_url", "must be an https:// CDN URL")
 			}
-			if w.Media.AspectRatio != "" && !aspectRatios[w.Media.AspectRatio] {
-				add(base+".media.aspect_ratio", "unsupported aspect ratio")
+			if w.Media.AspectRatio != "" && w.Media.AspectRatio != HeroAspectRatio {
+				add(base+".media.aspect_ratio", "must be "+HeroAspectRatio+" — the app hero is a fixed "+HeroAspectRatio+" frame")
 			}
 		}
 

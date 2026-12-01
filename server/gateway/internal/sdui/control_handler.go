@@ -229,6 +229,13 @@ func (h *ControlHandler) loadCompiled(ctx context.Context, vertical, screen, dis
 	if err := json.Unmarshal(live.Payload, &payload); err != nil {
 		return Compiled{}, fmt.Errorf("%w: %w", errPayloadUnreadable, err)
 	}
+	// Every surface renders the one hero frame, so serve it as such: a layout published before the
+	// 7:2 crop must not report a frame the app will not draw. Cached after this point, normalised.
+	for i := range payload.Widgets {
+		if payload.Widgets[i].Media != nil {
+			payload.Widgets[i].Media.AspectRatio = HeroAspectRatio
+		}
+	}
 	return Compiled{
 		SchemaVersion: payload.SchemaVersion,
 		HeaderTheme:   payload.HeaderTheme,

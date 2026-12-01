@@ -274,10 +274,10 @@ pill becomes a live `− qty +` stepper. It is a horizontal rail and is consumed
 promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control plane
 (`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
 serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another
-(the card renders the frame the widget authors — `media.aspect_ratio`, defaulting to 7:2 — so a
-republished poster's shape is honoured without a new app build; the frame is never stretched to fit
-the copy, which is laid over the poster's bottom edge, so one poster is the same height on every
-surface):
+(the frame is fixed at 7:2 — `HERO_FRAME_RATIO` — the shape the super-admin poster cropper uploads and
+the server validates/stores, so a layout published at another ratio cannot make one surface's band a
+different height; the frame is never stretched to fit the copy, which is laid over the poster's bottom
+edge, so one poster is the same height on every surface):
 `AdBannerSection` on Home (the first feed row, flush under the header), `SubAppWrapper` on Mart and
 Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, mounted `flushTop` like Home so it sits
 flush under the pinned sub-app header, scrolls behind it and returns at the top), and
