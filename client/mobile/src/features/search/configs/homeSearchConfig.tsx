@@ -100,6 +100,8 @@ export function createHomeSearchConfig({
         predicate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: async (q) => withActiveDiscounts(await gateway.searchProducts(q)),
+        fetchVoice: async (candidates) =>
+          withActiveDiscounts(await gateway.voiceSearch(candidates)),
         sorters: {
           relevance: () => 0,
           popularity: (a, b) => {
@@ -120,6 +122,8 @@ export function createHomeSearchConfig({
         predicate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: async (q) => withActiveDiscounts(await gateway.searchProducts(q, 'MART')),
+        fetchVoice: async (candidates) =>
+          withActiveDiscounts(await gateway.voiceSearch(candidates, 'MART')),
         sorters: {
           relevance: () => 0,
           popularity: (a, b) =>
@@ -136,6 +140,7 @@ export function createHomeSearchConfig({
         predicate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: (q) => gateway.searchProducts(q, 'PHARMA'),
+        fetchVoice: (candidates) => gateway.voiceSearch(candidates, 'PHARMA'),
         sorters: {
           relevance: () => 0,
           popularity: (a, b) => (b as Product).rating - (a as Product).rating,

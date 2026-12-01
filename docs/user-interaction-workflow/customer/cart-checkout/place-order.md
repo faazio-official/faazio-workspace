@@ -26,7 +26,9 @@
    re-validates that every one is ACTIVE + linked to the ordered dish, re-prices it from
    `directory.addons`, adds the add-on total to the line/invoice gross, and snapshots the selection
    into `checkout.order_item_addons`. It also
-   validates the coupon / streak discount card and coin balance, decrements stock, and writes the
+   validates the coupon / streak discount card and coin balance (a coin redemption is also rejected
+   with `coins_not_redeemable` unless the order's app is the one coins may be spent on — Food by
+   default), decrements stock, and writes the
    order, items, add-on snapshots, invoice, payment, and idempotency key in **one transaction**. The streak card is
    sent as `useDiscountCard: true` (mutually exclusive with `couponCode`); the server reads its
    percent from `rewards.balances`, applies the same whole-rupee discount the client showed, and

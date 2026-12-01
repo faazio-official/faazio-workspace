@@ -15,15 +15,3 @@ export function getMenuForRestaurant(restaurant: FoodRestaurant): SpecialDish[] 
 export function getOfferDishes(dishes: SpecialDish[]): SpecialDish[] {
   return dishes.filter((d) => d.mrp !== undefined && d.mrp > d.price);
 }
-
-/** Distinct dish cuisines on a menu in first-seen order — the source of truth
- *  for the category chip rail (venue-level `restaurant.cuisines` carries labels
- *  no dish has, which renders dead chips). */
-export function getMenuCategories(menu: SpecialDish[]): string[] {
-  const seen = new Set<string>();
-  for (const dish of menu) {
-    const c = (dish.cuisine ?? '').trim();
-    if (c) seen.add(c);
-  }
-  return [...seen];
-}

@@ -42,13 +42,15 @@
 
 ## Language selection
 
-1. **Tamil has been removed.** `LanguageSelectionScreen` now offers only **English (default, pre-selected)**.
-2. Removed Tamil option from languages.ts (font + native registration issue prevented proper rendering).
-3. `handleContinue` writes `useLanguageStore.setLanguage(id)` and navigates to `Location`.
-4. Back returns to `Login` when there is no history.
-5. On mount the screen also asks for notification permission (`askForNotificationPermission('sign-in',
-   { force: true })` → the root `NotificationPermissionSheet`), so the OS prompt is offered on this
-   first page; an already-granted/unavailable build shows nothing.
+1. `LanguageSelectionScreen` offers the shipped languages from `src/lib/languages.ts` — **English
+   (default, pre-selected)** and **Tamil (`ta`)**.
+2. Tapping a row selects it; `handleContinue` writes `useLanguageStore.setLanguage(id)` and
+   navigates to `Location`.
+3. Back returns to `Login` when there is no history.
+4. **Continue** also calls `askForNotificationPermission('sign-in')` after the language is chosen, so
+   the native OS notification prompt follows the selection instead of blocking the language screen on
+   mount. Nothing is shown when notifications are already granted; the custom
+   `NotificationPermissionSheet` only appears if the OS has permanently blocked notifications.
 
 **State:** `useLanguageStore` (`src/state/languageStore.ts`), persisted in AsyncStorage; the value is
 read app-wide (fonts via `AppText`/`AppTextInput`, nav theme, catalog labels via

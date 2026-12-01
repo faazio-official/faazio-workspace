@@ -57,8 +57,9 @@ import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
 import type { RazorpayOrderResult } from '@/services/api/GatewayClient';
 import { clearUpiOrderPending, markUpiOrderPending } from '@/services/paymentReconciliation';
 import { consumeLastClickedSlotId } from '@/services/adsAttribution';
-import { coinsEarnedFor, isCardActive } from '@/features/rewards/rewardsLogic';
+import { coinsEarnedFor, canRedeemCoins, rupeesPerCoinFor, isCardActive } from '@/features/rewards/rewardsLogic';
 import { COIN_REDEEM_RATE } from '@data/rewards/rewards';
+import type { AppBrand } from '@data/types';
 import { useDeviceFix } from '@/hooks/useLiveLocation';
 import { useLocationStore } from '@/state/locationStore';
 import { haversineKm } from '@/utils/distance';
@@ -255,6 +256,7 @@ export default function CartView({
   );
 
   const discountCard = useRewardsStore((s) => s.discountCard);
+  const earnRates = useRewardsStore((s) => s.earnRates);
   const streakCardActive = discountCard ? isCardActive(discountCard, new Date()) : false;
   const insets = useSafeAreaInsets();
   // In tab mode the floating hub dock overlays this view, so the BAG footer is lifted
@@ -376,6 +378,17 @@ export default function CartView({
     return 'Faazio Mart';
   }, [cartItems]);
 
+  // The vertical this checkout belongs to: coins are earned on every vertical but spent on food
+  // only, so the redeem row follows this app (a mixed or unknown cart never enables redemption).
+  const checkoutApp: AppBrand = useMemo(() => {
+    const categories = new Set(cartItems.map((item) => item.category).filter(Boolean));
+    if (categories.size === 1) {
+      const only = [...categories][0];
+      if (only === 'FOOD' || only === 'PHARMA' || only === 'MART') return only;
+    }
+    return cartItems.some((item) => Boolean(item.restaurantId)) ? 'FOOD' : 'MART';
+  }, [cartItems]);
+
   // FREE-Delivery coupons discount the *current* delivery fee (base + extra + any active surge), not
   // the fee that happened to be showing when the code was applied; a quote arriving later must
   // still be fully waived.
@@ -399,7 +412,7 @@ export default function CartView({
     fulfillment ?? 'DELIVERY',
     deliveryFeeQuote?.feePaisa,
   );
-  const estimatedCoins = coinsEarnedFor(finalTotal);
+  const estimatedCoins = coinsEarnedFor(finalTotal, rupeesPerCoinFor(checkoutApp, earnRates));
   const originalTotal = selectedItems.reduce(
     (acc, curr) => acc + (curr.originalPrice ?? curr.price) * curr.quantity,
     0,
@@ -627,6 +640,9 @@ export default function CartView({
     }
     setPaymentError(null);
     const { method = 'COD', upiAppId, upiLabel, coinsRedeemed = 0 } = payload ?? {};
+    // Coins are spent on food orders only: drop a stale redemption from any other vertical so the
+    // request never trips the gateway's redeemable-app check.
+    const redeemable = canRedeemCoins(checkoutApp, earnRates);
     if ((fulfillment ?? 'DELIVERY') === 'DELIVERY' && !checkoutAddressId && !deliveryAddress.address.trim()) {
       setPaymentError('Add a delivery address before paying.');
       return;
@@ -654,9 +670,9 @@ export default function CartView({
     setPaymentProcessing(true);
     void (async () => {
       try {
-        const redeemRupees = Math.floor(coinsRedeemed / COIN_REDEEM_RATE);
+        const redeemRupees = redeemable ? Math.floor(coinsRedeemed / COIN_REDEEM_RATE) : 0;
         const paidAmount = Math.max(0, finalTotal - redeemRupees);
-        const coinsEarned = coinsEarnedFor(paidAmount);
+        const coinsEarned = coinsEarnedFor(paidAmount, rupeesPerCoinFor(checkoutApp, earnRates));
         const isPickup = fulfillment === 'PICKUP';
         const mode = fulfillment ?? 'DELIVERY';
         const pickups = isPickup ? pickupPoints : [];
@@ -703,7 +719,7 @@ export default function CartView({
                 })),
               }
             : {}),
-          ...(coinsRedeemed > 0 ? { coinsRedeemed } : {}),
+          ...(redeemable && coinsRedeemed > 0 ? { coinsRedeemed } : {}),
         });
         const orderId = placed.id;
 
@@ -1242,6 +1258,7 @@ export default function CartView({
             address: fulfillment === 'PICKUP' ? (primaryPickup?.address ?? '') : deliveryAddress.address,
           }}
           originLabel={cartOriginLabel}
+          app={checkoutApp}
           fulfillment={fulfillment ?? 'DELIVERY'}
           pickup={primaryPickup}
           contactPhone={accountPhone || savedAddress?.phone}

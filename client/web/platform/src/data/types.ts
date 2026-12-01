@@ -897,12 +897,45 @@ export interface TicketRecord {
 
 /** rewards.rates — the single admin-tunable rewards program row. */
 export interface RewardsRates {
+  /** Legacy global rupees-per-coin rate, used only when an order has no app_brand snapshot. */
   coinEarnRate: number;
+  /** Rupees spent per coin earned on Mart orders. */
+  earnMartRate: number;
+  /** Rupees spent per coin earned on Food orders. */
+  earnFoodRate: number;
+  /** Rupees spent per coin earned on Pharma orders. */
+  earnPharmaRate: number;
+  /** The one app_brand where coins may be spent (checkout rejects redemption anywhere else). */
+  redeemApp: string;
   coinRedeemRate: number;
   streakTargetDays: number;
+  /** Percent off granted when the streak reaches day 6 (the day-7 grant is the discount card). */
+  milestone6Percent: number;
   discountCardPercent: number;
   cardValidityDays: number;
   updatedAt?: string | undefined;
+}
+
+/** A customer who reached a streak milestone (GET /rewards/achievers) with directory details. */
+export interface StreakAchiever {
+  userId: string;
+  name: string;
+  phone?: string | undefined;
+  email?: string | undefined;
+  ordersCount: number;
+  spendRupees: number;
+  bestStreak: number;
+  reachedAt?: string | undefined;
+}
+
+/** A half-filled "Sell with us" form mirrored from the app (GET /seller-drafts). */
+export interface SellerDraftRecord {
+  userId: string;
+  ownerName: string;
+  contactPhone: string;
+  shopName: string;
+  step: number;
+  updatedAt: string;
 }
 
 /** rewards.ledger — append-only coin ledger (server is the only writer; userId stays off the wire). */

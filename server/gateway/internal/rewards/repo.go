@@ -19,30 +19,65 @@ import (
 // single rewards.rates row (0008/0017); the defaults are used when that row or table is absent, so
 // reward earning never fails because of a missing config row.
 const (
-	coinEarnRate        = 1000 // rupees spent per coin earned
+	coinEarnRate        = 1000 // legacy rupees-per-coin (unknown app fallback)
+	earnMartRate        = 100  // mart: ₹100 = 1 coin
+	earnFoodRate        = 50   // food: ₹100 = 2 coins
+	earnPharmaRate      = 50   // pharma: ₹100 = 2 coins
 	coinRedeemRate      = 100  // coins per ₹1 of redemption value
+	redeemAppDefault    = "FOOD"
 	streakTargetDays    = 7
 	discountCardPercent = 10
 	cardValidityDays    = 5
+	milestone6Percent   = 5
+	milestone6Day       = 6
 )
 
 // RateSet is the tunable rewards program (rewards.rates). It mirrors the constants above; the admin
-// console edits the row, and Earn reads it live so a change applies to the next order.
+// console edits the row, and Earn reads it live so a change applies to the next order. Ear*Rate
+// columns are rupees spent per coin earned, per app_brand; RedeemApp is the only app_brand on which
+// coins may be spent (checkout rejects a redemption anywhere else).
 type RateSet struct {
 	CoinEarnRate        int64  `json:"coinEarnRate"`
+	EarnMartRate        int64  `json:"earnMartRate"`
+	EarnFoodRate        int64  `json:"earnFoodRate"`
+	EarnPharmaRate      int64  `json:"earnPharmaRate"`
+	RedeemApp           string `json:"redeemApp"`
 	CoinRedeemRate      int64  `json:"coinRedeemRate"`
 	StreakTargetDays    int64  `json:"streakTargetDays"`
 	DiscountCardPercent int64  `json:"discountCardPercent"`
 	CardValidityDays    int64  `json:"cardValidityDays"`
+	Milestone6Percent   int64  `json:"milestone6Percent"`
 	UpdatedAt           string `json:"updatedAt,omitempty"`
 }
 
 func defaultRates() RateSet {
 	return RateSet{
-		CoinEarnRate: coinEarnRate, CoinRedeemRate: coinRedeemRate,
+		CoinEarnRate: coinEarnRate, EarnMartRate: earnMartRate, EarnFoodRate: earnFoodRate,
+		EarnPharmaRate: earnPharmaRate, RedeemApp: redeemAppDefault,
+		CoinRedeemRate: coinRedeemRate,
 		StreakTargetDays: streakTargetDays, DiscountCardPercent: discountCardPercent,
-		CardValidityDays: cardValidityDays,
+		CardValidityDays: cardValidityDays, Milestone6Percent: milestone6Percent,
 	}
+}
+
+// EarnRateFor returns rupees spent per coin earned for an app_brand; unknown/empty falls back to the
+// legacy global rate so an order without an app snapshot still earns.
+func (rs RateSet) EarnRateFor(app string) int64 {
+	switch app {
+	case "MART":
+		if rs.EarnMartRate > 0 {
+			return rs.EarnMartRate
+		}
+	case "FOOD":
+		if rs.EarnFoodRate > 0 {
+			return rs.EarnFoodRate
+		}
+	case "PHARMA":
+		if rs.EarnPharmaRate > 0 {
+			return rs.EarnPharmaRate
+		}
+	}
+	return rs.CoinEarnRate
 }
 
 // Rates returns the configured rewards program, falling back to the frozen defaults when the row or
@@ -54,11 +89,13 @@ func (r *Repo) Rates(ctx context.Context) RateSet {
 	}
 	var updatedAt time.Time
 	err := r.pool.QueryRow(ctx, `
-		select coin_earn_rate, coin_redeem_rate, streak_target_days, discount_card_percent,
-		       card_validity_days, updated_at
+		select coin_earn_rate, earn_mart_rate, earn_food_rate, earn_pharma_rate, redeem_app::text,
+		       coin_redeem_rate, streak_target_days, discount_card_percent,
+		       card_validity_days, milestone_6_percent, updated_at
 		  from rewards.rates where rate_id = 'default'`).
-		Scan(&rs.CoinEarnRate, &rs.CoinRedeemRate, &rs.StreakTargetDays, &rs.DiscountCardPercent,
-			&rs.CardValidityDays, &updatedAt)
+		Scan(&rs.CoinEarnRate, &rs.EarnMartRate, &rs.EarnFoodRate, &rs.EarnPharmaRate, &rs.RedeemApp,
+			&rs.CoinRedeemRate, &rs.StreakTargetDays, &rs.DiscountCardPercent,
+			&rs.CardValidityDays, &rs.Milestone6Percent, &updatedAt)
 	if err != nil {
 		return defaultRates()
 	}
@@ -74,17 +111,26 @@ func (r *Repo) SetRates(ctx context.Context, rs RateSet) (RateSet, error) {
 	var updatedAt time.Time
 	err := r.pool.QueryRow(ctx, `
 		insert into rewards.rates
-			(rate_id, coin_earn_rate, coin_redeem_rate, streak_target_days, discount_card_percent, card_validity_days)
-		values ('default', $1, $2, $3, $4, $5)
+			(rate_id, coin_earn_rate, earn_mart_rate, earn_food_rate, earn_pharma_rate, redeem_app,
+			 coin_redeem_rate, streak_target_days, discount_card_percent,
+			 card_validity_days, milestone_6_percent)
+		values ('default', $1, $2, $3, $4, $5::app_brand, $6, $7, $8, $9, $10)
 		on conflict (rate_id) do update
 		   set coin_earn_rate = excluded.coin_earn_rate,
+		       earn_mart_rate = excluded.earn_mart_rate,
+		       earn_food_rate = excluded.earn_food_rate,
+		       earn_pharma_rate = excluded.earn_pharma_rate,
+		       redeem_app = excluded.redeem_app,
 		       coin_redeem_rate = excluded.coin_redeem_rate,
 		       streak_target_days = excluded.streak_target_days,
 		       discount_card_percent = excluded.discount_card_percent,
 		       card_validity_days = excluded.card_validity_days,
+		       milestone_6_percent = excluded.milestone_6_percent,
 		       updated_at = now()
 		returning updated_at`,
-		rs.CoinEarnRate, rs.CoinRedeemRate, rs.StreakTargetDays, rs.DiscountCardPercent, rs.CardValidityDays).
+		rs.CoinEarnRate, rs.EarnMartRate, rs.EarnFoodRate, rs.EarnPharmaRate, rs.RedeemApp,
+		rs.CoinRedeemRate, rs.StreakTargetDays, rs.DiscountCardPercent,
+		rs.CardValidityDays, rs.Milestone6Percent).
 		Scan(&updatedAt)
 	if err != nil {
 		return RateSet{}, err
@@ -143,10 +189,41 @@ type LedgerEntry struct {
 	At      string `json:"at"`
 }
 
-// View is the GET /rewards payload: balance + recent ledger.
+// Milestones carries the superadmin-editable streak milestone percents so the client never
+// hardcodes them (the day-7 percent is the completed-streak discount card).
+type Milestones struct {
+	Day6Percent  int64 `json:"day6Percent"`
+	Day7Percent  int64 `json:"day7Percent"`
+	TargetDays   int64 `json:"targetDays"`
+}
+
+// Achiever is one customer who reached a streak milestone, with the admin directory details.
+type Achiever struct {
+	UserID      string `json:"userId"`
+	Name        string `json:"name"`
+	Phone       string `json:"phone,omitempty"`
+	Email       string `json:"email,omitempty"`
+	OrdersCount int64  `json:"ordersCount"`
+	SpendRupees int64  `json:"spendRupees"`
+	BestStreak  int64  `json:"bestStreak"`
+	ReachedAt   string `json:"reachedAt,omitempty"`
+}
+
+// EarnRates is the client-facing earn preview: rupees spent per coin, per app_brand, plus the one
+// app_brand on which coins may be redeemed.
+type EarnRates struct {
+	Mart   int64  `json:"mart"`
+	Food   int64  `json:"food"`
+	Pharma int64  `json:"pharma"`
+	RedeemApp string `json:"redeemApp"`
+}
+
+// View is the GET /rewards payload: balance + milestones + earn rates + recent ledger.
 type View struct {
 	Balance
-	Ledger []LedgerEntry `json:"ledger"`
+	Milestones Milestones    `json:"milestones"`
+	EarnRates  EarnRates     `json:"earnRates"`
+	Ledger     []LedgerEntry `json:"ledger"`
 }
 
 // Repo reads/writes rewards.
@@ -159,8 +236,9 @@ func New(pool *db.Pool) *Repo { return &Repo{pool: pool} }
 
 // Earn applies an order's reward effect in one transaction: streak evaluation, optional discount-card
 // grant, coin earn/redeem, and the matching append-only ledger rows. It is idempotent per order via
-// the caller (checkout), which only calls it once per successful order.
-func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coinsRedeemed int64) error {
+// the caller (checkout), which only calls it once per successful order. appBrand selects the
+// per-vertical earn rate (MART / FOOD / PHARMA; empty falls back to the legacy global rate).
+func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coinsRedeemed int64, appBrand string) error {
 	if r.pool == nil {
 		return fmt.Errorf("rewards: database not configured")
 	}
@@ -225,7 +303,11 @@ func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coi
 	if coinsRedeemed > coins {
 		coinsRedeemed = coins
 	}
-	earned := paidRupees / rates.CoinEarnRate
+	earnRate := rates.EarnRateFor(appBrand)
+	if earnRate < 1 {
+		earnRate = 1
+	}
+	earned := paidRupees / earnRate
 	if paidRupees < 0 {
 		earned = 0
 	}
@@ -234,9 +316,15 @@ func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coi
 		newCoins = 0
 	}
 
-	// Append-only ledger entries (STREAK/REDEEM/EARN), newest first on read.
+	// Append-only ledger entries (STREAK/REDEEM/EARN), newest first on read. STREAK rows record the
+	// streak day they reached (day-6 milestone and the day-7 card grant) for the admin achievers view.
+	if streakChanged && streak == milestone6Day {
+		if _, err := tx.Exec(ctx, `insert into rewards.ledger (id, user_id, type, coins, rupees, order_id, streak_day) values ($1,$2,'STREAK',0,0,$3,$4)`, "rw-"+shortID(), userID, nullIfEmpty(orderID), streak); err != nil {
+			return err
+		}
+	}
 	if streakChanged && len(newCard) > 0 {
-		if _, err := tx.Exec(ctx, `insert into rewards.ledger (id, user_id, type, coins, rupees, order_id) values ($1,$2,'STREAK',0,0,$3)`, "rw-"+shortID(), userID, nullIfEmpty(orderID)); err != nil {
+		if _, err := tx.Exec(ctx, `insert into rewards.ledger (id, user_id, type, coins, rupees, order_id, streak_day) values ($1,$2,'STREAK',0,0,$3,$4)`, "rw-"+shortID(), userID, nullIfEmpty(orderID), streak); err != nil {
 			return err
 		}
 	}
@@ -262,6 +350,13 @@ func (r *Repo) Earn(ctx context.Context, userID, orderID string, paidRupees, coi
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// RedeemApp returns the app_brand on which coins may be spent (rewards.rates.redeem_app; FOOD by
+// default). Checkout rejects a redemption on any other app so coins earned anywhere can only be
+// consumed on food purchases.
+func (r *Repo) RedeemApp(ctx context.Context) string {
+	return r.Rates(ctx).RedeemApp
 }
 
 // Coins returns the caller's current coin balance (0 when no rewards row exists yet). Checkout
@@ -339,12 +434,18 @@ func (r *Repo) View(ctx context.Context, userID string) (View, error) {
 	if r.pool == nil {
 		return View{}, fmt.Errorf("rewards: database not configured")
 	}
+	rates := r.Rates(ctx)
 	var (
 		v         View
 		lastDay   *time.Time
 		card      []byte
 		updatedAt time.Time
 	)
+	v.Milestones = Milestones{
+		Day6Percent: rates.Milestone6Percent,
+		Day7Percent: rates.DiscountCardPercent,
+		TargetDays:  rates.StreakTargetDays,
+	}
 	err := r.pool.QueryRow(ctx, `
 		select coins, streak, last_order_day, card, updated_at from rewards.balances where user_id = $1`, userID).
 		Scan(&v.Coins, &v.Streak, &lastDay, &card, &updatedAt)
@@ -381,6 +482,50 @@ func (r *Repo) View(ctx context.Context, userID string) (View, error) {
 		v.Ledger = append(v.Ledger, e)
 	}
 	return v, rows.Err()
+}
+
+// Achievers lists customers who reached a streak milestone (default: the day-6 milestone), with the
+// admin directory details (name, phone, orders, spend). Superadmin-only surface.
+func (r *Repo) Achievers(ctx context.Context, minDay int64) ([]Achiever, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("rewards: database not configured")
+	}
+	if minDay <= 0 {
+		minDay = milestone6Day
+	}
+	rows, err := r.pool.Query(ctx, `
+		with achieved as (
+			select user_id, max(streak_day)::int8 as best, max(created_at) as reached_at
+			  from rewards.ledger
+			 where type = 'STREAK' and streak_day >= $1
+			 group by user_id
+		)
+		select a.user_id, coalesce(u.name,''), coalesce(u.phone,''),
+		       coalesce(u.orders_count,0)::int8, coalesce(u.spend_paisa,0)::int8 / 100,
+		       a.best, a.reached_at
+		  from achieved a
+		  left join checkout.users_admin u on u.user_id = a.user_id
+		 order by a.best desc, a.reached_at desc
+		 limit 500`, minDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Achiever{}
+	for rows.Next() {
+		var (
+			a  Achiever
+			at *time.Time
+		)
+		if err := rows.Scan(&a.UserID, &a.Name, &a.Phone, &a.OrdersCount, &a.SpendRupees, &a.BestStreak, &at); err != nil {
+			return nil, err
+		}
+		if at != nil {
+			a.ReachedAt = at.UTC().Format(time.RFC3339)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func shortID() string {

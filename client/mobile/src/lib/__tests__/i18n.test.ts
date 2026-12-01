@@ -1,0 +1,27 @@
+import { TAMIL_LANGUAGE, TAMIL_UI, translateNode, translateUi } from '@/lib/i18n';
+
+describe('i18n', () => {
+  it('translates a known UI label only for Tamil', () => {
+    expect(translateUi('Home', TAMIL_LANGUAGE)).toBe('முகப்பு');
+    expect(translateUi('Home', 'en')).toBe('Home');
+  });
+
+  it('falls back to English for an unknown string', () => {
+    expect(translateUi('A seller-authored dish name', TAMIL_LANGUAGE)).toBe(
+      'A seller-authored dish name',
+    );
+  });
+
+  it('preserves surrounding whitespace in composed fragments', () => {
+    expect(translateUi(' items ', TAMIL_LANGUAGE)).toBe(' பொருட்கள் ');
+  });
+
+  it('translates string children in arrays and leaves numbers/elements alone', () => {
+    const translated = translateNode(['Home', 2, ' items ']);
+    expect(translated).toEqual(['முகப்பு', 2, ' பொருட்கள் ']);
+  });
+
+  it('does not carry seller-driven strings as dictionary keys', () => {
+    expect(Object.keys(TAMIL_UI).some((key) => key.includes('nameTa'))).toBe(false);
+  });
+});

@@ -115,7 +115,7 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
         ) : widget.media?.url ? (
           <ImageBackground
             source={{ uri: widget.media.url }}
-            style={[styles.card, { aspectRatio: frameRatio, minHeight: vs(168) }]}
+            style={[styles.card, { aspectRatio: frameRatio }]}
             resizeMode="cover"
           >
             <View style={styles.scrim}>{body}</View>
@@ -153,13 +153,19 @@ const styles = StyleSheet.create({
   },
   cardPressed: { opacity: 0.92 },
   artOnly: { width: '100%', aspectRatio: 7 / 2, backgroundColor: neutral.ink },
-  plain: { backgroundColor: parentRamp.deep },
-  scrim: { backgroundColor: 'rgba(15, 23, 42, 0.52)' },
+  /** No poster: the copy column is the frame, so it keeps the band's stated minimum height. */
+  plain: { backgroundColor: parentRamp.deep, minHeight: vs(168) },
+  /** Copy sits on the bottom of the authored frame instead of stretching it. */
+  scrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+  },
   content: {
-    minHeight: vs(168),
-    paddingVertical: vs(18),
+    paddingVertical: vs(14),
     paddingHorizontal: hs(18),
-    justifyContent: 'flex-end',
     gap: vs(4),
   },
   eyebrow: {

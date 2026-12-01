@@ -9,9 +9,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { useAppFonts, resolveFontFamily } from './theme/fonts';
 import { useBottomInset } from './utils/responsive';
 import { installGlobalErrorHandlers } from './services/crashReporting';
+import { installLocalizedAlert } from './lib/i18n';
 
 // Release crash observability for the seller partner app (see services/crashReporting.ts).
 installGlobalErrorHandlers('seller');
+installLocalizedAlert();
 
 /**
  * The branded layer-2 splash covers the WebView until the portal's seller session resolves — the

@@ -72,9 +72,10 @@ bundles built with `react-native bundle` (no native rebuild needed — shared JS
 ### Login: name field mandatory + English-only (Audio 6)
 - Added **name input** (placeholder: "Enter your name") alongside phone in LoginScreen
 - Name validation blocks OTP send if empty
-- **Removed Tamil language**: only English works; Tamil fonts/font registration issue prevents proper rendering
+- **Tamil restored (done)**: the bundled Hind Madurai faces register on both platforms, so Tamil renders
+  with the app weight ladder; all hardcoded UI chrome is translated via `lib/i18n.ts` (see
+  `docs/architecture/mobile-app.md` → "Localization — English + Tamil").
 - Name stored in user object during completeLogin and passed to session
-- Tamil listed for removal from languages.ts and native font files
 
 ### Login: phone → OTP → conditional name (W107)
 - `LoginScreen` steps (`authStep`): `phone` → `otp` → `name`; `otpState` is derived
@@ -105,7 +106,7 @@ bundles built with `react-native bundle` (no native rebuild needed — shared JS
 - `components/shared/StoreCardBase.tsx` (remove review counts)
 - `components/shared/OfflinePage.tsx` (brand logo + cartoon)
 - `components/shared/OfflineToast.tsx` (optional character)
-- `lib/languages.ts` (English only)
+- `lib/languages.ts` (English + Tamil)
 
 **Data flow inputs → outputs:**
 - **Login:** phone → OTP → ✅ deliver → state = name + phone → LanguageSelection → App

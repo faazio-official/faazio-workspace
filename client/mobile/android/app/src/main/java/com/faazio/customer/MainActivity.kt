@@ -3,6 +3,8 @@ package com.faazio.customer
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -12,8 +14,17 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    installSplashScreen()
+    // Hold the native launch splash (layer 1) over the empty React root until the JS
+    // SplashFallback (layer 2) has committed its first branded frame — released via
+    // SplashModule.hideNativeSplash(). Without this the system dismisses the splash on the
+    // first empty React pre-draw, exposing the neutral post-splash window for the whole JS boot.
+    val splashScreen = installSplashScreen()
+    splashScreen.setKeepOnScreenCondition { SplashHoldState.keepOnScreen }
     super.onCreate(null)
+    // Fail-safe: never strand the app if the JS bundle crashes or hangs before handing off.
+    Handler(Looper.getMainLooper()).postDelayed({
+      SplashHoldState.keepOnScreen = false
+    }, SPLASH_HOLD_TIMEOUT_MS)
     applyOrientationPolicy(resources.configuration.smallestScreenWidthDp)
   }
 
@@ -67,5 +78,10 @@ class MainActivity : ReactActivity() {
       return
     }
     super.invokeDefaultOnBackPressed()
+  }
+
+  companion object {
+    /** Upper bound on the native splash hold; the JS handoff normally clears it first. */
+    private const val SPLASH_HOLD_TIMEOUT_MS = 4000L
   }
 }

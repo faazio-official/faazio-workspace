@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { PRODUCT_CARD_COLUMNS, PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH, MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH } from '@/theme/cards';
 import AppText from '@/components/AppText';
 import type { Product } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
@@ -40,12 +40,12 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const isListMode = mode === 'martDeals' || mode === 'martEssentials';
-  // Daily Essentials mirrors the compact Home grid: 3-up, square images, 2-line
+  // Daily Essentials mirrors the dense Mart grid: 4-up, square images, 2-line
   // names, no rating badge, no add control. Deals keeps its 2-up shopping grid.
   const isEssentialsGrid = mode === 'martEssentials';
-  const columns = isEssentialsGrid ? PRODUCT_CARD_COLUMNS : 2;
+  const columns = isEssentialsGrid ? MART_GRID_COLUMNS : 2;
   const gridGap = isEssentialsGrid ? PRODUCT_CARD_GAP : CARD_GAP;
-  const gridCardW = isEssentialsGrid ? PRODUCT_CARD_WIDTH : GRID_CARD_W;
+  const gridCardW = isEssentialsGrid ? MART_GRID_CARD_WIDTH : GRID_CARD_W;
 
   // Local campaign fixture is the explicit offline shell only; while the gateway is enabled the
   // server-backed drill-in below is the sole origin. It is never used as an error fallback.

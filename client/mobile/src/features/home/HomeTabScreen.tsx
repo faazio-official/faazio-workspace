@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { neutral, parentRamp } from '@/theme/brandTokens';
-import { StyleSheet, View, TouchableOpacity, StatusBar, Linking, AppState } from 'react-native';
+import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
+import { StyleSheet, View, TouchableOpacity, StatusBar, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { hs, vs, ms } from '@/utils/responsive';
-import { MapPin, ChevronDown, Search, X } from 'lucide-react-native';
+import { MapPin, ChevronDown, Search, X, Bell } from 'lucide-react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -43,6 +43,8 @@ import { useCartStore } from '@/state/cartStore';
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import type { CategoryRailItem } from '@/services/categoryRail';
 import { useLocationStore } from '@/state/locationStore';
+import { useAuthStore } from '@/state/authStore';
+import { useNotificationsStore } from '@/state/notificationsStore';
 import { revealNavBar } from '@/hooks/useAutoHideNavBar';
 
 type Props = CompositeScreenProps<
@@ -66,6 +68,9 @@ export function HomeTabScreen({ navigation }: Props) {
   const permissionGranted = useLocationStore((s) => s.permissionGranted);
   const addressLabel = savedAddress || 'Set your location';
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const unreadNotifications = useNotificationsStore((s) => s.unread);
+  const refreshUnreadNotifications = useNotificationsStore((s) => s.refreshUnread);
 
   // A GPS origin is missing while the user may still want nearby sorting. A chosen origin (saved
   // address / pin) is a deliberate choice and never gets nagged; `idle` is handled upstream.
@@ -76,23 +81,11 @@ export function HomeTabScreen({ navigation }: Props) {
       locationStatus === 'blocked' ||
       (!permissionGranted && locationStatus !== 'ready'));
 
-  // Notifications: whenever the app opens on Home, check the OS status and offer the permission ask
-  // if it is not granted yet. `force` bypasses the store cooldown so a not-yet-granted user is asked
-  // on every launch; an already-granted user is skipped inside the store (silent token sync only).
+  // Notifications: raise the native OS prompt on the first Home visit when the permission is still
+  // undetermined. The store skips a granted user and respects the cooldown for a blocked one.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ask = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => askForNotificationPermission('sign-in', { force: true }), 600);
-    };
-    ask();
-    const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') ask();
-    });
-    return () => {
-      if (timer) clearTimeout(timer);
-      sub.remove();
-    };
+    const timer = setTimeout(() => askForNotificationPermission('sign-in'), 600);
+    return () => clearTimeout(timer);
   }, []);
 
   // The Home header sits on the blue gradient, so the status-bar icons must be
@@ -102,8 +95,12 @@ export function HomeTabScreen({ navigation }: Props) {
       const entry = StatusBar.pushStackEntry({ barStyle: 'light-content' });
       // Freshly-focused Home starts with the bottom nav shown.
       revealNavBar();
+      // Refresh the header bell badge from the server on every focus.
+      if (isAuthenticated) {
+        void refreshUnreadNotifications().catch(() => {});
+      }
       return () => StatusBar.popStackEntry(entry);
-    }, []),
+    }, [isAuthenticated, refreshUnreadNotifications]),
   );
 
   const handleLaunchSubApp = useCallback(
@@ -290,6 +287,20 @@ export function HomeTabScreen({ navigation }: Props) {
                     </AppText>
                     <ChevronDown size={ms(15)} color="rgba(255,255,255,0.7)" />
                   </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.bellButton}
+                    activeOpacity={0.7}
+                    onPress={() => navigation.navigate('Notifications')}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      unreadNotifications > 0
+                        ? `Notifications, ${unreadNotifications} unread`
+                        : 'Notifications'
+                    }
+                  >
+                    <Bell size={ms(21)} color={parentRamp.onBase} />
+                    {unreadNotifications > 0 ? <View style={styles.bellDot} /> : null}
+                  </TouchableOpacity>
                 </View>
 
                 {showLocationNudge ? (
@@ -432,6 +443,24 @@ const styles = StyleSheet.create({
     gap: hs(4),
     flexShrink: 1,
     maxWidth: hs(250),
+  },
+  bellButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: hs(8),
+  },
+  bellDot: {
+    position: 'absolute',
+    top: hs(9),
+    right: hs(9),
+    width: ms(10),
+    height: ms(10),
+    borderRadius: ms(5),
+    backgroundColor: semantic.danger,
+    borderWidth: 1.5,
+    borderColor: parentRamp.base,
   },
   locationText: {
     fontSize: ms(15),

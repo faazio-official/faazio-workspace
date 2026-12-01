@@ -87,6 +87,10 @@ export function createFoodSearchConfig({
         // the local `@data` specials pool is the offline/error fallback (Mart/Pharma pattern).
         fetch: async (q) =>
           (await withActiveDiscounts(await gateway.searchProducts(q, 'FOOD'))).map(productViewToDish),
+        // Voice: send all STT alternatives so the server can trigram-match the dish
+        // across English + Tamil/Malayalam/Telugu/Hindi phonetic aliases.
+        fetchVoice: async (candidates) =>
+          (await withActiveDiscounts(await gateway.voiceSearch(candidates, 'FOOD'))).map(productViewToDish),
         sorters: {
           relevance: () => 0,
           rating: (a, b) => (b.rating ?? 0) - (a.rating ?? 0),

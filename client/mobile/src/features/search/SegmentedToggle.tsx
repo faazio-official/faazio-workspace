@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
 import type { SearchToggleOption } from './types';
@@ -11,13 +11,19 @@ interface SegmentedToggleProps {
 }
 
 /**
- * Two-pill segmented control. Active pill = dark slate background with white
- * text and a leading icon; inactive pill = white background, thin grey border,
- * dark text. Icon leads the label on both pills.
+ * Horizontal pill rail. Active pill = dark slate background with white text and
+ * a leading icon; inactive pill = white background, thin grey border, dark text.
+ * The rail scrolls sideways when the pills overflow, so it works for the four
+ * Favourites scopes without clipping.
  */
 const SegmentedToggle = memo(function SegmentedToggle({ options, activeKey, onChange }: SegmentedToggleProps) {
   return (
-    <View style={styles.row}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.scroll}
+      contentContainerStyle={styles.row}
+    >
       {options.map((option) => {
         const isActive = option.key === activeKey;
         const Icon = option.icon;
@@ -39,13 +45,16 @@ const SegmentedToggle = memo(function SegmentedToggle({ options, activeKey, onCh
           </TouchableOpacity>
         );
       })}
-    </View>
+    </ScrollView>
   );
 });
 
 export default SegmentedToggle;
 
 const styles = StyleSheet.create({
+  scroll: {
+    flexGrow: 0,
+  },
   row: {
     flexDirection: 'row',
     gap: hs(8),

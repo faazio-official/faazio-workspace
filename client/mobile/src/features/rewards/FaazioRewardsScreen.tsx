@@ -23,6 +23,7 @@ import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { semantic } from '@/theme/brandTokens';
 import { useRewardsStore } from '@/state/rewardsStore';
+import { resolveEarnRates } from '@/features/rewards/rewardsLogic';
 import { withRefreshToing } from '@/services/refreshToing';
 import {
   STREAK_TARGET_DAYS,
@@ -58,6 +59,8 @@ export function FaazioRewardsScreen({ navigation }: Props) {
   const discountCard = useRewardsStore((s) => s.discountCard);
   const ledger = useRewardsStore((s) => s.ledger);
   const syncError = useRewardsStore((s) => s.syncError);
+  const earnRates = useRewardsStore((s) => s.earnRates);
+  const rates = resolveEarnRates(earnRates);
   const reconcile = useRewardsStore((s) => s.reconcile);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -127,6 +130,23 @@ export function FaazioRewardsScreen({ navigation }: Props) {
         </View>
 
         {syncError ? <AppText style={styles.syncError}>{syncError}</AppText> : null}
+
+        {/* Earn rates — superadmin-editable, served by the gateway (never hardcoded here). */}
+        <View style={styles.card}>
+          <AppText style={styles.cardTitle}>How you earn</AppText>
+          <AppText style={styles.earnLine}>
+            Mart · ₹{rates.mart} = 1 coin
+          </AppText>
+          <AppText style={styles.earnLine}>
+            Food · ₹{rates.food} = 1 coin
+          </AppText>
+          <AppText style={styles.earnLine}>
+            Pharma · ₹{rates.pharma} = 1 coin
+          </AppText>
+          <AppText style={styles.earnNote}>
+            Coins are earned on every order and can be spent on Food orders only.
+          </AppText>
+        </View>
 
         {/* Streak strip */}
         <View style={styles.card}>
@@ -275,6 +295,17 @@ const styles = StyleSheet.create({
     fontSize: ms(11),
     color: '#DDD6FE',
     marginTop: vs(4),
+  },
+  earnLine: {
+    fontSize: ms(13),
+    fontWeight: '600',
+    color: '#0f172a',
+    marginBottom: vs(6),
+  },
+  earnNote: {
+    fontSize: ms(12),
+    color: '#475569',
+    marginTop: vs(6),
   },
   syncError: {
     fontSize: ms(12),

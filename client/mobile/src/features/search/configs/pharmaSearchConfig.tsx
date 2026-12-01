@@ -74,6 +74,7 @@ export function createPharmaSearchConfig({
           <SearchPharmaProductCard product={item as Product} onPress={onProductPress} />
         ),
         fetch: (q) => gateway.searchProducts(q, 'PHARMA'),
+        fetchVoice: (candidates) => gateway.voiceSearch(candidates, 'PHARMA'),
         sorters: {
           relevance: () => 0,
           popularity: (a, b) => (b as Product).rating - (a as Product).rating,

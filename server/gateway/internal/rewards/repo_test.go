@@ -29,8 +29,9 @@ func TestEarnAndView(t *testing.T) {
 		t.Fatalf("baseline coins = %d, want 0", before.Coins)
 	}
 
-	// ₹2500 paid → 2 coins earned (rate 1000); 10 requested redemptions are clamped to the 0 balance.
-	if err := repo.Earn(ctx, uid, "ORD-TEST-REWARDS", 2500, 10); err != nil {
+	// ₹2500 paid → 2 coins earned (no app_brand snapshot, so the legacy ₹1000/coin rate applies);
+	// 10 requested redemptions are clamped to the 0 balance.
+	if err := repo.Earn(ctx, uid, "ORD-TEST-REWARDS", 2500, 10, ""); err != nil {
 		t.Fatalf("Earn: %v", err)
 	}
 
@@ -65,9 +66,11 @@ func TestRatesAndLedger(t *testing.T) {
 	}
 	t.Cleanup(func() { pool.Exec(ctx, `delete from checkout.users where user_id = $1`, uid) })
 
-	// Tune the earn rate to ₹500/coin; a ₹2500 paid order then earns 5 coins.
+	// Tune the earn rate to ₹500/coin; a ₹2500 paid order then earns 5 coins at the legacy rate.
 	if _, err := repo.SetRates(ctx, RateSet{
-		CoinEarnRate: 500, CoinRedeemRate: 100, StreakTargetDays: 7,
+		CoinEarnRate: 500, EarnMartRate: 100, EarnFoodRate: 50, EarnPharmaRate: 50,
+		RedeemApp:      "FOOD",
+		CoinRedeemRate: 100, StreakTargetDays: 7,
 		DiscountCardPercent: 10, CardValidityDays: 5,
 	}); err != nil {
 		t.Fatalf("SetRates: %v", err)
@@ -76,7 +79,7 @@ func TestRatesAndLedger(t *testing.T) {
 	if got.CoinEarnRate != 500 {
 		t.Fatalf("Rates echo = %+v, want coinEarnRate 500", got)
 	}
-	if err := repo.Earn(ctx, uid, "ORD-TEST-RATE", 2500, 0); err != nil {
+	if err := repo.Earn(ctx, uid, "ORD-TEST-RATE", 2500, 0, ""); err != nil {
 		t.Fatalf("Earn: %v", err)
 	}
 	view, err := repo.View(ctx, uid)
@@ -92,5 +95,21 @@ func TestRatesAndLedger(t *testing.T) {
 	}
 	if len(ledger) != 1 || ledger[0].Coins != 5 {
 		t.Fatalf("ledger = %+v", ledger)
+	}
+}
+
+// EarnRateFor picks the per-vertical rate and falls back to the legacy global rate for an unknown app.
+func TestEarnRateFor(t *testing.T) {
+	rs := RateSet{CoinEarnRate: 1000, EarnMartRate: 100, EarnFoodRate: 50, EarnPharmaRate: 50}
+	cases := map[string]int64{"MART": 100, "FOOD": 50, "PHARMA": 50, "": 1000, "OTHER": 1000}
+	for app, want := range cases {
+		if got := rs.EarnRateFor(app); got != want {
+			t.Fatalf("EarnRateFor(%q) = %d, want %d", app, got, want)
+		}
+	}
+	// A zero vertical column (pre-0163 row) must not divide by zero: fall back to the global rate.
+	legacy := RateSet{CoinEarnRate: 1000}
+	if got := legacy.EarnRateFor("FOOD"); got != 1000 {
+		t.Fatalf("legacy EarnRateFor(FOOD) = %d, want 1000", got)
 	}
 }

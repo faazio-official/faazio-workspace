@@ -115,8 +115,13 @@ const emptySeed = {
   tickets: [] as TicketRecord[],
   rewardRates: {
     coinEarnRate: 1000,
+    earnMartRate: 100,
+    earnFoodRate: 50,
+    earnPharmaRate: 50,
+    redeemApp: "FOOD",
     coinRedeemRate: 100,
     streakTargetDays: 7,
+    milestone6Percent: 5,
     discountCardPercent: 10,
     cardValidityDays: 5,
   } as RewardsRates,

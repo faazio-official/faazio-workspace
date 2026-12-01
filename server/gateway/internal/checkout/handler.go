@@ -538,6 +538,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_address", "address does not belong to you")
 	case errors.Is(err, ErrInsufficientCoins):
 		httpx.Fail(w, http.StatusBadRequest, "insufficient_coins", "not enough coins for this redemption")
+	case errors.Is(err, ErrCoinsNotRedeemable):
+		httpx.Fail(w, http.StatusBadRequest, "coins_not_redeemable", "coins can only be redeemed on food orders")
 	case errors.Is(err, ErrInvalidCoupon):
 		httpx.Fail(w, http.StatusBadRequest, "invalid_coupon", "coupon is not valid for this order")
 	case errors.Is(err, ErrInvalidDiscountCard):
@@ -674,6 +676,22 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 	coins := body.CoinsRedeemed
 	if coins < 0 {
 		coins = 0
+	}
+	if coins > 0 {
+		// Same vertical gate as PlaceOrder: coins spend on the redeem_app only (FOOD by default).
+		orderApp, okApp, err := h.repo.OrderAppForUser(r.Context(), orderID, userID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
+			return
+		}
+		if !okApp {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "order not found")
+			return
+		}
+		if redeemApp := h.service.RedeemableApp(r.Context()); redeemApp != "" && !strings.EqualFold(orderApp, redeemApp) {
+			httpx.Fail(w, http.StatusBadRequest, "coins_not_redeemable", "coins can only be redeemed on food orders")
+			return
+		}
 	}
 	if err := h.service.ValidateCoins(r.Context(), userID, coins); err != nil {
 		if errors.Is(err, ErrInsufficientCoins) {

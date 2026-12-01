@@ -10,9 +10,12 @@ import Geolocation from '@react-native-community/geolocation';
 
 // Permission is requested explicitly (never implicitly by a background/silent
 // refresh), so a poll can never surface an OS dialog the user did not trigger.
+// On Android, prefer Play Services FusedLocationProviderClient (GPS + Wi-Fi +
+// cell fusion) over the raw platform LocationManager for more reliable fixes.
 Geolocation.setRNConfiguration({
   skipPermissionRequests: true,
   authorizationLevel: 'whenInUse',
+  ...(Platform.OS === 'android' ? { locationProvider: 'playServices' as const } : {}),
 });
 
 export interface Coordinates {
@@ -341,9 +344,30 @@ export function getCurrentPosition(
   });
 }
 
+/**
+ * Best-effort current fix for explicit "use my location" actions.
+ * 1) High-accuracy (GPS/fused), accepting a recent warm fix.
+ * 2) On timeout/provider error, balanced/network accuracy fallback.
+ */
+export async function getBestEffortCurrentPosition(): Promise<Coordinates> {
+  try {
+    return await getCurrentPosition({
+      highAccuracy: true,
+      timeout: 10000,
+      maximumAge: 15000,
+    });
+  } catch {
+    return await getCurrentPosition({
+      highAccuracy: false,
+      timeout: 10000,
+      maximumAge: 60000,
+    });
+  }
+}
+
 /** Accurate fix for an explicit "use my location" action (splash/onboarding/pin picker). */
 export function getHighAccuracyPosition(): Promise<Coordinates> {
-  return getCurrentPosition({ highAccuracy: true, maximumAge: 0, timeout: 15000 });
+  return getBestEffortCurrentPosition();
 }
 
 /** Cheap foreground poll: network-assisted, tolerates a 10s-old cached fix. */

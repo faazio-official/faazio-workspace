@@ -4,8 +4,19 @@
  * Go Chi backend (server/) issues server-side balances. See data/DATA_CONTROL.md.
  */
 
-/** Rupees spent on a paid order to earn a single FaazioCoin. */
+/** Rupees spent on a paid order to earn a single FaazioCoin (legacy default when no app is known). */
 export const COIN_EARN_RATE = 1000;
+/**
+ * Rupees spent per FaazioCoin earned, per app_brand. @static defaults only: the gateway's
+ * superadmin-editable rate rows are authoritative and arrive in GET /rewards.
+ */
+export const COIN_EARN_RATES = {
+  MART: 100,
+  FOOD: 50,
+  PHARMA: 50,
+} as const;
+/** The one app_brand on which coins may be spent (the gateway rejects every other checkout). */
+export const COIN_REDEEM_APP = 'FOOD';
 /** Coins required per ₹1 of redemption value (redemption is in whole rupees). */
 export const COIN_REDEEM_RATE = 100;
 /** Consecutive order-days required to grant the 10% discount card. */

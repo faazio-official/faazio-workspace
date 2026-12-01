@@ -1,6 +1,6 @@
 import React, { memo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, type TextInput } from 'react-native';
-import { ChevronLeft, Search, X } from 'lucide-react-native';
+import { ChevronLeft, Search, X, Mic, Square } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -18,6 +18,10 @@ interface SearchHeaderProps {
   onSubmit?: () => void;
   /** Brand accent used for the focused-pill border tint. */
   accentColor?: string;
+  /** Optional voice search; the mic button is hidden when omitted. */
+  onVoicePress?: () => void;
+  /** True while the microphone is listening — the mic becomes a stop control. */
+  voiceListening?: boolean;
 }
 
 /**
@@ -34,6 +38,8 @@ const SearchHeader = memo(function SearchHeader({
   inputRef,
   onSubmit,
   accentColor = semantic.info,
+  onVoicePress,
+  voiceListening = false,
 }: SearchHeaderProps) {
   const insets = useSafeAreaInsets();
   const hasText = value.length > 0;
@@ -66,6 +72,22 @@ const SearchHeader = memo(function SearchHeader({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
         />
+        {onVoicePress ? (
+          <TouchableOpacity
+            onPress={onVoicePress}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={[styles.voiceBtn, voiceListening && { backgroundColor: accentColor }]}
+            accessibilityRole="button"
+            accessibilityLabel={voiceListening ? 'Stop voice search' : 'Search by voice'}
+            accessibilityState={{ selected: voiceListening }}
+          >
+            {voiceListening ? (
+              <Square size={ms(12)} color="#FFFFFF" strokeWidth={2.6} fill="#FFFFFF" />
+            ) : (
+              <Mic size={ms(17)} color="#4B5563" strokeWidth={2.2} />
+            )}
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           onPress={() => onChangeText('')}
           disabled={!hasText}
@@ -131,6 +153,13 @@ const styles = StyleSheet.create({
     width: ms(22),
     height: vs(22),
     borderRadius: ms(11),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceBtn: {
+    width: ms(26),
+    height: vs(26),
+    borderRadius: ms(13),
     alignItems: 'center',
     justifyContent: 'center',
   },

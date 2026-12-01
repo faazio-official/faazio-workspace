@@ -52,6 +52,16 @@
   "Approximate" grant is not a denial: the coarse fix still backs the feed, and upgrading happens
   through the precise-location sheet on the location screens, not through this banner.
 
+## Notification permission
+
+- On mount, Home schedules `askForNotificationPermission('sign-in')` after 600 ms. The store raises
+  the native OS prompt when notifications are still undetermined (covers guests who skipped the
+  language step); a granted user is skipped with a silent token sync, and a permanently blocked one
+  only gets the **Notifications are off / Open settings** sheet, subject to the 3-day (14-day when
+  blocked) cooldown.
+- The custom sheet is never shown before the OS dialog. See
+  [../profile/notifications.md](../profile/notifications.md#os-notification-permission-system-alerts).
+
 ## State
 
 - `useLocationStore` — nearby origin.

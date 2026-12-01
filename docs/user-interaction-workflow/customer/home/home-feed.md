@@ -39,8 +39,12 @@
    sub-categories while the vendor body searches the Mart pool. Header-only sub-categories are never
    chips themselves — they are reached through the parent's drill-in.
 8. The Home header is a collapsing overlay: while the feed scrolls, the **Mart/Food/Pharma sector
-   row, the search bar and the category rail stay pinned**; only the logo/location row (and the
-   location nudge) above them slide up and fade out. The Mart/Food/Pharma **sector images** are shown
+   row, the search bar and the category rail stay pinned**; only the logo/location row and the
+   notification bell on its right end (and the location nudge) above them slide up and fade out.
+   The bell (`HomeTabScreen.tsx`) sits in the same row as the location, opens `Notifications`, and
+   shows a red unread dot from `useNotificationsStore` (the unread count stays in the button's
+   accessibility label), refreshed on every Home focus
+   while signed in. The Mart/Food/Pharma **sector images** are shown
    only while the feed rests near the very top (visibility follows the real scroll offset, so
    scrolling part-way back up never re-shows them). Hide/show is a **latched, hysteretic toggle**:
    the images collapse once the feed passes a small scroll threshold and return only within a few px

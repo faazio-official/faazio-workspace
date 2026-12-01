@@ -16,11 +16,13 @@ import { useAuthStore } from './state/authStore';
 import { useAppFonts, resolveFontFamily } from './theme/fonts';
 import { useBottomInset } from './utils/responsive';
 import { installGlobalErrorHandlers } from './services/crashReporting';
+import { installLocalizedAlert } from './lib/i18n';
 import { probePlayServicesAvailability } from './services/playServices';
 import { DELIVERY } from './theme/deliveryTokens';
 
 // Release crash observability for the delivery partner app (see services/crashReporting.ts).
 installGlobalErrorHandlers('delivery');
+installLocalizedAlert();
 
 const navigationTheme = {
   ...DefaultTheme,

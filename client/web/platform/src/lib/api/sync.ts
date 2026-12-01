@@ -670,8 +670,13 @@ export async function hydrateFromGateway(): Promise<boolean> {
   if (rates && rates["coinEarnRate"] != null) {
     patch["rewardRates"] = {
       coinEarnRate: num(rates["coinEarnRate"], 1000),
+      earnMartRate: num(rates["earnMartRate"], 100),
+      earnFoodRate: num(rates["earnFoodRate"], 50),
+      earnPharmaRate: num(rates["earnPharmaRate"], 50),
+      redeemApp: rates["redeemApp"] ? str(rates["redeemApp"]) : "FOOD",
       coinRedeemRate: num(rates["coinRedeemRate"], 100),
       streakTargetDays: num(rates["streakTargetDays"], 7),
+      milestone6Percent: num(rates["milestone6Percent"], 5),
       discountCardPercent: num(rates["discountCardPercent"], 10),
       cardValidityDays: num(rates["cardValidityDays"], 5),
       updatedAt: rates["updatedAt"] ? str(rates["updatedAt"]) : undefined,

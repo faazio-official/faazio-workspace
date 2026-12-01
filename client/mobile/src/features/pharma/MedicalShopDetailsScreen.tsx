@@ -244,10 +244,10 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
-            placeholder="Search this medical"
+            placeholder={`Search in ${localizedName(store, language)}`}
             placeholderTextColor={neutral.inkSubtle}
             returnKeyType="search"
-            accessibilityLabel="Search products in this medical"
+            accessibilityLabel={`Search in ${localizedName(store, language)}`}
             autoCorrect={false}
           />
           {query.length > 0 ? (

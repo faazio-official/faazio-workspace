@@ -4,7 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { MART_GRID_CARD_WIDTH } from '@/theme/cards';
 import { neutral } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import { useCartStore } from '@/state/store';
@@ -273,6 +273,7 @@ export function FaMartScreen({
     sponsoredShowcase: (
       <SponsoredRail
         placement="SPONSORED_SHOWCASE"
+        layout="grid"
         onProductClick={onProductClick}
         addToCart={addToCart}
         quantityOf={quantityOf}
@@ -283,8 +284,8 @@ export function FaMartScreen({
           <MartProductCard
             key={product.id}
             product={product as unknown as Product}
-            width={PRODUCT_CARD_WIDTH}
-            variant="rail"
+            width={MART_GRID_CARD_WIDTH}
+            variant="grid2"
             imageAspect={1}
             showAdLabel
             quantity={h.quantity}
@@ -359,8 +360,12 @@ export function FaMartScreen({
         onProductClick={onProductClick}
         onAddToCart={handleAddProduct}
         onUpdateQuantity={updateQuantity}
-        onCartPress={() =>
-          navigation.navigate('Cart', { app: 'MART', storeId: vendor.id })
+        onSearchPress={() =>
+          navigation.navigate('VendorDetails', {
+            storeId: vendor.id,
+            app: 'FA_MART',
+            autoFocusSearch: true,
+          })
         }
         onViewAllDiscounts={onViewAllDiscounts ? () => onViewAllDiscounts(vendor) : undefined}
         onRateVendor={handleRateVendor}

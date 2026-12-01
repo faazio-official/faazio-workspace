@@ -207,6 +207,15 @@ func (h *Handler) Register(r chi.Router) {
 	// the capability; the invitee sets their password here and the credential is minted.
 	r.Post("/seller/sub-users/accept", h.acceptSubUserInvite)
 
+	// In-progress "Sell with us" drafts (0163): the app autosaves on typing; the superadmin console
+	// lists who started and stopped. Authenticated caller saves their own; admins list all.
+	r.With(auth.Require).Put("/seller-drafts/me", h.saveDraft)
+	r.With(auth.Require).Delete("/seller-drafts/me", h.clearDraft)
+	r.Group(func(g chi.Router) {
+		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		g.Get("/seller-drafts", h.listDrafts)
+	})
+
 	// Public "Sell with us" enquiry. Public by design (the page is open to visitors). It creates a
 	// sellers.sellers row with status INQUIRY (source 'web') — the SAME row the merchant later
 	// completes in the app, which promotes it to PENDING_REVIEW instead of duplicating them (0129).

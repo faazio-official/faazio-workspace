@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
+import AppText from '@/components/AppText';
 import { reportRenderError } from '@/services/crashReporting';
 import { parentRamp } from '@/theme/brandTokens';
 import { lightPalette } from '@/theme/theme';
@@ -56,10 +57,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
       return (
         <View style={[styles.container, { backgroundColor: palette.background }]}>
-          <Text style={[styles.title, { color: palette.text }]}>Something went wrong</Text>
-          <Text style={[styles.subtitle, { color: palette.textMuted }]}>
+          <AppText style={[styles.title, { color: palette.text }]}>Something went wrong</AppText>
+          <AppText style={[styles.subtitle, { color: palette.textMuted }]}>
             An unexpected error occurred. Please try again.
-          </Text>
+          </AppText>
           {!!scope && <Text style={[styles.scope, { color: palette.accent }]}>{scope}</Text>}
           {!!error?.message && (
             <Text style={[styles.message, { color: palette.textMuted }]} numberOfLines={4}>
@@ -73,7 +74,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           )}
           <View style={styles.actions}>
             <TouchableOpacity style={styles.button} onPress={this.reset} activeOpacity={0.8}>
-              <Text style={styles.buttonText}>Try again</Text>
+              <AppText style={styles.buttonText}>Try again</AppText>
             </TouchableOpacity>
             {!!onReset && (
               <TouchableOpacity
@@ -81,7 +82,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 onPress={this.goHome}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.buttonText, styles.secondaryButtonText]}>Go to Home</Text>
+                <AppText style={[styles.buttonText, styles.secondaryButtonText]}>Go to Home</AppText>
               </TouchableOpacity>
             )}
           </View>

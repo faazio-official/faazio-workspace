@@ -537,7 +537,11 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   // Autosave the draft on every change (debounced). No separate Save button: the form is always
   // persisted, and an emptied form removes its draft. Never writes while submitting or once the
   // gate is gone.
-  const latestDraftRef = useRef<{ userKey: string; draft: SellerDraft } | null>(null);
+  const latestDraftRef = useRef<{
+    userKey: string;
+    draft: SellerDraft;
+    mirror: { ownerName: string; contactPhone: string; shopName: string; step: number };
+  } | null>(null);
   useEffect(() => {
     if (!draftHydratedRef.current || draftDisabledRef.current || submitting) return;
     const userKey = user?.id ?? '';
@@ -548,11 +552,37 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       tierCode,
       phoneCountry,
     });
-    latestDraftRef.current = { userKey, draft };
+    latestDraftRef.current = {
+      userKey,
+      draft,
+      mirror: {
+        ownerName: form.ownerName,
+        contactPhone: form.contactPhone,
+        shopName: vendors[0]?.shopName ?? '',
+        step,
+      },
+    };
     const timer = setTimeout(() => {
       if (draftDisabledRef.current) return;
-      if (hasDraftContent(draft)) void writeSellerDraft(userKey, draft);
+      const filled = hasDraftContent(draft);
+      if (filled) void writeSellerDraft(userKey, draft);
       else void clearSellerDraft(userKey);
+      // Mirror just the identity fields to the gateway so the superadmin console can see how many
+      // applicants are half-filled (and who to call). Anonymous visitors have no row to attach it
+      // to; KYC/bank/photos never leave the device.
+      if (!user) return;
+      if (filled) {
+        void gateway
+          .saveSellerDraft({
+            ownerName: form.ownerName,
+            contactPhone: form.contactPhone,
+            shopName: vendors[0]?.shopName ?? '',
+            step,
+          })
+          .catch(() => {});
+      } else {
+        void gateway.clearSellerDraft().catch(() => {});
+      }
     }, 600);
     return () => clearTimeout(timer);
   }, [
@@ -562,6 +592,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     tierCode,
     phoneCountry,
     submitting,
+    step,
+    user,
     user?.id,
   ]);
 
@@ -571,7 +603,11 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     return () => {
       const latest = latestDraftRef.current;
       if (!latest || draftDisabledRef.current) return;
-      if (hasDraftContent(latest.draft)) void writeSellerDraft(latest.userKey, latest.draft);
+      if (hasDraftContent(latest.draft)) {
+        void writeSellerDraft(latest.userKey, latest.draft);
+        // Back-press before the debounce fires still reaches the console.
+        if (latest.userKey) void gateway.saveSellerDraft(latest.mirror).catch(() => {});
+      }
     };
   }, []);
 
@@ -730,6 +766,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       // The application is on the server now — the local autosaved draft is no longer needed.
       draftDisabledRef.current = true;
       void clearSellerDraft(user?.id ?? '');
+      void gateway.clearSellerDraft().catch(() => {});
     } catch (err) {
       setError(describeSubmitError(err));
     } finally {

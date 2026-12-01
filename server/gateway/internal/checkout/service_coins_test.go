@@ -12,7 +12,7 @@ type fakeRewards struct {
 	err   error
 }
 
-func (f fakeRewards) Earn(context.Context, string, string, int64, int64) error { return nil }
+func (f fakeRewards) Earn(context.Context, string, string, int64, int64, string) error { return nil }
 
 func (f fakeRewards) Coins(context.Context, string) (int64, error) { return f.coins, f.err }
 

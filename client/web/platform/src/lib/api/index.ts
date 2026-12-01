@@ -43,6 +43,8 @@ import type {
   Role,
   Sector,
   SellerDetail,
+  SellerDraftRecord,
+  StreakAchiever,
   InquiryStage,
   KycDocument,
   LegalMetrology,
@@ -3027,6 +3029,108 @@ export function setAdStatus(slotId: string, status: import("@/data/types").AdSta
   audit({ action: `AD_${status}`, entity: "ads.sponsored_slots", entityId: slotId, after: { status } });
 }
 
+/* ----------------------- self-serve ads engine (0160) ----------------------- */
+
+/** One seller's prepaid ad wallet (paisa internally). */
+export interface AdWallet {
+  sellerId: string;
+  balancePaisa: number;
+  lifetimeTopupPaisa: number;
+  updatedAt: string;
+}
+
+/** One editable rate-card row. `sector` "" is the placement-wide fallback. */
+export interface AdRate {
+  placement: string;
+  sector: string;
+  cpcPaisa: number;
+  minTopupPaisa: number;
+  isActive: boolean;
+}
+
+/** One served product inside a campaign. */
+export interface AdOrderItem {
+  slotId: string;
+  productId: string;
+  placement: string;
+  name: string;
+  imageUrl: string;
+  emoji: string;
+  storeId?: string;
+  cpcPaisa: number;
+  views: number;
+  clicks: number;
+  ordersAttributed: number;
+  revenuePaisa: number;
+}
+
+/** One seller campaign with its items and rolled-up stats. */
+export interface AdOrder {
+  orderId: string;
+  sellerId: string;
+  status: string;
+  budgetPaisa: number;
+  spentPaisa: number;
+  views: number;
+  clicks: number;
+  ordersAttributed: number;
+  revenuePaisa: number;
+  createdAt: string;
+  items: AdOrderItem[];
+}
+
+export interface AdminAdsOverview {
+  wallets: AdWallet[];
+  orders: AdOrder[];
+  rates: AdRate[];
+}
+
+export async function fetchAdWallet(sellerId?: string): Promise<AdWallet | null> {
+  if (!remoteConfigured()) return null;
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return remote.get<AdWallet>(`/ads/wallet${q}`);
+}
+
+export async function topupAdWallet(amountPaisa: number): Promise<AdWallet> {
+  return remote.post<AdWallet>("/ads/wallet/topup", { amountPaisa });
+}
+
+export async function fetchAdOrders(sellerId?: string): Promise<AdOrder[]> {
+  if (!remoteConfigured()) return [];
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return remote.get<AdOrder[]>(`/ads/orders${q}`);
+}
+
+export async function createAdOrder(
+  budgetPaisa: number,
+  items: { productId: string; placement: string }[],
+): Promise<AdOrder> {
+  return remote.post<AdOrder>("/ads/orders", { budgetPaisa, items });
+}
+
+export async function setAdOrderStatus(orderId: string, status: string): Promise<AdOrder> {
+  return remote.put<AdOrder>(`/ads/orders/${encodeURIComponent(orderId)}`, { status });
+}
+
+export async function fetchAdRateCard(): Promise<AdRate[]> {
+  if (!remoteConfigured()) return [];
+  return remote.get<AdRate[]>("/ads/rate-card");
+}
+
+export async function updateAdRate(input: {
+  placement: string;
+  sector: string;
+  cpcPaisa: number;
+  minTopupPaisa: number;
+}): Promise<AdRate> {
+  return remote.put<AdRate>("/ads/rate-card", input);
+}
+
+export async function fetchAdminAdsOverview(): Promise<AdminAdsOverview | null> {
+  if (!remoteConfigured()) return null;
+  return remote.get<AdminAdsOverview>("/ads/admin/overview");
+}
+
 /* ------------------------------ district admins ----------------------------- */
 
 export function listDistrictAdmins(districtCode?: string) {
@@ -4105,8 +4209,13 @@ export function updateRewardRates(patch: Partial<RewardsRates>): void {
     "/rewards/rates",
     {
       coinEarnRate: next.coinEarnRate,
+      earnMartRate: next.earnMartRate,
+      earnFoodRate: next.earnFoodRate,
+      earnPharmaRate: next.earnPharmaRate,
+      redeemApp: next.redeemApp,
       coinRedeemRate: next.coinRedeemRate,
       streakTargetDays: next.streakTargetDays,
+      milestone6Percent: next.milestone6Percent,
       discountCardPercent: next.discountCardPercent,
       cardValidityDays: next.cardValidityDays,
     },

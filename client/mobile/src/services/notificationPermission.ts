@@ -1,12 +1,4 @@
-/**
- * Notification permission — the single owner of the OS-level ask.
- *
- * Android 13+ and iOS only present the system dialog while the answer is still undetermined. Once
- * the customer denies, the dialog never appears again and only the OS settings can re-grant. So
- * every surface reads the real status first (`readNotificationPermission`) and then either asks or
- * sends the customer to Settings — never a blind `requestPermission()` that silently does nothing.
- */
-import { Linking, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import {
   AuthorizationStatus,
   getMessaging,
@@ -16,9 +8,15 @@ import {
 } from '@react-native-firebase/messaging';
 import { gateway } from './api/GatewayClient';
 
-export type NotificationPermissionState = 'granted' | 'undetermined' | 'denied' | 'unavailable';
+export type NotificationPermissionState =
+  | 'granted'
+  | 'undetermined'
+  | 'denied'
+  | 'blocked'
+  | 'unavailable';
 
 const platform: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
+const ANDROID_NOTIFICATION_PERMISSION_API = 33;
 
 function isGranted(status: number): boolean {
   return (
@@ -28,30 +26,41 @@ function isGranted(status: number): boolean {
   );
 }
 
+function hasAndroidRuntimePermission(): boolean {
+  return Platform.OS === 'android' && Number(Platform.Version) >= ANDROID_NOTIFICATION_PERMISSION_API;
+}
+
 /**
  * Current OS answer. `unavailable` means this build has no native Firebase app, so there is nothing
  * to ask for — that must never be treated as a denial and must never open the settings route.
  */
 export async function readNotificationPermission(): Promise<NotificationPermissionState> {
   try {
+    if (hasAndroidRuntimePermission()) {
+      return (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS))
+        ? 'granted'
+        : 'undetermined';
+    }
     const status = await hasPermission(getMessaging());
     if (isGranted(status)) return 'granted';
     if (status === AuthorizationStatus.NOT_DETERMINED) return 'undetermined';
-    return 'denied';
+    return 'blocked';
   } catch {
     return 'unavailable';
   }
 }
 
-/**
- * Show the system dialog when the OS will still show it. Returns the answer afterwards so the
- * caller can offer the Settings route instead of promising something the OS will not do.
- */
 export async function requestNotificationPermission(): Promise<NotificationPermissionState> {
-  const current = await readNotificationPermission();
-  if (current !== 'undetermined') return current;
   try {
-    return isGranted(await requestPermission(getMessaging())) ? 'granted' : 'denied';
+    if (hasAndroidRuntimePermission()) {
+      const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+      if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+      if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'blocked';
+      return 'denied';
+    }
+    const status = await requestPermission(getMessaging());
+    if (isGranted(status)) return 'granted';
+    return status === AuthorizationStatus.NOT_DETERMINED ? 'undetermined' : 'blocked';
   } catch {
     return 'unavailable';
   }

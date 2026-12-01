@@ -45,7 +45,9 @@ keys/TTLs unchanged. `GET /stores/nearby` + `GET /products/nearby` read through 
 caller) and are event-purged on store live toggle and product edit/status change (see
 `caching-cloudflare-valkey.md` §5–§7a).
 
-- **Endpoints:** reads `GET /health`, `/search?q=`, `/sdui/home`, `/sdui/mart` (Mart-only sections),
+- **Endpoints:** reads `GET /health`, `/search?q=`, `/search/voice?q1=&q2=&q3=&app=` (up to three
+  speech-recognition alternatives; pg_trgm word-similarity over `catalog.products` phonetic aliases,
+  1 h Valkey cache), `/sdui/home`, `/sdui/mart` (Mart-only sections),
   `/sdui/food` (Food-only sections), `/sdui/pharma` (Pharma-only sections),
   `/home/campaigns` + `/home/campaigns/:id` (anon compiled editorial campaigns, store + products linked),
   `/product/:id`, `/product/:id/reviews`,
@@ -70,7 +72,12 @@ caller) and are event-purged on store live toggle and product edit/status change
   its percent once and clears it after the order commits — + ad attribution + optional live drop fix
   for auto-dispatch + dynamic delivery fee),
   `POST /checkout/validate-coupon`, `GET /checkout/delivery-fee?storeId=&lat=&lng=` (auth-scoped,
-  server-authoritative road-distance delivery-fee quote), `POST /ads/events`, self-serve campaign writes (`POST /ads/campaigns` for LIVE or a saved `DRAFT`, `PUT /ads/campaigns/{id}` edit/pause/play, `DELETE /ads/campaigns/{id}`, `POST /ads/campaigns/reorder` for the ordered storefront playlist), `PUT /vendors/:id/rating`, `POST /events`,
+  server-authoritative road-distance delivery-fee quote), `POST /ads/events` (signed-in `u:<id>` or
+  anonymous `d:<device>`, deduped daily), `POST /ads/events/claim` (merge a device's IST-day keys onto
+  the user on sign-in), seller ad engine writes `POST /ads/wallet/topup`, `POST /ads/orders`,
+  `PUT /ads/orders/{id}`, Super-Admin `PUT /ads/rate-card` (read side: `GET /ads/wallet`,
+  `GET /ads/orders`, `GET /ads/rate-card`, `GET /ads/admin/overview`; migration `0160`),
+  `PUT /vendors/:id/rating`, `POST /events`,
   `POST /errors` (client crash/error sink, optional-auth, non-PII, capped + throttle-limited, best-effort
   `ops.error_events` insert — migration 0062 — and always a structured `error_event` log line),
   `PUT /admin/sdui/home` (super-admin, publishes the Home layout: version bump + cache purge),

@@ -3,7 +3,7 @@
 // Every live read also re-fetches when a gateway write lands or the tab resumes (usePortalDataVersion),
 // so a change made on another device or by another admin appears without a manual refresh.
 import { usePortalDataVersion } from "./freshness";
-import { useLiveJson } from "./live";
+import { useLiveJson, type LiveRead } from "./live";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
 import { remote } from "@/lib/api/http";
@@ -22,6 +22,8 @@ import type {
   Role,
   SellerRecord,
   SellerStatus,
+  SellerDraftRecord,
+  StreakAchiever,
   SubUser,
 } from "@/data/types";
 
@@ -987,6 +989,28 @@ export function useAdSlots(
   return useMemo(() => api.listAdSlots(filter), [adSlots, key]);
 }
 
+/** Seller prepaid ad wallet, polled live (null path while the seller scope is unknown). */
+export function useAdWallet(sellerId?: string, enabled = true): LiveRead<api.AdWallet | null> {
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return useLiveJson<api.AdWallet | null>(enabled && remoteConfigured() ? `/ads/wallet${q}` : null);
+}
+
+/** Seller campaigns with item stats, or every campaign for an admin board. */
+export function useAdOrders(sellerId?: string, enabled = true): LiveRead<api.AdOrder[]> {
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return useLiveJson<api.AdOrder[]>(enabled && remoteConfigured() ? `/ads/orders${q}` : null);
+}
+
+export function useAdRateCard(): LiveRead<api.AdRate[]> {
+  return useLiveJson<api.AdRate[]>(remoteConfigured() ? "/ads/rate-card" : null, { poll: false });
+}
+
+export function useAdminAdsOverview(): LiveRead<api.AdminAdsOverview | null> {
+  return useLiveJson<api.AdminAdsOverview | null>(
+    remoteConfigured() ? "/ads/admin/overview" : null,
+  );
+}
+
 export function useDistrictAdmins(districtCode?: string) {
   const admins = usePortalStore((s) => s.districtAdmins);
   return useMemo(() => api.listDistrictAdmins(districtCode), [admins, districtCode]);
@@ -1216,6 +1240,22 @@ export function useRewardRates() {
 export function useRewardLedger() {
   const ledger = usePortalStore((s) => s.rewardLedger);
   return useMemo(() => api.listRewardLedger(), [ledger]);
+}
+
+/** Customers who reached a streak milestone (day 6 by default), newest/best first. */
+export function useStreakAchievers(
+  milestone = 6,
+): LiveRead<{ milestone: number; items: StreakAchiever[] }> {
+  return useLiveJson<{ milestone: number; items: StreakAchiever[] }>(
+    remoteConfigured() ? `/rewards/achievers?milestone=${milestone}` : null,
+  );
+}
+
+/** Half-filled "Sell with us" forms mirrored from the app, most recently touched first. */
+export function useSellerDrafts(enabled = true): LiveRead<SellerDraftRecord[]> {
+  return useLiveJson<SellerDraftRecord[]>(
+    enabled && remoteConfigured() ? "/seller-drafts" : null,
+  );
 }
 
 /** The signed-in seller's payout cadence (sellers.sellers.payout_cycle, migration 0150). */

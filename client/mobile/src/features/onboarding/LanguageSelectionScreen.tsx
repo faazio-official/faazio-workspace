@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -33,18 +33,11 @@ export default function LanguageSelectionScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const setLanguage = useLanguageStore((s) => s.setLanguage);
 
-  // First-run ask: offer notifications on the initial language page. The root-mounted
-  // NotificationPermissionSheet reads the OS status first, so an already-granted or
-  // unavailable build never shows anything (silent token sync only).
-  useEffect(() => {
-    const timer = setTimeout(() => askForNotificationPermission('sign-in', { force: true }), 400);
-    return () => clearTimeout(timer);
-  }, []);
-
   const languages = useMemo(() => LANGUAGES, []);
 
   const handleContinue = () => {
     setLanguage(selectedId);
+    askForNotificationPermission('sign-in');
     navigation.navigate('Location');
   };
 

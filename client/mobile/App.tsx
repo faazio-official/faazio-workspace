@@ -42,6 +42,7 @@ import { useAppFonts, createNavigationFonts } from './src/theme/fonts';
 import { useThemeMode } from './src/hooks/useThemeMode';
 import { createNavigationTheme } from './src/theme/theme';
 import { installGlobalErrorHandlers } from './src/services/crashReporting';
+import { installLocalizedAlert } from './src/lib/i18n';
 import { probePlayServicesAvailability } from './src/services/playServices';
 import { warmSplashReads } from './src/services/startupWarmup';
 import { flushPendingPaymentCallback, startPaymentCallbackLinks } from './src/services/paymentLinks';
@@ -61,6 +62,7 @@ const COVERAGE_HOLD_TIMEOUT_MS = 12000;
 // Routes unhandled JS/render errors to the gateway /errors sink (release observability). Runs at
 // module scope so it is installed before any screen mounts.
 installGlobalErrorHandlers('app');
+installLocalizedAlert();
 
 /** Resolves `promise` unless it doesn't settle within `ms` (rejects instead). */
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {

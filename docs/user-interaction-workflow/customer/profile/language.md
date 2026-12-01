@@ -21,6 +21,10 @@
      fonts.
    - The localized copy helpers (`lib/localizedText.ts`) re-read it, so product/category names,
      Food dish and add-on copy, and store/venue names switch to the seller-authored Tamil text.
+   - `lib/i18n.ts` supplies the app's own hardcoded chrome: `AppText`/`AppTextInput` translate literal
+     labels, titles, placeholders, empty/error states and button copy, and the installed
+     `Alert.alert` wrapper translates dialog copy. Seller-authored product/dish/store values are
+     deliberately excluded, so server data is never substituted.
    - Search matches Tamil in both directions (client predicates + the `search_vec` built by `0108`).
 6. **Fallback.** A translation the seller/admin never authored renders the English canonical value;
    the app never shows a blank label. Cart lines and order copy keep the English item name
@@ -53,8 +57,8 @@
 
 - Category Tamil copy is not searched (only products carry a Tamil FTS vector) — see
   [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
-- No UI-chrome strings are translated: the app's own labels stay English, only seller/admin-authored
-  catalog and directory copy switches.
+- UI chrome is translated from a fixed English→Tamil dictionary (`src/lib/i18n.ts`); any newly added
+  copy must add its key to be shown in Tamil, otherwise it falls back to English.
 
 ## Linked docs
 

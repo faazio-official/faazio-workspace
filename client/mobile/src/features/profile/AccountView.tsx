@@ -44,8 +44,13 @@ import { languageLabel } from '@/lib/languages';
 import { useAccountNav } from '@/features/profile/useAccountNav';
 import type { AccountNavGroup, AccountNavRow } from '@data/types';
 import { useRewardsStore } from '@/state/rewardsStore';
-import { STREAK_MILESTONES, STREAK_TARGET_DAYS } from '@data/rewards/rewards';
-import { nextStreakPercent, unlockedStreakPercent } from '@/features/rewards/rewardsLogic';
+import { STREAK_TARGET_DAYS } from '@data/rewards/rewards';
+import {
+  effectiveStreakDays,
+  nextStreakPercent,
+  resolveMilestones,
+  unlockedStreakPercent,
+} from '@/features/rewards/rewardsLogic';
 
 import { isPartnerAdmin, useAuthStore } from '@/state/authStore';
 import { openTrustedUrl } from '@/lib/externalLinks';
@@ -145,8 +150,9 @@ export function AccountView({
   const language = useLanguageStore((s) => s.language);
   const onScroll = useNavBarScrollHandler();
   const styles = useMemo(() => createStyles(palette), [palette]);
-  const coinBalance = useRewardsStore((s) => s.coinBalance);
   const streakCount = useRewardsStore((s) => s.streakCount);
+  const lastOrderDay = useRewardsStore((s) => s.lastOrderDay);
+  const serverMilestones = useRewardsStore((s) => s.milestones);
   const unread = useNotificationsStore((s) => s.unread);
   const authUser = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -164,9 +170,15 @@ export function AccountView({
   const contactLine =
     (authUser?.phone ?? '').trim() || (authUser?.email ?? '').trim() || 'Signed in';
   const avatarInitial = (displayName.match(/[a-z0-9]/i)?.[0] ?? 'F').toUpperCase();
-  const streakDays = Math.min(streakCount, STREAK_TARGET_DAYS);
+  const milestones = useMemo(() => resolveMilestones(serverMilestones), [serverMilestones]);
+  const streakTarget = milestones[milestones.length - 1]?.day ?? STREAK_TARGET_DAYS;
+  // Server-driven streak: a missed day reads as 0 until the next order. Day 1 always counts though —
+  // the first flame stays lit so a broken run still shows "start today".
+  const streakDays = effectiveStreakDays(streakCount, lastOrderDay, undefined, streakTarget);
+  const litDays = Math.max(1, streakDays);
   // The card headline shows what the streak is worth now, or the next milestone it is climbing to.
-  const headlinePercent = unlockedStreakPercent(streakDays) || nextStreakPercent(streakDays);
+  const headlinePercent =
+    unlockedStreakPercent(streakDays, milestones) || nextStreakPercent(streakDays, milestones);
 
   const handleLogout = useCallback(() => {
     Alert.alert('Log out?', 'You will be signed out. You can keep browsing as a guest.', [
@@ -322,55 +334,53 @@ export function AccountView({
                       disabled={!onOpenRewards}
                       style={styles.coinsChip}
                       accessibilityRole="button"
-                      accessibilityLabel={`${coinBalance} FaazioCoins. Open rewards`}
+                      accessibilityLabel={`${streakDays} of ${streakTarget} streak days. Open rewards`}
                       accessibilityState={{ disabled: !onOpenRewards }}
                       hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
                     >
-                      <Coins size={ms(12)} color={hero.gold} strokeWidth={2.4} />
+                      <Flame size={ms(12)} color={hero.gold} strokeWidth={2.4} />
                       <AppText style={styles.coinsChipText}>
-                        {coinBalance.toLocaleString('en-IN')}
+                        {streakDays}/{streakTarget}
                       </AppText>
                       <ChevronRight size={ms(12)} color={hero.gold} strokeWidth={2.4} />
                     </TouchableOpacity>
                   </View>
 
                   <View style={styles.streakFlameRow}>
-                    {Array.from({ length: STREAK_TARGET_DAYS }).map((_, i) => {
+                    {Array.from({ length: streakTarget }).map((_, i) => {
                       const day = i + 1;
-                      const filled = i < streakDays;
-                      const milestone = STREAK_MILESTONES.find((m) => m.day === day);
+                      const filled = i < litDays;
+                      const milestone = milestones.find((m) => m.day === day);
+                      if (milestone) {
+                        return (
+                          <AppText
+                            key={day}
+                            style={[styles.streakMilestone, filled && styles.streakMilestoneReached]}
+                          >
+                            {milestone.percent}%
+                          </AppText>
+                        );
+                      }
                       return (
                         <View key={day} style={styles.streakFlameSlot}>
                           <Flame
-                            size={ms(20)}
+                            size={ms(26)}
                             color={filled ? hero.gold : hero.goldMuted}
-                            strokeWidth={2.1}
+                            strokeWidth={2.2}
                             fill={filled ? hero.gold : 'none'}
                           />
-                          <AppText
-                            style={[
-                              styles.streakFlamePct,
-                              filled && styles.streakFlamePctReached,
-                            ]}
-                          >
-                            {milestone ? `${milestone.percent}%` : ' '}
-                          </AppText>
                         </View>
                       );
                     })}
-                    <AppText style={styles.streakCounter}>
-                      {streakDays}/{STREAK_TARGET_DAYS}
-                    </AppText>
                   </View>
 
                   <View style={styles.streakFooter}>
-                    <AppText style={styles.streakReward}>{headlinePercent}% off</AppText>
                     <TouchableOpacity
                       onPress={() => (onStartOrder ? onStartOrder() : onOpenRewards?.())}
                       style={styles.orderPill}
                       activeOpacity={0.85}
                       accessibilityRole="button"
-                      accessibilityLabel={`Order now — ${streakDays} of ${STREAK_TARGET_DAYS} days towards your ${headlinePercent}% discount`}
+                      accessibilityLabel={`Order now — ${streakDays} of ${streakTarget} days towards your ${headlinePercent}% discount`}
                       hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                     >
                       <AppText style={styles.orderPillText}>Order now</AppText>
@@ -755,12 +765,7 @@ const createStyles = (palette: AppPalette) =>
     borderRadius: ms(18),
     borderWidth: 1.5,
     borderColor: hero.gold,
-    backgroundColor: hero.cardWash,
-    shadowColor: hero.gold,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 4,
+    backgroundColor: 'transparent',
   },
   streakTicket: {
     width: ms(66),
@@ -802,41 +807,29 @@ const createStyles = (palette: AppPalette) =>
   },
   streakFlameRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    marginTop: vs(6),
+    alignItems: 'center',
+    marginTop: vs(8),
   },
   streakFlameSlot: {
     alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: hs(2),
+  },
+  streakMilestone: {
+    fontSize: ms(22),
+    fontWeight: '900',
+    color: hero.onHero,
     marginRight: hs(3),
   },
-  streakFlamePct: {
-    fontSize: ms(7.5),
-    fontWeight: '800',
-    lineHeight: ms(10),
-    color: hero.goldMuted,
-  },
-  streakFlamePctReached: {
+  streakMilestoneReached: {
     color: hero.gold,
-  },
-  streakCounter: {
-    fontSize: ms(11),
-    fontWeight: '800',
-    color: hero.onHero,
-    marginLeft: hs(8),
-    alignSelf: 'flex-start',
-    marginTop: vs(3),
+    opacity: 1,
   },
   streakFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     marginTop: vs(8),
-  },
-  streakReward: {
-    fontSize: ms(18),
-    fontWeight: '900',
-    color: hero.onHero,
-    letterSpacing: 0.2,
   },
   orderPill: {
     flexDirection: 'row',

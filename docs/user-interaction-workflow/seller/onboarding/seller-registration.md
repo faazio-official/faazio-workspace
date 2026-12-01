@@ -250,6 +250,16 @@ set) and **Request new photos** (`SHOP_PHOTO` with the shop's `storeId` — fulf
 shop's `directory.stores` gallery). Each button disables while its request is pending. **Decision**
 (verify & activate, reject, suspend) and the one-time **Seller login** credential follow the forms.
 
+## Draft autosave and the superadmin draft board
+
+Every keystroke debounces 600 ms into the local draft (`sellerDraft.ts`) and, for a signed-in
+applicant, a gateway mirror (`PUT /seller-drafts/me` — owner name, phone, shop name, step only).
+Backing out, closing the app or tapping **Next** flushes the same mirror on unmount. KYC documents,
+bank details and photos never leave the device until the application is submitted. The superadmin
+console reads the mirrors at `/admin/super/sell-with-us-drafts` (who started, which phone to call,
+how far they got, when they last typed) with a **View** dialog per row; submitting or emptying the
+form clears the row (`DELETE /seller-drafts/me`, migration `0164`).
+
 ## Linked docs
 
 - `docs/architecture/mobile-app.md` (seller onboarding)

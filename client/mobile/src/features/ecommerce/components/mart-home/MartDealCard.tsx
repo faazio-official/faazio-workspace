@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import AppText from '@/components/AppText';
 import { hs, ms, vs } from '@/utils/responsive';
 import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
@@ -21,6 +21,7 @@ interface MartDealCardProps {
   onAdd?: () => void;
   onIncrement?: () => void;
   onDecrement?: () => void;
+  style?: StyleProp<ViewStyle>;
 }
 
 /**
@@ -41,10 +42,11 @@ const MartDealCard = memo(function MartDealCard({
   onAdd,
   onIncrement,
   onDecrement,
+  style,
 }: MartDealCardProps) {
   return (
     <TouchableOpacity
-      style={[styles.card, width ? { width } : null]}
+      style={[styles.card, width ? { width } : null, style]}
       onPress={onPress}
       activeOpacity={0.92}
       accessibilityRole="button"

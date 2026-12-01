@@ -352,6 +352,7 @@ export default function SubAppWrapper({
       layout={subAppId === 'FA_MART' ? martSdui.layout : pharmaSdui.layout}
       clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : pharmaSdui.clockOffset}
       backdrop={heroLive ? <SubAppHeroBackdrop brand={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'} /> : undefined}
+      flushTop
       onProduct={handleHeaderHeroProduct}
       onStore={handleHeaderHeroStore}
       onVenue={handleHeaderHeroVenue}

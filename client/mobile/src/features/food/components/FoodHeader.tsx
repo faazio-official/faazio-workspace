@@ -159,9 +159,9 @@ const styles = StyleSheet.create({
     minHeight: vs(42),
     borderRadius: ms(999),
     paddingHorizontal: hs(14),
-    marginBottom: vs(8),
+    marginBottom: vs(8) + 2,
   },
-  searchRowFlush: { marginBottom: 0 },
+  searchRowFlush: { marginBottom: 2 },
   searchInput: {
     flex: 1,
     fontSize: ms(13),

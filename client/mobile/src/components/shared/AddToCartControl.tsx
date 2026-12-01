@@ -61,10 +61,13 @@ export function AddToCartControl({
   const expanded = quantity > 0;
   const reduceMotion = useReducedMotion();
 
-  const width = compact ? ms(56) : ms(64);
+  const stepWidth = compact ? ms(56) : ms(64);
   const height = compact ? ms(32) : ms(36);
   const iconSize = compact ? ms(12) : ms(13);
-  const radius = height / 2;
+  // Square "Add" button with mild rounded corners (not a pill); the stepper keeps the same mild
+  // radius and stays wide enough for `− qty +`.
+  const addSize = height;
+  const radius = ms(8);
 
   const progress = useSharedValue(expanded ? 1 : 0);
   const pulse = useSharedValue(1);
@@ -137,17 +140,16 @@ export function AddToCartControl({
   const addTextColor = solid ? onAccent : accent;
   const stepColor = solid ? onAccent : stepAccent;
 
-  const layerSize = { width, height, borderRadius: radius };
-
   return (
-    <Animated.View style={[styles.container, { width, height }, pressStyle, style]}>
+    <Animated.View style={[styles.container, { width: stepWidth, height }, pressStyle, style]}>
       <Animated.View
         pointerEvents={expanded ? 'none' : 'auto'}
         accessibilityElementsHidden={expanded}
         importantForAccessibility={expanded ? 'no-hide-descendants' : 'auto'}
         style={[
           styles.layer,
-          layerSize,
+          styles.addLayer,
+          { width: addSize, height, borderRadius: radius },
           {
             backgroundColor: solid ? accent : neutral.card,
             borderColor: accent,
@@ -182,7 +184,7 @@ export function AddToCartControl({
         style={[
           styles.layer,
           styles.row,
-          layerSize,
+          { width: stepWidth, height, borderRadius: radius },
           {
             backgroundColor: solid ? stepAccent : neutral.card,
             borderColor: stepAccent,
@@ -239,6 +241,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
+  },
+  addLayer: {
+    right: 0,
   },
   row: {
     flexDirection: 'row',

@@ -15,6 +15,7 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
+	"github.com/faazio/server/gateway/internal/voice"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -1128,12 +1129,12 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			with leaf as (
 				select c.id from taxonomy.categories c
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
-			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status)
+			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases)
 			select $1,$2,$3,$14,$15,$16,
 			       nullif($17,''),
 			       (select id from leaf),
 			       nullif($19,''),
-			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT'
+			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20
 
 		 where (select count(*) from leaf) = 1
 		   and ($12 or exists (
@@ -1144,7 +1145,8 @@ on conflict (venue_id, dish_id) do update
        description = excluded.description, section_id = excluded.section_id, sub_category_id = excluded.sub_category_id,
        dietary_type = excluded.dietary_type, price_paisa = excluded.price_paisa, mrp_paisa = excluded.mrp_paisa,
        is_veg = excluded.is_veg, cuisine = excluded.cuisine, rating = excluded.rating,
-       image = excluded.image, image_key = excluded.image_key, image_asset_id = excluded.image_asset_id
+       image = excluded.image, image_key = excluded.image_key, image_asset_id = excluded.image_asset_id,
+       phonetic_aliases = excluded.phonetic_aliases
 		 where $12 or exists (
 		         select 1 from directory.stores st
 		          where st.id = directory.menus.venue_id and st.seller_id = $13
@@ -1158,7 +1160,8 @@ on conflict (venue_id, dish_id) do update
 		nullIfEmpty(m.ImageKey), nullIfEmpty(m.ImageAssetID), all, sellerID,
 		strings.TrimSpace(m.NameTA), strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
-		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType)).
+		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
+		voice.Enrich(m.Name+" "+strings.TrimSpace(m.NameTA))).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
 			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA)

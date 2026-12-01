@@ -3,6 +3,7 @@ import { Text } from 'react-native';
 import type { TextProps, TextStyle } from 'react-native';
 import { childrenContainTamil, resolveTextStyle } from '@/theme/fonts';
 import { useLanguageStore } from '@/state/languageStore';
+import { translateNode } from '@/lib/i18n';
 import { TEXT, TYPE, type TextTone, type TextVariant } from '@/theme/tokens';
 
 export type AppTextWeight = 'regular' | 'medium' | 'semibold';
@@ -32,6 +33,7 @@ const AppText = React.forwardRef<Text, AppTextProps>(function AppText(
   // Tamil selection switches every label to the Tamil face; children carrying Tamil code points
   // (a translated product or category name) get it even while the app runs in English.
   const useTamil = language === 'ta' || childrenContainTamil(children);
+  const renderedChildren = language === 'ta' ? translateNode(children) : children;
 
   return (
     <Text
@@ -39,7 +41,7 @@ const AppText = React.forwardRef<Text, AppTextProps>(function AppText(
       {...props}
       style={resolveTextStyle([variantStyle, toneStyle, weightStyle, style], useTamil)}
     >
-      {children}
+      {renderedChildren}
     </Text>
   );
 });

@@ -16,6 +16,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/voice"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -258,6 +259,74 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]co
 	}
 	defer rows.Close()
 	return scanProducts(rows, r.cdnBase)
+}
+
+// voiceSearchText is the exact expression the products_voice_search_trgm_idx index
+// covers (0161). Keep it byte-for-byte in sync with the migration or the planner
+// falls back to a sequential scan.
+const voiceSearchText = `lower(coalesce(p.name, '') || ' ' ||
+          coalesce(p.name_ta, '') || ' ' ||
+          coalesce(p.name_ml, '') || ' ' ||
+          coalesce(p.name_te, '') || ' ' ||
+          coalesce(p.name_hi, '') || ' ' ||
+          coalesce(p.phonetic_aliases, ''))`
+
+// VoiceSearch runs the pg_trgm word-similarity query over the unified name +
+// alias blob. Up to three speech-recognition candidates are matched; a
+// transaction-local threshold (0.3) keeps short spoken words recall-friendly
+// while still allowing the GIN trigram index to drive the scan.
+func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app string, limit int) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	var q1, q2, q3 string
+	if len(candidates) > 0 {
+		q1 = candidates[0]
+	}
+	if len(candidates) > 1 {
+		q2 = candidates[1]
+	}
+	if len(candidates) > 2 {
+		q3 = candidates[2]
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `select set_config('pg_trgm.word_similarity_threshold', '0.3', true)`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, productListSelect+`
+		where p.deleted_at is null
+		  and p.status = 'ACTIVE'
+		  and ($4 = '' or p.app::text = $4)
+		  and ($1 <% `+voiceSearchText+`
+		       or $2 <% `+voiceSearchText+`
+		       or $3 <% `+voiceSearchText+`)
+		order by greatest(
+		           word_similarity($1, `+voiceSearchText+`),
+		           word_similarity($2, `+voiceSearchText+`),
+		           word_similarity($3, `+voiceSearchText+`)
+		         ) desc,
+		         p.rating desc,
+		         p.reviews_count desc
+		limit $5`, q1, q2, q3, app, limit)
+	if err != nil {
+		return nil, err
+	}
+	products, err := scanProducts(rows, r.cdnBase)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return products, nil
 }
 
 func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
@@ -871,11 +940,11 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 		   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 		   mrp_paisa, brand, pack_type, net_qty, net_unit, gallery_keys,
-		   variant_group_id, variant_label, variant_order)
+		   variant_group_id, variant_label, variant_order, phonetic_aliases)
 		values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 		        $7, $8, $9, $10, $11, $12, $13, $14,
 		        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-		        $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
+		        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 		id, app, category, name,
 		searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), pricePaisa,
 		strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
@@ -883,7 +952,8 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		attrJSON, taxonomyPtr, strings.TrimSpace(e.NameTA), strings.TrimSpace(e.DescTA),
 		mrpPaisa, strings.TrimSpace(e.Brand), nullIfEmpty(e.PackType), e.NetQty,
 		nullIfEmpty(e.NetUnit), galleryKeys,
-		nullIfEmpty(e.VariantGroupID), nullIfEmpty(e.VariantLabel), e.VariantOrder); err != nil {
+		nullIfEmpty(e.VariantGroupID), nullIfEmpty(e.VariantLabel), e.VariantOrder,
+		voice.Enrich(name+" "+strings.TrimSpace(e.NameTA))); err != nil {
 		return SellerProduct{}, false, err
 	}
 	if _, err := tx.Exec(ctx, `
@@ -1053,11 +1123,13 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			       is_prescription = coalesce($7, is_prescription),
 			       taxonomy_category_id = $8,
 			       name_ta             = coalesce($9, name_ta),
-			       desc_text_ta        = coalesce($10, desc_text_ta)
+			       desc_text_ta        = coalesce($10, desc_text_ta),
+			       phonetic_aliases    = $11
 			 where id = $1`,
 			id, newName, newDesc, newCategory,
 			searchTokens(newName, newCategory, newDesc, taxonomyName, taxonomyQuery),
-			e.IsVeg, e.IsPrescription, taxonomyPtr, trimPtr(e.NameTA), trimPtr(e.DescriptionTA)); err != nil {
+			e.IsVeg, e.IsPrescription, taxonomyPtr, trimPtr(e.NameTA), trimPtr(e.DescriptionTA),
+			voice.Enrich(newName+" "+deref(trimPtr(e.NameTA)))); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}

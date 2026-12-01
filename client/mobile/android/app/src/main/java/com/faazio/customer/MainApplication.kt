@@ -21,6 +21,7 @@ class MainApplication : Application(), ReactApplication {
           // Packages that cannot be autolinked yet can be added manually here.
           add(FaazioGeocoderPackage())
           add(IncomingCallPackage())
+          add(SplashPackage())
           if (BuildConfig.FLAVOR == "delivery") add(DeliveryTrackingPackage())
         },
       // Debug shells load JS from Metro; release shells use the embedded bundle. Each partner

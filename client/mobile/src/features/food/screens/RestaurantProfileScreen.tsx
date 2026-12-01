@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  type LayoutChangeEvent,
   type NativeSyntheticEvent,
   type NativeScrollEvent,
 } from 'react-native';
@@ -19,9 +20,10 @@ import {
   CheckCircle2,
   UtensilsCrossed,
   ChevronRight,
+  NotebookText,
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
+import { FLOATING_NAV, SPACE } from '@/theme/spacing';
 import { neutral } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
@@ -31,14 +33,15 @@ import { VendorReviewsSection } from '@/components/shared';
 import RemoteImage from '../components/RemoteImage';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import MenuItemRow from '../components/MenuItemRow';
-import MenuCategoryRail from '../components/MenuCategoryRail';
+import MenuJumpSheet from '../components/MenuJumpSheet';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import { foodTheme } from '../constants/theme';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
 import type { SpecialDish } from '@data/types';
-import { getOfferDishes, getMenuCategories } from '../utils/menu';
+import { getMenuSections } from '../utils/menuSections';
+import { getOfferDishes } from '../utils/menu';
 import { useRestaurantMenu } from '../hooks/useRestaurantMenu';
 import { useBestCoupon } from '../hooks/useBestCoupon';
 import { useCartStore } from '@/state/cartStore';
@@ -57,8 +60,8 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
   const storeClosed = useStoreClosed(restaurant.id);
   const insets = useSafeAreaInsets();
-  const [activeCategory, setActiveCategory] = useState('Bestsellers');
   const [picker, setPicker] = useState<{ dish: SpecialDish; addons: DishAddon[] } | null>(null);
+  const [menuSheetOpen, setMenuSheetOpen] = useState(false);
   const [addonLoadingId, setAddonLoadingId] = useState<string | null>(null);
 
   // Screen-local diet override seeded once from the shared store. Toggling here
@@ -90,6 +93,14 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
     [scrollY],
   );
 
+  // Menu jump offsets: the board and dish list report their own y, each section header reports its
+  // y inside the list. Summing them at tap time (not in render) keeps them valid after the diet
+  // filter relayouts the sections.
+  const scrollRef = useRef<ScrollView>(null);
+  const boardY = useRef(0);
+  const listY = useRef(0);
+  const sectionOffsets = useRef<Record<string, number>>({});
+
   const { menu: dishes, loading: menuLoading } = useRestaurantMenu(restaurant);
 
   const menu = useMemo(
@@ -100,23 +111,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // offers — organic food is never paid and never earns the offers title.
   const offerDishes = useMemo(() => getOfferDishes(menu), [menu]);
 
-  const categories = useMemo(
-    () => ['Bestsellers', ...getMenuCategories(menu)],
-    [menu],
-  );
-
-  // Keep the selected chip valid when the diet filter removes its dishes.
-  const active = categories.includes(activeCategory) ? activeCategory : 'Bestsellers';
-
-  const filteredMenu = useMemo(
-    () =>
-      active === 'Bestsellers'
-        ? menu
-        : menu.filter(
-            (d) => (d.cuisine ?? '').toLowerCase() === active.toLowerCase(),
-          ),
-    [menu, active],
-  );
+  const sections = useMemo(() => getMenuSections(menu), [menu]);
 
   const openCart = useCallback(() => {
     navigation
@@ -138,6 +133,19 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   const openMenuSearch = useCallback(() => {
     navigation.navigate('RestaurantMenu', { restaurant, dietFilter });
   }, [navigation, restaurant, dietFilter]);
+
+  /** Menu disc → section: close the sheet, then scroll so the section title clears the pinned
+   *  toolbar. Offsets are captured from onLayout, so a filtered/empty section simply no-ops. */
+  const jumpToSection = useCallback(
+    (title: string) => {
+      setMenuSheetOpen(false);
+      const offset = sectionOffsets.current[title];
+      if (offset === undefined) return;
+      const y = Math.max(0, boardY.current + listY.current + offset - (insets.top + vs(56)));
+      scrollRef.current?.scrollTo({ y, animated: true });
+    },
+    [insets.top],
+  );
 
   const openRateVendor = useCallback(() => {
     navigation
@@ -197,6 +205,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   return (
     <View style={styles.container}>
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         onScroll={onScroll}
@@ -207,7 +216,12 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         <View style={{ height: insets.top + vs(52) }} />
 
         {/* OVERLAPPING WHITE BOARD */}
-        <View style={[styles.mainBoard, styles.mainBoardFlat]}>
+        <View
+          style={[styles.mainBoard, styles.mainBoardFlat]}
+          onLayout={(e: LayoutChangeEvent) => {
+            boardY.current = e.nativeEvent.layout.y;
+          }}
+        >
           {/* STORE INFO CARD */}
           <View style={styles.storeInfoRow}>
             <View style={styles.logoContainer}>
@@ -331,35 +345,47 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
               style={styles.menuSearchBox}
               onPress={openMenuSearch}
               accessibilityRole="button"
-              accessibilityLabel="Search menu"
+              accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
             >
               <Search color={foodTheme.textSecondary} size={ms(16)} />
-              <AppText style={styles.menuSearchPlaceholder}>Search in menu</AppText>
+              <AppText style={styles.menuSearchPlaceholder}>{`Search in ${localizedName(restaurant, language)}`}</AppText>
             </TouchableOpacity>
           </View>
 
-          {/* CATEGORY CHIPS */}
-          <MenuCategoryRail
-            categories={categories}
-            active={active}
-            onSelect={setActiveCategory}
-            style={styles.categoryRail}
-          />
-
-          {/* MENU LIST */}
-          <View style={styles.productList}>
-            {filteredMenu.map((item) => (
-              <MenuItemRow
-                key={item.id}
-                dish={item}
-                quantity={dishQuantity(item.id)}
-                onAdd={() => handleAdd(item)}
-                onIncrement={() => updateQuantity(item.id, 1)}
-                onDecrement={() => updateQuantity(item.id, -1)}
-                closed={storeClosed}
-              />
+          {/* MENU — one title per cuisine section, its dishes underneath; the menu disc (bottom
+              right) indexes the same sections. */}
+          <View
+            style={styles.productList}
+            onLayout={(e: LayoutChangeEvent) => {
+              listY.current = e.nativeEvent.layout.y;
+            }}
+          >
+            {sections.map((section) => (
+              <View
+                key={section.title}
+                style={styles.menuSection}
+                onLayout={(e: LayoutChangeEvent) => {
+                  sectionOffsets.current[section.title] = e.nativeEvent.layout.y;
+                }}
+              >
+                <View style={styles.menuSectionHeader}>
+                  <AppText style={styles.menuSectionTitle}>{section.title}</AppText>
+                  <AppText style={styles.menuSectionCount}>{section.dishes.length}</AppText>
+                </View>
+                {section.dishes.map((item) => (
+                  <MenuItemRow
+                    key={item.id}
+                    dish={item}
+                    quantity={dishQuantity(item.id)}
+                    onAdd={() => handleAdd(item)}
+                    onIncrement={() => updateQuantity(item.id, 1)}
+                    onDecrement={() => updateQuantity(item.id, -1)}
+                    closed={storeClosed}
+                  />
+                ))}
+              </View>
             ))}
-            {filteredMenu.length === 0 && (
+            {sections.length === 0 && (
               menuLoading ? (
                 <ActivityIndicator
                   color={foodTheme.primary}
@@ -399,12 +425,34 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
             style={styles.headerIconBg}
             onPress={openMenuSearch}
             accessibilityRole="button"
-            accessibilityLabel="Search menu"
+            accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
           >
             <Search color="#fff" size={ms(20)} />
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* MENU DISC — stacks above the cart pill and opens the section index sheet */}
+      {sections.length > 0 && (
+        <TouchableOpacity
+          style={[
+            styles.menuDisc,
+            {
+              bottom:
+                insets.bottom +
+                vs(14) +
+                (restaurantCartCount > 0 ? FLOATING_NAV.BAR_H + vs(10) : 0),
+            },
+          ]}
+          onPress={() => setMenuSheetOpen(true)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open the menu"
+        >
+          <NotebookText color={foodTheme.white} size={ms(20)} strokeWidth={1.9} />
+          <AppText style={styles.menuDiscLabel}>Menu</AppText>
+        </TouchableOpacity>
+      )}
 
       {/* STICKY CART FOOTER — restaurant-scoped Food pill: only this vendor's lines */}
       {restaurantCartCount > 0 && (
@@ -412,6 +460,13 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
       )}
 
       <FoodStatusBarStrip scrollY={scrollY} />
+
+      <MenuJumpSheet
+        visible={menuSheetOpen}
+        sections={sections}
+        onClose={() => setMenuSheetOpen(false)}
+        onSelect={jumpToSection}
+      />
 
       <AddonPickerSheet
         visible={picker !== null}
@@ -595,7 +650,51 @@ const styles = StyleSheet.create({
     marginLeft: hs(8),
     color: foodTheme.textSecondary,
   },
-  categoryRail: { marginBottom: 12 },
+  menuSection: { marginBottom: vs(8) },
+  menuSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: vs(16),
+    paddingBottom: vs(8),
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: foodTheme.divider,
+    marginBottom: vs(6),
+  },
+  menuSectionTitle: {
+    fontSize: ms(15),
+    fontWeight: '800',
+    color: foodTheme.textPrimary,
+    letterSpacing: 0.2,
+  },
+  menuSectionCount: {
+    fontSize: ms(12),
+    fontWeight: '600',
+    color: foodTheme.textSecondary,
+  },
+  menuDisc: {
+    position: 'absolute',
+    right: FLOATING_NAV.MARGIN,
+    width: vs(56),
+    height: vs(56),
+    borderRadius: vs(28),
+    backgroundColor: neutral.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 39,
+    gap: 2,
+    shadowColor: foodTheme.black,
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 7,
+  },
+  menuDiscLabel: {
+    fontSize: ms(9),
+    fontWeight: '700',
+    color: foodTheme.white,
+    letterSpacing: 0.3,
+  },
   productList: { paddingHorizontal: hs(16) },
   emptyText: { color: foodTheme.textSecondary, textAlign: 'center', marginVertical: 24 },
   menuLoading: { marginVertical: 24 },

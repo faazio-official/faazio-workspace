@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -30,6 +31,18 @@ func SearchQuery(app, q string, limit int) string {
 	}
 	return fmt.Sprintf("faazio:v1:search:q:%s:%d:%s", app, limit, q)
 }
+
+// VoiceQuery builds the voice-search cache key from the (already normalized)
+// speech candidates. Candidates are joined then hashed so a long spoken phrase
+// never becomes a huge key; the app and limit lead the key like SearchQuery.
+func VoiceQuery(candidates ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(candidates, "\x00")))
+	return fmt.Sprintf("faazio:v1:search:voice:%s", hex.EncodeToString(sum[:12]))
+}
+
+// VoiceMissKey is the hash of empty-result voice queries (field = query, value =
+// count). Never PII: only the cleaned dish phrase is stored.
+func VoiceMissKey() string           { return "faazio:v1:search:voice:miss" }
 func Product(id string) string       { return fmt.Sprintf("faazio:v1:catalog:product:%s", id) }
 func Store(id string) string         { return fmt.Sprintf("faazio:v1:directory:store:%s", id) }
 func PickupPoints(key string) string { return fmt.Sprintf("faazio:v1:directory:pickup:%s", key) }
@@ -249,6 +262,10 @@ func PortalDeny(jti string) string { return "faazio:v1:auth:deny:" + jti }
 // TTL helpers.
 const (
 	TTLSearch = 600 * time.Second
+	// TTLVoiceSearch bounds one normalized voice-query result; a spoken phrase is
+	// stable enough to serve for an hour and the miss counter lives 30 days.
+	TTLVoiceSearch = 3600 * time.Second
+	TTLVoiceMiss   = 30 * 24 * time.Hour
 	// TTLNearby bounds public geo reads; short enough to pick up store/pin changes quickly.
 	TTLNearby = 120 * time.Second
 
@@ -276,8 +293,12 @@ const (
 	// TTLFavourites bounds the auth-scoped favourites projection (mutable; invalidated on write).
 	TTLFavourites = 60 * time.Second
 
-	// TTLRewards bounds the auth-scoped rewards view (mutable; invalidated on earn/redeem).
-	TTLRewards = 60 * time.Second
+	// TTLRewards bounds the auth-scoped rewards view (balance + ledger; mutable, invalidated on
+	// earn/redeem/card-use/account change). Deliberately long: the balance is only written by
+	// checkout's Earn inside the order transaction, which purges this key, so a 24h ceiling keeps
+	// the hot Rewards screen off Postgres without ever serving a stale balance after a write.
+	// Program rates/milestones are NOT cached here — GET /rewards layers them live on top.
+	TTLRewards = 24 * time.Hour
 
 	// TTLPrescriptions bounds the auth-scoped Rx list (mutable; invalidated on create).
 	TTLPrescriptions = 60 * time.Second
@@ -625,6 +646,22 @@ func (c *Cache) IncrBy(ctx context.Context, key string, delta int64, ttl time.Du
 		_ = c.rdb.Expire(ctx, key, ttl).Err()
 	}
 	return n, nil
+}
+
+// HIncrBy increments one field of a Redis hash and returns the new value. The TTL is applied only
+// when the hash key is created. Used by the voice-search miss log; a disabled cache is a no-op.
+func (c *Cache) HIncrBy(ctx context.Context, key, field string, ttl time.Duration) int64 {
+	if !c.Enabled() || key == "" || field == "" {
+		return 0
+	}
+	n, err := c.rdb.HIncrBy(ctx, key, field, 1).Result()
+	if err != nil {
+		return 0
+	}
+	if n == 1 && ttl > 0 {
+		_ = c.rdb.Expire(ctx, key, ttl).Err()
+	}
+	return n
 }
 
 // GetInt reads an integer counter. The second result is false on a miss, a disabled cache or a

@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   type ListRenderItemInfo,
+  type TextInput,
 } from 'react-native';
 import { ArrowLeft, MapPin, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,27 +24,53 @@ import type { Product } from '@data/types';
 import { matchesQuery } from '@/services/categoryVendors';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
 import type { RootStackParamList } from '@/navigation/types';
-import SearchMartProductCard from '@/features/ecommerce/components/SearchMartProductCard';
 import SearchPharmaProductCard from '@/features/pharma/components/SearchPharmaProductCard';
+import ProductCardBase from '@/components/shared/ProductCardBase';
+import { useCartProductActions } from '@/components/shared/hooks';
+import { MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH, PRODUCT_CARD_GAP } from '@/theme/cards';
 import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 import { formatRating } from '@/components/shared/format';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'VendorDetails'>;
 
-/** One-per-row product card, branched per app — consistent with the Search route. */
+/** One-per-row product card for Pharma — the Mart store uses the 4-up grid below. */
 const ProductRow = memo(function ProductRow({
   product,
-  app,
   onPress,
 }: {
   product: Product;
-  app: 'FA_MART' | 'PHARMA';
   onPress?: (product: Product) => void;
 }) {
-  if (app === 'PHARMA') {
-    return <SearchPharmaProductCard product={product} onPress={onPress} showStoreHeader={false} />;
-  }
-  return <SearchMartProductCard product={product} onPress={onPress} showStoreHeader={false} />;
+  return <SearchPharmaProductCard product={product} onPress={onPress} showStoreHeader={false} />;
+});
+
+/** Mart store-search result: the same 4-up grid card the vendor page uses (own cart line). */
+const MartGridItem = memo(function MartGridItem({
+  product,
+  onPress,
+}: {
+  product: Product;
+  onPress?: (product: Product) => void;
+}) {
+  const cart = useCartProductActions(product);
+  return (
+    <ProductCardBase
+      product={product}
+      appBrand="MART"
+      variant="grid2"
+      width={MART_GRID_CARD_WIDTH}
+      imageAspect={1}
+      roundedImageBottom
+      showRating={false}
+      showBadge={false}
+      quantity={cart.quantity}
+      isAdded={cart.isAdded}
+      onPress={() => onPress?.(product)}
+      onAdd={cart.onAdd}
+      onIncrement={cart.onIncrement}
+      onDecrement={cart.onDecrement}
+    />
+  );
 });
 
 /**
@@ -53,10 +80,19 @@ const ProductRow = memo(function ProductRow({
  * store header stays visible on open.
  */
 export function VendorDetailScreen({ navigation, route }: Props) {
-  const { storeId, app, initialQuery } = route.params;
+  const { storeId, app, initialQuery, autoFocusSearch } = route.params;
   const insets = useSafeAreaInsets();
   const language = useLanguageStore((s) => s.language);
   const [query, setQuery] = useState(initialQuery ?? '');
+  const searchRef = useRef<TextInput>(null);
+
+  // Focus the search field after the navigation transition settles when opened from a
+  // store search action — `autoFocus` alone is unreliable on Android.
+  useEffect(() => {
+    if (!autoFocusSearch) return;
+    const timer = setTimeout(() => searchRef.current?.focus(), 250);
+    return () => clearTimeout(timer);
+  }, [autoFocusSearch]);
 
   // The server row (directory.stores) is the origin while the gateway is enabled; the
   // local directory entry is used only as an explicit offline shell. A failed live read
@@ -103,9 +139,12 @@ export function VendorDetailScreen({ navigation, route }: Props) {
   );
 
   const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<Product>) => (
-      <ProductRow product={item} app={app} onPress={handleProductPress} />
-    ),
+    ({ item }: ListRenderItemInfo<Product>) =>
+      app === 'FA_MART' ? (
+        <MartGridItem product={item} onPress={handleProductPress} />
+      ) : (
+        <ProductRow product={item} onPress={handleProductPress} />
+      ),
     [app, handleProductPress],
   );
 
@@ -142,14 +181,15 @@ export function VendorDetailScreen({ navigation, route }: Props) {
         <View style={styles.searchWrap}>
           <Search size={ms(16)} color={neutral.inkSubtle} strokeWidth={1.75} />
           <AppTextInput
+            ref={searchRef}
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
-            placeholder="Search this store"
+            placeholder={`Search in ${localizedName(store, language)}`}
             placeholderTextColor={neutral.inkSubtle}
             returnKeyType="search"
             clearButtonMode="never"
-            accessibilityLabel="Search within this store"
+            accessibilityLabel={`Search in ${localizedName(store, language)}`}
             autoCorrect={false}
           />
           {query.length > 0 && (
@@ -167,8 +207,11 @@ export function VendorDetailScreen({ navigation, route }: Props) {
       </View>
 
       <FlatList
+        key={app === 'FA_MART' ? 'mart-grid' : 'pharma-rows'}
         data={filtered}
         keyExtractor={(item) => item.id}
+        numColumns={app === 'FA_MART' ? MART_GRID_COLUMNS : 1}
+        columnWrapperStyle={app === 'FA_MART' ? styles.gridRow : undefined}
         renderItem={renderItem}
         ListHeaderComponent={
           <View>
@@ -293,6 +336,10 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: SPACE.LIST_BOTTOM,
+  },
+  gridRow: {
+    paddingHorizontal: hs(12),
+    gap: PRODUCT_CARD_GAP,
   },
   board: {
     paddingHorizontal: hs(12),

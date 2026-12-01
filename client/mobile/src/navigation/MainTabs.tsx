@@ -107,9 +107,7 @@ function HubTabBar({ state, navigation }: BottomTabBarProps) {
                     fill={isActive ? tint : 'transparent'}
                   />
                   {name === 'Cart' && totalCartQty > 0 && (
-                    <View style={[styles.cartBadge, { borderColor: palette.card }]}>
-                      <AppText style={styles.cartBadgeText}>{totalCartQty > 99 ? '99+' : totalCartQty}</AppText>
-                    </View>
+                    <View style={[styles.cartDot, { borderColor: palette.card }]} />
                   )}
                 </View>
                 <AppText style={[styles.tabLabel, { color: tint }]}>
@@ -192,24 +190,16 @@ const styles = StyleSheet.create({
     fontSize: ms(11),
     fontWeight: '600',
   },
-  cartBadge: {
+  cartDot: {
     position: 'absolute',
-    top: vs(-7),
-    right: ms(-12),
+    top: vs(-2),
+    right: ms(-4),
+    width: ms(10),
+    height: ms(10),
+    borderRadius: ms(5),
     backgroundColor: semantic.danger,
-    borderRadius: ms(9),
-    minWidth: ms(18),
-    height: ms(18),
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: hs(3),
     borderWidth: 2,
     borderColor: neutral.card,
     zIndex: 3,
-  },
-  cartBadgeText: {
-    color: '#ffffff',
-    fontSize: ms(11),
-    fontWeight: '600',
   },
 });

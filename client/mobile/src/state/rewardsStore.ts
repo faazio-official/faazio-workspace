@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FaazioDiscountCard } from '@data/rewards/rewards';
-import { isCardActive } from '@/features/rewards/rewardsLogic';
+import { isCardActive, type EarnRates, type RewardMilestones } from '@/features/rewards/rewardsLogic';
 import { gateway } from '@/services/api/GatewayClient';
 
 const STORAGE_KEY = 'faazio/rewards/v1';
@@ -30,6 +30,8 @@ interface PersistedBlob {
   lastOrderDay?: string | null;
   discountCard?: FaazioDiscountCard | null;
   ledger?: RewardLedgerEntry[];
+  milestones?: RewardMilestones | null;
+  earnRates?: EarnRates | null;
 }
 
 const persist = (blob: PersistedBlob) => {
@@ -49,6 +51,10 @@ interface RewardsState {
   streakCount: number;
   lastOrderDay: string | null;
   discountCard: FaazioDiscountCard | null;
+  /** Superadmin-editable milestone percents from the last server reconcile (null → @data fallback). */
+  milestones: RewardMilestones | null;
+  /** Superadmin-editable earn rates from the last server reconcile (null → @data fallback). */
+  earnRates: EarnRates | null;
   ledger: RewardLedgerEntry[];
   hydrated: boolean;
   syncing: boolean;
@@ -70,6 +76,8 @@ export const useRewardsStore = create<RewardsState>()((set, get) => ({
   streakCount: 0,
   lastOrderDay: null,
   discountCard: null,
+  milestones: null,
+  earnRates: null,
   ledger: [],
   hydrated: false,
   syncing: false,
@@ -95,6 +103,8 @@ export const useRewardsStore = create<RewardsState>()((set, get) => ({
       lastOrderDay: state.lastOrderDay,
       discountCard: next.discountCard,
       ledger: next.ledger,
+      milestones: state.milestones,
+      earnRates: state.earnRates,
     });
   },
 
@@ -105,6 +115,8 @@ export const useRewardsStore = create<RewardsState>()((set, get) => ({
       streakCount: 0,
       lastOrderDay: null,
       discountCard: null,
+      milestones: null,
+      earnRates: null,
       ledger: [],
       hydrated: false,
       syncing: false,
@@ -129,6 +141,8 @@ export const useRewardsStore = create<RewardsState>()((set, get) => ({
         lastOrderDay: view.lastOrderDay ?? null,
         discountCard: view.card ?? null,
         ledger: view.ledger ?? [],
+        milestones: view.milestones ?? null,
+        earnRates: view.earnRates ?? null,
       };
       set({ ...next, hydrated: true });
       // A server reconcile always wins over a late AsyncStorage read (see the module-bottom
@@ -154,6 +168,8 @@ AsyncStorage.getItem(STORAGE_KEY)
       lastOrderDay: parsed.lastOrderDay ?? null,
       discountCard: parsed.discountCard ?? null,
       ledger: parsed.ledger ?? [],
+      milestones: parsed.milestones ?? null,
+      earnRates: parsed.earnRates ?? null,
     });
   })
   .catch(() => {})

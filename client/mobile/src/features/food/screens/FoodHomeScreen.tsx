@@ -174,7 +174,6 @@ export function FoodHomeScreen({ navigation }: Props) {
           <SduiHeroBand
             vertical="food"
             flushTop
-            style={styles.heroBandTopGap}
             layout={sdui.layout}
             clockOffset={sdui.clockOffset}
             onCoupon={(code) =>
@@ -329,9 +328,6 @@ const styles = StyleSheet.create({
   },
   categoryRailWrap: {
     marginTop: SPACE.BLOCK,
-  },
-  heroBandTopGap: {
-    marginTop: 2,
   },
   sectionHeaderWrap: {
     paddingHorizontal: hs(12),

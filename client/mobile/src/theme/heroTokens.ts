@@ -23,8 +23,6 @@ export const hero = {
   onHero: '#FFFFFF',
   /** Secondary copy on the backdrop. 11.7:1 on `canvas`. */
   onHeroMuted: '#F1CBB9',
-  /** Card wash so text keeps its contrast over the artwork. */
-  cardWash: 'rgba(46, 2, 8, 0.55)',
   /** Ink on a gold fill (10.1:1 on `gold`). */
   ink: '#3B0109',
 } as const;

@@ -27,6 +27,10 @@
   ink text/icon; the name is capped at 22 characters with a trailing ellipsis and truncates on one
   line, so a long name never crowds it.
   Guests have no identity row, so no Edit pill is rendered for them.
+- **Discount-streak card:** sits directly on the hero artwork (no dark wash). The streak row shows
+  five larger flames for the first five days, then the 6th and 7th slots as big `5%` and `10%`
+  milestone numbers — per-flame percentage captions are gone. The `n/7` counter, current/next reward
+  headline, FaazioCoins chip and **Order now** pill follow below.
 - **Guest mode:** when `useAuthStore.isAuthenticated` is false the page renders a "Sign in to
   Faazio" card, gated Orders / Favourites / FaazioCoins rows, and the Preferences (Language) row.
   Account nav (`GET /account-nav`), live rewards/notification data, addresses and logout are not

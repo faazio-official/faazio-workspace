@@ -77,6 +77,8 @@ export function createMartSearchConfig({
         // Server FTS result pool (directory/catalog, app=MART), with any approved festival discount
         // overlaid; the local pool is the fallback.
         fetch: async (q) => withActiveDiscounts(await gateway.searchProducts(q, 'MART')),
+        fetchVoice: async (candidates) =>
+          withActiveDiscounts(await gateway.voiceSearch(candidates, 'MART')),
         sorters: {
           relevance: () => 0,
           popularity: (a, b) => {

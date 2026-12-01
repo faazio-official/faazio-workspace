@@ -42,6 +42,11 @@ var ErrAddressNotOwned = errors.New("address does not belong to user")
 // more coins than it owns.
 var ErrInsufficientCoins = errors.New("insufficient coins")
 
+// ErrCoinsNotRedeemable is returned when coins are offered on an order whose app_brand is not the
+// one the rewards program allows (rewards.rates.redeem_app, FOOD by default): coins are earned on
+// every app but can only be spent on that one.
+var ErrCoinsNotRedeemable = errors.New("coins can only be redeemed on food orders")
+
 // ErrInvalidCoupon is returned when a supplied coupon code fails server-side validation at
 // settlement (unknown/expired/sector/state/min-order). The client must never apply a discount the
 // server did not rule valid.
@@ -106,6 +111,9 @@ type Service struct {
 	// rewardCoins reads the server-held balance so a redemption can never exceed it. Optional: the
 	// rewards repo implements both writer and reader, so it is wired by type assertion below.
 	rewardCoins contracts.RewardsReader
+	// rewardPolicy tells checkout which app_brand may spend coins (rewards.rates.redeem_app). Optional
+	// and wired by type assertion like the readers below.
+	rewardPolicy contracts.RewardsPolicy
 	// rewardCard reads/consumes the streak discount card. Optional: absent in unit contexts.
 	rewardCard         contracts.RewardsCardReader
 	rewardCardConsumer contracts.RewardsCardConsumer
@@ -130,6 +138,9 @@ func NewService(repo *Repo, stock contracts.StockWriter, cache *cache.Cache, rew
 	if reader, ok := rewards.(contracts.RewardsReader); ok {
 		s.rewardCoins = reader
 	}
+	if policy, ok := rewards.(contracts.RewardsPolicy); ok {
+		s.rewardPolicy = policy
+	}
 	if reader, ok := rewards.(contracts.RewardsCardReader); ok {
 		s.rewardCard = reader
 	}
@@ -153,6 +164,15 @@ func (s *Service) ValidateCoins(ctx context.Context, userID string, coins int64)
 		return ErrInsufficientCoins
 	}
 	return nil
+}
+
+// RedeemableApp reports the app_brand on which coins may be spent ("" = unrestricted, e.g. when no
+// rewards policy is wired in a unit context).
+func (s *Service) RedeemableApp(ctx context.Context) string {
+	if s.rewardPolicy == nil {
+		return ""
+	}
+	return s.rewardPolicy.RedeemApp(ctx)
 }
 
 // derefStr returns the pointed-to string or "" for a nil pointer.
@@ -454,6 +474,13 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	if err := s.ValidateCoins(ctx, userID, coins); err != nil {
 		return Order{}, err
 	}
+	// Coins are earned on every app but spent on one only (rewards.rates.redeem_app, FOOD by
+	// default): a mart or pharma order may not carry a coin discount.
+	if coins > 0 {
+		if redeemApp := s.RedeemableApp(ctx); redeemApp != "" && !strings.EqualFold(orderApp, redeemApp) {
+			return Order{}, ErrCoinsNotRedeemable
+		}
+	}
 	// Coupon settlement: the server re-validates any supplied code against the order's app + state
 	// and settles the discount itself (the client's applied discount is display-only). This runs
 	// before the stock decrement so an invalid coupon never reserves inventory.
@@ -623,7 +650,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	// this optimistically and reconciles on the next GET /rewards). A failure is logged loudly so a
 	// silently-missing coin grant is discoverable and the honest balance is served by the ledger.
 	if s.rewards != nil {
-		if err := s.rewards.Earn(ctx, userID, order.ID, paidRupees, coins); err != nil {
+		if err := s.rewards.Earn(ctx, userID, order.ID, paidRupees, coins, orderApp); err != nil {
 			s.logger.Error("rewards earn failed after order commit", "orderId", order.ID, "coinsRedeemed", coins, "err", err)
 		} else {
 			s.cache.Del(ctx, cache.Rewards(userID))
@@ -641,7 +668,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	// Closed-loop ads: credit the last-clicked sponsored slot. Best-effort — the order is committed,
 	// so an attribution hiccup must not fail checkout.
 	if s.ads != nil && req.Attribution.SlotID != "" {
-		_ = s.ads.AttributeOrder(ctx, req.Attribution.SlotID)
+		_ = s.ads.AttributeOrder(ctx, req.Attribution.SlotID, order.TotalChargedPaisa)
 	}
 	return order, nil
 }

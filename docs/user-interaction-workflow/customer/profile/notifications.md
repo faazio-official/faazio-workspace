@@ -2,7 +2,8 @@
 
 **App / route:** `Notifications` (`client/mobile/src/features/notifications/NotificationsScreen.tsx`)
 **Entry points:** the bell in the **My Account** header (`AccountView.tsx`, wired by `AccountScreen` /
-`YouScreen`) and the bell in **My Orders** (`MyOrdersScreen.tsx`); also opened on a push tap.
+`YouScreen`), the bell in **My Orders** (`MyOrdersScreen.tsx`) and the bell at the right end of the
+**Home** location row (`HomeTabScreen.tsx`); also opened on a push tap.
 **Status:** Shipped
 
 ## Trigger
@@ -55,27 +56,37 @@ latter is the call surface).
 
 ## OS notification permission (system alerts)
 
-**Owner:** `src/services/notificationPermission.ts` (status read / request / Settings) +
+**Owner:** `src/services/notificationPermission.ts` (status read / native request / Settings) +
 `src/state/notificationPermissionStore.ts` (when the sheet opens) +
 `src/components/shared/NotificationPermissionSheet.tsx` (mounted once in `App.tsx`).
 **Status:** Shipped
 
-- `startCustomerPush` no longer calls `requestPermission` blindly: it registers the token only while
-  `hasPermission` already reads as granted, so the OS dialog is raised from exactly one place.
-- The sheet reads the real status before promising anything —
-  `granted` → re-sync the token silently and stay closed; `undetermined` → rationale + **Allow
-  notifications** (this raises the OS dialog); `denied` → **Open settings** (`Linking.openSettings()`,
-  the only route back, since Android 13+/iOS never re-show the dialog); `unavailable` (build without
-  a native Firebase app) → nothing.
-- Ask moments: on **every app open while Home is showing** (`HomeTabScreen` mount + `AppState`
-  `active`, `askForNotificationPermission('sign-in', { force: true })`) — a not-yet-granted user is
-  asked on each launch (`force` bypasses the cooldown), an already-granted user is skipped inside the
-  store (silent token sync only). Also order confirmed (`CartView` step `RECEIPT`), prescription
-  submitted (`PrescriptionOrderConfirmedView`) — those keep the cooldown.
-- Cooldown, so business-moment asks never nag: re-shown at most every 3 days while undetermined,
-  every 14 days after a denial (`faazio.notification-permission.last-asked`). Permission granted in
-  OS Settings is picked up on the next foreground (`resync`), which registers the token and closes
-  the sheet.
+- The native OS prompt comes first. `requestNotificationPermission` raises
+  `PermissionsAndroid.request(POST_NOTIFICATIONS)` on Android 13+ and Firebase
+  `requestPermission` on iOS (and Android < 13, where it is a no-op grant). There is no custom
+  rationale sheet before the system dialog.
+- The in-app sheet is **only** the blocked state: it opens when the native request returns
+  `never_ask_again` (Android), when iOS reports `DENIED`, or when the user taps an enable/Open
+  settings control while notifications are blocked. It reads **Open settings**
+  (`Linking.openSettings()`, the only route back) and **Not now**.
+- Status mapping (`readNotificationPermission`): `granted` → re-sync the token silently; Android 13+
+  not-yet-granted → `undetermined`; iOS `NOT_DETERMINED` → `undetermined`; iOS `DENIED` → `blocked`;
+  `unavailable` (build without a native Firebase app) → nothing.
+- Ask moments:
+  - **Language selection** — `LanguageSelectionScreen`'s **Continue** calls
+    `askForNotificationPermission('sign-in')` after the user picks a language, so the OS prompt
+    follows their choice instead of blocking the screen on mount.
+  - **Home** — `HomeTabScreen` mount schedules the same ask after 600 ms for users who skipped
+    onboarding sign-in (e.g. guests).
+  - Order confirmed (`CartView` step `RECEIPT`) and prescription submitted
+    (`PrescriptionOrderConfirmedView`) use the same path.
+- Cooldown, so asks never nag: re-attempted at most every 3 days while undetermined, every 14 days
+  once blocked (`faazio.notification-permission.last-asked`). Permission granted in OS Settings is
+  picked up on the next foreground (`resync`), which registers the token and closes the sheet.
+- Android declares `android.permission.POST_NOTIFICATIONS` in the shared
+  `android/app/src/main/AndroidManifest.xml`, so all three flavors request the same runtime
+  permission.
+
 
 ## Known gaps
 

@@ -1,6 +1,7 @@
-# Shop page ads — REMOVED (surface deleted, not just unowned)
+# Shop page ads (`STORE_TOP`) — REMOVED (surface deleted, not just unowned)
 
-**App / route(s):** seller web portal · `/seller/ads`
+**App / route(s):** seller web portal · `/seller/ads` (the route now hosts the **self-serve CPC**
+console — see [`ads.md`](./ads.md))
 **Status:** Removed 2026-11-29 (was: shipped, DB-backed `ads.campaigns`, migration `0135`)
 **Trigger:** —
 

@@ -36,7 +36,7 @@ src/
 │   # the canonical wordmark master; assets/brand/logo-welcomepage.svg wraps that PNG.
 │   # This avoids the fragile react-native-svg `<Image>` + base64 data-URI path; size
 │   # is applied to the visible glyph box (814×227) so both variants share one scale.
-│   └── shared/                 # reusable primitives incl. dp/ (delivery Vite-reference primitives), 17 legacy primitives (ProductCardBase, StoreCardBase, Screen, AdBannerCarousel, OfflinePage, OfflineToast, …)
+│   └── shared/                 # reusable primitives incl. dp/ (delivery Vite-reference primitives), 17 legacy primitives (ProductCardBase, StoreCardBase, Screen, OfflinePage, OfflineToast, …)
 ├── features/                   # vertical feature modules (20)
 ├── lib/                        # config, externalLinks, site, tokenClaims, recentPhones (device-local sign-in suggestions)
 ├── navigation/                 # AppNavigator, MainTabs, FoodStack, offlineNavigationGuard, types
@@ -81,6 +81,13 @@ viewable `FlatList`, so its cards emit passive `view` impressions (deduped per s
 `trackProductView`), the same as the Mart feed rails and search grid. The vendor header **trust
 rail** (`VendorHighlights`) derives its badges from the store row (`deliveryTime`, `rating`) instead
 of a hardcoded claim.
+
+A search field can also be driven by voice: `services/voiceRecognition.ts` wraps the native speech
+recognizer (bare RN module, not Expo), asks for up to three alternatives (`en-IN`/`ta-IN` from
+`languageStore`, best-effort partial-result merge on iOS), and `SearchScreen` sends them to
+`GatewayClient.voiceSearch` (`GET /search/voice`). The field fills with the top candidate and results
+update from the server; a missing module or a recognition error shows an inline banner and leaves
+typing untouched.
 
 The Mart feed **search mode** (header searchbar query) now calls `GatewayClient.searchProducts(q, 'MART')`
 — the server FTS index (`GET /search`) — with the local filter as the offline fallback, so results are
@@ -139,16 +146,19 @@ Seller", "40% OFF", the green "Lowest price in 30 days" note): `MartProductCard`
 carry only image/name/price, the Mart search row (`SearchMartProductCard`) passes `nameLines={2}`,
 and the PDP "Recommended" grid hides ratings/badges for Mart rows (Pharma rows keep them). The
 required **AD disclosure pill on paid placements is not a product label and stays**. "View All"
-opens `DealsLanding`: the `martEssentials` mode now mirrors the compact Home grid (**3-up**, square
+opens `DealsLanding`: the `martEssentials` mode now mirrors the dense Mart grid (**4-up**, square
 images, 2-line names, no rating/badge, card-level add/stepper), while `martDeals` keeps
 its 2-up shopping grid with the add/stepper control. Store/vendor ratings (vendor header,
 `LocalVendorCard`, `StoreCardBase`) are unchanged.
 
-**Paid-ad measurement is auth-gated.** `POST /ads/events` sits behind `auth.Require`, satisfied by
-the real Firebase phone-OTP session (configured builds); local dev can still use `AUTH_DISABLED=true`
-+ `user-1`. `recordAdEvent` returns `boolean` (confirmed-only, no fabricated fallback) and logs a
-dev warning with the HTTP + auth status, so an unreported event is never mistaken for a delivered
-one. No anon event path is opened (avoids KPI poisoning).
+**Paid-ad measurement accepts a signed-in user or an anonymous device (`0160`).** `POST /ads/events`
+is public: the server keys the event on `u:<userId>` when the Firebase session is present, otherwise
+on `d:<deviceId>` from `services/adsLedger.ts` (a random, persisted id — never PII). Views are free
+and deduped once per subject/slot/IST day; a unique valid click debits the seller's prepaid wallet
+once per subject/order/product/IST day. `recordAdEvent` returns `boolean` (confirmed-only, no
+fabricated fallback) and logs a dev warning with the HTTP + auth status, so an unreported event is
+never mistaken for a delivered one. On sign-in, `gateway.claimAdEvents(deviceId)` copies the
+device's IST-day keys onto the account so a guest→login switch never double-counts or double-bills.
 
 Pharma's home feed ends with a pharma-local **"Local Medicals Near You"** rail backed by
 `@data/pharma/stores`. Each stacked card shows distance, rating, delivery time, offer and a
@@ -222,8 +232,9 @@ then the price row, then the item name. Tapping the card body still opens `Produ
 `HomeView` threads `quantityOf` / `onAddToCart` / `onUpdateQuantity` through `SectionProps`. Paid
 placements (`AdProductCard`, sponsored rail) are the only Home cards without the shopper add action.
 The sub-app catalogues (Mart/Food/Pharma) render the same
-**`AddToCartControl`** (`components/shared/AddToCartControl.tsx`): a sentence-case **Add** pill that
-cross-fades + scales into a **`− qty +`** stepper in the same footprint once the cart line exists
+**`AddToCartControl`** (`components/shared/AddToCartControl.tsx`): a sentence-case **Add** square
+button (mild rounded corners, not a pill) that cross-fades + scales into a **`− qty +`** stepper in
+the same footprint once the cart line exists
 (Reduce Motion swaps instantly). It replaces the old circular `+` / check control on product cards,
 the Mart sponsored shelf and deals landing, the Pharma popular / quick-reorder / category cards, the
 Food menu + search dish cards, and the dense search rows.
@@ -241,7 +252,7 @@ unit (left) + **Add** (right) under the image, price below, name last.
 rail fed by the ad-server (`GatewayClient.getSponsoredProducts('HOME_TOP')` → `getLiveAds` +
 `getProductsByIds` catalog join) — deliberately not the editorial `BrandCampaignsSection`, so paid and
 organic never share a ranked shelf. Renders a horizontal `UniversalFeedCard variant="rail"` with the
-shared `showAdLabel` AD pill and the shared Add pill; the header is a plain title (the old leading dot
+shared `showAdLabel` AD pill and the shared Add button; the header is a plain title (the old leading dot
 and "Why sponsored?" info sheet were removed on 2026-11-29). Fill-rate
 contract: no LIVE rows, offline, or error → renders `null` (the feed collapses seamlessly), never an
 empty shelf. Editorial `hotBrandDeals` is served from the SDUI doc (`campaigns[]`, W50) with the
@@ -249,10 +260,14 @@ empty shelf. Editorial `hotBrandDeals` is served from the SDUI doc (`campaigns[]
 
 The rail itself lives in the boundary-safe **`components/shared/SponsoredRail.tsx`** (placement fill +
 `POST /ads/events` impression/click + last-click attribution + AD disclosure), with each sub-app
-supplying its own card. Hosts may also pass `quantityOf` / `onIncrement` / `onDecrement` so the paid
-card's Add pill becomes a live `− qty +` stepper. It is a horizontal rail and is consumed at three
-placements: `HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaMartScreen`), and
-`SECTOR_RAIL` (vendor "Discounted Products" landing, `DealsLandingScreen`). See
+supplying its own card. It uses **`services/adsLedger.ts`** for the anonymous device id and a local
+IST-day view set, posts impressions/clicks with that device id (the server dedupes and, for a click,
+debits the seller wallet once), and calls `claimAdEvents` after sign-in so the same day is merged onto
+the account. The fill collapses when a campaign is exhausted, the store is closed, or the product is
+out of stock. Hosts may also pass `quantityOf` / `onIncrement` / `onDecrement` so the paid card's Add
+pill becomes a live `− qty +` stepper. It is a horizontal rail and is consumed at three placements:
+`HOME_TOP` (Home, above), `SPONSORED_SHOWCASE` (Mart home feed, `FaMartScreen`), and `SECTOR_RAIL`
+(vendor "Discounted Products" landing, `DealsLandingScreen`). See
 `caching-cloudflare-valkey.md` §5a.
 
 **SDUI banner heroes** (`components/sdui/`): the top-of-surface counterpart to the rail — a labelled
@@ -260,10 +275,13 @@ promo rendered by `SduiHeroBand` → `SduiHeroCard` from the schema-1.2 control 
 (`GatewayClient.getSduiLayout` → `GET /sdui/layout?vertical=&screen=home`, Valkey 60 s). One component
 serves all four surfaces, so a banner cannot exist on one screen and be unreachable on another
 (the card renders the frame the widget authors — `media.aspect_ratio`, defaulting to 7:2 — so a
-republished poster's shape is honoured without a new app build):
+republished poster's shape is honoured without a new app build; the frame is never stretched to fit
+the copy, which is laid over the poster's bottom edge, so one poster is the same height on every
+surface):
 `AdBannerSection` on Home (the first feed row, flush under the header), `SubAppWrapper` on Mart and
-Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, so it scrolls behind the pinned sub-app
-header and returns at the top), and `FoodHomeScreen` on Food (below `FoodHeader`). Tap
+Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, mounted `flushTop` like Home so it sits
+flush under the pinned sub-app header, scrolls behind it and returns at the top), and
+`FoodHomeScreen` on Food (below `FoodHeader`). Tap
 handling: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` to the cart, `faazio://product/<id>`
 to the PDP, `faazio://store|venue/<id>` to the vendor/medical-shop page; an unknown route renders the
 copy with no CTA rather than a dead button. Expiry is judged on the server-corrected clock
@@ -290,16 +308,10 @@ by `FeaturedDishCarousel` ← `FoodHomeScreen`): a thin adapter over the Food su
 `hs(116)` wide, `aspectRatio: 1` rounded image, name-only body with rating/price/badge/heart/add
 hidden). Food renders a single rail of all diet-filtered specials.
 
-The **shared `AdBannerCarousel`** (`components/shared/AdBannerCarousel.tsx`) is the extracted Home
-top-ad banner — a **16:9 full-width rounded card** (`AppImage` bg + overlay + badge + title/tagline)
-that auto-advances every 4.5s with paging dots, manually swipeable, timer cleared on unmount and
-re-anchored on `width` (skipped when there are fewer than 2 slides). It is presentation-only:
-spacing comes from the caller via `style`, taps via an optional `onSlidePress` (no handler → the tap
-is a no-op), an optional `showAdLabel` overlays the shared "AD" pill for genuinely paid placements, and
-an optional `accessibilityLabel` (e.g. "Sponsored") labels each slide for screen readers. It is the
-render layer for the paid product rails (the editorial `HouseHero` it also served was removed).
-The SDUI banner heroes render through `components/sdui/SduiHeroCard` instead (one 16:9 photo, authored
-copy over it, one action).
+The legacy **`AdBannerCarousel`** was dead code (no screen imported it; the SDUI banner heroes render
+through `components/sdui/SduiHeroCard`, one 16:9 photo with authored copy and one action) and was
+removed on 2026-11-30. The paid product rails render through the shared `SponsoredRail`, not a banner
+carousel.
 
 The **Mart Product Detail** (`CommonProductDetailView`) renders a store section below the
 "Product Details" block for any MART/PHARMA product with a resolvable `storeId`: a store card
@@ -603,7 +615,8 @@ hub header. The wrapper (`components/SubAppWrapper.tsx`) passes `compactHeader` 
 `hasAddressBar`) to toggle the compact layout and supplies the rail for `FA_MART`. The sub-app header
 carries **no drop shadow**. When a Mart hero is live, the wrapper squares the header's bottom two
 corners and paints a yellow (`baseLift` → `base`) backdrop behind the banner that owns the rounded
-bottom corners, so header + banner read as one rounded Faazio-yellow band; with no hero the header
+bottom corners, so header + banner read as one rounded Faazio-yellow band; the hero band mounts
+`flushTop` (no `vs(8)` seam above the poster, exactly as on Home and Food); with no hero the header
 keeps its own rounded bottom.
 
 Every visible customer bottom navbar is a **floating capsule dock**, not a bar glued to the screen
@@ -849,7 +862,7 @@ still separate files; consolidating them is tracked in `client/mobile/PENDING_WO
 | `languageStore` | Selected language — `en` (default) or `ta`; drives Tamil fonts (`theme/fonts.ts`), catalog labels (`lib/localizedText.ts`) and the navigation theme. Persisted AsyncStorage `faazio:selectedLanguage`. Changed at first run (`LanguageSelectionScreen`) or anytime from Account → Preferences → Language (`LanguageScreen`) |
 | `uiStore` | Sub-app id (`FA_MART`/`FOOD`/`PHARMA`), tab name |
 | `foodFilterStore` | Food sub-app Veg / Non-Veg diet filter (`all`/`veg`/`nonveg`), session-scoped |
-| `rewardsStore` | FaazioCoins balance, streak, discount card + ledger — **server-authoritative** (`GET /rewards`); AsyncStorage `faazio/rewards/v1` is an offline read-through cache only and there is no client earn/redeem (coins are written inside the checkout order transaction). `reconcile()` on login/focus, reset on logout; the seeded 245-coin/5-streak fiction is gone. A server reconcile result is race-guarded so a slow AsyncStorage hydration read can never overwrite fresh balances |
+| `rewardsStore` | FaazioCoins balance, streak, discount card + ledger — **server-authoritative** (`GET /rewards`); AsyncStorage `faazio/rewards/v1` is an offline read-through cache only and there is no client earn/redeem (coins are written inside the checkout order transaction). Also carries the server-sent `earnRates` (rupees per coin per app + the redeemable app) and `milestones`; rate maths falls back to `@data/rewards` constants only when the server value is missing. `reconcile()` on login/focus, reset on logout; the seeded 245-coin/5-streak fiction is gone. A server reconcile result is race-guarded so a slow AsyncStorage hydration read can never overwrite fresh balances |
 | `ordersStore` | In-session placed orders (`PlacedOrder`: items or prescription kind) + durable `serverOrders` merged from `gateway.getOrders()` **and** `gateway.getPrescriptions()` (`refresh()` on login + My Orders focus); `recordServerOrder(row)` adopts the server order after checkout; `recordOrder` records a just-placed prescription (keyed by the server Rx id); `getOrderById` prefers server history; reset on logout |
 | `vendorRatingStore` | The signed-in user's live vendor ratings (one per `(user, vendor)`, latest wins) + verified-purchase `orderIds`; persisted AsyncStorage `faazio/vendor-ratings/v1`, reset on logout |
 | `deliveryPartnerStore` | Partner-app only: verified application phone + the rider/detail projection from `GET /delivery/me`. The Firebase session itself stays in `authStore`/Keychain and is never duplicated here |
@@ -1176,11 +1189,13 @@ drives the countdown.
 **Customer push.** `src/services/customerPush.ts` registers the customer FCM token
 (`POST /notifications/register`), re-registers on token refresh, and listens for foreground messages
 plus notification taps. It never raises the OS permission dialog: `services/notificationPermission.ts`
-reads the real status (`hasPermission`) and `state/notificationPermissionStore.ts` decides when the
-root-mounted `NotificationPermissionSheet` opens — on the initial language page, whenever the app opens
-on Home, on order confirmed and on prescription submitted, with a 3-day/14-day cooldown; undetermined
-raises the system dialog, denied routes to `Linking.openSettings()`, granted re-syncs the token (also
-on foreground). The durable
+requests the native permission (Android 13+ `PermissionsAndroid` `POST_NOTIFICATIONS`; iOS Firebase
+`requestPermission`) and `state/notificationPermissionStore.ts` decides when the root-mounted
+`NotificationPermissionSheet` opens — it is reserved for a permanent block (Android
+`never_ask_again` / iOS `DENIED`) and offers `Linking.openSettings()`. The native prompt is raised
+after **Continue** on the language screen, on the first Home visit (covered guest path), on order
+confirmed and on prescription submitted, with a 3-day/14-day cooldown; a grant re-syncs the token
+(also on foreground). The durable
 inbox is `NotificationsScreen` (root route `Notifications`, opened from the My Orders bell), which
 reads `GET /notifications`; push delivery is best-effort via the gateway's embedded FCM sender
 (Android; `FCM_SERVICE_ACCOUNT_JSON` + `FCM_PROJECT_ID` on the gateway — see
@@ -1624,7 +1639,7 @@ The app ships exactly two languages, `en` (default) and `ta`, listed once in `sr
 `LanguageSelectionScreen` is the first-run picker (no search or "suggested" section) and
 `AccountView` → **Preferences → Language** (`features/profile/LanguageScreen.tsx`, route `Language`)
 is the change-anytime picker; both write the same store. `useLanguageStore` (`src/state/languageStore.ts`,
-AsyncStorage `faazio:selectedLanguage`) is the single source, and three layers read it:
+AsyncStorage `faazio:selectedLanguage`) is the single source, and four layers read it:
 
 - **Fonts (`src/theme/fonts.ts`, `src/theme/tamilFont.ts`).** The Tamil face is **bundled**, not a
   platform font: Hind Madurai (SIL OFL 1.1, Indian Type Foundry — Tamil + Latin + digits) in four
@@ -1655,6 +1670,15 @@ AsyncStorage `faazio:selectedLanguage`) is the single source, and three layers r
   app is in Tamil; each config's `searchableText` (`home`/`mart`/`pharma`/`food`) includes
   `nameTa`/`descTa`; the in-menu and offers filters match `dishNameTa`/`descriptionTa`; and the
   server-side FTS reads `search_vec`, which now indexes `name_ta` at weight A (`0108`).
+- **UI copy (`src/lib/i18n.ts`).** The app's own hardcoded chrome — screen titles, tab labels,
+  buttons, form labels/placeholders, empty and error states, and dialog copy — is translated by a
+  single English→Tamil dictionary. English stays the source language (each key is the English
+  string as authored), so a missing entry falls back to English rather than a blank label.
+  `AppText` translates literal string children when `language === 'ta'` (numbers, elements and
+  server-driven values pass through untouched), `AppTextInput` translates `placeholder`, and
+  `installLocalizedAlert()` (installed by all three app roots) translates `Alert.alert` titles,
+  messages and button labels at open time. Seller-authored product/dish/store copy is **not** in
+  this dictionary — it is handled by the content layer above so server data is never substituted.
 - **Server copy.** Translations come from `catalog.products.name_ta`/`desc_text_ta` and
   `taxonomy.categories.name_ta`/`description_ta` (`0107`), plus `directory.menus`,
   `directory.addons`, `directory.stores` and `directory.dining_venues` Tamil columns (`0108`), all
@@ -1914,7 +1938,7 @@ the controlled form: they seed a screen-local `dietFilter` once from
 by default (re-seeded on each open because the screen is popped), overrides only that restaurant's
 menu/rail, and leaves home/search untouched. On the profile the toggle sits between the back button
 and the search/share actions in the pinned top toolbar; on the full menu it is the toolbar's
-trailing node (via `FoodDetailTopBar.right`). The profile's in-menu **"Search in menu"** button and
+trailing node (via `FoodDetailTopBar.right`). The profile's in-menu **"Search in {restaurant name}"** button and
 its toolbar Search icon both push the **`RestaurantMenu`** page (threading the current
 `dietFilter`), which owns the real, autofocused full-width search bar — the profile no longer hosts
 a live `TextInput` or the old `onLayout` scroll-and-focus jump.
@@ -1964,28 +1988,29 @@ is a fallback only (no price promise) when no coupon exists.
   menu-dish discount would be display-only (a price the cart can't settle). A discounted menu dish
   instead carries the seller's authored `mrp_paisa > price_paisa` strike (migration `0022`; authored
   through the portal `seller/menus` MRP field — W58); the old
-  per-open `GET /promo/active-discounts` call was removed. `getMenuCategories` operates on the resolved list unchanged.
+  per-open `GET /promo/active-discounts` call was removed. `getMenuSections` operates on the resolved list unchanged.
   The hook returns `{ menu, loading }`; `loading` starts `true` and clears when the server read
   settles, so the profile/menu show an inline spinner instead of flashing the honest "no dishes"
   empty state before the server replies.
-- Both category rails are the shared `features/food/components/MenuCategoryRail` (pill chips,
-  `hs/vs/ms` metrics, gap-based content container). **Layout contract:** the rail is a **fixed,
-  non-flexing** sibling — `flexGrow: 0` / `flexShrink: 0`. RN injects `flexGrow: 1, flexShrink: 1`
-  into every ScrollView; on the full menu the tall vertical list used to win the flex competition and
-  squeeze the rail into a clipped sliver (half-cut glyphs). The full-menu list ScrollView now owns
-  `flex: 1`, so exactly one child takes the leftover space and the rail's height stays padding + chip
-  (font-scale-proof — no fixed rail height). Both hosts pass only a box override (menu: vertical
-  padding; profile: `marginBottom`). Do not drop the two flex styles.
-- Both screens' category chips are derived from the **actual menu's dish cuisines**
-  (`getMenuCategories`) rather than the venue-level `restaurant.cuisines` labels, so every chip maps
-  to at least one dish under the exact-equality `dish.cuisine` filter; the selected chip falls back
-  to `Bestsellers` if the active diet filter removes its dishes.
+- The restaurant menu is a **sectioned list, not a filter rail**: `features/food/utils/menuSections`
+  (`getMenuSections`) groups the dishes by their own `dish.cuisine` in the menu's first-seen order and
+  both `RestaurantProfileScreen` and `RestaurantMenuScreen` render one title per section (title left,
+  dish count right) with that section's `MenuItemRow`s underneath. Dishes with no cuisine land in a
+  trailing **Other dishes** section instead of being dropped. The horizontal `MenuCategoryRail` chip
+  row (its default `Bestsellers` pill and its fall-back when the diet filter emptied the active chip)
+  is removed from both screens and the component is deleted — do not reintroduce a chip rail here.
+- `RestaurantProfileScreen` carries a black **Menu** disc pinned bottom-right, vertically stacked
+  above the scoped cart pill (lifted by `FLOATING_NAV.BAR_H` while the pill shows) and opening
+  `features/food/components/MenuJumpSheet`: the shared `SlideUpSheet` with a header X, a search box
+  that filters sections by cuisine title or dish name/description, and one row per visible section
+  with its dish count. Picking a row closes the sheet and scrolls the page to that section; the
+  offsets are summed from `onLayout` (board y + list y + section y) minus the pinned-toolbar
+  clearance, so a section the diet filter has emptied simply no-ops.
 - `RestaurantMenuScreen` shows the restaurant name below the `FoodDetailTopBar` (whose title is now
   just **"Menu"**) and above the full-width search bar, so long names get a full-width two-line
   heading instead of being truncated in the toolbar. It adds the full-width search bar (filters on
-  dish name/description), the `Bestsellers` + cuisine category chips and the diet toggle; the shared
-  chip rail sets `keyboardShouldPersistTaps="handled"` so the first chip tap isn't swallowed by the
-  autofocused search keyboard. It adds/steppers through the same restaurant-scoped cart slice as the
+  dish name/description) over the same sectioned list and the diet toggle; the list ScrollView owns
+  `flex: 1`. It adds/steppers through the same restaurant-scoped cart slice as the
   profile, so the scoped cart pill's count stays in sync between both.
 - `RestaurantMenu` is typed as `{ restaurant: FoodRestaurant; dietFilter: DietFilter }` in
   `FoodStackParamList`.

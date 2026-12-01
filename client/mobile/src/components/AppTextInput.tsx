@@ -3,23 +3,28 @@ import { TextInput } from 'react-native';
 import type { TextInputProps } from 'react-native';
 import { containsTamil, resolveTextStyle } from '@/theme/fonts';
 import { useLanguageStore } from '@/state/languageStore';
+import { translateUi } from '@/lib/i18n';
 
 const AppTextInput = React.forwardRef<TextInput, TextInputProps>(function AppTextInput(
   { style, value, placeholder, ...props },
   ref,
 ) {
   const language = useLanguageStore((s) => s.language);
+  const translatedPlaceholder =
+    language === 'ta' && typeof placeholder === 'string'
+      ? translateUi(placeholder, language)
+      : placeholder;
   const useTamil =
     language === 'ta' ||
     (typeof value === 'string' && containsTamil(value)) ||
-    (typeof placeholder === 'string' && containsTamil(placeholder));
+    (typeof translatedPlaceholder === 'string' && containsTamil(translatedPlaceholder));
 
   return (
     <TextInput
       ref={ref}
       {...props}
       value={value}
-      placeholder={placeholder}
+      placeholder={translatedPlaceholder}
       style={resolveTextStyle(style, useTamil)}
     />
   );

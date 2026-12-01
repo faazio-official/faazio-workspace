@@ -376,6 +376,19 @@ export interface RewardsView {
   streak: number;
   lastOrderDay?: string | null;
   card?: { id: string; percent: number; grantedAt: string; expiresAt: string } | null;
+  /** Superadmin-editable streak milestone percents (never hardcoded on the client). */
+  milestones?: {
+    day6Percent: number;
+    day7Percent: number;
+    targetDays: number;
+  } | null;
+  /** Superadmin-editable earn rates (rupees per coin per app) + the app coins may be spent on. */
+  earnRates?: {
+    mart: number;
+    food: number;
+    pharma: number;
+    redeemApp: string;
+  } | null;
   ledger: {
     id: string;
     type: 'EARN' | 'REDEEM' | 'EXPIRE' | 'STREAK';
@@ -1306,6 +1319,23 @@ export class GatewayClient {
     );
   }
 
+  /**
+   * Voice search: up to three speech-recognition alternatives are fuzzy-matched
+   * against the catalog's English + native phonetic aliases (`GET /search/voice`).
+   * The server caches the phrase for an hour and ranks by trigram similarity.
+   */
+  async voiceSearch(candidates: string[], app?: AppBrand): Promise<ProductView[]> {
+    const params = new URLSearchParams();
+    candidates
+      .filter((c) => c.trim().length > 0)
+      .slice(0, 3)
+      .forEach((c, i) => params.set(`q${i + 1}`, c));
+    if (app) params.set('app', app);
+    return this.serverOnly(
+      () => this.http<ProductView[]>(`/search/voice?${params.toString()}`),
+    );
+  }
+
   /** Fetch one catalog entry with stock and reviews. Price/stock are money-critical → strict. */
   async getProduct(id: string): Promise<{ product: ProductView; reviews: ReviewRow[] } | undefined> {
     return this.serverOnly(
@@ -1800,12 +1830,16 @@ export class GatewayClient {
    * server de-dupes impressions per (user, slot); a failure is logged in dev with the auth status
    * and never blocks rendering.
    */
-  async recordAdEvent(slotId: string, event: 'impression' | 'click'): Promise<boolean> {
+  async recordAdEvent(
+    slotId: string,
+    event: 'impression' | 'click',
+    deviceId?: string,
+  ): Promise<boolean> {
     if (!slotId || !REMOTE_ENABLED) return false;
     try {
       await this.http<{ ok: boolean }>('/ads/events', {
         method: 'POST',
-        body: JSON.stringify({ slotId, event }),
+        body: JSON.stringify({ slotId, event, ...(deviceId ? { deviceId } : {}) }),
       });
       return true;
     } catch (err) {
@@ -1813,6 +1847,23 @@ export class GatewayClient {
         const status = err instanceof GatewayHttpError ? err.status : 'network';
         console.warn(`[ads] ${event} not recorded (${status}, auth=${await this.authStatus()})`);
       }
+      return false;
+    }
+  }
+
+  /**
+   * Merge this device's IST-day view/click keys onto the signed-in account so a guest→login switch
+   * never double-counts a view or double-charges a click. Best-effort; safe to call more than once.
+   */
+  async claimAdEvents(deviceId: string): Promise<boolean> {
+    if (!deviceId || !REMOTE_ENABLED) return false;
+    try {
+      await this.http<{ ok: boolean }>('/ads/events/claim', {
+        method: 'POST',
+        body: JSON.stringify({ deviceId }),
+      });
+      return true;
+    } catch {
       return false;
     }
   }
@@ -2188,6 +2239,31 @@ export class GatewayClient {
   async fetchDistricts(stateCode?: string): Promise<DistrictInfo[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DistrictInfo[]>(`/geo/districts${queryString({ state: stateCode })}`);
+  }
+
+  /**
+   * Mirror the in-progress "Sell with us" draft's identity fields (owner name, phone, shop name,
+   * step) to the gateway so the superadmin console can see who started and stopped. The rest of the
+   * form (KYC, bank, photos) stays on the device. Best-effort: callers swallow failures — the local
+   * draft is the source of truth for the form itself.
+   */
+  async saveSellerDraft(input: {
+    ownerName: string;
+    contactPhone: string;
+    shopName: string;
+    step: number;
+  }): Promise<{ saved: boolean }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ saved: boolean }>('/seller-drafts/me', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** Drop the caller's server-side draft (application submitted or form emptied). */
+  async clearSellerDraft(): Promise<void> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    await this.http<null>('/seller-drafts/me', { method: 'DELETE' });
   }
 
   /**

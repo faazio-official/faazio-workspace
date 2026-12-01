@@ -93,6 +93,12 @@ export interface SearchModeConfig<TItem> {
    * falls back to `data`, so search never regresses. See `GatewayClient.searchProducts`.
    */
   fetch?: (query: string) => Promise<TItem[]>;
+  /**
+   * Optional voice fetch. When the shopper speaks, the shell sends up to three
+   * speech-recognition alternatives here so the server can fuzzy-match the dish
+   * (GET /search/voice). Falls back to `fetch(candidates[0])` when absent.
+   */
+  fetchVoice?: (candidates: string[]) => Promise<TItem[]>;
 }
 
 export interface SearchScreenConfig {

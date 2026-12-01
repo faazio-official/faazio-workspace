@@ -15,9 +15,11 @@ import { LocateFixed, MapPin, Navigation, Search, X } from 'lucide-react-native'
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
 import AppTextInput from '@/components/AppTextInput';
+import PreciseLocationSheet from '@/components/shared/PreciseLocationSheet';
 import { ms, vs, hs } from '@/utils/responsive';
 import {
-  getHighAccuracyPosition,
+  getBestEffortCurrentPosition,
+  getCurrentPosition,
   isLocationServicesEnabled,
   requestEnableLocation,
   requestLocationAccess,
@@ -71,6 +73,7 @@ export default function SellerLocationPicker({
   const [error, setError] = useState('');
   const [locating, setLocating] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [accuracySheetVisible, setAccuracySheetVisible] = useState(false);
 
   // Select the store object itself (stable identity between store updates) and derive the point
   // with useMemo — a selector returning a fresh object per call breaks useSyncExternalStore's
@@ -128,6 +131,7 @@ export default function SellerLocationPicker({
     setQuery('');
     setError('');
     setAddress('');
+    setAccuracySheetVisible(false);
     if (initial) {
       setPin(initial);
       focusMap(initial);
@@ -190,12 +194,11 @@ export default function SellerLocationPicker({
         return;
       }
       const access = await requestLocationAccess();
-      if (access !== 'granted') {
+      if (access !== 'granted' && access !== 'approximate') {
         if (access === 'blocked') {
           setError(
-            'Location access is off for Faazio. Enable it in Settings → Location, then tap “Use my location” again.',
+            'Location access is off for Faazio. Enable it in Settings → Location, then use the Open settings button below.',
           );
-          void Linking.openSettings();
         } else {
           setError(
             'Location permission is required to pin your shop. You can still search for its address.',
@@ -210,8 +213,18 @@ export default function SellerLocationPicker({
           return;
         }
       }
-      const fix = await getHighAccuracyPosition();
+      const fix =
+        access === 'approximate'
+          ? await getCurrentPosition({
+              highAccuracy: false,
+              maximumAge: 60000,
+              timeout: 10000,
+            })
+          : await getBestEffortCurrentPosition();
       selectPoint({ latitude: fix.latitude, longitude: fix.longitude });
+      if (access === 'approximate') {
+        setAccuracySheetVisible(true);
+      }
     } catch {
       setError(
         'We could not get your location right now. Try again, or search for the shop address.',
@@ -227,9 +240,9 @@ export default function SellerLocationPicker({
   };
 
   return (
-    <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
-      <View style={[styles.container, { paddingTop: insets.top + vs(8) }]}>
-        <View style={styles.header}>
+      <OverlaySurface visible={visible} onRequestClose={onCancel} fade={false}>
+        <View style={[styles.container, { paddingTop: insets.top + vs(8) }]}>
+          <View style={styles.header}>
           <Pressable
             onPress={onCancel}
             style={styles.iconBtn}
@@ -424,6 +437,10 @@ export default function SellerLocationPicker({
             <AppText style={styles.confirmText}>Confirm pin</AppText>
           </Pressable>
         </View>
+        <PreciseLocationSheet
+          visible={accuracySheetVisible}
+          onClose={() => setAccuracySheetVisible(false)}
+        />
       </View>
     </OverlaySurface>
   );

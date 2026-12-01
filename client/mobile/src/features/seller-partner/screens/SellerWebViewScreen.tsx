@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AppText from '@/components/AppText';
 import {
   ActivityIndicator,
   AppState,
@@ -8,7 +9,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -447,10 +447,10 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       <SafeAreaView style={styles.container} edges={['top']}>
         <View style={styles.state}>
           <FaazioLogo size={30} />
-          <Text style={styles.title}>Portal not configured</Text>
-          <Text style={styles.body}>
+          <AppText style={styles.title}>Portal not configured</AppText>
+          <AppText style={styles.body}>
             This build is missing WEB_PORTAL_URL. Set it before building the seller app.
-          </Text>
+          </AppText>
         </View>
       </SafeAreaView>
     );
@@ -530,10 +530,10 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       {blocked ? (
         <View style={styles.state}>
           <FaazioLogo size={30} />
-          <Text style={styles.title}>Not available in the Faazio Seller app</Text>
-          <Text style={styles.body}>This section is limited to seller tools.</Text>
+          <AppText style={styles.title}>Not available in the Faazio Seller app</AppText>
+          <AppText style={styles.body}>This section is limited to seller tools.</AppText>
           <Pressable onPress={retry} style={styles.button} accessibilityRole="button">
-            <Text style={styles.buttonText}>Back to sign in</Text>
+            <AppText style={styles.buttonText}>Back to sign in</AppText>
           </Pressable>
         </View>
       ) : null}

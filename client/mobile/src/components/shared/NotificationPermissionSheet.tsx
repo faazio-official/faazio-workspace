@@ -8,19 +8,15 @@ import { neutral, parentRamp } from '@/theme/brandTokens';
 import { useNotificationPermissionStore } from '@/state/notificationPermissionStore';
 
 /**
- * The only place the app explains notifications before the OS dialog appears, and the way back
- * once the OS has stopped asking. Mounted once at the app root so every trigger (sign-in, order
- * confirmed, prescription submitted) funnels through the same sheet.
+ * The way back once the OS has permanently blocked notifications. The native OS prompt always
+ * comes first; this sheet is only mounted for the blocked result, never as a pre-prompt.
  */
 const NotificationPermissionSheet = memo(function NotificationPermissionSheet() {
   const visible = useNotificationPermissionStore((s) => s.visible);
-  const status = useNotificationPermissionStore((s) => s.status);
   const busy = useNotificationPermissionStore((s) => s.busy);
-  const grant = useNotificationPermissionStore((s) => s.grant);
   const openSettings = useNotificationPermissionStore((s) => s.openSettings);
   const dismiss = useNotificationPermissionStore((s) => s.dismiss);
 
-  const blocked = status === 'denied';
   const onRequestClose = useCallback(() => {
     void dismiss();
   }, [dismiss]);
@@ -31,31 +27,26 @@ const NotificationPermissionSheet = memo(function NotificationPermissionSheet() 
         <View style={styles.iconWrap}>
           <BellRing size={ms(22)} color={parentRamp.base} strokeWidth={2} />
         </View>
-        <AppText style={styles.title}>
-          {blocked ? 'Notifications are off' : 'Turn on notifications'}
-        </AppText>
+        <AppText style={styles.title}>Notifications are off</AppText>
         <AppText style={styles.body}>
-          {blocked
-            ? 'Your phone is blocking Faazio alerts, so order updates and medicine-ready messages will not reach you. Turn them back on in Settings.'
-            : 'Get order updates, delivery OTPs and medicine-ready alerts the moment they happen. You can turn them off any time.'}
+          Your phone is blocking Faazio alerts, so order updates and medicine-ready messages will not
+          reach you. Turn them back on in Settings.
         </AppText>
       </View>
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={blocked ? 'Open notification settings' : 'Allow notifications'}
+        accessibilityLabel="Open notification settings"
         disabled={busy}
         onPress={() => {
-          void (blocked ? openSettings() : grant());
+          void openSettings();
         }}
         style={({ pressed }) => [styles.primary, (pressed || busy) && styles.pressed]}
       >
         {busy ? (
           <ActivityIndicator color={neutral.card} />
         ) : (
-          <AppText style={styles.primaryLabel}>
-            {blocked ? 'Open settings' : 'Allow notifications'}
-          </AppText>
+          <AppText style={styles.primaryLabel}>Open settings</AppText>
         )}
       </Pressable>
 

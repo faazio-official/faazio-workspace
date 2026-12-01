@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.68 |
-| Date | 30 November 2026 |
+| Version | 1.75 |
+| Date | 1 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -231,7 +231,7 @@ After first-run sign-in the user picks a language, then sets a delivery location
 | Screen | Button / control | Action |
 |---|---|---|
 | Language | **English** / **Tamil** option | Select device language |
-| Language | **Continue** | Save language → Location picker |
+| Language | **Continue** | Save language → Location picker; then the native OS notification prompt (no custom sheet before it) |
 
 ### Location picker & serviceability gate
 
@@ -329,12 +329,14 @@ flowchart TD
   HOME["Home Tab"]
 
   HOME --> HLOC["Location row<br/>white filled pin + address, change delivery address"]
+  HOME --> HBELL["Notification bell<br/>top-right of the location row, unread dot"]
   HOME --> HSEARCH["Search bar"]
   HOME --> HSECT["Mart / Food / Pharma<br/>image tiles (below search)"]
   HOME --> HRAIL["Category chips rail"]
   HOME --> HFEED["Scrolling feed"]
 
   HLOC -->|"Tap"| LOCATION["Pin your delivery point<br/>(map with red balloon)"]
+  HBELL -->|"Tap"| NOTIFBOX["Notifications inbox"]
   HSECT -->|"Tap Mart"| MART["Mart sub-app"]
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
@@ -365,6 +367,7 @@ flowchart TD
 |---|---|---|
 | **Faazio** wordmark | Brand / home anchor | — |
 | **Location row** (`address ▾`) | Open the pin-your-delivery-point map picker | Pin your delivery point (map) |
+| **Notification bell** (top-right; red unread dot) | Open the notification inbox; the dot refreshes on Home focus | Notifications |
 | Location nudge **Open Settings** | Fix device location permission | Device settings |
 | Location nudge **Enter address** | Set address manually | Location |
 | Location nudge **×** | Dismiss the nudge | Stay on Home |
@@ -373,7 +376,7 @@ flowchart TD
 | **Category chips** | Open a category page | Category drill-in |
 | Bottom tab **Home** | Return to Home | Home |
 | Bottom tab **Favourites** | Open favourites | Favourites |
-| Bottom tab **Cart** (badge = item count) | Open the cart | Cart |
+| Bottom tab **Cart** (red dot = something in the cart) | Open the cart | Cart |
 | Bottom tab **You** | Open account | My Account |
 | Raised **Home shortcut** (on other tabs) | Jump back to Home | Home |
 
@@ -408,6 +411,7 @@ flowchart TD
   FHOME -->|"Category chip<br/>(icon or food glyph)"| FCAT["Food category drill-in<br/>leaf chips + dishes"]
   FHOME -->|"Restaurant"| RPROF["Restaurant profile"]
   RPROF -->|"Menu"| RMENU["Restaurant menu"]
+  RPROF -->|"Menu disc<br/>(section sheet)"| RPROF
   RPROF -->|"Offers"| ROFF["Restaurant offers"]
   FCAT -->|"Dish"| PD
   RMENU -->|"Dish"| PD
@@ -438,6 +442,7 @@ flowchart TD
   VEND["Vendor details<br/>store products + live search"]
   PD["Product detail"]
   SEARCH["Search"]
+  VOICE["Voice search<br/>(mic in search field)"]
   FILTER["Filter sheet"]
   DEALS["Deals landing"]
   CART["Cart"]
@@ -446,6 +451,8 @@ flowchart TD
   VEND -->|"Tap product"| PD
   VEND -->|"View all discounts"| DEALS
   VEND -->|"Rate store"| RATEV["Rate vendor"]
+  SEARCH -->|"Tap mic, speak a dish"| VOICE
+  VOICE -->|"Recognized text"| SEARCH
   SEARCH -->|"Tap Filters"| FILTER
   FILTER -->|"Apply"| SEARCH
   SEARCH -->|"Tap result"| PD
@@ -465,6 +472,7 @@ flowchart TD
 | Control | Action | Destination |
 |---|---|---|
 | Header search bar (themed or plain) | Type a dish or restaurant name — the **Today's Special Near You** rail (retitled **Dishes** while searching) and the **Restaurants** grid below filter live by name/cuisine/address in English and Tamil; **✕** clears | Same screen (filtered dish rail + grid) |
+| Search field **mic** (server-backed search: Home hub, Mart, Food, Pharma) | Speak a dish or product name; the mic becomes a stop square while listening. Up to three recognizer alternatives are sent to `GET /search/voice` (English/Tamil, native aliases), then the field fills with the best match and the results update. Errors show an inline banner and keep keyboard search working | Same screen (voice results) |
 | SDUI hero **Order Now** (`faazio://food/offers/<CODE>`) | Apply the campaign coupon | Cart with the code prefilled |
 | SDUI hero when the window ends | `SWAP_TO_FALLBACK` cross-fades to the payload's fallback hero; `LOCK_OVERLAY` dims it, shows "Offer ended" and disables the tap | Same screen |
 | SDUI hero with no resolvable deep link | Renders as a static banner with **no** CTA | — |
@@ -477,12 +485,14 @@ flowchart TD
 | Leaf sub-category pill | Re-filter the dish results on the page | Same screen |
 | Dish card **Add** → **− qty +** | Add or change quantity | Cart updated |
 | Dish card | Open the dish | Product detail |
-
 ### Vendor / store details
 
 | Control | Action | Destination |
 |---|---|---|
-| Search field | Filter this store's products live | Same screen |
+| Header search icon / **Search in {vendor name}** box | Open the dedicated store-search page with the field autofocused (mirrors the restaurant menu search) | Vendor details (search) |
+| **Menu** disc (restaurant profile, bottom right, above the cart pill) | Open the menu sheet: search the menu, pick a section | Sheet closes, page scrolls to that section |
+| Menu sheet row | Jump to that cuisine section | Same page, scrolled |
+| Search field (store-search page, placeholder `Search in {vendor name}`) | Filter this store's products live | Same screen |
 | Product card | Open product | Product detail |
 | **View All** (discounts) | Open all discounted items | Deals landing |
 | **Rate** store | Open rating form | Rate vendor |
@@ -493,7 +503,7 @@ flowchart TD
 |---|---|---|
 | Image gallery | Switch photos | Same screen |
 | Variant option | Choose size/pack | Same screen |
-| **Add** pill → **− qty +** | Add or change quantity (cross-fades in place) | Cart updated |
+| **Add** button → **− qty +** | Add or change quantity (cross-fades in place) | Cart updated |
 | Heart icon | Add / remove favourite | Favourites |
 | **Write review** (eligible buyers) | Review form | Rate product |
 | **View vendor** | Open the store | Vendor details |
@@ -509,6 +519,7 @@ changes on screen; a failed report is silent and never blocks the page.
 | Control | Action |
 |---|---|
 | Search field | Type query, show live results |
+| **Mic** in the search field | Speak a dish; final recognition runs the voice trigram search (`/search/voice`, up to 3 candidates, 1 h Valkey cache) |
 | **Filters** | Open sort + facet sheet |
 | Sort options | Relevance, Price low→high, Price high→low, Rating |
 | Facet chips | Narrow by category/price/rating |
@@ -690,7 +701,7 @@ flowchart TD
 
 | Control | Action |
 |---|---|
-| Tabs **All / Mart / Food / Pharma** | Filter favourites by surface |
+| Scrollable pill rail **All / Mart / Food / Pharma** | Filters favourites by surface; the rail scrolls sideways to reach every pill |
 | Sort menu | Relevance, Price low→high, Price high→low, Rating |
 | Heart on a card | Remove from favourites |
 | Product card | Open Product detail |
@@ -728,18 +739,21 @@ A `SELLER_DOC_REQUEST` push tap also deep-links straight to **Sell with us** (no
 
 ### Notification permission sheet (system alerts)
 
-The app reads the phone's real notification setting instead of firing the OS dialog blindly.
+The app raises the **native OS permission dialog first**. A custom sheet is shown **only** after the
+OS reports notifications are permanently blocked (Android `never_ask_again` / iOS `DENIED`), or when
+the customer taps a control to enable notifications while they are blocked.
 
 | Control | Action |
 |---|---|
-| Allow notifications | Raise the OS permission dialog (only when the OS will still show it) |
-| Open settings | OS notification settings for Faazio — the only way back after a denial |
-| Not now | Dismiss; on the next app open on Home it is asked again, while business-moment asks keep a 3-day (14-day after a denial) cooldown |
+| OS notification dialog | Shown by the phone on the first ask (after **Continue** on Language, or on the first Home visit for guests) |
+| Open settings | OS notification settings for Faazio — the only way back after a permanent block |
+| Not now | Dismiss; re-offered at most every 3 days (14 days once blocked) |
 
-Asked on every app open while **Home** is showing (unless notifications are already granted, in which
-case nothing appears and the push token just re-registers), plus on order confirmed (receipt step) and
-on prescription submitted. Foreground return after granting in Settings registers the token and closes
-the sheet.
+Asked after the language choice (**Continue**), on the first Home visit when the permission is still
+undetermined, plus on order confirmed (receipt step) and on prescription submitted. Nothing appears
+when notifications are already granted — the push token just re-registers. Foreground return after
+granting in Settings registers the token and closes the sheet. There is no pre-permission rationale
+sheet.
 
 ---
 
@@ -747,7 +761,7 @@ the sheet.
 
 "**My Account**" is built from a server-driven menu. The tree below reflects the signed-in catalog. A guest sees a **Sign in to Faazio** card plus **Orders**, **Favourites** and **FaazioCoins** rows; tapping any of them opens Login and resumes at that screen after sign-in. Preferences (Language) stays available.
 
-The page opens on a burgundy-and-gold hero band (artwork backdrop): a back button and the bell on the top row, then the identity block (avatar initial, name capped at 22 characters with a trailing ellipsis, phone/email, and the white **Edit** pill pinned to the right edge of the row — it opens My Profile) and the **discount-streak card** — gold ticket art, 7 flames with the milestone percentages under the 6th (`5%`) and 7th (`10%`) flame, the `n/7` counter, the reward headline (the unlocked milestone, or the next one while climbing), the FaazioCoins balance chip (opens FaazioRewards) and the **Order now** pill (returns to the Home tab). Everything below the band is the usual light settings canvas. The band carries no "My Account" title; the name is the band's heading. Guests see no identity block, so no Edit pill.
+The page opens on a burgundy-and-gold hero band (artwork backdrop): a back button and the bell on the top row, then the identity block (avatar initial, name capped at 22 characters with a trailing ellipsis, phone/email, and the white **Edit** pill pinned to the right edge of the row — it opens My Profile) and the **discount-streak card** — gold ticket art sitting directly on the artwork (no brown wash), five larger flames followed by the 6th slot as a big `5%` and the 7th as a big `10%` (no percentage captions under the flames), the `n/7` counter, the reward headline (the unlocked milestone, or the next one while climbing), the FaazioCoins balance chip (opens FaazioRewards) and the **Order now** pill (returns to the Home tab). Everything below the band is the usual light settings canvas. The band carries no "My Account" title; the name is the band's heading. Guests see no identity block, so no Edit pill.
 
 ```mermaid
 flowchart TD
@@ -809,7 +823,7 @@ flowchart TD
 | **Language** | English / Tamil + Save |
 | **Delete account** | Multi-step confirmation → delete |
 | **Request data deletion** | Select data categories → submit request |
-| **FaazioRewards** | Coins, streak, discount card, ledger, explainer |
+| **FaazioRewards** | Coins, streak, discount card, ledger, per-app earn rates (How you earn) |
 
 ---
 
@@ -1025,7 +1039,7 @@ flowchart TD
   OPS --> RX["Prescriptions (Pharma)"]
   OPS --> PAYM["Payments<br/>/seller/payments"]
 
-  GROW --> ADS["Ads"]
+  GROW --> ADS["Ads — prepaid CPC wizard<br/>/seller/ads"]
 
   ACC --> REV["Reviews"]
   ACC --> SET["Settings"]
@@ -1042,7 +1056,7 @@ flowchart TD
 | Operations | **Returns** | Cancelled / returned orders |
 | Operations | **Prescriptions** (Pharma) | Prescription queue |
 | Operations | **Payments** | Payouts / settlements |
-| Growth | **Ads** | Product-rail placements (banners are not sold to sellers) |
+| Growth | **Ads** | 3-step prepaid CPC wizard (placements → products → budget) + campaign board; views free, pay per click (banners are not sold to sellers) |
 | Account | **Reviews** | Customer reviews / replies |
 | Account | **Settings** | Profile, bank (incl. weekly/monthly **payout cycle**), notifications, sub-users, security |
 | Account | **Support** | Help centre |
@@ -1109,7 +1123,12 @@ flowchart TD
   OFFERS["Offers (Mart/Pharma)"] --> OFF["Create offer"]
   OFF --> LINK["Link products"]
   PRICE["Price history"] --> UPD["Update price"]
-  ADS["Ads"] --> RAILS["Product rails (seller)"]
+  ADS["Ads — 3-step wizard"] --> PLACE["1 · Pick placements<br/>Home · Mart · Deals"]
+  PLACE --> PROD2["2 · Pick own products<br/>category / subcategory / search"]
+  PROD2 --> BUD["3 · Budget + wallet top-up<br/>₹0 views · CPC per click"]
+  BUD --> LIVE2["Launch → /ads/live serves"]
+  LIVE2 --> BILL["Free deduped view · billable click<br/>wallet debit · EXHAUSTED at budget"]
+  ADS --> RAILS["Product rails (seller)"]
   BANNERS["Banners (super admin)"] --> SURFACES["Home · Mart · Food · Pharma"]
   SURFACES --> SDUI["SduiHeroBand — one SDUI pipeline (0153)"]
 ```
@@ -1123,7 +1142,7 @@ flowchart TD
 | Add-ons | Menu/dish → add-on → create / link / review |
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
-| Ads (seller) | Ads → product-rail placements + KPIs (banners are not sold to sellers) |
+| Ads (seller) | Ads → 3-step wizard: pick the 3 rails (each with a mobile-context preview) → pick own products (category/subcategory/search) → set a budget and top up the prepaid wallet → **Launch**; the board shows Views (free), Clicks, CTR, chat budget, revenue (banners are not sold to sellers) |
 | Banners (super admin) | Growth → **Banners** → surface (Home · Mart · Food · Pharma) → upload any poster, then **drag + zoom** it in the fixed 7:2 crop frame (1600×457 WebP) → optional window (blank = until replaced) → **Publish** — image-only, no CTA/coupon, the only banner pipeline (`GET /sdui/layout`). Publishing replaces the surface's hero: any other hero in that layout is evicted, so the poster you publish is the one that renders |
 | Layout history | Growth → **Layout history** → surface (+ optional district) → inspect the live pointer → **Restore** an older version |
 
@@ -1278,7 +1297,8 @@ flowchart TD
 | Supply | **GST rates** | Tax slab master |
 | Supply | **Categories** | Taxonomy + header labels |
 | Supply | **Food master** | Atomic cuisine taxonomy, carousel map, store rules, sample dishes |
-| Growth | **Festival / Coupons / Ads** | Global campaigns |
+| Growth | **Festival / Coupons** | Global campaigns |
+| Growth | **Ads** | Self-serve CPC rate card (per placement + sector), seller wallets and every prepaid campaign |
 | Growth | **Banners** | One poster per surface (Home / Mart / Food / Pharma) |
 | Growth | **App layout** | Section rails + product picks + campaigns |
 | Operations | **Analytics** | Platform analytics |
@@ -1286,7 +1306,7 @@ flowchart TD
 | Operations | **All orders** | Every order (`/orders/[id]`) |
 | Operations | **Manual allocation** | Cross-district rider assignment |
 | Operations | **Manual payouts / Delivery payouts** | Payout operations |
-| Operations | **Rewards** | FaazioCoins configuration |
+| Operations | **Rewards** | FaazioCoins configuration — per-app earn rates (Mart/Food/Pharma), the redeemable app, streak milestones, discount card, achievers |
 | Operations | **Audit log / Coverage / Settings** | Governance + config |
 
 ### 3.6.1 Seller ledger (`/admin/super/sellers/[id]`)
@@ -1404,7 +1424,7 @@ flowchart LR
 | 7 | Location search | Search field, Use my current location, suggestion rows |
 | 8 | Home | Location row, Mart, Food, Pharma, Search bar, category chips, product/store/deal cards, bottom tabs |
 | 9 | Category drill-in | Sub-category rows |
-| 10 | Vendor details | Search field, product cards, View All, Rate |
+| 10 | Vendor details | Header search icon, **Search in {vendor name}** box, product cards, View All, Rate |
 | 11 | Product detail | Gallery, variants, Add to cart / + / −, Heart, Write review, View vendor, Upload prescription |
 | 12 | Search | Search field, Filters, sort options, facet chips, Clear all, Apply |
 | 13 | Cart — BAG | Item checkboxes, + / −, delete, category tabs, coupons, streak card, Clear cart, Continue |
@@ -1444,7 +1464,7 @@ flowchart LR
 | Returns | Inspect / advance return |
 | Prescriptions | Review prescription, quote |
 | Payments | View payouts |
-| Ads | Playlist draft/play/order/target |
+| Ads | 3-step CPC wizard (placements → products → budget/top-up) + **Launch**; campaign board Views (free) / Clicks / CTR / Revenue; Pause / Resume / End |
 | Reviews | Reply to review |
 | Settings | Profile, bank, notifications, sub-users, security |
 | Support | Help centre |
@@ -1506,6 +1526,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | Orders | `features/profile/MyOrdersScreen.tsx`, `OrderDetailsScreen.tsx`, `OrderFeedbackScreen.tsx`, `RateVendorScreen.tsx`, `features/product/RateProductScreen.tsx` |
 | Profile | `features/profile/AccountView.tsx`, `UserDetailsScreen.tsx`, `SavedAddressesScreen.tsx`, `LanguageScreen.tsx`, `DeleteAccountScreen.tsx`, `RequestDataDeletionScreen.tsx` |
 | Rewards / favourites / notifications | `features/rewards/*`, `features/favourites/*`, `features/notifications/*` |
+| Notification permission | `services/notificationPermission.ts`, `state/notificationPermissionStore.ts`, `components/shared/NotificationPermissionSheet.tsx` |
 | Pharmacy | `features/pharma/prescription/*`, `features/pharma/blood-donor/*` |
 | Seller onboarding (mobile) | `features/seller-onboarding/SellerRegistrationScreen.tsx` |
 | Account menu catalog | `data/account/accountNav.ts` (seed source; live from `GET /account-nav`) |
@@ -1520,6 +1541,16 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.81 | 1 Dec 2026 | **The restaurant menu is a sectioned list, and a Menu disc jumps between sections.** The horizontal cuisine chip rail (with its default **Bestsellers** pill) is removed from both the restaurant profile and the full-menu page: dishes now list under one title per cuisine, with the dish count on the right, and no-cuisine dishes appear in a trailing **Other dishes** section. A black round **Menu** disc sits bottom-right just above the cart pill on the restaurant profile; it opens a bottom sheet with an X, a search box over the menu and one row per section (dish count shown) — picking a row closes the sheet and scrolls the page to that section. No routes changed. |
+| 1.80 | 1 Dec 2026 | **Badges become dots.** The Home notification bell and the bottom-navbar **Cart** icon now show a plain red dot when anything is unread / in the cart, instead of a count. The bell keeps the unread count in its accessibility label and on the **Notifications** page; the cart count itself is unchanged everywhere it is shown as a number. No routes changed. |
+| 1.79 | 1 Dec 2026 | **The Home header gains a notification bell.** The right end of the logo/location row now carries a white bell that opens the durable notification inbox, with a red unread badge (`9+` cap) fed by `GET /notifications/unread-count` and refreshed on every Home focus while signed in. Guests see the bell with no badge. No routes changed. |
+| 1.78 | 30 Nov 2026 | **Favourites pills scroll, and the streak card shows milestones as numbers.** The All / Mart / Food / Pharma pills are now a horizontally scrollable rail. On My Account the discount-streak card drops the brown wash over the hero artwork, the first five flames are larger, the 6th and 7th slots render as big **5%** and **10%** milestones, and the per-flame percentage captions are gone. Tamil "Order now" now reads **ஆர்டர் செய்** (the "இப்போது" prefix is removed). No routes changed. |
+| 1.77 | 30 Nov 2026 | **Mart store-search results are a 4-up grid.** The dedicated store-search page (`VendorDetails`, opened from a Mart vendor's search icon / **Search in {vendor name}** box) now renders its matching products in the same 4-column grid as the vendor page instead of one-per-row. Pharma store pages keep their list rows. No routes changed. |
+| 1.76 | 30 Nov 2026 | **Denser Mart grids and square Add buttons.** Mart product grids and homepage Mart rails (Deals of the Day, Daily Essentials, Sponsored Showcase) now lay out **4-up** (`MART_GRID_COLUMNS`/`MART_GRID_CARD_WIDTH`). The shared add-to-cart control is now a **square Add button with mild rounded corners** instead of a pill, everywhere it appears (product cards, rails, search rows, Mart deals, Pharma cards, Food menu/search); the `− qty +` stepper keeps the same mild radius. No routes changed. |
+| 1.75 | 1 Dec 2026 | **Vendor/restaurant search placeholders use the store or restaurant name.** Food menu/profile search shows **Search in {restaurant name}** (was “Search in menu”); `RestaurantMenu` uses the same. Mart/Pharma vendor pages (vendor drill-in, `VendorDetails`, medical shop details) show **Search in {vendor name}** (was “Search in this store/medical”). Tamil `Search in …` placeholders translate via `translateUi`. No routes changed. |
+| 1.74 | 30 Nov 2026 | **Notifications ask the OS first.** The custom "Notifications are off" sheet no longer appears before the system dialog. The native prompt is raised after the language choice (**Continue**) and on the first Home visit; the sheet is reserved for a permanent block (Android `never_ask_again` / iOS `DENIED`) and offers **Open settings**. The repeated ask on every Home foreground is removed (cooldown kept). `android.permission.POST_NOTIFICATIONS` remains declared for all flavors. No routes changed. |
+| 1.73 | 30 Nov 2026 | **Search accepts voice.** Every server-backed search field (Home hub, Mart, Food, Pharma) now shows a microphone; speaking a term (English or Tamil, up to three recognizer alternatives) fills the field and runs `GET /search/voice`, ranked by a pg_trgm word-similarity index over English + Tamil/Malayalam/Telugu/Hindi phonetic aliases built offline from Aksharantar. Errors show an inline banner and keyboard search still works. No routes changed. |
+| 1.72 | 30 Nov 2026 | **Seller ads become a prepaid pay-per-click engine.** `/seller/ads` is now a 3-step wizard — pick the three product rails (each shown inside a mobile-context preview), pick your own products (category / subcategory / search), then set a budget and top up the ad wallet. Views are free; a unique valid tap debits the wallet at the placement's CPC (MART ₹2, FOOD/PHARMA ₹4), and a campaign auto-stops at its budget. The board shows Views (free), Clicks, CTR, budget and revenue from click-attributed orders. `/admin/super/ads` now edits the rate card and inspects every wallet + campaign, replacing the old approve/reject-only board. Guest views/clicks dedupe per IST day by device id and merge onto the account at sign-in, so nothing is double-counted or double-billed. |
 | 1.70 | 30 Nov 2026 | **The Food header is search-only, and that search covers dishes as well as restaurants.** the district label is removed from the Food home header, so the top bar is just the search field. Typing now filters the **Today's Special Near You** rail (retitled **Dishes** while searching, Tamil names included) as well as the **Restaurants** grid, the dish rail hides when nothing matches, and the grid's empty copy reads "No dishes or restaurants match your search." when neither matches. The separate search bar under "Restaurants" remains gone. No routes or other buttons changed. |
 | 1.71 | 30 Nov 2026 | **The notification permission is now offered on the first language page.** `LanguageSelectionScreen` asks on mount (root `NotificationPermissionSheet`), so the OS prompt appears during onboarding instead of waiting for Home; an already-granted or unavailable build shows nothing. Home still re-checks on each launch. |
 | 1.70 | 30 Nov 2026 | **Seller category picking is searchable, and the restaurant profile drops "approx. for two".** On portal `/seller/products/new` the **Category** sheet now has a search box that filters taxonomy leaves by name or parent name. On the customer restaurant profile the highlights row shows rating + reviews only — the price-for-two tile (`₹… / approx. for two`) is removed. |
@@ -1556,6 +1587,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.42 | 29 Nov 2026 | **Home sector images show only at the very top.** The **Mart / Food / Pharma** tile images in the Home header now collapse on the first scroll instead of fading gradually over the first half of the header collapse; the labels and category rail reclaim the space in the same beat, so the images are visible only while the feed rests at the top. Reaching the top — even after a fast fling that rubber-bands and springs back — reliably re-expands the header and shows the images again. |
 | 1.41 | 29 Nov 2026 | **The published banner now lives in the Mart and Pharma headers, and the Home banner is flush.** Mart and Pharma render the SDUI hero *inside* their brand header band (below the search/rail), with the header's bottom two corners rounded; the header grows to fit and the feed scrolls beneath it. The Home hero's extra top gap is removed so the poster sits flush under the header. Authoring is unchanged on **Banners** (`hero_mart` / `hero_pharma`). |
 | 1.40 | 29 Nov 2026 | **Home promo paints on the first frame and the edge shares the poll.** The app keeps the last published promo on the device (per Home/Mart/Food/Pharma + district, 24 h cap) and paints it before the network answers, then revalidates in the background; the poster download starts as soon as the layout parses instead of after it. Home also renders the banner slot while the feed is still loading. On the server, `GET /sdui/layout` is now answerable by Cloudflare for 30 s (`Cloudflare-CDN-Cache-Control`, device still `no-cache` + `304`), and a publish or rollback purges the edge for PAN_INDIA and every district together with the Valkey flush, so the poster changes on the next poll without a restart. |
+| 1.40 | 01 Dec 2026 | **FaazioCoins earn per app and spend on Food only.** A super-admin now sets, on **Rewards**, how many rupees earn one coin for **Mart**, **Food** and **Pharma** (₹100 / ₹50 / ₹50 out of the box) and which app coins may be spent on (Food by default). The rate in force at payment is snapped onto the order, so old orders keep their rate. **FaazioRewards** shows the served rates on a *How you earn* card and states the spend rule; the payment step offers the coin row **only** on the spendable app, and the gateway rejects a redemption anywhere else (`coins_not_redeemable`). |
 | 1.39 | 29 Nov 2026 | **Home hero blue fades to white and never leaves a gap.** The banner above **Hot Brand Deals** now paints a Faazio-blue→white vertical fade behind the poster instead of a flat blue block. Its blue top is tucked under the opaque header, so while the header collapses on scroll the visible top of the banner always meets the header bottom — no white or blue sliver — and the banner then scrolls under the header. The header itself stays solid Faazio blue. |
 | 1.38 | 29 Nov 2026 | **Home header is one solid Faazio-blue band.** The blue-to-white fade at the bottom of the Home header is gone; the header stays Faazio blue through the search bar and category rail. The SDUI hero above **Hot Brand Deals** now sits on the same Faazio blue (instead of the white feed layer), so the header and the published banner read as one blue band. With no published promo the hero band is absent — no blue strip and no empty box. |
 | 1.37 | 29 Nov 2026 | **A published banner reaches the app without a restart.** The SDUI hero read (`GET /sdui/layout`) is now revalidated (`no-cache` + version/epoch `ETag`, bodyless `304` when unchanged) and the app polls it (~30 s) only while the surface is focused and the app is foregrounded, refetching on screen focus and on foreground. A super-admin publish/takedown on **Banners** lands within one focused poll instead of needing an app refresh, and nothing polls in the background. |

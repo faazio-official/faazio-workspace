@@ -1,16 +1,12 @@
-import React, { memo, useCallback } from 'react';
+import React, { memo, useCallback, useEffect, useRef } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
 import { hs, vs } from '@/utils/responsive';
-import { PRODUCT_CARD_WIDTH } from '@/theme/cards';
-import { useViewableTracking } from '@/hooks/useViewableTracking';
+import { MART_GRID_CARD_WIDTH, MART_GRID_COLUMNS, PRODUCT_CARD_GAP } from '@/theme/cards';
 import type { MartDeal } from '../../types';
 import MartSectionHeader from './MartSectionHeader';
 import MartDealCard from './MartDealCard';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
-
-const DEAL_CARD_W = PRODUCT_CARD_WIDTH;
 
 interface DealsOfDayRailProps {
   deals: MartDeal[];
@@ -35,9 +31,12 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
   onItemView,
 }: DealsOfDayRailProps) {
   const language = useLanguageStore((s) => s.language);
-  const { onViewableItemsChanged, viewabilityConfig } = useViewableTracking<MartDeal>((deal) =>
-    onItemView?.(deal),
-  );
+  const viewedRef = useRef(false);
+  useEffect(() => {
+    if (viewedRef.current || deals.length === 0) return;
+    viewedRef.current = true;
+    deals.forEach((deal) => onItemView?.(deal));
+  }, [deals, onItemView]);
 
   const renderItem = useCallback(
     ({ item }: { item: MartDeal }) => (
@@ -47,12 +46,13 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
         price={item.price}
         originalPrice={item.originalPrice}
         unit={item.size}
-        width={DEAL_CARD_W}
+        width={MART_GRID_CARD_WIDTH}
         quantity={quantityOf?.(item.id) ?? 0}
         onPress={() => onDealPress?.(item)}
         onAdd={onAdd ? () => onAdd(item) : undefined}
         onIncrement={onIncrement ? () => onIncrement(item.id) : undefined}
         onDecrement={onDecrement ? () => onDecrement(item.id) : undefined}
+        style={styles.gridCard}
       />
     ),
     [onDealPress, language, quantityOf, onAdd, onIncrement, onDecrement],
@@ -61,17 +61,11 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
   return (
     <View style={styles.wrap}>
       <MartSectionHeader title="Deals of the Day" onViewAll={onViewAll} />
-      <FlashList
-        data={deals}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
-        bounces={false}
-      />
+      <View style={styles.grid}>
+        {deals.map((item) => (
+          <View key={item.id}>{renderItem({ item })}</View>
+        ))}
+      </View>
     </View>
   );
 });
@@ -82,7 +76,14 @@ const styles = StyleSheet.create({
   wrap: {
     paddingVertical: vs(8),
   },
-  content: {
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingHorizontal: hs(12),
+    columnGap: PRODUCT_CARD_GAP,
+    rowGap: vs(8),
+  },
+  gridCard: {
+    marginRight: 0,
   },
 });

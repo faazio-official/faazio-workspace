@@ -17,22 +17,17 @@ export type NotificationAskMoment = 'sign-in' | 'order' | 'prescription';
 /** Storage key holding the last time the in-app ask was shown, so a dismissal is not re-shown on
  * every screen or every launch. */
 const LAST_ASKED_KEY = 'faazio.notification-permission.last-asked';
-/** Waiting for an answer (undetermined) — re-show at most this often. */
 const UNDETERMINED_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
-/** Already denied — Settings is the only route, so re-show far less often. */
-const DENIED_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
+const BLOCKED_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface NotificationPermissionSheetState {
   visible: boolean;
   moment: NotificationAskMoment;
   status: NotificationPermissionState;
   busy: boolean;
-  /** Read the real OS status first: granted re-syncs the token silently, undetermined/denied opens
-   * the sheet (respecting the cooldown) so the customer gets the dialog or the Settings route.
-   * `force` skips the cooldown — used for the "ask on every app open while Home shows" trigger. */
+  /** Raise the native OS prompt when it can still be shown; open the Settings sheet only when the
+   * OS reports the permission is permanently blocked. `force` bypasses the ask cooldown. */
   ask: (moment?: NotificationAskMoment, options?: { force?: boolean }) => Promise<void>;
-  /** Primary action: system dialog when the OS will still show it, Settings when it will not. */
-  grant: () => Promise<void>;
   openSettings: () => Promise<void>;
   dismiss: () => Promise<void>;
   /** Called when the app returns to the foreground: a grant made in OS Settings registers the token
@@ -46,7 +41,7 @@ async function withinCooldown(status: NotificationPermissionState): Promise<bool
     if (!raw) return false;
     const elapsed = Date.now() - Number(raw);
     if (!Number.isFinite(elapsed)) return false;
-    const window = status === 'denied' ? DENIED_COOLDOWN_MS : UNDETERMINED_COOLDOWN_MS;
+    const window = status === 'blocked' ? BLOCKED_COOLDOWN_MS : UNDETERMINED_COOLDOWN_MS;
     return elapsed < window;
   } catch {
     return false;
@@ -68,30 +63,39 @@ export const useNotificationPermissionStore = create<NotificationPermissionSheet
   busy: false,
 
   ask: async (moment = 'sign-in', options) => {
-    if (get().visible) return;
+    if (get().visible || get().busy) return;
+    set({ busy: true });
     const status = await readNotificationPermission();
     if (status === 'granted') {
+      set({ busy: false, status });
       void syncPushTokenIfGranted();
-      set({ status });
       return;
     }
-    if (status === 'unavailable') return;
-    if (!options?.force && (await withinCooldown(status))) return;
+    if (status === 'unavailable') {
+      set({ busy: false });
+      return;
+    }
+    if (!options?.force && (await withinCooldown(status))) {
+      set({ busy: false, status });
+      return;
+    }
     await markAsked();
-    set({ visible: true, moment, status });
-  },
-
-  grant: async () => {
-    if (get().busy) return;
-    set({ busy: true });
-    const status = await requestNotificationPermission();
-    if (status === 'granted') {
-      set({ busy: false, visible: false, status });
-      void syncPushTokenIfGranted();
+    if (status === 'undetermined') {
+      const result = await requestNotificationPermission();
+      set({
+        busy: false,
+        status: result,
+        visible: result === 'blocked',
+        moment,
+      });
+      if (result === 'granted') void syncPushTokenIfGranted();
       return;
     }
-    // Still undetermined (dialog suppressed) or denied — keep the sheet up with the Settings route.
-    set({ busy: false, status });
+    set(
+      status === 'blocked'
+        ? { busy: false, visible: true, moment, status }
+        : { busy: false, status },
+    );
   },
 
   openSettings: async () => {

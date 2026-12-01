@@ -34,10 +34,10 @@ type BloodDonor struct {
 
 // BloodRequest is a blood.requests row (contact/address redacted for anon).
 type BloodRequest struct {
-	ID             string `json:"id"`
-	Hospital       string `json:"hospital"`
-	City           string `json:"city"`
-	State          string `json:"state"`
+	ID       string `json:"id"`
+	Hospital string `json:"hospital"`
+	City     string `json:"city"`
+	State    string `json:"state"`
 	// DistrictCode is the `admins.district_master` code the request broadcasts to. City/State are
 	// derived from it server-side on create; empty on legacy city-only rows.
 	DistrictCode   string `json:"districtCode,omitempty"`
@@ -457,9 +457,16 @@ type FeedbackGate interface {
 
 // RewardsWriter applies an order's reward effect during checkout (implemented by internal/rewards).
 // The server is the money-adjacent authority: the client is optimistic and reconciles via
-// GET /rewards. chosen over a public reconcile endpoint so coins can never be forged.
+// GET /rewards. chosen over a public reconcile endpoint so coins can never be forged. appBrand is
+// the order's app_brand (MART / FOOD / PHARMA) and selects the per-vertical earn rate.
 type RewardsWriter interface {
-	Earn(ctx context.Context, userID, orderID string, paidRupees, coinsRedeemed int64) error
+	Earn(ctx context.Context, userID, orderID string, paidRupees, coinsRedeemed int64, appBrand string) error
+}
+
+// RewardsPolicy exposes the app_brand on which coins may be redeemed (rewards.rates.redeem_app, a
+// superadmin setting, default FOOD). Checkout rejects a redemption on any other app.
+type RewardsPolicy interface {
+	RedeemApp(ctx context.Context) string
 }
 
 // RewardsReader exposes the caller's coin balance so checkout can reject a redemption larger than
@@ -518,9 +525,10 @@ type DiscountReader interface {
 }
 
 // AdAttributor records a closed-loop ad conversion (implemented by internal/ads). Checkout calls it
-// best-effort after an order commits, crediting the last-clicked sponsored slot.
+// best-effort after an order commits, crediting the last-clicked sponsored slot with the order's
+// rupee value (so the seller board can show revenue generated from ad clicks).
 type AdAttributor interface {
-	AttributeOrder(ctx context.Context, slotID string) error
+	AttributeOrder(ctx context.Context, slotID string, revenuePaisa int64) error
 }
 
 // AuditEntry is one admins.audit_logs row (who did what to which entity). Before/After are opaque

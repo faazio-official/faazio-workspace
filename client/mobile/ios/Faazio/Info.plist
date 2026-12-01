@@ -77,7 +77,9 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Faazio lets you choose existing prescription photos from your photo library.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Faazio uses the microphone only while you are on a delivery call so you and the other person can talk.</string>
+	<string>Faazio uses the microphone for voice search and while you are on a delivery call so you and the other person can talk.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Faazio uses on-device speech recognition so you can search for dishes by voice.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Faazio uses the local network only while connecting a delivery call through the voice service.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

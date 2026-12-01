@@ -1,7 +1,11 @@
-import React from 'react';
-import { StyleSheet, View, Platform, Text } from 'react-native';
+import React, { useCallback, useRef } from 'react';
+import { NativeModules, StyleSheet, View, Platform, Text } from 'react-native';
 import { SplashWordmarkReveal } from '@/components/SplashWordmarkReveal';
 import { parentRamp } from '@/theme/brandTokens';
+
+/** Android-only bridge that releases the native splash hold. Absent on iOS. */
+type SplashNativeModule = { hideNativeSplash?: () => void };
+const splashNative = (NativeModules as { SplashModule?: SplashNativeModule }).SplashModule;
 
 /**
  * Layer-2 must render the wordmark at the same optical size as the native
@@ -57,8 +61,21 @@ const CREDIT_BOTTOM_INSET =
  * hydration and the first route.
  */
 export function SplashFallback() {
+  // Release the native launch splash only once: its keep-on-screen condition is a single global
+  // flag in MainActivity, so a re-mount (e.g. a later Suspense fallback) must not re-trigger it.
+  const releasedRef = useRef(false);
+
+  // The native splash may only be dismissed once this branded surface is actually committed to
+  // screen. `onLayout` runs after the first layout pass; one rAF lets that #1627E9 + "Fa" frame be
+  // presented before layer 1 is released, so the handoff has no intermediate blank frame.
+  const handleLayout = useCallback(() => {
+    if (releasedRef.current) return;
+    releasedRef.current = true;
+    requestAnimationFrame(() => splashNative?.hideNativeSplash?.());
+  }, []);
+
   return (
-    <View style={[styles.container, styles.royalContainer]}>
+    <View style={[styles.container, styles.royalContainer]} onLayout={handleLayout}>
       <View style={styles.royalLogoBox}>
         <SplashWordmarkReveal width={ROYAL_LOGO_W} height={ROYAL_LOGO_H} />
       </View>

@@ -12,14 +12,13 @@ import AppTextInput from '@/components/AppTextInput';
 import FoodDetailTopBar from '../components/FoodDetailTopBar';
 import DietToggle from '../components/DietToggle';
 import MenuItemRow from '../components/MenuItemRow';
-import MenuCategoryRail from '../components/MenuCategoryRail';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import { foodTheme } from '../constants/theme';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
 import type { SpecialDish } from '@data/types';
-import { getMenuCategories } from '../utils/menu';
+import { getMenuSections } from '../utils/menuSections';
 import { dishToProduct } from '@data/food/specials';
 import { useRestaurantMenu } from '../hooks/useRestaurantMenu';
 import { dishMatches } from '../utils/dietFilter';
@@ -30,9 +29,10 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'RestaurantMenu'>;
 
 /**
  * Full restaurant menu page — the restaurant's complete dish list with its own
- * autofocused search bar, the category chip row and the diet toggle seeded from
- * the profile. Add/stepper writes to the same restaurant-isolated cart slice as
- * the profile, so the scoped cart pill's count stays in sync between both screens.
+ * autofocused search bar and the diet toggle seeded from the profile, grouped
+ * under cuisine titles like the profile. Add/stepper writes to the same
+ * restaurant-isolated cart slice as the profile, so the scoped cart pill's count
+ * stays in sync between both screens.
  */
 export function RestaurantMenuScreen({ navigation, route }: Props) {
   const { restaurant } = route.params;
@@ -40,7 +40,6 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
   // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
   const storeClosed = useStoreClosed(restaurant.id);
 
-  const [activeCategory, setActiveCategory] = useState('Bestsellers');
   const [searchQuery, setSearchQuery] = useState('');
   const [dietFilter, setDietFilter] = useState<DietFilter>(() => route.params.dietFilter);
   const [picker, setPicker] = useState<{ dish: SpecialDish; addons: DishAddon[] } | null>(null);
@@ -77,31 +76,19 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
     [dishes, dietFilter],
   );
 
-  const categories = useMemo(
-    () => ['Bestsellers', ...getMenuCategories(menu)],
-    [menu],
-  );
-
-  // Keep the selected chip valid when the diet filter removes its dishes.
-  const active = categories.includes(activeCategory) ? activeCategory : 'Bestsellers';
-
   const filteredMenu = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const base =
-      active === 'Bestsellers'
-        ? menu
-        : menu.filter(
-            (d) => (d.cuisine ?? '').toLowerCase() === active.toLowerCase(),
-          );
-    if (!q) return base;
-    return base.filter(
+    if (!q) return menu;
+    return menu.filter(
       (d) =>
         d.dishName.toLowerCase().includes(q) ||
         (d.dishNameTa ?? '').toLowerCase().includes(q) ||
         (d.description ?? '').toLowerCase().includes(q) ||
         (d.descriptionTa ?? '').toLowerCase().includes(q),
     );
-  }, [menu, active, searchQuery]);
+  }, [menu, searchQuery]);
+
+  const sections = useMemo(() => getMenuSections(filteredMenu), [filteredMenu]);
 
   const openCart = useCallback(() => {
     navigation
@@ -176,13 +163,13 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
         <Search color={foodTheme.textSecondary} size={ms(18)} />
         <AppTextInput
           ref={searchRef}
-          placeholder="Search in menu"
+          placeholder={`Search in ${localizedName(restaurant, language)}`}
           placeholderTextColor={foodTheme.textSecondary}
           style={styles.searchInput}
           value={searchQuery}
           onChangeText={setSearchQuery}
           returnKeyType="search"
-          accessibilityLabel="Search in menu"
+          accessibilityLabel={`Search in ${localizedName(restaurant, language)}`}
         />
         {searchQuery.length > 0 ? (
           <TouchableOpacity
@@ -196,13 +183,6 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
         ) : null}
       </View>
 
-      <MenuCategoryRail
-        categories={categories}
-        active={active}
-        onSelect={setActiveCategory}
-        style={styles.categoryRail}
-      />
-
       <ScrollView
         style={styles.list}
         showsVerticalScrollIndicator={false}
@@ -210,26 +190,34 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.productList}>
-          {filteredMenu.map((item) => {
-            const qty = dishQuantity(item.id);
-            return (
-              <MenuItemRow
-                key={item.id}
-                dish={item}
-                quantity={qty}
-                onAdd={() => handleAdd(item)}
-                onIncrement={() => updateQuantity(item.id, 1)}
-                onDecrement={() => updateQuantity(item.id, -1)}
-                closed={storeClosed}
-                onPress={() =>
-                  navigation
-                    .getParent<NativeStackNavigationProp<RootStackParamList>>()
-                    ?.navigate('ProductDetail', { product: dishToProduct(item) })
-                }
-              />
-            );
-          })}
-          {filteredMenu.length === 0 && (
+          {sections.map((section) => (
+            <View key={section.title} style={styles.menuSection}>
+              <View style={styles.menuSectionHeader}>
+                <AppText style={styles.menuSectionTitle}>{section.title}</AppText>
+                <AppText style={styles.menuSectionCount}>{section.dishes.length}</AppText>
+              </View>
+              {section.dishes.map((item) => {
+                const qty = dishQuantity(item.id);
+                return (
+                  <MenuItemRow
+                    key={item.id}
+                    dish={item}
+                    quantity={qty}
+                    onAdd={() => handleAdd(item)}
+                    onIncrement={() => updateQuantity(item.id, 1)}
+                    onDecrement={() => updateQuantity(item.id, -1)}
+                    closed={storeClosed}
+                    onPress={() =>
+                      navigation
+                        .getParent<NativeStackNavigationProp<RootStackParamList>>()
+                        ?.navigate('ProductDetail', { product: dishToProduct(item) })
+                    }
+                  />
+                );
+              })}
+            </View>
+          ))}
+          {sections.length === 0 && (
             menuLoading ? (
               <ActivityIndicator
                 color={foodTheme.primary}
@@ -296,10 +284,27 @@ const styles = StyleSheet.create({
     color: foodTheme.textPrimary,
     padding: 0,
   },
-  categoryRail: { paddingTop: vs(12), paddingBottom: vs(4) },
   list: { flex: 1 },
   listContent: { paddingBottom: vs(100) },
   productList: { paddingHorizontal: hs(16), paddingTop: vs(12) },
+  menuSection: { marginBottom: vs(8) },
+  menuSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: vs(16),
+    paddingBottom: vs(8),
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#EEF0F2',
+    marginBottom: vs(6),
+  },
+  menuSectionTitle: {
+    fontSize: ms(15),
+    fontWeight: '800',
+    color: foodTheme.textPrimary,
+    letterSpacing: 0.2,
+  },
+  menuSectionCount: { fontSize: ms(12), fontWeight: '600', color: foodTheme.textSecondary },
   emptyText: { color: foodTheme.textSecondary, textAlign: 'center', marginVertical: 24 },
   menuLoading: { marginVertical: 24 },
 });

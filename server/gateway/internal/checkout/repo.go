@@ -1669,6 +1669,24 @@ func (r *Repo) OrderTotalForUser(ctx context.Context, orderID, userID string) (i
 	return total, true, nil
 }
 
+// OrderAppForUser returns the order's app_brand ('' when unknown) if it belongs to the caller.
+func (r *Repo) OrderAppForUser(ctx context.Context, orderID, userID string) (string, bool, error) {
+	if r.pool == nil {
+		return "", false, fmt.Errorf("checkout: database not configured")
+	}
+	var app string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(app::text, '') from checkout.orders where order_id = $1 and user_id = $2`,
+		orderID, userID).Scan(&app)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return app, true, nil
+}
+
 // InsertPayment records a payment for an order the caller owns (server derives the order link).
 func (r *Repo) InsertPayment(ctx context.Context, p Payment) error {
 	if r.pool == nil {

@@ -14,6 +14,14 @@ import SearchSuggestions from './SearchSuggestions';
 import { useFacets } from './useFacets';
 import { gateway } from '@/services/api/GatewayClient';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import { useLanguageStore } from '@/state/languageStore';
+import {
+  startVoiceCapture,
+  stopVoiceCapture,
+  cancelVoiceCapture,
+  isVoiceAvailable,
+  speechLocaleForLanguage,
+} from '@/services/voiceRecognition';
 import { ReportIssueButton } from '@/components/shared/ReportIssueButton';
 import type { ActiveFacets, SearchScreenConfig } from './types';
 import { semantic } from '@/theme/brandTokens';
@@ -82,6 +90,15 @@ const SearchScreen = memo(function SearchScreen({
   const [remoteFailed, setRemoteFailed] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceNonce, setVoiceNonce] = useState(0);
+  const pendingVoiceRef = useRef<string[] | null>(null);
+  const stopVoiceRef = useRef<(() => void) | null>(null);
+  const language = useLanguageStore((s) => s.language);
+
+  useEffect(() => () => { void cancelVoiceCapture(); }, []);
+
   useEffect(() => {
     setRemoteData(null);
     setRemoteFailed(false);
@@ -91,8 +108,14 @@ const SearchScreen = memo(function SearchScreen({
     }
     let active = true;
     setFetching(true);
-    mode
-      .fetch(submittedQuery)
+    // A voice utterance carries up to three alternatives; every other commit is
+    // the single typed query. `voiceNonce` forces a refetch when the recognized
+    // text matches the query already shown.
+    const spoken = pendingVoiceRef.current;
+    pendingVoiceRef.current = null;
+    const request =
+      spoken && mode.fetchVoice ? mode.fetchVoice(spoken) : mode.fetch(submittedQuery);
+    request
       .then((rows) => {
         if (!active) return;
         setRemoteData(rows);
@@ -110,7 +133,7 @@ const SearchScreen = memo(function SearchScreen({
     return () => {
       active = false;
     };
-  }, [mode, submittedQuery, preSearch, retryKey]);
+  }, [mode, submittedQuery, preSearch, retryKey, voiceNonce]);
 
   // On a server failure the authored `mode.data` pool is used as an offline fallback and
   // filtered locally; `effectiveQuery` stays the typed query so the predicate still applies.
@@ -212,6 +235,47 @@ const SearchScreen = memo(function SearchScreen({
     setSubmittedQuery(term);
   };
 
+  const handleVoicePress = async () => {
+    if (voiceListening) {
+      await stopVoiceRef.current?.();
+      setVoiceListening(false);
+      return;
+    }
+    setVoiceError(null);
+    try {
+      if (!(await isVoiceAvailable())) {
+        setVoiceError('Voice search is unavailable on this device.');
+        return;
+      }
+      setVoiceListening(true);
+      stopVoiceRef.current = await startVoiceCapture(speechLocaleForLanguage(language), {
+        onPartial: (text) => setQuery(text),
+        onFinal: (candidates) => {
+          const primary = candidates[0]?.trim();
+          if (!primary) {
+            setVoiceListening(false);
+            return;
+          }
+          pendingVoiceRef.current = candidates.slice(0, 3);
+          setVoiceListening(false);
+          setVoiceError(null);
+          setQuery(primary);
+          setSubmittedQuery(primary);
+          addRecentSearch(primary);
+          headerInputRef.current?.blur();
+          setVoiceNonce((n) => n + 1);
+        },
+        onError: (message) => {
+          setVoiceListening(false);
+          setVoiceError(message);
+        },
+      });
+    } catch {
+      setVoiceListening(false);
+      setVoiceError('Voice search is unavailable on this device.');
+    }
+  };
+
   const toggleFilter = (id: string) => {
     setActiveFilterIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -270,7 +334,15 @@ const SearchScreen = memo(function SearchScreen({
         inputRef={headerInputRef}
         onSubmit={commitQuery}
         accentColor={config.accentColor}
+        onVoicePress={mode?.fetchVoice ? handleVoicePress : undefined}
+        voiceListening={voiceListening}
       />
+
+      {voiceError ? (
+        <View style={styles.fallbackBanner} accessibilityRole="alert">
+          <AppText style={styles.fallbackText}>{voiceError}</AppText>
+        </View>
+      ) : null}
 
       {typing ? (
         <SearchSuggestions

@@ -30,6 +30,23 @@
    profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
    The `RestaurantProfileScreen` highlights row now shows **rating + review count only** — the
    price-for-two tile (`₹{priceForTwo}` / "approx. for two") was removed (2026-11-30).
+   The `VendorDetails` search page, `DealsLanding` `martEssentials` grid, vendor drill-in **All
+   Products** grid, and Mart homepage rails (Deals of the Day, Daily Essentials, Sponsored Showcase)
+   use the 4-up Mart grid (`MART_GRID_COLUMNS` / `MART_GRID_CARD_WIDTH`).
+4b. Menu (restaurant profile): the horizontal category chip rail is gone. The page lists the menu as
+   cuisine sections — title, dish count, then that section's dish rows — and a black **Menu** disc
+   pinned bottom-right above the cart pill opens `MenuJumpSheet`: header X, a search box over the
+   menu, and one row per visible section. Tapping a row closes the sheet and scrolls the page to that
+   section. `RestaurantMenu` (the full-menu page) renders the same sections under its own search bar.
+   Sections come from `getMenuSections` (`features/food/utils/menuSections.ts`) — empty-cuisine dishes
+   appear in a trailing **Other dishes** section. The sections are the *filtered* list, so the sheet
+   only offers sections that still have dishes.
+5. Mart vendor search mirrors the restaurant menu search: the drill-in's header search icon and the
+   "Search in {vendor name}" box under **All Products** are buttons (not inline inputs) that push
+   `VendorDetails` with `autoFocusSearch: true`, so a dedicated store-search page opens with the
+   field autofocused and the vendor's products filtered live (`matchesQuery`). `VendorDetailScreen`
+   focuses through a ref after the transition (Android ignores `autoFocus` here). The same
+   store-name placeholder is used on the dedicated `VendorDetails` page.
 5. Product tap → `ProductDetail`.
 6. Pull-to-refresh is available on the drill-in body (`AppRefreshControl`): one pull re-runs both
    `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). A pull only

@@ -56,6 +56,8 @@ export type RootStackParamList = {
     app: 'FA_MART' | 'PHARMA';
     /** Pre-applied search query (usually the tapped sub-category name). */
     initialQuery?: string;
+    /** Focus the search field on open (opened from a store-search action). */
+    autoFocusSearch?: boolean;
   };
   FoodApp: NavigatorScreenParams<FoodStackParamList> | undefined;
   ProductDetail: { product: any };

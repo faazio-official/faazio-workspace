@@ -9,6 +9,8 @@
   <!-- Foreground-only location; no ACCESS_BACKGROUND_LOCATION by design. -->
   <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
   <uses-permission android:name="android.permission.CAMERA"/>
+  <!-- Voice search: microphone capture for the on-device speech recognizer. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
@@ -34,6 +36,11 @@
          CustomTabsService, otherwise the fallback cannot resolve/return and the flow dies. -->
     <intent>
       <action android:name="android.support.customtabs.action.CustomTabsService"/>
+    </intent>
+    <!-- Voice search (Android 11+ package visibility): lets the recognizer resolve the
+         device's speech-recognition service. -->
+    <intent>
+      <action android:name="android.speech.RecognitionService"/>
     </intent>
     <intent>
       <action android:name="androidx.browser.customtabs.action.CustomTabsService"/>

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -10,16 +10,18 @@ import {
   type ViewToken,
   type ViewabilityConfig,
 } from 'react-native';
-import { ArrowLeft, MapPin, ShieldCheck, ShoppingCart, ChevronRight } from 'lucide-react-native';
+import { ArrowLeft, MapPin, ShieldCheck, Search, ChevronRight } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
+import { localizedName } from '@/lib/localizedText';
+import { useLanguageStore } from '@/state/languageStore';
 import { VendorReviewsSection } from '@/components/shared';
 import MartImage from '../mart-home/MartImage';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useCartStore } from '@/state/cartStore';
-import { PRODUCT_CARD_COLUMNS, PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH } from '@/theme/cards';
+import { PRODUCT_CARD_GAP, PRODUCT_CARD_WIDTH, MART_GRID_COLUMNS, MART_GRID_CARD_WIDTH } from '@/theme/cards';
 import type { CartItem } from '@/state/cartStore';
 import type { Product, StoreProfile } from '@data/types';
 import VendorHighlights from './VendorHighlights';
@@ -28,7 +30,7 @@ import { VENDOR_YELLOW, GREEN, TEXT_DARK, TEXT_LIGHT } from './theme';
 import { neutral, semantic, semanticTint } from '@/theme/brandTokens';
 import { formatRating } from '@/components/shared/format';
 
-const CARD_W = PRODUCT_CARD_WIDTH;
+const CARD_W = MART_GRID_CARD_WIDTH;
 const CARD_W_RAIL = PRODUCT_CARD_WIDTH;
 
 interface VendorProfileViewProps {
@@ -39,7 +41,8 @@ interface VendorProfileViewProps {
   onProductClick?: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onUpdateQuantity: (id: string, delta: number) => void;
-  onCartPress?: () => void;
+  /** Opens the dedicated store search page (autofocused), mirroring the restaurant menu search. */
+  onSearchPress?: () => void;
   /** Opens the Deals landing page (discounts mode) for this vendor. */
   onViewAllDiscounts?: () => void;
   /** Opens the vendor rating form (verified buyers only). */
@@ -61,7 +64,7 @@ export function VendorProfileView({
   onProductClick,
   onAddToCart,
   onUpdateQuantity,
-  onCartPress,
+  onSearchPress,
   onViewAllDiscounts,
   onRateVendor,
   onViewableItemsChanged,
@@ -69,6 +72,8 @@ export function VendorProfileView({
   loading = false,
 }: VendorProfileViewProps) {
   const insets = useSafeAreaInsets();
+  const language = useLanguageStore((s) => s.language);
+  const vendorName = localizedName(vendor, language);
   // The vendor view owns its cart subscription (small tree, and the cart bar needs it reactively);
   // the parent screen stays free of it so a tap never re-renders the mart grid.
   const cartItems = useCartStore((s) => s.cart);
@@ -88,11 +93,6 @@ export function VendorProfileView({
         ? products
         : products.filter((p) => p.category === activeCategory),
     [products, activeCategory],
-  );
-
-  const totalQty = useMemo(
-    () => cartItems.reduce((acc, c) => acc + c.quantity, 0),
-    [cartItems],
   );
 
   const qtyOf = (id: string) => cartItems.find((c) => c.id === id)?.quantity ?? 0;
@@ -127,26 +127,21 @@ export function VendorProfileView({
           <ArrowLeft size={ms(20)} color="#1E2022" strokeWidth={2.6} />
         </TouchableOpacity>
         <TouchableOpacity
-          onPress={onCartPress}
+          onPress={onSearchPress}
           style={styles.topBarBtn}
           activeOpacity={0.8}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
-          accessibilityLabel={totalQty > 0 ? `Open cart, ${totalQty} items` : 'Open cart'}
+          accessibilityLabel={`Search in ${vendorName}`}
         >
-          <ShoppingCart size={ms(20)} color="#1E2022" strokeWidth={2.4} />
-          {totalQty > 0 ? (
-            <View style={styles.cartBadge}>
-              <AppText style={styles.cartBadgeText}>{totalQty}</AppText>
-            </View>
-          ) : null}
+          <Search size={ms(20)} color="#1E2022" strokeWidth={2.4} />
         </TouchableOpacity>
       </View>
 
       <FlatList
         data={filteredProducts}
         keyExtractor={(item) => item.id}
-        numColumns={PRODUCT_CARD_COLUMNS}
+        numColumns={MART_GRID_COLUMNS}
         columnWrapperStyle={styles.productRow}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -164,7 +159,7 @@ export function VendorProfileView({
             <View style={styles.storeDetails}>
               <View style={styles.storeNameRow}>
                 <AppText style={styles.storeName} numberOfLines={1}>
-                  {vendor.name}
+                  {vendorName}
                 </AppText>
                 <ShieldCheck size={ms(16)} color={semantic.info} fill={semanticTint.info} />
               </View>
@@ -241,6 +236,17 @@ export function VendorProfileView({
             <AppText style={styles.seeAllText}>{filteredProducts.length} items</AppText>
           </View>
 
+          <TouchableOpacity
+            style={styles.searchBox}
+            onPress={onSearchPress}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`Search in ${vendorName}`}
+          >
+            <Search size={ms(16)} color={TEXT_LIGHT} strokeWidth={2} />
+            <AppText style={styles.searchPlaceholder}>{`Search in ${vendorName}`}</AppText>
+          </TouchableOpacity>
+
           <View style={styles.chipsWrap}>
             <VendorCategoryChips categories={categories} active={activeCategory} onSelect={setActiveCategory} />
           </View>
@@ -285,22 +291,21 @@ const styles = StyleSheet.create({
     backgroundColor: neutral.surfaceAlt,
     position: 'relative',
   },
-  cartBadge: {
-    position: 'absolute',
-    top: vs(-4),
-    right: hs(-4),
-    backgroundColor: '#1E2022',
-    borderRadius: ms(8),
-    minWidth: ms(16),
-    height: ms(16),
+  searchBox: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: hs(3),
+    gap: hs(8),
+    marginHorizontal: hs(12),
+    marginBottom: SPACE.BLOCK,
+    paddingHorizontal: hs(14),
+    minHeight: 44,
+    borderRadius: ms(22),
+    backgroundColor: neutral.surfaceAlt,
   },
-  cartBadgeText: {
-    fontSize: ms(9),
-    fontWeight: '900',
-    color: neutral.card,
+  searchPlaceholder: {
+    fontSize: ms(13),
+    color: TEXT_LIGHT,
+    fontWeight: '500',
   },
   scrollContent: {
     paddingBottom: SPACE.SECTION,

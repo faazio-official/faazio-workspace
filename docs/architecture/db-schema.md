@@ -200,6 +200,8 @@ CREATE TABLE catalog.products (
 | `taxonomy_category_id` | TEXT | ~12 | active leaf of the app's `taxonomy.categories` tree (nullable, `0096`); the server folds the leaf `search_query` into `search_tokens` so the product is discoverable in the category drill-in | partial (`taxonomy_category_id IS NOT NULL`) |
 | `name` | TEXT | ~24 | display (canonical, English) | — |
 | `name_ta` | TEXT | ~24 | Tamil display name (`0107`); `''` when untranslated — the app falls back to `name`. Display only, never used for identity; folded into `search_vec` at weight A (`0108`) so Tamil queries match | — |
+| `name_ml` / `name_te` / `name_hi` | TEXT | var | Localized dish names (`0161`); `''` when absent. Not display authority in the app yet — folded into the voice trigram blob | trigram (voice blob) |
+| `phonetic_aliases` | TEXT | var | Space-joined romanized + Tamil/Malayalam/Telugu/Hindi spellings generated offline from Aksharantar by `cmd/voicegen` and written on seller create/edit (`0161`). Used only by `GET /search/voice` | trigram (voice blob) |
 | `search_tokens` | TEXT[] | var | Tantivy source | — |
 | `price_paisa` | INT8 | 8 | money as paisa | btree (price sort/filter) |
 | `rating` | REAL | 4 | sort | btree desc |
@@ -1908,6 +1910,75 @@ Cache keys removed: `faazio:v1:ads:hero:*` (+ `AdsHero`, `AdsHeroPrefix`, `TTLAd
 `AdsPublishRate`. **Kept and still seller-bought:** `ads.sponsored_slots`, `GET /ads/live`,
 `POST /ads/slots`, `POST /ads/events`, `faazio:v1:ads:live:*`, `AdsSeen`/`TTLAdSeen`.
 Nothing is dropped — see §12.14a.
+
+### 12.17a Self-serve ads engine — prepaid wallet + CPC-only billing (`0160`)
+
+The three seller-buyable rails (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL`) are now a paid,
+closable loop. Views/impressions are free (analytics + CTR); money moves only on a unique valid
+click. The app's `slot_id` contract is preserved on the served item, so last-click attribution and
+the shared `SponsoredRail` need no shape change.
+
+```sql
+CREATE TYPE ad_order_status      AS ENUM ('ACTIVE','PAUSED','EXHAUSTED','ENDED');
+CREATE TYPE ad_wallet_entry_kind AS ENUM ('TOPUP','CLICK','REFUND','ADJUSTMENT');
+
+CREATE TABLE ads.wallets (                -- one prepaid wallet per seller
+  seller_id text PRIMARY KEY REFERENCES sellers.sellers ON DELETE CASCADE,
+  balance_paisa int8 NOT NULL DEFAULT 0 CHECK (balance_paisa >= 0),
+  lifetime_topup_paisa int8 NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now());
+
+CREATE TABLE ads.wallet_ledger (          -- append-only money trail (+ top-up, - click)
+  entry_id text PRIMARY KEY, seller_id text NOT NULL, kind ad_wallet_entry_kind NOT NULL,
+  amount_paisa int8 NOT NULL, balance_after_paisa int8 NOT NULL,
+  order_id text, click_id text, note text NOT NULL DEFAULT '', created_at timestamptz);
+
+CREATE TABLE ads.rate_card (              -- Super-Admin editable; sector null = fallback
+  rate_id text PRIMARY KEY, placement ad_placement NOT NULL, sector app_brand,
+  cpc_paisa int4 NOT NULL CHECK (cpc_paisa > 0),
+  min_topup_paisa int8 NOT NULL DEFAULT 20000, is_active boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now());
+-- unique (placement, sector) WHERE sector IS NOT NULL; unique (placement) WHERE sector IS NULL
+
+CREATE TABLE ads.ad_orders (              -- one campaign = one budget cap
+  order_id text PRIMARY KEY, seller_id text NOT NULL,
+  budget_paisa int8 NOT NULL CHECK (budget_paisa > 0),
+  spent_paisa int8 NOT NULL DEFAULT 0, status ad_order_status NOT NULL DEFAULT 'ACTIVE',
+  created_at/updated_at timestamptz);
+
+CREATE TABLE ads.ad_order_items (         -- the served unit; slot_id is the app's contract
+  slot_id text PRIMARY KEY, order_id text NOT NULL REFERENCES ads.ad_orders ON DELETE CASCADE,
+  seller_id text NOT NULL, product_id text NOT NULL, placement ad_placement NOT NULL,
+  state_code char(2), store_id text,
+  cpc_paisa int4 NOT NULL,                -- rate locked at launch
+  views int4 NOT NULL DEFAULT 0, clicks int4 NOT NULL DEFAULT 0,
+  orders_attributed int8 NOT NULL DEFAULT 0, revenue_paisa int8 NOT NULL DEFAULT 0,
+  created_at/updated_at timestamptz,
+  UNIQUE (order_id, product_id, placement));
+
+CREATE TABLE ads.ad_views (               -- free, 1 per subject/slot/IST-day
+  view_id bigserial PRIMARY KEY,
+  subject_key text NOT NULL,              -- 'u:<user>' or 'd:<device>'
+  slot_id text NOT NULL REFERENCES ads.ad_order_items ON DELETE CASCADE,
+  placement ad_placement NOT NULL, ist_date date NOT NULL, created_at timestamptz,
+  UNIQUE (subject_key, slot_id, ist_date));
+
+CREATE TABLE ads.ad_clicks (              -- billable, 1 per subject/order/product/IST-day
+  click_id text PRIMARY KEY, subject_key text NOT NULL,
+  slot_id text NOT NULL, order_id text NOT NULL, product_id text NOT NULL,
+  ist_date date NOT NULL, cost_paisa int4 NOT NULL DEFAULT 0, billed boolean NOT NULL DEFAULT false,
+  created_at timestamptz,
+  UNIQUE (subject_key, order_id, product_id, ist_date));
+```
+
+Serving rule (`GET /ads/live`): an item is returned only when its `ad_orders.status = 'ACTIVE'`,
+`wallets.balance_paisa >= ad_order_items.cpc_paisa`, `spent_paisa + cpc_paisa <= budget_paisa`,
+`directory.stores.is_live`, and `inventory.stock` is available / non-expired / `in_stock_qty > 0`.
+A click transaction locks the wallet row, inserts the deduped `ad_clicks` row, debits the wallet,
+writes the ledger entry and bumps item/order counters — or records the click unbilled when the
+campaign/wallet is exhausted. Seeded rates: MART ₹2/click, FOOD & PHARMA ₹4/click, minimum top-up
+₹200. The documented QA seller `sel-tiruchi-01` receives a ₹1,000 seed credit and the existing LIVE
+demo rails are copied into a legacy campaign, so the three rails stay populated after migration.
 
 ### 12.14a Dead columns — retained after a retired feature (`0152`)
 
@@ -3675,3 +3746,43 @@ the invariant holds for new publishes too. `0153` is a fresh-DB bootstrap only �
 - Reads: `GET /admin/sellers/{id}/ledger?days=` (per-store fee, per-product views/orders/GMV/fee,
   IST-daily series, totals, payout cycle) and `GET /admin/product-views?days=` (daily visits,
   per-store views vs orders). Both SUPER_ADMIN only.
+
+### 12.53 Voice search aliases — food phonetics (migration `0161`)
+
+**Authority:** `monolith-breakdown.md` §1 (`search` + `catalog` rows);
+`caching-cloudflare-valkey.md` §5 (voice key/TTL); `cmd/voicegen` + `internal/voice`.
+
+- `catalog.products` and `directory.menus` gain `name_ml`, `name_te`, `name_hi` (all
+  `text not null default ''`) and `phonetic_aliases` (`text not null default ''`).
+- Two GIN trigram indexes — `products_voice_search_trgm_idx` and `menus_voice_search_trgm_idx` — cover
+  `lower(name || ' ' || name_ta || ' ' || name_ml || ' ' || name_te || ' ' || name_hi || ' ' ||
+  phonetic_aliases)`. The query uses the pg_trgm `word_similarity` operator (`<%`) with a
+  transaction-local threshold of 0.3, so a short spoken word matches inside the long alias blob.
+- `phonetic_aliases` is generated by `cmd/voicegen` (streams the Aksharantar `tam`/`mal`/`tel`/`hin`
+  archives + `archive/indian_food.csv`, keeps only food rows, prefers the curated Dakshina source per
+  dish) into `internal/voice/food_phonetics.json` (~100 KB), embedded in the Go binary. No raw corpus
+  is imported.
+- Writes: seller product create/edit (`catalog.CreateProduct`/`UpdateProduct`) and menu upsert
+  (`directory.UpsertMenu`) call `voice.Enrich(name)` and store the joined aliases. Reads:
+  `GET /search/voice?q1=&q2=&q3=&app=` in `internal/search`.
+### 12.54 Rewards — server-driven milestones + per-vertical earn rates (`0162`, `0163`)
+
+**Authority:** `monolith-breakdown.md` §1 (rewards row);
+`caching-cloudflare-valkey.md` §5 (rewards view TTL); portal page `/admin/super/rewards`.
+
+- `0162` — `rewards.rates.milestone_6_percent` (`int4 not null default 5`, 0–90) replaces the frozen
+  5% day-6 milestone constant; the day-7 percent stays `discount_card_percent`. `rewards.ledger`
+  gains `streak_day` (`int4 null`) so a STREAK entry records which streak day it reached — the
+  superadmin "streak achievers" view (`GET /rewards/achievers?milestone=`) reads it.
+- `0163` — `rewards.rates` gains `earn_mart_rate` / `earn_food_rate` / `earn_pharma_rate`
+  (`smallint not null default 1000`, 1–10000 = rupees spent per coin) and `redeem_app`
+  (`app_brand not null default 'FOOD'`). `coin_earn_rate` stays as the fallback for an order with
+  no app snapshot. The seeded `default` row is backfilled once to Mart ₹100 / Food ₹50 / Pharma ₹50
+  (only while all three still sit at the 1000 fallback, so an admin edit survives a re-run).
+- Earn: `checkout` passes the order's app_brand to `contracts.RewardsWriter.Earn`, which snapshots
+  the resolved rate on the ledger entry; the rate row never rewrites past entries.
+- Spend: `POST /orders` rejects `coinsRedeemed > 0` when the order's app is not `redeem_app`
+  (`400 coins_not_redeemable`), in addition to the existing balance check.
+- Reads/writes: `GET /rewards` returns `earnRates` + `milestones`; `GET`/`PUT /rewards/rates` in
+  `internal/rewards` read/write all of the above; the portal page edits them. Idempotent and
+  re-runnable.

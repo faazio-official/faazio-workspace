@@ -136,6 +136,7 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   { label: "District coverage", to: "/admin/super/districts", icon: Grid2x2, group: "Governance" },
   { label: "Sellers", to: "/admin/super/sellers", icon: Users, group: "Supply" },
   { label: "Seller enquiries", to: "/admin/super/seller-inquiries", icon: Inbox, group: "Supply" },
+  { label: "Sell with us drafts", to: "/admin/super/sell-with-us-drafts", icon: Inbox, group: "Supply" },
   { label: "Fee change requests", to: "/admin/super/fee-change-requests", icon: Receipt, group: "Supply" },
   { label: "Delivery partners", to: "/admin/super/delivery-boys", icon: Truck, group: "Supply" },
   { label: "Products", to: "/admin/super/products", icon: Package, group: "Supply" },

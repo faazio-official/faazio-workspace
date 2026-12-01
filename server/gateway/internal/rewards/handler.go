@@ -3,6 +3,7 @@ package rewards
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -37,6 +38,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
 		g.Get("/rewards/ledger", h.ledger)
 		g.Get("/rewards/rates", h.getRates)
+		g.Get("/rewards/achievers", h.achievers)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
@@ -46,8 +48,13 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserID(r.Context())
+	// Milestones and earn rates are superadmin-editable and prove freshness matters, so they are
+	// served live from the single rates row while only the per-user balance + ledger (the heavy,
+	// per-user part) ride the long-TTL cache. A rate edit therefore applies on the next read.
+	rs := h.repo.Rates(r.Context())
 	var cached View
 	if h.cache.GetJSON(r.Context(), cache.Rewards(userID), &cached) {
+		h.applyRates(&cached, rs)
 		httpx.JSON(w, http.StatusOK, cached)
 		return
 	}
@@ -59,8 +66,24 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if view.Ledger == nil {
 		view.Ledger = []LedgerEntry{}
 	}
+	h.applyRates(&view, rs)
 	h.cache.SetJSON(r.Context(), cache.Rewards(userID), view, cache.TTLRewards)
 	httpx.JSON(w, http.StatusOK, view)
+}
+
+// applyRates fills the live (non-cached) program fields of a rewards view.
+func (h *Handler) applyRates(v *View, rs RateSet) {
+	v.Milestones = Milestones{
+		Day6Percent: rs.Milestone6Percent,
+		Day7Percent: rs.DiscountCardPercent,
+		TargetDays:  rs.StreakTargetDays,
+	}
+	v.EarnRates = EarnRates{
+		Mart:      rs.EarnMartRate,
+		Food:      rs.EarnFoodRate,
+		Pharma:    rs.EarnPharmaRate,
+		RedeemApp: rs.RedeemApp,
+	}
 }
 
 func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +96,21 @@ func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, items)
 }
 
+func (h *Handler) achievers(w http.ResponseWriter, r *http.Request) {
+	minDay := int64(milestone6Day)
+	if v := strings.TrimSpace(r.URL.Query().Get("milestone")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			minDay = n
+		}
+	}
+	items, err := h.repo.Achievers(r.Context(), minDay)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "rewards_unavailable", "rewards unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"milestone": minDay, "items": items})
+}
+
 func (h *Handler) getRates(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, h.repo.Rates(r.Context()))
 }
@@ -83,11 +121,19 @@ func (h *Handler) setRates(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
+	if req.RedeemApp == "" {
+		req.RedeemApp = redeemAppDefault
+	}
 	if req.CoinEarnRate < 1 || req.CoinEarnRate > 10000 ||
+		req.EarnMartRate < 1 || req.EarnMartRate > 10000 ||
+		req.EarnFoodRate < 1 || req.EarnFoodRate > 10000 ||
+		req.EarnPharmaRate < 1 || req.EarnPharmaRate > 10000 ||
+		req.RedeemApp != "MART" && req.RedeemApp != "FOOD" && req.RedeemApp != "PHARMA" ||
 		req.CoinRedeemRate < 1 || req.CoinRedeemRate > 10000 ||
 		req.StreakTargetDays < 1 || req.StreakTargetDays > 90 ||
 		req.DiscountCardPercent < 0 || req.DiscountCardPercent > 90 ||
-		req.CardValidityDays < 1 || req.CardValidityDays > 90 {
+		req.CardValidityDays < 1 || req.CardValidityDays > 90 ||
+		req.Milestone6Percent < 0 || req.Milestone6Percent > 90 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "rates out of range")
 		return
 	}

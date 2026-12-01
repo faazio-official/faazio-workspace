@@ -20,9 +20,10 @@ import { BRAND } from './constants';
 import { COD_METHOD, type PaymentMethod } from './paymentData';
 import { detectUpiApps, type UpiApp } from '@/services/upi';
 import type { FulfillmentMode, PickupPoint } from '@data/types';
+import type { AppBrand } from '@data/types';
 import { useAuthStore } from '@/state/authStore';
 import { COIN_REDEEM_MIN } from '@data/rewards/rewards';
-import { coinsForRedemption } from '@/features/rewards/rewardsLogic';
+import { canRedeemCoins, coinsForRedemption } from '@/features/rewards/rewardsLogic';
 
 /** What the shopper picked at payment: a detected UPI app or Cash on Delivery. */
 export interface PlaceOrderPayload {
@@ -60,6 +61,8 @@ export interface PaymentOptionsScreenProps {
   contactPhone?: string;
   /** True while the order is being placed; disables the pay button and shows a spinner. */
   processing?: boolean;
+  /** Vertical this checkout belongs to: coins are offered only on the redeemable app (food). */
+  app?: AppBrand;
   /** Inline checkout error from the order request. */
   error?: string | null;
   onBack?: () => void;
@@ -85,6 +88,7 @@ export default function PaymentOptionsScreen({
   pickup,
   contactPhone,
   processing = false,
+  app,
   error = null,
   onBack,
   onPlaceOrder,
@@ -119,12 +123,20 @@ export default function PaymentOptionsScreen({
     };
   }, []);
 
-  const showCoins = coinBalance >= COIN_REDEEM_MIN;
-  const payableTotal = Math.max(0, total - redeemRupees);
+  const earnRates = useRewardsStore((s) => s.earnRates);
+  // Coins are earned on every vertical but spent on food purchases only; other checkouts hide the
+  // row entirely (the gateway rejects a redemption anywhere else).
+  const showCoins = coinBalance >= COIN_REDEEM_MIN && canRedeemCoins(app, earnRates);
+  const redeemableRupees = showCoins ? redeemRupees : 0;
+  const payableTotal = Math.max(0, total - redeemableRupees);
+
+  useEffect(() => {
+    if (!showCoins) setRedeemRupees(0);
+  }, [showCoins]);
 
   const handlePay = () => {
     if (!selected || !onPlaceOrder || processing) return;
-    const coins = redeemRupees > 0 ? coinsForRedemption(redeemRupees) : 0;
+    const coins = redeemableRupees > 0 ? coinsForRedemption(redeemableRupees) : 0;
     if (selected.kind === 'cod') {
       onPlaceOrder({ method: 'COD', coinsRedeemed: coins });
       return;

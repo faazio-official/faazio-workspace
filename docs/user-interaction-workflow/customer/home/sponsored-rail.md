@@ -2,7 +2,7 @@
 
 **App / route:** customer · Home and sector surfaces (`src/components/shared/SponsoredRail.tsx`,
 `features/home/sections/SponsoredRailSection.tsx`)
-**Status:** Shipped
+**Status:** Shipped (prepaid CPC engine since `0160`)
 **Trigger:** Home/sector section renders an ad slot.
 
 ## Steps
@@ -26,20 +26,29 @@
 
 ## Data path
 
-- `gateway.getLiveAds(placement?)` → `GET /ads/live?slot=` → `ads.sponsored_slots`.
-- `gateway.getLiveAds(placement)` → `GET /ads/live?slot=` →
-  `ads.campaigns`.
+- `gateway.getLiveAds(placement?)` → `GET /ads/live?slot=` → `ads.ad_order_items` joined to
+  `ads.ad_orders` (ACTIVE), `ads.wallets` (balance ≥ CPC), the product's live store and in-stock
+  inventory. A closed store or a sold-out product never renders.
 - `gateway.getSponsoredProducts(placement?)` → `/ads/live` + `POST /products/batch`.
-- `gateway.recordAdEvent(slotId, event)` → `POST /ads/events`.
-- Cache: `faazio:v1:ads:live:{placement}` 600 s,
-  `faazio:v1:ads:hero:{placement}:{app}:{category}:{store}` 300 s.
-- **ATT / tracking determination:** the rail and hero campaigns are first-party, closed-loop retail
-  media served by Faizio's own gateway (`GET /ads/live`; banner posters come from `GET /sdui/layout`). Impression/click events
-  post to `POST /ads/events` (auth-gated) and last-click attribution credits
-  `ads.sponsored_slots.orders_attributed` by **slot id only** (`services/adsAttribution.ts` — "Module
-  state only — never persisted, never PII, consumed once"). Phone number is not used in attribution;
-  there is no third-party ad network, no data broker and no IDFA/AD_ID — so this is **not** App
-  Tracking Transparency tracking and needs no ATT prompt or `NSUserTrackingUsageDescription`.
+- `gateway.recordAdEvent(slotId, event, deviceId?)` → `POST /ads/events`. The subject is the signed-in
+  `u:<userId>` when present, else the anonymous `d:<deviceId>`.
+- **Views are free:** one `ads.ad_views` row per subject/slot/IST day; a local AsyncStorage ledger
+  (`services/adsLedger.ts`) stops the same render from re-POSTing.
+- **Clicks are billable:** one `ads.ad_clicks` row per subject/order/product/IST day, which debits
+  `ads.wallets.balance_paisa` once via `ads.wallet_ledger`. A campaign auto-flips to `EXHAUSTED` at
+  its budget and stops serving.
+- **Sign-in merge:** `gateway.claimAdEvents(deviceId)` → `POST /ads/events/claim` copies the device's
+  IST-day view/click keys onto the account, so a guest→login switch neither re-counts a view nor
+  double-charges a click.
+- Cache: `faazio:v1:ads:live:{placement}` 600 s. The legacy `ads:hero:*` keys are gone (`0153`).
+- **ATT / tracking determination:** the rail is first-party, closed-loop retail media served by
+  Faizio's own gateway (`GET /ads/live`; banner posters come from `GET /sdui/layout`). Impression/click
+  events post to `POST /ads/events` with an app user id or a random device id (never PII), and
+  last-click attribution credits `ads.ad_order_items.orders_attributed` + `revenue_paisa` by **slot id
+  only** (`services/adsAttribution.ts` — "Module state only — never persisted, never PII, consumed
+  once"). Phone number is not used in attribution; there is no third-party ad network, no data broker
+  and no IDFA/AD_ID — so this is **not** App Tracking Transparency tracking and needs no ATT prompt or
+  `NSUserTrackingUsageDescription`.
 
 ## Success / error / empty
 
@@ -49,7 +58,8 @@
 
 ## Known gaps
 
-- Ad availability depends on live `ads.sponsored_slots` rows. A rail with no LIVE fill is omitted.
+- Ad availability depends on an ACTIVE prepaid campaign with wallet + budget headroom and a live,
+  in-stock product. A rail with no servable fill is omitted (no fixture, no empty shelf).
 - **(2026-11-29) The split is done.** The three **product rails** above (`HOME_TOP`,
   `SPONSORED_SHOWCASE`, `SECTOR_RAIL`) are the seller's only purchasable surface. The four **hero
   banners** are super-admin SDUI (`/admin/super/banners` → `HERO_PROMO_BANNER` → `GET /sdui/layout`);
