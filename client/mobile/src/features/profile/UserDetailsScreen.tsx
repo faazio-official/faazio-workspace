@@ -85,7 +85,9 @@ export function UserDetailsScreen({ navigation }: Props) {
     let alive = true;
     setLoading(true);
     setLoadFailed(false);
-    Promise.all([gateway.getProfile(), gateway.getDetails()])
+    // A brand-new account has no `accounts.details` row yet, so the gateway answers 404 there.
+    // That is an empty details section, not a failed load: the card still renders from `/profile`.
+    Promise.all([gateway.getProfile(), gateway.getDetails().catch(() => undefined)])
       .then(([p, d]) => {
         if (!alive) return;
         if (p) setProfile(p);

@@ -36,6 +36,7 @@ import { resetToTab } from '../navigationRoutes';
 import { activeOrderFrom } from '../activeOrder';
 import { DeliveryHeader } from '../components/DeliveryHeader';
 import { CallCustomerButton } from '../components/CallCustomerButton';
+import { navigateToStop } from '../components/navigateToStop';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Route'>;
 
@@ -387,6 +388,16 @@ export function RouteScreen({ navigation }: Props) {
                 </View>
                 <AppText style={styles.stopLabel}>{stop.label || 'Stop'}</AppText>
                 <AppText style={styles.stopAddress}>{stop.address}</AppText>
+                {!done ? (
+                  <TouchableOpacity
+                    onPress={() => navigateToStop(stop)}
+                    style={styles.navigateAction}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Navigate to ${stop.label || 'stop'}`}
+                  >
+                    <AppText style={styles.navigateText}>Navigate</AppText>
+                  </TouchableOpacity>
+                ) : null}
                 {stop.stopType === 'DROP' && !done ? (
                   <CallCustomerButton
                     orderId={stop.deliveryOrderId}
@@ -543,6 +554,16 @@ const styles = StyleSheet.create({
   stopLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(4) },
   stopAddress: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
   callAction: { marginTop: vs(10) },
+  navigateAction: {
+    alignSelf: 'flex-start',
+    marginTop: vs(8),
+    paddingHorizontal: hs(14),
+    paddingVertical: vs(8),
+    borderRadius: ms(10),
+    borderWidth: 1,
+    borderColor: DELIVERY.brand,
+  },
+  navigateText: { ...DP_TYPE.label, color: DELIVERY.brand },
   failText: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(4) },
   qr: {
     width: '62%',

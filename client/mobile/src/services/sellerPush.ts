@@ -42,6 +42,36 @@ function playOrderBeep(): void {
   }
 }
 
+// The active alarm loop, owned by the WebView bridge contract (`faazio:alarm`). One at a time.
+let alarmTimer: ReturnType<typeof setInterval> | null = null;
+const ALARM_EVERY_MS = 3_000;
+
+/** Start the repeating order alarm (beep + buzz every 3 s). Idempotent. */
+export function startSellerOrderAlarm(): void {
+  if (alarmTimer) return;
+  playOrderBeep();
+  alarmTimer = setInterval(playOrderBeep, ALARM_EVERY_MS);
+}
+
+/** Stop the repeating order alarm. Safe to call when nothing is ringing. */
+export function stopSellerOrderAlarm(): void {
+  if (alarmTimer) clearInterval(alarmTimer);
+  alarmTimer = null;
+  try {
+    Vibration.cancel();
+  } catch {
+    // no-op
+  }
+}
+
+/**
+ * Ring the order alert from the seller WebView bridge, for a new order the portal detected on its
+ * own poll (the WebView cannot ring reliably while backgrounded). Never throws.
+ */
+export function playSellerOrderAlert(): void {
+  playOrderBeep();
+}
+
 function permissionGranted(status: number): boolean {
   return (
     status === AuthorizationStatus.AUTHORIZED ||

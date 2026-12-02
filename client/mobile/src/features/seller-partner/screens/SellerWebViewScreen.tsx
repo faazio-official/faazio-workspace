@@ -18,7 +18,7 @@ import type { WebViewNavigation, WebViewProps } from 'react-native-webview';
 import { WEB_PORTAL_URL } from '@/lib/config';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import { OfflinePage } from '@/components/shared/OfflinePage';
-import { getSellerPushToken, startSellerPush } from '@/services/sellerPush';
+import { getSellerPushToken, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
 import { ms, vs } from '@/utils/responsive';
 import { parentRamp } from '@/theme/brandTokens';
 
@@ -111,6 +111,7 @@ const LAST_VENDOR_KEY = 'faazio.seller.lastVendorId';
 // Portal → native announcement when the seller switches the active shop inside the console. We
 // mirror it into LAST_VENDOR_KEY so a cold start re-opens the portal on the newly chosen shop.
 const VENDOR_CHANGE_EVENT = 'faazio:vendor-change';
+const NEW_ORDER_EVENT = 'faazio:new-order';
 
 // Portal → native announcement once the portal's session restore has settled (signed in or out).
 // It is the real auth boundary: the first painted page is `/login` even for a signed-in seller,
@@ -199,6 +200,9 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
     onPortalReady?.();
   }, [onPortalReady]);
 
+  // The order alarm must never keep ringing after the seller console is gone.
+  useEffect(() => () => stopSellerOrderAlarm(), []);
+
   // The portal is "ready" for splash purposes only once the seller session has resolved. A signed-in
   // seller lands on `/seller/*` after the portal's client-side redirect; a signed-out seller stays on
   // `/login`, so the timeout releases the splash instead of pinning it.
@@ -263,6 +267,7 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
   //    sees a fake grant.
   //  - `faazio:vendor-change` → the seller switched the active shop in the console; persist the new
   //    vendor natively so a cold start reopens on it.
+  //  - `faazio:new-order` → the console's own poll saw a new order; ring the native alert.
   const onMessage = useCallback(
     (event: { nativeEvent: { data: string } }) => {
       let payload: unknown;
@@ -283,6 +288,13 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
           setVendorId(storeId);
           AsyncStorage.setItem(LAST_VENDOR_KEY, storeId).catch(() => undefined);
         }
+        return;
+      }
+      if (message['type'] === NEW_ORDER_EVENT) {
+        // The portal saw a new order on its own 6 s poll. `state` is the alarm contract: "start"
+        // loops the native ring until the store acts, "stop" (or leaving the console) ends it.
+        if (message['state'] === 'stop') stopSellerOrderAlarm();
+        else startSellerOrderAlarm();
         return;
       }
       if (message['type'] !== 'faazio:permission') return;
