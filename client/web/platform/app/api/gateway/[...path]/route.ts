@@ -18,6 +18,9 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// A stalled upstream must fail as a readable 503 well inside the host's function limit, instead of
+// the platform killing the function mid-request (which the browser reports as ERR_CONNECTION_CLOSED).
+export const maxDuration = 30;
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -120,7 +123,30 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (etag) headers["ETag"] = etag;
 
   // A 304 carries no body; NextResponse rejects a stream on that status.
-  const out = new NextResponse(upstream.status === 304 ? null : upstream.body, {
+  if (upstream.status === 304) {
+    const empty = new NextResponse(null, { status: 304, headers });
+    if (rotated) setAuthCookies(empty, rotated.accessToken, rotated.refreshToken, rememberPersisted(req));
+    return withRequestID(empty, id);
+  }
+
+  // Small JSON reads are buffered before the response starts. Streaming `upstream.body` means a
+  // gateway socket dropped mid-payload reaches the browser as ERR_CONNECTION_CLOSED (headers are
+  // already out, so no status can be sent); buffering turns that into a retryable 503 instead.
+  // Binary/media responses keep streaming.
+  let payload: ArrayBuffer | ReadableStream<Uint8Array> | null = upstream.body;
+  if ((headers["Content-Type"] ?? "").includes("application/json")) {
+    try {
+      payload = await upstream.arrayBuffer();
+    } catch {
+      log("gateway_unavailable", 0);
+      return withRequestID(
+        failJSON(503, "gateway_unavailable", "Gateway is unavailable.", id),
+        id,
+      );
+    }
+  }
+
+  const out = new NextResponse(payload, {
     status: upstream.status,
     headers,
   });

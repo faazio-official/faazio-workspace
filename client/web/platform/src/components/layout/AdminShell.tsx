@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { AdminAlertBell } from "@/components/admin/AdminAlertBell";
 import {
   ArrowLeft,
   Bell,
@@ -241,6 +242,7 @@ export function AdminShell({
             </div>
           </header>
           <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 lg:min-h-0 lg:overflow-y-auto lg:px-6">
+            <AdminAlertBell />
             {children}
           </main>
         </div>

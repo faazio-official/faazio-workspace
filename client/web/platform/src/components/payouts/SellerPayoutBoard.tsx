@@ -71,10 +71,10 @@ export function SellerPayoutBoard({
     refresh: load,
   } = useLiveJson<SellerPayoutSummary[]>(path);
 
-  const rows = useMemo(
-    () => (sellerId ? (data ?? []).filter((row) => row.sellerId === sellerId) : data ?? []),
-    [data, sellerId],
-  );
+  const rows = useMemo(() => {
+    const list = Array.isArray(data) ? data : [];
+    return sellerId ? list.filter((row) => row.sellerId === sellerId) : list;
+  }, [data, sellerId]);
 
   const [selected, setSelected] = useState<SellerPayoutSummary | null>(null);
   const [amountRupees, setAmountRupees] = useState("");

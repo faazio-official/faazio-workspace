@@ -1567,7 +1567,9 @@ export function mapAdminOrderRow(raw: Raw): OrderRecord {
     status === "REJECTED"
       ? "CANCELLED"
       : status === "NEW" ||
+          status === "ACCEPTED" ||
           status === "PACKED" ||
+          status === "OUT_FOR_DELIVERY" ||
           status === "SHIPPED" ||
           status === "DELIVERED" ||
           status === "CANCELLED" ||

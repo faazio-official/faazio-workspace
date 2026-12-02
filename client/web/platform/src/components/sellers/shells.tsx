@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSellerUi } from "@/lib/sellerUi";
-import { useActiveStore, useStoreSwitching, useUnreadNotifications } from "@/lib/api/hooks";
+import { useActiveStore, useLiveSellerOrders, useStoreSwitching, useUnreadNotifications } from "@/lib/api/hooks";
 import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
@@ -324,6 +324,9 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
   const [switching, setSwitching] = useState<null | "hub" | "orders">(null);
   const scopeSwitching = useStoreSwitching();
   const { activeStore } = useActiveStore();
+  // One 6 s poll for the whole seller console: the orders slice stays live on every page, and a
+  // new order rings the native shell even while the store is not looking at the Orders tab.
+  useLiveSellerOrders(!!session);
 
   useEffect(() => {
     if (session?.mustChange && session.role !== "SUPER_ADMIN" && pathname !== "/security") {

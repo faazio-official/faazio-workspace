@@ -580,57 +580,13 @@ export async function hydrateFromGateway(): Promise<boolean> {
           const rec = mapAdminOrderRow(raw);
           return { ...rec, stateCode: rec.stateCode || cur.session?.stateCode || "" };
         }
-        const vendorStoreIds = Array.isArray(raw["vendorStoreIds"])
-          ? raw["vendorStoreIds"].map((id) => str(id)).filter(Boolean)
-          : [];
-        // Prefer the order's own store id, then a vendor-scoped list, then — when the seller owns a
-        // single shop — that shop, so a scoped seller list never hides an order it owns.
-        const ownedStoreIds = Array.isArray(stores) ? stores.map((s) => s.storeId) : [];
-        const storeId =
-          str(raw["storeId"]) ||
-          vendorStoreIds[0] ||
-          (ownedStoreIds.length === 1 ? ownedStoreIds[0]! : "") ||
-          "";
-        const store = storeById.get(storeId);
-        const placedAt = str(raw["placedAt"]);
-        const placed = Date.parse(placedAt);
-        const lineItems = Array.isArray(raw["lineItems"]) ? raw["lineItems"] : [];
-        const itemsCount = lineItems.reduce((sum, line) => sum + num((line as Raw)["qty"], 1), 0);
-        const lineTotalPaisa = lineItems.reduce(
-          (sum, line) => {
-            const item = line as Raw;
-            return sum + num(item["unitPrice"]) * 100 * num(item["qty"], 1);
-          },
-          0,
-        );
-        const status = str(raw["status"]).toUpperCase();
-        const mappedStatus: OrderStatus =
-          status === "REJECTED"
-            ? "CANCELLED"
-            : status === "NEW" ||
-                status === "PACKED" ||
-                status === "SHIPPED" ||
-                status === "DELIVERED" ||
-                status === "CANCELLED" ||
-                status === "RETURNED"
-              ? status
-              : "NEW";
-        return {
-          orderId: str(raw["id"]),
+        return mapSellerOrderRow(raw, {
           sellerId,
-          storeId,
-          customerName: str(raw["customerName"]) || "Customer",
-          // The seller order wire carries no city/district; leave it absent rather than inventing one.
-          stateCode: store?.stateCode ?? cur.session?.stateCode ?? seller?.stateCode ?? "",
-          sector: store?.sector ?? "MART",
-          itemsCount,
-          amountPaisa: num(raw["totalChargedPaisa"]) || lineTotalPaisa,
-          status: mappedStatus,
-          placedAt,
-          slaDueAt: Number.isFinite(placed)
-            ? new Date(placed + 4 * 60 * 60 * 1000).toISOString()
-            : placedAt,
-        };
+          sessionStateCode: cur.session?.stateCode ?? "",
+          sellerStateCode: seller?.stateCode ?? "",
+          storeById,
+          ownedStoreIds: Array.isArray(stores) ? stores.map((s) => s.storeId) : [],
+        });
       }),
       cur.orders,
       (order) => order.orderId,
@@ -712,4 +668,93 @@ export async function hydrateFromGateway(): Promise<boolean> {
   if (touched) usePortalStore.getState().set(() => patch);
   usePortalStore.getState().set(() => ({ hydrated: true }));
   return touched;
+}
+
+/**
+ * Maps one gateway seller-order row (`GET /seller/orders`) to the portal OrderRecord. The admin
+ * boards use `mapAdminOrderRow` instead; this is the seller wire (`id` + lineItems, masked buyer).
+ * Exported so a live poll can refresh the orders slice without a full re-hydration.
+ */
+export function mapSellerOrderRow(
+  raw: Raw,
+  ctx: {
+    sellerId: string;
+    sessionStateCode: string;
+    sellerStateCode: string;
+    storeById: Map<string, { stateCode?: string; sector?: string }>;
+    ownedStoreIds: string[];
+  },
+): OrderRecord {
+  const vendorStoreIds = Array.isArray(raw["vendorStoreIds"])
+    ? raw["vendorStoreIds"].map((id) => str(id)).filter(Boolean)
+    : [];
+  const storeId =
+    str(raw["storeId"]) || vendorStoreIds[0] || (ctx.ownedStoreIds.length === 1 ? ctx.ownedStoreIds[0]! : "") || "";
+  const store = ctx.storeById.get(storeId);
+  const placedAt = str(raw["placedAt"]);
+  const placed = Date.parse(placedAt);
+  const lineItems = Array.isArray(raw["lineItems"]) ? raw["lineItems"] : [];
+  const itemsCount = lineItems.reduce((sum, line) => sum + num((line as Raw)["qty"], 1), 0);
+  const lineTotalPaisa = lineItems.reduce(
+    (sum, line) => {
+      const item = line as Raw;
+      return sum + num(item["unitPrice"]) * 100 * num(item["qty"], 1);
+    },
+    0,
+  );
+  const status = str(raw["status"]).toUpperCase();
+  const mappedStatus: OrderStatus =
+    status === "REJECTED"
+      ? "CANCELLED"
+      : status === "NEW" ||
+          status === "ACCEPTED" ||
+          status === "PACKED" ||
+          status === "OUT_FOR_DELIVERY" ||
+          status === "SHIPPED" ||
+          status === "DELIVERED" ||
+          status === "CANCELLED" ||
+          status === "RETURNED"
+        ? status
+        : "NEW";
+  return {
+    orderId: str(raw["id"]),
+    sellerId: ctx.sellerId,
+    storeId,
+    customerName: str(raw["customerName"]) || "Customer",
+    // The seller order wire carries no city/district; leave it absent rather than inventing one.
+    stateCode: store?.stateCode ?? ctx.sessionStateCode ?? ctx.sellerStateCode ?? "",
+    sector: (store?.sector ?? "MART") as OrderRecord["sector"],
+    itemsCount,
+    amountPaisa: num(raw["totalChargedPaisa"]) || lineTotalPaisa,
+    status: mappedStatus,
+    placedAt,
+    slaDueAt: Number.isFinite(placed) ? new Date(placed + 4 * 60 * 60 * 1000).toISOString() : placedAt,
+  };
+}
+
+/**
+ * Merges live `GET /seller/orders` rows into the hydrated orders slice. Called by the seller board's
+ * 6 s live poll so a new order appears without a manual reload; the slice is only replaced after a
+ * successful fetch.
+ */
+export function applyLiveSellerOrders(rows: Raw[]): void {
+  const cur = usePortalStore.getState();
+  const sellerId = cur.session?.sellerId ?? "";
+  const seller = cur.sellers.find((row) => row.sellerId === sellerId);
+  const storeById = new Map(
+    cur.stores.map((store) => [store.storeId, { stateCode: store.stateCode, sector: store.sector } as const]),
+  );
+  const mapped = rows
+    .filter((raw) => !str(raw["orderId"]))
+    .map((raw) =>
+      mapSellerOrderRow(raw, {
+        sellerId,
+        sessionStateCode: cur.session?.stateCode ?? "",
+        sellerStateCode: seller?.stateCode ?? "",
+        storeById,
+        ownedStoreIds: cur.stores.map((s) => s.storeId),
+      }),
+    );
+  if (mapped.length === 0) return;
+  usePortalStore.setState((s) => ({ orders: mergeById(mapped, s.orders, (order) => order.orderId) }));
 }

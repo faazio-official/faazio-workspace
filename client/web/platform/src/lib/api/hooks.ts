@@ -4,12 +4,13 @@
 // so a change made on another device or by another admin appears without a manual refresh.
 import { usePortalDataVersion } from "./freshness";
 import { useLiveJson, type LiveRead } from "./live";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
+import { isNativeApp } from "@/lib/appContext";
 import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import * as api from "@/lib/api";
-import { mapSellerProductRow } from "@/lib/api/sync";
+import { mapSellerProductRow, applyLiveSellerOrders } from "@/lib/api/sync";
 import type {
   BankAccount,
   CustomerRecord,
@@ -132,6 +133,50 @@ export function useOrders(
   const orders = usePortalStore((s) => s.orders);
   const key = JSON.stringify(filter);
   return useMemo(() => api.listOrders(filter), [orders, key]);
+}
+
+/**
+ * Seller board live poll (`GET /seller/orders`, 6 s). Each successful body is merged into the
+ * portal `orders` slice, so an order the store just placed — or its status change made on another
+ * device — appears without a manual reload. A failed poll keeps the last good slice.
+ *
+ * Inside the native seller WebView a newly arrived NEW order also posts `faazio:new-order` to the
+ * shell, which plays the native ring; the portal itself never claims the sound played.
+ */
+export function useLiveSellerOrders(enabled = true): void {
+  const seen = useRef<Set<string> | null>(null);
+  const alarm = useRef<"start" | "stop">("stop");
+  const { data } = useLiveJson<unknown[]>(
+    enabled && remoteConfigured() ? "/seller/orders" : null,
+    { intervalMs: 6_000, idleIntervalMs: 15_000 },
+  );
+  useEffect(() => {
+    if (!Array.isArray(data)) return;
+    const rows = data as Parameters<typeof applyLiveSellerOrders>[0];
+    applyLiveSellerOrders(rows);
+    const fresh: string[] = [];
+    for (const row of rows) {
+      const record = row as Record<string, unknown>;
+      if (record["status"] !== "NEW") continue;
+      const id = typeof record["orderId"] === "string" ? record["orderId"] : "";
+      if (id) fresh.push(id);
+    }
+    // The first payload only seeds the set: an order already on the board when the console opens
+    // must not ring.
+    const firstPayload = seen.current === null;
+    if (firstPayload) seen.current = new Set(fresh);
+    const arrived = firstPayload ? [] : fresh.filter((id) => !seen.current?.has(id));
+    for (const id of fresh) seen.current?.add(id);
+    // `faazio:new-order` is the alarm contract: start loops the native ring until the NEW queue
+    // empties (stop). The portal itself never claims the sound played.
+    const next: "start" | "stop" = firstPayload || fresh.length === 0 ? "stop" : "start";
+    if (arrived.length === 0 && next === alarm.current) return;
+    alarm.current = next;
+    if (!isNativeApp() || !window.ReactNativeWebView) return;
+    window.ReactNativeWebView.postMessage(
+      JSON.stringify({ type: "faazio:new-order", state: next, orderId: arrived[0] ?? "", count: fresh.length }),
+    );
+  }, [data]);
 }
 
 export interface AdminOrdersState {

@@ -105,7 +105,15 @@ export function portalEnabled(): boolean {
 export async function callGateway(path: string, init: RequestInit = {}): Promise<Response> {
   const base = gatewayBase();
   if (!base) throw new Error("gateway_not_configured");
-  return fetch(`${base}${path}`, { ...init, cache: "no-store" });
+  // Abort the upstream call at 25s (inside the route's 30s maxDuration) so a hung gateway answers
+  // as a structured 503 instead of the platform tearing the connection down mid-response.
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 25_000);
+  try {
+    return await fetch(`${base}${path}`, { ...init, cache: "no-store", signal: timeout.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function readJSON(res: Response): Promise<Record<string, unknown>> {

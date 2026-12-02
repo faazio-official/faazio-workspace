@@ -26,7 +26,9 @@ export type ProductStatus =
   | "DELISTED";
 export type OrderStatus =
   | "NEW"
+  | "ACCEPTED"
   | "PACKED"
+  | "OUT_FOR_DELIVERY"
   | "SHIPPED"
   | "DELIVERED"
   | "CANCELLED"

@@ -39,7 +39,9 @@ function StepLabel(step: number): string {
 function SellWithUsDrafts() {
   const drafts = useSellerDrafts();
   const [selected, setSelected] = useState<SellerDraftRecord | null>(null);
-  const rows = drafts.data ?? [];
+  // Guard the render: a gateway that answers with an envelope (or an error object) must show the
+  // empty state, never white-screen the console on `.map is not a function`.
+  const rows = Array.isArray(drafts.data) ? drafts.data : [];
 
   return (
     <div className="space-y-4">

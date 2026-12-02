@@ -51,9 +51,12 @@ export function sectorChip(sector?: Sector | null): string {
 export function orderStatusLabel(status: OrderStatus | string, sector?: Sector | null): string {
   switch (status) {
     case "NEW":
-      return sector === "FOOD" ? "Preparing" : "New";
+      return sector === "FOOD" ? "New" : "New";
+    case "ACCEPTED":
+      return sector === "FOOD" ? "Preparing" : "Accepted";
     case "PACKED":
       return sector === "FOOD" ? "Ready" : "Packed";
+    case "OUT_FOR_DELIVERY":
     case "SHIPPED":
       return "Out for delivery";
     case "DELIVERED":
