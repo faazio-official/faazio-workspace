@@ -214,6 +214,44 @@ func TestCampaignsEndpointServesCompiledList(t *testing.T) {
 	}
 }
 
+// Regression: the legacy /sdui/{home,mart,food,pharma} feeds embed live product rows (price, stock,
+// hasVariants), so their Cloudflare copy must never outlive the origin's Valkey entry. A two-hour
+// edge copy compiled before a variant backfill made a product lose its "Add ⌃" caret on the rail
+// while "View all" (live /products/batch) still had it.
+func TestFeedEdgeCacheBoundedToOriginTTL(t *testing.T) {
+	layouts := &fakeLayouts{version: 3, sections: []contracts.SduiSection{
+		{ID: "martEssentials", Title: "Daily Essentials", ProductIDs: []string{"gr-p3"}},
+	}}
+	products := fakeProducts{byID: map[string]contracts.Product{
+		"gr-p3": {ID: "gr-p3", Name: "Fresh Farm Whole Milk", Price: 65, HasVariants: true},
+	}}
+	r := newFeedRouter(t, layouts, products, fakeStores{})
+	for _, path := range []string{"/sdui/home", "/sdui/mart"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200 (body %s)", path, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("%s device Cache-Control = %q, want \"no-cache\"", path, got)
+		}
+		edge := rec.Header().Get("Cloudflare-CDN-Cache-Control")
+		for _, want := range []string{
+			"public",
+			fmt.Sprintf("max-age=%d", int(cache.TTLSdui.Seconds())),
+			"stale-while-revalidate=60",
+			fmt.Sprintf("stale-if-error=%d", edgecache.StaleIfErrorSeconds),
+		} {
+			if !strings.Contains(edge, want) {
+				t.Fatalf("%s edge directive %q missing from %q", path, want, edge)
+			}
+		}
+		if !strings.Contains(rec.Body.String(), `"hasVariants":true`) {
+			t.Fatalf("%s body lost hasVariants: %s", path, rec.Body.String())
+		}
+	}
+}
+
 const seedLayoutJSON = `{
   "schema_version": "1.2",
   "header_theme": {
