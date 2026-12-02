@@ -23,6 +23,12 @@ export interface QuickAddInput {
   hasVariants?: boolean;
 }
 
+/** One ticked add-on and how many of it the shopper wants. */
+export interface AddonSelection {
+  addon: DishAddon;
+  quantity: number;
+}
+
 interface AddonPrompt {
   item: QuickAddInput;
   addons: DishAddon[];
@@ -55,7 +61,10 @@ const cartVertical = (app?: AppBrand): 'FOOD' | 'MART' | 'PHARMA' | undefined =>
   app === 'FOOD' ? 'FOOD' : app === 'MART' ? 'MART' : app === 'PHARMA' ? 'PHARMA' : undefined;
 
 /** Add the line, then open the item's own vendor page — never a stand-in for it. */
-function commit(item: QuickAddInput, extra?: { addonIds?: string[]; addonPrice?: number; summary?: string }) {
+function commit(
+  item: QuickAddInput,
+  extra?: { addonIds?: string[]; addonPrice?: number; summary?: string; units?: number },
+) {
   void useCartStore.getState().addToCart(
     item.id,
     item.name,
@@ -66,6 +75,7 @@ function commit(item: QuickAddInput, extra?: { addonIds?: string[]; addonPrice?:
     extra?.addonPrice,
     extra?.summary,
     { app: cartVertical(item.app), storeId: item.storeId },
+    extra?.units ?? 1,
   );
   openVendor(item);
 }
@@ -131,7 +141,7 @@ export async function requestQuickAdd(item: QuickAddInput): Promise<void> {
 }
 
 /** Sheet confirmations: the chosen sibling SKU / add-on set is what lands in the cart. */
-export function confirmVariant(variant: ProductVariant): void {
+export function confirmVariant(variant: ProductVariant, quantity = 1): void {
   const prompt = useQuickAddStore.getState().variantPrompt;
   if (!prompt) return;
   useQuickAddStore.getState().setVariantPrompt(null);
@@ -142,18 +152,21 @@ export function confirmVariant(variant: ProductVariant): void {
       name: variant.label ? `${prompt.item.name} (${variant.label})` : prompt.item.name,
       price: variant.price,
     },
+    { units: Math.max(1, quantity) },
   );
 }
 
-export function confirmAddons(selected: DishAddon[]): void {
+export function confirmAddons(selected: AddonSelection[]): void {
   const prompt = useQuickAddStore.getState().addonPrompt;
   if (!prompt) return;
   useQuickAddStore.getState().setAddonPrompt(null);
-  const addonPrice = selected.reduce((sum, addon) => sum + addon.price, 0);
+  const addonPrice = selected.reduce((sum, l) => sum + l.addon.price * l.quantity, 0);
   commit(prompt.item, {
-    addonIds: selected.map((addon) => addon.id),
+    addonIds: selected.map((l) => l.addon.id),
     addonPrice,
-    summary: selected.map((addon) => addon.name).join(', '),
+    summary: selected
+      .map((l) => (l.quantity > 1 ? `${l.addon.name} ×${l.quantity}` : l.addon.name))
+      .join(', '),
   });
 }
 

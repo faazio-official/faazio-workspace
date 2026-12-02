@@ -30,12 +30,16 @@
    argument is a semantic `EnterpriseIcon` key (`dining`, `pharma`, `mart`, …) for screen-sourced
    items; server/catalog products still pass their legacy emoji, which `EnterpriseIcon` resolves
    through its alias table.
-2. **Food dish with approved add-ons:** the restaurant menu/profile "Add" first calls
-   `gateway.getDishAddons(venueId, dishId)` (`GET /venues/{venueId}/menu/{dishId}/addons`). If the
-   dish has no ACTIVE linked add-ons (or the read is offline) it adds directly, exactly as before.
-   Otherwise it opens `AddonPickerSheet` (multi-select, shows `name`, `groupName`, ₹ price). Confirming
-   calls `addToCart(id, name, price, emoji, restaurantId, addonIds, addonPrice, addonSummary)` so the
-   line carries the selected extras.
+2. **Options sheet.** Both pickers (`AddonPickerSheet` for food add-ons, `VariantPickerSheet` for
+   sibling size/pack SKUs) are multi-select with the same interaction: a row is chosen by its round
+   tick on the left; once ticked, its right edge turns into a **`− 1 +`** stepper so the same option
+   can be taken more than once. The footer is one **Add to cart** button carrying the live total;
+   there is no per-row add button. Confirming calls
+   `addToCart(id, name, price, emoji, restaurantId, addonIds, addonPrice, addonSummary, scope, units)`:
+   `addonPrice` is `Σ addon.price × quantity` and `addonSummary` reads `Milk ×2, Extra cheese`.
+   A food dish reads its add-ons from `gateway.getDishAddons(venueId, dishId)`
+   (`GET /venues/{venueId}/menu/{dishId}/addons`); no ACTIVE add-on (or an offline read) adds the
+   dish directly.
 3. The store optimistically updates the visible cart, including `addonPrice` in the line total.
 4. It awaits `gateway.addToCart(productId, qty, addonIds, addonPrice, addonSummary)` (`POST
    /cart/items`) or `gateway.updateCartItem(...)` (`PUT /cart/items`) for an existing line. The

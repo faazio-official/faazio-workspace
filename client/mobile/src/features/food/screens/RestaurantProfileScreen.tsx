@@ -38,6 +38,7 @@ import MenuJumpSheet from '../components/MenuJumpSheet';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
+import type { AddonSelection } from '@/services/quickAdd';
 import { foodTheme } from '../constants/theme';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
 import type { SpecialDish } from '@data/types';
@@ -237,17 +238,19 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   );
 
   const confirmAddons = useCallback(
-    (selected: DishAddon[]) => {
+    (selected: AddonSelection[]) => {
       if (!picker) return;
-      const addonPrice = selected.reduce((sum, a) => sum + a.price, 0);
-      const addonSummary = selected.map((a) => a.name).join(', ');
+      const addonPrice = selected.reduce((sum, l) => sum + l.addon.price * l.quantity, 0);
+      const addonSummary = selected
+        .map((l) => (l.quantity > 1 ? `${l.addon.name} ×${l.quantity}` : l.addon.name))
+        .join(', ');
       void addToCart(
         picker.dish.id,
         picker.dish.dishName,
         picker.dish.price,
         'dining',
         restaurant.id,
-        selected.map((a) => a.id),
+        selected.map((l) => l.addon.id),
         addonPrice,
         addonSummary,
         { app: 'FOOD', storeId: restaurant.id },

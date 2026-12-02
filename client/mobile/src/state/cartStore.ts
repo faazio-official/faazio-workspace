@@ -66,6 +66,8 @@ interface CartState {
      * resolves it from the catalog; guests have no server line, so this is their only scope.
      */
     scope?: { app?: CartCategory; storeId?: string },
+    /** Units added in this call (a quantity chosen in an options sheet). Defaults to 1. */
+    units?: number,
   ) => Promise<void>;
   removeFromCart: (itemId: string) => Promise<void>;
   updateQuantity: (itemId: string, delta: number) => Promise<void>;
@@ -150,10 +152,12 @@ export const useCartStore = create<CartState>()((set, get) => ({
     addonPrice,
     addonSummary,
     scope,
+    units = 1,
   ) => {
+    const add = Math.max(1, Math.floor(units));
     const prev = get().cart;
     const existing = prev.find((i) => i.id === id);
-    const nextQty = (existing?.quantity ?? 0) + 1;
+    const nextQty = (existing?.quantity ?? 0) + add;
     const nextCart = existing
       ? prev.map((i) =>
           i.id === id
@@ -177,7 +181,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
             id,
             name,
             price,
-            quantity: 1,
+            quantity: add,
             emoji,
             restaurantId,
             category: scope?.app,
@@ -197,7 +201,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       // must send its next total — otherwise re-adding an item would reset it to 1.
       const written = existing
         ? await gateway.updateCartItem(id, nextQty, addonIds, addonPrice, addonSummary)
-        : await gateway.addToCart(id, 1, addonIds, addonPrice, addonSummary);
+        : await gateway.addToCart(id, add, addonIds, addonPrice, addonSummary);
       adoptServerScope(set, written.items);
       void gateway.trackEvent(id, 'cart_add').catch(() => {});
     } catch {

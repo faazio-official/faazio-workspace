@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -75,9 +78,17 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	h.writeFeed(w, r, "food", sections, version)
 }
 
-// writeFeed emits the compiled feed with its version-derived ETag and answers If-None-Match with a
-// 304. A publish bump turns repeat polls into 304s.
+// writeFeed emits the compiled feed with the layout version in its ETag (writeJSON) and answers
+// If-None-Match with a 304.
+//
+// The edge copy is bounded to the origin's own TTL (cache.TTLSdui). The body is a snapshot of live
+// rows, so the edge must never outlive the Valkey entry it was compiled from; `/sdui/home` used to
+// come back from a two-hour Cloudflare copy while `/sdui/mart` was uncached, which is exactly why the
+// same product showed a caret in "View all" and none on the rail. A bare DB backfill (an owner or a
+// sibling SKU added without a publish) still leaves the version alone, so the bound TTL — not the
+// ETag — is what bounds that staleness.
 func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64) {
+	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
 	h.writeJSON(w, r, tag, sections, version)
 }
 
