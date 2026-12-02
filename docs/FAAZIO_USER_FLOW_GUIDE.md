@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.111 |
+| Version | 1.114 |
 | Date | 2 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -184,7 +184,7 @@ account does not already have one**.
 
 ```mermaid
 flowchart TD
-  PHONE["Enter mobile number<br/>+91"] -->|"Send code"| OTP["Enter 6-digit SMS code"]
+  PHONE["Enter mobile number<br/>+91 · 10 digits max<br/>live n/10 counter"] -->|"Send code"| OTP["Enter 6-digit SMS code"]
   PHONE -.->|"Tap a recent number"| PHONE
   PHONE -.->|"Skip"| LOCATION["Location picker"]
   OTP -.->|"Skip"| LOCATION
@@ -201,7 +201,7 @@ flowchart TD
 
 | Screen | Button / control | Action |
 |---|---|---|
-| Phone step | Country code **+91**, number field + **Send code** | Send SMS OTP |
+| Phone step | Country code **+91**, number field (digits only, hard-capped at 10, live **n/10** counter) + **Send code** | Send SMS OTP |
 | Phone step | Recent-number chip | Pre-fill a previously used number |
 | OTP step | 6-digit input + **Verify** | Verify code; existing name → sign in, new account → name step |
 | Name step (new accounts only) | Name field + **Continue** | Save the name and finish sign-in |
@@ -1475,7 +1475,7 @@ flowchart LR
 | # | Screen | Buttons / controls you can tap |
 |---|---|---|
 | 1 | Onboarding | Next, Skip (→ Login phone step), Get Started (→ Login) |
-| 2 | Login — phone | +91, number field, Send code, recent-number chip, **Skip** (→ Location), X (when pushed) |
+| 2 | Login — phone | +91, number field (digits only, 10 max, live n/10 counter), Send code, recent-number chip, **Skip** (→ Location), X (when pushed) |
 | 3 | Login — OTP | 6-digit input, Verify, Resend, **Skip** (→ Location) |
 | 4 | Login — name (new accounts only) | Name field, Continue |
 | 5 | Language | English, Tamil, Continue |
@@ -1600,6 +1600,9 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.114 | 2 Dec 2026 | **The variant sheet drops the tick: Add sits beside each price and becomes `− 1 +`.** `VariantPickerSheet` no longer selects a row with a round tick. Every row shows its price at the right edge with an **Add** button next to it; tapping Add turns that spot into a `− 1 +` stepper for that SKU (down to 0 returns the Add). Shoppers can therefore take several sibling sizes/packs and several of each in one pass. `confirmVariant` becomes `confirmVariants(selections)` — each chosen SKU lands as its own cart line with its own unit count, then the vendor page opens once. `AddonPickerSheet` keeps its tick + stepper. No route changed. |
+| 1.113 | 2 Dec 2026 | **The login phone field hard-stops at 10 digits.** The number input now takes digits only and refuses an 11th digit (typed or pasted), shows a live **n/10** counter at the right edge of the field, and guides inline: "N more digits to go", then a danger border plus "That number doesn't look right…" once 10 digits fail `isValidPhone`. A pasted `+91 98765 43210` normalises to the 10-digit national part. **Send code** stays disabled until the number is valid. No route changed. |
+| 1.112 | 2 Dec 2026 | **The "Add ⌃" caret and option sheet now reach the Home/Mart rows the first backfill missed.** Migration `0171` only grouped products that already had a `store_id`; `0175` assigned the remaining owners later, so the Home **Daily Essentials** cards (`md-1`…`md-6`, e.g. Organic Whole Milk), vendor-page recommendations and other size-bearing MART lines still reported `hasVariants = false` while Sponsored picks (already owned) showed the caret. `0176_variant_backfill_mart_after_ownership.sql` re-runs the stated-size rule for those 22 rows, so their Add pill reads **Add ⌃** and opens the same variant sheet as every other pack. No screen, route or button was added or removed. |
 | 1.111 | 2 Dec 2026 | **The options sheet takes quantities: tick a row, then `− 1 +`.** In both pickers — `AddonPickerSheet` (food add-ons) and `VariantPickerSheet` (sibling size/pack SKUs) — a chosen row keeps its round tick and its right edge becomes a `− 1 +` stepper, and the sheet has one **Add to cart** button in the footer carrying the running total instead of a per-row add. `addToCart` gains a trailing `units` argument so one tap can put N of the same line in the cart; `addonPrice` is `Σ price × quantity` and the cart line reads `Milk ×2`. The mart/home feed's edge copy is now bounded to the origin's own 300 s SDUI TTL, so a rail can no longer show a two-hour-old body (an item without the caret or its owner) while "View all" reads the live catalogue. No route changed. |
 | 1.110 | 2 Dec 2026 | **One Add path and one vendor page, everywhere.** Every Add that is not already inside the item's own page now goes through the single `requestQuickAdd` service and its one `QuickAddOverlay` at the app root: Home rails, Mart deals / daily essentials / deals landing / catalogue grids, pharma home and category rows, search rows, favourites and the product-detail related rail all ask for the sibling size or add-ons first, add the confirmed line, then open the owning page — vendor profile (`SubApp` with `initialVendorStoreId`), restaurant profile (`FoodApp` → `RestaurantProfile`), or medical shop (`MedicalShopDetails`). The duplicate vendor page (`SubApp` vendor profile route + `VendorDetailScreen`) is removed, so a vendor can no longer open as a near-copy of its profile; already being on that vendor's page no longer pushes a second one. Restaurant menu/profile keep their inline add-ons since they are the item's own page. | — and the scoped cart pill no longer hides previously-added items.** Home cards and food category/search dish rows run through a new `useQuickAdd` flow: a dish with real add-ons opens the add-on sheet, a product with sibling SKUs opens a new `VariantPickerSheet` (variants read from `GET /product/{id}`; a failed read adds the base item rather than inventing options), and only the confirmed line is added. After the add, Home opens the vendor / restaurant / medical page with the item preselected — restaurant menu scrolled to the dish (`focusDish`), vendor page and medical shop seeded with the item's category in their search (`initialQuery`, new param on `MedicalShopDetails`). Food category drill-in and Food home's **Today's Special** now land on the serving restaurant instead of staying put. Separately, the restaurant pill counts through `restaurantCartCount` (scope `FOOD` + `storeId`) instead of the legacy `restaurantId` tag, and every Mart/pharma/deal add now tags `storeId`, so a hydrated or previously-added line shows its pill without waiting for another add. |
 | 1.108 | 2 Dec 2026 | **A closed shop's Add is now black and disabled everywhere, never hidden.** Every product row returned by the gateway carries its selling store's `openTime`/`closeTime` (joined from `directory.stores`), so a card knows the shop is shut without a second read; the app registers both store and product windows in `storeHoursStore`. On Home, Mart, Food, Pharma, search, favourites and the product-detail footer, an item from a shop outside its hours keeps its **Add** pill in the layout but renders it black with a disabled a11y state (an existing stepper reads black and disabled too), and the item image is greyscaled. No route changed; the server still rejects the order with `409 store_closed`. |

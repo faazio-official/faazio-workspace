@@ -60,8 +60,8 @@ export const useQuickAddStore = create<QuickAddState>((set) => ({
 const cartVertical = (app?: AppBrand): 'FOOD' | 'MART' | 'PHARMA' | undefined =>
   app === 'FOOD' ? 'FOOD' : app === 'MART' ? 'MART' : app === 'PHARMA' ? 'PHARMA' : undefined;
 
-/** Add the line, then open the item's own vendor page — never a stand-in for it. */
-function commit(
+/** Put the line in the cart without navigating, so one prompt can commit several lines. */
+function addLine(
   item: QuickAddInput,
   extra?: { addonIds?: string[]; addonPrice?: number; summary?: string; units?: number },
 ) {
@@ -77,7 +77,6 @@ function commit(
     { app: cartVertical(item.app), storeId: item.storeId },
     extra?.units ?? 1,
   );
-  openVendor(item);
 }
 
 function openVendor(item: QuickAddInput) {
@@ -115,6 +114,15 @@ function openVendor(item: QuickAddInput) {
   nav.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: storeId });
 }
 
+/** Add the line, then open the item's own vendor page — never a stand-in for it. */
+function commit(
+  item: QuickAddInput,
+  extra?: { addonIds?: string[]; addonPrice?: number; summary?: string; units?: number },
+) {
+  addLine(item, extra);
+  openVendor(item);
+}
+
 /**
  * The single add path. Reads the item's real options from the gateway, prompts when it has any,
  * and commits immediately when it has none. A failed options read adds the base item — it never
@@ -140,20 +148,34 @@ export async function requestQuickAdd(item: QuickAddInput): Promise<void> {
   commit({ ...item, storeId });
 }
 
-/** Sheet confirmations: the chosen sibling SKU / add-on set is what lands in the cart. */
-export function confirmVariant(variant: ProductVariant, quantity = 1): void {
+/** One chosen sibling SKU and how many units of it. */
+export interface VariantSelection {
+  variant: ProductVariant;
+  quantity: number;
+}
+
+/**
+ * Sheet confirmation: every chosen sibling SKU lands as its own cart line with its own quantity,
+ * then the vendor page opens once — so a 500 ml + two 1 L adds in a single pass.
+ */
+export function confirmVariants(selections: VariantSelection[]): void {
   const prompt = useQuickAddStore.getState().variantPrompt;
   if (!prompt) return;
   useQuickAddStore.getState().setVariantPrompt(null);
-  commit(
-    {
-      ...prompt.item,
-      id: variant.id,
-      name: variant.label ? `${prompt.item.name} (${variant.label})` : prompt.item.name,
-      price: variant.price,
-    },
-    { units: Math.max(1, quantity) },
+  const lines = selections.filter((s) => s.quantity > 0);
+  if (lines.length === 0) return;
+  lines.forEach(({ variant, quantity }) =>
+    addLine(
+      {
+        ...prompt.item,
+        id: variant.id,
+        name: variant.label ? `${prompt.item.name} (${variant.label})` : prompt.item.name,
+        price: variant.price,
+      },
+      { units: Math.max(1, quantity) },
+    ),
   );
+  openVendor(prompt.item);
 }
 
 export function confirmAddons(selected: AddonSelection[]): void {

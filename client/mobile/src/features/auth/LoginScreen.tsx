@@ -131,6 +131,8 @@ const RESEND_COOLDOWN_S = 30;
 
 /** Matches the gateway's profile-name bound (`PUT /profile`), so a name never fails server-side. */
 const MAX_NAME_LENGTH = 80;
+/** Indian national number length. The field hard-stops here so a stray 11th digit can never be sent. */
+const MAX_PHONE_DIGITS = 10;
 
 /** Customer phone auth is India-only; the dial code is fixed, never user-selectable. */
 const COUNTRY_DIAL = '+91';
@@ -318,6 +320,9 @@ export function LoginScreen({ navigation, route }: Props) {
   const dial = COUNTRY_DIAL;
   const phoneE164 = toE164(phone);
   const phoneValid = isValidPhone(phone);
+  const phoneDigits = phone.length;
+  const phoneComplete = phoneDigits === MAX_PHONE_DIGITS;
+  const phoneShort = phoneDigits > 0 && !phoneValid;
 
   /**
    * After a session is stored: a guest-gate sign-in closes back to the browsing screen it was
@@ -563,8 +568,12 @@ export function LoginScreen({ navigation, route }: Props) {
   };
 
   const handlePhoneChange = (val: string) => {
-    const numericVal = val.replace(/\D/g, '').slice(0, 15);
-    setPhone(numericVal);
+    // Digits only, capped at the national length. A pasted "+91 98765 43210" or a trunk
+    // "0" prefix still resolves to the 10-digit national part instead of keeping 91.
+    let digits = val.replace(/\D/g, '');
+    if (digits.length > MAX_PHONE_DIGITS && digits.startsWith('91')) digits = digits.slice(2);
+    else if (digits.length > MAX_PHONE_DIGITS && digits.startsWith('0')) digits = digits.slice(1);
+    setPhone(digits.slice(0, MAX_PHONE_DIGITS));
     setPhoneError('');
   };
 
@@ -789,7 +798,13 @@ export function LoginScreen({ navigation, route }: Props) {
                 </View>
               ) : (
                 <View style={styles.stepBlock}>
-                  <View style={[styles.phoneInputRow, isPhoneFocused && styles.phoneInputRowFocused]}>
+                  <View
+                    style={[
+                      styles.phoneInputRow,
+                      isPhoneFocused && styles.phoneInputRowFocused,
+                      phoneComplete && !phoneValid && styles.phoneInputRowInvalid,
+                    ]}
+                  >
                     <AppText style={styles.countryCode}>{COUNTRY_DIAL}</AppText>
                     <View style={styles.separator} />
                     <AppTextInput
@@ -798,14 +813,40 @@ export function LoginScreen({ navigation, route }: Props) {
                       placeholder="Enter your mobile number"
                       placeholderTextColor={neutral.border}
                       keyboardType="phone-pad"
-                      maxLength={15}
+                      maxLength={MAX_PHONE_DIGITS}
                       value={phone}
                       onChangeText={handlePhoneChange}
                       onFocus={() => setIsPhoneFocused(true)}
                       onBlur={() => setIsPhoneFocused(false)}
                       accessibilityLabel="Mobile number"
+                      accessibilityHint={`10 digit number, ${phoneDigits} of ${MAX_PHONE_DIGITS} entered`}
                     />
+                    <View
+                      style={[styles.digitCounter, phoneComplete && styles.digitCounterComplete]}
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
+                    >
+                      <AppText
+                        style={[
+                          styles.digitCounterText,
+                          phoneComplete && phoneValid && styles.digitCounterTextComplete,
+                          phoneComplete && !phoneValid && styles.digitCounterTextInvalid,
+                        ]}
+                      >
+                        {phoneDigits}/{MAX_PHONE_DIGITS}
+                      </AppText>
+                    </View>
                   </View>
+
+                  {phoneShort ? (
+                    <AppText style={styles.phoneHint} accessibilityLiveRegion="polite">
+                      {phoneComplete
+                        ? 'That number doesn’t look right. Check the 10 digits and try again.'
+                        : `${MAX_PHONE_DIGITS - phoneDigits} more ${
+                            MAX_PHONE_DIGITS - phoneDigits === 1 ? 'digit' : 'digits'
+                          } to go`}
+                    </AppText>
+                  ) : null}
 
                   {recentPhones.length > 0 && phone.length === 0 ? (
                     <View style={styles.recentRow}>
@@ -1218,6 +1259,37 @@ const styles = StyleSheet.create({
   countryCode: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   separator: { width: 1, height: vs(16), backgroundColor: neutral.border, marginHorizontal: hs(10) },
   textInput: { flex: 1, fontSize: ms(14), fontWeight: '600', color: neutral.ink },
+  phoneInputRowInvalid: {
+    borderColor: semantic.danger,
+    shadowColor: semantic.danger,
+    shadowOpacity: 0.28,
+  },
+  digitCounter: {
+    minWidth: hs(46),
+    minHeight: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: hs(8),
+    borderRadius: ms(12),
+    backgroundColor: neutral.surfaceAlt,
+  },
+  digitCounterComplete: { backgroundColor: semanticTint.success },
+  digitCounterText: {
+    fontSize: ms(11),
+    fontWeight: '600',
+    color: neutral.inkMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  digitCounterTextComplete: { color: semantic.success },
+  digitCounterTextInvalid: { color: semantic.danger },
+  phoneHint: {
+    marginTop: SPACE.BLOCK,
+    fontSize: ms(12),
+    fontWeight: '600',
+    textAlign: 'center',
+    paddingHorizontal: hs(12),
+    color: 'rgba(255, 255, 255, 0.9)',
+  },
   recentRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

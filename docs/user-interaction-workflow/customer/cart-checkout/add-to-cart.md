@@ -31,10 +31,14 @@
    items; server/catalog products still pass their legacy emoji, which `EnterpriseIcon` resolves
    through its alias table.
 2. **Options sheet.** Both pickers (`AddonPickerSheet` for food add-ons, `VariantPickerSheet` for
-   sibling size/pack SKUs) are multi-select with the same interaction: a row is chosen by its round
-   tick on the left; once ticked, its right edge turns into a **`− 1 +`** stepper so the same option
-   can be taken more than once. The footer is one **Add to cart** button carrying the live total;
-   there is no per-row add button. Confirming calls
+   sibling size/pack SKUs) are multi-select, and each row carries its own add control:
+   - `VariantPickerSheet` has **no selection tick**. The row's price sits at its right edge with an
+     **Add** button beside it; tapping Add turns that button into a **`− 1 +`** stepper for that SKU
+     (decrementing to 0 returns it to Add). Several sibling SKUs — and several units of each — can be
+     filled in one pass, and the footer is one **Add to cart** button carrying the live total.
+   - `AddonPickerSheet` keeps its round tick on the left with a **`− 1 +`** stepper on the right.
+   Confirming the variant sheet commits every chosen SKU as its own cart line (with its own `units`)
+   and then opens the vendor page once. Confirming either sheet calls
    `addToCart(id, name, price, emoji, restaurantId, addonIds, addonPrice, addonSummary, scope, units)`:
    `addonPrice` is `Σ addon.price × quantity` and `addonSummary` reads `Milk ×2, Extra cheese`.
    A food dish reads its add-ons from `gateway.getDishAddons(venueId, dishId)`

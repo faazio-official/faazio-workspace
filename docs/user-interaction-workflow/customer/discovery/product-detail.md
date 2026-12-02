@@ -23,8 +23,9 @@
    the restaurant affordance resolves the public store via `getStore` +
    `storeProfileToFoodRestaurant` (hidden when the id is absent or the read fails). The PDP renders
    the brand above the title, the seller below, tappable variant chips (siblings from the detail
-   read — since the `0171`–`0174` backfill every size-bearing catalogue line has a sibling, so the
-   chips appear on grocery packs, medicine strips and dish servings, not only the three demo groups), MRP strike + % OFF (only when MRP > price), delivery ETA, an honest Offers card
+   read — since the `0171`–`0176` backfill every size-bearing catalogue line has a sibling, so the
+   chips appear on grocery packs, medicine strips and dish servings, not only the three demo groups;
+   `0176` covers the MART rows whose owner was only assigned after `0171` ran), MRP strike + % OFF (only when MRP > price), delivery ETA, an honest Offers card
    (`GET /coupons`, `store.offerTag`, the live festival discount), the veg mark (Mart/Food) or Rx
    banner (Pharma), description/highlights/ingredients, the legal-metrology **Product information**
    table from `attributes`, and a 5-star histogram with an interactive "Tap to rate" empty state.

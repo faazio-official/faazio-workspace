@@ -223,18 +223,25 @@ CREATE TABLE catalog.products (
 > through the portal's Pack size step.
 | `variant_group_id` / `variant_label` / `variant_order` | TEXT / TEXT / INT | var | grouped sibling SKUs (`0137`); siblings stay independent rows with their own price/stock | partial (`variant_group_id IS NOT NULL`) |
 
-> **Option coverage (`0171`–`0174`, live DB 2 Dec 2026):** only the three demo groups existed (milk,
+> **Option coverage (`0171`–`0176`, live DB 2 Dec 2026):** only the three demo groups existed (milk,
 > biryani, paracetamol — `seed/variant_demo_data.sql`), so the PDP option chips almost never showed.
-> `0171_variant_option_backfill.sql` groups the rest of the live catalogue — 317 groups / 636 rows:
-> a stated size (`200 g`, `1 L`, `30 tablets`, `1 serving`) gets the adjacent standard size (half at
-> 1 kg/1 L and above, double below; a count doubles; a dish serving becomes "Large", 2 servings), and
-> a `1 piece` row in a grocery/medicine category gets that category's standard pack from the
-> migration's `ladder` (a Milk Dairy line becomes `1 l` / `500 ml`). Price and MRP scale by the
-> quantity ratio and each sibling gets its own `inventory.stock` row copied from the base.
-> `0172`/`0173`/`0174` correct the first pass: the price ratio was inverted for larger siblings, pack
-> fields kept a stale `PIECE` on relabelled bases, and `l$` matched `ml` (a 250 ml line became a
-> "250 l" sibling). Siblings still appear as their own cards in list/search/store reads — they are
-> independent ACTIVE rows, exactly as the demo groups were.
+> `0171_variant_option_backfill.sql` groups the rest of the catalogue that had an owner at the time —
+> 317 groups / 636 rows: a stated size (`200 g`, `1 L`, `30 tablets`, `1 serving`) gets the adjacent
+> standard size (half at 1 kg/1 L and above, double below; a count doubles; a dish serving becomes
+> "Large", 2 servings), and a `1 piece` row in a grocery/medicine category gets that category's
+> standard pack from the migration's `ladder` (a Milk Dairy line becomes `1 l` / `500 ml`). Price and
+> MRP scale by the quantity ratio and each sibling gets its own `inventory.stock` row copied from
+> the base. `0172`/`0173`/`0174` correct the first pass: the price ratio was inverted for larger
+> siblings, pack fields kept a stale `PIECE` on relabelled bases, and `l$` matched `ml` (a 250 ml
+> line became a "250 l" sibling).
+> `0171` required `store_id` for the sibling's owner, but 210 rows were still ownerless then;
+> `0175_catalog_store_ownership.sql` assigned those owners afterwards. `0176_variant_backfill_mart_after_ownership.sql`
+> re-runs the stated-size rule for the MART rows the ordering missed (the Home `dealsOfDay` "Daily
+> Essentials" cards `md-1`…`md-6` plus other size-bearing lines) — 22 groups / 44 rows, taking the
+> live catalogue to **339 groups / 680 rows**. Without it the gateway reported `hasVariants = false`
+> for those cards, so their Add pill had no "⌃" and no option sheet, while rows that already had an
+> owner (e.g. Sponsored picks) did. Siblings still appear as their own cards in list/search/store
+> reads — they are independent ACTIVE rows, exactly as the demo groups were.
 | `gallery_keys` | TEXT[] | var | ordered extra image keys for the PDP carousel (`0137`); primary stays `image_key` | — |
 | `attributes` | JSONB | var | facets + PDP depth (`highlights`, `ingredients`, `legalMetrology`, `saltComposition`) — **not fetched by list/search reads** | GIN |
 | `review_reason` | TEXT | var | admin moderation note on a `REJECTED` listing, bounded to 500 bytes; cleared on approve/delist (`0087`) | — |

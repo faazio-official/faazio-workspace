@@ -28,6 +28,9 @@ never be mistaken for a Firebase token (distinct issuer/audience; see
    `hasName: false`). Customer validates with
    `toE164` / `isValidPhone`; delivery uses its local `validPhone` check. Both phone steps
    auto-focus the field and surface device-local **recent numbers** as suggestions. The customer
+   field takes digits only, hard-caps at **10** (typed or pasted, `MAX_PHONE_DIGITS`), shows a live
+   `n/10` counter and inline too-short / not-valid guidance, and normalises a pasted `+91…` or
+   `0…` number to its 10-digit national part. The customer
    screen sends **only** on an explicit "Send code" tap (no auto-send while typing); delivery keeps
    its auto-send after the 10th digit with the explicit button as well.
 2. `signInWithPhoneNumber` sends the SMS; the screen enters OTP mode and starts a **30 s resend

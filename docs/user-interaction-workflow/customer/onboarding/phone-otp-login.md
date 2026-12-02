@@ -17,6 +17,18 @@ skip.
 1. **Phone.** A fixed `+91` (India) dial code + phone field — the country is not user-selectable.
    `toE164`/`isValidPhone` validate the number locally. The phone field auto-focuses and shows
    device-local **recent numbers** (tappable suggestions) when empty.
+   - **10-digit cap.** The field accepts digits only and hard-stops at 10 (`maxLength` +
+     `MAX_PHONE_DIGITS` in the change handler), so an 11th digit can never be typed or pasted.
+     A pasted `+91 98765 43210` or a `0`-prefixed trunk number is normalised to its 10-digit
+     national part instead of being truncated to `9198765432`.
+   - A **live `n/10` counter** sits at the right edge of the field (tabular numerals, green at
+     10, danger-coloured when the 10 digits are not a valid number).
+   - **Inline guidance** under the field while the number is invalid: "N more digits to go"; once
+     all 10 are typed but `isValidPhone` fails, the row shows a danger border and "That number
+     doesn't look right. Check the 10 digits and try again."
+   - The counter is decorative for screen readers (`accessibilityElementsHidden`); the field's
+     `accessibilityHint` announces "10 digit number, n of 10 entered" and the guidance line is a
+     polite live region.
 2. An OTP is requested **only** when the user taps "Send code" — there is no auto-send while
    typing, so a half-typed number can never burn an SMS. The button is disabled until the number
    passes `isValidPhone`. Firebase `signInWithPhoneNumber` sends the SMS; the screen advances to

@@ -3,7 +3,7 @@ import AddonPickerSheet from '@/features/food/components/AddonPickerSheet';
 import VariantPickerSheet from '@/components/shared/VariantPickerSheet';
 import {
   confirmAddons,
-  confirmVariant,
+  confirmVariants,
   useQuickAddStore,
 } from '@/services/quickAdd';
 
@@ -32,7 +32,7 @@ export default function QuickAddOverlay() {
         productName={variantPrompt?.item.name ?? ''}
         variants={variantPrompt?.variants ?? []}
         onClose={() => clearVariants(null)}
-        onConfirm={confirmVariant}
+        onConfirm={confirmVariants}
       />
     </>
   );
