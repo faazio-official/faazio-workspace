@@ -214,6 +214,8 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/seller-drafts", h.listDrafts)
+		// Dismiss a dead lead: the applicant never signed back in, so only an admin can clear the row.
+		g.Delete("/seller-drafts/{userId}", h.dismissDraft)
 	})
 
 	// Public "Sell with us" enquiry. Public by design (the page is open to visitors). It creates a

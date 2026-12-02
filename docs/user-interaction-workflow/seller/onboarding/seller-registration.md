@@ -262,6 +262,16 @@ form clears the row (`DELETE /seller-drafts/me`, migration `0164`). The board's 
 `GET /seller-drafts` and answers a **bare JSON array** (no envelope); the portal renders the empty
 state if the payload is not an array instead of failing the render.
 
+The board reads the app's **two** wizard steps, not a longer rail: `1 · Business account (owner,
+shop & address)` and `2 · Licence, bank & passbook`. Rows untouched for more than 14 days carry a
+**Stale** badge, phone numbers are masked (first three and last two digits) in both the row and the
+dialog, and the dialog's **Dismiss draft** action calls `DELETE /seller-drafts/{userId}`
+(superadmin-only) to clear a lead that will not come back — it removes the autosave only, never the
+account or the application. The read excludes any account whose application is not `REJECTED`, so a
+submitted applicant whose post-submit clear failed (offline, transient) cannot sit on the board
+forever; a rejected applicant is kept because the form reopens for them. Signed-out visitors never
+mirror a row, so their starts do not reach the board.
+
 ## Linked docs
 
 - `docs/architecture/mobile-app.md` (seller onboarding)

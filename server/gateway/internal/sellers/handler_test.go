@@ -512,6 +512,22 @@ func TestSubUserOwnerOnlyAndAcceptValidation(t *testing.T) {
 // TestListDraftsReturnsBareArray pins the wire contract of GET /seller-drafts: a bare JSON array,
 // because the superadmin console (useSellerDrafts) types it as SellerDraftRecord[] and maps it
 // directly. An {items:[...]} envelope here white-screens the console (`.map is not a function`).
+// TestDismissDraftIsSuperadminOnly pins that the console's dismiss action is not reachable by a
+// seller (or any non-superadmin) account: DELETE /seller-drafts/{userId} removes another person's
+// draft, so the role gate — not the UI — has to hold.
+func TestDismissDraftIsSuperadminOnly(t *testing.T) {
+	// The role gate rejects before the repo is touched, so this runs with no database.
+	h := handlerRouter(t, nil)
+
+	for _, role := range []string{"SELLER", "CUSTOMER", "DELIVERY_PARTNER"} {
+		rec := do(t, h, http.MethodDelete, "/seller-drafts/some-user-id", "",
+			map[string]string{"X-Dev-Role": role})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("role %s delete draft = %d, want 403", role, rec.Code)
+		}
+	}
+}
+
 func TestListDraftsReturnsBareArray(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := handlerRouter(t, pool)

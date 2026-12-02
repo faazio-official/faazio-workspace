@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
@@ -98,6 +100,26 @@ func (h *Handler) listDrafts(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, items)
 }
 
+// dismissDraft clears another account's draft from the superadmin console (a dead lead the applicant
+// will not return to). Scoped to the superadmin group; never exposes the applicant's data back.
+func (h *Handler) dismissDraft(w http.ResponseWriter, r *http.Request) {
+	userID := strings.TrimSpace(chi.URLParam(r, "userId"))
+	if userID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_request", "a draft account id is required")
+		return
+	}
+	removed, err := h.repo.DeleteDraftForUser(r.Context(), userID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "draft_unavailable", "draft unavailable")
+		return
+	}
+	if !removed {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no draft for that account")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // clampText trims and bounds a free-text draft field (single line, no control noise).
 func clampText(v string, max int) string {
 	v = strings.TrimSpace(v)
@@ -135,7 +157,23 @@ func (r *Repo) DeleteDraft(ctx context.Context, userID string) error {
 	return err
 }
 
-// ListDrafts returns in-progress drafts, newest first (superadmin console).
+// DeleteDraftForUser removes any account's draft. Superadmin dismiss of a dead lead: the applicant
+// never signed back in, so nobody else can clear the row.
+func (r *Repo) DeleteDraftForUser(ctx context.Context, userID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `delete from sellers.drafts where user_id = $1`, userID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ListDrafts returns in-progress drafts, newest first (superadmin console). Drafts whose account has
+// already submitted an application are excluded: the submit path clears the row, but a clear that
+// failed (offline, transient) would otherwise leave a submitted applicant on the drop-off board
+// forever. REJECTED applicants are kept — the form reopens for them, so their draft is live again.
 func (r *Repo) ListDrafts(ctx context.Context, limit int) ([]Draft, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("sellers: database not configured")
@@ -144,9 +182,15 @@ func (r *Repo) ListDrafts(ctx context.Context, limit int) ([]Draft, error) {
 		limit = 200
 	}
 	rows, err := r.pool.Query(ctx, `
-		select user_id, owner_name, contact_phone, shop_name, step, updated_at
-		  from sellers.drafts
-		 order by updated_at desc
+		select d.user_id, d.owner_name, d.contact_phone, d.shop_name, d.step, d.updated_at
+		  from sellers.drafts d
+		 where not exists (
+		         select 1
+		           from sellers.sellers s
+		          where s.user_id = d.user_id
+		            and s.status <> 'REJECTED'
+		       )
+		 order by d.updated_at desc
 		 limit $1`, limit)
 	if err != nil {
 		return nil, err

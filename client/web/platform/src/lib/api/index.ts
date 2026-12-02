@@ -312,6 +312,14 @@ export async function deleteAppConfig(key: string): Promise<void> {
   await remote.delete(`/admin/app-config/${encodeURIComponent(key)}`);
 }
 
+/**
+ * Superadmin-only: dismiss a dead "Sell with us" draft (DELETE /seller-drafts/{userId}). The row is
+ * the applicant's own autosave, cleared on submit by the app — this is for leads that never return.
+ */
+export async function dismissSellerDraft(userId: string): Promise<void> {
+  await remote.delete(`/seller-drafts/${encodeURIComponent(userId)}`);
+}
+
 /** The single delivery UPI QR (public — shown to riders so a COD customer can pay). */
 export async function getDeliveryUpipQr(): Promise<{ qrUrl: string; assetId?: string }> {
   return remote.get<{ qrUrl: string; assetId?: string }>("/app-config/delivery-upi-qr");
