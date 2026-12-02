@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addText: { fontSize: ms(12), fontWeight: '700', color: neutral.card },
+  addText: { fontSize: ms(12), fontWeight: '600', color: neutral.card },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
