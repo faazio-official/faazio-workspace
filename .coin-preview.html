@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>Faazio coin button</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#f3f4f6;padding:24px;display:grid;gap:18px}
+  .row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px}
+  .bar{flex:1;max-width:300px;height:44px;border-radius:22px;background:#fff;display:flex;align-items:center;gap:10px;padding:0 16px;color:#8a94a6;font-size:15px}
+  .tile{position:relative;border-radius:14px;background:#08264E;border:1px solid rgba(255,255,255,.28);
+    box-shadow:0 2px 6px rgba(8,38,78,.24);display:grid;place-items:center}
+  h3{font:600 13px system-ui;margin:0 0 6px;color:#374151;letter-spacing:.02em}
+</style>
+<div>
+  <h3>Hub home — Faazio Blue #1627E9</h3>
+  <div class="row" style="background:#1627E9">
+    <div class="bar">Search for food, groceries or more...</div>
+    <div class="tile" style="width:44px;height:44px" id="a"></div>
+  </div>
+</div>
+<div>
+  <h3>Food home — white header</h3>
+  <div class="row" style="background:#fff;border:1px solid #ececec">
+    <div class="bar" style="background:#F3F4F6">Search for dishes or restaurants</div>
+    <div class="tile" style="width:42px;height:42px" id="b"></div>
+  </div>
+</div>
+<div>
+  <h3>Mart home — header gradient #FFC107 → #FFD75E</h3>
+  <div class="row" style="background:linear-gradient(90deg,#FFC107,#FFD75E)">
+    <div class="bar">Search for groceries or more</div>
+    <div class="tile" style="width:40px;height:40px" id="c"></div>
+  </div>
+</div>
+<div>
+  <h3>Pharma home — teal header #14B8A6 → #5EEAD4</h3>
+  <div class="row" style="background:linear-gradient(90deg,#14B8A6,#5EEAD4)">
+    <div class="bar">Search medicines or more</div>
+    <div class="tile" style="width:40px;height:40px" id="d"></div>
+  </div>
+</div>
+<script>
+function art(size){
+  return `<svg width="${size}" height="${size}" viewBox="0 0 44 44">
+    <defs><radialGradient id="g${size}" cx=".36" cy=".3" r=".85">
+      <stop offset="0" stop-color="#FFD75E"/><stop offset=".55" stop-color="#FFC107"/><stop offset="1" stop-color="#614902"/>
+    </radialGradient></defs>
+    <circle cx="22" cy="22" r="13.2" fill="#051A35" opacity=".55"/>
+    <circle cx="22" cy="22" r="13.2" fill="#614902"/>
+    <circle cx="22" cy="22" r="12.1" fill="url(#g${size})" stroke="#FFD75E" stroke-width=".8"/>
+    <text x="22" y="27.2" font-size="14.5" font-weight="700" fill="#614902" text-anchor="middle" font-family="system-ui">₹</text>
+    <circle cx="33.4" cy="9.6" r="1.5" fill="#FFD75E"/>
+    <circle cx="30.2" cy="34.6" r="1.1" fill="#FFC107" opacity=".7"/>
+  </svg>`;
+}
+for (const [id,s] of [['a',44],['b',42],['c',40],['d',40]]) document.getElementById(id).innerHTML = art(s);
+</script>
