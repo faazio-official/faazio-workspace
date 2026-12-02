@@ -138,7 +138,7 @@ func (h *Handler) voice(w http.ResponseWriter, r *http.Request) {
 	if len(products) == 0 {
 		// Admin-visible miss log, kept entirely in Valkey so an empty spoken query
 		// never writes to Postgres.
-		voice.RecordMiss(r.Context(), h.cache, candidates[0])
+		recordVoiceMiss(r.Context(), h.cache, candidates[0])
 	}
 	h.cache.SetJSON(r.Context(), key, products, cache.TTLVoiceSearch)
 	httpx.JSON(w, http.StatusOK, products)
@@ -151,7 +151,27 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-const voiceRequestsPerMinute = 30
+const (
+	voiceRequestsPerMinute = 30
+	maxVoiceMissTermBytes  = 120
+)
+
+// recordVoiceMiss records an empty-result voice query for the admin "top missed
+// voice words" report. Best-effort; a disabled cache is a no-op.
+func recordVoiceMiss(ctx context.Context, c *cache.Cache, term string) {
+	if c == nil {
+		return
+	}
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return
+	}
+	r := []rune(term)
+	for len(string(r)) > maxVoiceMissTermBytes {
+		r = r[:len(r)-1]
+	}
+	c.HIncrBy(ctx, cache.VoiceMissKey(), string(r), cache.TTLVoiceMiss)
+}
 
 // voiceRateLimited increments a per-IP, per-minute Valkey counter. The IP is
 // hashed so no address is stored, and the key rolls over every minute.

@@ -18,7 +18,7 @@ func TestContextOf(t *testing.T) {
 }
 
 func TestSpecialContexts(t *testing.T) {
-	for _, ctx := range []string{"server", "platform", "contracts"} {
+	for _, ctx := range []string{"server", "platform", "contracts", "geo", "pricing", "voice"} {
 		if !special[ctx] {
 			t.Errorf("expected %q to be exempt from the sibling-import rule", ctx)
 		}

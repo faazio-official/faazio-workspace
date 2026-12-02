@@ -9,14 +9,11 @@
 package voice
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"strings"
 	"sync"
 	"unicode"
-
-	"github.com/faazio/server/gateway/internal/platform/cache"
 )
 
 //go:embed food_phonetics.json
@@ -196,29 +193,7 @@ func cleanQuery(raw string) string {
 	return strings.Join(kept, " ")
 }
 
-// CacheKey builds the Valkey key for a voice result. The candidates are hashed
-// under the existing search namespace so the taxonomy/version prefix is shared.
-func CacheKey(candidates ...string) string {
-	return cache.VoiceQuery(candidates...)
-}
-
-// RecordMiss records an empty-result query for the admin "top missed voice
-// words" report. Best-effort; a disabled cache is a no-op.
-func RecordMiss(ctx context.Context, c *cache.Cache, term string) {
-	if c == nil {
-		return
-	}
-	term = strings.TrimSpace(term)
-	if term == "" {
-		return
-	}
-	c.HIncrBy(ctx, cache.VoiceMissKey(), truncateRunes(term, maxMissTermBytes), cache.TTLVoiceMiss)
-}
-
-const (
-	maxAliasesBytes  = 1600
-	maxMissTermBytes = 120
-)
+const maxAliasesBytes = 1600
 
 // textFields splits on whitespace and Unicode punctuation, returning lowercase
 // tokens. Native-script words are preserved; punctuation is dropped.
