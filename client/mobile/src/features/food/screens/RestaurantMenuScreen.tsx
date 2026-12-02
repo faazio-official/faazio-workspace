@@ -23,6 +23,7 @@ import { dishToProduct } from '@data/food/specials';
 import { useRestaurantMenu } from '../hooks/useRestaurantMenu';
 import { dishMatches } from '../utils/dietFilter';
 import { useCartStore } from '@/state/cartStore';
+import { restaurantCartCount as restaurantCartCountOf } from '@/utils/cartScope';
 import type { DietFilter } from '@/state/foodFilterStore';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'RestaurantMenu'>;
@@ -54,9 +55,7 @@ export function RestaurantMenuScreen({ navigation, route }: Props) {
    * Primitive selector: the screen repaints only when this restaurant's total changes. Each row
    * reads its own line (`MenuItemRow` → `useCartLineQuantity`), so one tap never re-renders the menu.
    */
-  const restaurantCartCount = useCartStore((s) =>
-    s.cart.reduce((acc, i) => (i.restaurantId === restaurant.id ? acc + i.quantity : acc), 0),
-  );
+  const restaurantCartCount = useCartStore((s) => restaurantCartCountOf(s.cart, restaurant.id));
   const dishQuantity = useCallback((id: string) => {
     const line = useCartStore.getState().cart.find((i) => i.id === id);
     return line?.quantity ?? 0;

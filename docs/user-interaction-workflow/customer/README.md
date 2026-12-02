@@ -4,7 +4,7 @@
 **Entry:** `client/mobile/index.js` → `App.tsx` → `src/navigation/AppNavigator.tsx`
 **Root routes:** `Onboarding`, `Login`, `LanguageSelection`, `Location`, `MainTabs` (`Home`,
 `Favourites`, `Cart`, `You`), `SubApp`, `FoodApp` (`FoodStack`), `ProductDetail`, `Search`,
-`Cart`, `CategoryDrillIn`, `VendorDetails`, `DealsLanding`, `MyOrders`, `OrderDetails`,
+`Cart`, `CategoryDrillIn`, `SubApp` vendor profile, `DealsLanding`, `MyOrders`, `OrderDetails`,
 `Notifications`, `SavedAddresses`, `UserDetails`, `FaazioRewards`, `PrescriptionFlow`,
 `MedicalShopDetails`, `BloodDonor*`, `SellWithUs`, `SellerRequests`, `SellerRequestDetail`,
 `SellerPlatformFeeRequest`, `FeeChangeRequests`, `RateVendor`, `DeleteAccount`,
@@ -32,7 +32,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Onboarding | Service-area gate | App-level `ServiceAreaBlockedPage` (no route) | [service-area-gate.md](./onboarding/service-area-gate.md) |
 | Home | SDUI home feed | `MainTabs` → `Home` (`features/home/HomeTabScreen.tsx`) | [home/index.md](./home/index.md) · [home-feed.md](./home/home-feed.md) |
 | Home | Sponsored rail | Home sections | [sponsored-rail.md](./home/sponsored-rail.md) |
-| Discovery | Mart / Food / Pharma browse | `SubApp`, `FoodApp`, `CategoryDrillIn`, `VendorDetails` | [discovery/index.md](./discovery/index.md) · [store-drillin.md](./discovery/store-drillin.md) |
+| Discovery | Mart / Food / Pharma browse | `SubApp`, `FoodApp`, `CategoryDrillIn`, `SubApp` vendor profile | [discovery/index.md](./discovery/index.md) · [store-drillin.md](./discovery/store-drillin.md) |
 | Discovery | Food search | `FoodApp` → `Search` (`FoodSearchScreen`) | [discovery/food-search.md](./discovery/food-search.md) |
 | Discovery | SDUI banner hero (Home / Mart / Food / Pharma) | `Home` · `Mart` · `FoodApp` → `FoodHome` · `Pharma` | [discovery/food-sdui-hero.md](./discovery/food-sdui-hero.md) |
 | Discovery | Food category rail + drill-in | `FoodApp` → `FoodHome` → `FoodCategoryDrillIn` | [discovery/food-categories.md](./discovery/food-categories.md) |

@@ -1,7 +1,7 @@
 # Customer discovery — domain index
 
 **Status:** Shipped (Mart/Food/Pharma read from the gateway; authored data is offline-shell only)
-**Routes:** `SubApp` (Mart/Pharma), `FoodApp` (`FoodStack`), `CategoryDrillIn`, `VendorDetails`,
+**Routes:** `SubApp` (Mart/Pharma), `FoodApp` (`FoodStack`), `CategoryDrillIn`, `SubApp` vendor profile,
 `ProductDetail`, `Search`, `DealsLanding`, `MedicalShopDetails`
 **Trigger:** Home launcher, search, category rail, deal card, or deep link.
 
@@ -20,21 +20,24 @@
 
 | Sub-app | Entry | Primary screens |
 |---|---|---|
-| Mart | Home → `SubApp` `FA_MART` | `FaMartScreen`, `CategoryDrillIn`, `VendorDetails`, `ProductDetail`, `DealsLanding` |
+| Mart | Home → `SubApp` `FA_MART` | `FaMartScreen`, `CategoryDrillIn`, `SubApp` vendor profile, `ProductDetail`, `DealsLanding` |
 | Food | Home → `FoodApp` (`FoodStack`) | `FoodHome`, `Search`, `RestaurantProfile`, `RestaurantOffers`, `RestaurantMenu` |
 | Pharma | Home → `SubApp` `PHARMA` | `PharmaScreen`, `MedicalShopDetails`, `PrescriptionFlow`, `ProductDetail` |
+
+All three sub-app headers (and the Home hub) end their search row with the shared
+**`FaazioCoinButton`** — a navy token tile with the gold ₹ coin that opens `FaazioRewards`.
 
 ## State
 
 - `useCartStore` — add-to-cart.
 - **Home-feed Add opens the store:** on the Home hub, Mart home, Food home (Today's Special) and
   Pharma home, tapping a card's **Add** increments the line to **1** and then opens that item's own
-  `VendorDetails` / `RestaurantProfile` / `MedicalShopDetails`, resolved from the row's `storeId`
+  `SubApp` vendor profile / `RestaurantProfile` / `MedicalShopDetails`, resolved from the row's `storeId`
   (`MartDeal`/`MartEssential`/`PharmaPopularMedicine` now carry it). Rows without a store id stay a
   safe no-op. In Mart only, that store opens as the same in-wrapper `VendorProfileView` drill-in a
   vendor card opens (2026-12-02): `FaMartScreen`'s `openVendorProfile` hands the nearby-vendors entry
   from the feed to the wrapper's `onVendorPress` when the rail carries that store; a store outside
-  the rail pushes `VendorDetails` directly, with `warmVendor(storeId)` prefetching its store row and
+  the rail pushes `SubApp` vendor profile directly, with `warmVendor(storeId)` prefetching its store row and
   inventory first so the page does not open empty. Deals of the Day, Daily Essentials and Sponsored
   Showcase adds all take that path.
 - `useFavoriteStore` — favourites.

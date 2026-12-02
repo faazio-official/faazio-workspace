@@ -9,6 +9,8 @@ interface MartDealCardProps {
   originalPrice?: number;
   /** Pack size shown in the pill on the image's bottom-left (e.g. "500 g", "Pack of 6"). */
   unit?: string;
+  /** The item has sibling size/pack SKUs; its Add pill reads "Add ⌃". */
+  hasOptions?: boolean;
   width?: number;
   quantity?: number;
   onPress?: () => void;
@@ -28,6 +30,7 @@ const MartDealCard = memo(function MartDealCard({
   price,
   originalPrice,
   unit,
+  hasOptions = false,
   width,
   quantity = 0,
   onPress,
@@ -48,8 +51,9 @@ const MartDealCard = memo(function MartDealCard({
         app: 'MART',
         category: 'mart',
         unit,
+        ...(hasOptions ? { hasVariants: true } : {}),
       }) satisfies Product,
-    [image, name, price, unit],
+    [image, name, price, unit, hasOptions],
   );
 
   return (

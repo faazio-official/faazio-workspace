@@ -8,6 +8,7 @@ import type { PharmaQuickReorderItem } from '../../../types';
 import { PHARMA_GREY, PHARMA_INK } from '@/theme/pharmaTokens';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 
 interface QuickReorderCardProps {
   item: PharmaQuickReorderItem;
@@ -30,6 +31,8 @@ const QuickReorderCard = memo(function QuickReorderCard({
 }: QuickReorderCardProps) {
   const language = useLanguageStore((s) => s.language);
   const name = localizedName(item, language);
+  // Active hours (0155): a closed medical store's Add reads black and stays disabled.
+  const closed = useStoreClosed(item.storeId);
   return (
     <TouchableOpacity
       style={[styles.card, { width }]}
@@ -62,6 +65,7 @@ const QuickReorderCard = memo(function QuickReorderCard({
           onAccent={ADD_CONTROL.text}
           variant="solid"
           compact
+          closed={closed}
           label={name}
           style={styles.addControl}
         />

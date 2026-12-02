@@ -32,6 +32,8 @@ export interface PharmaPopularMedicine {
   imageUrl: string;
   /** Medical store this medicine belongs to; present on server rows. */
   storeId?: string;
+  /** The medicine has sibling pack SKUs; its Add pill reads "Add ⌃". */
+  hasVariants?: boolean;
 }
 
 export interface PharmaHealthEssential {

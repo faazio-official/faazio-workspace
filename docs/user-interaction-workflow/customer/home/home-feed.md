@@ -85,10 +85,18 @@
   (`AdProductCard`) and the sponsored rail alike — mounts the card-level **Add** control (white
   fill, Faazio Blue border and label, then the `− qty +` stepper). The card body stays unit →
   **Add** on one line, price, then name. Paid cards keep their **AD** pill.
-- Tapping **Add** increments the line to **1** and, in the same tap, **opens that item's own store
-  page** (`HomeTabScreen.handleAddOpenStore`): the restaurant profile for FOOD (resolved from the
-  product's `storeId`), the medical-shop page for PHARMA, and the vendor page for MART. Rows with
+- Tapping **Add** first asks for real options when the item has them: a food dish with add-ons
+  opens the add-on sheet, a product whose sibling SKUs exist opens the size/option sheet; the
+  chosen variant/extra is what reaches the cart. Options come from the gateway (dish add-ons,
+  catalog detail) — a failed read adds the base item instead of inventing choices.
+- Once the line is really in the cart, the same tap **opens that item's own store page**
+  (`HomeTabScreen.handleAddOpenStore`): the restaurant profile for FOOD (resolved from the
+  product's `storeId`, menu scrolled to that dish), the medical-shop page for PHARMA (sub-category
+  search preselected), and the vendor page for MART (its category filter preselected). Rows with
   no `storeId` (authored copy) stay a safe no-op. The card tap still opens Product detail.
+- Card Add runs through `useQuickAdd` (`src/hooks/useQuickAdd.tsx`), which owns the two option
+  sheets and the post-add open. The pill beside **Add** shows a caret when the card reports
+  `hasVariants`.
 - Home grids (Men/Women/Kids, Hair & Skin Care, Discover) render as a compact **3-column** layout
   with square images; every Home section uses two-line product names (`nameLines={2}`) and hides
   the card rating (`showRating={false}`).
@@ -116,6 +124,12 @@
   `hitSlop` instead of inflating the row and pushing the whole feed apart.
 - Net effect: the gap between two rails is ~24dp (`SECTION` + `BLOCK`) rather than ~36dp, so the
   viewport stays filled on the Y axis without scrolling through dead space.
+- **Coins token in the header** (`components/shared/FaazioCoinButton`, 44dp): a deep-navy rounded
+  tile with the gold ₹ coin sits at the right end of the search row, so the wallet is one tap from
+  the top of the app. It opens `FaazioRewards` through the parent stack
+  (`navigation.getParent().navigate('FaazioRewards')`); the search pill keeps its full width
+  behaviour (`flex: 1` in `searchRow`). Accessibility label "Faazio Coins", hint "Opens your Faazio
+  Coins and rewards".
 - **Coins promo banner pair** (`components/shared/CoinsPromoBanners`) renders once above the
   `dealsOfDay` ("Daily Essentials") section — and therefore above `nearbyOffers` too — and above
   Mart's "Daily essentials" rail and Pharma's "Health essentials" rail. It is a static, always-on
@@ -154,11 +168,13 @@
   superadmin deactivating every rail category leaves no blank band, because the slot is not reserved
   at all.
 - **Empty:** a section with no rows is omitted or shows an honest empty note.
-- **Closed shop (0155):** the gateway's store/venue rows carry `openTime`/`closeTime` (IST window).
-  The API client registers them in `state/storeHoursStore`; when a shop is outside its window its
-  vendor card and every item card greys (`filter: [{grayscale: 1}]`), shows a **Closed** chip and a
-  `Closed · 09:00 – 21:00` note, and the add control is hidden. `CreateOrder` still enforces the
-  window server-side (`409 store_closed`).
+- **Closed shop (0155):** the gateway's store/venue rows carry `openTime`/`closeTime` (IST window),
+  and every product row now mirrors its selling store's window too. The API client registers both in
+  `state/storeHoursStore`; when a shop is outside its window its vendor card and every item card
+  greys (`filter: [{grayscale: 1}]`), shows a **Closed** chip and a `Closed · 09:00 – 21:00` note, and
+  every **Add** renders as a black, disabled pill (never hidden). Applies to Home, Mart, Food, Pharma,
+  search, favourites and the product-detail footer. `CreateOrder` still enforces the window
+  server-side (`409 store_closed`).
 
 ## Known gaps
 

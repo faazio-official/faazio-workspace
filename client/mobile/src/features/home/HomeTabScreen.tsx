@@ -18,6 +18,7 @@ import type { CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { Product, StoreProfile } from '@data/types';
+import type { QuickAddInput } from '@/hooks/useQuickAdd';
 import { gateway } from '@/services/api/GatewayClient';
 import { storeProfileToFoodRestaurant } from '@/features/food/utils/restaurantForProduct';
 import ExploreSectorsSection from '@/features/home/sections/ExploreSectorsSection';
@@ -40,9 +41,11 @@ import {
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 import type { SubAppId } from '@/state/uiStore';
 import SectorCartPill from '@/components/shared/SectorCartPill';
+import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 import { useCartStore } from '@/state/cartStore';
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import { warmSectorFeed } from '@/services/routePrefetch';
+import { runAuthGate } from '@/services/authGate';
 import { useLocationStore, selectOrigin } from '@/state/locationStore';
 import { useAuthStore } from '@/state/authStore';
 import { useNotificationsStore } from '@/state/notificationsStore';
@@ -123,8 +126,35 @@ export function HomeTabScreen({ navigation }: Props) {
       ),
     [navigation, originLat, originLng],
   );
+  /**
+   * A FOOD product opens its restaurant profile directly, scrolled to the tapped dish — no PDP hop
+   * and no Food home. Without a store id or a server store row the PDP is the honest fallback (no
+   * invented restaurant). Non-food products keep the PDP.
+   */
   const handleProductClick = useCallback(
-    (product: any) => navigation.navigate('ProductDetail', { product }),
+    (product: Product) => {
+      const storeId = product.storeId;
+      if (product.app === 'FOOD' && storeId) {
+        void gateway
+          .getStore(storeId)
+          .then((row) => {
+            if (!row) {
+              navigation.navigate('ProductDetail', { product });
+              return;
+            }
+            navigation.navigate('FoodApp', {
+              screen: 'RestaurantProfile',
+              params: {
+                restaurant: storeProfileToFoodRestaurant(row),
+                focusDish: { id: product.id, name: product.name },
+              },
+            });
+          })
+          .catch(() => navigation.navigate('ProductDetail', { product }));
+        return;
+      }
+      navigation.navigate('ProductDetail', { product });
+    },
     [navigation],
   );
   const handleOpenYou = useCallback(() => navigation.navigate('You'), [navigation]);
@@ -133,7 +163,7 @@ export function HomeTabScreen({ navigation }: Props) {
   const handleStoreClick = useCallback(
     (store: StoreProfile) => {
       if (store.app === 'PHARMA') navigation.navigate('MedicalShopDetails', { storeId: store.id });
-      else navigation.navigate('VendorDetails', { storeId: store.id, app: 'FA_MART' });
+      else navigation.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: store.id });
     },
     [navigation],
   );
@@ -144,27 +174,30 @@ export function HomeTabScreen({ navigation }: Props) {
    * (authored copy) stay a safe no-op.
    */
   const handleAddOpenStore = useCallback(
-    (product: Product) => {
-      const storeId = product.storeId;
+    (item: QuickAddInput) => {
+      const storeId = item.storeId ?? item.restaurantId;
       if (!storeId) return;
-      if (product.app === 'PHARMA') {
-        navigation.navigate('MedicalShopDetails', { storeId });
+      if (item.app === 'PHARMA') {
+        navigation.navigate('MedicalShopDetails', { storeId, initialQuery: item.category });
         return;
       }
-      if (product.app === 'FOOD') {
+      if (item.app === 'FOOD') {
         void gateway
           .getStore(storeId)
           .then((row) => {
             if (!row) return;
             navigation.navigate('FoodApp', {
               screen: 'RestaurantProfile',
-              params: { restaurant: storeProfileToFoodRestaurant(row) },
+              params: {
+                restaurant: storeProfileToFoodRestaurant(row),
+                focusDish: { id: item.id, name: item.name },
+              },
             });
           })
           .catch(() => {});
         return;
       }
-      navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
+      navigation.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: storeId });
     },
     [navigation],
   );
@@ -185,6 +218,13 @@ export function HomeTabScreen({ navigation }: Props) {
     },
     [navigation],
   );
+
+  /** The coin token beside the search field: the wallet door on every shopping home. */
+  const openFaazioCoins = useCallback(() => {
+    runAuthGate(() =>
+      navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('FaazioRewards'),
+    );
+  }, [navigation]);
 
   /** Common-cart pill: every unit in the one cart, whatever vertical added it. */
   const commonCartCount = useCartStore((s) =>
@@ -380,18 +420,21 @@ export function HomeTabScreen({ navigation }: Props) {
               </View>
             </Animated.View>
 
-            <TouchableOpacity
-              style={styles.searchBar}
-              activeOpacity={0.7}
-              onPress={() => navigation.navigate('Search', { subApp: 'HOME' })}
-              accessibilityRole="button"
-              accessibilityLabel="Search"
-            >
-              <Search size={ms(16)} color={neutral.inkSubtle} strokeWidth={2.2} />
-              <AppText style={styles.searchText} numberOfLines={1}>
-                Search for food, groceries or more...
-              </AppText>
-            </TouchableOpacity>
+            <View style={styles.searchRow}>
+              <TouchableOpacity
+                style={styles.searchBar}
+                activeOpacity={0.7}
+                onPress={() => navigation.navigate('Search', { subApp: 'HOME' })}
+                accessibilityRole="button"
+                accessibilityLabel="Search"
+              >
+                <Search size={ms(16)} color={neutral.inkSubtle} strokeWidth={2.2} />
+                <AppText style={styles.searchText} numberOfLines={1}>
+                  Search for food, groceries or more...
+                </AppText>
+              </TouchableOpacity>
+              <FaazioCoinButton onPress={openFaazioCoins} size={HEADER_SEARCH_H} />
+            </View>
 
             <View style={styles.sectorsRow}>
               <ExploreSectorsSection
@@ -538,7 +581,13 @@ nudgeBody: {
     alignItems: 'center',
     justifyContent: 'center',
   },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(8),
+  },
   searchBar: {
+    flex: 1,
     height: HEADER_SEARCH_H,
     borderRadius: ms(22),
     backgroundColor: neutral.card,

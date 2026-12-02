@@ -2,7 +2,7 @@
 
 **App / route:** customer · `FaazioRewards` (`features/rewards/FaazioRewardsScreen.tsx`)
 **Status:** Shipped (server-authoritative)
-**Trigger:** Profile → Faazio Rewards, or post-checkout reconcile. Account-bound: guests do not see the rewards entry point; the rewards card is hidden on the guest account page. Also opened from the **coins promo banners** on Home (above "Daily Essentials"), Mart (above "Daily essentials") and Pharma (above "Health essentials") — both cards ("Earn Faazio Coins / Get food offers", "Win Streak / Get offers") navigate to the You tab's streak page — and from the **"My coins" pill** beside "Order now" on the You-page streak card. The ledger labels a spend as "Offer applied · food order".
+**Trigger:** Profile → Faazio Rewards, or post-checkout reconcile. Account-bound: guests who tap the coin token are sent through the shared auth gate (`runAuthGate`) and land on Faazio Rewards after sign-in; the rewards card is hidden on the guest account page. Also opened from the **Faazio Coins token** beside the search field on the Home hub, Food home, Mart home and Pharma home (`components/shared/FaazioCoinButton` → `FaazioRewards`); from the **coins promo banners** on Home (above "Daily Essentials"), Mart (above "Daily essentials") and Pharma (above "Health essentials") — both cards ("Earn Faazio Coins / Get food offers", "Win Streak / Get offers") navigate to the You tab's streak page — and from the **"My coins" pill** beside "Order now" on the You-page streak card. The ledger labels a spend as "Offer applied · food order".
 
 ## Steps
 

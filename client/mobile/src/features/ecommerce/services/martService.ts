@@ -50,6 +50,7 @@ function dealFromProduct(p: ProductView): MartDeal {
     rating: p.rating,
     imageUrl: p.image,
     emoji: p.emoji,
+    ...(p.hasVariants ? { hasVariants: true } : {}),
   };
 }
 
@@ -76,6 +77,7 @@ function essentialFromProduct(p: ProductView): MartEssential {
     rating: p.rating,
     imageUrl: p.image,
     emoji: p.emoji,
+    ...(p.hasVariants ? { hasVariants: true } : {}),
   };
 }
 

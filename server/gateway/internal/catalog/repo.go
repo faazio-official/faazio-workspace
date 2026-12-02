@@ -48,7 +48,12 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-        p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,'')
+        p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
+        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+       exists (select 1 from catalog.products v
+                where v.variant_group_id = p.variant_group_id
+                  and v.id <> p.id
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id`
@@ -68,7 +73,12 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id
+       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+       exists (select 1 from catalog.products v
+                where v.variant_group_id = p.variant_group_id
+                  and v.id <> p.id
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id`
@@ -133,7 +143,12 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		           cos(radians($1)) * cos(radians(d.latitude)) * cos(radians(d.longitude) - radians($2))
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
 		       p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-		       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id
+		       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+       exists (select 1 from catalog.products v
+                where v.variant_group_id = p.variant_group_id
+                  and v.id <> p.id
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
 		from catalog.products p
 		left join inventory.stock s on s.product_id = p.id
 		join directory.stores d on d.id = p.store_id
@@ -352,6 +367,8 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			galleryKeys            []string
 			productRx              bool
 			variantGroupID         string
+			hasVariants            bool
+			openTime, closeTime    string
 			imageKey               *string
 			sAvail                 *bool
 			sQty                   *int64
@@ -368,7 +385,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&sAvail, &sQty, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &brand, &packType, &netQty, &netUnit,
-			&galleryKeys, &productRx, &variantGroupID,
+			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &hasVariants,
 		); err != nil {
 			return nil, err
 		}
@@ -392,6 +409,9 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		p.NetUnit = netUnit
 		p.IsPrescription = productRx
 		p.VariantGroupID = variantGroupID
+		p.HasVariants = hasVariants
+		p.OpenTime = openTime
+		p.CloseTime = closeTime
 		p.Gallery = resolveGallery(galleryKeys, cdnBase)
 		p.DistanceKm = distance
 		if len(attrsRaw) > 0 {

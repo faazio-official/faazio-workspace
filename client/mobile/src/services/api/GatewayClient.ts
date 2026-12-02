@@ -31,7 +31,7 @@ import {
   updateSessionTokens,
 } from '../secureSession';
 import { refreshIdToken } from '../firebaseAuth';
-import { registerStoreHours } from '@/state/storeHoursStore';
+import { registerHoursFromPayload, registerStoreHours } from '@/state/storeHoursStore';
 import { useAuthStore } from '@/state/authStore';
 import { APP_VERSION, DEV_USER, GATEWAY_URL, STRICT, USE_GATEWAY } from '../../lib/config';
 import { APP_VARIANT } from '../../lib/appVariant';
@@ -1294,7 +1294,11 @@ export class GatewayClient {
     }
     if (res.status === 204 || res.status === 205) return undefined as T;
     const body = await res.text();
-    return (body ? JSON.parse(body) : undefined) as T;
+    const parsed = (body ? JSON.parse(body) : undefined) as T;
+    // Every product row mirrors its store's open window; one pass here keeps the closed flags that
+    // grey a shut shop's cards current on every surface (feeds, search, batch, nearby).
+    registerHoursFromPayload(parsed);
+    return parsed;
   }
 
   /**

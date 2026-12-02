@@ -61,6 +61,7 @@ function toPopularMedicine(p: ProductView, discountPercent = 0): PharmaPopularMe
     price,
     ...(price < mrp ? { mrp } : {}),
     imageUrl: p.image,
+    ...(p.hasVariants ? { hasVariants: true } : {}),
   };
 }
 

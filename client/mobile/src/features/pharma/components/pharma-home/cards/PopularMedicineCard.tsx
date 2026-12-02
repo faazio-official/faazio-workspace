@@ -10,6 +10,7 @@ import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import PharmaImage from '../PharmaImage';
 import { formatRating } from '@/components/shared/format';
+import { useStoreClosed } from '@/state/storeHoursStore';
 
 interface PopularMedicineCardProps {
   item: PharmaPopularMedicine;
@@ -36,6 +37,8 @@ const PopularMedicineCard = memo(function PopularMedicineCard({
 }: PopularMedicineCardProps) {
   const language = useLanguageStore((s) => s.language);
   const name = localizedName(item, language);
+  // Active hours (0155): a closed medical store greys its tile and its Add reads black + disabled.
+  const closed = useStoreClosed(item.storeId);
   return (
     <TouchableOpacity
       style={[styles.card, { width }]}
@@ -44,8 +47,12 @@ const PopularMedicineCard = memo(function PopularMedicineCard({
       accessibilityRole="button"
       accessibilityLabel={name}
     >
-      <View style={styles.imageWrap}>
-        <PharmaImage uri={item.imageUrl} style={styles.image} contentFit="contain" />
+      <View style={[styles.imageWrap, closed ? styles.imageWrapClosed : null]}>
+        <PharmaImage
+          uri={item.imageUrl}
+          style={closed ? [styles.image, styles.imageClosed] : styles.image}
+          contentFit="contain"
+        />
         {item.details ? (
           <View style={styles.imageUnitPill}>
             <AppText style={styles.imageUnitText} numberOfLines={1}>
@@ -66,6 +73,8 @@ const PopularMedicineCard = memo(function PopularMedicineCard({
               variant="solid"
               compact
               elevated
+              closed={closed}
+              hasOptions={Boolean(item.hasVariants)}
               label={name}
             />
           </View>
@@ -108,6 +117,8 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
+  imageWrapClosed: { filter: [{ grayscale: 1 }] },
   /** Pack size ("10 tablets", "100 ml") sitting on the image's bottom-left corner. */
   imageUnitPill: {
     position: 'absolute',

@@ -80,7 +80,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
   const originalPrice = product.originalPrice;
   const discountPct = getDiscountPct(product.price, originalPrice);
   const storeName = resolveStoreName(product);
-  // Active hours (0155): a result from a closed shop greys its photo and drops Add.
+  // Active hours (0155): a result from a closed shop greys its photo; its Add reads black + disabled.
   const closed = useStoreClosed(product.storeId);
 
 
@@ -134,7 +134,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
               </>
             )}
             <View style={{ flex: 1 }} />
-            {onAdd && !closed ? (
+            {onAdd ? (
               <AddToCartControl
                 quantity={quantity}
                 onAdd={() => onAdd?.()}
@@ -144,6 +144,8 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
                 onAccent={ADD_CONTROL.text}
                 variant="solid"
                 compact
+                closed={closed}
+                hasOptions={Boolean(product.hasVariants)}
                 label={displayName}
               />
             ) : null}

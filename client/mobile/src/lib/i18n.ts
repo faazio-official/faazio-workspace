@@ -1558,6 +1558,8 @@ export const TAMIL_UI: Record<string, string> = {
   'We couldn’t find that order': 'அந்த ஆர்டரைக் கண்டறிய முடியவில்லை',
   'We couldn’t upload your document. Check your connection and try again.': 'உங்கள் ஆவணத்தைப் பதிவேற்ற முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.',
   'Welcome to Faazio': 'ஃபாசியோவுக்கு வரவேற்கிறோம்',
+  'Welcome,': 'வருக,',
+  "Let's order something": 'ஏதாவது ஆர்டர் செய்யலாம்',
   'What you commit to as a Faazio seller partner.': 'ஃபாசியோ விற்பனையாளர் பங்குதாரராக நீங்கள் ஒப்புக்கொள்வது.',
   'When do I get paid?': 'நான் எப்போது பணம் பெறுவேன்?',
   'Willing to Travel': 'பயணம் செய்யத் தயார்',

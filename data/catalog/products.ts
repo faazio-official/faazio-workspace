@@ -46,6 +46,12 @@ export interface CatalogEntry {
   attributes?: Record<string, string | number | string[]>;
   /** Id of the `StoreProfile` this entry is sold by (mirrors `Product.storeId`). */
   storeId?: string;
+  /** Selling store's IST open window (empty when the store has no window). Server rows only. */
+  openTime?: string;
+  /** Selling store's IST close window (empty when the store has no window). Server rows only. */
+  closeTime?: string;
+  /** The entry has another ACTIVE sibling SKU, so its product page offers size/option chips. */
+  hasVariants?: boolean;
 }
 
 export interface CatalogFacetCategory {

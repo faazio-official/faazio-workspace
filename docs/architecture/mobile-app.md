@@ -456,7 +456,7 @@ tiny Store icon, hairline divider) above a row layout with a contain image, 1-li
 title/description and a `price` line (seller resolved from the `@data/directory/stores`
 table via `storeId`, else `shop`, else the app's single outlet, else category) plus a
 compact Add to Cart / quantity stepper. `showStoreHeader` can hide the header (the
-single-store `VendorDetails` page passes `false`). Food search is dishes-only: it renders
+single-store `SubApp` vendor profile page passes `false`). Food search is dishes-only: it renders
 one row per result via `SearchDishCard` (edge-to-edge, no horizontal gutter) with no
 Restaurants mode and no toggle rail (`showToggles: false`, single seeded "Dishes" toggle).
 No config uses a 2-column grid anymore.
@@ -505,11 +505,9 @@ search query **and** snaps the body back to the top. Every Mart/Pharma taxonomy 
 Vendors/products are grouped by `storeId` via the repository seam `services/categoryVendors.ts`
 (`getVendorsForApp` + `getVendorsWithProducts` — per-token match over the same `searchableText` as
 the search configs, grouped per store, sorted by match count then rating; `getVendorProducts`).
-Tapping a store pushes `VendorDetailScreen` (route
-`VendorDetails`, params `storeId`/`app`/`initialQuery`) — a back arrow with an **inline searchbar to
-its right** (auto-focused, title query pre-applied), a compact profile block, and a one-per-row
-product list reusing `SearchMartProductCard`/`SearchPharmaProductCard` (per-app), plus a
-results-count line and a "No matches" empty state.
+Tapping a store opens the one vendor profile — the `SubApp` screen with
+`initialVendorStoreId` (Mart) or `MedicalShopDetails` (pharma); the old pushed `SubApp` vendor profile page was
+removed (2026-12-02) because it duplicated that profile.
 
 The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **transform-only
  overlay** — nothing in the collapse re-runs layout, so scrolling stays smooth on low-end devices.
@@ -628,6 +626,12 @@ corners and paints a yellow (`baseLift` → `base`) backdrop behind the banner t
 bottom corners, so header + banner read as one rounded Faazio-yellow band; the hero band mounts
 `flushTop` (no `vs(8)` seam above the poster, exactly as on Home and Food); with no hero the header
 keeps its own rounded bottom.
+
+**Faazio Coins door (`components/shared/FaazioCoinButton.tsx`):** one shared 44dp (sub-app: search
+height) navy rounded tile with the promo-banner gold ₹ coin, rendered at the right end of the search
+row on all four shopping homes — the Home hub's `HomeTabScreen` search row, `FoodHeader`, and
+`SubAppHeader` for Mart & Pharma — and it navigates to `FaazioRewards` on the parent stack. The tile
+is a labelled button ("Faazio Coins") with `hitSlop`, so the search field keeps its full tap width.
 
 Every visible customer bottom navbar is a **floating capsule dock**, not a bar glued to the screen
 edges: `theme/spacing.ts` → `FLOATING_NAV` (`MARGIN` inset on each side, `GAP` clearance below the
@@ -758,6 +762,17 @@ Startup
   wide wordmark centered on Faazio blue (the canonical brand colour — see
   `docs/UI_DESIGN_SYSTEM.md` §5) with no spinner, and stays up for at least
   `SPLASH_MIN_DISPLAY_MS` (3 s) via `App.tsx` before the app UI renders.
+  **Returning-user greeting.** In the upper part of the screen (`top: 16%`), well clear of the
+  centred wordmark, a signed-in returning user sees **"Welcome, <first name>"** with
+  **"Let's order something"** stacked under it. The name is read
+  from the Keychain session (`useAuthStore.user.name`, hydrated under this same splash), so it needs
+  no extra storage and no network call; only the first word is shown. The block is absolutely
+  positioned over the container (a percentage anchor, so it adapts from phone to tablet), so the
+  mark stays exactly at screen centre and the
+  layer-1 handoff is untouched; it fades in (opacity + 8dp rise, native driver) about a second into
+  the reveal. A first launch, a signed-out device or a failed session hydrate renders **no** greeting
+  block at all — never a "Guest" placeholder. The bottom credit ("Product of FA CREATORS") is
+  12dp/medium with 0.3 tracking (iOS storyboard `pointSize` kept in lockstep).
   **"Fa"-first slide reveal.** The splash layer draws the wordmark from the brand SVG glyph
   paths (`src/components/SplashWordmarkReveal.tsx`) instead of the flat raster, so it can be split
   into the leading **"Fa"** (F + first "a") and the trailing **"azio"** (a, z, i, o) and each group
@@ -1034,12 +1049,12 @@ AppNavigator (root native stack)
 ├── SubApp (generic sub-app wrapper; optional `initialVendorStoreId` opens the Mart vendor drill-in)
 │   (Mart tabs: Home · Search · You · Cart — "You" pushes the account page)
 │   (Mart in-wrapper drill-in = `VendorProfileView`: 3-column All Products grid + unlabelled "Discounted Products"
-│    rail + "View All" → DealsLanding{discounts}; distinct from the pushed `VendorDetails` screen —
+│    rail + "View All" → DealsLanding{discounts}; distinct from the pushed `SubApp` vendor profile screen —
 │    both read GET /stores/{id}/products)
 │   (Pharma tabs: Home · Search · Cart · History · Donor)
 ├── FoodApp (FoodStack — FoodHome restaurant-first → Search → RestaurantProfile → RestaurantMenu / RestaurantOffers; 2-tab bottom nav Home/Search + You/Cart)
 ├── ProductDetail · Search · Cart (`{ restaurantId?, restaurantName? }`) · PaymentCallback (`{ orderId?; status? }` — UPI `faazio://payment/callback` return leg, server-verified)
-├── CategoryDrillIn (category drill-in page from the Home/Mart rail) ── VendorDetails (single-store search)
+├── CategoryDrillIn (category drill-in page from the Home/Mart rail) ── SubApp vendor profile (initialVendorStoreId)
 ├── DealsLanding (deals page — four modes: `campaign` from the Home "Deals of the day" carousel
 │   (Home-owned `@data`), `discounts` from the Mart vendor profile "View All" (server pool),
 │   `martDeals`/`martEssentials` from the Mart rail "View All" (catalog-resolved `productIds`); the
@@ -2494,11 +2509,11 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
 - **Duplicated mock data** in a few screens (`PharmaScreen`,
   `ProductDetailView`) — canonical copies exist under `@data/` marked `@unused`; de-dup is
   a tracked priority (see `data/DATA_CONTROL.md` "Known Gaps").
-- **Shared vendor inventory hook (W48, resolved)** — the Mart in-wrapper drill-in (`VendorProfileView`,
-  wired by `FaMartScreen`) and the pushed `VendorDetails` screen (`VendorDetailScreen`) now share
+- **Shared vendor inventory hook (W48, resolved)** — the vendor profile (`VendorProfileView`,
+  wired by `FaMartScreen` / the `SubApp` vendor drill-in) reads
   `features/catalog/hooks/useVendorProducts` (server `GET /stores/{id}/products` + festival overlay +
-  offline fallback), so the two surfaces cannot diverge. The category drill-in groups the same server
-  catalog via `useCategoryVendors`.
+  offline fallback). The category drill-in groups the same server catalog via `useCategoryVendors`.
+  The duplicate pushed vendor page was removed (2026-12-02), so there is one vendor surface.
 - **Vendor ratings are device-local on display** — `RateVendorScreen` writes through
   `services/vendorRatings` (device store) and mirrors to the server `PUT /vendors/{id}/rating`, whose
   outcome is surfaced (`synced`/`offline`/`signed-out`/`not-verified`) with an inline error and a

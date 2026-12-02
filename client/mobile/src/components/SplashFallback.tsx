@@ -1,7 +1,17 @@
-import React, { useCallback, useRef } from 'react';
-import { NativeModules, StyleSheet, View, Platform, Text } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import {
+  Animated,
+  Easing,
+  NativeModules,
+  StyleSheet,
+  View,
+  Platform,
+  Text,
+} from 'react-native';
 import { SplashWordmarkReveal } from '@/components/SplashWordmarkReveal';
 import { parentRamp } from '@/theme/brandTokens';
+import { useAuthStore } from '@/state/authStore';
+import { useT } from '@/lib/i18n';
 
 /** Android-only bridge that releases the native splash hold. Absent on iOS. */
 type SplashNativeModule = { hideNativeSplash?: () => void };
@@ -32,16 +42,36 @@ const ROYAL_LOGO_H = ROYAL_LOGO_W * (WORDMARK_VIEW_H / WORDMARK_VIEW_W);
  * the iOS storyboard label (one medium run, 0.3 tracking, 90% white) so the
  * credit looks the same on every platform.
  *
- * The credit is deliberately a *quiet caption*: at 10dp Roboto/System Medium it
- * measures ~121dp, i.e. ~0.71× the ~170dp wordmark ink. At the earlier 12dp it
- * measured ~144dp (0.85× the ink) and a wide baked-font native layer ran ~198dp
- * — wider than the wordmark itself, which read as a size mismatch. Keep this
- * value in lockstep with `pointSize` in `ios/Faazio/SplashScreen.storyboard`.
+ * The credit is deliberately a *quiet caption*. At 10dp Roboto/System Medium it
+ * measured ~121dp, i.e. ~0.71× the ~170dp wordmark ink; a wide baked-font native
+ * layer ran ~198dp — wider than the wordmark itself, which read as a size
+ * mismatch. The credit carrier asked for it to read a little larger, so it now
+ * sits at 12dp (~144dp, ~0.85× the ink) — still clearly subordinate to the
+ * wordmark, but legible without squinting. Keep this value in lockstep with
+ * `pointSize` in `ios/Faazio/SplashScreen.storyboard`.
  */
 const CREDIT_TEXT = 'Product of FA CREATORS';
-const CREDIT_FONT_SIZE = 10;
+const CREDIT_FONT_SIZE = 12;
 const CREDIT_TRACKING = 0.3;
 const CREDIT_OPACITY = 230 / 255;
+
+/**
+ * Returning-user greeting, in the upper part of the splash. The name comes from
+ * the Keychain session (`useAuthStore.user.name`), which `App` hydrates *under*
+ * this splash, so a signed-in user gets the greeting on the very screen that
+ * covers that read. A first launch or a signed-out device has no name, and the
+ * whole block stays unmounted — no placeholder, no "Guest", no layout shift,
+ * because the block is absolutely positioned and never moves the wordmark.
+ *
+ * Anchored as a percentage of the screen instead of a gap above the mark: a gap
+ * read as a caption hugging the logo, and a fixed dp inset would sit far too low
+ * on a tablet. 16% clears the centred wordmark on both and stays below the
+ * status bar on a small phone.
+ */
+const GREETING_TOP = '16%';
+const GREETING_SIDE_INSET = 24;
+const GREETING_FONT_SIZE = 18;
+const GREETING_SUB_FONT_SIZE = 14;
 /**
  * Matches the iOS storyboard's 56pt inset and, on Android API 31+, the platform's
  * 60dp branding margin where a native credit would otherwise have sat.
@@ -65,6 +95,30 @@ export function SplashFallback() {
   // flag in MainActivity, so a re-mount (e.g. a later Suspense fallback) must not re-trigger it.
   const releasedRef = useRef(false);
 
+  const t = useT();
+  const userName = useAuthStore((s) => s.user?.name);
+  // First word only: a greeting reads as a name, not as a legal full name in a line of 18dp type.
+  const firstName = userName?.trim().split(/\s+/)[0] || null;
+
+  // The greeting fades in once the name exists, a beat after mount, so it lands as the wordmark
+  // settles instead of appearing in the same frame as the brand mark.
+  const greetingOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!firstName) return;
+    const frame = requestAnimationFrame(() => {
+      Animated.sequence([
+        Animated.delay(900),
+        Animated.timing(greetingOpacity, {
+          toValue: 1,
+          duration: 400,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [firstName, greetingOpacity]);
+
   // The native splash may only be dismissed once this branded surface is actually committed to
   // screen. `onLayout` runs after the first layout pass; one rAF lets that #1627E9 + "Fa" frame be
   // presented before layer 1 is released, so the handoff has no intermediate blank frame.
@@ -76,6 +130,31 @@ export function SplashFallback() {
 
   return (
     <View style={[styles.container, styles.royalContainer]} onLayout={handleLayout}>
+      {firstName ? (
+        <Animated.View
+          style={[
+            styles.greetingBlock,
+            {
+              opacity: greetingOpacity,
+              transform: [
+                {
+                  translateY: greetingOpacity.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-8, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Text style={styles.greetingLine} numberOfLines={1} ellipsizeMode="tail">
+            {t('Welcome,')} {firstName}
+          </Text>
+          <Text style={styles.greetingSub} numberOfLines={1}>
+            {t("Let's order something")}
+          </Text>
+        </Animated.View>
+      ) : null}
       <View style={styles.royalLogoBox}>
         <SplashWordmarkReveal width={ROYAL_LOGO_W} height={ROYAL_LOGO_H} />
       </View>
@@ -101,6 +180,34 @@ const styles = StyleSheet.create({
   royalLogoBox: {
     width: ROYAL_LOGO_W,
     height: ROYAL_LOGO_H,
+  },
+  /**
+   * Absolute over the container, so the wordmark stays exactly at screen centre and the layer-1
+   * handoff alignment is untouched. Anchored to the upper part of the screen rather than to the
+   * logo box, which kept the greeting pressed against the mark.
+   */
+  greetingBlock: {
+    position: 'absolute',
+    top: GREETING_TOP,
+    left: GREETING_SIDE_INSET,
+    right: GREETING_SIDE_INSET,
+    alignItems: 'center',
+  },
+  greetingLine: {
+    fontSize: GREETING_FONT_SIZE,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+    color: parentRamp.onBase,
+    textAlign: 'center',
+  },
+  greetingSub: {
+    marginTop: 4,
+    fontSize: GREETING_SUB_FONT_SIZE,
+    fontWeight: '400',
+    letterSpacing: 0.2,
+    color: parentRamp.onBase,
+    opacity: 200 / 255,
+    textAlign: 'center',
   },
   /**
    * One line of type anchored at the platform's credit inset. The metrics match

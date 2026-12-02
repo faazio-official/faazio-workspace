@@ -33,15 +33,14 @@ export function CategoryDrillInScreen({ navigation, route }: Props) {
 
   const handleVendorPress = useCallback(
     (storeId: string, initialQuery: string) => {
-      // Pharma stores have one canonical profile (reviews + Rx FAB). Routing a Pharma
-      // tap through the generic Mart vendor page would drop the prescription CTA, so
-      // Pharma drill-in resolves to `MedicalShopDetails`.
+      // Pharma stores have one canonical profile (reviews + Rx FAB), and a Mart store's one
+      // vendor profile is the Mart sub-app drill-in — the generic look-alike page is gone.
       if (app === 'PHARMA') {
-        navigation.navigate('MedicalShopDetails', { storeId });
+        navigation.navigate('MedicalShopDetails', { storeId, initialQuery });
         return;
       }
       warmVendor(storeId);
-      navigation.navigate('VendorDetails', { storeId, app, initialQuery });
+      navigation.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: storeId });
     },
     [navigation, app],
   );

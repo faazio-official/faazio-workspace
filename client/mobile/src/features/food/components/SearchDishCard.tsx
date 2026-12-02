@@ -2,10 +2,12 @@ import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { Star } from 'lucide-react-native';
 import { useCartStore } from '@/state/store';
+import { requestQuickAdd } from '@/services/quickAdd';
 import AppText from '@/components/AppText';
 import AddToCartControl from '@/components/shared/AddToCartControl';
 import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import { localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -20,6 +22,8 @@ interface SearchDishCardProps {
   oldPrice?: number;
   /** When set, adds from this card are tagged to the restaurant's isolated cart. */
   restaurantId?: string;
+  /** Card's own Add. The category/search pages pass the quick-add flow so options show first. */
+  onAdd?: (dish: SpecialDish) => void;
 }
 
 /**
@@ -34,9 +38,13 @@ const CART_ICON_KEY = 'dining';
  * with the shared "Add" pill that flips into a `− qty +` stepper once the dish
  * is in the cart. Renders edge-to-edge (no horizontal gutter).
  */
-const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, restaurantId }: SearchDishCardProps) {
+const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, restaurantId, onAdd }: SearchDishCardProps) {
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
+
+  // Active hours (0155): a dish from a closed restaurant greys its photo, and its Add reads black
+  // and disabled. Venue windows are registered by the venue reads (restaurant feed, menu).
+  const closed = useStoreClosed(dish.restaurantId);
 
   // Leaf subscription: this card repaints on its own line only, never the result list behind it.
   const quantity = useCartLineQuantity(dish.id);
@@ -44,7 +52,18 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
   const dishName = localizedDishName(dish, language);
 
   const handleAdd = () => {
-    addToCart(dish.id, dish.dishName, dish.price, CART_ICON_KEY, restaurantId);
+    if (onAdd) {
+      onAdd(dish);
+      return;
+    }
+    requestQuickAdd({
+      id: dish.id,
+      name: dish.dishName,
+      price: dish.price,
+      emoji: CART_ICON_KEY,
+      app: 'FOOD',
+      restaurantId,
+    });
   };
 
   return (
@@ -56,7 +75,11 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
       accessibilityLabel={`${dishName}, by ${dish.restaurant}, ₹${dish.price}`}
     >
       <View style={styles.imageWrap}>
-        <RemoteImage uri={dish.image} variant="dish" style={styles.image} />
+        <RemoteImage
+          uri={dish.image}
+          variant="dish"
+          style={[styles.image, closed ? styles.imageClosed : null]}
+        />
       </View>
 
       <View style={styles.details}>
@@ -95,6 +118,7 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
             onAccent={ADD_CONTROL.text}
             variant="solid"
             compact
+            closed={closed}
             label={dishName}
           />
         </View>
@@ -127,6 +151,7 @@ const styles = StyleSheet.create({
     borderRadius: ms(12),
     backgroundColor: foodTheme.divider,
   },
+  imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   details: {
     flex: 1,
     paddingLeft: hs(12),

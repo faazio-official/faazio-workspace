@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, TouchableOpacity } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { Minus, Plus } from 'lucide-react-native';
+import { ChevronUp, Minus, Plus } from 'lucide-react-native';
 import { ms } from '@/utils/responsive';
 import { DURATION, RE_EASE_ENTRANCE, RE_EASE_MOVE } from '@/theme/motion';
 import { neutral } from '@/theme/brandTokens';
@@ -27,8 +27,20 @@ export interface AddToCartControlProps {
   /** Denser sizing for compact rail cards. */
   compact?: boolean;
   disabled?: boolean;
+  /**
+   * Shop outside its active hours (0155): the pill stays visible as a black, disabled Add — the
+   * shopper sees the affordance but cannot add — and a stepper that already exists reads black and
+   * stays disabled. Images behind it are greyscaled by the card.
+   */
+  closed?: boolean;
   /** Product name used to build the accessibility labels. */
   label: string;
+  /**
+   * The item has size / pack options, so the pill reads "Add ⌃": the caret tells the shopper this
+   * one has a choice behind it instead of a single SKU. The tap still adds as it always did — the
+   * affordance is a cue, and screen readers hear ", options available".
+   */
+  hasOptions?: boolean;
   /**
    * Lift the pill off the card. Used when the control floats over the product image, so the shadow
    * sits on the blue fill itself instead of a backing plate behind it.
@@ -60,7 +72,9 @@ export function AddToCartControl({
   variant = 'solid',
   compact = false,
   disabled = false,
+  closed = false,
   label,
+  hasOptions = false,
   elevated = false,
   style,
 }: AddToCartControlProps) {
@@ -71,8 +85,10 @@ export function AddToCartControl({
   const height = compact ? ms(32) : ms(36);
   const iconSize = compact ? ms(12) : ms(13);
   // Square "Add" button with mild rounded corners (not a pill); the stepper keeps the same mild
-  // radius and stays wide enough for `− qty +`.
-  const addSize = height;
+  // radius and stays wide enough for `− qty +`. An item with options widens the square by the
+  // caret's footprint instead of shrinking the label, so "Add ⌃" never wraps or clips.
+  const caretSize = compact ? ms(10) : ms(11);
+  const addSize = hasOptions ? height + caretSize * 0.9 : height;
   const radius = ms(8);
 
   const progress = useSharedValue(expanded ? 1 : 0);
@@ -105,9 +121,10 @@ export function AddToCartControl({
   }));
 
   const solid = variant === 'solid';
-  const stepAccent = addedAccent ?? accent;
-  const addTextColor = solid ? onAccent : accent;
-  const stepColor = solid ? onAccent : stepAccent;
+  const stepAccent = closed ? neutral.ink : addedAccent ?? accent;
+  const addTextColor = closed ? neutral.card : solid ? onAccent : accent;
+  const stepColor = closed ? neutral.card : solid ? onAccent : stepAccent;
+  const addDisabled = disabled || closed;
 
   return (
     <Animated.View style={[styles.container, { width: stepWidth, height }, style]}>
@@ -120,8 +137,8 @@ export function AddToCartControl({
           styles.addLayer,
           { width: addSize, height, borderRadius: radius },
           {
-            backgroundColor: solid ? accent : neutral.card,
-            borderColor: accent,
+            backgroundColor: closed ? neutral.ink : solid ? accent : neutral.card,
+            borderColor: closed ? neutral.ink : accent,
           },
           elevated ? styles.floating : null,
           addStyle,
@@ -130,18 +147,36 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.fillCenter}
           onPress={onAdd}
-          disabled={disabled}
+          disabled={addDisabled}
           activeOpacity={0.85}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
-          accessibilityLabel={`Add ${label} to cart`}
-          accessibilityState={{ disabled }}
+          accessibilityLabel={
+            closed
+              ? `${label} is unavailable, the shop is closed`
+              : hasOptions
+                ? `Add ${label} to cart, options available`
+                : `Add ${label} to cart`
+          }
+          accessibilityState={{ disabled: addDisabled }}
         >
-          <AppText
-            style={[styles.addText, { fontSize: compact ? ms(12) : ms(13), color: addTextColor }]}
-          >
-            Add
-          </AppText>
+          <View style={styles.addRow}>
+            <AppText
+              style={[styles.addText, { fontSize: compact ? ms(12) : ms(13), color: addTextColor }]}
+            >
+              Add
+            </AppText>
+            {hasOptions ? (
+              <ChevronUp
+                size={caretSize}
+                color={addTextColor}
+                strokeWidth={3}
+                style={styles.caret}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              />
+            ) : null}
+          </View>
         </TouchableOpacity>
       </Animated.View>
 
@@ -154,7 +189,7 @@ export function AddToCartControl({
           styles.row,
           { width: stepWidth, height, borderRadius: radius },
           {
-            backgroundColor: solid ? stepAccent : neutral.card,
+            backgroundColor: closed ? neutral.ink : solid ? stepAccent : neutral.card,
             borderColor: stepAccent,
           },
           elevated ? styles.floating : null,
@@ -164,12 +199,12 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onDecrement}
-          disabled={disabled || !onDecrement}
+          disabled={addDisabled || !onDecrement}
           activeOpacity={0.7}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={`Remove one ${label}`}
-          accessibilityState={{ disabled: disabled || !onDecrement }}
+          accessibilityState={{ disabled: addDisabled || !onDecrement }}
         >
           <Minus size={iconSize} color={stepColor} strokeWidth={2.6} />
         </TouchableOpacity>
@@ -181,12 +216,12 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onIncrement}
-          disabled={disabled || !onIncrement}
+          disabled={addDisabled || !onIncrement}
           activeOpacity={0.7}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={`Add one more ${label}`}
-          accessibilityState={{ disabled: disabled || !onIncrement }}
+          accessibilityState={{ disabled: addDisabled || !onIncrement }}
         >
           <Plus size={iconSize} color={stepColor} strokeWidth={2.6} />
         </TouchableOpacity>
@@ -226,6 +261,15 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  /** Label + option caret sit side by side; the caret tight to the word, not centred in a gap. */
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  caret: {
+    marginLeft: -ms(1),
+    marginTop: ms(1),
   },
   addText: {
     fontWeight: '800',

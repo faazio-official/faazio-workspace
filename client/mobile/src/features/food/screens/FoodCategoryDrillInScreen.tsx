@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -15,7 +15,9 @@ import AppText from '@/components/AppText';
 import Button from '@/components/Button';
 import { gateway, type Category } from '@/services/api/GatewayClient';
 import { dishToProduct } from '@data/food/specials';
-import { localizedName } from '@/lib/localizedText';
+import { localizedDishName, localizedName } from '@/lib/localizedText';
+import { useQuickAdd } from '@/hooks/useQuickAdd';
+import { storeProfileToFoodRestaurant } from '../utils/restaurantForProduct';
 import { useLanguageStore } from '@/state/languageStore';
 import { useFoodFilterStore } from '@/state/foodFilterStore';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
@@ -158,11 +160,55 @@ export function FoodCategoryDrillInScreen() {
     [navigation],
   );
 
+  // Add keeps the dish's card data until the real line lands, then opens its restaurant with the
+  // dish focused so the menu shows the exact item the user just added.
+  const dishesById = useRef(new Map<string, SpecialDish>());
+  const openDishRestaurant = useCallback(
+    async (dishId: string) => {
+      const dish = dishesById.current.get(dishId);
+      const storeId = dish?.restaurantId;
+      if (!dish || !storeId) return;
+      const store = await gateway.getStore(storeId).catch(() => undefined);
+      if (!store) return;
+      navigation.navigate('RestaurantProfile', {
+        restaurant: storeProfileToFoodRestaurant(store),
+        focusDish: { id: dish.id, name: localizedDishName(dish, language) },
+      });
+    },
+    [navigation, language],
+  );
+
+  const { request: requestAdd, sheets: quickAddSheets } = useQuickAdd({
+    onAdded: (item) => {
+      void openDishRestaurant(item.id);
+    },
+  });
+
+  const addDish = useCallback(
+    (dish: SpecialDish) => {
+      dishesById.current.set(dish.id, dish);
+      void requestAdd({
+        id: dish.id,
+        name: localizedDishName(dish, language),
+        price: dish.price,
+        emoji: 'dining',
+        app: 'FOOD',
+        restaurantId: dish.restaurantId,
+      });
+    },
+    [requestAdd, language],
+  );
+
   const renderDish = useCallback(
     ({ item }: { item: SpecialDish }) => (
-      <SearchDishCard dish={item} onPress={openDish} restaurantId={item.restaurantId} />
+      <SearchDishCard
+        dish={item}
+        onPress={openDish}
+        onAdd={addDish}
+        restaurantId={item.restaurantId}
+      />
     ),
-    [openDish],
+    [openDish, addDish],
   );
 
   const headerTitle = node ? localizedName(node, language) : title ?? 'Category';
@@ -287,6 +333,7 @@ export function FoodCategoryDrillInScreen() {
         </ScrollView>
       ) : null}
       <View style={styles.body}>{body}</View>
+      {quickAddSheets}
     </View>
   );
 }

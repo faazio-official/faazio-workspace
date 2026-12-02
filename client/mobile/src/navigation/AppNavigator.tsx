@@ -40,7 +40,6 @@ const SearchRouteScreen = lazyNamed(() => import('@/features/search/SearchRouteS
 const CartScreen = lazyNamed(() => import('@/features/cart/CartScreen'), 'CartScreen');
 const PaymentCallbackScreen = lazyNamed(() => import('@/features/cart/payment/PaymentCallbackScreen'), 'default');
 const CategoryDrillInScreen = lazyNamed(() => import('@/features/catalog/CategoryDrillInScreen'), 'CategoryDrillInScreen');
-const VendorDetailScreen = lazyNamed(() => import('@/features/catalog/VendorDetailScreen'), 'VendorDetailScreen');
 const UserDetailsScreen = lazyNamed(() => import('@/features/profile/UserDetailsScreen'), 'UserDetailsScreen');
 const LanguageScreen = lazyNamed(() => import('@/features/profile/LanguageScreen'), 'default');
 const SavedAddressesScreen = lazyNamed(() => import('@/features/profile/SavedAddressesScreen'), 'SavedAddressesScreen');
@@ -168,11 +167,6 @@ export function AppNavigator() {
             <Stack.Screen
               name="CategoryDrillIn"
               component={CategoryDrillInScreen}
-              options={{ animation: 'fade', animationDuration: 180 }}
-            />
-            <Stack.Screen
-              name="VendorDetails"
-              component={VendorDetailScreen}
               options={{ animation: 'fade', animationDuration: 180 }}
             />
             <Stack.Screen

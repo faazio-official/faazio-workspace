@@ -308,7 +308,9 @@ caller) and are event-purged on store live toggle and product edit/status change
   (`0057` backfills store/product/menu ownership). Dining menus resolve dish → store → venue-menu
   owner (W71), so seeded `tr-*`/`dn-*` rows are not orphaned; `UpsertMenu`, promo opt-ins and blood
   moderation re-check scope at the write (`DELETE /blood-requests/{id}` is state-scoped for district
-  admins). Product projections now include `storeId` for the PDP store link.
+  admins). Product projections now include `storeId` for the PDP store link, and
+  `openTime`/`closeTime` from the joined `directory.stores` row so every card surface knows its
+  shop's IST window without a second store read (the app registers them in `storeHoursStore`).
 - **District master (`internal/districts`, `0046` + `0114` + `0127`):** `GET /geo/districts?state=TN`
   serves the active `admins.district_master` rows as camelCase `{districtCode,name,stateCode}` to any
   signed-in account (the seller-onboarding picker); `?state=` is an optional 2-letter filter (400 on a

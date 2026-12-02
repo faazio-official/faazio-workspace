@@ -48,6 +48,7 @@ const DailyEssentialsRail = memo(function DailyEssentialsRail({
         price={item.price}
         originalPrice={item.originalPrice}
         unit={item.size}
+        hasOptions={Boolean(item.hasVariants)}
         width={cardWidth}
         quantity={quantityOf?.(item.id) ?? 0}
         onPress={() => onItemPress?.(item)}

@@ -23,7 +23,12 @@
    `gateway.searchProducts(query, 'FOOD')`.
 8. Results render as `SearchDishCard` rows (server price/image, add/stepper). The shared
    All / Veg / Non-Veg `foodFilterStore` filter is applied client-side to the result rows.
-9. Tapping a dish opens the root `ProductDetail`. Back returns to `FoodHome`.
+9. **Add** on a result row (not the card body) runs `useQuickAdd`: the dish's real add-ons are read
+   from the gateway and, when any exist, the add-on sheet opens first; otherwise the line is added
+   directly. Either way the page then opens that dish's `RestaurantProfile` with the menu scrolled
+   to the dish (`focusDish`), so a category browse ends on the restaurant that serves it. A dish
+   whose restaurant row cannot be read (or has no `restaurantId`) simply stays on this page.
+10. Tapping a dish's body opens the root `ProductDetail`. Back returns to `FoodHome`.
 
 ## State
 

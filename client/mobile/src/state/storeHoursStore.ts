@@ -87,6 +87,53 @@ export function registerStoreHours(list: StoreHoursEntry[] | undefined | null): 
   useStoreHoursStore.getState().register(list);
 }
 
+/** The fields every gateway product row now carries from its selling store. */
+interface ProductHoursRow {
+  storeId?: string;
+  openTime?: string;
+  closeTime?: string;
+}
+
+/**
+ * Report the store window carried on product rows (feeds, search, batch, nearby). Product reads
+ * mirror the selling store's `openTime`/`closeTime`, so a card listing needs no second store read
+ * to know the shop is shut. Safe to call on every fetch.
+ */
+export function registerProductHours(list: ReadonlyArray<ProductHoursRow> | undefined | null): void {
+  if (!list || list.length === 0) return;
+  const entries: StoreHoursEntry[] = [];
+  for (const row of list) {
+    if (!row.storeId || !row.openTime || !row.closeTime) continue;
+    entries.push({ id: row.storeId, openTime: row.openTime, closeTime: row.closeTime });
+  }
+  registerStoreHours(entries);
+}
+
+/**
+ * One pass over a gateway payload: every product-shaped row (nested inside Home sections too) hands
+ * its store window to the map. Every product read goes through `GatewayClient.http`, so this is the
+ * single place that keeps the closed flags current without per-screen registration.
+ */
+export function registerHoursFromPayload(payload: unknown, depth = 0): void {
+  if (!payload || depth > 6) return;
+  if (Array.isArray(payload)) {
+    if (payload.length > 0) {
+      const rows = payload.filter(
+        (row): row is ProductHoursRow => !!row && typeof row === 'object' && 'storeId' in row
+      );
+      if (rows.length > 0) registerProductHours(rows);
+    }
+    for (const item of payload) {
+      if (item && typeof item === 'object') registerHoursFromPayload(item, depth + 1);
+    }
+    return;
+  }
+  registerProductHours([payload as ProductHoursRow]);
+  for (const value of Object.values(payload as Record<string, unknown>)) {
+    if (value && typeof value === 'object') registerHoursFromPayload(value, depth + 1);
+  }
+}
+
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 
 /**

@@ -46,6 +46,7 @@ import { getOfferDishes } from '../utils/menu';
 import { useRestaurantMenu } from '../hooks/useRestaurantMenu';
 import { useBestCoupon } from '../hooks/useBestCoupon';
 import { useCartStore } from '@/state/cartStore';
+import { restaurantCartCount as restaurantCartCountOf } from '@/utils/cartScope';
 import { useFoodFilterStore, type DietFilter } from '@/state/foodFilterStore';
 import { dishMatches } from '../utils/dietFilter';
 import DietToggle from '../components/DietToggle';
@@ -68,8 +69,10 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // Screen-local diet override seeded once from the shared store. Toggling here
   // never writes back, so home/search keep their value; re-opening this screen
   // re-seeds from home ("follows home by default").
-  const [dietFilter, setDietFilter] = useState<DietFilter>(
-    () => useFoodFilterStore.getState().dietFilter,
+  const [dietFilter, setDietFilter] = useState<DietFilter>(() =>
+    // A Home food-item tap must find its dish on screen, so the focus request overrides the
+    // house diet filter (the user can still toggle it back).
+    route.params.focusDish ? 'all' : useFoodFilterStore.getState().dietFilter,
   );
 
   // Authoritative Food coupon for the offer slot (server-owned, strict). Falls back to the
@@ -104,9 +107,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   // This restaurant's isolated cart slice — untagged/other-restaurant lines don't
   // show here, so the footer + steppers never reflect the common cart. Primitive selector: the
   // screen repaints only when this restaurant's count changes, not on every cart write app-wide.
-  const restaurantCartCount = useCartStore((s) =>
-    s.cart.reduce((acc, i) => (i.restaurantId === restaurant.id ? acc + i.quantity : acc), 0),
-  );
+  const restaurantCartCount = useCartStore((s) => restaurantCartCountOf(s.cart, restaurant.id));
 
   const scrollY = useSharedValue(0);
   const onScroll = useCallback(
@@ -135,6 +136,42 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   const offerDishes = useMemo(() => getOfferDishes(menu), [menu]);
 
   const sections = useMemo(() => getMenuSections(menu), [menu]);
+
+  // Home food-item tap: the tapped product id is a catalog product id, while the menu is the
+  // venue's own `directory.menus` dishes, so the dish is matched by id first and then by name.
+  const focusDish = route.params.focusDish;
+  const focusTarget = useMemo(() => {
+    if (!focusDish) return undefined;
+    const norm = (s: string) => s.trim().toLowerCase();
+    return (
+      menu.find((d) => d.id === focusDish.id) ??
+      menu.find((d) => norm(d.dishName) === norm(focusDish.name))
+    );
+  }, [focusDish, menu]);
+
+  // Dish row offsets inside their section, so the focused dish can be scrolled to once laid out.
+  const dishOffsets = useRef<Record<string, { section: string; y: number }>>({});
+  const focusScrolled = useRef(false);
+  useEffect(() => {
+    focusScrolled.current = false;
+    dishOffsets.current = {};
+  }, [focusDish]);
+
+  const scrollToFocusedDish = useCallback((dishId: string, attempt = 0) => {
+    if (focusScrolled.current) return;
+    const entry = dishOffsets.current[dishId];
+    const sectionY = entry ? sectionOffsets.current[entry.section] : undefined;
+    if (!entry || sectionY === undefined) {
+      // Parent layouts can land after the row's own, so retry a frame instead of scrolling blind.
+      if (attempt < 8) {
+        requestAnimationFrame(() => scrollToFocusedDish(dishId, attempt + 1));
+      }
+      return;
+    }
+    focusScrolled.current = true;
+    const y = Math.max(0, listY.current + sectionY + entry.y - stickyH.current - vs(8));
+    scrollRef.current?.scrollTo({ y, animated: false });
+  }, []);
 
   const openCart = useCallback(() => {
     navigation
@@ -413,15 +450,24 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
                   <AppText style={styles.menuSectionCount}>{section.dishes.length}</AppText>
                 </View>
                 {section.dishes.map((item) => (
-                  <MenuItemRow
+                  <View
                     key={item.id}
-                    dish={item}
-                    quantity={dishQuantity(item.id)}
-                    onAdd={() => handleAdd(item)}
-                    onIncrement={() => updateQuantity(item.id, 1)}
-                    onDecrement={() => updateQuantity(item.id, -1)}
-                    closed={storeClosed}
-                  />
+                    onLayout={(e: LayoutChangeEvent) => {
+                      dishOffsets.current[item.id] = { section: section.title, y: e.nativeEvent.layout.y };
+                      if (focusTarget?.id === item.id && !focusScrolled.current) {
+                        scrollToFocusedDish(item.id);
+                      }
+                    }}
+                  >
+                    <MenuItemRow
+                      dish={item}
+                      quantity={dishQuantity(item.id)}
+                      onAdd={() => handleAdd(item)}
+                      onIncrement={() => updateQuantity(item.id, 1)}
+                      onDecrement={() => updateQuantity(item.id, -1)}
+                      closed={storeClosed}
+                    />
+                  </View>
                 ))}
               </View>
             ))}

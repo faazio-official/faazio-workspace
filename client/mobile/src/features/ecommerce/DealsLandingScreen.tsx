@@ -15,6 +15,7 @@ import { getStoreById } from '@data/directory/stores';
 import { isDiscounted } from '@/services/categoryVendors';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { useCartStore } from '@/state/cartStore';
+import { requestQuickAdd } from '@/services/quickAdd';
 import {
   consumePrefetchedData,
   prefetchRouteData,
@@ -276,7 +277,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
             isAdded={qty > 0}
             compactPrice
             onPress={() => handleProductPress(item)}
-            onAdd={() => addToCart(item.id, item.name, item.price, item.emoji)}
+            onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: 'MART', storeId: item.storeId, hasVariants: item.hasVariants })}
             onIncrement={() => updateQuantity(item.id, 1)}
             onDecrement={() => updateQuantity(item.id, -1)}
           />
@@ -291,7 +292,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
           quantity={qty}
           isAdded={qty > 0}
           onPress={() => handleProductPress(item)}
-          onAdd={() => addToCart(item.id, item.name, item.price, item.emoji)}
+          onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: 'MART', storeId: item.storeId, hasVariants: item.hasVariants })}
           onIncrement={() => updateQuantity(item.id, 1)}
           onDecrement={() => updateQuantity(item.id, -1)}
         />

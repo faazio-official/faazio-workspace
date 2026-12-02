@@ -1,7 +1,7 @@
 # Store / category drill-in
 
-**App / route:** customer · `SubApp`, `FoodApp`, `CategoryDrillIn` (`features/catalog/CategoryDrillInScreen.tsx`),
-`VendorDetails` (`features/catalog/VendorDetailScreen.tsx`)
+**App / route:** customer · `SubApp` (Mart/Pharma, `initialVendorStoreId` opens the vendor profile),
+`FoodApp`, `CategoryDrillIn` (`features/catalog/CategoryDrillInScreen.tsx`)
 **Status:** Shipped (server feeds; authored data is offline-shell only)
 **Trigger:** Tapping a sub-app, category, store card, deal, or search result.
 
@@ -26,19 +26,17 @@
 3. Mart/Pharma category tap → `CategoryDrillIn`; the hook `useCategoryVendors` groups server search
    results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Food category chips use the
    separate `FoodCategoryDrillIn` (leaf chips + dish FTS results).
-4. Store tap → `VendorDetails`; `getStore` + `getStoreProducts` load the store profile and catalog.
-   Mart's nearby-vendors rail and **Add** on a Mart card both open the in-wrapper `VendorProfileView`
-   drill-in instead (2026-12-02): `FaMartScreen.openVendorProfile(storeId)` takes the store from the
-   feed's `localVendors` and calls the wrapper's `onVendorPress` so the chrome/cart scope follow; a
-   store outside that rail pushes `VendorDetails` immediately, after `warmVendor(storeId)` prefetches
-   its store row and inventory so the pushed page renders populated.
+4. Store tap → the one vendor profile: `SubApp` with `initialVendorStoreId`, which renders the
+   in-wrapper `VendorProfileView` (`FaMartScreen.openVendorProfile(storeId)` uses the same view, so
+   the chrome/cart scope follow). There is no second vendor page — the old pushed the `SubApp` vendor profile
+   screen was removed (2026-12-02) because it duplicated the profile.
    Back from the drill-in returns to the feed (or the search results it was opened over).
    Store rating renders through `formatRating(store.rating)` (1 dp) — the gateway already rounds the
    value; no raw float is printed. The Mart in-wrapper drill-in (`VendorProfileView`) renders the same
    profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
    The `RestaurantProfileScreen` highlights row now shows **rating + review count only** — the
    price-for-two tile (`₹{priceForTwo}` / "approx. for two") was removed (2026-11-30).
-   The `VendorDetails` search page, `DealsLanding` `martEssentials` grid, vendor drill-in **All
+   The the `SubApp` vendor profile search page, `DealsLanding` `martEssentials` grid, vendor drill-in **All
    Products** grid, and Mart homepage rails (Deals of the Day, Daily Essentials, Sponsored Showcase)
    use the 4-up Mart grid (`MART_GRID_COLUMNS` / `MART_GRID_CARD_WIDTH`).
 4a. Customer-facing store identity is server-controlled (migration `0169`): when a Super Admin turns
@@ -56,7 +54,11 @@
    title, the pills under the box. That bar is sticky: once the page scrolls past it, it pins directly
    beneath the back bar — the store card, offers and store info scroll away underneath — and scrolling
    back to the top returns it to its in-page position (2026-12-01). A `MenuJumpSheet` tap scrolls each
-   section title just clear of the pinned bar.
+   section title just clear of the pinned bar. A **FOOD** card tapped on the Home feed opens this page
+   directly (no Product detail, no Food home) with `focusDish`, and the menu scrolls to that dish once
+   its row lays out — matched by dish id first, then dish name, since the Home row is a catalog product
+   id. The focus request seeds the diet pills to **All** so the dish is on screen; without a store id
+   or a readable store row the tap falls back to Product detail.
    `RestaurantMenu` (the full-menu page) renders the same sections under a sticky bar — the
    **Search in {restaurant name}** box plus the **All / Veg / Non-Veg** pills — that pins to the top
    while the restaurant name and dishes scroll beneath it; its header carries only the back button.
@@ -79,10 +81,10 @@
    projections only for PHARMA stores; if none is on file, no licence line is shown.
 5. Mart vendor search mirrors the restaurant menu search: the drill-in's header search icon and the
    "Search in {vendor name}" box under **All Products** are buttons (not inline inputs) that push
-   `VendorDetails` with `autoFocusSearch: true`, so a dedicated store-search page opens with the
+   the `SubApp` vendor profile with `autoFocusSearch: true`, so a dedicated store-search page opens with the
    field autofocused and the vendor's products filtered live (`matchesQuery`). `VendorDetailScreen`
    focuses through a ref after the transition (Android ignores `autoFocus` here). The same
-   store-name placeholder is used on the dedicated `VendorDetails` page.
+   store-name placeholder is used on the dedicated the `SubApp` vendor profile page.
 5. Product tap → `ProductDetail`.
 6. Pull-to-refresh is available on the drill-in body (`AppRefreshControl`): one pull re-runs both
    `useCategoryTree` (taxonomy/chips) and `useCategoryVendors` (store-grouped body). A pull only

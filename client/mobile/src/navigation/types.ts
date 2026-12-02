@@ -48,17 +48,7 @@ export type RootStackParamList = {
      */
     treeApp?: CategoryApp;
   };
-  /** Vendor details page — a single store's products with a live searchbar. */
-  VendorDetails: {
-    /** Id of the `StoreProfile` to show. */
-    storeId: string;
-    /** Sub-app the vendor belongs to (drives card render + product pool). */
-    app: 'FA_MART' | 'PHARMA';
-    /** Pre-applied search query (usually the tapped sub-category name). */
-    initialQuery?: string;
-    /** Focus the search field on open (opened from a store-search action). */
-    autoFocusSearch?: boolean;
-  };
+  /** Vendor details page — removed; a store's one profile is the Mart sub-app drill-in. */
   FoodApp: NavigatorScreenParams<FoodStackParamList> | undefined;
   ProductDetail: { product: any };
   /** First-class cross-sub-app search. Food keeps its own nested Search. */
@@ -149,7 +139,8 @@ export type RootStackParamList = {
     source?: import('@/services/api/GatewayClient').ReadSource;
   };
   /** Pharma store profile with products and prescription entry point. */
-  MedicalShopDetails: { storeId: string };
+  /** Medical shop page for one vendor; `initialQuery` preselects its sub-category search. */
+  MedicalShopDetails: { storeId: string; initialQuery?: string };
   /** FaazioRewards — coins, order streak, and the streak discount card. */
   FaazioRewards: undefined;
   /** Seller onboarding wizard: business, payout, private-bucket KYC and OTP signature. */
@@ -191,8 +182,12 @@ export type FoodStackParamList = {
   FoodCategoryDrillIn: { categoryId: string; title: string; };
   FoodHome: undefined;
   Search: { initialQuery?: string; initialMode?: string } | undefined;
-  /** Full restaurant profile drill-in (hero, menu, floating cart footer). */
-  RestaurantProfile: { restaurant: FoodRestaurant };
+  /** Full restaurant profile drill-in (hero, menu, floating cart footer). `focusDish` (Home food
+   *  item tap) scrolls the menu to that dish once it renders. */
+  RestaurantProfile: {
+    restaurant: FoodRestaurant;
+    focusDish?: { id: string; name: string };
+  };
   /** "View All" — every discounted dish for a restaurant, search-result-style list. */
   RestaurantOffers: { restaurant: FoodRestaurant; offers: SpecialDish[] };
   /** Full restaurant menu page — every dish + its own search bar. */

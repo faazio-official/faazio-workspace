@@ -39,7 +39,7 @@ const AdProductCard = memo(function AdProductCard({
   onDecrement,
 }: AdProductCardProps) {
   const language = useLanguageStore((s) => s.language);
-  // Active hours (0155): an ad for a closed shop greys out and loses its add control.
+  // Active hours (0155): an ad for a closed shop greys its photo and its Add reads black + disabled.
   const closed = useStoreClosed(product.storeId);
   const name = localizedName(product, language);
   const unitText =
@@ -75,7 +75,7 @@ const AdProductCard = memo(function AdProductCard({
             </AppText>
           </View>
         ) : null}
-        {onAdd && !closed ? (
+        {onAdd ? (
           <View style={styles.imageAdd}>
             <AddToCartControl
               quantity={quantity}
@@ -88,6 +88,8 @@ const AdProductCard = memo(function AdProductCard({
               addedAccent={parentRamp.base}
               compact
               elevated
+              closed={closed}
+              hasOptions={Boolean(product.hasVariants)}
               label={name}
             />
           </View>

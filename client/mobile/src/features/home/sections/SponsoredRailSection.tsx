@@ -5,6 +5,7 @@ import SponsoredRail from '@/components/shared/SponsoredRail';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { useRailCardWidth } from '@/theme/cards';
 import { useCartStore } from '@/state/cartStore';
+import { requestQuickAdd } from '@/services/quickAdd';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
 
 interface SponsoredRailSectionProps {
@@ -40,8 +41,19 @@ function SponsoredRailSection({ placement = 'HOME_TOP', onProductClick, onAddOpe
       placement={placement}
       district={district}
       onProductClick={onProductClick}
-      addToCart={addToCart}
-      onAdded={(product) => onAddOpenStore?.(product as unknown as Product)}
+      addToCart={() => {}}
+      onAdded={(product) =>
+        void requestQuickAdd({
+          id: product.id,
+          name: product.name,
+          price: product.price,
+          emoji: product.emoji,
+          app: product.app,
+          storeId: product.storeId,
+          category: product.category,
+          hasVariants: product.hasVariants,
+        })
+      }
       quantityOf={quantityOf}
       onIncrement={(id) => void updateQuantity(id, 1)}
       onDecrement={(id) => void updateQuantity(id, -1)}

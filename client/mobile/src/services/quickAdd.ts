@@ -1,0 +1,163 @@
+import { create } from 'zustand';
+import type { AppBrand, ProductVariant } from '@data/types';
+import { gateway, type DishAddon } from '@/services/api/GatewayClient';
+import { useCartStore } from '@/state/cartStore';
+import { navigationRef } from '@/navigation/navigationRef';
+import { storeProfileToFoodRestaurant } from '@/features/food/utils/restaurantForProduct';
+
+/** The minimum a card knows about the item under its Add pill. */
+export interface QuickAddInput {
+  id: string;
+  name: string;
+  price: number;
+  emoji?: string;
+  /** Vertical the card belongs to — decides which cart scope and which vendor page open. */
+  app?: AppBrand;
+  /** Owning vendor (store / restaurant / medical shop); absent → no redirect, no invented one. */
+  storeId?: string;
+  /** FOOD only: the restaurant a dish belongs to, when the card carries it instead of a store id. */
+  restaurantId?: string;
+  /** Category label shown on the card; preselects the vendor page's sub-category filter. */
+  category?: string;
+  /** List reads set this when a sibling SKU exists, so the size sheet opens without a refetch. */
+  hasVariants?: boolean;
+}
+
+interface AddonPrompt {
+  item: QuickAddInput;
+  addons: DishAddon[];
+}
+
+interface VariantPrompt {
+  item: QuickAddInput;
+  variants: ProductVariant[];
+}
+
+interface QuickAddState {
+  addonPrompt: AddonPrompt | null;
+  variantPrompt: VariantPrompt | null;
+  setAddonPrompt: (prompt: AddonPrompt | null) => void;
+  setVariantPrompt: (prompt: VariantPrompt | null) => void;
+}
+
+/**
+ * The one Add flow's prompt state. `QuickAddOverlay` renders the two sheets from here; every card
+ * reaches it through `requestQuickAdd`, so no surface can add a line while skipping the options.
+ */
+export const useQuickAddStore = create<QuickAddState>((set) => ({
+  addonPrompt: null,
+  variantPrompt: null,
+  setAddonPrompt: (addonPrompt) => set({ addonPrompt }),
+  setVariantPrompt: (variantPrompt) => set({ variantPrompt }),
+}));
+
+const cartVertical = (app?: AppBrand): 'FOOD' | 'MART' | 'PHARMA' | undefined =>
+  app === 'FOOD' ? 'FOOD' : app === 'MART' ? 'MART' : app === 'PHARMA' ? 'PHARMA' : undefined;
+
+/** Add the line, then open the item's own vendor page — never a stand-in for it. */
+function commit(item: QuickAddInput, extra?: { addonIds?: string[]; addonPrice?: number; summary?: string }) {
+  void useCartStore.getState().addToCart(
+    item.id,
+    item.name,
+    item.price + (extra?.addonPrice ?? 0),
+    item.emoji || '🛒',
+    undefined,
+    extra?.addonIds,
+    extra?.addonPrice,
+    extra?.summary,
+    { app: cartVertical(item.app), storeId: item.storeId },
+  );
+  openVendor(item);
+}
+
+function openVendor(item: QuickAddInput) {
+  const storeId = item.storeId ?? item.restaurantId;
+  if (!storeId || !navigationRef.isReady()) return;
+  const nav = navigationRef as unknown as {
+    navigate: (name: string, params?: object) => void;
+  };
+  // Already on that vendor's own page → adding must not push a second copy of it.
+  const current = navigationRef.getCurrentRoute();
+  const params = current?.params as
+    | { storeId?: string; initialVendorStoreId?: string }
+    | undefined;
+  if (params?.storeId === storeId || params?.initialVendorStoreId === storeId) return;
+  if (item.app === 'FOOD') {
+    void gateway
+      .getStore(storeId)
+      .then((row) => {
+        if (!row) return;
+        nav.navigate('FoodApp', {
+          screen: 'RestaurantProfile',
+          params: {
+            restaurant: storeProfileToFoodRestaurant(row),
+            focusDish: { id: item.id, name: item.name },
+          },
+        });
+      })
+      .catch(() => {});
+    return;
+  }
+  if (item.app === 'PHARMA') {
+    nav.navigate('MedicalShopDetails', { storeId, initialQuery: item.category });
+    return;
+  }
+  nav.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: storeId });
+}
+
+/**
+ * The single add path. Reads the item's real options from the gateway, prompts when it has any,
+ * and commits immediately when it has none. A failed options read adds the base item — it never
+ * blocks the shopper and never invents options.
+ */
+export async function requestQuickAdd(item: QuickAddInput): Promise<void> {
+  const detail = await gateway.getProduct(item.id).catch(() => undefined);
+  const product = detail?.product;
+  const variants = product?.variants ?? [];
+  const storeId = item.storeId ?? product?.storeId;
+
+  if (variants.length > 1) {
+    useQuickAddStore.getState().setVariantPrompt({ item: { ...item, storeId }, variants });
+    return;
+  }
+  if (item.app === 'FOOD' && storeId) {
+    const addons = await gateway.getDishAddons(storeId, item.id).catch(() => [] as DishAddon[]);
+    if (addons.length > 0) {
+      useQuickAddStore.getState().setAddonPrompt({ item: { ...item, storeId }, addons });
+      return;
+    }
+  }
+  commit({ ...item, storeId });
+}
+
+/** Sheet confirmations: the chosen sibling SKU / add-on set is what lands in the cart. */
+export function confirmVariant(variant: ProductVariant): void {
+  const prompt = useQuickAddStore.getState().variantPrompt;
+  if (!prompt) return;
+  useQuickAddStore.getState().setVariantPrompt(null);
+  commit(
+    {
+      ...prompt.item,
+      id: variant.id,
+      name: variant.label ? `${prompt.item.name} (${variant.label})` : prompt.item.name,
+      price: variant.price,
+    },
+  );
+}
+
+export function confirmAddons(selected: DishAddon[]): void {
+  const prompt = useQuickAddStore.getState().addonPrompt;
+  if (!prompt) return;
+  useQuickAddStore.getState().setAddonPrompt(null);
+  const addonPrice = selected.reduce((sum, addon) => sum + addon.price, 0);
+  commit(prompt.item, {
+    addonIds: selected.map((addon) => addon.id),
+    addonPrice,
+    summary: selected.map((addon) => addon.name).join(', '),
+  });
+}
+
+/** Exposed for surfaces that already hold the parsed detail and want to skip the refetch. */
+export function promptVariant(item: QuickAddInput, variants: ProductVariant[]): void {
+  useQuickAddStore.getState().setVariantPrompt({ item, variants });
+}

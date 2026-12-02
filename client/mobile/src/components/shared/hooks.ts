@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useCartStore } from '@/state/cartStore';
+import { requestQuickAdd } from '@/services/quickAdd';
 import type { Product } from '@data/types';
 
 /**
@@ -26,20 +27,18 @@ export function useCartProductActions(product: Product) {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const onAdd = useCallback(() => {
-    const vertical =
-      product.app === 'FOOD' || product.app === 'MART' || product.app === 'PHARMA' ? product.app : undefined;
-    void addToCart(
-      product.id,
-      product.name,
-      product.price,
-      product.emoji,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      vertical ? { app: vertical } : undefined,
-    );
-  }, [addToCart, product.id, product.name, product.price, product.emoji, product.app]);
+    // Every card's Add goes through the one flow: real options first, then the item's own page.
+    void requestQuickAdd({
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      emoji: product.emoji,
+      app: product.app,
+      storeId: product.storeId,
+      category: product.category,
+      hasVariants: product.hasVariants,
+    });
+  }, [product]);
 
   const onIncrement = useCallback(() => {
     void updateQuantity(product.id, 1);

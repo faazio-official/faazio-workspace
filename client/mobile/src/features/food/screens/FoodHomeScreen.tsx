@@ -32,7 +32,9 @@ import SectorCartPill from '@/components/shared/SectorCartPill';
 import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
 import { useRoutePrefetchReady } from '@/hooks/useRoutePrefetchReady';
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
+import { runAuthGate } from '@/services/authGate';
 import { useCartStore } from '@/state/cartStore';
+import { useQuickAdd, type QuickAddInput } from '@/hooks/useQuickAdd';
 import { gateway } from '@/services/api/GatewayClient';
 import { SduiHeroBand, selectHeroWidget, useSduiScreenLayout } from '@/components/sdui';
 import Button from '@/components/Button';
@@ -51,7 +53,6 @@ export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
   // Lifts the transition gate as soon as the tap-time prefetch settles (cold deep links count ready).
   const foodPrefetchReady = useRoutePrefetchReady(ROUTE_PREFETCH_KEYS.foodFeed);
-  const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const [activeTab, setActiveTab] = useState<FoodTab>('Home');
   const [searchQuery, setSearchQuery] = useState('');
@@ -86,7 +87,8 @@ export function FoodHomeScreen({ navigation }: Props) {
   );
 
   const openRestaurant = useCallback(
-    (restaurant: FoodRestaurant) => navigation.navigate('RestaurantProfile', { restaurant }),
+    (restaurant: FoodRestaurant, focusDish?: { id: string; name: string }) =>
+      navigation.navigate('RestaurantProfile', { restaurant, focusDish }),
     [navigation],
   );
 
@@ -122,35 +124,48 @@ export function FoodHomeScreen({ navigation }: Props) {
     [navigation],
   );
 
-  /** Add a "Today's Special" dish (increments to 1) and open that dish's restaurant profile. */
-  const addDishAndOpen = useCallback(
-    (dish: SpecialDish) => {
-      const restaurantId = dish.restaurantId;
-      void addToCart(
-        dish.id,
-        dish.dishName,
-        dish.price,
-        'dining',
-        restaurantId,
-        undefined,
-        undefined,
-        undefined,
-        restaurantId ? { app: 'FOOD', storeId: restaurantId } : { app: 'FOOD' },
-      );
+  const openCoins = useCallback(() => {
+    runAuthGate(() =>
+      navigation.getParent<NativeStackNavigationProp<RootStackParamList>>()?.navigate('FaazioRewards'),
+    );
+  }, [navigation]);
+
+  /** Add a "Today's Special" dish and open that dish's restaurant profile with the dish focused.
+   *  Real add-ons come first when the dish has them — never a silent plain add. */
+  const openDishRestaurant = useCallback(
+    async (item: QuickAddInput) => {
+      const restaurantId = item.restaurantId ?? item.storeId;
       if (!restaurantId) return;
+      const focusDish = { id: item.id, name: item.name };
       const known = feed?.restaurants.find((r) => r.id === restaurantId);
       if (known) {
-        openRestaurant(known);
+        openRestaurant(known, focusDish);
         return;
       }
-      void gateway
-        .getStore(restaurantId)
-        .then((store) => {
-          if (store) openRestaurant(storeToRestaurant(store));
-        })
-        .catch(() => {});
+      const store = await gateway.getStore(restaurantId).catch(() => undefined);
+      if (store) openRestaurant(storeToRestaurant(store), focusDish);
     },
-    [addToCart, feed, openRestaurant],
+    [feed, openRestaurant],
+  );
+
+  const { request: requestQuickAdd, sheets: quickAddSheets } = useQuickAdd({
+    onAdded: (item) => {
+      void openDishRestaurant(item);
+    },
+  });
+
+  const addDishAndOpen = useCallback(
+    (dish: SpecialDish) => {
+      void requestQuickAdd({
+        id: dish.id,
+        name: dish.dishName,
+        price: dish.price,
+        emoji: 'dining',
+        app: 'FOOD',
+        restaurantId: dish.restaurantId,
+      });
+    },
+    [requestQuickAdd],
   );
 
   const incrementDish = useCallback(
@@ -215,6 +230,7 @@ export function FoodHomeScreen({ navigation }: Props) {
             onSearchChange={setSearchQuery}
             theme={sdui.layout?.header_theme}
             flushBottom={hasHero}
+            onCoinsPress={openCoins}
           />
         </Animated.View>
         <Animated.View entering={FadeIn.duration(260)}>
@@ -362,6 +378,7 @@ export function FoodHomeScreen({ navigation }: Props) {
         <FoodStatusBarStrip scrollY={scrollY} />
         <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
         <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
+        {quickAddSheets}
       </View>
     </RouteTransitionGate>
   );

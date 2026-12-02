@@ -22,7 +22,7 @@ interface MenuItemRowProps {
   onDecrement: () => void;
   /** Open the dish detail page. */
   onPress?: () => void;
-  /** Restaurant is outside its active hours (0155): grey the dish and hide its add control. */
+  /** Restaurant is outside its active hours (0155): grey the dish image; its Add reads black + disabled. */
   closed?: boolean;
 }
 
@@ -79,19 +79,18 @@ const MenuItemRow = memo(function MenuItemRow({
           variant="dish"
           style={[styles.listImage, closed ? styles.imageClosed : null]}
         />
-        {closed ? null : (
-          <AddToCartControl
-            quantity={useCartLineQuantity(dish.id)}
-            onAdd={onAdd}
-            onIncrement={onIncrement}
-            onDecrement={onDecrement}
-            accent={ADD_CONTROL.border}
-            onAccent={ADD_CONTROL.text}
-            variant="solid"
-            label={dishName}
-            style={styles.addControl}
-          />
-        )}
+        <AddToCartControl
+          quantity={useCartLineQuantity(dish.id)}
+          onAdd={onAdd}
+          onIncrement={onIncrement}
+          onDecrement={onDecrement}
+          accent={ADD_CONTROL.border}
+          onAccent={ADD_CONTROL.text}
+          variant="solid"
+          closed={closed}
+          label={dishName}
+          style={styles.addControl}
+        />
       </View>
     </View>
   );

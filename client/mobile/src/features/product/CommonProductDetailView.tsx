@@ -37,6 +37,7 @@ import VegMark from '@/components/shared/VegMark';
 import { formatRating } from '@/components/shared/format';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { gateway } from '@/services/api/GatewayClient';
+import { requestQuickAdd } from '@/services/quickAdd';
 import { APP_VARIANT } from '@/lib/appVariant';
 import type { Product, StoreProfile, ProductVariant } from '@data/types';
 import type { ReviewRow } from '@data/reviews/reviews';
@@ -44,6 +45,7 @@ import type { StockRow } from '@data/inventory/stock';
 import type { ProductReviewSummary, PublicCoupon, MenuDish } from '@/services/api/GatewayClient';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import { useAddressesStore } from '@/state/addressesStore';
 
 interface ProductDetailViewProps {
@@ -256,9 +258,12 @@ export default function CommonProductDetailView({
   const cartQty = cartItem?.quantity ?? 0;
 
   const outOfStock = stock ? !stock.available || stock.inStockQty <= 0 : false;
+  // Active hours (0155): a product whose selling shop is outside its window greys its photo and
+  // reads black + disabled on the footer Add, matching the card surfaces.
+  const storeClosed = useStoreClosed(product?.storeId);
   const lowStock = !outOfStock && stock?.available === true && stock.inStockQty > 0 && stock.inStockQty <= 5;
   const atStockLimit = stock?.available === true && stock.inStockQty > 0 && cartQty >= stock.inStockQty;
-  const canAddMore = !outOfStock && !atStockLimit;
+  const canAddMore = !outOfStock && !atStockLimit && !storeClosed;
 
   const handleToggleFavorite = () => {
     if (toggleFavorite && product) toggleFavorite(product.id);
@@ -266,6 +271,7 @@ export default function CommonProductDetailView({
 
   const confirmAdd = (p: Product) => {
     const vertical = p.app === 'FOOD' || p.app === 'MART' || p.app === 'PHARMA' ? p.app : undefined;
+    const storeId = p.storeId ?? restaurantId;
     addToCart(
       p.id,
       p.name,
@@ -275,7 +281,7 @@ export default function CommonProductDetailView({
       undefined,
       undefined,
       undefined,
-      vertical ? { app: vertical } : undefined,
+      vertical ? { app: vertical, ...(storeId ? { storeId } : {}) } : undefined,
     );
   };
   const handleAddToCart = () => {
@@ -491,7 +497,7 @@ export default function CommonProductDetailView({
         <SurfaceCard style={styles.heroCard}>
           <View style={styles.hero}>
             {heroImage && !imageFailed ? (
-              <Image source={{ uri: heroImage }} style={styles.heroImage} resizeMode="cover" onError={() => setImageFailed(true)} />
+              <Image source={{ uri: heroImage }} style={[styles.heroImage, storeClosed ? styles.heroImageClosed : null]} resizeMode="cover" onError={() => setImageFailed(true)} />
             ) : (
               <View style={styles.heroEmojiTile}>
                 <Package size={ms(56)} color={neutral.inkSubtle} strokeWidth={1.25} />
@@ -747,7 +753,7 @@ export default function CommonProductDetailView({
                         quantity={qty}
                         isAdded={qty > 0}
                         onPress={onOpenProduct}
-                        onAdd={() => addToCart(p.id, p.name, Number(p.price) || 0, p.emoji ?? 'mart')}
+                        onAdd={() => requestQuickAdd({ id: p.id, name: p.name, price: Number(p.price) || 0, emoji: p.emoji ?? 'mart', app: p.app, storeId: p.storeId, hasVariants: p.hasVariants })}
                         onIncrement={() => updateCartQuantity(p.id, 1)}
                         onDecrement={() => updateCartQuantity(p.id, -1)}
                       />
@@ -782,7 +788,7 @@ export default function CommonProductDetailView({
                     quantity={qty}
                     isAdded={qty > 0}
                     onPress={onOpenProduct}
-                    onAdd={() => addToCart(p.id, p.name, Number(p.price) || 0, p.emoji ?? 'mart')}
+                    onAdd={() => requestQuickAdd({ id: p.id, name: p.name, price: Number(p.price) || 0, emoji: p.emoji ?? 'mart', app: p.app, storeId: p.storeId, hasVariants: p.hasVariants })}
                     onIncrement={() => updateCartQuantity(p.id, 1)}
                     onDecrement={() => updateCartQuantity(p.id, -1)}
                   />
@@ -942,6 +948,10 @@ export default function CommonProductDetailView({
             <View style={[styles.footerBtn, styles.ctaDisabled]} accessibilityRole="button" accessibilityState={{ disabled: true }} accessibilityLabel="Out of stock">
               <AppText style={[styles.ctaText, styles.ctaTextDisabled]}>Out of stock</AppText>
             </View>
+          ) : storeClosed ? (
+            <View style={[styles.footerBtn, styles.ctaClosed]} accessibilityRole="button" accessibilityState={{ disabled: true }} accessibilityLabel={`${displayName} is unavailable, the shop is closed`}>
+              <AppText style={[styles.ctaText, { color: neutral.card }]}>Shop closed</AppText>
+            </View>
           ) : (
             <TouchableOpacity onPress={handleAddToCart} style={[styles.footerBtn, { backgroundColor: tokens.btnBg }]} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={`Add ${displayName} to cart`}>
               <AppText style={[styles.ctaText, { color: tokens.btnText }]}>Add to Cart</AppText>
@@ -991,6 +1001,7 @@ const styles = StyleSheet.create({
   heroCard: { paddingHorizontal: 0, paddingVertical: 0, marginHorizontal: hs(12), marginTop: SPACE.BLOCK, borderRadius: ms(16), overflow: 'hidden' },
   hero: { width: '100%', aspectRatio: 1, backgroundColor: neutral.surface, position: 'relative' },
   heroImage: { width: '100%', height: '100%' },
+  heroImageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
   heroEmojiTile: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: neutral.surface },
   heartBtn: {
     position: 'absolute',
@@ -1122,6 +1133,7 @@ const styles = StyleSheet.create({
   footerBtn: { flex: 1.2, height: Math.max(48, vs(48)), borderRadius: ms(14), alignItems: 'center', justifyContent: 'center' },
   ctaText: { fontSize: ms(15), fontWeight: '600' },
   ctaDisabled: { backgroundColor: neutral.surfaceAlt },
+  ctaClosed: { backgroundColor: neutral.ink },
   ctaTextDisabled: { color: neutral.inkSubtle },
   footerActions: { flex: 1.6, flexDirection: 'row', alignItems: 'center', gap: hs(8) },
   stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: neutral.surfaceAlt, borderRadius: ms(14), padding: vs(3), minWidth: hs(108) },

@@ -24,6 +24,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { SubAppId } from '@/state/uiStore';
 import type { RootStackParamList } from '@/navigation/types';
+import { runAuthGate } from '@/services/authGate';
 import NavbarHomeShortcut from '@/components/shared/NavbarHomeShortcut';
 
 import { FaMartScreen } from '../features/ecommerce/FaMartScreen';
@@ -534,6 +535,7 @@ function SubAppWrapper({
           searchValue={searchQuery}
           onSearchChange={setSearchQuery}
           searchPlaceholder={searchPlaceholder}
+          onCoinsPress={() => runAuthGate(() => navigation.navigate('FaazioRewards'))}
           inputRef={searchInputRef}
           hideBrandRow={compactHeader}
           roundedBottom={compactHeader && !heroLive}

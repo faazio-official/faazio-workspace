@@ -68,8 +68,9 @@ const ProductCardBase = memo(function ProductCardBase({
 }: ProductCardBaseProps) {
   const tokens = brandTokens[appBrand];
   const language = useLanguageStore((s) => s.language);
-  // Closed shop (0155): grey the item card and hide its add control; the windows come from the
-  // same reads that produced the products (storeHoursStore).
+  // Closed shop (0155): grey the item image and render the Add as a black, disabled pill; the
+  // windows come from the store reads and from the hours mirrored on each product row
+  // (storeHoursStore).
   const closed = useStoreClosed(product.storeId);
   const displayName = localizedName(product, language);
   const displayDesc = localizedDesc(product, language);
@@ -204,6 +205,7 @@ const ProductCardBase = memo(function ProductCardBase({
               addedAccent={parentRamp.base}
               compact
               elevated
+              hasOptions={Boolean(product.variants?.length || product.hasVariants)}
               label={displayName}
             />
           </View>
@@ -292,8 +294,8 @@ const ProductCardBase = memo(function ProductCardBase({
                     )}
                   </>
                 )}
-                {showAddButton && !closed && <View style={{ flex: 1 }} />}
-                {showAddButton && !closed && (
+                {showAddButton && <View style={{ flex: 1 }} />}
+                {showAddButton && (
                   <AddToCartControl
                     quantity={quantity}
                     onAdd={() => onAdd?.(product)}
@@ -304,6 +306,8 @@ const ProductCardBase = memo(function ProductCardBase({
                     variant="solid"
                     addedAccent={parentRamp.base}
                     compact
+                    closed={closed}
+                    hasOptions={Boolean(product.variants?.length || product.hasVariants)}
                     label={displayName}
                   />
                 )}

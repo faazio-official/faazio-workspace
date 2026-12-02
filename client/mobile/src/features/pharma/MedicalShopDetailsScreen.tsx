@@ -152,7 +152,7 @@ export function MedicalShopDetailsScreen({ navigation, route }: Props) {
   const language = useLanguageStore((s) => s.language);
   const insets = useSafeAreaInsets();
   const inputRef = useRef<TextInput | null>(null);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => route.params.initialQuery ?? '');
   const { stores } = usePharmaStores();
   const localStore = useMemo(
     () => stores.find((candidate) => candidate.id === route.params.storeId),

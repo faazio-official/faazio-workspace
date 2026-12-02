@@ -13,6 +13,7 @@ import { gateway } from '@/services/api/GatewayClient';
 import { useHomeFeed } from './hooks/useHomeFeed';
 import { SECTOR_ART_H } from './hubHeader';
 import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
+import { useQuickAdd, type QuickAddInput } from '@/hooks/useQuickAdd';
 import { useCartStore } from '@/state/cartStore';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
@@ -51,7 +52,7 @@ interface HomeViewProps {
   onProductClick?: (product: any) => void;
   onStoreClick?: (store: StoreProfile) => void;
   /** After an Add increments to 1, open the product's vendor/restaurant/medical store page. */
-  onAddOpenStore?: (product: Product) => void;
+  onAddOpenStore?: (product: QuickAddInput) => void;
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
   /** Coins promo cards above the shopping rails open the "You" streak page. */
   onOpenYou?: () => void;
@@ -104,15 +105,18 @@ function HomeView({
     },
     [],
   );
-  const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
+  // Add on the home feed asks for real options first (dish add-ons, product variants), then
+  // opens the owning vendor/restaurant page with the item selected; see `useQuickAdd`.
+  const { request: requestQuickAdd, sheets: quickAddSheets } = useQuickAdd({
+    onAdded: onAddOpenStore,
+  });
   const onAddToCart = useCallback(
     (product: Product) => {
-      void addToCart(product.id, product.name, product.price, product.emoji);
-      onAddOpenStore?.(product);
+      void requestQuickAdd(product);
     },
-    [addToCart, onAddOpenStore],
+    [requestQuickAdd],
   );
   const onUpdateQuantity = useCallback(
     (productId: string, delta: number) => {
@@ -296,8 +300,9 @@ function HomeView({
   );
 
   return (
-    <Animated.FlatList
-      style={styles.list}
+    <>
+      <Animated.FlatList
+        style={styles.list}
       contentContainerStyle={[
         styles.content,
         { paddingTop: collapsedHeaderH, paddingBottom: SPACE.LIST_BOTTOM + tabBarClearance },
@@ -324,7 +329,9 @@ function HomeView({
       windowSize={10}
       updateCellsBatchingPeriod={30}
       ListEmptyComponent={emptyState}
-    />
+      />
+      {quickAddSheets}
+    </>
   );
 }
 

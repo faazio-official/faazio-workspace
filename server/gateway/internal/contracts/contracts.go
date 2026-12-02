@@ -128,6 +128,11 @@ type Product struct {
 	// Brand is the actual product brand (0137). Empty → the app falls back to the store name.
 	Brand   string `json:"brand,omitempty"`
 	StoreID string `json:"storeId,omitempty"`
+	// Store hours (0155): the selling store's IST open/close window, mirrored onto every product row
+	// so card surfaces can grey a closed shop's dish and disable its Add without a per-card store
+	// read. Empty means the store has no window → the card never guesses a closure.
+	OpenTime  string `json:"openTime,omitempty"`
+	CloseTime string `json:"closeTime,omitempty"`
 	// Structured pack size (0137). Unit is the derived display string kept for legacy readers.
 	PackType     string         `json:"packType,omitempty"`
 	NetQty       *float64       `json:"netQty,omitempty"`
@@ -148,6 +153,9 @@ type Product struct {
 	RatingRaw float64 `json:"-"`
 	// VariantGroupID is internal: it drives the sibling lookup. Never serialized.
 	VariantGroupID string `json:"-"`
+	// HasVariants means the product has at least one other ACTIVE sibling SKU, so the PDP will
+	// show option chips. Set on list/search rows too, where it drives the card's option caret.
+	HasVariants bool `json:"hasVariants,omitempty"`
 }
 
 // ProductVariant is one sibling SKU in a variant group. Selecting it opens that product's PDP.
@@ -163,19 +171,19 @@ type ProductVariant struct {
 
 // Store is a directory.stores row, JSON shaped for StoreRecord.
 type Store struct {
-	ID           string   `json:"id"`
-	App          App      `json:"app"`
+	ID             string   `json:"id"`
+	App            App      `json:"app"`
 	Name           string   `json:"name"`
 	ShowSellerName bool     `json:"showSellerName"`
 	ShowAddress    bool     `json:"showAddress"`
 	Categories     []string `json:"categories"`
-	Rating       float64  `json:"rating"`
-	ReviewsCount *int64   `json:"reviewsCount,omitempty"`
-	DeliveryTime string   `json:"deliveryTime"`
-	Distance     string   `json:"distance"`
-	CoverImage   string   `json:"coverImage"`
-	Emoji        string   `json:"emoji"`
-	Desc         string   `json:"desc"`
+	Rating         float64  `json:"rating"`
+	ReviewsCount   *int64   `json:"reviewsCount,omitempty"`
+	DeliveryTime   string   `json:"deliveryTime"`
+	Distance       string   `json:"distance"`
+	CoverImage     string   `json:"coverImage"`
+	Emoji          string   `json:"emoji"`
+	Desc           string   `json:"desc"`
 	// Tamil display copy (0108). Empty means "not translated" → the app falls back to English.
 	NameTA   string `json:"nameTa,omitempty"`
 	DescTA   string `json:"descTa,omitempty"`

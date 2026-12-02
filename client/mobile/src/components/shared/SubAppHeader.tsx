@@ -7,6 +7,7 @@ import Svg, { Defs, LinearGradient as SvgGrad, Stop, Rect as SvgRect, Circle as 
 import { SCREEN_W, hs, vs, ms } from '@/utils/responsive';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
+import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 
 const SUB_HEADER_TOP_GAP = vs(12);
 const SUB_HEADER_ROW_H = vs(24);
@@ -33,6 +34,8 @@ interface SubAppHeaderProps {
   searchValue: string;
   onSearchChange: (text: string) => void;
   searchPlaceholder: string;
+  /** Opens the Faazio Coins page. Renders the coin token beside the search field. */
+  onCoinsPress?: () => void;
   rightSlot?: React.ReactNode;
   inputRef?: React.RefObject<TextInput | null>;
   hideBrandRow?: boolean;
@@ -54,6 +57,7 @@ export default function SubAppHeader({
   searchValue,
   onSearchChange,
   searchPlaceholder,
+  onCoinsPress,
   rightSlot,
   inputRef,
   hideBrandRow = false,
@@ -115,6 +119,9 @@ export default function SubAppHeader({
               placeholderTextColor="#94a3b8"
             />
           </View>
+          {onCoinsPress ? (
+            <FaazioCoinButton onPress={onCoinsPress} size={SUB_HEADER_SEARCH_H} />
+          ) : null}
         </View>
         {belowSearchSlot}
       </View>

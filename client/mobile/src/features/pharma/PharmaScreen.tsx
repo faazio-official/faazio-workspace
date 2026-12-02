@@ -20,6 +20,7 @@ import { PHARMA_RECENT_ORDERS } from '@data/pharma/recentOrders';
 import type { PharmaRecentOrder } from '@data/pharma/recentOrders';
 import type { RootStackParamList } from '@/navigation/types';
 import { runAuthGate } from '@/services/authGate';
+import { requestQuickAdd } from '@/services/quickAdd';
 
 import type { PharmaPopularMedicine, PharmaQuickReorderItem } from './types';
 import { quickReorderToProduct } from './services/pharmaService';
@@ -212,9 +213,7 @@ export function PharmaScreen({
   );
 
   const handleAddWithFeedback = (id: string, name: string, price: number, emoji: string, storeId?: string) => {
-    if (addToCart) {
-      addToCart(id, name, price, emoji, undefined, undefined, undefined, undefined, { app: 'PHARMA' });
-    }
+    void requestQuickAdd({ id, name, price, emoji, app: 'PHARMA', storeId });
     setAddedAnimationId(id);
     if (addedTimer.current) clearTimeout(addedTimer.current);
     addedTimer.current = setTimeout(() => setAddedAnimationId(null), 1200);
@@ -277,12 +276,14 @@ export function PharmaScreen({
   }, [selectedCategoryId, categorySearchQuery, categorySource, categoryServerById]);
 
   const handleFeedAdd = (item: PharmaQuickReorderItem | PharmaPopularMedicine) => {
-    if (addToCart) {
-      addToCart(item.id, item.name, item.price, 'pharma', undefined, undefined, undefined, undefined, {
-        app: 'PHARMA',
-      });
-    }
-    if (item.storeId) navigation.navigate('MedicalShopDetails', { storeId: item.storeId });
+    void requestQuickAdd({
+      id: item.id,
+      name: item.name,
+      price: item.price,
+      emoji: 'pharma',
+      app: 'PHARMA',
+      storeId: item.storeId,
+    });
   };
 
   // O(1) lookup from the store's quantity index: the card grid reads this per row, so a linear
@@ -357,11 +358,16 @@ export function PharmaScreen({
                   isAdded={qty > 0}
                   onPress={() => onProductClick && onProductClick(product)}
                   onAdd={() => {
-                    if (!addToCart) return;
-                    addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
+                    void requestQuickAdd({
+                      id: product.id,
+                      name: product.name,
+                      price: product.price,
+                      emoji: product.emoji,
                       app: 'PHARMA',
+                      storeId: product.storeId,
+                      category: product.category,
+                      hasVariants: product.hasVariants,
                     });
-                    if (product.storeId) navigation.navigate('MedicalShopDetails', { storeId: product.storeId });
                   }}
                   onIncrement={() => updateCartQuantity && updateCartQuantity(product.id, 1)}
                   onDecrement={() => updateCartQuantity && updateCartQuantity(product.id, -1)}

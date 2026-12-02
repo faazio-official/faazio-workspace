@@ -37,3 +37,13 @@ export function countLabel(count: number): string {
   if (count <= 0) return '0';
   return count > 99 ? '99+' : String(count);
 }
+
+/**
+ * Units in one restaurant's food slice. A server-hydrated line carries `category` +
+ * `storeId` but no `restaurantId` (see `cartStore.hydrate`), so the restaurant pill
+ * counts through the scope — never by the raw `restaurantId` tag, which reads 0 for
+ * every previously-added dish until the next add re-tags it.
+ */
+export function restaurantCartCount(cart: CartItem[], restaurantId: string): number {
+  return scopeCount(cart, { app: 'FOOD', storeId: restaurantId });
+}

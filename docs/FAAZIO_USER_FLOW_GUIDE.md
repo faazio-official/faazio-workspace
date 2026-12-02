@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.103 |
+| Version | 1.110 |
 | Date | 2 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -137,6 +137,7 @@ flowchart TD
 **Notes verified in code**
 
 - While the saved location is still loading, the branded Faazio splash stays up (with a 3-second safety timeout) — the app never shows a plain white logo/spinner screen before the first route.
+- On that splash, a **signed-in returning user** sees **"Welcome, <first name>"** with **"Let's order something"** in the upper part of the screen, well above the wordmark, fading in as the "Fa → Faazio" reveal runs. The name comes from the saved Keychain session, so it needs no network; a **first launch or a signed-out device shows no greeting lines at all** (the wordmark and the bottom credit are unchanged). The credit line is slightly larger than before.
 - Under that splash the app also starts the Home reads (feed, header category chips, banner layout and poster) together with the location and coverage checks, so Home paints real rows on its first frame. A read with nothing yet shows a skeleton, never a "Loading…" line or spinner.
 - If a signed-in session is revoked or dies, the app clears local per-user caches and resets to **Main Tabs** as a guest — never a forced login wall.
 - If a signed-in chosen address is outside a serviced district, an app-level coverage gate replaces the normal screens. Checkout is still validated server-side.
@@ -325,9 +326,10 @@ toggle (collapses after a small scroll, returns only at the top, each edge anima
 
 > **No header category rail on Home.** The horizontal category chip rail that used to sit under the
 > search bar (`HeaderCategoryRail`) is not rendered on the Home hub as of now — the pinned header is
-> the location row, the search bar and the Mart / Food / Pharma tiles only. The rail endpoint
-> (`GET /categories/rail`) and the component are kept intact so it can be reinstated; its slot in the
-> header height (`HEADER_RAIL_H`) is no longer added, so the feed starts directly under the sector row.
+> the location row, the search bar, the Faazio Coins token and the Mart / Food / Pharma tiles only.
+> The rail endpoint (`GET /categories/rail`) and the component are kept intact so it can be reinstated;
+> its slot in the header height (`HEADER_RAIL_H`) is no longer added, so the feed starts directly
+> under the sector row.
 
 ```mermaid
 flowchart TD
@@ -336,6 +338,7 @@ flowchart TD
   HOME --> HLOC["Location row<br/>white filled pin + address, change delivery address"]
   HOME --> HBELL["Notification bell<br/>top-right of the location row, unread dot"]
   HOME --> HSEARCH["Search bar"]
+  HOME --> HCOIN["Faazio Coins token<br/>navy tile, gold coin, right of search"]
   HOME --> HSECT["Mart / Food / Pharma<br/>image tiles (below search)"]
   HOME --> HFEED["Scrolling feed"]
 
@@ -345,7 +348,9 @@ flowchart TD
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
   HSEARCH -->|"Tap"| SEARCH["Search"]
+  HCOIN -->|"Tap"| COINS["FaazioCoins screen<br/>(balance, earn rates, history)"]
   HFEED -->|"Product card"| PD["Product detail"]
+  HFEED -->|"Food dish"| RPROF["Restaurant profile<br/>menu scrolled to the dish"]
   HFEED -->|"Store card"| VENDOR["Vendor / Medical shop"]
   HFEED -->|"Deal banner"| DEALS["Deals landing"]
 ```
@@ -356,13 +361,13 @@ flowchart TD
 |---|---|---|
 | Ad banner | Rotating promotional banners (Home/Mart/Food/Pharma) | Banner → sub-app |
 | Hot brand deals | Two stacked sponsored ad carousels, no titles — mart + pharma first, food second; mixed across sellers, shuffled per open, scoped to the current district | Ad card → product |
-| Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's vendor/restaurant/medical page; card → Product detail |
-| Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | **Add** → line shows 1, then opens the item's store page; product → Product detail |
+| Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's vendor/restaurant/medical page; card → detail — a **food dish** opens its restaurant profile with the menu scrolled to that dish |
+| Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | **Add** → line shows 1, then opens the item's store page; product → detail (food dish → restaurant profile) |
 | Most rated dining | Top restaurants | Restaurant → Food profile |
-| Recently viewed — Mart / Food / Pharma | Continue-where-you-left-off rails (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
-| Nearby offers | Local offers rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
+| Recently viewed — Mart / Food / Pharma | Continue-where-you-left-off rails (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → detail — a **food dish** opens its restaurant profile scrolled to the dish |
+| Nearby offers | Local offers rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's store page; card → detail — a **food dish** opens its restaurant profile scrolled to the dish |
 | Men / Women / Children / Hair & skin | 3-column product grids (unit + **Add** under the image, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
-| Filter feed | Chip-filtered 3-column product feed (unit + **Add** under the image, price, name) | **Add** → line shows 1, then opens the item's store page; card → Product detail |
+| Filter feed | Chip-filtered 3-column product feed (unit + **Add** under the image, price, name) | **Add** → line shows 1, then opens the item's store page; card → detail (food dish → restaurant profile) |
 
 ### Home header controls
 
@@ -376,6 +381,7 @@ flowchart TD
 | Location nudge **×** | Dismiss the nudge | Stay on Home |
 | **Mart / Food / Pharma** | Launch a sub-app | Sub-app / Food stack |
 | **Search for food, groceries or more…** | Open global search | Search |
+| **Faazio Coins** token (navy tile, gold ₹ coin) at the right end of the search row | Open the coins page | FaazioCoins |
 | Bottom tab **Home** | Return to Home | Home |
 | Bottom tab **Favourites** | Open favourites | Favourites |
 | Bottom tab **Cart** (red dot = something in the cart) | Open the cart | Cart |
@@ -450,7 +456,7 @@ flowchart TD
 | **Food** | Search, cuisine/category rail, restaurant cards, menu, offers | Restaurant profile/menu/offers, Product detail, restaurant-scoped Cart |
 | **Pharma** | Category image rail (stacked rows under the hero — cropped tile art, else the category icon), shop list, Popular Medicines, previous pharma orders, **Prescription**, **Blood donor**, bottom-navbar **Alerts** (bell) | Pharma category drill-in, Medical shop, Prescription flow, Blood donor, Product detail, Notifications inbox |
 
-> **Add on every home feed (Home hub, Mart, Food, Pharma):** tapping **Add** increments the line to **1** and, in the same tap, opens that item's own **vendor / restaurant / medical-shop details** page. In Mart, that is the same in-wrapper vendor profile a **Local Vendors Near You** card opens; a store outside that rail opens the standalone vendor details page instead, prefetched so it arrives populated. The **Upload Prescription** floating pill on Pharma home is stacked above the floating bottom navbar (and above the cart pill when one is showing) so it is never hidden.
+> **Add on every home feed (Home hub, Mart, Food, Pharma):** tapping **Add** first asks for the item's real options when it has any — a dish with add-ons opens the add-on sheet, a product with sibling SKUs opens the size/option sheet — then adds the chosen line and, in the same flow, opens that item's own **vendor / restaurant / medical-shop details** page (restaurant menu scrolled to the dish; vendor and medical-shop pages open with the item's category preselected in their search). In Mart, that is the same in-wrapper vendor profile a **Local Vendors Near You** card opens; a store outside that rail opens the standalone vendor details page instead, prefetched so it arrives populated. The **Upload Prescription** floating pill on Pharma home is stacked above the floating bottom navbar (and above the cart pill when one is showing) so it is never hidden.
 
 ---
 
@@ -492,7 +498,8 @@ flowchart TD
 | Control | Action | Destination |
 |---|---|---|
 | Header search bar (themed or plain) | Type a dish or restaurant name — the **Today's Special Near You** rail (retitled **Dishes** while searching) and the **Restaurants** grid below filter live by name/cuisine/address in English and Tamil; **✕** clears | Same screen (filtered dish rail + grid) |
-| **Today's Special** dish card **Add** | Add the dish (line shows 1), then open that dish's restaurant | Restaurant profile |
+| **Faazio Coins** token at the right end of the header row | Open the coins page | FaazioCoins |
+| **Today's Special** dish card **Add** | Show the dish's add-ons first when it has any, then add the line (1) and open that dish's restaurant with the menu scrolled to it | Restaurant profile |
 | Search field **mic** (server-backed search: Home hub, Mart, Food, Pharma) | Speak a dish or product name; the mic becomes a stop square while listening. Up to three recognizer alternatives are sent to `GET /search/voice` (English/Tamil, native aliases), then the field fills with the best match and the results update. Errors show an inline banner and keep keyboard search working | Same screen (voice results) |
 | SDUI hero **Order Now** (`faazio://food/offers/<CODE>`) | Apply the campaign coupon | Cart with the code prefilled |
 | SDUI hero when the window ends | `SWAP_TO_FALLBACK` cross-fades to the payload's fallback hero; `LOCK_OVERLAY` dims it, shows "Offer ended" and disables the tap | Same screen |
@@ -504,6 +511,7 @@ flowchart TD
 |---|---|---|
 | Food home category chip (icon or rounded food glyph) | Show that category's leaf sub-categories + matching dishes | Food category drill-in |
 | Leaf sub-category pill | Re-filter the dish results on the page | Same screen |
+| Dish row **Add** (category drill-in / food search) | Show the dish's add-ons first when it has any, then add and open the restaurant that serves it with the menu scrolled to the dish | Restaurant profile |
 | Dish card **Add** → **− qty +** | Add or change quantity | Cart updated |
 | Dish card | Open the dish | Product detail |
 ### Vendor / store details
@@ -759,6 +767,7 @@ flowchart TD
 | Empty history | Receipt-and-coin illustration, **No transactions yet** / "Start shopping to earn and use coins!" |
 | **My coins** pill (You page) | Sits left of **Order now** on the streak card and opens FaazioRewards (coins + applied-offers history) |
 | Coins promo cards (Home, Mart, Pharma) | Two deep-navy cards with gold coins above "Daily Essentials" (Home, Mart) and "Health essentials" (Pharma); **Earn Faazio Coins / Get food offers** and **Win Streak / Get offers** both open the You tab's streak page |
+| **Faazio Coins** token (Home hub, Food, Mart, Pharma headers) | Navy rounded tile with the gold ₹ coin at the right end of the search row on all four shopping homes; opens FaazioRewards for the balance, earn rates and applied-offers history. Labelled **Faazio Coins** for screen readers, with a 44dp-target hit area |
 
 Rules shown to the user: earn coins per spend, redeem in whole rupees at checkout, streak-based discount card.
 
@@ -1591,6 +1600,12 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.110 | 2 Dec 2026 | **One Add path and one vendor page, everywhere.** Every Add that is not already inside the item's own page now goes through the single `requestQuickAdd` service and its one `QuickAddOverlay` at the app root: Home rails, Mart deals / daily essentials / deals landing / catalogue grids, pharma home and category rows, search rows, favourites and the product-detail related rail all ask for the sibling size or add-ons first, add the confirmed line, then open the owning page — vendor profile (`SubApp` with `initialVendorStoreId`), restaurant profile (`FoodApp` → `RestaurantProfile`), or medical shop (`MedicalShopDetails`). The duplicate vendor page (`SubApp` vendor profile route + `VendorDetailScreen`) is removed, so a vendor can no longer open as a near-copy of its profile; already being on that vendor's page no longer pushes a second one. Restaurant menu/profile keep their inline add-ons since they are the item's own page. | — and the scoped cart pill no longer hides previously-added items.** Home cards and food category/search dish rows run through a new `useQuickAdd` flow: a dish with real add-ons opens the add-on sheet, a product with sibling SKUs opens a new `VariantPickerSheet` (variants read from `GET /product/{id}`; a failed read adds the base item rather than inventing options), and only the confirmed line is added. After the add, Home opens the vendor / restaurant / medical page with the item preselected — restaurant menu scrolled to the dish (`focusDish`), vendor page and medical shop seeded with the item's category in their search (`initialQuery`, new param on `MedicalShopDetails`). Food category drill-in and Food home's **Today's Special** now land on the serving restaurant instead of staying put. Separately, the restaurant pill counts through `restaurantCartCount` (scope `FOOD` + `storeId`) instead of the legacy `restaurantId` tag, and every Mart/pharma/deal add now tags `storeId`, so a hydrated or previously-added line shows its pill without waiting for another add. |
+| 1.108 | 2 Dec 2026 | **A closed shop's Add is now black and disabled everywhere, never hidden.** Every product row returned by the gateway carries its selling store's `openTime`/`closeTime` (joined from `directory.stores`), so a card knows the shop is shut without a second read; the app registers both store and product windows in `storeHoursStore`. On Home, Mart, Food, Pharma, search, favourites and the product-detail footer, an item from a shop outside its hours keeps its **Add** pill in the layout but renders it black with a disabled a11y state (an existing stepper reads black and disabled too), and the item image is greyscaled. No route changed; the server still rejects the order with `409 store_closed`. |
+| 1.107 | 2 Dec 2026 | **An item with size/pack options now says so on its Add pill: "Add ⌃".** The shared `AddToCartControl` takes a `hasOptions` flag and draws a small upward caret tight to the word "Add" (the pill widens by the caret's footprint, so the label never wraps); screen readers hear "Add <item> to cart, options available". The flag comes from `hasVariants` on catalog responses (server-set: a sibling SKU exists in the item's variant group), carried through Mart deals, daily essentials, search rows, Home ad cards and pharma popular medicines. Tapping Add is unchanged — it still adds the one SKU and opens the vendor page. No route or endpoint changed. |
+| 1.106 | 2 Dec 2026 | **The Faazio Coins token now sits beside the search field on all four shopping homes.** A shared `FaazioCoinButton` (navy token tile, gold ₹ coin — the same coin art as the promo banners) renders at the right end of the search row on the Home hub, Food home, Mart home and Pharma home, and opens `FaazioRewards`. The search field keeps its full behaviour on each screen; the coin is a labelled button with a 44dp hit area. A guest who taps it goes through the shared sign-in gate (`runAuthGate`) and lands on Faazio Rewards after signing in, matching the account-bound rules of the ledger. No route or endpoint was added or removed. |
+| 1.105 | 2 Dec 2026 | **Product options on the whole catalogue, not three samples.** Migrations `0171`–`0174` give every size-bearing live product a sibling SKU in its variant group (317 groups / 636 rows): a stated pack (`200 g`, `1 L`, `30 tablets`) gets the adjacent standard size, a `1 piece` grocery or medicine line gets its category's standard pack, and a dish serving gets a "Large" portion. Each sibling carries its own price scaled from the base and its own stock row, so the PDP option chips now appear on milk, rice, medicine strips and dishes alike. No screen or route changed. |
+| 1.104 | 2 Dec 2026 | **A food dish tapped on the Home feed now opens its restaurant directly.** The card skips Product detail (and the Food home) and pushes the restaurant profile with the menu scrolled to that dish; the match is the dish id first, then the dish name, because a Home row is a catalog product id while the menu is the venue's own dishes. Non-food cards keep Product detail; a food card with no store id or no readable store row falls back to Product detail instead of inventing a restaurant. |
 | 1.103 | 2 Dec 2026 | **The blood board gains a district pill, a blood-group pill and a header group editor, and requests now expire.** The old funnel button is gone: under the search field two pills open bottom sheets — a district list read from `GET /geo/districts` (with search and **All districts**) and the ABO/Rh chip grid (**Any group**) — and a pick filters the board straight away. The header shows the donor's current group in an edit pill next to the bell (writes `PUT /donors/me`) and the bell opens **Notifications**, where `BLOOD_REQUEST_NEW` entries appear. The **Ask Blood** sheet adds a **Request expires in** dropdown (1, 2, 5 or 7 days, default 2): the server stamps `blood.requests.expires_at` (migration `0170`), the board hides a request once the deadline passes, and an hourly sweeper deletes expired rows so the PII leaves the database. The "You can make a difference" banner now sizes its art and text so the droplet badge no longer overflows. |
 | 1.102 | 2 Dec 2026 | **Super Admin seller ledger gains a per-store Customer visibility switch.** One switch shows or hides the seller name and registered address in the customer app: on, the Mart/Food/Pharma cards and store, restaurant and medical-shop details show the real shop name and address; off, those surfaces render **"Faazio store"** and omit the address. Writes `PUT /admin/seller-stores/{id}/customer-visibility` (`showSellerName` + `showAddress`, migration `0169`) and reloads the ledger. No route was added or removed. |
 | 1.101 | 2 Dec 2026 | **The Food home search field moves up beside the back button.** `FoodHeader` is now a single row — the back chevron, then the search field filling the rest of the row to its right — instead of a back-button row with the search bar beneath it, so the header is one line shorter and the hero banner / category rail start higher. The field itself is unchanged: typing still filters the **Today's Special Near You** dish rail and the **Restaurants** grid, **✕** still clears it, the SDUI `header_theme` tint still applies and the flush-to-banner spacing still holds while a promo is live. No route, button or endpoint was added or removed. |
@@ -1617,9 +1632,9 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.80 | 1 Dec 2026 | **Badges become dots.** The Home notification bell and the bottom-navbar **Cart** icon now show a plain red dot when anything is unread / in the cart, instead of a count. The bell keeps the unread count in its accessibility label and on the **Notifications** page; the cart count itself is unchanged everywhere it is shown as a number. No routes changed. |
 | 1.79 | 1 Dec 2026 | **The Home header gains a notification bell.** The right end of the logo/location row now carries a white bell that opens the durable notification inbox, with a red unread badge (`9+` cap) fed by `GET /notifications/unread-count` and refreshed on every Home focus while signed in. Guests see the bell with no badge. No routes changed. |
 | 1.78 | 30 Nov 2026 | **Favourites pills scroll, and the streak card shows milestones as numbers.** The All / Mart / Food / Pharma pills are now a horizontally scrollable rail. On My Account the discount-streak card drops the brown wash over the hero artwork, the first five flames are larger, the 6th and 7th slots render as big **5%** and **10%** milestones, and the per-flame percentage captions are gone. Tamil "Order now" now reads **ஆர்டர் செய்** (the "இப்போது" prefix is removed). No routes changed. |
-| 1.77 | 30 Nov 2026 | **Mart store-search results are a 4-up grid.** The dedicated store-search page (`VendorDetails`, opened from a Mart vendor's search icon / **Search in {vendor name}** box) now renders its matching products in the same 4-column grid as the vendor page instead of one-per-row. Pharma store pages keep their list rows. No routes changed. |
+| 1.77 | 30 Nov 2026 | **Mart store-search results are a 4-up grid.** The dedicated store-search page (`SubApp` vendor profile, opened from a Mart vendor's search icon / **Search in {vendor name}** box) now renders its matching products in the same 4-column grid as the vendor page instead of one-per-row. Pharma store pages keep their list rows. No routes changed. |
 | 1.76 | 30 Nov 2026 | **Denser Mart grids and square Add buttons.** Mart product grids and homepage Mart rails (Deals of the Day, Daily Essentials, Sponsored Showcase) now lay out **4-up** (`MART_GRID_COLUMNS`/`MART_GRID_CARD_WIDTH`). The shared add-to-cart control is now a **square Add button with mild rounded corners** instead of a pill, everywhere it appears (product cards, rails, search rows, Mart deals, Pharma cards, Food menu/search); the `− qty +` stepper keeps the same mild radius. No routes changed. |
-| 1.75 | 1 Dec 2026 | **Vendor/restaurant search placeholders use the store or restaurant name.** Food menu/profile search shows **Search in {restaurant name}** (was “Search in menu”); `RestaurantMenu` uses the same. Mart/Pharma vendor pages (vendor drill-in, `VendorDetails`, medical shop details) show **Search in {vendor name}** (was “Search in this store/medical”). Tamil `Search in …` placeholders translate via `translateUi`. No routes changed. |
+| 1.75 | 1 Dec 2026 | **Vendor/restaurant search placeholders use the store or restaurant name.** Food menu/profile search shows **Search in {restaurant name}** (was “Search in menu”); `RestaurantMenu` uses the same. Mart/Pharma vendor pages (vendor drill-in, `SubApp` vendor profile, medical shop details) show **Search in {vendor name}** (was “Search in this store/medical”). Tamil `Search in …` placeholders translate via `translateUi`. No routes changed. |
 | 1.74 | 30 Nov 2026 | **Notifications ask the OS first.** The custom "Notifications are off" sheet no longer appears before the system dialog. The native prompt is raised after the language choice (**Continue**) and on the first Home visit; the sheet is reserved for a permanent block (Android `never_ask_again` / iOS `DENIED`) and offers **Open settings**. The repeated ask on every Home foreground is removed (cooldown kept). `android.permission.POST_NOTIFICATIONS` remains declared for all flavors. No routes changed. |
 | 1.73 | 30 Nov 2026 | **Search accepts voice.** Every server-backed search field (Home hub, Mart, Food, Pharma) now shows a microphone; speaking a term (English or Tamil, up to three recognizer alternatives) fills the field and runs `GET /search/voice`, ranked by a pg_trgm word-similarity index over English + Tamil/Malayalam/Telugu/Hindi phonetic aliases built offline from Aksharantar. Errors show an inline banner and keyboard search still works. No routes changed. |
 | 1.72 | 30 Nov 2026 | **Seller ads become a prepaid pay-per-click engine.** `/seller/ads` is now a 3-step wizard — pick the three product rails (each shown inside a mobile-context preview), pick your own products (category / subcategory / search), then set a budget and top up the ad wallet. Views are free; a unique valid tap debits the wallet at the placement's CPC (MART ₹2, FOOD/PHARMA ₹4), and a campaign auto-stops at its budget. The board shows Views (free), Clicks, CTR, budget and revenue from click-attributed orders. `/admin/super/ads` now edits the rate card and inspects every wallet + campaign, replacing the old approve/reject-only board. Guest views/clicks dedupe per IST day by device id and merge onto the account at sign-in, so nothing is double-counted or double-billed. |
@@ -1627,6 +1642,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.71 | 30 Nov 2026 | **The notification permission is now offered on the first language page.** `LanguageSelectionScreen` asks on mount (root `NotificationPermissionSheet`), so the OS prompt appears during onboarding instead of waiting for Home; an already-granted or unavailable build shows nothing. Home still re-checks on each launch. |
 | 1.70 | 30 Nov 2026 | **Seller category picking is searchable, and the restaurant profile drops "approx. for two".** On portal `/seller/products/new` the **Category** sheet now has a search box that filters taxonomy leaves by name or parent name. On the customer restaurant profile the highlights row shows rating + reviews only — the price-for-two tile (`₹… / approx. for two`) is removed. |
 | 1.69 | 30 Nov 2026 | **A banner published on Growth → Banners now actually replaces the surface's banner.** The layout could hold several hero widgets and the app rendered the first *live* one by priority, so a poster published for **Food** was appended behind the `0148` bootstrap heroes (`hero_rush_091`, `hero_default_001`) and never appeared. Publishing now keeps exactly one hero — the surface's `hero_<vertical>` at priority 1 — and evicts any other hero; the client resolver also sorts by priority instead of trusting array order. Migration `0159` normalises the stored layouts the same way and removes a stale Chennai (`TCH`) district override that was serving an old test creative, so a district falls back to the All-India banner. No screens, routes or buttons changed. |
+| 1.70 | 2 Dec 2026 | **The splash greets a returning user.** Above the Faazio wordmark, a signed-in returning user now sees **"Welcome, <first name>"** with **"Let's order something"** under it in the upper part of the screen, well clear of the wordmark, fading in as the "Fa → Faazio" reveal finishes. The name is read from the saved Keychain session under the splash — no network call and nothing new stored on the device — so a **first launch or a signed-out device shows no greeting lines at all** rather than an empty or "Guest" line. The bottom credit ("Product of FA CREATORS") is a little larger. No screens, routes or buttons changed. |
 | 1.69 | 1 Dec 2026 | **One banner frame on every surface, enforced by the server and the app.** The hero band is drawn at a fixed **7:2** on Home, Mart, Food and Pharma regardless of what a stored layout says, and the SDUI control plane now rejects any other `media.aspect_ratio` on publish and serves `7:2` in the compiled layout — so a Mart poster published before the 7:2 cropper can no longer render a taller band than Home or Food. Pharma renders the same band the moment its first poster is published. No screens, routes or buttons changed. |
 | 1.68 | 30 Nov 2026 | **Food home search moved into the header.** The separate restaurant search bar below the "Restaurants" title is gone; the header's location + search row (themed or plain) is now a live input that filters the restaurant grid by name as you type, with an **✕** to clear. The Food search tab/screen is unchanged. |
 | 1.67 | 30 Nov 2026 | **Seller images preview in a popup, and the shop itself is requestable.** On `/admin/district/sellers/[id]`, every image — KYC rows (**View**), the shop licence (**View certificate**) and shop photos — opens in an in-page preview dialog (whole frame, prev/next across the gallery, PDF embedded) instead of a new tab. The shop card gains **Request re-upload** (licence) and **Request new photos** (`SHOP_PHOTO`, targeted at that shop; the upload appends to the shop's `directory.stores` gallery), and each button disables while its ask is pending. `otp_verified` is now tri-state and left `null` on submission (migration `0158`), so the panel reads **Not recorded** instead of a permanent **Yes**. |

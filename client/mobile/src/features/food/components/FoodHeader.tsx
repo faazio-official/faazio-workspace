@@ -4,6 +4,7 @@ import { ArrowLeft, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, ms, vs } from '@/utils/responsive';
 import AppTextInput from '@/components/AppTextInput';
+import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 import { foodTheme } from '../constants/theme';
 import type { SduiHeaderTheme } from '@/services/api/sduiLayout';
 
@@ -17,6 +18,8 @@ interface FoodHeaderProps {
   theme?: SduiHeaderTheme;
   /** A promo hero renders directly below: drop the header's foot gap so the poster meets it. */
   flushBottom?: boolean;
+  /** Opens the Faazio Coins page; renders the coin token at the row's end. */
+  onCoinsPress: () => void;
 }
 
 /**
@@ -37,6 +40,7 @@ const FoodHeader = memo(function FoodHeader({
   onSearchChange,
   theme,
   flushBottom,
+  onCoinsPress,
 }: FoodHeaderProps) {
   const insets = useSafeAreaInsets();
   const themed = theme !== undefined;
@@ -96,6 +100,8 @@ const FoodHeader = memo(function FoodHeader({
             </TouchableOpacity>
           ) : null}
         </View>
+
+        <FaazioCoinButton onPress={onCoinsPress} size={vs(42)} />
       </View>
     </View>
   );

@@ -48,6 +48,7 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
         price={item.price}
         originalPrice={item.originalPrice}
         unit={item.size}
+        hasOptions={Boolean(item.hasVariants)}
         width={cardWidth}
         quantity={quantityOf?.(item.id) ?? 0}
         onPress={() => onDealPress?.(item)}

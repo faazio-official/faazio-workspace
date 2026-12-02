@@ -58,6 +58,11 @@ export interface Product {
    * Only present on `GET /products/nearby` (server-computed); absent elsewhere.
    */
   distanceKm?: number;
+  /**
+   * The item has sibling size/pack SKUs in its variant group; its Add pill reads "Add ⌃".
+   * Server-computed (`internal/catalog`); absent on authored copy.
+   */
+  hasVariants?: boolean;
 }
 
 /** One sibling SKU in a variant group (catalog.products.variant_group_id, 0137). */
@@ -147,6 +152,8 @@ export interface MartDeal {
   priceNote?: string;
   /** Vendor/store this deal is sold by; present on server rows, absent on authored copy. */
   storeId?: string;
+  /** The item has sibling size/pack SKUs; its Add pill reads "Add ⌃". */
+  hasVariants?: boolean;
 }
 
 export interface NearbyOffer extends Product {

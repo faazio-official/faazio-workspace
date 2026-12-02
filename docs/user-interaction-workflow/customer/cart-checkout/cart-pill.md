@@ -20,7 +20,7 @@ cart button open the same scoped cart, not the all-lines one.
 | Mart sub-app home | Mart yellow | Mart lines | `app: 'MART'` |
 | Mart vendor details | Mart yellow | That vendor's lines | `app: 'MART'`, `storeId` |
 | Food home / food search | Food tone | Restaurant lines (any restaurant) | `app: 'FOOD'` |
-| Restaurant profile / menu | Food tone | That restaurant's lines | `restaurantId` (older param, same scope) |
+| Restaurant profile / menu | Food tone | That restaurant's lines | `app: 'FOOD'`, `storeId: restaurant.id` (same scope) |
 | Pharma sub-app home | Pharma teal | Pharma lines | `app: 'PHARMA'` |
 | Medical shop details | Pharma teal | That medical's lines | `app: 'PHARMA'`, `storeId` |
 
@@ -37,6 +37,12 @@ instantly).
 2. On a signed-in write the store adopts the scope the gateway resolved from `catalog.products`
    (`adoptServerScope`), so a line's vertical/vendor cannot drift from the catalog.
 3. A pill on the current surface sums its scope (`scopeCount`) and renders when it is non-zero.
+   Every add tags the selling vendor now — Mart deals/essentials, pharma cards, food dish cards and
+   the food PDP all pass `storeId` — and the restaurant pages count through
+   `restaurantCartCount(cart, restaurantId)` (= `scopeCount` with `app: 'FOOD'`, `storeId`), not the
+   legacy `restaurantId` tag. That matters because a signed-in cart hydrate rebuilds server lines
+   with `category` + `storeId` only: counting by the raw tag read 0 for previously-added items while
+   their card stepper still showed the quantity, so the pill stayed hidden until the next add.
 4. Tapping the pill pushes `Cart` on the root stack with that scope. The vendor-page pill is
    reintroduced unchanged on the same page (it stays Mart yellow / Pharma teal).
 5. `CartScreen` filters the shared cart through `inScope` / `scopeItems`, so the BAG, fulfilment,

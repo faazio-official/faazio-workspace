@@ -81,6 +81,14 @@ server-side. See
 [guest-browsing.md](./guest-browsing.md), [location-picker.md](./location-picker.md) and
 [service-area-gate.md](./service-area-gate.md).
 
+**Splash greeting (returning user):** while the branded splash is up, a signed-in user whose Keychain
+session carries a name sees **"Welcome, <first name>"** and **"Let's order something"** in the upper
+part of the screen, well above the wordmark (`SplashFallback.tsx`, fading in during the "Fa → Faazio"
+reveal). The name comes from
+`useAuthStore.user.name`, which `App.tsx` hydrates under the splash — no extra request. **First
+launch, signed-out, or a session that failed to hydrate:** no greeting block is rendered at all, so
+those users see only the wordmark and the credit line.
+
 ## Known gaps
 
 - `LoginScreen` has a **`__DEV__`-only** placeholder session when Firebase Auth is unconfigured.

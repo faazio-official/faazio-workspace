@@ -67,8 +67,11 @@
 ## State
 
 - `useLocationStore` — nearby origin.
-- Shared cart writes from every non-ad Home item card (3-up grids and rails); tapping the card
-  still opens ProductDetail.
+- Shared cart writes from every non-ad Home item card (3-up grids and rails); tapping a left-mart,
+  pharma or other non-food card still opens ProductDetail. A **FOOD** card skips the PDP: it opens
+  that store's `RestaurantProfile` in the Food stack and scrolls the menu to the tapped dish
+  (`focusDish`, matched by dish id then by name). Without a store id or a readable store row it
+  falls back to ProductDetail rather than inventing a restaurant.
 - Local section state for carousels and pagination.
 
 ## Data path

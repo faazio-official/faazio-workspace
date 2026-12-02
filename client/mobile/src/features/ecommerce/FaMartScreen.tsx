@@ -12,6 +12,7 @@ import { useCartStore } from '@/state/store';
 import type { Product, StoreProfile } from '@data/types';
 import type { RootStackParamList } from '@/navigation/types';
 import { gateway } from '@/services/api/GatewayClient';
+import { requestQuickAdd } from '@/services/quickAdd';
 import { openCatalogTarget } from '@/services/adsTarget';
 import { useActiveDiscounts } from '@/services/pricing';
 import { trackProductView } from '@/services/productViews';
@@ -254,49 +255,65 @@ export function FaMartScreen({
   /**
    * Open a vendor the way a vendor card does: the in-wrapper profile drill-in, which the wrapper owns
    * so the header/tab-bar hiding and the cart scope follow. The rail only carries nearby stores, so a
-   * store outside it opens the pushed vendor page immediately — its store row and inventory are
-   * prefetched at t = 0ms, so the page never waits on a blocking resolve before navigating.
+   * store outside it is resolved from the gateway and opens that same in-wrapper profile — never a
+   * second, look-alike vendor page.
    */
   const openVendorProfile = useCallback(
-    (storeId: string) => {
+    async (storeId: string) => {
       const known = feed?.localVendors.find((v) => v.id === storeId);
       if (known && onVendorPress) {
         onVendorPress(known);
         return;
       }
-      warmVendor(storeId);
-      navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
+      const store = await gateway.getStore(storeId).catch(() => undefined);
+      if (!store) return;
+      if (onVendorPress) onVendorPress(store);
     },
-    [feed?.localVendors, navigation, onVendorPress],
+    [feed?.localVendors, onVendorPress],
   );
 
   const handleAddProduct = useCallback(
     (product: Product) => {
-      addToCart(product.id, product.name, product.price, product.emoji, undefined, undefined, undefined, undefined, {
+      void requestQuickAdd({
+        id: product.id,
+        name: product.name,
+        price: product.price,
+        emoji: product.emoji,
         app: 'MART',
-        storeId: vendor?.id,
+        storeId: product.storeId ?? vendor?.id,
+        category: product.category,
+        hasVariants: product.hasVariants,
       });
-      // Adding from a feed/search card (not already inside a vendor page) opens that vendor.
-      const storeId = product.storeId;
-      if (!vendor && storeId) openVendorProfile(storeId);
     },
-    [addToCart, openVendorProfile, vendor],
+    [vendor],
   );
 
   const handleDealAdd = useCallback(
     (deal: MartDeal) => {
-      addToCart(deal.id, deal.name, deal.price, 'mart', undefined, undefined, undefined, undefined, { app: 'MART' });
-      if (deal.storeId) openVendorProfile(deal.storeId);
+      void requestQuickAdd({
+        id: deal.id,
+        name: deal.name,
+        price: deal.price,
+        emoji: 'mart',
+        app: 'MART',
+        storeId: deal.storeId,
+      });
     },
-    [addToCart, openVendorProfile],
+    [],
   );
 
   const handleEssentialAdd = useCallback(
     (item: MartEssential) => {
-      addToCart(item.id, item.name, item.price, item.emoji, undefined, undefined, undefined, undefined, { app: 'MART' });
-      if (item.storeId) openVendorProfile(item.storeId);
+      void requestQuickAdd({
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        emoji: item.emoji,
+        app: 'MART',
+        storeId: item.storeId,
+      });
     },
-    [addToCart, openVendorProfile],
+    [],
   );
 
   // Section nodes keyed by the registry id; the paid/organic order comes from MART_FEED_SECTIONS
@@ -400,13 +417,7 @@ export function FaMartScreen({
         onProductClick={onProductClick}
         onAddToCart={handleAddProduct}
         onUpdateQuantity={updateQuantity}
-        onSearchPress={() =>
-          navigation.navigate('VendorDetails', {
-            storeId: vendor.id,
-            app: 'FA_MART',
-            autoFocusSearch: true,
-          })
-        }
+        onSearchPress={() => onSearchPress?.()}
         onViewAllDiscounts={onViewAllDiscounts ? () => onViewAllDiscounts(vendor) : undefined}
         onRateVendor={handleRateVendor}
         onViewableItemsChanged={onViewableItemsChanged}

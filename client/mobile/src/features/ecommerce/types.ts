@@ -13,6 +13,8 @@ export interface MartEssential {
   emoji: string;
   /** Vendor/store this item is sold by; present on server rows, absent on authored copy. */
   storeId?: string;
+  /** The item has sibling size/pack SKUs; its Add pill reads "Add ⌃". */
+  hasVariants?: boolean;
 }
 
 export type { MartDeal } from '@data/types';

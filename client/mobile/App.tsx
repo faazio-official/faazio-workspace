@@ -34,6 +34,7 @@ import { startCustomerPush } from './src/services/customerPush';
 import { startStoreHoursTick, stopStoreHoursTick } from './src/state/storeHoursStore';
 import { useNotificationPermissionStore } from './src/state/notificationPermissionStore';
 import NotificationPermissionSheet from './src/components/shared/NotificationPermissionSheet';
+import QuickAddOverlay from './src/features/quickadd/QuickAddOverlay';
 import {
   bootstrapCalling,
   flushPendingActiveCall,
@@ -496,6 +497,7 @@ export default function App() {
           ) : null}
         </AppLayout>
         <NotificationPermissionSheet />
+        <QuickAddOverlay />
       </OverlayHost>
     </SafeAreaProvider>
   );

@@ -13,7 +13,15 @@
    every tap; Reduce Motion swaps the two states instantly. It is mounted on every non-ad product
    card: Mart grids and home rails, the Home 3-up grids and rails, the Pharma popular / quick-reorder
    / category cards, the Food menu and search dish cards, and the dense search rows. Card body order
-   is unit + **Add** on one line directly under the image, then price, then name. Paid placements
+   is unit + **Add** on one line directly under the image, then price, then name. An item with
+   sibling size/pack SKUs reads **Add ⌃** — a small caret tight to the word (the pill widens by the
+   caret's footprint, no wrap) fed by `hasVariants` on the catalog response; the accessible label is
+   "Add <item> to cart, options available". The caret is an affordance only: tapping still adds that
+   one SKU (the option chips live on the PDP). Every Add goes through the one `requestQuickAdd`
+   service (`src/services/quickAdd.ts`) and the single `QuickAddOverlay` mounted at the app root:
+   the item's real options are read from the gateway (sibling SKUs, food add-ons), the picker runs
+   when there are any, and only the confirmed line is added before the owning vendor / restaurant /
+   medical page opens. Cards never add directly, so no surface can skip the option step. Paid placements
    (`AdProductCard`, sponsored rail) keep their ad treatment and no shopper add action.
 0a. **Guests:** the cart is device-local. `useCartStore` skips the auth-scoped `/cart` writes while
    `isAuthenticated` is false, so the optimistic line stays instead of rolling back on a 401. The
