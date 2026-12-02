@@ -60,7 +60,7 @@ function commit(item: QuickAddInput, extra?: { addonIds?: string[]; addonPrice?:
     item.id,
     item.name,
     item.price + (extra?.addonPrice ?? 0),
-    item.emoji || '🛒',
+    item.emoji || 'cart',
     undefined,
     extra?.addonIds,
     extra?.addonPrice,
