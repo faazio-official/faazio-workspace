@@ -5,8 +5,15 @@
 // English dish name.
 //
 //	voicegen -src /tmp/aksharantar -csv ../../../archive/indian_food.csv \
+//	         -vocab ../internal/voice/catalog_vocab.txt \
 //	         -out ../internal/voice/food_phonetics.json \
 //	         -vocab-out ../internal/voice/food_vocab.txt
+//
+// -vocab adds the live catalog's own vocabulary (Mart/Food/Pharma product and
+// menu names, dumped by `cmd/voicebackfill -vocab-out`) to the curated food
+// list. Those words are not hand-checked, so they get a smaller alias budget per
+// entry than the curated dishes, and -max-bytes aborts the run if the embedded
+// artifact grows past its budget.
 //
 // -src may hold either the extracted `<lang>_train.json` files or the original
 // `<lang>.zip` archives from
@@ -223,8 +230,12 @@ func norm(s string) string {
 func main() {
 	src := flag.String("src", "", "directory containing <lang>_train.json or <lang>.zip from Aksharantar")
 	csvPath := flag.String("csv", "", "path to indian_food.csv")
+	vocabPath := flag.String("vocab", "", "optional file of extra vocabulary words, one per line (catalog_vocab.txt)")
 	out := flag.String("out", "food_phonetics.json", "output JSON path")
 	vocabOut := flag.String("vocab-out", "", "optional output food_vocab.txt path")
+	catNative := flag.Int("cat-native", 8, "native spellings per language kept for catalog-derived (uncurated) words")
+	catRoman := flag.Int("cat-roman", 12, "romanized variants kept for catalog-derived (uncurated) words")
+	maxBytes := flag.Int("max-bytes", 384*1024, "abort if the generated artifact exceeds this many bytes")
 	minLen := flag.Int("min-len", 2, "minimum native-word length in runes")
 	sourcesFlag := flag.String("sources", "", "comma-separated Aksharantar sources to keep (default: all); e.g. Dakshina")
 	flag.Parse()
@@ -241,7 +252,7 @@ func main() {
 		fatalf("-src is required")
 	}
 
-	vocab := buildVocab(*csvPath)
+	vocab := buildVocab(*csvPath, *vocabPath)
 	if *vocabOut != "" {
 		writeVocab(*vocabOut, vocab)
 	}
@@ -275,10 +286,27 @@ func main() {
 	}
 
 	dict := dictionary{
-		Version:       1,
+		Version:       2,
 		Source:        "ai4bharat/Aksharantar",
-		GeneratedFrom: "ai4bharat/Aksharantar + archive/indian_food.csv",
+		GeneratedFrom: "ai4bharat/Aksharantar + archive/indian_food.csv + catalog vocabulary",
 		Words:         make(map[string]langEntry),
+	}
+
+	// Curated dishes are hand-checked, so they keep the full alias budget; a word
+	// that only comes from the live catalog gets a smaller one (see -cat-native /
+	// -cat-roman) to keep the embedded artifact light.
+	curatedWords := make(map[string]bool, len(curatedFoods)+len(curatedNative))
+	for _, w := range curatedFoods {
+		curatedWords[strings.ToLower(strings.TrimSpace(w))] = true
+	}
+	for w := range curatedNative {
+		curatedWords[w] = true
+	}
+	aliasCaps := func(canonical string) (native, roman int) {
+		if curatedWords[canonical] {
+			return 16, 24
+		}
+		return *catNative, *catRoman
 	}
 
 	for _, lang := range languages {
@@ -306,22 +334,24 @@ func main() {
 		}
 
 		for canonical, natives := range nativeCounts {
+			n, _ := aliasCaps(canonical)
 			entry := dict.Words[canonical]
 			switch lang.key {
 			case "TA":
-				entry.TA = topN(natives, 16)
+				entry.TA = topN(natives, n)
 			case "ML":
-				entry.ML = topN(natives, 16)
+				entry.ML = topN(natives, n)
 			case "TE":
-				entry.TE = topN(natives, 16)
+				entry.TE = topN(natives, n)
 			case "HI":
-				entry.HI = topN(natives, 16)
+				entry.HI = topN(natives, n)
 			}
 			dict.Words[canonical] = entry
 		}
 		for canonical, romans := range romanCounts {
+			_, r := aliasCaps(canonical)
 			entry := dict.Words[canonical]
-			entry.Roman = mergeUnique(entry.Roman, topN(romans, 24))
+			entry.Roman = mergeUnique(entry.Roman, topN(romans, r))
 			dict.Words[canonical] = entry
 		}
 	}
@@ -382,11 +412,17 @@ func main() {
 		dict.Words[canonical] = entry
 	}
 
-	b, err := json.MarshalIndent(dict, "", "  ")
+	// Compact output: the artifact is embedded in the gateway binary and is never
+	// read by hand, so one alias per line would only cost ~130 KB of rodata.
+	b, err := json.Marshal(dict)
 	if err != nil {
 		fatalf("marshal: %v", err)
 	}
 	b = append(b, '\n')
+	if len(b) > *maxBytes {
+		fatalf("artifact would be %d bytes, over -max-bytes %d: lower -cat-native/-cat-roman or trim the vocabulary",
+			len(b), *maxBytes)
+	}
 	if err := os.WriteFile(*out, b, 0o644); err != nil {
 		fatalf("write %s: %v", *out, err)
 	}
@@ -480,7 +516,7 @@ func openLang(src, lang string) (io.Reader, func(), error) {
 	return nil, func() {}, fmt.Errorf("%s_train.json not found in %s", lang, zipPath)
 }
 
-func buildVocab(csvPath string) []string {
+func buildVocab(csvPath, vocabPath string) []string {
 	seen := make(map[string]struct{})
 	for _, w := range curatedFoods {
 		w = strings.TrimSpace(strings.ToLower(w))
@@ -517,12 +553,44 @@ func buildVocab(csvPath string) []string {
 			fmt.Fprintf(os.Stderr, "warning: csv %s: %v\n", csvPath, err)
 		}
 	}
+	if vocabPath != "" {
+		words, err := readVocabFile(vocabPath)
+		if err != nil {
+			fatalf("vocab %s: %v", vocabPath, err)
+		}
+		for _, w := range words {
+			seen[w] = struct{}{}
+		}
+		fmt.Fprintf(os.Stderr, "vocab %s: +%d words\n", vocabPath, len(words))
+	}
 	out := make([]string, 0, len(seen))
 	for w := range seen {
 		out = append(out, w)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// readVocabFile adds one lowercase word per line from the catalog vocabulary
+// dump (cmd/voicebackfill -vocab-out). Words shorter than three runes are
+// skipped since addKey would drop them anyway.
+func readVocabFile(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var words []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<16), 1<<20)
+	for sc.Scan() {
+		w := strings.ToLower(strings.TrimSpace(sc.Text()))
+		if len([]rune(w)) < 3 {
+			continue
+		}
+		words = append(words, w)
+	}
+	return words, sc.Err()
 }
 
 func vocabSet(words []string) map[string]bool {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/admins"
 	"github.com/faazio/server/gateway/internal/ads"
+	"github.com/faazio/server/gateway/internal/alerts"
 	"github.com/faazio/server/gateway/internal/analytics"
 	"github.com/faazio/server/gateway/internal/appconfig"
 	"github.com/faazio/server/gateway/internal/blood"
@@ -213,6 +214,13 @@ func NewRouter(d Deps) http.Handler {
 	rewards.NewHandler(rewardsRepo, d.Cache, adminsRepo).Register(r)
 	pharma.NewHandler(pharmaRepo, pharmaStorage, d.Cache, adminsRepo, notificationsRepo).Register(r)
 	notifications.NewHandler(notificationsRepo, d.Cache, d.Drainer).Register(r)
+	// Super Admin stale-order alerts (0177): the admin bell feed plus the 30 s scanner that keeps
+	// one open row per stale (order, kind) and auto-resolves it when the condition clears.
+	alertsRepo := alerts.New(d.Pool)
+	alerts.NewHandler(alertsRepo).Register(r)
+	if d.WorkersCtx != nil && d.Pool != nil {
+		go alerts.NewWorker(alertsRepo, 30*time.Second, slog.Default()).Run(d.WorkersCtx)
+	}
 	blood.NewHandler(bloodRepo, d.Cache, adminsRepo, notificationsRepo).Register(r)
 	checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).

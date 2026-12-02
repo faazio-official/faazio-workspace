@@ -11,6 +11,7 @@ package voice
 import (
 	_ "embed"
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -50,12 +51,20 @@ func load() {
 		entries = d.Words
 		romanIndex = make(map[string]string, len(entries)*4)
 		nativeIndex = make(map[string]string, len(entries)*4)
+		// Sorted so a collision between two canonicals resolves the same way on
+		// every boot instead of depending on Go's random map order.
+		canonicals := make([]string, 0, len(entries))
+		for canonical := range entries {
+			canonicals = append(canonicals, canonical)
+		}
+		sort.Strings(canonicals)
 		// Two passes so a canonical's own spelling always wins a romanization
 		// collision against another dish's variant.
-		for canonical := range entries {
+		for _, canonical := range canonicals {
 			romanIndex[normLatin(canonical)] = canonical
 		}
-		for canonical, e := range entries {
+		for _, canonical := range canonicals {
+			e := entries[canonical]
 			for _, r := range e.Roman {
 				if k := normLatin(r); k != "" {
 					if _, exists := romanIndex[k]; !exists {

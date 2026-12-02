@@ -93,7 +93,9 @@ func (h *Handler) listDrafts(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "draft_unavailable", "drafts unavailable")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	// Bare array: the portal reads this as `SellerDraftRecord[]` (useSellerDrafts), unlike the
+	// paginated `{items, nextCursor}` reads it uses for cursor lists.
+	httpx.JSON(w, http.StatusOK, items)
 }
 
 // clampText trims and bounds a free-text draft field (single line, no control noise).

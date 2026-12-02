@@ -508,3 +508,21 @@ func TestSubUserOwnerOnlyAndAcceptValidation(t *testing.T) {
 		t.Fatalf("accept empty body = %d, want 400", rec.Code)
 	}
 }
+
+// TestListDraftsReturnsBareArray pins the wire contract of GET /seller-drafts: a bare JSON array,
+// because the superadmin console (useSellerDrafts) types it as SellerDraftRecord[] and maps it
+// directly. An {items:[...]} envelope here white-screens the console (`.map is not a function`).
+func TestListDraftsReturnsBareArray(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+
+	rec := do(t, h, http.MethodGet, "/seller-drafts", "",
+		map[string]string{"X-Dev-Role": "SUPER_ADMIN"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("seller drafts status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var items []Draft
+	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
+		t.Fatalf("body is not a bare JSON array: %v body=%s", err, rec.Body.String())
+	}
+}

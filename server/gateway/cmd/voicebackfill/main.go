@@ -7,6 +7,12 @@
 //	go run ./cmd/voicebackfill -env .env -table all
 //
 // It only writes the derived alias column — no name/display field is touched.
+//
+// -vocab-out dumps the live catalog vocabulary (distinct lowercase words from
+// product and menu names) instead of writing aliases; cmd/voicegen consumes that
+// file with -vocab so the offline dictionary covers Mart/Food/Pharma too:
+//
+//	go run ./cmd/voicebackfill -env .env -vocab-out ../internal/voice/catalog_vocab.txt
 package main
 
 import (
@@ -14,6 +20,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,6 +33,7 @@ func main() {
 	envPath := flag.String("env", "", "path to the .env file holding DATABASE_URL")
 	table := flag.String("table", "all", "products | menus | all")
 	dry := flag.Bool("dry", false, "print planned updates without writing")
+	vocabOut := flag.String("vocab-out", "", "dump catalog vocabulary to this path instead of backfilling")
 	flag.Parse()
 
 	dbURL := os.Getenv("DATABASE_URL")
@@ -46,6 +55,16 @@ func main() {
 		os.Exit(1)
 	}
 	defer conn.Close(ctx)
+
+	if *vocabOut != "" {
+		n, err := dumpVocabulary(ctx, conn, *vocabOut)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "voicebackfill: vocab:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("vocab: %d words -> %s\n", n, *vocabOut)
+		return
+	}
 
 	if *table == "products" || *table == "all" {
 		n, err := backfillProducts(ctx, conn, *dry)
@@ -146,6 +165,45 @@ func backfillMenus(ctx context.Context, conn *pgx.Conn, dry bool) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+var vocabWordRe = regexp.MustCompile(`[A-Za-z]{3,}`)
+
+// dumpVocabulary writes the distinct lowercase words found in product and menu
+// names, one per line, sorted. These are the canonical spellings cmd/voicegen
+// looks up in the Aksharantar corpus; -vocab is the only artifact it needs, so
+// the raw corpus and the database never reach the generator's inputs.
+func dumpVocabulary(ctx context.Context, conn *pgx.Conn, path string) (int, error) {
+	rows, err := conn.Query(ctx, `
+		select name from catalog.products where deleted_at is null
+		union all
+		select name from directory.menus`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	words := map[string]struct{}{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return 0, err
+		}
+		for _, w := range vocabWordRe.FindAllString(name, -1) {
+			words[strings.ToLower(w)] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	list := make([]string, 0, len(words))
+	for w := range words {
+		list = append(list, w)
+	}
+	sort.Strings(list)
+	if err := os.WriteFile(path, []byte(strings.Join(list, "\n")+"\n"), 0o644); err != nil {
+		return 0, err
+	}
+	return len(list), nil
 }
 
 // readEnvValue reads a single KEY=VALUE line from a dotenv file (migrate's

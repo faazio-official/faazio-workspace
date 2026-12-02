@@ -160,10 +160,15 @@ func (h *Handler) adminOrderRiders(w http.ResponseWriter, r *http.Request) {
 type allocateRequest struct {
 	RiderID    string `json:"riderId"`
 	PayoutMode string `json:"payoutMode"`
+	// Immediate is the Super Admin manual-immediate path: the job lands already ACCEPTED with no
+	// 45 s offer window, so a rider already carrying a stacked route takes it without ringing.
+	// Auto-dispatch never sets it.
+	Immediate bool `json:"immediate"`
 }
 
 // allocateOrder is the mandatory manual assignment path: the admin picks the rider and the payout
-// mode, and the gateway creates (or re-offers) the job with a fresh 45-second accept window.
+// mode, and the gateway creates (or re-offers) the job with a fresh 45-second accept window, or
+// with no window at all when immediate=true.
 func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	var req allocateRequest
 	if err := httpx.Decode(r, &req); err != nil {
@@ -239,13 +244,17 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	expires := time.Now().Add(45 * time.Second)
+	var expires *time.Time
+	if !req.Immediate {
+		exp := time.Now().Add(45 * time.Second)
+		expires = &exp
+	}
 	mode := payoutModeOrDefault(req.PayoutMode)
 
 	var created Order
 	if o.OrderID != "" {
 		created, err = h.repo.ReallocateOrder(r.Context(), o.OrderID, rider.RiderID, mode,
-			o.DistrictCode, fare, expires, totalMeters, etaSeconds)
+			o.DistrictCode, fare, expires, totalMeters, etaSeconds, req.Immediate)
 	} else {
 		orderID := "dlv-" + shortID()
 		pickupID := "stop-" + shortID()
@@ -266,18 +275,49 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 			TotalDistanceMeters: totalMeters, EstimatedDurationSecs: etaSeconds,
 			PayoutAmountPaisa: fare,
 			DistrictCode:      o.DistrictCode, PayoutMode: mode, CalculatedFarePaisa: &fare,
-		}, []Stop{pickup, drop}, expires)
+		}, []Stop{pickup, drop}, expires, req.Immediate)
 	}
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
+	if req.Immediate {
+		// A stacked rider's whole open route is re-optimised after the new pair lands, so the
+		// added job takes its best slot instead of always being appended last.
+		h.resequenceRiderRoute(r.Context(), rider.RiderID)
+	}
 	h.auditOrderEvent(r.Context(), "DELIVERY_MANUAL_ALLOCATE", created.OrderID, nil, map[string]any{
 		"riderId": rider.RiderID, "districtCode": o.DistrictCode, "payoutMode": mode,
-		"calculatedFarePaisa": fare,
+		"calculatedFarePaisa": fare, "immediate": req.Immediate,
 	})
 	h.notifyRider(r.Context(), rider, created)
 	httpx.JSON(w, http.StatusCreated, created)
+}
+
+// resequenceRiderRoute re-optimises a rider's whole open route after a stacked allocation. It is
+// best-effort by design: on any routing failure the new stops stay appended, which is still a valid
+// route, so the allocation itself is never undone.
+func (h *Handler) resequenceRiderRoute(ctx context.Context, riderID string) {
+	byRider, err := h.repo.ActiveStopsByRider(ctx, []string{riderID})
+	if err != nil {
+		return
+	}
+	stops := byRider[riderID]
+	if len(stops) < 3 {
+		return
+	}
+	var startLat, startLng float64
+	var hb Heartbeat
+	if h.cache.GetJSON(ctx, cache.DeliveryRiderLocation(riderID), &hb) {
+		startLat, startLng = hb.Latitude, hb.Longitude
+	} else if stops[0].Latitude != nil && stops[0].Longitude != nil {
+		startLat, startLng = *stops[0].Latitude, *stops[0].Longitude
+	}
+	ordered, err := OptimizeGlobalRoute(stops, startLat, startLng, h.matrix)
+	if err != nil || len(ordered) == 0 {
+		return
+	}
+	_ = h.repo.ResequenceActiveStops(ctx, riderID, ordered, int64(len(ordered)+1))
 }
 
 type payoutModeRequest struct {

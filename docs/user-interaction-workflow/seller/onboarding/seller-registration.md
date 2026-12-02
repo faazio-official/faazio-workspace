@@ -258,7 +258,9 @@ Backing out, closing the app or tapping **Next** flushes the same mirror on unmo
 bank details and photos never leave the device until the application is submitted. The superadmin
 console reads the mirrors at `/admin/super/sell-with-us-drafts` (who started, which phone to call,
 how far they got, when they last typed) with a **View** dialog per row; submitting or emptying the
-form clears the row (`DELETE /seller-drafts/me`, migration `0164`).
+form clears the row (`DELETE /seller-drafts/me`, migration `0164`). The board's read is
+`GET /seller-drafts` and answers a **bare JSON array** (no envelope); the portal renders the empty
+state if the payload is not an array instead of failing the render.
 
 ## Linked docs
 

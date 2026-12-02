@@ -498,7 +498,12 @@ district-restricted, and a rider already holding another unaccepted `ASSIGNED` o
 offers cannot stack above capacity). Date filters are IST calendar days. `POST
 /admin/delivery/orders/{orderId}/allocate` requires a rider **and** `payoutMode`
 (`AUTOMATED`|`MANUAL`), creates the job for an un-dispatched PACKED order or re-offers an existing
-job with a fresh 45 s window. Before payment, `PUT …/payout-mode` can switch mode and
+job with a fresh 45 s window. Body flag `immediate: true` is the **Super Admin manual-immediate
+path**: the job lands already `ACCEPTED` with `expires_at = null` (no offer window — a rider with a
+stacked route takes it without ringing), the rider's `current_load` is locked and incremented in the
+same transaction, and afterwards the whole open route is re-optimised
+(`Handler.resequenceRiderRoute` → `ResequenceActiveStops`, best-effort). Auto-dispatch never sets it.
+Before payment, `PUT …/payout-mode` can switch mode and
 `POST …/manual-fare` records the admin-travelled distance + optional fare override for MANUAL orders.
 `GET /admin/delivery/payouts` is the settlement board (completed jobs with no payout row projected
 as PENDING). `POST /delivery/payouts/{orderId}/settle` marks PAID for the caller's district or, for
@@ -605,6 +610,13 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
 - `GET /admin/delivery-boys` projects `currentCategory` (`AVAILABLE`, `AT_PICKUP`, `AT_DELIVERY`,
   `BUSY`, `OFFLINE`) from the rider's next open stop and load/capacity. `GET
   /admin/delivery-boys/{id}/location` is a one-time Valkey read with the Postgres mirror fallback.
+- **Stale-order alerting (`internal/alerts`, `0177`):** a 30 s worker (`alerts.Worker`, started from
+  the router's `WorkersCtx`) scans `checkout.orders` + `delivery` state and keeps one open row per
+  `(customer_order_id, kind)` in `admins.order_alerts` — `STALE_SELLER_ACCEPT` (NEW ≥ 3 min),
+  `STALE_NO_RIDER` (ACCEPTED/PACKED ≥ 5 min with no live delivery job), `STALE_PICKUP`,
+  `RIDER_UNREACHABLE` — and auto-resolves rows whose condition cleared. Portal surface:
+  `GET /admin/alerts` (district-scoped for `DISTRICT_ADMIN`) and
+  `POST /admin/alerts/{alertId}/ack`, projected by `Repo.ActiveNotifications` for the bell feed.
 - **Payout splitting is not implemented.** `payout_amount_paisa` remains a display projection; the
   manual/automated payout ledger records the rider settlement, but no Razorpay transfer or
   platform/seller split is created.

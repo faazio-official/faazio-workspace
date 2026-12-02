@@ -203,13 +203,40 @@ func (r *Repo) OrderScope(ctx context.Context, orderID string) (district, state 
 
 // ReallocateOrder assigns an existing ASSIGNED/REJECTED job to an admin-chosen rider and records
 // the payout mode + calculated fare snapshot. A rider who already declined the job is refused.
-func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, district string, calculatedFare int64, expiresAt time.Time, totalMeters, etaSeconds int64) (Order, error) {
+// accepted=true lands the job already accepted (manual immediate) with no offer window and moves
+// the rider's load in the same transaction under a rider-row lock.
+func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, district string, calculatedFare int64, expiresAt *time.Time, totalMeters, etaSeconds int64, accepted bool) (Order, error) {
 	if err := r.ready(); err != nil {
 		return Order{}, err
 	}
-	ct, err := r.pool.Exec(ctx, `
+	status, acceptedAt := "ASSIGNED", any(nil)
+	if accepted {
+		status, acceptedAt, expiresAt = "ACCEPTED", time.Now(), nil
+	}
+	var expires any
+	if expiresAt != nil {
+		expires = *expiresAt
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Order{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if accepted {
+		load, err := tx.Exec(ctx, `
+			update delivery.delivery_boys
+			   set current_load = current_load + 1, updated_at=now()
+			 where rider_id=$1 and current_load < max_capacity`, riderID)
+		if err != nil {
+			return Order{}, err
+		}
+		if load.RowsAffected() == 0 {
+			return Order{}, fmt.Errorf("%w: rider is at capacity", ErrConflict)
+		}
+	}
+	ct, err := tx.Exec(ctx, `
 		update delivery.delivery_orders
-		   set rider_id=$2, status='ASSIGNED', assigned_at=now(), accepted_at=null,
+		   set rider_id=$2, status=$9, assigned_at=now(), accepted_at=$10,
 		       completed_at=null, expires_at=$3, total_distance_meters=$4,
 		       estimated_duration_seconds=$5, payout_mode=$6::delivery_payout_mode,
 		       district_code=coalesce(nullif($8,''), district_code),
@@ -218,20 +245,23 @@ func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, dist
 		       dispatch_attempts=dispatch_attempts + 1, updated_at=now()
 		 where order_id=$1 and status in ('ASSIGNED','REJECTED')
 		   and not (excluded_rider_ids ? $2)`,
-		orderID, riderID, expiresAt, totalMeters, etaSeconds, payoutModeOrDefault(mode),
-		calculatedFare, district)
+		orderID, riderID, expires, totalMeters, etaSeconds, payoutModeOrDefault(mode),
+		calculatedFare, district, status, acceptedAt)
 	if err != nil {
 		return Order{}, err
 	}
 	if ct.RowsAffected() == 0 {
 		return Order{}, fmt.Errorf("%w: order is not allocatable to this rider", ErrConflict)
 	}
+	if err = tx.Commit(ctx); err != nil {
+		return Order{}, err
+	}
 	return r.OrderByID(ctx, orderID)
 }
 
 // CreateManualOrder creates a delivery job for a PACKED order that was never auto-dispatched.
-func (r *Repo) CreateManualOrder(ctx context.Context, o Order, stops []Stop, expiresAt time.Time) (Order, error) {
-	return r.CreateOrder(ctx, o, stops, "", nil, expiresAt)
+func (r *Repo) CreateManualOrder(ctx context.Context, o Order, stops []Stop, expiresAt *time.Time, accepted bool) (Order, error) {
+	return r.CreateOrder(ctx, o, stops, "", nil, expiresAt, accepted)
 }
 
 // SetPayoutMode changes the order's payout mode before settlement. Switching to AUTOMATED clears

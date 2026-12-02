@@ -6,20 +6,28 @@
 
 ## Steps
 
-1. The board loads `getSellerOrders(status?)` (`GET /seller/orders`).
+1. The board loads `getSellerOrders(status?)` (`GET /seller/orders`). `useLiveSellerOrders` re-polls
+   the same route every 6 s (15 s when the tab is idle) and merges the body into the portal
+   `orders` slice, so a new order appears without a manual reload. The shell is polled once, in
+   `SellerAppShell`, so the board stays live on every seller page. When a NEW order first appears
+   inside the native seller WebView, the console posts `{type:"faazio:new-order", state:"start"}`
+   and the native shell loops its ring; the ring stops when the NEW queue empties.
 2. Seller opens an order (`GET /seller/orders/{orderId}`).
-3. **Accept:** `PUT /seller/orders/{id}/accept` moves NEW → PACKED and triggers dispatch. The
-   transition is gated: an order with `payment_status ≠ PAID` is rejected with
+3. **Accept:** `PUT /seller/orders/{id}/accept` moves NEW → ACCEPTED (accepted/preparing) and stamps
+   `accepted_at`. The transition is gated: an order with `payment_status ≠ PAID` is rejected with
    `409 payment_pending`.
-4. **Pickup QR:** a PACKED order shows **Pickup QR** (also the header scan icon). The portal calls
+4. **Mark Packed:** `PUT /seller/orders/{id}/pack` moves ACCEPTED → PACKED (ready for pickup) and
+   triggers dispatch. Packing is refused while a rider is already assigned.
+5. **Pickup QR:** a PACKED order shows **Pickup QR** (also the header scan icon). The portal calls
    `GET /seller/orders/{id}/pickup-qr`, which mints a short-lived (2 h) HMAC-signed token for the
    active delivery PICKUP stop and renders it as a QR; the rider scans it to complete the pickup
    (`POST /delivery/pickup/verify`, migration `0088`). The token is never stored.
-5. **Reject:** `PUT /seller/orders/{id}/reject` moves NEW → REJECTED, refunds a captured payment,
+6. **Reject:** `PUT /seller/orders/{id}/reject` moves NEW → REJECTED, refunds a captured payment,
    and notifies the customer.
-6. Further transitions use `PUT /orders/{id}/status` (PACKED → SHIPPED → DELIVERED).
-7. Returns/cancellations appear in `/seller/returns`; `advanceOrder` updates them.
-8. New orders are fanned out to seller portal users through the notifications outbox.
+7. Further transitions use `PUT /orders/{id}/status`; illegal moves are rejected by
+   `checkout.TransitionCheckoutOrder`, which also rewrites `status_date = now()`.
+8. Returns/cancellations appear in `/seller/returns`; `advanceOrder` updates them.
+9. New orders are fanned out to seller portal users through the notifications outbox.
 
 ## State
 

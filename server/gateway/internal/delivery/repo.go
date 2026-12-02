@@ -595,7 +595,10 @@ func (r *Repo) Heartbeat(ctx context.Context, riderID string, lat, lng float64) 
 }
 
 // CreateOrder inserts an ASSIGNED order plus its ordered stops.
-func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash string, otpExpires *time.Time, assignExpires time.Time) (Order, error) {
+// CreateOrder inserts a job. accepted=true is the Super Admin manual-immediate path: the job lands
+// on the rider already ACCEPTED with no offer window, and the rider row is locked and its load
+// incremented inside this same transaction so a concurrent accept can never oversell capacity.
+func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash string, otpExpires *time.Time, assignExpires *time.Time, accepted bool) (Order, error) {
 	if err := r.ready(); err != nil {
 		return Order{}, err
 	}
@@ -616,20 +619,38 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		return Order{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	status, acceptedAt := "ASSIGNED", any(nil)
+	if accepted {
+		status, acceptedAt, assignExpires = "ACCEPTED", time.Now(), nil
+		load, err := tx.Exec(ctx, `
+			update delivery.delivery_boys
+			   set current_load = current_load + 1, updated_at=now()
+			 where rider_id=$1 and current_load < max_capacity`, o.RiderID)
+		if err != nil {
+			return Order{}, err
+		}
+		if load.RowsAffected() == 0 {
+			return Order{}, fmt.Errorf("%w: rider is at capacity", ErrConflict)
+		}
+	}
+	var expires any
+	if assignExpires != nil {
+		expires = *assignExpires
+	}
 	_, err = tx.Exec(ctx, `
 		insert into delivery.delivery_orders
 		  (order_id, customer_order_id, store_id, rider_id, status, route_sequence,
 		   total_distance_meters, estimated_duration_seconds, payout_amount_paisa, require_otp,
 		   district_code, payout_mode, calculated_fare_paisa, manual_distance_km, manual_fare_paisa,
-		   fare_override_reason, assigned_at, expires_at,
+		   fare_override_reason, assigned_at, accepted_at, expires_at,
 		   payment_method, payment_status, payment_required)
-		values ($1,$2,$3,$4,'ASSIGNED',$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
-		        $12,$13,$14,nullif($15,''),now(),$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19)`,
+		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
+		        $12,$13,$14,nullif($15,''),now(),$21,$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19)`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
 		o.DistrictCode, payoutModeOrDefault(o.PayoutMode), o.CalculatedFarePaisa,
-		o.ManualDistanceKm, o.ManualFarePaisa, o.FareOverrideReason, assignExpires,
-		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired)
+		o.ManualDistanceKm, o.ManualFarePaisa, o.FareOverrideReason, expires,
+		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt)
 	if err != nil {
 		return Order{}, err
 	}
@@ -841,6 +862,13 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 			return Order{}, err
 		}
 	}
+	// A verified pickup is the customer-visible "out for delivery" moment; write it in the same
+	// transaction as the stop so checkout.orders can never disagree with the rider's route.
+	if stopType == "PICKUP" && status == StopPickedUp {
+		if err := syncCheckoutLifecycle(ctx, tx, orderID, "OUT_FOR_DELIVERY", "PACKED"); err != nil {
+			return Order{}, err
+		}
+	}
 	if status == StopFailed && stopType == "PICKUP" {
 		// A failed pickup aborts the job: close the remaining stops, cancel the dispatch and free
 		// the rider's capacity without counting a completed delivery.
@@ -909,6 +937,11 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 				if err := completePayoutTx(ctx, tx, orderID); err != nil {
 					return Order{}, err
 				}
+				// The customer order becomes Delivered here — the only place it can, keeping
+				// checkout.orders terminal state in lockstep with the rider's last drop.
+				if err := syncCheckoutLifecycle(ctx, tx, orderID, "Delivered", "OUT_FOR_DELIVERY", "PACKED", "Shipped"); err != nil {
+					return Order{}, err
+				}
 			}
 		}
 	}
@@ -916,6 +949,20 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 		return Order{}, err
 	}
 	return r.Route(ctx, riderID, orderID)
+}
+
+// syncCheckoutLifecycle mirrors a delivery-engine milestone onto checkout.orders inside the caller's
+// transaction. `sources` is the set of statuses the move is allowed from, so a replayed delivery
+// event cannot reopen a Delivered order.
+func syncCheckoutLifecycle(ctx context.Context, tx pgx.Tx, deliveryOrderID, to string, sources ...string) error {
+	_, err := tx.Exec(ctx, `
+		update checkout.orders o
+		   set status=$2::order_status, status_date=now()
+		  from delivery.delivery_orders d
+		 where d.order_id=$1
+		   and o.order_id=d.customer_order_id
+		   and o.status::text = any($3::text[])`, deliveryOrderID, to, sources)
+	return err
 }
 
 // VerifyPickup records a valid seller-QR scan and advances the rider's PICKUP stop AT_PICKUP →
@@ -963,6 +1010,9 @@ func (r *Repo) VerifyPickup(ctx context.Context, riderID, stopID string) (Order,
 		update delivery.delivery_stops
 		   set status='PICKED_UP', pickup_verified_at=now()
 		 where stop_id=$1`, stopID); err != nil {
+		return Order{}, err
+	}
+	if err := syncCheckoutLifecycle(ctx, tx, orderID, "OUT_FOR_DELIVERY", "PACKED"); err != nil {
 		return Order{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

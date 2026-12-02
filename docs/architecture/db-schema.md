@@ -589,6 +589,22 @@ Self-pickup orders leave them null.
 prescription quote — `order_id` equals the Rx id and the partial unique index on `rx_id` makes the
 accept idempotent. Such rows are excluded from `GET /orders` (see §12.5).
 
+**Unified lifecycle (0177):** `order_status` gains `ACCEPTED` (seller accepted → preparing) and
+`OUT_FOR_DELIVERY` (rider collected), appended to the enum; `accepted_at` records the seller's
+accept, so the 3-minute unaccepted-store and 5-minute no-rider escalations read a truthful stamp
+instead of `status_date`, which every transition rewrites. Indexes:
+`(status, status_date)` and a partial `(accepted_at)` where not null. Every transition goes through
+`checkout.TransitionCheckoutOrder` (`internal/checkout/lifecycle.go`), which sets
+`status_date = now()` and the `accepted_at` stamp inside one row lock.
+
+**Stale-order alerts (0177):** `admins.order_alerts` is the Super Admin alert ledger — one open row
+per `(customer_order_id, kind)` while unresolved, `kind` in `STALE_NO_RIDER` (accepted/packed ≥ 5 min
+with no live delivery job), `STALE_SELLER_ACCEPT` (NEW ≥ 3 min), `STALE_PICKUP` and
+`RIDER_UNREACHABLE`; columns `district`, `detail`, `first_seen`, `last_seen`, `acked_at`, `acked_by`,
+`resolved_at`. Written and auto-resolved by the 30 s scanner in `internal/alerts`; unique partial
+index on `(customer_order_id, kind) where resolved_at is null`, and `(district, first_seen desc)`
+for the open feed. RLS enabled.
+
 **Access patterns:** `getOrdersByUser(userId)`, My Orders list, order detail by `order_id`, status
 filter. **Keyset pagination index:** `(user_id, placed_at DESC)` for cursor-based order history.
 `POST /orders` is idempotent: a durable `checkout.idempotency_keys (user_id, key) → order_id` record

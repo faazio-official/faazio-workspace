@@ -21,6 +21,12 @@ name/phone, hashed handover OTP, expiry, failure reason, `pickup_verified_at`, a
 Transitions are forward-only; the server owns the route state. A PICKUP stop may only become
 `PICKED_UP` after a valid seller-QR scan (`0088`).
 
+Each open stop card carries a **Navigate** action
+(`features/delivery-partner/components/navigateToStop.ts`) that opens the phone's own maps app at
+`https://www.google.com/maps/dir/?api=1&destination=<lat,lng|address>&travelmode=driving` — the app
+bundles no routing SDK, so there is no routing cost or API key. It is fire-and-forget: a device with
+no maps app silently no-ops rather than showing an error.
+
 ## State
 
 - Local `stops`, `otpByStop`, `failureFor`, `failureReason`, `busy`, `error`.

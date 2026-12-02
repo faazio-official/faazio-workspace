@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.114 |
+| Version | 1.115 |
 | Date | 2 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -1139,15 +1139,17 @@ flowchart TD
 ```mermaid
 flowchart LR
   NEW["NEW"]
+  ACCEPTED["ACCEPTED (preparing)"]
   PACKED["PACKED"]
-  SHIPPED["SHIPPED"]
+  OUT["OUT_FOR_DELIVERY"]
   DELIVERED["DELIVERED"]
   REJECTED["REJECTED"]
   RET["RETURNED / CANCELLED"]
 
-  NEW -->|"Accept"| PACKED
-  PACKED -->|"Rider scans Pickup QR"| SHIPPED
-  SHIPPED -->|"Out for delivery"| DELIVERED
+  NEW -->|"Accept"| ACCEPTED
+  ACCEPTED -->|"Mark Packed (triggers dispatch)"| PACKED
+  PACKED -->|"Rider scans Pickup QR"| OUT
+  OUT -->|"OTP / handover"| DELIVERED
   NEW -->|"Reject (refund)"| REJECTED
   PACKED -->|"Cancel / return"| RET
   DELIVERED -->|"Return"| RET
@@ -1156,14 +1158,17 @@ flowchart LR
 | Screen | Control | Action |
 |---|---|---|
 | Orders board | Tabs by status | Filter the board |
-| Orders board | **Accept** | NEW → PACKED, triggers dispatch |
+| Orders board | Auto-refresh | 6 s live poll — new orders appear without a reload |
+| Orders board | **Accept** | NEW → ACCEPTED (preparing), stamps `accepted_at` |
+| Orders board | **Mark Packed** | ACCEPTED → PACKED, triggers dispatch (blocked while a rider is assigned) |
 | Orders board | **Reject** | Choose a reason → NEW → REJECTED, refunds |
 | Orders board | **Pickup QR** | Mint a short-lived QR for the rider |
 | Orders board | **Print** | Print the order/packing slip |
-| Order detail | Status actions | Advance PACKED → SHIPPED → DELIVERED |
+| Order detail | Status actions | Advance PACKED → OUT_FOR_DELIVERY → DELIVERED |
 | Cancelled & returns | Row action | Inspect / advance a return |
 
 > Accepting an unpaid order is blocked (`payment_pending`). The pickup QR only works once a rider is allocated.
+> In the native seller app a newly arrived order rings the phone (native alarm bridge) until the NEW queue empties.
 
 ## 3.4 Seller catalog workflows
 
@@ -1446,25 +1451,27 @@ flowchart LR
   C1["Customer<br/>adds to cart"] --> C2["Customer<br/>pays / COD"]
   C2 --> G["Gateway creates order"]
   G --> S1["Seller sees NEW order"]
-  S1 -->|"Accept"| S2["PACKED"]
-  S2 -->|"Pickup QR scanned"| D1["Rider picks up"]
-  D1 --> S3["SHIPPED"]
+  S1 -->|"Accept"| S2["ACCEPTED<br/>preparing"]
+  S2 -->|"Mark Packed"| P2["PACKED<br/>ready for pickup"]
+  P2 -->|"Pickup QR scanned"| D1["Rider picks up"]
+  D1 --> S3["OUT_FOR_DELIVERY"]
   S3 --> D2["Rider delivers"]
   D2 --> C3["Customer sees DELIVERED<br/>receipt + invoice"]
   C3 --> C4["Customer rates / feedback"]
   S1 -->|"Reject"| X["REJECTED + refund"]
-  S2 --> A["Admin monitors order / payouts"]
+  P2 --> A["Admin monitors order / payouts"]
   D1 --> A
 ```
 
 | Stage | Customer sees | Seller sees | Admin sees |
 |---|---|---|---|
-| Order placed | Payment confirmation / receipt | New order on board | Order monitor |
-| Accepted | Live status updates | PACKED + Pickup QR | Live order state |
-| Picked up | "Out for delivery" | SHIPPED | Delivery job |
+| Order placed | Payment confirmation / receipt | New order rings + appears on the live board | Order monitor |
+| Accepted | Live status updates | ACCEPTED (preparing) | Live order state |
+| Packed | "Preparing" | PACKED + Pickup QR | Delivery job / allocation |
+| Picked up | "Out for delivery" | OUT_FOR_DELIVERY | Delivery job + route |
 | Delivered | Receipt + invoice | DELIVERED | Completed order |
 | After delivery | Rating / feedback / coins | Review in Reviews page | Audit + analytics |
-| Exception | Refund / support | Reject / return | Refund / audit |
+| Exception | Refund / support | Reject / return | Refund / audit + stale-order alert |
 
 ---
 
@@ -1519,7 +1526,7 @@ flowchart LR
 | Price history | Update price, review price-change history |
 | Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft |
 | Offers (Mart/Pharma) | Create offer, link products |
-| Orders | Accept, Reject, Pickup QR, Print, advance status |
+| Orders | Accept (NEW → ACCEPTED), Mark Packed (→ PACKED), Reject, Pickup QR, Print, advance status; board auto-refreshes every 6 s and rings on a new order in the native app |
 | Returns | Inspect / advance return |
 | Prescriptions | Review prescription, quote |
 | Payments | View payouts |
@@ -1600,6 +1607,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.115 | 2 Dec 2026 | **The seller order ladder gains two rungs: ACCEPTED and OUT_FOR_DELIVERY.** Seller **Accept** now moves a NEW order to **ACCEPTED** (preparing) and a new **Mark Packed** button moves ACCEPTED → **PACKED** (ready for pickup, triggers dispatch); the rider's pickup scan moves PACKED → **OUT_FOR_DELIVERY** and the handover moves it to **DELIVERED**. The seller Orders board **auto-refreshes every 6 s**, and inside the native seller app a newly arrived order **rings the phone** until the NEW queue empties. Admins get a **stale-order alert bell** (store not accepted > 3 min, accepted/packed with no rider > 5 min, rider stuck at pickup, rider offline) with a chime and an acknowledge button, and Manual allocation can pass `immediate: true` to land a job already accepted with no 45 s window. The rider's stop card also gains a **Navigate** button that opens the phone's maps app. | Add sits beside each price and becomes `− 1 +`.** `VariantPickerSheet` no longer selects a row with a round tick. Every row shows its price at the right edge with an **Add** button next to it; tapping Add turns that spot into a `− 1 +` stepper for that SKU (down to 0 returns the Add). Shoppers can therefore take several sibling sizes/packs and several of each in one pass. `confirmVariant` becomes `confirmVariants(selections)` — each chosen SKU lands as its own cart line with its own unit count, then the vendor page opens once. `AddonPickerSheet` keeps its tick + stepper. No route changed. |
 | 1.114 | 2 Dec 2026 | **The variant sheet drops the tick: Add sits beside each price and becomes `− 1 +`.** `VariantPickerSheet` no longer selects a row with a round tick. Every row shows its price at the right edge with an **Add** button next to it; tapping Add turns that spot into a `− 1 +` stepper for that SKU (down to 0 returns the Add). Shoppers can therefore take several sibling sizes/packs and several of each in one pass. `confirmVariant` becomes `confirmVariants(selections)` — each chosen SKU lands as its own cart line with its own unit count, then the vendor page opens once. `AddonPickerSheet` keeps its tick + stepper. No route changed. |
 | 1.113 | 2 Dec 2026 | **The login phone field hard-stops at 10 digits.** The number input now takes digits only and refuses an 11th digit (typed or pasted), shows a live **n/10** counter at the right edge of the field, and guides inline: "N more digits to go", then a danger border plus "That number doesn't look right…" once 10 digits fail `isValidPhone`. A pasted `+91 98765 43210` normalises to the 10-digit national part. **Send code** stays disabled until the number is valid. No route changed. |
 | 1.112 | 2 Dec 2026 | **The "Add ⌃" caret and option sheet now reach the Home/Mart rows the first backfill missed.** Migration `0171` only grouped products that already had a `store_id`; `0175` assigned the remaining owners later, so the Home **Daily Essentials** cards (`md-1`…`md-6`, e.g. Organic Whole Milk), vendor-page recommendations and other size-bearing MART lines still reported `hasVariants = false` while Sponsored picks (already owned) showed the caret. `0176_variant_backfill_mart_after_ownership.sql` re-runs the stated-size rule for those 22 rows, so their Add pill reads **Add ⌃** and opens the same variant sheet as every other pack. No screen, route or button was added or removed. |

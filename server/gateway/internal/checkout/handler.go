@@ -190,6 +190,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/seller/orders/{orderID}", h.sellerOrderDetail)
 		g.Get("/seller/orders/{orderID}/pickup-qr", h.sellerPickupQr)
 		g.Put("/seller/orders/{orderID}/accept", h.acceptSellerOrder)
+		g.Put("/seller/orders/{orderID}/pack", h.packSellerOrder)
 		g.Put("/seller/orders/{orderID}/reject", h.rejectSellerOrder)
 		g.Put("/orders/{orderID}/status", h.setOrderStatus)
 	})
@@ -1310,13 +1311,53 @@ func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "payment_pending", "UPI payment has not been confirmed yet")
 		return
 	}
-	changed, err := h.repo.TransitionSellerOrder(r.Context(), orderID, scope, order.Status, "PACKED", "")
+	changed, err := h.repo.TransitionSellerOrder(r.Context(), orderID, scope, order.Status, "ACCEPTED", "")
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
 		return
 	}
 	if !changed {
 		httpx.Fail(w, http.StatusConflict, "order_not_pending", "order has already been decided")
+		return
+	}
+	updated, ok, err := h.repo.OrderByID(r.Context(), orderID)
+	if err != nil || !ok {
+		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+		return
+	}
+	h.cache.Del(r.Context(), cache.Orders(updated.UserID))
+	updated.Status = portalStatus(updated.Status)
+	h.log(r, "ORDER_ACCEPTED", orderID)
+	h.notifyStatus(r, updated, "ACCEPTED")
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+// packSellerOrder is the seller's ACCEPTED → PACKED step ("Mark packed"). Packing is what makes the
+// order dispatchable: auto-dispatch runs here, not on accept, so a store still preparing never
+// sends a rider to wait at the counter. The delivery engine owns PACKED → Delivered.
+func (h *Handler) packSellerOrder(w http.ResponseWriter, r *http.Request) {
+	scope := sellerScope(r)
+	orderID := chi.URLParam(r, "orderID")
+	order, ok, err := h.repo.SellerOrderByID(r.Context(), orderID, scope)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "order not found")
+		return
+	}
+	if portalStatus(order.Status) != "ACCEPTED" {
+		httpx.Fail(w, http.StatusConflict, "order_not_accepted", "only an accepted order can be packed")
+		return
+	}
+	changed, err := h.repo.TransitionSellerOrder(r.Context(), orderID, scope, order.Status, "PACKED", "")
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
+		return
+	}
+	if !changed {
+		httpx.Fail(w, http.StatusConflict, "order_not_accepted", "only an accepted order can be packed")
 		return
 	}
 	updated, ok, err := h.repo.OrderByID(r.Context(), orderID)
@@ -1414,8 +1455,27 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A manual "Shipped" is only legal while no rider job exists. Once a platform rider is assigned,
+	// the delivery engine owns OUT_FOR_DELIVERY (pickup scan) and Delivered (drop), so a seller
+	// override would desync checkout.orders from the rider's route.
+	if status == "SHIPPED" {
+		assigned, err := h.repo.HasAssignedDelivery(r.Context(), orderID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
+			return
+		}
+		if assigned {
+			httpx.Fail(w, http.StatusConflict, "rider_assigned",
+				"a platform rider is handling this order; its status updates automatically")
+			return
+		}
+	}
 	order, ok, err := h.repo.SetOrderStatus(r.Context(), orderID, sellerScope(r), canonicalOrderStatus(status))
 	if err != nil {
+		if errors.Is(err, ErrOrderStatusConflict) {
+			httpx.Fail(w, http.StatusConflict, "invalid_transition", "that status change is not allowed")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
 		return
 	}
@@ -1538,11 +1598,15 @@ func canonicalOrderStatus(s string) string {
 	}
 }
 
-// mobileStatus collapses the portal lifecycle back to the mobile vocabulary (NEW/PACKED -> Processing).
+// mobileStatus collapses the portal lifecycle back to the mobile vocabulary. The customer app models
+// a single "Processing" phase, so NEW/ACCEPTED/PACKED all read as Processing; OUT_FOR_DELIVERY is
+// the app's Shipped.
 func mobileStatus(s string) string {
 	switch s {
-	case "NEW", "PACKED":
+	case "NEW", "ACCEPTED", "PACKED":
 		return "Processing"
+	case "OUT_FOR_DELIVERY":
+		return "Shipped"
 	case "REJECTED":
 		// A seller rejection is terminal and refunded; the customer sees it as Cancelled, matching
 		// RETURNED (the app has no separate rejected state).

@@ -30,6 +30,9 @@ var ErrInvalidPincode = errors.New("checkout: invalid pincode")
 // ErrUnknownDistrict rejects a district code that is not in admins.district_master.
 var ErrUnknownDistrict = errors.New("checkout: unknown district")
 
+// ErrOrderStatusConflict marks a lifecycle move the transition table forbids.
+var ErrOrderStatusConflict = errors.New("checkout: order status transition not allowed")
+
 // maxProfileNameRunes bounds a customer display name. The client caps input to the same value so a
 // legitimate name never fails server-side; the bound exists so a crafted body cannot store bloat.
 const maxProfileNameRunes = 80
@@ -831,8 +834,14 @@ func (r *Repo) SetOrderStatus(ctx context.Context, orderID string, scope SellerS
 		statusDate time.Time
 		newStatus  string
 	)
+	// One lifecycle gate for every seller/superadmin status write: moving an order to a state the
+	// transition table forbids (e.g. Delivered → NEW) is a conflict, not a silent overwrite.
+	if !CanOrderTransition(orders[0].Status, status) {
+		return Order{}, false, ErrOrderStatusConflict
+	}
 	if err := r.pool.QueryRow(ctx, `
-		update checkout.orders set status = $2::order_status, status_date = now()
+		update checkout.orders set status = $2::order_status, status_date = now(),
+		       accepted_at = case when $2::text = 'ACCEPTED' then coalesce(accepted_at, now()) else accepted_at end
 		 where order_id = $1
 		 returning status::text, status_date`, orderID, status).Scan(&newStatus, &statusDate); err != nil {
 		return Order{}, false, err
@@ -841,6 +850,20 @@ func (r *Repo) SetOrderStatus(ctx context.Context, orderID string, scope SellerS
 	o.Status = newStatus
 	o.StatusDate = statusDate.UTC().Format(time.RFC3339)
 	return o, true, nil
+}
+
+// HasAssignedDelivery reports whether a live platform rider job exists for this customer order. Once
+// it does, the delivery engine owns the customer-visible status and the seller may not override it.
+func (r *Repo) HasAssignedDelivery(ctx context.Context, orderID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("checkout: database not configured")
+	}
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		select exists(
+			select 1 from delivery.delivery_orders
+			 where customer_order_id=$1 and status in ('ASSIGNED','ACCEPTED','ROUTE_COMPLETE'))`, orderID).Scan(&exists)
+	return exists, err
 }
 
 // SellerOrderByID returns one order with its line items when it is inside the caller's scope. It

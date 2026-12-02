@@ -19,6 +19,7 @@
 | Shop page ads (`STORE_TOP`) — **RETIRED** (banners are super-admin SDUI now) | [shop-page-ads.md](./shop-page-ads.md) |
 | Super admin banner authoring (one poster per surface: Home / Mart / Food / Pharma) | [banners.md](./banners.md) |
 | Seller notifications inbox | [notifications.md](./notifications.md) |
+| Super Admin stale-order alerts + manual immediate allocation (bell, chime, ack; `immediate` allocation) | [super-admin-order-alerts.md](./super-admin-order-alerts.md) |
 | Seller settings (profile, bank, notifications, sub-users, security) | [settings.md](./settings.md) |
 | Seller ledger + product visits + payout cycle + per-store customer visibility (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |
 | Platform-fee change request + own history | [fee-change-requests.md](./fee-change-requests.md) |

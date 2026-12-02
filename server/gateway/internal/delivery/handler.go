@@ -1090,7 +1090,7 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 		exp := time.Now().Add(10 * time.Minute)
 		otpExpires = &exp
 	}
-	created, err := h.repo.CreateOrder(ctx, order, stops, otpHash, otpExpires, expires)
+	created, err := h.repo.CreateOrder(ctx, order, stops, otpHash, otpExpires, &expires, false)
 	if err != nil {
 		return Order{}, "", false, err
 	}
