@@ -40,15 +40,18 @@ func New(pool *db.Pool, cdnBase ...string) *Repo {
 const productSelect = `
 select p.id, p.app::text, p.category, p.name, p.search_tokens,
        p.price_paisa, p.rating, p.reviews_count,
-       p.emoji, p.image_url, p.image_key, p.desc_text, p.badge, p.shop, coalesce(p.store_id,''),
+       p.emoji, p.image_url, p.image_key, p.desc_text, p.badge,
+       case when coalesce(d.show_seller_name, true) then coalesce(nullif(p.shop,''), d.name, '') else 'Faazio store' end,
+       coalesce(p.store_id,''),
        p.unit, p.attributes,
        (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-       p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,'')
-from catalog.products p
-left join inventory.stock s on s.product_id = p.id`
+        p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,'')
+ from catalog.products p
+ left join inventory.stock s on s.product_id = p.id
+ left join directory.stores d on d.id = p.store_id`
 
 // productListSelect is the slim projection for list/search/batch reads. It never fetches the
 // TOAST-able desc_text / attributes columns (constant placeholders keep the scan shape identical),
@@ -58,15 +61,17 @@ left join inventory.stock s on s.product_id = p.id`
 const productListSelect = `
 select p.id, p.app::text, p.category, p.name, p.search_tokens,
        p.price_paisa, p.rating, p.reviews_count,
-       p.emoji, p.image_url, p.image_key, ''::text as desc_text, p.badge, null::text as shop,
+       p.emoji, p.image_url, p.image_key, ''::text as desc_text, p.badge,
+       case when coalesce(d.show_seller_name, true) then coalesce(d.name, '') else 'Faazio store' end,
        coalesce(p.store_id,''), p.unit, null::jsonb as attributes,
        (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id
-from catalog.products p
-left join inventory.stock s on s.product_id = p.id`
+ from catalog.products p
+ left join inventory.stock s on s.product_id = p.id
+ left join directory.stores d on d.id = p.store_id`
 
 // ByID returns one ACTIVE product with stock. This is the public detail read (GET /product/{id}, and
 // the ProductReader the SDUI/reco feeds compile through), so it must not surface a DRAFT,
@@ -119,7 +124,8 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		select p.id, p.app::text, p.category, p.name, p.search_tokens,
 		       p.price_paisa, p.rating, p.reviews_count,
 		       p.emoji, p.image_url, p.image_key, ''::text as desc_text, p.badge,
-		       null::text as shop, coalesce(p.store_id,''), p.unit, null::jsonb as attributes,
+		       case when coalesce(d.show_seller_name, true) then coalesce(d.name, '') else 'Faazio store' end,
+		       coalesce(p.store_id,''), p.unit, null::jsonb as attributes,
 		       (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
 		       coalesce(s.batch_no, ''), s.expiry_date,
 		       (6371.0088 * acos(least(1, greatest(-1,

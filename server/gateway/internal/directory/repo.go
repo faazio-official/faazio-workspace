@@ -43,8 +43,9 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
-       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
- from directory.stores`
+       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
+       show_seller_name, show_address
+  from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
 // so they cannot reach the gateway, the wire, or the edge cache. Product detail keeps storeSelect.
@@ -55,8 +56,9 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(name_ta, ''), coalesce(desc_text_ta, ''), is_live,
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
-       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
- from directory.stores`
+       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
+       show_seller_name, show_address
+  from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
 func (r *Repo) ByApp(ctx context.Context, app string) ([]contracts.Store, error) {
@@ -68,7 +70,12 @@ func (r *Repo) ByApp(ctx context.Context, app string) ([]contracts.Store, error)
 		return nil, err
 	}
 	defer rows.Close()
-	return scanStores(rows, r.cdnBase)
+	stores, err := scanStores(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	applyCustomerStoreViews(stores)
+	return stores, nil
 }
 
 // ByAppPage returns stores ordered by (rating desc, id asc) using keyset pagination.
@@ -88,7 +95,12 @@ func (r *Repo) ByAppPage(ctx context.Context, app string, limit int, cursorRatin
 		return nil, err
 	}
 	defer rows.Close()
-	return scanStores(rows, r.cdnBase)
+	stores, err := scanStores(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	applyCustomerStoreViews(stores)
+	return stores, nil
 }
 
 // ByID returns one store. Callers decide liveness: the public handler rejects an offline shop, while
@@ -142,7 +154,8 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		       coalesce(name_ta, ''), coalesce(desc_text_ta, ''), true as is_live,
 		       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
 		       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
-		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end
+		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
+		       show_seller_name, show_address
 		from directory.stores
 		where is_live
 		  and latitude is not null and longitude is not null
@@ -156,7 +169,12 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		return nil, err
 	}
 	defer rows.Close()
-	return scanStores(rows, r.cdnBase)
+	stores, err := scanStores(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	applyCustomerStoreViews(stores)
+	return stores, nil
 }
 
 // ByIDs returns live stores for the given ids using the PII-free list projection (public reads only),
@@ -180,6 +198,7 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Store, erro
 	}
 	byID := make(map[string]contracts.Store, len(stores))
 	for _, s := range stores {
+		applyCustomerStoreView(&s)
 		byID[s.ID] = s
 	}
 	out := make([]contracts.Store, 0, len(ids))
@@ -292,8 +311,10 @@ const venueListSelect = `
 select id, app::text, name, rating, cover_image, categories,
        null::text as address, null::text as phone, hours, coalesce(name_ta, ''),
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,'')
-from directory.dining_venues`
+       coalesce(open_time::text,''), coalesce(close_time::text,''),
+       coalesce((select s.show_seller_name from directory.stores s where s.id = directory.dining_venues.id), true),
+       coalesce((select s.show_address from directory.stores s where s.id = directory.dining_venues.id), true)
+ from directory.dining_venues`
 
 // Venues returns dining venues for one app (empty app = all), best-rated first. This is the list
 // surface the Food home needs; only the PII-free projection is used (caching doc §6).
@@ -319,13 +340,14 @@ func (r *Repo) Venues(ctx context.Context, app string) ([]contracts.Venue, error
 		)
 		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
 			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
-			&v.OpenTime, &v.CloseTime); err != nil {
+			&v.OpenTime, &v.CloseTime, &v.ShowSellerName, &v.ShowAddress); err != nil {
 			return nil, err
 		}
 		v.Rating = rating
 		v.Address = derefStr(address)
 		v.Phone = derefStr(phone)
 		v.Hours = derefStr(hours)
+		applyCustomerVenueView(&v)
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -336,7 +358,9 @@ func (r *Repo) Venues(ctx context.Context, app string) ([]contracts.Venue, error
 const venueSelect = `
 select id, app::text, name, rating, cover_image, categories, address, phone, hours, coalesce(name_ta, ''),
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,'')
+       coalesce(open_time::text,''), coalesce(close_time::text,''),
+       coalesce((select s.show_seller_name from directory.stores s where s.id = directory.dining_venues.id), true),
+       coalesce((select s.show_address from directory.stores s where s.id = directory.dining_venues.id), true)
 from directory.dining_venues`
 
 // VenueByID returns one dining venue (full projection). Public callers must redact before caching.
@@ -360,13 +384,14 @@ func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool,
 		)
 		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
 			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
-			&v.OpenTime, &v.CloseTime); err != nil {
+			&v.OpenTime, &v.CloseTime, &v.ShowSellerName, &v.ShowAddress); err != nil {
 			return contracts.Venue{}, false, err
 		}
 		v.Rating = rating
 		v.Address = derefStr(address)
 		v.Phone = derefStr(phone)
 		v.Hours = derefStr(hours)
+		applyCustomerVenueView(&v)
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -382,17 +407,19 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 	out := []contracts.Store{}
 	for rows.Next() {
 		var (
-			s        contracts.Store
-			reviews  *int64
-			offerTag *string
-			isVeg    *bool
-			address  *string
-			phone    *string
-			hours    *string
-			coverKey *string
-			lat, lng *float64
-			distance *float64
-			rating   float64
+			s              contracts.Store
+			reviews        *int64
+			offerTag       *string
+			isVeg          *bool
+			address        *string
+			phone          *string
+			hours          *string
+			coverKey       *string
+			lat, lng       *float64
+			distance       *float64
+			showSellerName bool
+			showAddress    bool
+			rating         float64
 		)
 		if err := rows.Scan(
 			&s.ID, &s.App, &s.Name, &s.Categories, &rating, &reviews,
@@ -401,12 +428,15 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&lat, &lng, &distance, &s.NameTA, &s.DescTA, &s.IsLive,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 			&s.OpenTime, &s.CloseTime, &s.FSSAINumber, &s.DrugLicenseNumber,
+			&showSellerName, &showAddress,
 		); err != nil {
 			return nil, err
 		}
 		if coverKey != nil && *coverKey != "" && cdnBase != "" {
 			s.CoverImage = cdnBase + "/" + *coverKey
 		}
+		s.ShowSellerName = showSellerName
+		s.ShowAddress = showAddress
 		s.RatingRaw = rating
 		s.Rating = math.Round(rating*10) / 10
 		s.ReviewsCount = reviews
@@ -430,6 +460,39 @@ func derefStr(v *string) string {
 	return *v
 }
 
+// applyCustomerStoreView enforces the Super Admin customer-visibility setting on a store row that is
+// about to be served to the customer app. It is called from the public directory handlers and the
+// SDUI store join (never on the internal dispatch read, which needs the real pickup identity).
+func applyCustomerStoreView(s *contracts.Store) {
+	if !s.ShowSellerName {
+		s.Name = "Faazio store"
+		s.NameTA = ""
+	}
+	if !s.ShowAddress {
+		s.Address = ""
+	}
+}
+
+// applyCustomerStoreViews applies the visibility setting to a whole list read before it is returned
+// or cached, so every cached projection already obeys the Super Admin toggle.
+func applyCustomerStoreViews(stores []contracts.Store) {
+	for i := range stores {
+		applyCustomerStoreView(&stores[i])
+	}
+}
+
+// applyCustomerVenueView is applyCustomerStoreView for a dining venue/restaurant profile. A standalone
+// venue with no paired store defaults to visible (ShowSellerName/ShowAddress true from SQL).
+func applyCustomerVenueView(v *contracts.Venue) {
+	if !v.ShowSellerName {
+		v.Name = "Faazio store"
+		v.NameTA = ""
+	}
+	if !v.ShowAddress {
+		v.Address = ""
+	}
+}
+
 // SellerStore is the portal-facing store-management projection (includes seller scope + live flag).
 type SellerStore struct {
 	ID   string `json:"id"`
@@ -451,6 +514,8 @@ type SellerStore struct {
 	ScheduleSlots           []string `json:"scheduleSlots"`
 	IsVeg                   bool     `json:"isVeg"`
 	IsLive                  bool     `json:"isLive"`
+	ShowSellerName          bool     `json:"showSellerName"`
+	ShowAddress             bool     `json:"showAddress"`
 	Rating                  float64  `json:"rating"`
 	UpdatedAt               string   `json:"updatedAt"`
 	// Per-vendor commercial identity (0069): the fee is a property of the shop, not the account.
@@ -546,7 +611,8 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
 			&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
 			&s.OpenTime, &s.CloseTime,
-			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots); err != nil {
+			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
+			&s.ShowSellerName, &s.ShowAddress); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10
@@ -640,7 +706,8 @@ const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''),
 	coalesce(s.drug_license_number,''), coalesce(s.drug_license_cert_key,''), coalesce(s.drug_license_cert_asset_id,''),
 	coalesce(s.name_ta,''), coalesce(s.desc_text_ta,''), s.latitude, s.longitude,
 	coalesce(s.open_time,'09:00'), coalesce(s.close_time,'21:00'),
-	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots`
+	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
+	s.show_seller_name, s.show_address`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
 	var (
@@ -653,7 +720,8 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
 		&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
 		&s.OpenTime, &s.CloseTime,
-		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots); err != nil {
+		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
+		&s.ShowSellerName, &s.ShowAddress); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
@@ -701,6 +769,8 @@ type VendorInput struct {
 	AcceptsScheduledOrders  *bool
 	ScheduleLeadTimeMinutes *int
 	ScheduleSlots           []string
+	ShowSellerName          *bool
+	ShowAddress             *bool
 }
 
 // ErrVendorExists reports a second vendor for an account. Faazio is one-account-one-vendor
@@ -743,12 +813,14 @@ func (r *Repo) CreateStore(ctx context.Context, sellerID, stateCode string, in V
 		   platform_fee_pct, seller_category_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id, is_veg, is_live,
 		   name_ta, desc_text_ta, open_time, close_time,
-		   instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots)
+		  instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+		  show_seller_name, show_address)
 		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''),
 		        coalesce($22,'09:00') || ' – ' || coalesce($23,'21:00'),
 		        $8, $9, $10, nullif($11,''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 		        coalesce($22,'09:00'), coalesce($23,'21:00'),
-		        coalesce($24, true), coalesce($25, false), coalesce($26, 60), coalesce($27, '{}'::text[]))
+		        coalesce($24, true), coalesce($25, false), coalesce($26, 60), coalesce($27, '{}'::text[]),
+		        true, true)
 		returning `+sellerStoreColumns,
 		"store-"+storeID(), in.App, in.Name, sellerID, stateCode, in.Address, in.Phone,
 		in.Latitude, in.Longitude, fee, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey,
@@ -790,6 +862,8 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		  accepts_scheduled_orders = coalesce($24, s.accepts_scheduled_orders),
 		  schedule_lead_time_minutes = coalesce($25, s.schedule_lead_time_minutes),
 		  schedule_slots = coalesce($26, s.schedule_slots),
+		  show_seller_name = coalesce($27, s.show_seller_name),
+		  show_address = coalesce($28, s.show_address),
 		  updated_at = now()
 		 where s.id = $1 and (
 		       ($2 <> '' and s.seller_id = $2) or
@@ -802,7 +876,8 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		in.PlatformFeePct, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey, in.FSSAICertAssetID,
 		in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID, in.IsLive, district,
 		in.NameTA, in.DescTA, in.IsVeg, in.CloseTime,
-		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots))
+		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots,
+		in.ShowSellerName, in.ShowAddress))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -826,6 +901,24 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 			s.OpenTime, s.CloseTime); syncErr != nil {
 			return SellerStore{}, false, syncErr
 		}
+	}
+	return s, true, nil
+}
+
+func (r *Repo) SetCustomerVisibility(ctx context.Context, id string, showSellerName, showAddress bool) (SellerStore, bool, error) {
+	if r.pool == nil {
+		return SellerStore{}, false, fmt.Errorf("directory: database not configured")
+	}
+	s, err := scanSellerStore(r.pool.QueryRow(ctx, `
+		update directory.stores s
+		   set show_seller_name = $2, show_address = $3, updated_at = now()
+		 where s.id = $1
+		 returning `+sellerStoreColumns, id, showSellerName, showAddress))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerStore{}, false, nil
+		}
+		return SellerStore{}, false, err
 	}
 	return s, true, nil
 }

@@ -18,6 +18,7 @@ import {
   topupAdWallet,
   type AdOrder,
 } from "@/lib/api";
+import { usePortalStore } from "@/lib/api/store";
 import {
   useAdOrders,
   useAdRateCard,
@@ -29,7 +30,7 @@ import {
 import type { ProductRecord } from "@/data/types";
 
 const PACKS = [299, 999, 2499];
-const STEPS = ["Placements", "Products", "Budget & launch"] as const;
+const STEPS = ["Products", "Where & budget"] as const;
 
 const STATUS_PILL: Record<string, string> = {
   ACTIVE: "bg-success-soft text-success",
@@ -50,8 +51,10 @@ function ctr(order: AdOrder): string {
 
 function SellerAds() {
   const { sellerId, storeId, activeStore } = useSellerScope();
+  const session = usePortalStore((s) => s.session);
   const [step, setStep] = useState(0);
-  const [placements, setPlacements] = useState<AdPlacement["id"][]>([]);
+  // One placement is preselected (Home) so the seller makes one choice, not three.
+  const [placements, setPlacements] = useState<AdPlacement["id"][]>(["HOME_TOP"]);
   const [picked, setPicked] = useState<Record<string, ProductRecord>>({});
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");
@@ -59,6 +62,10 @@ function SellerAds() {
   const [budget, setBudget] = useState("999");
   const [customTopup, setCustomTopup] = useState("299");
   const [busy, setBusy] = useState(false);
+  // '' = every district; otherwise the seller's own district code (0165).
+  const [districtOnly, setDistrictOnly] = useState(false);
+  const sellerDistrict = session?.districtCode ?? "";
+  const districtCodes = districtOnly && sellerDistrict ? [sellerDistrict] : [];
 
   const sector = activeStore?.sector ?? "MART";
   const products = useProducts({ sellerId, storeId: storeId || undefined });
@@ -171,7 +178,7 @@ function SellerAds() {
     );
     setBusy(true);
     try {
-      await createAdOrder(budgetPaisa, items);
+      await createAdOrder(budgetPaisa, items, districtCodes);
       await Promise.all([ordersRead.refresh(), walletRead.refresh()]);
       toast.success("Campaign is live — views are free, you pay per click");
       setStep(0);
@@ -204,7 +211,7 @@ function SellerAds() {
           </div>
         </Card>
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-border bg-muted/40 p-1">
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-border bg-muted/40 p-1">
           {STEPS.map((label, i) => (
             <button
               key={label}
@@ -224,41 +231,16 @@ function SellerAds() {
         </div>
 
         {step === 0 && (
-          <section>
-            <p className="px-1 pb-2 text-sm font-bold">Choose placements</p>
-            <p className="px-1 pb-3 text-[11px] text-muted-foreground">
-              These are the three rails a seller can buy. Banner heroes are published by Faazio.
-            </p>
-            <div className="grid gap-3 lg:grid-cols-3">
-              {AD_PLACEMENTS.map((p) => (
-                <AdPlacementPreview
-                  key={p.id}
-                  placement={p}
-                  selected={placements.includes(p.id)}
-                  product={previewProduct}
-                  onToggle={() => togglePlacement(p.id)}
-                />
-              ))}
-            </div>
-            <div className="mt-3 flex justify-end">
-              <PrimaryButton onClick={() => setStep(1)} disabled={placements.length === 0}>
-                Next: choose products
-              </PrimaryButton>
-            </div>
-          </section>
-        )}
-
-        {step === 1 && (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <p className="text-sm font-bold">
-                Choose your products{" "}
-                <span className="text-muted-foreground">({pickedList.length} picked)</span>
+                Pick products{" "}
+                <span className="text-muted-foreground">({pickedList.length} selected)</span>
               </p>
               <button
                 type="button"
                 className="text-[11px] font-semibold text-info"
-                onClick={() => setStep(2)}
+                onClick={() => setStep(1)}
                 disabled={pickedList.length === 0}
               >
                 Next →
@@ -355,18 +337,58 @@ function SellerAds() {
           </section>
         )}
 
-        {step === 2 && (
+        {step === 1 && (
           <section className="space-y-3">
-            <Card className="bg-success-soft/50">
-              <p className="text-sm font-extrabold text-success">₹0 for views — pay only per click</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Impressions and CTR are free and always tracked. Money leaves your wallet only on a
-                unique, valid click.
-              </p>
+            <div>
+              <p className="px-1 pb-2 text-sm font-bold">Where it shows</p>
+              <div className="grid gap-3 lg:grid-cols-3">
+                {AD_PLACEMENTS.map((p) => (
+                  <AdPlacementPreview
+                    key={p.id}
+                    placement={p}
+                    selected={placements.includes(p.id)}
+                    product={previewProduct}
+                    onToggle={() => togglePlacement(p.id)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <Card>
+              <p className="text-xs font-bold">Who sees it</p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDistrictOnly(false)}
+                  className={cn(
+                    "rounded-xl border px-2 py-2 text-[11px] font-semibold",
+                    !districtOnly ? "border-brand bg-brand-soft text-brand" : "border-border bg-card",
+                  )}
+                >
+                  All districts
+                </button>
+                <button
+                  type="button"
+                  disabled={!sellerDistrict}
+                  onClick={() => setDistrictOnly(true)}
+                  className={cn(
+                    "rounded-xl border px-2 py-2 text-[11px] font-semibold",
+                    districtOnly && sellerDistrict
+                      ? "border-brand bg-brand-soft text-brand"
+                      : "border-border bg-card",
+                    !sellerDistrict && "opacity-50",
+                  )}
+                >
+                  {sellerDistrict ? `My district · ${sellerDistrict}` : "My district"}
+                </button>
+              </div>
             </Card>
 
             <Card>
-              <p className="text-xs font-bold">Your CPC rate</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold">CPC</p>
+                <p className="text-[11px] text-muted-foreground">Views free · pay per click</p>
+              </div>
               <div className="mt-2 space-y-1.5">
                 {placements.map((p) => {
                   const label = AD_PLACEMENTS.find((x) => x.id === p)?.label ?? p;
@@ -381,7 +403,7 @@ function SellerAds() {
             </Card>
 
             <Card>
-              <p className="text-xs font-bold">Campaign budget</p>
+              <p className="text-xs font-bold">Budget</p>
               <TextField
                 label="Budget (₹)"
                 value={budget}
@@ -390,7 +412,7 @@ function SellerAds() {
                 placeholder="999"
               />
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>Estimated clicks</span>
+                <span>≈ clicks</span>
                 <span className="font-bold text-foreground">{formatNumber(estimatedClicks)}</span>
               </div>
               <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -402,10 +424,7 @@ function SellerAds() {
             </Card>
 
             <Card>
-              <p className="text-xs font-bold">Top up the ad wallet</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Prepaid packs. Credit is applied instantly (settlement/test rail). Minimum ₹200.
-              </p>
+              <p className="text-xs font-bold">Top up</p>
               <div className="mt-2 grid grid-cols-3 gap-2">
                 {PACKS.map((pack) => (
                   <button
@@ -436,11 +455,12 @@ function SellerAds() {
                   Add
                 </PrimaryButton>
               </div>
+              <p className="mt-2 text-[10px] text-muted-foreground">Minimum ₹200</p>
             </Card>
 
             <PrimaryButton
               className="w-full"
-              disabled={busy || !canCover || pickedList.length === 0}
+              disabled={busy || !canCover || pickedList.length === 0 || placements.length === 0}
               onClick={() => void launch()}
             >
               {busy ? "Launching…" : "Launch campaign"}
@@ -457,7 +477,7 @@ function SellerAds() {
         {orders.length === 0 ? (
           <EmptyState
             icon={<Megaphone className="h-12 w-12" strokeWidth={1.2} />}
-            text="No campaigns yet — pick placements and products to launch one"
+            text="No campaigns yet — pick products, then set where and a budget"
           />
         ) : (
           <div className="space-y-3">
@@ -503,7 +523,10 @@ function SellerAds() {
                   </div>
                 </div>
                 <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground">
-                  <span>Budget {formatINR(order.budgetPaisa)}</span>
+                  <span>
+                    Budget {formatINR(order.budgetPaisa)} ·{" "}
+                    {order.districtCodes?.length ? order.districtCodes.join(", ") : "All districts"}
+                  </span>
                   <div className="flex gap-2">
                     {order.status === "ACTIVE" ? (
                       <button

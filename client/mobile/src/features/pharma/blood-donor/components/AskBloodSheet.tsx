@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Droplet, X } from 'lucide-react-native';
+import { Droplet, Clock, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import Checkbox from '@/components/shared/Checkbox';
@@ -9,7 +9,7 @@ import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { BLOOD_GROUPS, ASK_BLOOD_COPY, type BloodGroup } from '@data/index';
 import type { DistrictInfo } from '@data/districts';
 import { gateway } from '@/services/api/GatewayClient';
-import { useBloodDonorStore } from '@/state/bloodDonorStore';
+import { useBloodDonorStore, type BloodRequestExpiryDays } from '@/state/bloodDonorStore';
 import { useAuthStore } from '@/state/authStore';
 import { formatAsYouType, isValidPhone, nationalDigits } from '@/lib/phone';
 import { hs, vs, ms } from '@/utils/responsive';
@@ -50,6 +50,17 @@ function districtOption(d: DistrictInfo): SelectOption<string> {
   return { value: d.districtCode, label: `${d.name} · ${d.stateCode}` };
 }
 
+/** Shelf-life choices the picker offers; the server accepts exactly these and deletes at expiry. */
+const EXPIRY_OPTIONS: readonly SelectOption<`${BloodRequestExpiryDays}`>[] = [
+  { value: '1', label: '1 day' },
+  { value: '2', label: '2 days' },
+  { value: '5', label: '5 days' },
+  { value: '7', label: '7 days' },
+];
+
+/** Most requests are urgent, so the form opens on the shortest shelf life and never lingers. */
+const DEFAULT_EXPIRY_DAYS: BloodRequestExpiryDays = 2;
+
 /**
  * Ask for Blood — one public request form, no donor list to browse.
  *
@@ -69,6 +80,7 @@ const AskBloodSheet = memo(function AskBloodSheet({ visible, onClose, onPosted }
   const [patientName, setPatientName] = useState('');
   const [contact, setContact] = useState('');
   const [sameAsLogin, setSameAsLogin] = useState(false);
+  const [expiresInDays, setExpiresInDays] = useState<BloodRequestExpiryDays>(DEFAULT_EXPIRY_DAYS);
   const [districts, setDistricts] = useState<DistrictInfo[]>([]);
   const [districtsState, setDistrictsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [posting, setPosting] = useState(false);
@@ -117,6 +129,7 @@ const AskBloodSheet = memo(function AskBloodSheet({ visible, onClose, onPosted }
       patientName: patientName.trim(),
       contactPerson: patientName.trim(),
       contact: contact.replace(/\D/g, ''),
+      expiresInDays,
     });
     setPosting(false);
     setOutcome(
@@ -144,6 +157,7 @@ const AskBloodSheet = memo(function AskBloodSheet({ visible, onClose, onPosted }
     setPatientName('');
     setContact('');
     setSameAsLogin(false);
+    setExpiresInDays(DEFAULT_EXPIRY_DAYS);
   };
 
   const postedCopy =
@@ -230,6 +244,22 @@ const AskBloodSheet = memo(function AskBloodSheet({ visible, onClose, onPosted }
                     Everyone in this district gets the alert, so pick where the patient is.
                   </AppText>
                 )}
+              </View>
+
+              <View style={styles.block}>
+                <SelectField<`${BloodRequestExpiryDays}`>
+                  label="Request Stays Live For"
+                  placeholder="Select days"
+                  options={EXPIRY_OPTIONS}
+                  value={`${expiresInDays}`}
+                  onChange={(value) => setExpiresInDays(Number(value) as BloodRequestExpiryDays)}
+                  required
+                  leadingIcon={<Clock size={ms(17)} color={BLOOD_TEXT_MUTED} strokeWidth={2.2} />}
+                />
+                <AppText style={styles.helper}>
+                  After {expiresInDays} {expiresInDays === 1 ? 'day' : 'days'} the request is removed
+                  from the board and deleted, along with its contact number.
+                </AppText>
               </View>
 
               <View style={styles.block}>

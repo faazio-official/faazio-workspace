@@ -27,12 +27,15 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.Require)
 		g.Get("/categories", h.list)
 		g.Get("/categories/rail", h.rail)
+		// The rail's shape (rows, tile size, tiles shown) is a per-app setting (0167).
+		g.Get("/categories/rail-layout", h.getRailLayout)
 		// Facet read: the seller form and the customer filter drawer read the same definition.
 		g.Get("/categories/{id}/attribute-groups", h.listAttributeGroups)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/categories", h.adminList)
+		g.Put("/admin/categories/rail-layout", h.setRailLayout)
 		g.Get("/admin/categories/trash", h.adminTrash)
 		g.Get("/admin/food-master", h.foodMaster)
 		g.Get("/admin/categories/{id}/attribute-groups", h.listAttributeGroups)
@@ -551,4 +554,60 @@ func validID(s string) bool {
 		}
 	}
 	return true
+}
+
+// getRailLayout returns the sub-app category rail shape. An app with no saved row gets the 3-row
+// default, so the app always has a layout to draw.
+func (h *Handler) getRailLayout(w http.ResponseWriter, r *http.Request) {
+	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
+	if !validApp(app) {
+		app = "MART"
+	}
+	layout, err := h.repo.GetRailLayout(r.Context(), app)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "rail_layout_unavailable", "rail layout unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, layout)
+}
+
+// setRailLayout upserts the rail shape. Out-of-range values are clamped to the column's check
+// bounds rather than refused, so a slider can never be saved into an undrawable grid.
+func (h *Handler) setRailLayout(w http.ResponseWriter, r *http.Request) {
+	var req RailLayout
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	req.App = strings.ToUpper(strings.TrimSpace(req.App))
+	if !validApp(req.App) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app is required")
+		return
+	}
+	switch req.TileSize {
+	case "sm", "md", "lg":
+	default:
+		req.TileSize = "md"
+	}
+	req.Rows = clampInt(req.Rows, 1, 6, 3)
+	req.MaxItems = clampInt(req.MaxItems, 1, 60, 24)
+	layout, err := h.repo.SetRailLayout(r.Context(), req.App, req, auth.UserID(r.Context()))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "rail_layout_write_failed", "could not save rail layout")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, layout)
+}
+
+func clampInt(v, lo, hi, fallback int) int {
+	if v == 0 {
+		return fallback
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }

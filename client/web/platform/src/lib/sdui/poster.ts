@@ -101,12 +101,13 @@ export async function renderPosterCrop(
   crop: PosterCrop,
   file: File,
   quality = 0.92,
+  output: PosterSize = { width: POSTER_WIDTH, height: POSTER_HEIGHT },
 ): Promise<File> {
   const sourceW = image.naturalWidth;
   const sourceH = image.naturalHeight;
   const canvas = document.createElement("canvas");
-  canvas.width = POSTER_WIDTH;
-  canvas.height = POSTER_HEIGHT;
+  canvas.width = output.width;
+  canvas.height = output.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("This browser cannot crop images.");
 
@@ -118,7 +119,7 @@ export async function renderPosterCrop(
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(image, x, y, width, height, 0, 0, POSTER_WIDTH, POSTER_HEIGHT);
+  ctx.drawImage(image, x, y, width, height, 0, 0, output.width, output.height);
 
   const webp = await canvasToBlob(canvas, "image/webp", quality);
   if (webp && webp.type === "image/webp") {

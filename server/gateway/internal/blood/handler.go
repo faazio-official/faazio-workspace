@@ -23,6 +23,10 @@ const maxBloodPostsPerDay = 5
 // Long enough for a full Indian name, short enough that the row cannot be used as a text dump.
 const maxIdentityLen = 80
 
+// legacyExpiryDays is the shelf life applied when a client posts without choosing one (builds that
+// predate the expiry picker). It matches the interval the insert used before the choice existed.
+const legacyExpiryDays = 14
+
 // normalizePhone canonicalises an Indian mobile number to +91XXXXXXXXXX. Kept local rather than
 // shared with delivery.NormalizePhone: the two are allowed to diverge (a blood contact is not a
 // rider identity) and the contexts must not depend on each other.
@@ -223,6 +227,17 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		// Store the canonical form so the tel: link and any future SMS path agree.
 		body.Contact = normalized
+	}
+	// Shelf life is the requester's choice (1, 2, 5 or 7 days). A missed choice keeps the legacy
+	// 14-day default so older builds still post; any other value is rejected rather than clamped,
+	// because silently shortening or extending a live request would surprise the person who posted it.
+	switch body.ExpiresInDays {
+	case 0:
+		body.ExpiresInDays = legacyExpiryDays
+	case 1, 2, 5, 7:
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "expiresInDays must be 1, 2, 5 or 7")
+		return
 	}
 	// Per-user daily cap: every post fans out a push to matching donors, so an unthrottled poster
 	// is a notification-spam vector even though the board read is public.

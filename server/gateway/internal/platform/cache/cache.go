@@ -185,7 +185,11 @@ func MediaAsset(id string) string    { return fmt.Sprintf("faazio:v1:media:asset
 func PromoPublicCoupons(app, state string) string {
 	return fmt.Sprintf("faazio:v1:promo:coupons:public:%s:%s", app, state)
 }
-func AdsLive(placement string) string { return fmt.Sprintf("faazio:v1:ads:live:%s", placement) }
+// AdsLive caches the anon-visible LIVE ad projection per placement and shopper district
+// (empty district = unknown location; migration 0165).
+func AdsLive(placement, district string) string {
+	return fmt.Sprintf("faazio:v1:ads:live:%s:%s", placement, district)
+}
 
 // AdsSeen de-dupes an impression for (user, slot) within TTLAdSeen so a card re-render never
 // inflates the count (set NX). Clicks are always counted, so this key is impressions-only.

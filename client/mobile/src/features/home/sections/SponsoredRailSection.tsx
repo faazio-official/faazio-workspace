@@ -5,6 +5,7 @@ import SponsoredRail from '@/components/shared/SponsoredRail';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { useRailCardWidth } from '@/theme/cards';
 import { useCartStore } from '@/state/cartStore';
+import { useServiceabilityStore } from '@/state/serviceabilityStore';
 
 interface SponsoredRailSectionProps {
   /** The placement this rail reads (`GET /ads/live?slot=…`). Defaults to the Home rail. */
@@ -31,10 +32,13 @@ function SponsoredRailSection({ placement = 'HOME_TOP', onProductClick, onAddOpe
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const railWidth = useRailCardWidth();
+  // Paid ads are district-scoped on the server (0165), so the rail asks for this shopper's district.
+  const district = useServiceabilityStore((s) => s.districtCode) ?? undefined;
 
   return (
     <SponsoredRail
       placement={placement}
+      district={district}
       onProductClick={onProductClick}
       addToCart={addToCart}
       onAdded={(product) => onAddOpenStore?.(product as unknown as Product)}

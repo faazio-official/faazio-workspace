@@ -29,6 +29,9 @@ import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import SectorCartPill from '@/components/shared/SectorCartPill';
+import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
+import { useRoutePrefetchReady } from '@/hooks/useRoutePrefetchReady';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import { useCartStore } from '@/state/cartStore';
 import { gateway } from '@/services/api/GatewayClient';
 import { SduiHeroBand, selectHeroWidget, useSduiScreenLayout } from '@/components/sdui';
@@ -46,6 +49,8 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
  */
 export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
+  // Lifts the transition gate as soon as the tap-time prefetch settles (cold deep links count ready).
+  const foodPrefetchReady = useRoutePrefetchReady(ROUTE_PREFETCH_KEYS.foodFeed);
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const [activeTab, setActiveTab] = useState<FoodTab>('Home');
@@ -288,18 +293,28 @@ export function FoodHomeScreen({ navigation }: Props) {
 
   if (!feed) {
     return (
-      <View style={styles.container}>
-        {error ? (
-          <View style={styles.errorState}>
-            <AppText style={styles.errorTitle}>Could not load restaurants</AppText>
-            <AppText style={styles.errorSub}>Check your connection and try again.</AppText>
-            <Button label="Try again" onPress={reload} accent={foodTheme.primary} style={styles.errorButton} />
+      <RouteTransitionGate
+        isReady={foodPrefetchReady || Boolean(error)}
+        variant="food"
+        skeleton={
+          <View style={styles.container}>
+            <LoadingSkeleton />
           </View>
-        ) : (
-          <LoadingSkeleton />
-        )}
-        <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
-      </View>
+        }
+      >
+        <View style={styles.container}>
+          {error ? (
+            <View style={styles.errorState}>
+              <AppText style={styles.errorTitle}>Could not load restaurants</AppText>
+              <AppText style={styles.errorSub}>Check your connection and try again.</AppText>
+              <Button label="Try again" onPress={reload} accent={foodTheme.primary} style={styles.errorButton} />
+            </View>
+          ) : (
+            <LoadingSkeleton />
+          )}
+          <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
+        </View>
+      </RouteTransitionGate>
     );
   }
 
@@ -319,26 +334,36 @@ export function FoodHomeScreen({ navigation }: Props) {
     );
 
   return (
-    <View style={styles.container}>
-      <RestaurantGrid
-        restaurants={restaurants}
-        searchQuery={searchQuery}
-        searchEmptyText={
-          visibleSpecials.length === 0
-            ? 'No dishes or restaurants match your search.'
-            : 'No restaurants match your search.'
-        }
-        header={renderTopSections()}
-        empty={gridEmpty}
-        onPress={openRestaurant}
-        onScroll={onScroll}
-        refreshing={refreshing}
-        onRefresh={refresh}
-      />
-      <FoodStatusBarStrip scrollY={scrollY} />
-      <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
-      <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
-    </View>
+    <RouteTransitionGate
+      isReady={foodPrefetchReady || Boolean(error)}
+      variant="food"
+      skeleton={
+        <View style={styles.container}>
+          <LoadingSkeleton />
+        </View>
+      }
+    >
+      <View style={styles.container}>
+        <RestaurantGrid
+          restaurants={restaurants}
+          searchQuery={searchQuery}
+          searchEmptyText={
+            visibleSpecials.length === 0
+              ? 'No dishes or restaurants match your search.'
+              : 'No restaurants match your search.'
+          }
+          header={renderTopSections()}
+          empty={gridEmpty}
+          onPress={openRestaurant}
+          onScroll={onScroll}
+          refreshing={refreshing}
+          onRefresh={refresh}
+        />
+        <FoodStatusBarStrip scrollY={scrollY} />
+        <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
+        <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
+      </View>
+    </RouteTransitionGate>
   );
 }
 

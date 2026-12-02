@@ -92,8 +92,9 @@ invoice-PDF stub, the `@mock` self-pickup resolver, and
 verified on a device**: the customer-initiated server endpoint and the APNs VoIP push sender exist,
 while the PSTN provider bridge is unprovisioned
 ([calling/index.md](./calling/index.md)).
-The Home header category rail reads the server taxonomy only (`GET /categories/rail`) — there is no
-fixture substitution.
+The category rail endpoint (`GET /categories/rail`, `HeaderCategoryRail`) reads the server taxonomy
+only — there is no fixture substitution. The Home hub does not render that rail as of now; Mart's
+`CategoryImageRail` reads the same server data.
 
 ## Not yet documented (tracked in KNOWN_GAPS.md)
 

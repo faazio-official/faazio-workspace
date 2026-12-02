@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View, TouchableOpacity, ScrollView } from 'react-native';
 import { AppGradient } from '@/components/shared/AppGradient';
-import { Bell, HeartPulse, Droplet, Search, Funnel, CloudOff } from 'lucide-react-native';
+import { Bell, HeartPulse, Droplet, Search, CloudOff, MapPin, Pencil, ChevronDown } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -9,7 +9,8 @@ import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { ASK_BLOOD_COPY } from '@data/index';
+import { ASK_BLOOD_COPY, BLOOD_GROUPS, type BloodGroup } from '@data/index';
+import type { DistrictInfo } from '@data/districts';
 import { gateway } from '@/services/api/GatewayClient';
 import { useAuthStore } from '@/state/authStore';
 import { useBloodDonorStore } from '@/state/bloodDonorStore';
@@ -19,7 +20,7 @@ import type { RootStackParamList } from '@/navigation/types';
 import { BloodRequestCard } from './components/BloodRequestCard';
 import { IncomingDonorRequestCard } from './components/IncomingDonorRequestCard';
 import AskBloodSheet from './components/AskBloodSheet';
-import FilterSheet, { EMPTY_BLOOD_FILTERS, type BloodBoardFilters } from './components/FilterSheet';
+import { DistrictSheet, BloodGroupSheet } from './components/BoardFilterSheets';
 import {
   BLOOD_RED,
   BLOOD_RED_DARK,
@@ -53,20 +54,29 @@ function firstName(name: string | undefined): string {
  * chip + search filtering. The feed is server-backed (`useBloodRequests`); a
  * labelled offline/stale chip is shown instead of fixture rows.
  */
-export function DonorDashboard() {
+interface DonorDashboardProps {
+  /** Bottom offset for the Ask Blood pill — the host screen passes the floating-nav clearance. */
+  fabBottom?: number;
+}
+
+export function DonorDashboard({ fabBottom }: DonorDashboardProps) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const registration = useBloodDonorStore((s) => s.registration);
   const incomingMatchRequests = useBloodDonorStore((s) => s.incomingMatchRequests);
   const respondToMatch = useBloodDonorStore((s) => s.respondToMatch);
   const refreshIncoming = useBloodDonorStore((s) => s.refreshIncoming);
+  const updateBloodGroup = useBloodDonorStore((s) => s.updateBloodGroup);
   const userName = useAuthStore((s) => s.user?.name);
 
   const [filter, setFilter] = useState<FilterId>('all');
   const [query, setQuery] = useState('');
   const [askOpen, setAskOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [filters, setFilters] = useState<BloodBoardFilters>(EMPTY_BLOOD_FILTERS);
+  const [districtOpen, setDistrictOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [groupEditOpen, setGroupEditOpen] = useState(false);
+  const [district, setDistrict] = useState<DistrictInfo | null>(null);
+  const [group, setGroup] = useState<BloodGroup | null>(null);
   const [boardReload, setBoardReload] = useState(0);
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [notifCount, setNotifCount] = useState(0);
@@ -105,7 +115,7 @@ export function DonorDashboard() {
   const incomingRequests = incomingMatchRequests;
   const pendingIncoming = incomingRequests.filter((request) => request.status === 'pending').length;
   const unreadCount = notifCount + pendingIncoming;
-  const filtersActive = filters.bloodGroup !== null || filters.urgency !== 'all' || filters.city.trim() !== '';
+  const filtersActive = district !== null || group !== null;
 
   const handleRespond = async (id: string, status: 'accepted' | 'declined') => {
     setRespondingId(id);
@@ -115,12 +125,11 @@ export function DonorDashboard() {
 
   const filteredRequests = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const group = filters.bloodGroup;
-    const cityFilter = filters.city.trim().toLowerCase();
+    const districtName = district?.name.trim().toLowerCase() ?? '';
     const matches = requests.filter((r) => {
       if (group && r.bloodGroup !== group) return false;
-      if (filters.urgency !== 'all' && r.urgency !== filters.urgency) return false;
-      if (cityFilter && !r.city.toLowerCase().includes(cityFilter)) return false;
+      // District pill: the request's city is the district name it was posted for.
+      if (districtName && !r.city.toLowerCase().includes(districtName)) return false;
       if (filter === 'nearby') {
         // Honest "nearby" in production: the request's city vs the donor's own
         // registered preferred location (case-insensitive contains). This is a
@@ -140,7 +149,7 @@ export function DonorDashboard() {
     });
 
     return matches;
-  }, [filter, filters, query, registration, requests]);
+  }, [district, filter, group, query, registration, requests]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -155,24 +164,40 @@ export function DonorDashboard() {
             <AppText style={styles.greeting}>Hi, {firstName(userName)}</AppText>
             <AppText style={styles.greetingSub}>Ready to save lives?</AppText>
           </View>
-          {/* Opens the in-app notifications list. The badge counts live server notifications +
-              pending incoming requests, never a seed. */}
-          <TouchableOpacity
-            style={styles.bellBtn}
-            onPress={() => navigation.navigate('Notifications')}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={
-              unreadCount > 0 ? `Notifications, ${unreadCount} items` : 'Notifications'
-            }
-          >
-            <Bell size={ms(20)} color={BLOOD_TEXT} strokeWidth={1.75} />
-            {unreadCount > 0 ? (
-              <View style={styles.bellBadge}>
-                <AppText style={styles.bellBadgeText}>{unreadCount}</AppText>
-              </View>
-            ) : null}
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            {/* Edit profile: the donor's own blood group, written through the store (server-first). */}
+            <TouchableOpacity
+              style={styles.editGroupBtn}
+              onPress={() => setGroupEditOpen(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Edit your blood group"
+            >
+              <Droplet size={ms(13)} color={BLOOD_RED} fill={BLOOD_RED} strokeWidth={2} />
+              <AppText style={styles.editGroupText}>
+                {registration?.profile.bloodGroup ?? 'Set group'}
+              </AppText>
+              <Pencil size={ms(11)} color={BLOOD_RED} strokeWidth={2.4} />
+            </TouchableOpacity>
+            {/* Opens the in-app notifications list. The badge counts live server notifications +
+                pending incoming requests, never a seed. */}
+            <TouchableOpacity
+              style={styles.bellBtn}
+              onPress={() => navigation.navigate('Notifications')}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={
+                unreadCount > 0 ? `Notifications, ${unreadCount} items` : 'Notifications'
+              }
+            >
+              <Bell size={ms(20)} color={BLOOD_TEXT} strokeWidth={1.75} />
+              {unreadCount > 0 ? (
+                <View style={styles.bellBadge}>
+                  <AppText style={styles.bellBadgeText}>{unreadCount}</AppText>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+          </View>
         </View>
 
         {pendingOps.length > 0 ? (
@@ -193,8 +218,12 @@ export function DonorDashboard() {
           style={styles.impactBanner}
         >
           <View style={styles.impactCopy}>
-            <AppText style={styles.impactTitle}>You can make a difference</AppText>
-            <AppText style={styles.impactSub}>Real people. Real needs. Real impact.</AppText>
+            <AppText style={styles.impactTitle} numberOfLines={2}>
+              You can make a difference
+            </AppText>
+            <AppText style={styles.impactSub} numberOfLines={2}>
+              Real people. Real needs. Real impact.
+            </AppText>
           </View>
           <View style={styles.impactArt}>
             <View style={styles.impactCircle}>
@@ -257,14 +286,58 @@ export function DonorDashboard() {
               autoCapitalize="none"
             />
           </View>
+        </View>
+
+        <View style={styles.pillRow}>
           <TouchableOpacity
-            onPress={() => setFilterOpen(true)}
-            style={[styles.funnelBtn, filtersActive && styles.funnelBtnActive]}
-            activeOpacity={0.8}
+            style={[styles.filterPill, district && styles.filterPillActive]}
+            onPress={() => setDistrictOpen(true)}
+            activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={filtersActive ? 'Filter requests, filters active' : 'Filter requests'}
+            accessibilityLabel={district ? `District: ${district.name}` : 'Choose district'}
           >
-            <Funnel size={ms(18)} color={filtersActive ? '#ffffff' : BLOOD_TEXT} strokeWidth={2.2} />
+            <MapPin
+              size={ms(14)}
+              color={district ? BLOOD_RED : BLOOD_TEXT}
+              strokeWidth={2.2}
+            />
+            <AppText
+              style={[styles.filterPillText, district && styles.filterPillTextActive]}
+              numberOfLines={1}
+            >
+              {district ? district.name : 'All districts'}
+            </AppText>
+            <ChevronDown
+              size={ms(13)}
+              color={district ? BLOOD_RED : BLOOD_TEXT_MUTED}
+              strokeWidth={2.4}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.filterPill, group && styles.filterPillActive]}
+            onPress={() => setGroupOpen(true)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={group ? `Blood group: ${group}` : 'Choose blood group'}
+          >
+            <Droplet
+              size={ms(13)}
+              color={group ? BLOOD_RED : BLOOD_TEXT}
+              fill={group ? BLOOD_RED : 'transparent'}
+              strokeWidth={2.2}
+            />
+            <AppText
+              style={[styles.filterPillText, group && styles.filterPillTextActive]}
+              numberOfLines={1}
+            >
+              {group ? `${group} only` : 'Any group'}
+            </AppText>
+            <ChevronDown
+              size={ms(13)}
+              color={group ? BLOOD_RED : BLOOD_TEXT_MUTED}
+              strokeWidth={2.4}
+            />
           </TouchableOpacity>
         </View>
 
@@ -283,14 +356,14 @@ export function DonorDashboard() {
           <View style={styles.emptyCard}>
             <Droplet size={ms(26)} color={BLOOD_RED_SOFT} fill={BLOOD_RED_SOFT} strokeWidth={2} />
             <AppText style={styles.emptyTitle}>
-              {emptyAuthoritative && !query.trim() && filter === 'all'
+              {emptyAuthoritative && !query.trim() && filter === 'all' && !filtersActive
                 ? 'No donation requests right now.'
                 : 'No donation requests match your filters.'}
             </AppText>
             <AppText style={styles.emptySub}>
-              {emptyAuthoritative && !query.trim() && filter === 'all'
+              {emptyAuthoritative && !query.trim() && filter === 'all' && !filtersActive
                 ? 'Check back soon — new requests will appear here.'
-                : 'Try clearing the search or switching to all donation requests.'}
+                : 'Try clearing the search, district or blood group filter.'}
             </AppText>
           </View>
         ) : (
@@ -310,10 +383,10 @@ export function DonorDashboard() {
         )}
       </ScrollView>
 
-      {/* Ask Blood floating action — available on the dashboard */}
+      {/* Ask Blood floating action — clear of the floating nav (host passes its clearance). */}
       <TouchableOpacity
         onPress={() => setAskOpen(true)}
-        style={[styles.fab, { bottom: vs(16) }]}
+        style={[styles.fab, { bottom: fabBottom ?? insets.bottom + vs(16) }]}
         activeOpacity={0.85}
         accessibilityRole="button"
         accessibilityLabel={ASK_BLOOD_COPY.fabLabel}
@@ -328,11 +401,30 @@ export function DonorDashboard() {
         onPosted={() => setBoardReload((n) => n + 1)}
       />
 
-      <FilterSheet
-        visible={filterOpen}
-        onClose={() => setFilterOpen(false)}
-        value={filters}
-        onApply={setFilters}
+      <DistrictSheet
+        visible={districtOpen}
+        onClose={() => setDistrictOpen(false)}
+        selectedCode={district?.districtCode ?? null}
+        onSelect={setDistrict}
+      />
+
+      <BloodGroupSheet
+        visible={groupOpen}
+        onClose={() => setGroupOpen(false)}
+        selected={group}
+        onSelect={setGroup}
+        title="Filter by blood group"
+      />
+
+      <BloodGroupSheet
+        visible={groupEditOpen}
+        onClose={() => setGroupEditOpen(false)}
+        selected={(registration?.profile.bloodGroup as BloodGroup | undefined) ?? null}
+        onSelect={(next) => {
+          if (next) void updateBloodGroup(next);
+        }}
+        title="Your blood group"
+        subtitle={`${BLOOD_GROUPS.length} groups — this is what nearby requests are matched against.`}
       />
     </View>
   );
@@ -371,6 +463,27 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     color: BLOOD_TEXT_MUTED,
     fontWeight: '600',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(8),
+  },
+  editGroupBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(5),
+    height: 36,
+    paddingHorizontal: hs(10),
+    borderRadius: BLOOD_RADII.pill,
+    borderWidth: 1,
+    borderColor: BLOOD_RED,
+    backgroundColor: BLOOD_RED_SOFT,
+  },
+  editGroupText: {
+    fontSize: ms(11),
+    fontWeight: '900',
+    color: BLOOD_RED,
   },
   bellBtn: {
     width: 44,
@@ -437,19 +550,24 @@ const styles = StyleSheet.create({
   },
   impactCopy: {
     flex: 1,
+    minWidth: 0,
     gap: vs(4),
   },
   impactTitle: {
     fontSize: ms(16),
+    lineHeight: ms(21),
     fontWeight: '900',
     color: '#ffffff',
   },
   impactSub: {
     fontSize: ms(11),
+    lineHeight: ms(16),
     color: '#FEE2E2',
     fontWeight: '600',
   },
   impactArt: {
+    width: ms(64),
+    height: ms(64),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -463,8 +581,8 @@ const styles = StyleSheet.create({
   },
   impactDroplet: {
     position: 'absolute',
-    bottom: -vs(4),
-    right: -hs(4),
+    bottom: ms(1),
+    right: ms(1),
     width: ms(22),
     height: ms(22),
     borderRadius: ms(11),
@@ -520,19 +638,35 @@ const styles = StyleSheet.create({
     color: BLOOD_TEXT,
     padding: 0,
   },
-  funnelBtn: {
-    width: ms(44),
-    height: ms(44),
-    borderRadius: BLOOD_RADII.chip,
+  pillRow: {
+    flexDirection: 'row',
+    gap: hs(8),
+    marginTop: -vs(4),
+  },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(6),
+    maxWidth: '52%',
+    height: ms(34),
+    paddingHorizontal: hs(12),
+    borderRadius: BLOOD_RADII.pill,
     borderWidth: 1,
     borderColor: BLOOD_BORDER,
     backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  funnelBtnActive: {
-    backgroundColor: BLOOD_RED,
+  filterPillActive: {
     borderColor: BLOOD_RED,
+    backgroundColor: BLOOD_RED_SOFT,
+  },
+  filterPillText: {
+    flexShrink: 1,
+    fontSize: ms(11),
+    fontWeight: '700',
+    color: BLOOD_TEXT,
+  },
+  filterPillTextActive: {
+    color: BLOOD_RED,
   },
   nearbyNote: {
     fontSize: ms(10.5),

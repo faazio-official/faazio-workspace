@@ -108,9 +108,9 @@ func (r *Repo) Directory(ctx context.Context, bloodGroup, city string) ([]contra
 	return out, rows.Err()
 }
 
-// Requests lists every request matching an optional blood group / city, newest first. There is no
-// active/expired filter by design: the board shows a request whether it is still open or already
-// served, so a viewer can see its history and call even after `expires_at` has passed.
+// Requests lists every live request matching an optional blood group / city, newest first. A row
+// whose expires_at has passed is excluded: the daily purge deletes it, and until that sweep lands the
+// board must not offer a phone number for a request that no longer wants calls.
 func (r *Repo) Requests(ctx context.Context, bloodGroup, city string) ([]contracts.BloodRequest, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("blood: database not configured")
@@ -122,6 +122,7 @@ func (r *Repo) Requests(ctx context.Context, bloodGroup, city string) ([]contrac
 		       posted_at, expires_at
 		  from blood.requests
 		 where ($1 = '' or blood_group = $1) and ($2 = '' or city = $2)
+		   and (expires_at is null or expires_at > now())
 		 order by posted_at desc`, bloodGroup, city)
 	if err != nil {
 		return nil, err
@@ -165,6 +166,11 @@ func (r *Repo) CreateRequest(ctx context.Context, req contracts.BloodRequest) (c
 	if req.Urgency == "" {
 		req.Urgency = "normal"
 	}
+	// The requester picked 1, 2, 5 or 7 days; the handler already defaulted a missing choice to 14.
+	expiryDays := req.ExpiresInDays
+	if expiryDays < 1 {
+		expiryDays = 14
+	}
 	var (
 		postedAt  time.Time
 		expiresAt *time.Time
@@ -172,11 +178,11 @@ func (r *Repo) CreateRequest(ctx context.Context, req contracts.BloodRequest) (c
 	err := r.pool.QueryRow(ctx, `
 		insert into blood.requests
 		  (id, hospital, city, state, district_code, blood_group, units, patient_context, needed_within, urgency, contact, address, remarks, created_by, patient_name, contact_person, expires_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now() + interval '14 days')
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now() + make_interval(days => $17))
 		returning posted_at, expires_at`,
 		req.ID, req.Hospital, req.City, req.State, nullIfEmpty(req.DistrictCode), req.BloodGroup, req.UnitsRequired, req.PatientContext,
 		req.NeededWithin, req.Urgency, nullIfEmpty(req.Contact), nullIfEmpty(req.Address), nullIfEmpty(req.Remarks), req.CreatedBy,
-		req.PatientName, req.ContactPerson).
+		req.PatientName, req.ContactPerson, int(expiryDays)).
 		Scan(&postedAt, &expiresAt)
 	if err != nil {
 		return contracts.BloodRequest{}, err
@@ -437,6 +443,30 @@ func (r *Repo) SetMatchStatus(ctx context.Context, id, donorUserID, status strin
 		m.RespondedAt = respondedAt.UTC().Format(time.RFC3339)
 	}
 	return m, true, nil
+}
+
+// PurgeExpired deletes requests whose chosen shelf life has run out and returns how many went. The
+// board hides expired rows on read, so this is the durable half of the promise: once a request
+// expires its contact/address PII leaves the database. Batched so a backlog never holds a long lock.
+func (r *Repo) PurgeExpired(ctx context.Context, limit int) (int64, error) {
+	if r.pool == nil {
+		return 0, fmt.Errorf("blood: database not configured")
+	}
+	if limit < 1 {
+		limit = 500
+	}
+	tag, err := r.pool.Exec(ctx, `
+		delete from blood.requests
+		 where id in (
+		   select id from blood.requests
+		    where expires_at is not null and expires_at < now()
+		    order by expires_at
+		    limit $1
+		 )`, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func shortID() string {

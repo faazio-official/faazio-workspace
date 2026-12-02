@@ -95,6 +95,10 @@ export interface SellerRecord {
   /** Vendor rollup from GET /sellers (an account can own shops in several apps). */
   vendorCount?: number | undefined;
   vendorApps?: Sector[] | undefined;
+  /** The account's (single) shop id + customer-visibility flags (0169), for the superadmin toggle. */
+  storeId?: string | undefined;
+  showSellerName?: boolean | undefined;
+  showAddress?: boolean | undefined;
   /** Where the row originated: a public landing-page enquiry ('web') or the app ('app'). */
   source?: "web" | "app" | undefined;
   /** Shop facts a web enquiry collects before any vendor row exists (INQUIRY rows only). */

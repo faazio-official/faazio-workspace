@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { haversineKm } from '@/utils/distance';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import {
+  consumePrefetchedData,
+  invalidateRouteData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import { fetchRestaurantFeed, type RestaurantFeed } from '../services/restaurantFeedService';
 import type { FoodRestaurant } from '../types';
+
+const FEED_KEY = ROUTE_PREFETCH_KEYS.foodFeed;
 
 /**
  * Nearest-first, recomputed from the live fix. Fixture rows already carry real
@@ -42,7 +50,10 @@ export interface RestaurantFeedState {
 }
 
 export function useRestaurantFeed(): RestaurantFeedState {
-  const [feed, setFeed] = useState<RestaurantFeed | null>(null);
+  // Seed from the tap-time prefetch so a warm route renders without a second read.
+  const [feed, setFeed] = useState<RestaurantFeed | null>(
+    () => consumePrefetchedData<RestaurantFeed>(FEED_KEY) ?? null,
+  );
   const [error, setError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -51,7 +62,8 @@ export function useRestaurantFeed(): RestaurantFeedState {
   useEffect(() => {
     let active = true;
     setError(false);
-    fetchRestaurantFeed()
+    if (reloadKey > 0) invalidateRouteData(FEED_KEY);
+    prefetchRouteData(FEED_KEY, () => fetchRestaurantFeed())
       .then((data) => {
         if (active) setFeed(data);
       })

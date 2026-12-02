@@ -41,6 +41,7 @@ import AppRefreshControl from '@/components/shared/AppRefreshControl';
 import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { DonorDashboard } from './blood-donor/DonorDashboard';
 import { useOrdersStore, type PlacedOrder } from '@/state/ordersStore';
+import { useCartStore } from '@/state/cartStore';
 import { brandRamp } from '@/theme/brandTokens';
 import { neutral, semantic } from '@/theme/brandTokens';
 
@@ -93,8 +94,6 @@ interface PharmaScreenProps {
     addonSummary?: string,
     scope?: { app?: 'MART' | 'FOOD' | 'PHARMA'; storeId?: string },
   ) => void;
-  cartItems?: { id: string; name: string; price: number; quantity: number; emoji: string }[];
-  setCartItems?: React.Dispatch<React.SetStateAction<{ id: string; name: string; price: number; quantity: number; emoji: string }[]>>;
   updateCartQuantity?: (id: string, delta: number) => void;
   onProductClick?: (product: any) => void;
   onSearchPress?: (query?: string) => void;
@@ -103,6 +102,8 @@ interface PharmaScreenProps {
   searchQuery?: string;
   /** Hero poster rendered as the first scroll row so it passes behind the pinned header. */
   headerBanner?: React.ReactNode;
+  /** Curated Pharma category rail, drawn under the hero exactly like the Mart home rail. */
+  headerRail?: React.ReactNode;
   /** Static bottom clearance so the last row clears the floating nav (no layout animation). */
   contentBottomInset?: number;
   /** Bottom offset (px) that keeps the Upload Prescription FAB stacked above the floating nav. */
@@ -111,8 +112,6 @@ interface PharmaScreenProps {
 
 export function PharmaScreen({
   addToCart,
-  cartItems,
-  setCartItems,
   updateCartQuantity,
   onProductClick,
   onSearchPress,
@@ -120,6 +119,7 @@ export function PharmaScreen({
   setActiveTab,
   searchQuery = '',
   headerBanner,
+  headerRail,
   contentBottomInset = 0,
   prescriptionFabBottom,
 }: PharmaScreenProps) {
@@ -285,7 +285,10 @@ export function PharmaScreen({
     if (item.storeId) navigation.navigate('MedicalShopDetails', { storeId: item.storeId });
   };
 
-  const quantityOf = (id: string) => cartItems?.find((i) => i.id === id)?.quantity ?? 0;
+  // O(1) lookup from the store's quantity index: the card grid reads this per row, so a linear
+  // `cart.find` here would cost O(rows × cart) on every cart write.
+  const qtyById = useCartStore((s) => s.qtyById);
+  const quantityOf = (id: string) => qtyById[id] ?? 0;
 
   const handlePopularPress = (item: PharmaPopularMedicine) => {
     onProductClick?.({
@@ -345,7 +348,7 @@ export function PharmaScreen({
         >
           <View style={styles.productsGrid}>
             {searchedProducts.map(product => {
-              const qty = cartItems?.find(i => i.id === product.id)?.quantity ?? 0;
+              const qty = quantityOf(product.id);
               return (
                 <PharmaProductCard
                   key={product.id}
@@ -390,6 +393,7 @@ export function PharmaScreen({
         }
       >
         {headerBanner}
+        {headerRail}
         {feed.quickReorder.length > 0 ? (
           <QuickReorderRail
             items={feed.quickReorder}
@@ -644,7 +648,7 @@ export function PharmaScreen({
   );
 
   if (activeTab === 'History') return historyView;
-  if (activeTab === 'Donor') return <DonorDashboard />;
+  if (activeTab === 'Donor') return <DonorDashboard fabBottom={prescriptionFabBottom} />;
   switch (currentView) {
     case 'HOME':
       return homeSearchNormalized ? searchView : feedView;

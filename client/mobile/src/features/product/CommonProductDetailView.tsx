@@ -4,7 +4,7 @@ import { categorical } from '@/theme/categorical';
 import { parentRamp } from '@/theme/brandTokens';
 import { SHADOW_COLOR } from '@/theme/tokens';
 import { brandTokens } from '@/theme/brandTokens';
-import { StyleSheet, View, ScrollView, TouchableOpacity, Image, Share } from 'react-native';
+import { StyleSheet, View, ScrollView, TouchableOpacity, Image, Share, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
@@ -27,7 +27,7 @@ import {
   FileText,
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
-import { useGridMetrics } from '@/theme/cards';
+import { gridMetrics, useGridMetrics, PRODUCT_CARD_COLUMNS } from '@/theme/cards';
 import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
@@ -170,6 +170,18 @@ export default function CommonProductDetailView({
 }: ProductDetailViewProps) {
   const product = propProduct;
   const grid = useGridMetrics();
+  const { width: windowWidth } = useWindowDimensions();
+  // The Recommended grids sit inside a SurfaceCard (12dp section margin + 16dp
+  // padding), so their 3-up width comes from that inner width — measuring against
+  // the screen width overflowed and wrapped them 2-up.
+  const recommendedGrid = useMemo(() => {
+    const inner = windowWidth - hs(12) * 2 - hs(16) * 2;
+    const { gap } = gridMetrics(inner, PRODUCT_CARD_COLUMNS);
+    const itemWidth = Math.floor(
+      (inner - gap * (PRODUCT_CARD_COLUMNS - 1)) / PRODUCT_CARD_COLUMNS,
+    );
+    return { gap, itemWidth };
+  }, [windowWidth]);
   const safePrice = Number(product?.price) || 0;
   const safeOriginal = Number(product?.originalPrice) || 0;
   const safeRating =
@@ -717,7 +729,7 @@ export default function CommonProductDetailView({
                 <AppText style={styles.relatedSubtitle}>
                   {relatedSource === 'personal' ? 'Picked for you' : `More from ${store.name}`}
                 </AppText>
-                <View style={[styles.relatedGrid, { columnGap: grid.gap }]}>
+                <View style={[styles.relatedGrid, { columnGap: recommendedGrid.gap }]}>
                   {pricedRelatedProducts.map((p) => {
                     const qty = cartItems.find((i) => i.id === p.id)?.quantity ?? 0;
                     return (
@@ -726,7 +738,7 @@ export default function CommonProductDetailView({
                         product={p}
                         appBrand={product.app === 'PHARMA' ? 'PHARMA' : 'MART'}
                         variant="grid2"
-                        width={grid.itemWidth}
+                        width={recommendedGrid.itemWidth}
                         showDescription
                         nameLines={2}
                         showRating={product.app === 'PHARMA'}
@@ -752,7 +764,7 @@ export default function CommonProductDetailView({
           <SurfaceCard style={styles.sectionGap}>
             <AppText style={styles.sectionLabel}>Recommended</AppText>
             <AppText style={styles.relatedSubtitle}>Picked for you</AppText>
-            <View style={[styles.relatedGrid, { columnGap: grid.gap }]}>
+            <View style={[styles.relatedGrid, { columnGap: recommendedGrid.gap }]}>
               {pricedRelatedProducts.map((p) => {
                 const qty = cartItems.find((i) => i.id === p.id)?.quantity ?? 0;
                 return (
@@ -761,7 +773,7 @@ export default function CommonProductDetailView({
                     product={p}
                     appBrand={product.app === 'PHARMA' ? 'PHARMA' : 'MART'}
                     variant="grid2"
-                    width={grid.itemWidth}
+                    width={recommendedGrid.itemWidth}
                     showDescription
                     nameLines={2}
                     showRating={product.app === 'PHARMA'}

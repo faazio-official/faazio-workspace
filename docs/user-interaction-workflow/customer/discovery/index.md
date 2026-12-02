@@ -31,7 +31,12 @@
   Pharma home, tapping a card's **Add** increments the line to **1** and then opens that item's own
   `VendorDetails` / `RestaurantProfile` / `MedicalShopDetails`, resolved from the row's `storeId`
   (`MartDeal`/`MartEssential`/`PharmaPopularMedicine` now carry it). Rows without a store id stay a
-  safe no-op.
+  safe no-op. In Mart only, that store opens as the same in-wrapper `VendorProfileView` drill-in a
+  vendor card opens (2026-12-02): `FaMartScreen`'s `openVendorProfile` hands the nearby-vendors entry
+  from the feed to the wrapper's `onVendorPress` when the rail carries that store; a store outside
+  the rail pushes `VendorDetails` directly, with `warmVendor(storeId)` prefetching its store row and
+  inventory first so the page does not open empty. Deals of the Day, Daily Essentials and Sponsored
+  Showcase adds all take that path.
 - `useFavoriteStore` — favourites.
 - `useFoodFilterStore` — Food veg/non-veg filter.
 - `useSearchStore` — recent searches.

@@ -628,6 +628,17 @@ display-only translations authored by the seller portal (`POST /seller/stores`,
 `PUT /seller/stores/{id}`) and validated Tamil-only by `locale.IsTamilText`. The public
 `GET /stores` projection and the seller list both carry them; `''` → the app renders `name`.
 
+**Customer visibility (`0169`):** `show_seller_name BOOLEAN NOT NULL DEFAULT true` and
+`show_address BOOLEAN NOT NULL DEFAULT true` are the Super Admin customer-facing identity switches,
+edited per store on the seller ledger (`PUT /admin/seller-stores/{id}/customer-visibility`,
+SUPER_ADMIN only). When `show_seller_name` is false the public `directory`/`catalog` projections
+render the generic **"Faazio store"** label (and blank the Tamil name); when `show_address` is false
+the registered address is omitted even from authenticated customer detail reads. The flags are
+carried on the portal `GET /seller/stores` and ledger projections only; the customer read paths apply
+them in the repo before caching, so cached lists/detail/SDUI/search rows already obey the toggle.
+A paired `directory.dining_venues` row inherits the flags by the shared id; a standalone dining venue
+with no store defaults to visible.
+
 **Compliance defaults (`0137`):** **Dropped (`0156`).** `directory.stores.compliance_defaults` and
 its portal block are removed; new listings type the legal-metrology fields directly.
 
@@ -1296,8 +1307,9 @@ CREATE TABLE blood.requests (
   contact_person TEXT NOT NULL DEFAULT '',           -- (0121) who receives a donor's call; PII, redacted for anon
   created_by TEXT NOT NULL DEFAULT '',               -- (0061) author checkout.users id; erased on account deletion
   district_code TEXT,                                -- (0157) admins.district_master code the alert broadcasts to; NULL on legacy city-only rows
-  posted_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ
+  posted_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ  -- (0170) requester's 1/2/5/7-day shelf life; NULL on legacy rows
 );
+-- 0170 index: blood_requests_expires_idx on (expires_at) where expires_at is not null (sweeper scans)
 CREATE TABLE blood.interests (request_id, donor_user_id, kind, PRIMARY KEY (request_id, donor_user_id, kind));
 CREATE TYPE match_status AS ENUM ('pending','accepted','declined','completed');
 CREATE TABLE blood.match_requests (id, requester_user_id, donor_user_id, blood_group, city, status, created_at,
@@ -1948,6 +1960,7 @@ CREATE TABLE ads.ad_orders (              -- one campaign = one budget cap
   order_id text PRIMARY KEY, seller_id text NOT NULL,
   budget_paisa int8 NOT NULL CHECK (budget_paisa > 0),
   spent_paisa int8 NOT NULL DEFAULT 0, status ad_order_status NOT NULL DEFAULT 'ACTIVE',
+  district_codes text[] NOT NULL DEFAULT '{}',  -- 0165: shopper districts served; '{}' = all
   created_at/updated_at timestamptz);
 
 CREATE TABLE ads.ad_order_items (         -- the served unit; slot_id is the app's contract
@@ -1975,9 +1988,13 @@ CREATE TABLE ads.ad_clicks (              -- billable, 1 per subject/order/produ
   UNIQUE (subject_key, order_id, product_id, ist_date));
 ```
 
-Serving rule (`GET /ads/live`): an item is returned only when its `ad_orders.status = 'ACTIVE'`,
-`wallets.balance_paisa >= ad_order_items.cpc_paisa`, `spent_paisa + cpc_paisa <= budget_paisa`,
-`directory.stores.is_live`, and `inventory.stock` is available / non-expired / `in_stock_qty > 0`.
+Serving rule (`GET /ads/live?slot=…&district=…`, migration `0165`): an item is returned only when
+its `ad_orders.status = 'ACTIVE'`, `wallets.balance_paisa >= ad_order_items.cpc_paisa`,
+`spent_paisa + cpc_paisa <= budget_paisa`, `directory.stores.is_live`, and `inventory.stock` is
+available / non-expired / `in_stock_qty > 0`. District targeting: a campaign with
+`cardinality(district_codes) = 0` serves everywhere; a targeted campaign serves only when the
+shopper's `district` equals one of its codes (so an unknown location sees untargeted ads only).
+A seller may target only their own `sellers.sellers.district_code` (`403` otherwise).
 A click transaction locks the wallet row, inserts the deduped `ad_clicks` row, debits the wallet,
 writes the ledger entry and bumps item/order counters — or records the click unbilled when the
 campaign/wallet is exhausted. Seeded rates: MART ₹2/click, FOOD & PHARMA ₹4/click, minimum top-up
@@ -2940,6 +2957,32 @@ CREATE TABLE taxonomy.categories (
 - **`sellers.sellers.seller_category_id`** (nullable FK) records the seller's chosen taxonomy
   category within its app brand (a Food restaurant's type). Onboarding / `edit` validate it against
   the active app-scoped tree; legacy sellers keep only their `category` app_brand.
+- **MART taxonomy v3 (`0166`, `mart_image_taxonomy_v3.xlsx`):** the MART tree is now the sheet's
+  12 roots / 50 leaves (`cat_v3_*` / `sub_v3_*`), one GST row per leaf (`tax.category_gst_rates`,
+  slugs `gst-mart-fresh|packaged|household`) and a rebuilt `MART` header list. The 274 legacy MART
+  nodes are soft-deleted (`delete_reason = 'replaced by mart taxonomy v3 (0166)'`), so the app and
+  portal read only the v3 tree. `catalog.products` rows that fit a leaf are re-labelled to the leaf
+  name and linked; rows whose vertical the sheet does not cover (electronics, fashion, appliances,
+  furniture, gaming, sports, books, gardening, automotive) stay ACTIVE with a null link. Stores are
+  repointed by name (10 of 21); the rest have no v3 root. Report:
+  `server/supabase/diagnostics/mart-v3-out-of-scope.sql`.
+- **Category rail art + shape (`0167`):** `taxonomy.categories.rail_image_url` holds the cropped 1:1
+  (512×512 WebP) tile art the sub-app home rail draws; empty means the app falls back to `icon_url`.
+  `taxonomy.rail_layouts (app PK, rows 1–6, tile_size sm|md|lg, max_items 1–60, show_labels,
+  updated_by, updated_at)` is the superadmin-owned grid shape per app (`MART` seeded 3 / md / 24 /
+  true). Read publicly at `GET /categories/rail-layout?app=`, written at
+  `PUT /admin/categories/rail-layout` (values clamped); the category create/update body carries
+  `railImageUrl` (`""` clears it).
+- **PHARMA taxonomy v2 (`0168`, `pharma_atomic_taxonomy_v2.xlsx`):** the PHARMA tree is now the
+  sheet's 22 roots / 143 leaves (`cat_ph2_*` / `sub_ph2_*`, 20 roots curated `show_on_home_rail`),
+  one GST row per leaf from the sheet's GST category (`tax.category_gst_rates`) and a rebuilt
+  `PHARMA` header list. The 64 legacy PHARMA nodes are soft-deleted
+  (`delete_reason = 'replaced by pharma taxonomy v2 (0168)'`), so only the v2 tree is read.
+  `catalog.products` PHARMA rows that fit a leaf are re-labelled and linked (137 of 145); the 8
+  sexual-wellness listings (condoms, lubricants) have no v2 vertical and stay ACTIVE with a null
+  link. All 10 PHARMA stores are repointed to a v2 leaf. Report:
+  `server/supabase/diagnostics/pharma-v2-out-of-scope.sql`. Migration generator:
+  `scripts/gen-pharma-taxonomy-migration.mjs`.
 
 ### 12.31 Manual payouts + delivery COD payment gate (migration `0077`)
 

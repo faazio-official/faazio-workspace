@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { gateway, type Category } from '@/services/api/GatewayClient';
+import { consumePrefetchedData, prefetchRouteData } from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { VendorApp } from '@/services/categoryVendors';
 import type { CategoryApp } from '@data/types';
 
@@ -26,19 +28,31 @@ export interface CategoryTree {
  * `treeApp` is fixed for the panel's lifetime, so stale rows can never leak another pool's taxonomy.
  */
 export function useCategoryTree(app: VendorApp, treeApp?: CategoryApp): CategoryTree {
-  const [categories, setCategories] = useState<Category[]>([]);
+  const brand: CategoryApp = treeApp ?? APP_BRAND[app];
+  const treeKey = ROUTE_PREFETCH_KEYS.categories(brand);
+  const [categories, setCategories] = useState<Category[]>(
+    () => consumePrefetchedData<Category[]>(treeKey) ?? [],
+  );
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [nonce, setNonce] = useState(0);
-  const brand: CategoryApp = treeApp ?? APP_BRAND[app];
   // A pull keeps the loaded tree on failure; an app change must not keep another app's taxonomy.
   const isRefresh = useRef(false);
 
   useEffect(() => {
+    const key = ROUTE_PREFETCH_KEYS.categories(brand);
+    const cached = nonce === 0 ? consumePrefetchedData<Category[]>(key) : undefined;
+    if (cached) {
+      // Tap-time prefetch already answered the taxonomy read: no duplicate request.
+      setCategories(cached);
+      setLoading(false);
+      setRefreshing(false);
+      isRefresh.current = false;
+      return;
+    }
     let active = true;
     setLoading(true);
-    gateway
-      .fetchCategories(brand)
+    prefetchRouteData(key, () => gateway.fetchCategories(brand))
       .then((list) => {
         if (active) setCategories(list);
       })

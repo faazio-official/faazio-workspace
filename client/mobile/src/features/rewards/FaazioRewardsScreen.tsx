@@ -9,32 +9,34 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronLeft,
-  Coins,
-  Ticket,
-  TrendingUp,
-  Clock,
+  ChevronRight,
   Gift,
-  Check,
+  Info,
+  Pill,
+  ShoppingCart,
+  UtensilsCrossed,
 } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import { hs, vs, ms } from '@/utils/responsive';
-import { SPACE } from '@/theme/spacing';
-import { semantic } from '@/theme/brandTokens';
+import { GUTTER, SPACE } from '@/theme/spacing';
+import { neutral, parentRamp, semantic, semanticTint } from '@/theme/brandTokens';
+import { SHADOW_COLOR } from '@/theme/tokens';
 import { useRewardsStore } from '@/state/rewardsStore';
-import {
-  effectiveStreakDays,
-  resolveEarnRates,
-  resolveMilestones,
-} from '@/features/rewards/rewardsLogic';
+import { resolveEarnRates } from '@/features/rewards/rewardsLogic';
 import { withRefreshToing } from '@/services/refreshToing';
-import { STREAK_TARGET_DAYS, DISCOUNT_CARD_PERCENT, COIN_REDEEM_RATE } from '@data/rewards/rewards';
+import { COIN_REDEEM_RATE } from '@data/rewards/rewards';
 import type { RootStackParamList } from '@/navigation/types';
 import type { RewardLedgerEntry } from '@/state/rewardsStore';
-import { parentRamp } from '@/theme/brandTokens';
+import { CoinStackArt, EmptyHistoryArt } from '@/features/rewards/RewardsArt';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'FaazioRewards'>;
+
+/** Above this many entries the history list folds and "View All" appears. */
+const HISTORY_FOLD = 3;
 
 const LEDGER_META: Record<
   RewardLedgerEntry['type'],
@@ -42,8 +44,8 @@ const LEDGER_META: Record<
 > = {
   EARN: { label: 'Coins earned', color: semantic.success, sign: () => '+' },
   REDEEM: { label: 'Offer applied · food order', color: semantic.warning, sign: () => '−' },
-  EXPIRE: { label: 'Card expired', color: '#94A3B8', sign: () => '' },
-  STREAK: { label: '7-day streak reward', color: '#7C3AED', sign: () => '+' },
+  EXPIRE: { label: 'Card expired', color: neutral.inkSubtle, sign: () => '' },
+  STREAK: { label: '7-day streak reward', color: parentRamp.base, sign: () => '+' },
 };
 
 function formatLedgerDate(iso: string): string {
@@ -54,19 +56,13 @@ function formatLedgerDate(iso: string): string {
 export function FaazioRewardsScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const coinBalance = useRewardsStore((s) => s.coinBalance);
-  const streakCount = useRewardsStore((s) => s.streakCount);
-  const lastOrderDay = useRewardsStore((s) => s.lastOrderDay);
-  const discountCard = useRewardsStore((s) => s.discountCard);
   const ledger = useRewardsStore((s) => s.ledger);
   const syncError = useRewardsStore((s) => s.syncError);
   const earnRates = useRewardsStore((s) => s.earnRates);
   const rates = resolveEarnRates(earnRates);
-  const serverMilestones = useRewardsStore((s) => s.milestones);
-  const milestones = useMemo(() => resolveMilestones(serverMilestones), [serverMilestones]);
-  const streakTarget = milestones[milestones.length - 1]?.day ?? STREAK_TARGET_DAYS;
-  const streakDays = effectiveStreakDays(streakCount, lastOrderDay, undefined, streakTarget);
   const reconcile = useRewardsStore((s) => s.reconcile);
   const [refreshing, setRefreshing] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -86,25 +82,37 @@ export function FaazioRewardsScreen({ navigation }: Props) {
 
   const handleBack = () => navigation.goBack();
 
-  const cardActive = !!discountCard;
-  const cardDaysLeft = useMemo(() => {
-    if (!discountCard) return 0;
-    const diff = new Date(discountCard.expiresAt).getTime() - Date.now();
-    return Math.max(0, Math.ceil(diff / 86_400_000));
-  }, [discountCard]);
+  const { received, used } = useMemo(() => {
+    let plus = 0;
+    let minus = 0;
+    for (const entry of ledger) {
+      if (entry.coins > 0) plus += entry.coins;
+      else minus += Math.abs(entry.coins);
+    }
+    return { received: plus, used: minus };
+  }, [ledger]);
+
+  const canExpandHistory = ledger.length > HISTORY_FOLD;
+  const visibleLedger = canExpandHistory && !historyExpanded ? ledger.slice(0, HISTORY_FOLD) : ledger;
 
   return (
     <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: insets.top + vs(6), paddingBottom: insets.bottom + vs(28) },
+        ]}
         showsVerticalScrollIndicator={false}
         bounces={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={withRefreshToing(() => void refresh())} tintColor={parentRamp.base} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={withRefreshToing(() => void refresh())}
+            tintColor={parentRamp.base}
+          />
         }
       >
-        {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
             onPress={handleBack}
@@ -113,22 +121,26 @@ export function FaazioRewardsScreen({ navigation }: Props) {
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
-            <ChevronLeft size={ms(26)} color="#0f172a" strokeWidth={2.2} />
+            <ChevronLeft size={ms(26)} color={neutral.ink} strokeWidth={2.2} />
           </TouchableOpacity>
-          <AppText style={styles.headerTitle}>FaazioCoins</AppText>
-          <View style={{ width: ms(40) }} />
+          <AppText style={styles.headerTitle}>Coins</AppText>
         </View>
 
-        {/* Coin balance card */}
-        <View style={styles.balanceCard}>
-          <View style={styles.balanceTop}>
-            <View style={styles.balanceIcon}>
-              <Coins size={ms(22)} color="#B45309" strokeWidth={2.2} />
+        {/* Balance hero */}
+        <View style={styles.hero}>
+          <View style={styles.heroArt} pointerEvents="none">
+            <CoinStackArt width={hs(150)} height={vs(115)} />
+          </View>
+          <AppText style={styles.heroLabel}>Your Coins</AppText>
+          <View style={styles.heroValueRow}>
+            <AppText style={styles.heroValue} numberOfLines={1}>
+              {coinBalance.toLocaleString('en-IN')}
+            </AppText>
+            <View style={styles.heroCoin}>
+              <View style={styles.heroCoinInner} />
             </View>
           </View>
-          <AppText style={styles.balanceLabel}>FaazioCoins</AppText>
-          <AppText style={styles.balanceValue}>{coinBalance.toLocaleString('en-IN')}</AppText>
-          <AppText style={styles.balanceHint}>
+          <AppText style={styles.heroFoot}>
             1 coin = ₹{(1 / COIN_REDEEM_RATE).toFixed(2)} · Redeem in whole rupees
           </AppText>
         </View>
@@ -137,98 +149,131 @@ export function FaazioRewardsScreen({ navigation }: Props) {
 
         {/* Earn rates — superadmin-editable, served by the gateway (never hardcoded here). */}
         <View style={styles.card}>
-          <AppText style={styles.cardTitle}>How you earn</AppText>
-          <AppText style={styles.earnLine}>
-            Mart · ₹{rates.mart} = 1 coin
-          </AppText>
-          <AppText style={styles.earnLine}>
-            Food · ₹{rates.food} = 1 coin
-          </AppText>
-          <AppText style={styles.earnLine}>
-            Pharma · ₹{rates.pharma} = 1 coin
-          </AppText>
-          <AppText style={styles.earnNote}>
-            Coins are earned on every order and can be spent on Food orders only.
-          </AppText>
-        </View>
-
-        {/* Streak strip */}
-        <View style={styles.card}>
-          <AppText style={styles.cardTitle}>Order streak</AppText>
-          <View style={styles.streakRow}>
-            {Array.from({ length: streakTarget }).map((_, i) => {
-              const filled = i < streakDays;
-              return (
-                <View key={i} style={[styles.streakDot, filled && styles.streakDotFilled]}>
-                  {filled && <Check size={ms(12)} color="#FFFFFF" strokeWidth={2} />}
-                </View>
-              );
-            })}
+          <View style={styles.cardHead}>
+            <View style={styles.cardBadge}>
+              <Gift size={ms(19)} color={neutral.card} strokeWidth={2.1} />
+            </View>
+            <AppText style={styles.cardTitle}>How You Earn</AppText>
           </View>
-          <AppText style={styles.streakCaption}>
-            {streakDays > 0
-              ? `${streakDays} of ${streakTarget} days — order today to keep your streak.`
-              : `Order ${milestones[0].day} days in a row for ${milestones[0].percent}% off, ${streakTarget} for ${milestones[milestones.length - 1]?.percent ?? DISCOUNT_CARD_PERCENT}% off.`}
-          </AppText>
-          <AppText style={styles.streakNote}>Miss a day and it resets.</AppText>
+
+          <EarnRow
+            icon={<ShoppingCart size={ms(15)} color={parentRamp.base} strokeWidth={2.2} />}
+            background={parentRamp.tint}
+            label="Mart"
+            rate={`₹${rates.mart} = 1 coin`}
+          />
+          <EarnRow
+            icon={<UtensilsCrossed size={ms(15)} color={semantic.success} strokeWidth={2.2} />}
+            background={semanticTint.success}
+            label="Food"
+            rate={`₹${rates.food} = 1 coin`}
+          />
+          <EarnRow
+            icon={<Pill size={ms(15)} color="#0D9488" strokeWidth={2.2} />}
+            background="#E6F8F6"
+            label="Pharma"
+            rate={`₹${rates.pharma} = 1 coin`}
+          />
+
+          <View style={styles.divider} />
+          <View style={styles.noteRow}>
+            <Info size={ms(15)} color={parentRamp.base} strokeWidth={2.2} />
+            <AppText style={styles.noteText}>
+              Coins are earned on every order and can be spent on Food orders only.
+            </AppText>
+          </View>
         </View>
 
-        {/* Active discount card / empty state */}
+        {/* History */}
         <View style={styles.card}>
-          <AppText style={styles.cardTitle}>Your rewards</AppText>
-          {cardActive && discountCard ? (
-            <View style={styles.discountCardBox}>
-              <View style={styles.discountIcon}>
-                <Ticket size={ms(20)} color="#7C3AED" strokeWidth={2.2} />
-              </View>
-              <View style={styles.discountBody}>
-                <AppText style={styles.discountTitle}>Faazio Streak — {discountCard.percent}% OFF</AppText>
-                <AppText style={styles.discountSub}>
-                  Valid for {cardDaysLeft} more {cardDaysLeft === 1 ? 'day' : 'days'}
+          <View style={styles.cardHeadRow}>
+            <AppText style={styles.sectionTitle}>Coins History</AppText>
+            {canExpandHistory ? (
+              <TouchableOpacity
+                onPress={() => setHistoryExpanded((v) => !v)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={historyExpanded ? 'Show recent coins history' : 'View all coins history'}
+                style={styles.viewAll}
+              >
+                <AppText style={styles.viewAllText}>
+                  {historyExpanded ? 'Show Less' : 'View All'}
                 </AppText>
+                <ChevronRight
+                  size={ms(15)}
+                  color={parentRamp.base}
+                  strokeWidth={2.4}
+                  style={historyExpanded ? styles.viewAllChevronOpen : undefined}
+                />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <View style={styles.tiles}>
+            <View style={[styles.tile, { backgroundColor: semanticTint.success }]}>
+              <View style={[styles.tileIcon, { backgroundColor: semantic.success }]}>
+                <ArrowDown size={ms(15)} color={neutral.card} strokeWidth={2.6} />
               </View>
+              <AppText style={styles.tileLabel}>Coins Received</AppText>
+              <AppText style={styles.tileValue}>{received.toLocaleString('en-IN')}</AppText>
+            </View>
+            <View style={[styles.tile, { backgroundColor: semanticTint.danger }]}>
+              <View style={[styles.tileIcon, { backgroundColor: semantic.danger }]}>
+                <ArrowUp size={ms(15)} color={neutral.card} strokeWidth={2.6} />
+              </View>
+              <AppText style={styles.tileLabel}>Coins Used</AppText>
+              <AppText style={styles.tileValue}>{used.toLocaleString('en-IN')}</AppText>
+            </View>
+          </View>
+
+          {ledger.length === 0 ? (
+            <View style={styles.empty}>
+              <EmptyHistoryArt width={hs(150)} height={vs(95)} />
+              <AppText style={styles.emptyTitle}>No transactions yet</AppText>
+              <AppText style={styles.emptyText}>Start shopping to earn and use coins!</AppText>
             </View>
           ) : (
-            <View style={styles.emptyReward}>
-              <Gift size={ms(20)} color="#94A3B8" strokeWidth={2} />
-              <AppText style={styles.emptyRewardText}>
-                Complete a {streakTarget}-day streak to unlock your discount card.
-              </AppText>
+            <View style={styles.ledger}>
+              {visibleLedger.map((entry) => {
+                const meta = LEDGER_META[entry.type];
+                return (
+                  <View key={entry.id} style={styles.ledgerRow}>
+                    <View style={styles.ledgerText}>
+                      <AppText style={styles.ledgerTitle}>{meta.label}</AppText>
+                      <AppText style={styles.ledgerDate}>{formatLedgerDate(entry.at)}</AppText>
+                    </View>
+                    <AppText style={[styles.ledgerValue, { color: meta.color }]}>
+                      {meta.sign(entry)}
+                      {Math.abs(entry.coins)}
+                    </AppText>
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
 
-        {/* Ledger */}
-        <View style={styles.card}>
-          <AppText style={styles.cardTitle}>Coins & applied offers</AppText>
-          {ledger.length === 0 ? (
-            <View style={styles.emptyLedger}>
-              <Clock size={ms(18)} color="#CBD5E1" strokeWidth={2} />
-              <AppText style={styles.emptyLedgerText}>No activity yet — place an order to earn coins.</AppText>
-            </View>
-          ) : (
-            ledger.map((entry) => {
-              const meta = LEDGER_META[entry.type];
-              const Icon = entry.type === 'STREAK' ? Ticket : entry.type === 'REDEEM' ? Coins : TrendingUp;
-              return (
-                <View key={entry.id} style={styles.ledgerRow}>
-                  <View style={styles.ledgerIcon}>
-                    <Icon size={ms(15)} color={meta.color} strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.ledgerText}>
-                    <AppText style={styles.ledgerTitle}>{meta.label}</AppText>
-                    <AppText style={styles.ledgerDate}>{formatLedgerDate(entry.at)}</AppText>
-                  </View>
-                  <AppText style={[styles.ledgerValue, { color: meta.color }]}>
-                    {meta.sign(entry)}
-                    {Math.abs(entry.coins)}
-                  </AppText>
-                </View>
-              );
-            })
-          )}
-        </View>
       </ScrollView>
+    </View>
+  );
+}
+
+function EarnRow({
+  icon,
+  background,
+  label,
+  rate,
+}: {
+  icon: React.ReactNode;
+  background: string;
+  label: string;
+  rate: string;
+}) {
+  return (
+    <View style={styles.earnRow}>
+      <View style={[styles.earnIcon, { backgroundColor: background }]}>{icon}</View>
+      <AppText style={styles.earnLabel}>{label}</AppText>
+      <AppText style={styles.earnRate}>- {rate}</AppText>
     </View>
   );
 }
@@ -236,222 +281,273 @@ export function FaazioRewardsScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F7F8FC',
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: hs(16),
-    paddingBottom: SPACE.LIST_BOTTOM,
+    paddingHorizontal: GUTTER,
+    gap: SPACE.ITEM,
   },
+
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: SPACE.ITEM,
+    gap: hs(10),
+    paddingVertical: vs(6),
   },
   backButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
+    width: ms(34),
+    height: ms(34),
     justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: ms(18),
-    fontWeight: '900',
-    color: '#0f172a',
+    fontSize: ms(19),
+    fontWeight: '700',
+    color: neutral.ink,
   },
-  balanceCard: {
-    backgroundColor: '#7C3AED',
+
+  hero: {
+    borderRadius: ms(22),
+    paddingHorizontal: hs(18),
+    paddingTop: vs(16),
+    paddingBottom: vs(14),
+    minHeight: vs(150),
+    overflow: 'hidden',
+    backgroundColor: parentRamp.base,
+    justifyContent: 'space-between',
+  },
+  heroArt: {
+    position: 'absolute',
+    right: hs(4),
+    top: vs(6),
+  },
+  heroLabel: {
+    fontSize: ms(15),
+    fontWeight: '700',
+    color: neutral.card,
+  },
+  heroValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
+    marginTop: vs(2),
+  },
+  heroValue: {
+    fontSize: ms(42),
+    lineHeight: ms(48),
+    fontWeight: '700',
+    color: neutral.card,
+    includeFontPadding: false,
+  },
+  heroCoin: {
+    width: ms(30),
+    height: ms(30),
+    borderRadius: ms(15),
+    backgroundColor: '#F5B21B',
+    borderWidth: 2,
+    borderColor: '#FFD87A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCoinInner: {
+    width: ms(16),
+    height: ms(16),
+    borderRadius: ms(8),
+    borderWidth: 1.5,
+    borderColor: '#D99700',
+  },
+  heroFoot: {
+    fontSize: ms(11.5),
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.86)',
+  },
+
+  syncError: {
+    fontSize: ms(12.5),
+    color: semantic.danger,
+    paddingHorizontal: hs(2),
+  },
+
+  card: {
+    backgroundColor: neutral.card,
     borderRadius: ms(20),
-    padding: hs(18),
+    paddingHorizontal: hs(16),
+    paddingVertical: vs(16),
+    shadowColor: SHADOW_COLOR,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  cardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
     marginBottom: vs(14),
   },
-  balanceTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  balanceIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: ms(12),
-    backgroundColor: '#FFFFFF',
+  cardBadge: {
+    width: ms(36),
+    height: ms(36),
+    borderRadius: ms(18),
+    backgroundColor: parentRamp.base,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  balanceLabel: {
-    fontSize: ms(13),
-    fontWeight: '700',
-    color: '#EDE9FE',
-    marginTop: SPACE.SECTION,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  balanceValue: {
-    fontSize: ms(34),
-    fontWeight: '900',
-    color: '#FFFFFF',
-    marginTop: vs(2),
-  },
-  balanceHint: {
-    fontSize: ms(11),
-    color: '#DDD6FE',
-    marginTop: vs(4),
-  },
-  earnLine: {
-    fontSize: ms(13),
-    fontWeight: '600',
-    color: '#0f172a',
-    marginBottom: vs(6),
-  },
-  earnNote: {
-    fontSize: ms(12),
-    color: '#475569',
-    marginTop: vs(6),
-  },
-  syncError: {
-    fontSize: ms(12),
-    color: '#B91C1C',
-    textAlign: 'center',
-    marginTop: vs(10),
-    marginHorizontal: hs(16),
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: ms(18),
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: hs(16),
-    marginBottom: SPACE.ITEM,
+  cardHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: vs(12),
   },
   cardTitle: {
-    fontSize: ms(13),
-    fontWeight: '900',
-    color: '#0f172a',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginBottom: SPACE.BLOCK,
+    fontSize: ms(18),
+    fontWeight: '700',
+    color: neutral.ink,
   },
-  streakRow: {
+  sectionTitle: {
+    fontSize: ms(17),
+    fontWeight: '700',
+    color: neutral.ink,
+  },
+  viewAll: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: hs(2),
+    paddingVertical: vs(2),
+    paddingLeft: hs(8),
   },
-  streakDot: {
-    width: 44,
-    height: 44,
-    borderRadius: ms(17),
-    borderWidth: 2,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
+  viewAllText: {
+    fontSize: ms(13.5),
+    fontWeight: '700',
+    color: parentRamp.base,
+  },
+  viewAllChevronOpen: {
+    transform: [{ rotate: '90deg' }],
+  },
+
+  earnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(12),
+    paddingVertical: vs(7),
+  },
+  earnIcon: {
+    width: ms(30),
+    height: ms(30),
+    borderRadius: ms(15),
     alignItems: 'center',
     justifyContent: 'center',
   },
-  streakDotFilled: {
-    borderColor: '#7C3AED',
-    backgroundColor: '#7C3AED',
-  },
-  streakDotCheck: {
-    fontSize: ms(14),
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  streakCaption: {
-    fontSize: ms(11.5),
-    color: '#475569',
+  earnLabel: {
+    fontSize: ms(15),
     fontWeight: '600',
-    marginTop: SPACE.BLOCK,
+    color: neutral.ink,
   },
-  streakNote: {
-    fontSize: ms(11),
-    color: '#94A3B8',
-    marginTop: vs(2),
+  earnRate: {
+    flex: 1,
+    fontSize: ms(14.5),
+    fontWeight: '400',
+    color: neutral.ink,
   },
-  discountCardBox: {
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#E6E9F2',
+    marginTop: vs(12),
+  },
+  noteRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F5F3FF',
-    borderRadius: ms(14),
-    padding: hs(12),
+    gap: hs(9),
+    paddingTop: vs(12),
+    alignItems: 'flex-start',
   },
-  discountIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: ms(12),
-    backgroundColor: '#FFFFFF',
+  noteText: {
+    flex: 1,
+    fontSize: ms(12.5),
+    lineHeight: ms(18),
+    color: neutral.inkMuted,
+  },
+
+  tiles: {
+    flexDirection: 'row',
+    gap: hs(10),
+  },
+  tile: {
+    flex: 1,
+    borderRadius: ms(15),
+    paddingHorizontal: hs(11),
+    paddingVertical: vs(12),
+    gap: vs(6),
+    overflow: 'hidden',
+  },
+  tileIcon: {
+    width: ms(28),
+    height: ms(28),
+    borderRadius: ms(14),
     alignItems: 'center',
     justifyContent: 'center',
   },
-  discountBody: {
-    marginLeft: hs(12),
-    flex: 1,
+  tileLabel: {
+    fontSize: ms(12.5),
+    fontWeight: '500',
+    color: neutral.inkMuted,
   },
-  discountTitle: {
-    fontSize: ms(13),
-    fontWeight: '900',
-    color: '#5B21B6',
+  tileValue: {
+    fontSize: ms(19),
+    fontWeight: '700',
+    color: neutral.ink,
   },
-  discountSub: {
-    fontSize: ms(11),
-    color: '#7C3AED',
-    marginTop: vs(2),
-  },
-  emptyReward: {
-    flexDirection: 'row',
+
+  empty: {
+    marginTop: vs(12),
+    borderRadius: ms(18),
+    backgroundColor: semanticTint.neutral,
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: ms(14),
-    padding: hs(12),
+    paddingVertical: vs(20),
+    paddingHorizontal: hs(16),
   },
-  emptyRewardText: {
-    fontSize: ms(11.5),
-    color: '#64748B',
-    marginLeft: hs(10),
-    flex: 1,
+  emptyTitle: {
+    fontSize: ms(15.5),
+    fontWeight: '700',
+    color: neutral.ink,
+    marginTop: vs(6),
   },
-  emptyLedger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: vs(6),
+  emptyText: {
+    fontSize: ms(12.5),
+    color: neutral.inkMuted,
+    marginTop: vs(4),
+    textAlign: 'center',
   },
-  emptyLedgerText: {
-    fontSize: ms(11.5),
-    color: '#94A3B8',
-    marginLeft: hs(8),
-    flex: 1,
+
+  ledger: {
+    marginTop: vs(12),
+    gap: vs(2),
   },
   ledgerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: vs(9),
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#EEF1F5',
-  },
-  ledgerIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: ms(10),
-    backgroundColor: '#F8FAFC',
-    alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: hs(12),
+    paddingVertical: vs(10),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#EDEFF6',
   },
   ledgerText: {
     flex: 1,
-    marginLeft: hs(10),
+    gap: vs(2),
   },
   ledgerTitle: {
-    fontSize: ms(12),
-    fontWeight: '800',
-    color: '#0f172a',
+    fontSize: ms(14),
+    fontWeight: '500',
+    color: neutral.ink,
   },
   ledgerDate: {
-    fontSize: ms(11),
-    color: '#94A3B8',
-    marginTop: vs(1),
+    fontSize: ms(11.5),
+    color: neutral.inkMuted,
   },
   ledgerValue: {
-    fontSize: ms(13),
-    fontWeight: '900',
+    fontSize: ms(14),
+    fontWeight: '700',
   },
 });

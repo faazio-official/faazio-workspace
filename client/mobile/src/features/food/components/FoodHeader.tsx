@@ -20,8 +20,8 @@ interface FoodHeaderProps {
 }
 
 /**
- * Dedicated Food header — back chevron + search. Renders below the status-bar
- * inset.
+ * Dedicated Food header — back chevron with the search field filling the rest
+ * of the row to its right. Renders below the status-bar inset.
  *
  * The All / Veg / Non-Veg filter lives below the hero banner on the Food home
  * (`FoodDietBar`), so this header carries back navigation and search only.
@@ -62,42 +62,40 @@ const FoodHeader = memo(function FoodHeader({
           <ArrowLeft size={ms(20)} color={themed ? '#FFFFFF' : foodTheme.textPrimary} strokeWidth={2.4} />
         </TouchableOpacity>
 
-      </View>
-
-      <View
-        style={[
-          styles.searchRow,
-          themed
-            ? { backgroundColor: theme.search_bar_bg_hex }
-            : { backgroundColor: foodTheme.primarySoft },
-          flushBottom ? styles.searchRowFlush : null,
-        ]}
-      >
-        <Search
-          size={ms(15)}
-          color={themed ? 'rgba(255,255,255,0.7)' : foodTheme.textMuted}
-          strokeWidth={2.2}
-        />
-        <AppTextInput
-          style={[styles.searchInput, themed ? styles.searchInputThemed : styles.searchInputLight]}
-          value={searchValue}
-          onChangeText={onSearchChange}
-          placeholder="Search dishes or restaurants..."
-          placeholderTextColor={themed ? 'rgba(255,255,255,0.62)' : foodTheme.textMuted}
-          autoCorrect={false}
-          returnKeyType="search"
-          accessibilityLabel="Search dishes and restaurants"
-        />
-        {hasSearch ? (
-          <TouchableOpacity
-            onPress={() => onSearchChange?.('')}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel="Clear search"
-          >
-            <X size={ms(16)} color={themed ? 'rgba(255,255,255,0.82)' : foodTheme.textMuted} strokeWidth={2.2} />
-          </TouchableOpacity>
-        ) : null}
+        <View
+          style={[
+            styles.searchRow,
+            themed
+              ? { backgroundColor: theme.search_bar_bg_hex }
+              : { backgroundColor: foodTheme.primarySoft },
+          ]}
+        >
+          <Search
+            size={ms(15)}
+            color={themed ? 'rgba(255,255,255,0.7)' : foodTheme.textMuted}
+            strokeWidth={2.2}
+          />
+          <AppTextInput
+            style={[styles.searchInput, themed ? styles.searchInputThemed : styles.searchInputLight]}
+            value={searchValue}
+            onChangeText={onSearchChange}
+            placeholder="Search dishes or restaurants..."
+            placeholderTextColor={themed ? 'rgba(255,255,255,0.62)' : foodTheme.textMuted}
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel="Search dishes and restaurants"
+          />
+          {hasSearch ? (
+            <TouchableOpacity
+              onPress={() => onSearchChange?.('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <X size={ms(16)} color={themed ? 'rgba(255,255,255,0.82)' : foodTheme.textMuted} strokeWidth={2.2} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -113,9 +111,10 @@ const styles = StyleSheet.create({
   },
   containerFlush: { paddingBottom: 0 },
   row: {
-    minHeight: vs(72),
+    minHeight: vs(48),
     flexDirection: 'row',
     alignItems: 'center',
+    gap: hs(10),
   },
   iconBtn: {
     width: ms(40),
@@ -129,15 +128,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
   searchRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(7),
     minHeight: vs(42),
     borderRadius: ms(999),
     paddingHorizontal: hs(14),
-    marginBottom: vs(8) + 2,
   },
-  searchRowFlush: { marginBottom: 2 },
   searchInput: {
     flex: 1,
     fontSize: ms(13),

@@ -10,7 +10,8 @@ export const HEADER_BOTTOM_PAD = vs(10);
 export const HEADER_SECTORS_H = vs(70);
 /** Height of the sector tile art image (collapses to 0 while the header hides). */
 export const SECTOR_ART_H = vs(46);
-/** Height of the pinned header category rail (Home hub only — below the search bar). */
+/** Height of the header category rail (Home hub only — below the search bar). The Home hub no
+ *  longer renders the rail as of now (see `HeaderCategoryRail`); kept so it can be reinstated. */
 export const HEADER_RAIL_H = vs(30);
 /**
  * Sector art visibility is a **latched, hysteretic toggle**, not a per-pixel fade. It collapses only
@@ -29,9 +30,9 @@ export const SECTOR_ART_HIDE_MS = 160;
 
 /** Vertical space above the top content row, incl. the OS status-bar inset. */
 export const headerTopInset = (topInset: number) => topInset + HEADER_TOP_GAP;
-/** Full expanded height of the Home hub header, incl. the inset. Pass `hasRail`
- *  false when the superadmin category rail has no curated chips to drop its slot. */
-export const expandedHeaderH = (topInset: number, hasRail = true) =>
+/** Full expanded height of the Home hub header, incl. the inset. Pass `hasRail` true only when a
+ *  category rail is rendered under the search bar — the Home hub renders none as of now. */
+export const expandedHeaderH = (topInset: number, hasRail = false) =>
   headerTopInset(topInset) +
   HEADER_ROW_H +
   HEADER_ROW_GAP +

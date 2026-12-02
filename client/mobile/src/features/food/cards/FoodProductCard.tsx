@@ -26,6 +26,8 @@ interface Props {
   showBadge?: boolean;
   showHeart?: boolean;
   compactPrice?: boolean;
+  /** Overrides the restaurant line; defaults to the dish's `shop`. */
+  subtitle?: string;
 }
 
 const FoodProductCard = memo(function FoodProductCard({
@@ -43,6 +45,7 @@ const FoodProductCard = memo(function FoodProductCard({
       {...props}
       quantity={useCartLineQuantity(props.product.id)}
       product={props.product}
+      subtitle={props.subtitle ?? props.product.shop}
       appBrand="FOOD"
       variant={variant}
       showBadge={showBadge}

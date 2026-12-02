@@ -29,10 +29,19 @@
   Featured Brands, Health Corner and Local Medicals — renders as a fixed three-column grid
   (`pharma-home/PharmaGrid.tsx`), not a horizontal carousel; cell width is floored from the live
   window width so three cells plus their gaps never overflow.
+- The Pharma home carries the same curated category rail as Mart, directly under the hero and above
+  Quick Reorder / Popular Medicines: `SubAppWrapper` passes `<CategoryImageRail app="PHARMA"
+  categoryApp="PHARMA" />` as `headerRail`, fed by `GET /categories/rail` (the v2 roots curated
+  `show_on_home_rail`, art from `rail_image_url`) with the grid shape from
+  `GET /categories/rail-layout?app=PHARMA`. Tapping a tile opens `CategoryDrillIn` on that node with
+  the PHARMA product pool (`handleRailCategoryPress`). Rail keys/TTLs are unchanged.
 - Pull-to-refresh on the Pharma home feed (`AppRefreshControl`) re-runs `usePharmaFeed`
   (`{ feed, refreshing, refresh }`), and only when the drag began at the top (`usePullToRefreshGate`). A failed read keeps the current rails and stops the spinner —
   it never fabricates or blanks. The underlying 300 s Valkey cache means a pull can return the same
   doc until the key lapses (see [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md)).
+- Customer-facing pharmacy identity is server-controlled (migration `0169`): when a Super Admin turns
+  a store's **Customer visibility** off in the seller ledger, the store list and `MedicalShopDetails`
+  read return **"Faazio store"** and omit the registered address. The app renders the server value as-is.
 - `MedicalShopDetailsScreen` loads `getStore` + products. The page ends with a **Disclaimer** block
   (medical store decides availability & pricing; prescription medicines need a valid prescription;
   the copy is not medical advice), then the pharmacy's **Drug License No** when its store record

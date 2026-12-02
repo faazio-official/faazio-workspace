@@ -137,7 +137,7 @@ export function MainTabs() {
       <Suspense fallback={<SplashFallback />}>
         <Tab.Navigator
           tabBar={(props) => <HubTabBar {...props} />}
-          screenOptions={{ headerShown: false, lazy: true }}
+          screenOptions={{ headerShown: false, lazy: true, freezeOnBlur: true }}
         >
           <Tab.Screen name="Home" component={HomeTabScreen} />
           <Tab.Screen name="Favourites" component={FavouritesTabScreen} />

@@ -46,8 +46,8 @@ type Seller struct {
 	Status          string  `json:"status"`
 	Rating          float64 `json:"rating"`
 	// Shop pin captured during onboarding (public business location, not customer PII).
-	Latitude         *float64        `json:"latitude,omitempty"`
-	Longitude        *float64        `json:"longitude,omitempty"`
+	Latitude  *float64 `json:"latitude,omitempty"`
+	Longitude *float64 `json:"longitude,omitempty"`
 	// OTPVerified is tri-state (migration 0158): nil = not recorded, which is what an app submission
 	// leaves behind; true/false record an actual verification outcome.
 	OTPVerified      *bool           `json:"otpVerified"`
@@ -90,6 +90,11 @@ type Seller struct {
 	// VendorCount/VendorApps are populated by List (one account can own shops in several apps).
 	VendorCount int      `json:"vendorCount,omitempty"`
 	VendorApps  []string `json:"vendorApps,omitempty"`
+	// StoreID + the customer-visibility flags (0169) let the superadmin seller list show the
+	// per-seller toggle without a second round-trip. No store (an enquiry) defaults both flags true.
+	StoreID        string `json:"storeId,omitempty"`
+	ShowSellerName bool   `json:"showSellerName"`
+	ShowAddress    bool   `json:"showAddress"`
 }
 
 // ContractTier is one sellers.contract_tiers row: the server-owned commission + settlement terms a
@@ -374,15 +379,20 @@ const sellerSelect = `select ` + sellerColumns + ` from sellers.sellers`
 const vendorRollup = `
 	left join (
 	  select seller_id as vendor_seller_id, count(*)::int as vendor_count,
-	         array_agg(distinct app::text) as vendor_apps
+	         array_agg(distinct app::text) as vendor_apps,
+	         (array_agg(id order by created_at))[1] as vendor_store_id,
+	         bool_and(show_seller_name) as show_seller_name,
+	         bool_and(show_address) as show_address
 	    from directory.stores group by seller_id
 	) v on v.vendor_seller_id = s.seller_id`
 
-// vendorRollupColumns are the two aggregate columns appended after sellerColumns. Order matters:
-// scanSellerWithVendors decodes them last.
+// vendorRollupColumns are the aggregate columns appended after sellerColumns. Order matters:
+// scanSellerWithVendors decodes them last: count, apps, store id, name flag, address flag, shop name.
 // The trailing column is the account's display name: the first shop it registered (directory.stores),
 // falling back to the owner's name. Business name was a separate column until 0149.
 const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_apps, '{}'),
+	coalesce(v.vendor_store_id, ''),
+	coalesce(v.show_seller_name, true), coalesce(v.show_address, true),
 	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 	           order by st.created_at limit 1), s.owner_name)`
 
@@ -1603,13 +1613,14 @@ func scanSeller(row rowScanner) (Seller, error) {
 	return sc.seller(), nil
 }
 
-// scanSellerWithVendors decodes the base seller columns plus the aggregated vendor count/apps
-// (the trailing vendorRollupColumns). Used by every rollup read via sellerSelectWithVendors.
+// scanSellerWithVendors decodes the base seller columns plus the aggregated vendor rollup
+// (count, apps, store id, visibility flags, display name — the trailing vendorRollupColumns).
+// Used by every rollup read via sellerSelectWithVendors.
 func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	sc := &sellerScan{}
 	dest := append(sc.dest(), &sc.s.VendorCount)
 	var apps []string
-	dest = append(dest, &apps, &sc.s.ShopName)
+	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName)
 	if err := row.Scan(dest...); err != nil {
 		return Seller{}, err
 	}

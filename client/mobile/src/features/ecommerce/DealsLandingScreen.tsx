@@ -7,6 +7,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useGridMetrics, useRailCardWidth, MART_GRID_COLUMNS } from '@/theme/cards';
 import AppText from '@/components/AppText';
+import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
 import type { Product } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
 import { adCampaigns, getCampaignProducts, getCampaignStore } from '@data/home/campaigns';
@@ -14,6 +15,11 @@ import { getStoreById } from '@data/directory/stores';
 import { isDiscounted } from '@/services/categoryVendors';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { useCartStore } from '@/state/cartStore';
+import {
+  consumePrefetchedData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { RootStackParamList } from '@/navigation/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import SponsoredRail from '@/components/shared/SponsoredRail';
@@ -58,7 +64,13 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   // Server-backed campaign drill-in (`GET /home/campaigns/{id}`, portal-published on the SDUI
   // `hotBrandDeals` section). When it returns nothing or fails, the honest empty state renders;
   // the local `campaign` above only applies offline.
-  const [campaignView, setCampaignView] = useState<HomeCampaignDetail | null>(null);
+  const [campaignView, setCampaignView] = useState<HomeCampaignDetail | null>(() =>
+    mode === 'campaign' && campaignId
+      ? (consumePrefetchedData<HomeCampaignDetail | null>(
+          ROUTE_PREFETCH_KEYS.campaign(campaignId),
+        ) ?? null)
+      : null,
+  );
   const [campaignLoading, setCampaignLoading] = useState(false);
   useEffect(() => {
     if (mode !== 'campaign' || !campaignId) {
@@ -68,8 +80,9 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     }
     let active = true;
     setCampaignLoading(true);
-    gateway
-      .getHomeCampaign(campaignId)
+    prefetchRouteData(ROUTE_PREFETCH_KEYS.campaign(campaignId), () =>
+      gateway.getHomeCampaign(campaignId),
+    )
       .then((view) => {
         if (active) setCampaignView(view ?? null);
       })
@@ -104,8 +117,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     }
     let active = true;
     setStoreResolving(true);
-    gateway
-      .getStore(storeId)
+    prefetchRouteData(ROUTE_PREFETCH_KEYS.vendorStore(storeId), () => gateway.getStore(storeId))
       .then((s) => {
         if (active) setRemoteStore(s ? { id: s.id, name: s.name } : null);
       })
@@ -141,8 +153,9 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     let active = true;
     setLoading(true);
     setFailed(false);
-    gateway
-      .getStoreProducts(store.id)
+    prefetchRouteData(ROUTE_PREFETCH_KEYS.vendorProducts(store.id), () =>
+      gateway.getStoreProducts(store.id),
+    )
       .then((rows) => {
         if (active) setStoreProducts(rows as unknown as Product[]);
       })
@@ -172,8 +185,9 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     let active = true;
     setLoading(true);
     setFailed(false);
-    gateway
-      .getProductsByIds(productIds)
+    prefetchRouteData(ROUTE_PREFETCH_KEYS.productsByIds(productIds), () =>
+      gateway.getProductsByIds(productIds),
+    )
       .then((rows) => {
         if (active) setListProducts(rows as unknown as Product[]);
       })
@@ -190,6 +204,32 @@ export function DealsLandingScreen({ navigation, route }: Props) {
       active = false;
     };
   }, [isListMode, productIds, retry]);
+
+  // Route gate: "ready" means this route's first read has an answer (or there was nothing to
+  // read), so a genuinely empty deals list still reveals its honest empty state.
+  const [initialReadDone, setInitialReadDone] = useState(false);
+  useEffect(() => {
+    if (initialReadDone) return;
+    const settled =
+      mode === 'campaign'
+        ? !campaignLoading && (campaignView !== null || Boolean(campaign))
+        : mode === 'discounts'
+          ? Boolean(store) && !storeResolving && !loading
+          : !loading && (listProducts.length > 0 || failed || !productIds?.length);
+    if (settled) setInitialReadDone(true);
+  }, [
+    initialReadDone,
+    mode,
+    campaignLoading,
+    campaignView,
+    campaign,
+    store,
+    storeResolving,
+    loading,
+    listProducts.length,
+    failed,
+    productIds,
+  ]);
 
   const baseProducts = useMemo<Product[]>(() => {
     if (mode === 'campaign') {
@@ -313,7 +353,8 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   );
 
   return (
-    <View style={styles.container}>
+    <RouteTransitionGate isReady={initialReadDone} variant="store">
+      <View style={styles.container}>
       <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
         <TouchableOpacity
           onPress={handleBack}
@@ -389,7 +430,8 @@ export function DealsLandingScreen({ navigation, route }: Props) {
           )
         }
       />
-    </View>
+      </View>
+    </RouteTransitionGate>
   );
 }
 

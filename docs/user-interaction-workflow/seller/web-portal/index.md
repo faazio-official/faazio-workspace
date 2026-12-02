@@ -20,7 +20,7 @@
 | Super admin banner authoring (one poster per surface: Home / Mart / Food / Pharma) | [banners.md](./banners.md) |
 | Seller notifications inbox | [notifications.md](./notifications.md) |
 | Seller settings (profile, bank, notifications, sub-users, security) | [settings.md](./settings.md) |
-| Seller ledger + product visits + payout cycle (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |
+| Seller ledger + product visits + payout cycle + per-store customer visibility (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |
 | Platform-fee change request + own history | [fee-change-requests.md](./fee-change-requests.md) |
 | Team invite acceptance | [accept-invite.md](./accept-invite.md) |
 | District admins (roster, vertical scope, invite hand-over) | [district-admin-roster.md](./district-admin-roster.md) |

@@ -88,6 +88,7 @@ type Order struct {
 	Status           string      `json:"status"`
 	BudgetPaisa      int64       `json:"budgetPaisa"`
 	SpentPaisa       int64       `json:"spentPaisa"`
+	DistrictCodes    []string    `json:"districtCodes"`
 	Views            int64       `json:"views"`
 	Clicks           int64       `json:"clicks"`
 	OrdersAttributed int64       `json:"ordersAttributed"`
@@ -107,6 +108,10 @@ var ErrNotFound = errors.New("ads: not found")
 
 // ErrProductNotOwned is returned when a wizard item is not the seller's own ACTIVE product.
 var ErrProductNotOwned = errors.New("ads: product not owned by seller")
+
+// ErrDistrictNotAllowed is returned when a campaign targets a district the seller does not
+// operate in (migration 0165: targeting is limited to the seller's own district_code).
+var ErrDistrictNotAllowed = errors.New("ads: district not served by seller")
 
 // ErrWalletEmpty is returned when the wallet cannot cover the requested campaign budget.
 var ErrWalletEmpty = errors.New("ads: wallet balance too low")
@@ -153,7 +158,10 @@ func (r *Repo) List(ctx context.Context, sellerID, stateCode string) ([]Slot, er
 // Live lists servable LIVE items, optionally filtered by placement. An item is servable only while
 // its campaign is ACTIVE, the wallet can cover one click, the campaign budget has room, the store is
 // live, and the product is in stock — never serve (or bill) a closed/out-of-stock card.
-func (r *Repo) Live(ctx context.Context, placement string) ([]LiveAd, error) {
+// Live returns the anon-visible LIVE ads for a placement, scoped to the shopper's district.
+// district "" (unknown location) serves only campaigns with no district targeting; a known
+// district serves untargeted campaigns plus campaigns that list that district (migration 0165).
+func (r *Repo) Live(ctx context.Context, placement, district string) ([]LiveAd, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("ads: database not configured")
 	}
@@ -168,6 +176,7 @@ func (r *Repo) Live(ctx context.Context, placement string) ([]LiveAd, error) {
 		 where o.status = 'ACTIVE'
 		   and w.balance_paisa >= i.cpc_paisa
 		   and o.spent_paisa + i.cpc_paisa <= o.budget_paisa
+		   and (cardinality(o.district_codes) = 0 or $2 = any(o.district_codes))
 		   and exists (
 		     select 1 from inventory.stock s
 		      where s.product_id = p.id
@@ -176,7 +185,7 @@ func (r *Repo) Live(ctx context.Context, placement string) ([]LiveAd, error) {
 		        and (s.expiry_date is null or s.expiry_date >= current_date))
 		   and ($1 = '' or i.placement::text = $1)
 		 order by o.created_at desc, i.created_at desc
-		 limit 50`, placement)
+		 limit 50`, placement, district)
 	if err != nil {
 		return nil, err
 	}
@@ -640,8 +649,9 @@ func (r *Repo) RateFor(ctx context.Context, placement, sector string) int64 {
 }
 
 // CreateOrder validates ownership/placement, caps the budget at the prepaid balance, and inserts the
-// campaign with one item per (product, placement). A locked CPC is stored per item.
-func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int64, items []NewItem) (Order, error) {
+// campaign with one item per (product, placement). A locked CPC is stored per item. districtCodes
+// targets the campaign to shopper districts (empty = every district).
+func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int64, districtCodes []string, items []NewItem) (Order, error) {
 	if r.pool == nil {
 		return Order{}, fmt.Errorf("ads: database not configured")
 	}
@@ -651,6 +661,7 @@ func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int
 	if len(items) > 20 {
 		items = items[:20]
 	}
+	codes := normalizeDistricts(districtCodes)
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Order{}, err
@@ -669,10 +680,28 @@ func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int
 		return Order{}, ErrWalletEmpty
 	}
 
+	// District targeting is limited to the seller's own district (migration 0047): a seller with
+	// no district_code set cannot target; otherwise every listed code must match their own.
+	if len(codes) > 0 {
+		var sellerDistrict string
+		if err := tx.QueryRow(ctx,
+			`select coalesce(district_code,'') from sellers.sellers where seller_id = $1 for update`, sellerID).Scan(&sellerDistrict); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Order{}, ErrProductNotOwned
+			}
+			return Order{}, err
+		}
+		for _, c := range codes {
+			if sellerDistrict == "" || c != sellerDistrict {
+				return Order{}, ErrDistrictNotAllowed
+			}
+		}
+	}
+
 	orderID := "ad-ord-" + shortID()
 	if _, err := tx.Exec(ctx, `
-		insert into ads.ad_orders (order_id, seller_id, budget_paisa, status)
-		values ($1, $2, $3, 'ACTIVE')`, orderID, sellerID, budgetPaisa); err != nil {
+		insert into ads.ad_orders (order_id, seller_id, budget_paisa, district_codes, status)
+		values ($1, $2, $3, $4, 'ACTIVE')`, orderID, sellerID, budgetPaisa, codes); err != nil {
 		return Order{}, err
 	}
 
@@ -719,7 +748,7 @@ func (r *Repo) ListOrders(ctx context.Context, sellerID string) ([]Order, error)
 		return nil, fmt.Errorf("ads: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, `
-		select order_id, seller_id, status::text, budget_paisa, spent_paisa, created_at
+		select order_id, seller_id, status::text, budget_paisa, spent_paisa, district_codes, created_at
 		  from ads.ad_orders
 		 where ($1 = '' or seller_id = $1)
 		 order by created_at desc
@@ -732,7 +761,7 @@ func (r *Repo) ListOrders(ctx context.Context, sellerID string) ([]Order, error)
 	for rows.Next() {
 		var o Order
 		var created time.Time
-		if err := rows.Scan(&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &created); err != nil {
+		if err := rows.Scan(&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &o.DistrictCodes, &created); err != nil {
 			return nil, err
 		}
 		o.CreatedAt = created.UTC().Format(time.RFC3339)
@@ -766,9 +795,9 @@ func (r *Repo) OrderByID(ctx context.Context, orderID string) (Order, error) {
 	var o Order
 	var created time.Time
 	err := r.pool.QueryRow(ctx, `
-		select order_id, seller_id, status::text, budget_paisa, spent_paisa, created_at
+		select order_id, seller_id, status::text, budget_paisa, spent_paisa, district_codes, created_at
 		  from ads.ad_orders where order_id = $1`, orderID).Scan(
-		&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &created)
+		&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &o.DistrictCodes, &created)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Order{}, ErrNotFound
@@ -850,6 +879,28 @@ func shortID() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// normalizeDistricts trims, upper-cases, de-duplicates and caps district codes; nil when empty
+// (stored as '{}' = every district).
+func normalizeDistricts(codes []string) []string {
+	if len(codes) > 12 {
+		codes = codes[:12]
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(codes))
+	for _, c := range codes {
+		c = strings.ToUpper(strings.TrimSpace(c))
+		if c == "" || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return []string{}
+	}
+	return out
 }
 
 func nullIfEmpty(v string) any {

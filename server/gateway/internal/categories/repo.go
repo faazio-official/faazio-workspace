@@ -21,11 +21,14 @@ import (
 
 // Category is one taxonomy.categories row.
 type Category struct {
-	ID             string  `json:"id"`
-	App            string  `json:"app"`
-	Name           string  `json:"name"`
-	Slug           string  `json:"slug"`
-	IconURL        string  `json:"iconUrl,omitempty"`
+	ID      string `json:"id"`
+	App     string `json:"app"`
+	Name    string `json:"name"`
+	Slug    string `json:"slug"`
+	IconURL string `json:"iconUrl,omitempty"`
+	// RailImageURL is the cropped 1:1 tile art for the sub-app category rail (0167). Empty on every
+	// row until the superadmin uploads one; the app then falls back to IconURL.
+	RailImageURL   string  `json:"railImageUrl,omitempty"`
 	ParentID       *string `json:"parentId"`
 	SearchQuery    string  `json:"searchQuery,omitempty"`
 	IsActive       bool    `json:"isActive"`
@@ -91,6 +94,7 @@ type Input struct {
 	Name           string  `json:"name"`
 	Slug           string  `json:"slug"`
 	IconURL        string  `json:"iconUrl"`
+	RailImageURL   string  `json:"railImageUrl"`
 	ParentID       *string `json:"parentId"`
 	SearchQuery    string  `json:"searchQuery"`
 	SortOrder      int64   `json:"sortOrder"`
@@ -180,7 +184,7 @@ const gstSelect = `coalesce((select g.gst_rate_pct from tax.category_gst_rates g
    join tax.gst_rate_categories r on r.id = g.gst_rate_category_id
    where g.category_id = taxonomy.categories.id), '')`
 
-const rowSelect = `select id, app::text, name, slug, coalesce(icon_url, ''),
+const rowSelect = `select id, app::text, name, slug, coalesce(icon_url, ''), coalesce(rail_image_url, ''),
 	parent_id, coalesce(search_query, ''), is_active, show_on_home_rail, sort_order,
 	created_at::text, updated_at::text, created_by, coalesce(updated_by, ''),
 	coalesce(name_ta, ''), coalesce(price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `,
@@ -191,7 +195,7 @@ const rowSelect = `select id, app::text, name, slug, coalesce(icon_url, ''),
 func scanCategory(row pgx.Row) (Category, error) {
 	var c Category
 	var deletedAt *time.Time
-	err := row.Scan(&c.ID, &c.App, &c.Name, &c.Slug, &c.IconURL,
+	err := row.Scan(&c.ID, &c.App, &c.Name, &c.Slug, &c.IconURL, &c.RailImageURL,
 		&c.ParentID, &c.SearchQuery, &c.IsActive, &c.ShowOnHomeRail, &c.SortOrder,
 		&c.CreatedAt, &c.UpdatedAt, &c.CreatedBy, &c.UpdatedBy, &c.NameTA, &c.PriceTierSet,
 		&c.HeaderLabels, &c.GSTRatePct, &c.GSTRateCategoryID, &c.GSTRateCategoryName,
@@ -308,10 +312,10 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 
 	if _, err := tx.Exec(ctx, `
 		insert into taxonomy.categories
-		  (id, app, name, slug, icon_url, parent_id, search_query, is_active,
+		  (id, app, name, slug, icon_url, rail_image_url, parent_id, search_query, is_active,
 		   show_on_home_rail, sort_order, created_by, updated_by, name_ta)
-		values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12)`,
-		id, in.App, in.Name, slug, nullStr(in.IconURL),
+		values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)`,
+		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
 		in.ParentID, nullStr(in.SearchQuery), active, showOnRail, in.SortOrder, actor,
 		strings.TrimSpace(in.NameTA)); err != nil {
 		if isUniqueViolation(err) {
@@ -384,16 +388,17 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		       name = $3,
 		       slug = $4,
 		       icon_url = $5,
-		       parent_id = $6,
-		       search_query = $7,
-		       is_active = coalesce($8, is_active),
-		       show_on_home_rail = $9,
-		       sort_order = $10,
-		       updated_by = $11,
-		       name_ta = $12,
+		       rail_image_url = $6,
+		       parent_id = $7,
+		       search_query = $8,
+		       is_active = coalesce($9, is_active),
+		       show_on_home_rail = $10,
+		       sort_order = $11,
+		       updated_by = $12,
+		       name_ta = $13,
 		       updated_at = now()
 		 where id = $1`,
-		id, in.App, in.Name, slug, nullStr(in.IconURL),
+		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
 		parentID, nullStr(in.SearchQuery), in.IsActive, showOnRail, in.SortOrder, actor,
 		strings.TrimSpace(in.NameTA))
 	if err != nil {

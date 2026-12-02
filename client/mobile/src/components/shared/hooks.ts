@@ -3,15 +3,12 @@ import { useCartStore } from '@/state/cartStore';
 import type { Product } from '@data/types';
 
 /**
- * Quantity of one cart line as a primitive subscription. Because the selector returns a number,
- * a card that renders one product re-renders only when *that* line's quantity changes — a tap on
- * one card no longer repaints every other card in the feed.
+ * Quantity of one cart line as a primitive subscription. The store keeps an O(1) `qtyById` index,
+ * so a feed of N cards costs N map lookups per cart write instead of N linear scans — and a tap on
+ * one card re-renders only that line.
  */
 export function useCartLineQuantity(productId: string): number {
-  return useCartStore((s) => {
-    const line = s.cart.find((i) => i.id === productId);
-    return line ? line.quantity : 0;
-  });
+  return useCartStore((s) => s.qtyById[productId] ?? 0);
 }
 
 /**

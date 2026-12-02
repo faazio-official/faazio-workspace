@@ -31,9 +31,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
+import { Switch } from "@/components/ui/switch";
 import {
+  updateStoreCustomerVisibility,
   updateVendorPlatformFee,
   type SellerLedger,
+  type SellerLedgerStore,
 } from "@/lib/api";
 
 /** Daily · weekly · monthly order windows, all rolling IST days the gateway counts. */
@@ -68,6 +71,7 @@ export default function SellerLedgerPage() {
   const [feeStore, setFeeStore] = useState<{ storeId: string; shopName: string } | null>(null);
   const [feeInput, setFeeInput] = useState("");
   const [savingFee, setSavingFee] = useState(false);
+  const [visibilityBusy, setVisibilityBusy] = useState<string | null>(null);
 
   const products = useMemo(() => {
     if (!ledger) return [];
@@ -116,6 +120,30 @@ export default function SellerLedgerPage() {
       setSavingFee(false);
     }
   }, [feeInput, feeStore, id, refresh]);
+
+  const setCustomerVisibility = useCallback(
+    async (store: SellerLedgerStore, visible: boolean) => {
+      setVisibilityBusy(store.storeId);
+      try {
+        // One switch governs the whole customer-facing identity: the seller name and the
+        // registered address move together so a shopper never sees a half-hidden shop.
+        await updateStoreCustomerVisibility(store.storeId, visible, visible);
+        toast.success(
+          visible
+            ? `${store.shopName} is visible in the customer app`
+            : `${store.shopName} now shows as “Faazio store” with no address`,
+        );
+        await refresh();
+      } catch (err) {
+        toast.error("Could not update customer visibility", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setVisibilityBusy(null);
+      }
+    },
+    [refresh],
+  );
 
   const title = ledger?.sellerName ?? (loading ? "Seller ledger" : "Seller not found");
   const shop = ledger?.shopName ?? "";
@@ -209,6 +237,66 @@ export default function SellerLedgerPage() {
               description="Widen the window to see the seller's daily orders and gross sales."
             />
           )}
+        </DataShell>
+      </SectionCard>
+
+      <SectionCard
+        title="Customer visibility"
+        description="Show this seller's name and registered address in the Mart, Food and Pharma customer app. Switched off, shoppers see “Faazio store” with no address."
+        bodyClassName="p-0"
+      >
+        <DataShell
+          loading={loading}
+          error={error}
+          isEmpty={(ledger?.stores.length ?? 0) === 0}
+          empty={
+            <EmptyState
+              title="No stores on this seller"
+              description="A store appears here once the seller's shop is approved."
+            />
+          }
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Store</TableHead>
+                <TableHead>Customer sees</TableHead>
+                <TableHead className="text-right">Show name &amp; address</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(ledger?.stores ?? []).map((store) => {
+                // Either flag off means the shopper never gets the seller identity.
+                const visible = store.showSellerName !== false && store.showAddress !== false;
+                return (
+                  <TableRow key={store.storeId}>
+                    <TableCell className="text-[13px]">{store.shopName}</TableCell>
+                    <TableCell className="text-[12px] text-muted-foreground">
+                      {visible ? (
+                        <span>
+                          {store.shopName}
+                          <span className="block text-[11px]">Registered address shown</span>
+                        </span>
+                      ) : (
+                        <span>
+                          Faazio store
+                          <span className="block text-[11px]">Address hidden</span>
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Switch
+                        checked={visible}
+                        disabled={visibilityBusy === store.storeId}
+                        aria-label={`Show ${store.shopName} name and address to customers`}
+                        onCheckedChange={(checked) => void setCustomerVisibility(store, checked)}
+                      />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </DataShell>
       </SectionCard>
 

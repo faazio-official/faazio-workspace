@@ -26,9 +26,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
+import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
-import { setSellerStatus } from "@/lib/api";
+import { setSellerStatus, updateStoreCustomerVisibility } from "@/lib/api";
 import { usePortalLoading, useSellers } from "@/lib/api/hooks";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
@@ -40,6 +41,7 @@ function SuperSellers() {
   const [status, setStatus] = useState<SellerStatus | "ALL">("ALL");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [visibilityBusy, setVisibilityBusy] = useState<string | null>(null);
   // The one-time login minted by an activation. It exists only in this response, so it is held here
   // until the admin dismisses the sheet — closing it really does end the chance to share it.
   const [issued, setIssued] = useState<{
@@ -98,6 +100,27 @@ function SuperSellers() {
     }
   };
 
+  const setVisibility = async (seller: SellerRecord, visible: boolean) => {
+    if (!seller.storeId) return;
+    setVisibilityBusy(seller.sellerId);
+    try {
+      // The seller name and registered address are one customer-facing identity: both follow the
+      // same switch so the app never shows a half-hidden shop.
+      await updateStoreCustomerVisibility(seller.storeId, visible, visible);
+      toast.success(
+        visible
+          ? `${seller.shopName} is visible in the customer app`
+          : `${seller.shopName} now shows as “Faazio store” with no address`,
+      );
+    } catch (err) {
+      toast.error("Could not update customer visibility", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setVisibilityBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -137,9 +160,10 @@ function SuperSellers() {
                 <TableHead>Business</TableHead>
                 <TableHead>District</TableHead>
                 <TableHead>Vendors</TableHead>
-                                <TableHead>Applied</TableHead>
+                <TableHead>Applied</TableHead>
                 <TableHead className="text-right">Rating</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead className="text-right">Customer view</TableHead>
                 <TableHead className="text-right">
                   <span className="inline-flex items-center gap-1.5">
                     Override
@@ -177,6 +201,18 @@ function SuperSellers() {
                   <TableCell className="num text-right">{seller.rating.toFixed(1)}</TableCell>
                   <TableCell>
                     <StatusPill status={seller.status} />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {seller.status === "ACTIVE" && seller.storeId ? (
+                      <Switch
+                        checked={seller.showSellerName !== false && seller.showAddress !== false}
+                        disabled={visibilityBusy === seller.sellerId}
+                        aria-label={`Show ${seller.shopName} name and address to customers`}
+                        onCheckedChange={(checked) => void setVisibility(seller, checked)}
+                      />
+                    ) : (
+                      <span className="text-[12px] text-muted-foreground">—</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">

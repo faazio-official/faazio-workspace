@@ -13,6 +13,8 @@ import {
 import { Slider } from "@/components/ui/slider";
 import {
   POSTER_ASPECT,
+  POSTER_HEIGHT,
+  POSTER_WIDTH,
   clampPosterOffset,
   posterCoverScale,
   posterCropRect,
@@ -34,6 +36,14 @@ interface Props {
   busy: boolean;
   onCancel: () => void;
   onApply: (cropped: File) => void | Promise<void>;
+  /**
+   * Frame shape and encoded size. Defaults are the hero poster (7:2 → 1600×457). The Mart category
+   * rail passes a square (1:1 → 512×512) so tile art is authored with exactly the same cropper.
+   */
+  aspect?: number;
+  output?: { width: number; height: number };
+  /** Sentence after "slide to zoom." in the dialog copy. */
+  frameHint?: string;
 }
 
 const MIN_ZOOM = 1;
@@ -44,7 +54,16 @@ const MAX_ZOOM = 4;
  * an arbitrary shape — they only drag the picture to reposition it and slide/wheel to zoom it in or
  * out inside that frame. On apply the visible region is re-rendered to `POSTER_WIDTH×POSTER_HEIGHT`.
  */
-export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) {
+export function PosterCropper({
+  open,
+  source,
+  busy,
+  onCancel,
+  onApply,
+  aspect = POSTER_ASPECT,
+  output = { width: POSTER_WIDTH, height: POSTER_HEIGHT },
+  frameHint = "The frame is locked to 7:2 — the exact shape the customer hero draws.",
+}: Props) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const frameObserver = useRef<ResizeObserver | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -187,6 +206,8 @@ export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) 
         image,
         posterCropRect(frame, resolved, scale),
         source.file,
+        0.92,
+        output,
       );
       await onApply(cropped);
     } catch (err) {
@@ -210,8 +231,7 @@ export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) 
         <DialogHeader>
           <DialogTitle>Position the poster</DialogTitle>
           <DialogDescription>
-            Drag the picture to move it and slide to zoom. The frame is locked to 7:2 — the exact
-            shape it takes at the top of the app — so only what sits inside it is uploaded.
+            Drag the picture to move it and slide to zoom. {frameHint}
           </DialogDescription>
         </DialogHeader>
 
@@ -235,7 +255,7 @@ export function PosterCropper({ open, source, busy, onCancel, onApply }: Props) 
             event.preventDefault();
           }}
           className="relative w-full cursor-move touch-none select-none overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          style={{ aspectRatio: `${POSTER_ASPECT}` }}
+          style={{ aspectRatio: `${aspect}` }}
         >
           {source ? (
             <img

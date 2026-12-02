@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  consumePrefetchedData,
+  invalidateRouteData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import { fetchPharmaFeed, type PharmaFeed } from '../services/pharmaService';
+
+const FEED_KEY = ROUTE_PREFETCH_KEYS.pharmaFeed;
 
 export interface PharmaFeedState {
   feed: PharmaFeed | null;
@@ -15,13 +23,17 @@ export interface PharmaFeedState {
  * stops the spinner — it never blanks or invents data.
  */
 export function usePharmaFeed(): PharmaFeedState {
-  const [feed, setFeed] = useState<PharmaFeed | null>(null);
+  // Seed from the tap-time prefetch so a warm route renders without a second read.
+  const [feed, setFeed] = useState<PharmaFeed | null>(
+    () => consumePrefetchedData<PharmaFeed>(FEED_KEY) ?? null,
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     let active = true;
-    fetchPharmaFeed()
+    if (nonce > 0) invalidateRouteData(FEED_KEY);
+    prefetchRouteData(FEED_KEY, () => fetchPharmaFeed())
       .then((data) => {
         if (active) setFeed(data);
       })

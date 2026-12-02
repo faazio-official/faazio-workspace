@@ -1,15 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, TouchableOpacity } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Minus, Plus } from 'lucide-react-native';
 import { ms } from '@/utils/responsive';
-import { DURATION, RE_EASE_ENTRANCE, RE_EASE_MOVE, SCALE } from '@/theme/motion';
+import { DURATION, RE_EASE_ENTRANCE, RE_EASE_MOVE } from '@/theme/motion';
 import { neutral } from '@/theme/brandTokens';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import AppText from '@/components/AppText';
@@ -47,7 +42,12 @@ export interface AddToCartControlProps {
  * `− qty +` stepper the moment the line exists. Both states share one fixed
  * footprint, so the price row never reflows; the swap is a cross-fade + scale on
  * the entrance curve (docs/UI_DESIGN_SYSTEM.md §3 Pass 9) and reduce-motion
- * flips it instantly. The qty change gets one short success pulse, never a loop.
+ * flips it instantly.
+ *
+ * Performance contract: this component mounts once per card, so it registers exactly one shared
+ * value (`progress`) and two animated styles. Touch feedback is `TouchableOpacity`'s native opacity
+ * rather than a per-card press worklet, and there is no idle pulse — both used to add two more
+ * shared values and two more styles per card on the UI thread.
  */
 export function AddToCartControl({
   quantity,
@@ -76,12 +76,7 @@ export function AddToCartControl({
   const radius = ms(8);
 
   const progress = useSharedValue(expanded ? 1 : 0);
-  const pulse = useSharedValue(1);
-  // Touch-down acknowledgement lives on the UI thread, so the pill reacts on the
-  // frame the finger lands — before the cart store re-renders the feed.
-  const press = useSharedValue(1);
   const firstRender = useRef(true);
-  const previousQty = useRef(quantity);
 
   useEffect(() => {
     if (firstRender.current) {
@@ -99,23 +94,6 @@ export function AddToCartControl({
     });
   }, [expanded, reduceMotion, progress]);
 
-  useEffect(() => {
-    if (previousQty.current === quantity) return;
-    const previous = previousQty.current;
-    previousQty.current = quantity;
-    // The first add already animates the whole pill into the stepper; the pulse is
-    // only for subsequent +/- taps so the two entrances never fight.
-    if (reduceMotion || quantity <= 0 || previous === 0) {
-      pulse.value = 1;
-      return;
-    }
-    pulse.value = 1;
-    pulse.value = withSequence(
-      withTiming(SCALE.knob, { duration: DURATION.fast, easing: RE_EASE_MOVE }),
-      withTiming(1, { duration: DURATION.move, easing: RE_EASE_ENTRANCE }),
-    );
-  }, [quantity, reduceMotion, pulse]);
-
   const addStyle = useAnimatedStyle(() => ({
     opacity: 1 - progress.value,
     transform: [{ scale: 1 - 0.1 * progress.value }],
@@ -126,28 +104,13 @@ export function AddToCartControl({
     transform: [{ scale: 0.9 + 0.1 * progress.value }],
   }));
 
-  const qtyStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulse.value }],
-  }));
-
-  const pressStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: press.value }],
-  }));
-
-  const handlePressIn = () => {
-    press.value = reduceMotion ? SCALE.press : withTiming(SCALE.press, { duration: DURATION.press });
-  };
-  const handlePressOut = () => {
-    press.value = reduceMotion ? 1 : withTiming(1, { duration: DURATION.press });
-  };
-
   const solid = variant === 'solid';
   const stepAccent = addedAccent ?? accent;
   const addTextColor = solid ? onAccent : accent;
   const stepColor = solid ? onAccent : stepAccent;
 
   return (
-    <Animated.View style={[styles.container, { width: stepWidth, height }, pressStyle, style]}>
+    <Animated.View style={[styles.container, { width: stepWidth, height }, style]}>
       <Animated.View
         pointerEvents={expanded ? 'none' : 'auto'}
         accessibilityElementsHidden={expanded}
@@ -167,8 +130,6 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.fillCenter}
           onPress={onAdd}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
           disabled={disabled}
           activeOpacity={0.85}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -203,9 +164,8 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onDecrement}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
           disabled={disabled || !onDecrement}
+          activeOpacity={0.7}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={`Remove one ${label}`}
@@ -214,18 +174,15 @@ export function AddToCartControl({
           <Minus size={iconSize} color={stepColor} strokeWidth={2.6} />
         </TouchableOpacity>
 
-        <Animated.View style={qtyStyle}>
-          <AppText style={[styles.qty, { fontSize: compact ? ms(12) : ms(13), color: stepColor }]}>
-            {quantity > 0 ? quantity : 1}
-          </AppText>
-        </Animated.View>
+        <AppText style={[styles.qty, { fontSize: compact ? ms(12) : ms(13), color: stepColor }]}>
+          {quantity > 0 ? quantity : 1}
+        </AppText>
 
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onIncrement}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
           disabled={disabled || !onIncrement}
+          activeOpacity={0.7}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={`Add one more ${label}`}

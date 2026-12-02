@@ -3,9 +3,15 @@ import { StyleSheet, View, TouchableOpacity } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import SubAppWrapper from '@/components/SubAppWrapper';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { useCartStore, type CartItem } from '@/state/cartStore';
+import { useCartStore } from '@/state/cartStore';
 import type { RootStackParamList } from '@/navigation/types';
-import { parentRamp } from '@/theme/brandTokens';
+import { parentRamp, neutral } from '@/theme/brandTokens';
+import { useAfterInteractions } from '@/hooks/useAfterInteractions';
+import { useRoutePrefetchReady } from '@/hooks/useRoutePrefetchReady';
+import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
+import MartHomeSkeleton from '@/features/ecommerce/components/skeletons/MartHomeSkeleton';
+import PharmaHomeSkeleton from '@/features/pharma/components/skeletons/PharmaHomeSkeleton';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
 
@@ -14,26 +20,25 @@ type Props = NativeStackScreenProps<RootStackParamList, 'SubApp'>;
 export function SubAppScreen({ navigation, route }: Props) {
   const subAppId = route.params?.subAppId;
   const initialVendorStoreId = route.params?.initialVendorStoreId;
-  const cartItems = useCartStore((s) => s.cart);
+  // Actions only — subscribing to `s.cart` here used to re-render the whole sub-app feed on every
+  // add. Action refs are stable in zustand, so this screen no longer re-renders on cart writes.
   const addToCart = useCartStore((s) => s.addToCart);
   const storeUpdateQuantity = useCartStore((s) => s.updateQuantity);
-  const replaceCart = useCartStore((s) => s.replaceCart);
 
   const updateCartQuantity = useCallback(
     (id: string, delta: number) => storeUpdateQuantity(id, delta),
     [storeUpdateQuantity]
   );
 
-  const setCartItems = useCallback(
-    (action: CartItem[] | ((prev: CartItem[]) => CartItem[])) => {
-      if (typeof action === 'function') {
-        const prev = useCartStore.getState().cart;
-        replaceCart(action(prev));
-      } else {
-        replaceCart(action);
-      }
-    },
-    [replaceCart]
+  const goBack = useCallback(() => navigation.goBack(), [navigation]);
+  const settled = useAfterInteractions();
+  // The sector tap warmed this feed at t = 0ms; the loader lifts the moment that read settles.
+  const feedReady = useRoutePrefetchReady(
+    subAppId === 'FA_MART'
+      ? ROUTE_PREFETCH_KEYS.martFeed
+      : subAppId === 'PHARMA'
+        ? ROUTE_PREFETCH_KEYS.pharmaFeed
+        : undefined,
   );
 
   // A launcher passing an unknown/absent id must not blank the whole app.
@@ -47,7 +52,7 @@ export function SubAppScreen({ navigation, route }: Props) {
         <AppText style={styles.fallbackSub}>This section couldn&apos;t be opened.</AppText>
         <TouchableOpacity
           style={styles.fallbackBtn}
-          onPress={() => navigation.goBack()}
+          onPress={goBack}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -60,31 +65,39 @@ export function SubAppScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.container}>
-      <ErrorBoundary
-        scope="SubApp"
-        onReset={() => navigation.reset({ index: 0, routes: [{ name: 'MainTabs' }] })}
+      <RouteTransitionGate
+        isReady={settled && feedReady}
+        variant={subAppId === 'PHARMA' ? 'pharma' : 'mart'}
+        skeleton={
+          subAppId === 'PHARMA' ? <PharmaHomeSkeleton /> : <MartHomeSkeleton />
+        }
       >
-        <SubAppWrapper
-          subAppId={subAppId}
-          initialVendorStoreId={initialVendorStoreId}
-          onExit={() => navigation.goBack()}
-          addToCart={addToCart}
-          cartItems={cartItems}
-          setCartItems={setCartItems}
-          updateCartQuantity={updateCartQuantity}
-          onProductClick={(product) => navigation.navigate('ProductDetail', { product })}
-          onSearchPress={(query) => navigation.navigate('Search', { subApp: subAppId, initialQuery: query })}
-          onCartPress={() =>
-            navigation.navigate('Cart', subAppId === 'FA_MART' ? { app: 'MART' } : { app: 'PHARMA' })
-          }
-        />
-      </ErrorBoundary>
+        {settled ? (
+          <ErrorBoundary
+            scope="SubApp"
+            onReset={() => navigation.reset({ index: 0, routes: [{ name: 'MainTabs' }] })}
+          >
+            <SubAppWrapper
+              subAppId={subAppId}
+              initialVendorStoreId={initialVendorStoreId}
+              onExit={goBack}
+              addToCart={addToCart}
+              updateCartQuantity={updateCartQuantity}
+              onProductClick={(product) => navigation.navigate('ProductDetail', { product })}
+              onSearchPress={(query) => navigation.navigate('Search', { subApp: subAppId, initialQuery: query })}
+              onCartPress={() =>
+                navigation.navigate('Cart', subAppId === 'FA_MART' ? { app: 'MART' } : { app: 'PHARMA' })
+              }
+            />
+          </ErrorBoundary>
+        ) : null}
+      </RouteTransitionGate>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff' },
+  container: { flex: 1, backgroundColor: neutral.card },
   fallback: {
     flex: 1,
     alignItems: 'center',

@@ -69,6 +69,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
 		g.Get("/seller/stores", h.sellerStores)
+		g.Put("/admin/seller-stores/{id}/customer-visibility", h.setCustomerVisibility)
 		// Vendor (shop) creation + edits. Commercial fields (fee/category/FSSAI) are per vendor.
 		g.Post("/seller/stores", h.createStore)
 		g.Put("/seller/stores/{id}", h.updateStore)
@@ -201,6 +202,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
 		return
 	}
+	// ByID also serves the internal dispatch path, which needs the real pickup identity, so the
+	// customer-visibility rule is applied here rather than in the repo.
+	applyCustomerStoreView(&store)
 	if !authed {
 		redactStore(&store)
 		h.cache.SetJSON(r.Context(), cache.Store(id), store, cache.TTLStore)
@@ -329,6 +333,42 @@ func (h *Handler) venue(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, v)
 }
 
+func (h *Handler) setCustomerVisibility(w http.ResponseWriter, r *http.Request) {
+	if auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "super admin access required")
+		return
+	}
+	var body struct {
+		ShowSellerName *bool `json:"showSellerName"`
+		ShowAddress    *bool `json:"showAddress"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.ShowSellerName == nil || body.ShowAddress == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "both customer visibility settings are required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	store, ok, err := h.repo.SetCustomerVisibility(r.Context(), id, *body.ShowSellerName, *body.ShowAddress)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "vendor not found")
+		return
+	}
+	h.cache.Del(r.Context(), cache.Store(id), cache.StoreProducts(id), cache.Venue(id), cache.Menu(id))
+	h.cache.DelPrefix(r.Context(), "faazio:v1:directory:venues:")
+	h.cache.DelPrefix(r.Context(), "faazio:v1:gateway:sdui:")
+	h.cache.DelPrefix(r.Context(), "faazio:v1:search:")
+	// The name/address are embedded in cached geo reads and product detail rows too; a rare admin
+	// toggle may purge broadly rather than leave a stale seller name up for a full TTL.
+	h.cache.DelPrefix(r.Context(), "faazio:v1:geo:nearby:stores:")
+	h.cache.DelPrefix(r.Context(), "faazio:v1:geo:nearby:products:")
+	h.cache.DelPrefix(r.Context(), "faazio:v1:catalog:product:")
+	h.log(r, "directory.stores", "STORE_CUSTOMER_VISIBILITY_UPDATE", id)
+	httpx.JSON(w, http.StatusOK, store)
+}
+
 func (h *Handler) sellerStores(w http.ResponseWriter, r *http.Request) {
 	sellerID, district, ok := managementScope(r)
 	if !ok {
@@ -347,14 +387,14 @@ func (h *Handler) sellerStores(w http.ResponseWriter, r *http.Request) {
 }
 
 type vendorRequest struct {
-	Name               string   `json:"name"`
-	NameTA             *string  `json:"nameTa"`
-	DescTA             *string  `json:"descTa"`
-	App                string   `json:"app"`
-	StateCode          string   `json:"stateCode"`
-	SellerID           string   `json:"sellerId"`
-	Address            string   `json:"address"`
-	Phone              string   `json:"phone"`
+	Name      string  `json:"name"`
+	NameTA    *string `json:"nameTa"`
+	DescTA    *string `json:"descTa"`
+	App       string  `json:"app"`
+	StateCode string  `json:"stateCode"`
+	SellerID  string  `json:"sellerId"`
+	Address   string  `json:"address"`
+	Phone     string  `json:"phone"`
 	// Hours is accepted for an older portal but ignored: the gateway derives the display string from
 	// openTime/closeTime (0155) so the copy can never disagree with the enforced window.
 	Hours              string   `json:"hours"`
@@ -513,7 +553,7 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 	}
 	store, err := h.repo.CreateStore(r.Context(), sellerID, stateCode, VendorInput{
 		Name: req.Name, NameTA: trimOpt(req.NameTA), DescTA: trimOpt(req.DescTA),
-		App: req.App, Address: req.Address, Phone: req.Phone, 
+		App: req.App, Address: req.Address, Phone: req.Phone,
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: req.FSSAINumber,
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),
@@ -640,7 +680,7 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 	}
 	store, ok, err := h.repo.UpdateStore(r.Context(), id, sellerID, district, VendorInput{
 		Name: req.Name, NameTA: trimOpt(req.NameTA), DescTA: trimOpt(req.DescTA),
-		Address: req.Address, Phone: req.Phone, 
+		Address: req.Address, Phone: req.Phone,
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: strings.TrimSpace(req.FSSAINumber),
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),

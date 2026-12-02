@@ -145,7 +145,14 @@ export function AppNavigator() {
     >
       <Suspense fallback={<SplashFallback />}>
           <Stack.Navigator
-            screenOptions={{ headerShown: false }}
+            screenOptions={{
+              headerShown: false,
+              // A pushed screen under the top one keeps mounting/animating worklets without this.
+              freezeOnBlur: true,
+              // Android's native fade is the lightest transition; the default slide re-rasterises a
+              // full-screen snapshot per push, which is what stutters on a heavy feed underneath.
+              animation: 'fade',
+            }}
             initialRouteName={initialRouteName}
           >
             <Stack.Screen name="Onboarding" component={OnboardingScreen} />

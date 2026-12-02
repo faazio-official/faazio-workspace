@@ -27,6 +27,12 @@
    results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Food category chips use the
    separate `FoodCategoryDrillIn` (leaf chips + dish FTS results).
 4. Store tap → `VendorDetails`; `getStore` + `getStoreProducts` load the store profile and catalog.
+   Mart's nearby-vendors rail and **Add** on a Mart card both open the in-wrapper `VendorProfileView`
+   drill-in instead (2026-12-02): `FaMartScreen.openVendorProfile(storeId)` takes the store from the
+   feed's `localVendors` and calls the wrapper's `onVendorPress` so the chrome/cart scope follow; a
+   store outside that rail pushes `VendorDetails` immediately, after `warmVendor(storeId)` prefetches
+   its store row and inventory so the pushed page renders populated.
+   Back from the drill-in returns to the feed (or the search results it was opened over).
    Store rating renders through `formatRating(store.rating)` (1 dp) — the gateway already rounds the
    value; no raw float is printed. The Mart in-wrapper drill-in (`VendorProfileView`) renders the same
    profile. **Neither surface carries an ad band** since `STORE_TOP` was removed (2026-11-29).
@@ -35,6 +41,12 @@
    The `VendorDetails` search page, `DealsLanding` `martEssentials` grid, vendor drill-in **All
    Products** grid, and Mart homepage rails (Deals of the Day, Daily Essentials, Sponsored Showcase)
    use the 4-up Mart grid (`MART_GRID_COLUMNS` / `MART_GRID_CARD_WIDTH`).
+4a. Customer-facing store identity is server-controlled (migration `0169`): when a Super Admin turns
+   a store's **Customer visibility** off in the seller ledger, every list card and detail read above
+   returns **"Faazio store"** as the store/restaurant name and omits the registered address; the
+   Food/Venue feed (`GET /stores`, `GET /venues`) and `getStore` all apply the same rule. The app
+   renders the server value as-is — it never re-substitutes the real name from a local fixture.
+
 4b. Menu (restaurant profile): the horizontal category chip rail is gone. The page lists the menu as
    cuisine sections — title, dish count, then that section's dish rows — and a black **Menu** disc
    pinned bottom-right above the cart pill opens `MenuJumpSheet`: header X, a search box over the

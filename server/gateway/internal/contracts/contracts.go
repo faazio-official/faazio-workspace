@@ -58,6 +58,9 @@ type BloodRequest struct {
 	PostedAt       string `json:"postedAt"`
 	PostedHoursAgo int64  `json:"postedHoursAgo"`
 	ExpiresAt      string `json:"expiresAt,omitempty"`
+	// ExpiresInDays is the requester's chosen shelf life (1, 2, 5 or 7; 0 = legacy 14-day default).
+	// Only read on create — the persisted row carries ExpiresAt.
+	ExpiresInDays int64 `json:"expiresInDays,omitempty"`
 }
 
 // DonorMatch is a blood.match_requests row. Status is pending|accepted|declined|completed;
@@ -162,8 +165,10 @@ type ProductVariant struct {
 type Store struct {
 	ID           string   `json:"id"`
 	App          App      `json:"app"`
-	Name         string   `json:"name"`
-	Categories   []string `json:"categories"`
+	Name           string   `json:"name"`
+	ShowSellerName bool     `json:"showSellerName"`
+	ShowAddress    bool     `json:"showAddress"`
+	Categories     []string `json:"categories"`
 	Rating       float64  `json:"rating"`
 	ReviewsCount *int64   `json:"reviewsCount,omitempty"`
 	DeliveryTime string   `json:"deliveryTime"`
@@ -255,9 +260,11 @@ type MenuDish struct {
 // Venue is a directory.dining_venues row (a pure dining room / food venue). Public list reads use
 // the PII-free projection; address/phone are only present on an authenticated read.
 type Venue struct {
-	ID   string `json:"id"`
-	App  App    `json:"app"`
-	Name string `json:"name"`
+	ID             string `json:"id"`
+	App            App    `json:"app"`
+	Name           string `json:"name"`
+	ShowSellerName bool   `json:"showSellerName"`
+	ShowAddress    bool   `json:"showAddress"`
 	// Tamil display name (0108). Empty means "not translated" → the app falls back to English.
 	NameTA     string   `json:"nameTa,omitempty"`
 	Rating     *float64 `json:"rating,omitempty"`

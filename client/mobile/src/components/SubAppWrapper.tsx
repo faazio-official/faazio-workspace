@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { StyleSheet, View, TouchableOpacity, ScrollView, BackHandler } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +22,6 @@ import { hs, vs, ms, SCREEN_W } from '@/utils/responsive';
 import { FLOATING_NAV, SPACE } from '@/theme/spacing';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { CartItem } from '@/state/cartStore';
 import type { SubAppId } from '@/state/uiStore';
 import type { RootStackParamList } from '@/navigation/types';
 import NavbarHomeShortcut from '@/components/shared/NavbarHomeShortcut';
@@ -31,13 +30,14 @@ import { FaMartScreen } from '../features/ecommerce/FaMartScreen';
 import { PharmaScreen } from '../features/pharma/PharmaScreen';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
+import { warmCategoryDrillIn, warmDeals } from '@/services/routePrefetch';
 import { inScope, scopeCount, type CartScope } from '@/utils/cartScope';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import EnterpriseIcon from '@/components/EnterpriseIcon';
 import SubAppHeader from './shared/SubAppHeader';
 import { subAppHeaderH } from './shared/SubAppHeader';
-import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
+import CategoryImageRail from '@/components/shared/CategoryImageRail';
 import { SduiHeroBand } from '@/components/sdui';
 import { useSduiScreenLayout, selectHeroWidget } from '@/components/sdui';
 import { AppGradient } from '@/components/shared/AppGradient';
@@ -120,14 +120,78 @@ const FALLBACK_SUB_APP_PRESET: SubAppPreset = {
 
 const SUPPORTED_SUB_APPS: readonly string[] = ['FA_MART', 'FOOD', 'PHARMA'];
 
+/**
+ * The sub-app "Basket" fallback tab. It subscribes to the cart itself, so `SubAppWrapper` never
+ * reads the cart array: a tap on one card no longer re-renders the whole sub-app feed.
+ */
+const SubAppBasket = memo(function SubAppBasket({
+  primaryColor,
+  onCheckout,
+}: {
+  primaryColor: string;
+  onCheckout?: () => void;
+}) {
+  const cartItems = useCartStore((s) => s.cart);
+  const updateCartQuantity = useCartStore((s) => s.updateQuantity);
+
+  if (cartItems.length === 0) {
+    return (
+      <View style={styles.basketContainer}>
+        <AppText style={styles.basketTitle}>Your Basket</AppText>
+        <View style={styles.noDataState}>
+          <ShoppingBag size={ms(36)} color="#94a3b8" strokeWidth={1.5} style={{ marginBottom: SPACE.BLOCK }} />
+          <AppText style={styles.noDataTitle}>Your basket is empty</AppText>
+          <AppText style={styles.noDataSub}>Browse products and add them to your basket.</AppText>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.basketContainer}>
+      <AppText style={styles.basketTitle}>Your Basket</AppText>
+      {cartItems.map((item) => (
+        <View key={item.id} style={styles.basketRow}>
+          <View style={styles.basketRowLeft}>
+            <EnterpriseIcon emoji={item.emoji} size={28} variant="square" />
+            <AppText style={styles.basketRowName} numberOfLines={1}>{item.name}</AppText>
+          </View>
+          <View style={styles.basketStepper}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: hs(4), marginRight: hs(4) }}>
+              <IndianRupee size={ms(8)} color="#94a3b8" />
+              <AppText style={styles.basketRowPrice}>{item.price}×{item.quantity}</AppText>
+            </View>
+            <TouchableOpacity onPress={() => updateCartQuantity(item.id, -1)} style={styles.basketStepperBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`Remove one ${item.name}`}>
+              <Minus size={ms(12)} color="#64748b" />
+            </TouchableOpacity>
+            <AppText style={styles.basketStepperText}>{item.quantity}</AppText>
+            <TouchableOpacity onPress={() => updateCartQuantity(item.id, 1)} style={styles.basketStepperBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`Add one more ${item.name}`}>
+              <Plus size={ms(12)} color="#64748b" />
+            </TouchableOpacity>
+          </View>
+        </View>
+      ))}
+      <View style={styles.basketTotalCard}>
+        <View style={styles.basketTotalRow}>
+          <AppText style={styles.basketTotalLabel}>Subtotal</AppText>
+          <AppText style={styles.basketTotalValue}>
+            ₹{cartItems.reduce((s, i) => s + i.price * i.quantity, 0)}
+          </AppText>
+        </View>
+        <TouchableOpacity style={[styles.basketCheckoutBtn, { backgroundColor: primaryColor }]} onPress={onCheckout} activeOpacity={0.8}>
+          <AppText style={styles.basketCheckoutText}>Checkout</AppText>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+});
+
 interface SubAppWrapperProps {
   subAppId: 'FA_MART' | 'FOOD' | 'PHARMA';
   /** If set (Mart), the vendor profile drill-in opens directly on mount. */
   initialVendorStoreId?: string;
   onExit: () => void;
   addToCart: (id: string, name: string, price: number, emoji: string) => void;
-  cartItems: CartItem[];
-  setCartItems: React.Dispatch<React.SetStateAction<CartItem[]>>;
   updateCartQuantity: (id: string, delta: number) => void;
   onProductClick?: (product: any) => void;
   /** Opens the first-class Search screen (Mart/Grocery/Pharma Search tab).
@@ -137,13 +201,11 @@ interface SubAppWrapperProps {
   onCartPress?: () => void;
 }
 
-export default function SubAppWrapper({
+function SubAppWrapper({
   subAppId,
   initialVendorStoreId,
   onExit,
   addToCart,
-  cartItems,
-  setCartItems,
   updateCartQuantity,
   onProductClick,
   onSearchPress,
@@ -152,9 +214,6 @@ export default function SubAppWrapper({
   const [activeTab, setActiveTab] = useState<string>('Home');
   const [searchQuery, setSearchQuery] = useState('');
   const [martVendor, setMartVendor] = useState<StoreProfile | null>(null);
-  // Whether the Mart header category rail has chips — an empty rail (no superadmin-curated
-  // categories) closes its band instead of leaving a blank strip. Optimistic until it settles.
-  const [martRailAvailable, setMartRailAvailable] = useState(true);
   // Measured height of the sub-app header (which now owns the SDUI hero band). The viewport is
   // padded by this so the feed starts below the header; `null` until the first layout pass.
   const [measuredHeaderH, setMeasuredHeaderH] = useState<number | null>(null);
@@ -231,13 +290,15 @@ export default function SubAppWrapper({
 
   const compactHeader = subAppId === 'FA_MART' || subAppId === 'PHARMA';
 
-  // The Mart search header carries the category rail; drop its band when the rail is empty.
-  const subHeaderWithRail = subAppId === 'FA_MART' && martRailAvailable;
+  // The Mart category rail now lives under the hero banner as a stacked image grid (0167), not in
+  // the pinned search header, so the header has no rail band to reserve.
+  const subHeaderWithRail = false;
 
   // The pinned Mart category rail below the searchbar opens the category drill-in
   // page for the tapped main category (same behaviour as the Home hub header's rail).
   const handleRailCategoryPress = useCallback(
     (item: CategoryRailItem) => {
+      warmCategoryDrillIn(item.id, item.app, item.treeApp);
       navigation.navigate('CategoryDrillIn', {
         tabId: item.id,
         title: item.name,
@@ -405,8 +466,6 @@ export default function SubAppWrapper({
       return (
         <PharmaScreen
           addToCart={addToCart}
-          cartItems={cartItems}
-          setCartItems={setCartItems}
           updateCartQuantity={updateCartQuantity}
           onProductClick={onProductClick}
           onSearchPress={onSearchPress}
@@ -414,6 +473,14 @@ export default function SubAppWrapper({
           setActiveTab={setActiveTab}
           searchQuery={searchQuery}
           headerBanner={headerHeroBanner}
+          headerRail={
+            <CategoryImageRail
+              app="PHARMA"
+              categoryApp="PHARMA"
+              title="Shop by health need"
+              onCategoryPress={handleRailCategoryPress}
+            />
+          }
           contentBottomInset={contentBottomInset}
           prescriptionFabBottom={prescriptionFabBottom}
         />
@@ -431,13 +498,21 @@ export default function SubAppWrapper({
               vendor={martVendor}
               onVendorPress={setMartVendor}
               headerBanner={headerHeroBanner}
+              headerRail={
+                <CategoryImageRail
+                  app="FA_MART"
+                  categoryApp="MART"
+                  onCategoryPress={handleRailCategoryPress}
+                />
+              }
               contentBottomInset={contentBottomInset}
-              onViewAllDiscounts={(vendor) =>
+              onViewAllDiscounts={(vendor) => {
+                warmDeals({ mode: 'discounts', storeId: vendor.id });
                 navigation.navigate('DealsLanding', {
                   mode: 'discounts',
                   storeId: vendor.id,
-                })
-              }
+                });
+              }}
             />
           );
         }
@@ -445,53 +520,7 @@ export default function SubAppWrapper({
 
     }
 
-    return (
-      <View style={styles.basketContainer}>
-        <AppText style={styles.basketTitle}>Your Basket</AppText>
-        {cartItems.length === 0 ? (
-          <View style={styles.noDataState}>
-            <ShoppingBag size={ms(36)} color="#94a3b8" strokeWidth={1.5} style={{ marginBottom: SPACE.BLOCK }} />
-            <AppText style={styles.noDataTitle}>Your basket is empty</AppText>
-            <AppText style={styles.noDataSub}>Browse products and add them to your basket.</AppText>
-          </View>
-        ) : (
-          <>
-            {cartItems.map((item) => (
-              <View key={item.id} style={styles.basketRow}>
-                <View style={styles.basketRowLeft}>
-                  <EnterpriseIcon emoji={item.emoji} size={28} variant="square" />
-                  <AppText style={styles.basketRowName} numberOfLines={1}>{item.name}</AppText>
-                </View>
-                <View style={styles.basketStepper}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: hs(4), marginRight: hs(4) }}>
-                    <IndianRupee size={ms(8)} color="#94a3b8" />
-                    <AppText style={styles.basketRowPrice}>{item.price}×{item.quantity}</AppText>
-                  </View>
-                  <TouchableOpacity onPress={() => updateCartQuantity(item.id, -1)} style={styles.basketStepperBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`Remove one ${item.name}`}>
-                    <Minus size={ms(12)} color="#64748b" />
-                  </TouchableOpacity>
-                  <AppText style={styles.basketStepperText}>{item.quantity}</AppText>
-                  <TouchableOpacity onPress={() => updateCartQuantity(item.id, 1)} style={styles.basketStepperBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`Add one more ${item.name}`}>
-                    <Plus size={ms(12)} color="#64748b" />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ))}
-            <View style={styles.basketTotalCard}>
-              <View style={styles.basketTotalRow}>
-                <AppText style={styles.basketTotalLabel}>Subtotal</AppText>
-                <AppText style={styles.basketTotalValue}>
-                  ₹{cartItems.reduce((s, i) => s + i.price * i.quantity, 0)}
-                </AppText>
-              </View>
-              <TouchableOpacity style={[styles.basketCheckoutBtn, { backgroundColor: config.primaryColor }]} onPress={() => onCartPress?.()} activeOpacity={0.8}>
-                <AppText style={styles.basketCheckoutText}>Checkout</AppText>
-              </TouchableOpacity>
-            </View>
-          </>
-        )}
-      </View>
-    );
+    return <SubAppBasket primaryColor={config.primaryColor} onCheckout={onCartPress} />;
   };
 
   return (
@@ -509,15 +538,7 @@ export default function SubAppWrapper({
           hideBrandRow={compactHeader}
           roundedBottom={compactHeader && !heroLive}
           onHeightChange={setMeasuredHeaderH}
-          belowSearchSlot={
-            subAppId === 'FA_MART' ? (
-              <HeaderCategoryRail
-                app="FA_MART"
-                onCategoryPress={handleRailCategoryPress}
-                onAvailabilityChange={setMartRailAvailable}
-              />
-            ) : undefined
-          }
+          belowSearchSlot={undefined}
         />
       )}
 
@@ -599,6 +620,8 @@ export default function SubAppWrapper({
     </View>
   );
 }
+
+export default memo(SubAppWrapper);
 
 const styles = StyleSheet.create({
   container: {

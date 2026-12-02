@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.93 |
-| Date | 1 December 2026 |
+| Version | 1.103 |
+| Date | 2 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -321,8 +321,13 @@ promo the band collapses and the feed starts directly. The **Mart / Food / Pharm
 are shown only while the feed rests near the very top — visibility follows the actual scroll
 position, so returning part-way up the feed never re-shows them. Hide/show is a latched, hysteretic
 toggle (collapses after a small scroll, returns only at the top, each edge animated once via
-`withTiming`), so a slight or held scroll never makes them flicker while their labels and the
-category rail stay pinned.
+`withTiming`), so a slight or held scroll never makes them flicker while their labels stay pinned.
+
+> **No header category rail on Home.** The horizontal category chip rail that used to sit under the
+> search bar (`HeaderCategoryRail`) is not rendered on the Home hub as of now — the pinned header is
+> the location row, the search bar and the Mart / Food / Pharma tiles only. The rail endpoint
+> (`GET /categories/rail`) and the component are kept intact so it can be reinstated; its slot in the
+> header height (`HEADER_RAIL_H`) is no longer added, so the feed starts directly under the sector row.
 
 ```mermaid
 flowchart TD
@@ -332,7 +337,6 @@ flowchart TD
   HOME --> HBELL["Notification bell<br/>top-right of the location row, unread dot"]
   HOME --> HSEARCH["Search bar"]
   HOME --> HSECT["Mart / Food / Pharma<br/>image tiles (below search)"]
-  HOME --> HRAIL["Category chips rail"]
   HOME --> HFEED["Scrolling feed"]
 
   HLOC -->|"Tap"| LOCATION["Pin your delivery point<br/>(map with red balloon)"]
@@ -341,7 +345,6 @@ flowchart TD
   HSECT -->|"Tap Food"| FOOD["Food sub-app"]
   HSECT -->|"Tap Pharma"| PHARMA["Pharma sub-app"]
   HSEARCH -->|"Tap"| SEARCH["Search"]
-  HRAIL -->|"Tap a category"| DRILL["Category drill-in"]
   HFEED -->|"Product card"| PD["Product detail"]
   HFEED -->|"Store card"| VENDOR["Vendor / Medical shop"]
   HFEED -->|"Deal banner"| DEALS["Deals landing"]
@@ -352,7 +355,7 @@ flowchart TD
 | Section | What the shopper sees | Typical tap target |
 |---|---|---|
 | Ad banner | Rotating promotional banners (Home/Mart/Food/Pharma) | Banner → sub-app |
-| Hot brand deals | Brand campaign cards | Campaign → Deals landing |
+| Hot brand deals | Two stacked sponsored ad carousels, no titles — mart + pharma first, food second; mixed across sellers, shuffled per open, scoped to the current district | Ad card → product |
 | Deals of the day | Discounted product rail (unit + **Add**, price, name) | **Add** → line shows 1, then opens the item's vendor/restaurant/medical page; card → Product detail |
 | Sponsored rail | Paid placements (ad cards — exempt from the item-card body) | **Add** → line shows 1, then opens the item's store page; product → Product detail |
 | Most rated dining | Top restaurants | Restaurant → Food profile |
@@ -373,7 +376,6 @@ flowchart TD
 | Location nudge **×** | Dismiss the nudge | Stay on Home |
 | **Mart / Food / Pharma** | Launch a sub-app | Sub-app / Food stack |
 | **Search for food, groceries or more…** | Open global search | Search |
-| **Category chips** | Open a category page | Category drill-in |
 | Bottom tab **Home** | Return to Home | Home |
 | Bottom tab **Favourites** | Open favourites | Favourites |
 | Bottom tab **Cart** (red dot = something in the cart) | Open the cart | Cart |
@@ -391,6 +393,16 @@ the scrolling feed directly below the pinned search header; while a banner is li
 off and a brand-coloured backdrop (Mart yellow / Pharma teal) fuses header and banner into one
 rounded-bottom band.
 
+Mart's categories are a **stacked image rail directly under that banner**, headed **"What's on your
+mind?"** — not the old horizontal chip strip in the pinned header, where scrolled-away chips became
+unreachable. The grid is three rows
+by default (4, 5 or 3 tiles per row for the medium, small or large size the superadmin picks, up to 24
+tiles), and each tile carries square art (`railImageUrl`) cropped 1:1 in the portal with the banner's
+own cropper.
+A category with no art yet draws its category icon and, failing that, a neutral glyph, exactly like
+the Food category rail; a tile opens the Mart category drill-in. The rail renders nothing when the
+curated read fails — never a fixture grid.
+
 ```mermaid
 flowchart TD
   HOME["Home Tab"]
@@ -403,6 +415,8 @@ flowchart TD
   HOME -->|"Food button"| FOOD
   HOME -->|"Pharma button"| PHARMA
 
+  MART --> MRAIL["Category image rail<br/>stacked rows under the banner<br/>tile art, else category icon"]
+  MRAIL -->|"Tap a tile"| MDRILL["Mart category drill-in"]
   MART --> MART_SEARCH["Search / categories / vendors / deals"]
   MART_SEARCH -->|"Vendor"| VD["Vendor details"]
   MART_SEARCH -->|"Product"| PD["Product detail"]
@@ -418,6 +432,8 @@ flowchart TD
   RMENU -->|"Dish"| PD
   ROFF -->|"Dish"| PD
 
+  PHARMA --> PRAIL["Category image rail<br/>stacked rows under the hero<br/>tile art, else category icon"]
+  PRAIL -->|"Tap a tile"| PDRILL["Pharma category drill-in"]
   PHARMA --> PHCAT["Categories / shops / past pharma orders"]
   PHARMA -->|"Medical shop"| MSHOP["Medical shop details"]
   PHARMA -->|"Prescription"| RX["Prescription flow"]
@@ -430,11 +446,11 @@ flowchart TD
 
 | Surface | Primary controls | Leads to |
 |---|---|---|
-| **Mart** | Search, category tabs, vendor rail, deals rail, product cards, add-to-bag | Vendor details, Deals landing, Product detail, Cart |
+| **Mart** | Search, category image rail (stacked rows under the banner — cropped tile art, else the category icon), vendor rail, deals rail, product cards, add-to-bag | Mart category drill-in, Vendor details, Deals landing, Product detail, Cart |
 | **Food** | Search, cuisine/category rail, restaurant cards, menu, offers | Restaurant profile/menu/offers, Product detail, restaurant-scoped Cart |
-| **Pharma** | Category chips, shop list, previous pharma orders, **Prescription**, **Blood donor**, bottom-navbar **Alerts** (bell) | Medical shop, Prescription flow, Blood donor, Product detail, Notifications inbox |
+| **Pharma** | Category image rail (stacked rows under the hero — cropped tile art, else the category icon), shop list, Popular Medicines, previous pharma orders, **Prescription**, **Blood donor**, bottom-navbar **Alerts** (bell) | Pharma category drill-in, Medical shop, Prescription flow, Blood donor, Product detail, Notifications inbox |
 
-> **Add on every home feed (Home hub, Mart, Food, Pharma):** tapping **Add** increments the line to **1** and, in the same tap, opens that item's own **vendor / restaurant / medical-shop details** page. The **Upload Prescription** floating pill on Pharma home is stacked above the floating bottom navbar (and above the cart pill when one is showing) so it is never hidden.
+> **Add on every home feed (Home hub, Mart, Food, Pharma):** tapping **Add** increments the line to **1** and, in the same tap, opens that item's own **vendor / restaurant / medical-shop details** page. In Mart, that is the same in-wrapper vendor profile a **Local Vendors Near You** card opens; a store outside that rail opens the standalone vendor details page instead, prefetched so it arrives populated. The **Upload Prescription** floating pill on Pharma home is stacked above the floating bottom navbar (and above the cart pill when one is showing) so it is never hidden.
 
 ---
 
@@ -734,10 +750,13 @@ flowchart TD
 
 | Control | Action |
 |---|---|
-| Coins balance card | Shows balance and the earn/redeem rate; no explainer sheet (the 'i' button was removed) |
-| Streak strip | Shows progress across the streak target |
-| Discount card | Unlocked after a full streak |
+| **Coins** header | Back chevron and the "Coins" title; no other header actions |
+| Your Coins hero (blue) | Gold coin-stack art, the live balance with a coin badge, and the rule line "1 coin = ₹0.01 · Redeem in whole rupees"; no explainer sheet |
+| How You Earn | Gift badge, one row per vertical with its served rate (**Mart ₹100 = 1 coin**, **Food ₹50**, **Pharma ₹50**), then the note that coins are earned on every order and spent on Food orders only |
+| Coins Received / Coins Used tiles | Sum of positive and negative ledger entries (green ↓ / red ↑) |
+| **View All** | Appears once the ledger has more than 3 entries; toggles between the latest 3 and the full capped ledger |
 | Ledger row | Shows earned / redeemed coins; a spend reads **Offer applied · food order** |
+| Empty history | Receipt-and-coin illustration, **No transactions yet** / "Start shopping to earn and use coins!" |
 | **My coins** pill (You page) | Sits left of **Order now** on the streak card and opens FaazioRewards (coins + applied-offers history) |
 | Coins promo cards (Home, Mart, Pharma) | Two deep-navy cards with gold coins above "Daily Essentials" (Home, Mart) and "Health essentials" (Pharma); **Earn Faazio Coins / Get food offers** and **Win Streak / Get offers** both open the You tab's streak page |
 
@@ -886,11 +905,12 @@ flowchart TD
   B3["3. Availability"]
   B4["4. Alerts"]
   B5["5. Review"]
-  DASH["Donor dashboard"]
-  ASK["Ask for Blood sheet<br/>group · district · patient · +91 contact"]
-  NOTIF["District notification<br/>every customer in that district"]
-  BOARD["Request board<br/>active + expired rows"]
+  DASH["Donor dashboard<br/>district pill · group pill · edit group · bell"]
+  ASK["Ask for Blood sheet<br/>group · district · patient · +91 contact · expires in 1/2/5/7 d"]
+  NOTIF["District notification"]
+  BOARD["Request board<br/>district + group filtered"]
   REQ["Blood request details<br/>Call +91 · Share · Map"]
+  INBOX["Notifications<br/>blood requests included"]
 
   B1 -->|"Next"| B2
   B2 -->|"Next"| B3
@@ -898,6 +918,8 @@ flowchart TD
   B4 -->|"Next"| B5
   B5 -->|"Submit / Register"| DASH
   DASH -->|"Ask Blood"| ASK
+  DASH -->|"Bell"| INBOX
+  DASH -->|"District / blood group pill"| BOARD
   ASK -->|"Post request"| NOTIF
   NOTIF -->|"Tap notification"| REQ
   DASH -->|"Open a request row"| BOARD
@@ -911,15 +933,20 @@ flowchart TD
 | Availability | Donation type and preferred location |
 | Alerts | Who may notify the donor |
 | Review | Consent + submit |
-| Ask for Blood | Blood group, district (searchable dropdown), patient name, contact number with a `+91` prefix and a **Same as my login number** checkbox |
+| Ask for Blood | Blood group, district (searchable dropdown), patient name, contact number with a `+91` prefix, a **Same as my login number** checkbox, and **Request expires in** (1, 2, 5 or 7 days; default 2) |
 
 | Control | Action |
 |---|---|
-| **Ask Blood** floating button | Open the request form (no donor search) |
+| **Ask Blood** floating pill | Open the request form (no donor search); sits clear of the bottom nav like the Upload Prescription pill |
 | **Post request** | Posts to the board and notifies every customer in the chosen district |
-| District dropdown | Searchable list of districts from the district master |
+| District dropdown (sheet) | Searchable list of districts from the district master |
+| Request expires in | Picks how long the request stays live — the row is hidden and then deleted from the database once it passes |
 | **Same as my login number** | Fills and locks the contact field with the account's phone |
-| Request card | Open blood request details (active or expired) |
+| District pill (under search) | Open the district sheet; a pick filters the board immediately (**All districts** clears it) |
+| Blood-group pill (under search) | Open the group sheet; a pick filters the board to that group (**Any group** clears it) |
+| Edit-group pill (header) | Opens the same group sheet and saves the donor's own blood group |
+| Bell (header) | Opens **Notifications**, where blood requests appear and open the request |
+| Request card | Open blood request details |
 | **Call** | Native dialer with `tel:+91…` on the requester's number |
 
 ---
@@ -1339,9 +1366,11 @@ flowchart TD
   LEDGER --> WIN["Window: Today · 7 days · 30 days"]
   WIN --> KPIS["Orders, gross sales, platform fee,<br/>seller net, avg orders/day, views → orders"]
   LEDGER --> CHART["Gross sales + orders per IST day"]
+  LEDGER --> VIS["Customer visibility<br/>show name & address · or Faazio store"]
   LEDGER --> FEES["Store platform fee → Edit fee"]
   LEDGER --> PRODUCTS["Products: category · price · sort<br/>views vs orders per product"]
   LEDGER --> PAYOUT["Seller balance + Mark as paid<br/>(manual payout ledger)"]
+  VIS -->|"PUT /admin/seller-stores/id/customer-visibility"| LEDGER
   FEES -->|"PATCH /sellers/id/platform-fee"| LEDGER
   PAYOUT -->|"record payout"| LEDGER
 ```
@@ -1350,6 +1379,7 @@ flowchart TD
 |---|---|---|
 | View (on Sellers row) | Opens this ledger for that seller | — |
 | Today / 7 days / 30 days | Rolling IST-day window for every figure | `GET /admin/sellers/{id}/ledger?days=` |
+| Customer visibility | One switch per store: on shows the seller name + registered address in the customer app; off shows **"Faazio store"** with no address | `PUT /admin/seller-stores/{id}/customer-visibility` |
 | Edit fee | Dialog → saves the store's platform fee % | `PATCH /sellers/{id}/platform-fee` |
 | Category / Price / Sort | Filters the product table client-side | — |
 | Payout board | Live: re-polls itself while the tab is visible (304s while unchanged), so it needs no refresh button | `GET /admin/seller/payouts` |
@@ -1442,7 +1472,7 @@ flowchart LR
 | 5 | Language | English, Tamil, Continue |
 | 6 | Location primer | Allow location access, Enter location manually, Open settings |
 | 7 | Location search | Search field, Use my current location, suggestion rows |
-| 8 | Home | Location row, Mart, Food, Pharma, Search bar, category chips, product/store/deal cards, bottom tabs |
+| 8 | Home | Location row, Mart, Food, Pharma, Search bar, product/store/deal cards, bottom tabs |
 | 9 | Category drill-in | Sub-category rows |
 | 10 | Vendor details | Header search icon, **Search in {vendor name}** box, product cards, View All, Rate |
 | 11 | Product detail | Gallery, variants, Add to cart / + / −, Heart, Write review, View vendor, Upload prescription |
@@ -1561,6 +1591,16 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.103 | 2 Dec 2026 | **The blood board gains a district pill, a blood-group pill and a header group editor, and requests now expire.** The old funnel button is gone: under the search field two pills open bottom sheets — a district list read from `GET /geo/districts` (with search and **All districts**) and the ABO/Rh chip grid (**Any group**) — and a pick filters the board straight away. The header shows the donor's current group in an edit pill next to the bell (writes `PUT /donors/me`) and the bell opens **Notifications**, where `BLOOD_REQUEST_NEW` entries appear. The **Ask Blood** sheet adds a **Request expires in** dropdown (1, 2, 5 or 7 days, default 2): the server stamps `blood.requests.expires_at` (migration `0170`), the board hides a request once the deadline passes, and an hourly sweeper deletes expired rows so the PII leaves the database. The "You can make a difference" banner now sizes its art and text so the droplet badge no longer overflows. |
+| 1.102 | 2 Dec 2026 | **Super Admin seller ledger gains a per-store Customer visibility switch.** One switch shows or hides the seller name and registered address in the customer app: on, the Mart/Food/Pharma cards and store, restaurant and medical-shop details show the real shop name and address; off, those surfaces render **"Faazio store"** and omit the address. Writes `PUT /admin/seller-stores/{id}/customer-visibility` (`showSellerName` + `showAddress`, migration `0169`) and reloads the ledger. No route was added or removed. |
+| 1.101 | 2 Dec 2026 | **The Food home search field moves up beside the back button.** `FoodHeader` is now a single row — the back chevron, then the search field filling the rest of the row to its right — instead of a back-button row with the search bar beneath it, so the header is one line shorter and the hero banner / category rail start higher. The field itself is unchanged: typing still filters the **Today's Special Near You** dish rail and the **Restaurants** grid, **✕** still clears it, the SDUI `header_theme` tint still applies and the flush-to-banner spacing still holds while a promo is live. No route, button or endpoint was added or removed. |
+| 1.100 | 2 Dec 2026 | **FaazioCoins drops the Order Streak and Your Rewards cards.** The coins screen now ends after **Coins History**: the streak dot row, the "Your Rewards" discount-card tile and its "complete a streak" empty state are removed, along with their now-unused styles and store selectors (`streakCount`, `lastOrderDay`, `discountCard`, `milestones`). Nothing else is affected — the gateway still returns streak/card data and the You-page streak card still shows the flames and the **My coins** pill; no route or endpoint was added or removed. |
+| 1.99 | 2 Dec 2026 | **The Pharma home gets the same curated category image rail as Mart.** `SubAppWrapper` passes `CategoryImageRail` (`app="PHARMA"`, `categoryApp="PHARMA"`) to `PharmaScreen` as `headerRail`, drawn as its stacked tile grid directly under the hero and above Quick Reorder / Top Offers / Popular Medicines, with the shape from `GET /categories/rail-layout?app=PHARMA`. A tile opens the Pharma category drill-in; a failed read renders no rail rather than fixture tiles. The tree behind it is the new **PHARMA taxonomy v2** (migration `0168`, `pharma_atomic_taxonomy_v2.xlsx`: 22 roots / 143 leaves, 20 roots on the rail), which replaces the 64 legacy nodes, re-labels and links 137 of the 145 live PHARMA listings and repoints all 10 PHARMA stores; the 8 sexual-wellness listings stay unlinked (out of the sheet's scope). No route was added or removed. |
+| 1.98 | 2 Dec 2026 | **FaazioRewards (Coins) is rebuilt to the reference layout.** The screen is now a back chevron + **Coins** title, a blue **Your Coins** hero (gold coin-stack art, live balance with a coin badge, "1 coin = ₹0.01 · Redeem in whole rupees"), a **How You Earn** card (gift badge; Mart / Food / Pharma rows printing the served rates; the spent-on-Food-only note), then **Coins History** with **Coins Received** / **Coins Used** tiles, the ledger (latest 3, with **View All** once there are more) or the "No transactions yet" receipt illustration. **Order Streak** and **Your Rewards** (the discount card or its empty state) move below in the same card language. Data paths, `GET /rewards` reconcile and the ledger labels are unchanged; no route was added or removed. |
+| 1.97 | 2 Dec 2026 | **The Home hub header loses its horizontal category chip rail.** The rail that sat under the search bar (`HeaderCategoryRail` on the Home tab) is no longer rendered — the pinned header is the location row, the search bar and the Mart / Food / Pharma tiles, and the feed starts directly under the sector row (the rail's height is no longer reserved). Nothing else changes: `GET /categories/rail`, `usePagedRail` and the component stay in place for a later reinstatement, Mart's stacked image rail under the banner is untouched, and no route was added or removed. |
+| 1.96 | 2 Dec 2026 | **The Mart category rail carries a section title: "What's on your mind?"** The heading sits above the stacked tile grid under the hero banner, styled like the Mart section headers (16sp / 800 / ink, Tamil `உங்கள் மனதில் என்ன?`), and is drawn only when the rail has tiles — an empty or failed read still renders no rail and therefore no heading. |
+| 1.95 | 2 Dec 2026 | **Mart's category rail moves out of the header into a stacked image grid under the banner.** The horizontal chip strip that lived in the pinned Mart header is gone; `CategoryImageRail` now draws its categories as a stacked grid (3 rows by default, 4 / 5 / 3 tiles per row for medium / small / large, up to 24 tiles, labels on or off) as the first section under the hero banner. Each tile is square art (`rail_image_url`, migration `0167`) cropped 1:1 in the portal with the banner's own cropper; a category with no art yet draws its category icon and, failing that, a neutral glyph like the Food rail. The superadmin owns the shape and the art (**Categories → rail layout card + rail image field**); a tile opens the Mart category drill-in and a failed read renders no rail rather than a fixture grid. No screen or route was added. |
+| 1.94 | 2 Dec 2026 | **Mart "Add" opens the same vendor profile as a vendor card.** Adding from Deals of the Day, Daily Essentials, the sponsored showcase or a Mart search card no longer pushes the standalone vendor details page; it opens the in-wrapper vendor drill-in that **Local Vendors Near You** uses (store taken from the nearby rail, else the standalone page, prefetched), so the back control returns to the feed. Food and Pharma adds are unchanged. No routes changed. |
 | 1.93 | 1 Dec 2026 | **Coins promo banners on Home, Mart and Pharma, and a My coins pill on the You page.** A new `CoinsPromoBanners` pair (deep-navy plate, gold coins, stars) sits above **Daily Essentials** on Home and Mart and above **Health essentials** on Pharma: **Earn Faazio Coins / Get food offers** and **Win Streak / Get offers** both open the You tab's streak page. The You-page streak card gains a gold-outline **My coins** pill to the left of **Order now** that opens FaazioRewards; the ledger now labels a spend **Offer applied · food order** and the activity card reads **Coins & applied offers**. Coins stay spendable on Food orders only (the existing `coins_not_redeemable` server guard). No new routes: the cards reuse the `You` tab and the existing FaazioRewards screen. |
 | 1.92 | 1 Dec 2026 | **Medical-shop details gains a Pharma-specific disclaimer and licence footer.** The page ends with availability/pricing responsibility, prescription and medical-advice notices, then the pharmacy's actual Drug License No and registered address when present; missing licence data remains hidden. The public store contract now includes the optional drug-licence number for PHARMA stores. No routes changed. |
 | 1.91 | 1 Dec 2026 | **Home "Add" opens the item's store; Pharma prescription pill clears the navbar.** On the Home hub, Mart, Food and Pharma home feeds, tapping **Add** still increments the line to **1** and now also opens that item's **vendor / restaurant / medical-shop details** page in the same tap (rows without a store id stay a no-op). Food home's **Today's Special** cards gain the **Add** control that does the same. The Pharma **Upload Prescription** floating pill is lifted above the floating bottom navbar (and above the cart pill when one is showing). No routes changed. |
@@ -1613,7 +1653,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.49 | 29 Nov 2026 | **One shared cart, separate pills.** A wide elongated pill now sits just above the bottom bar and shows how many units belong to the surface you are on. Main-app **Home** gets a teal common-cart pill (every unit); **Mart** a Mart-yellow pill, **Pharma** a teal pill, **Food** a Food pill for all restaurants; a vendor page (**Mart vendor details**, **restaurant profile/menu**, **medical shop details**) keeps its sector colour but counts only that vendor's lines. Tapping a pill opens **Cart** scoped to it — the common pill shows every line, a sector pill only that vertical's lines, a vendor pill only that vendor's lines — and quantity changes or **Clear cart** there never touch other vendors' or verticals' items. Cart lines carry their vertical + vendor, resolved server-side from the catalog (nothing new stored). |
 | 1.48 | 29 Nov 2026 | **The Mart banner sits on Faazio yellow, mirrored from Home's blue.** When a Mart promo is live, the yellow header's bottom is squared and the banner carries a `baseLift → base` yellow backdrop whose bottom two corners are rounded, so the header and banner read as one yellow band. Sub-app headers no longer cast a drop shadow. No screen, route or button changes. |
 | 1.47 | 29 Nov 2026 | **The Home location row opens a pin-your-delivery-point map.** Tapping the header location chip now opens the full-screen **Pin your delivery point** picker (previously it opened the `Location` search screen; "Enter address" in the location nudge still does). The picker shows a large **red balloon pin** fixed at the exact map centre whose pointed tip is the confirmed coordinate. **Use my location** now animates the map to the device fix at a tight zoom so the tip lands on the user, then re-resolves the address; dragging/panning still re-resolves on settle. No route-table changes. |
-| 1.46 | 29 Nov 2026 | **Mart and Pharma posters scroll away, and slow scrolling no longer wobbles.** The SDUI hero poster on **Mart** and **Pharma** is now the first row of the feed instead of being pinned in the header, so it slides up behind the pinned search bar as you scroll and returns to its place when the feed reaches the top — the same behaviour as the Home feed. The bottom nav now reserves its space as a static content inset (as Home already did) instead of animating the scroll viewport's padding every frame, which removes the sudden up-and-down wobble during slow scrolling. No screen, route or button changes. |
+| 1.47 | 02 Dec 2026 | **Hot Brand Deals is now two stacked, untitled district-scoped sponsored carousels.** The section under the Home banner no longer shows one carousel per store with that store's name — it stacks **mart + pharmacy ads** on the first carousel and **food ads** on the second, each mixed across sellers and shuffled every time Home opens, served from `GET /ads/live?district=<your district>` (migration `0165`: a campaign either serves all districts or only the ones its seller targeted, and a seller can target only their own district). A stack with no live ad collapses; when neither has one the shelf says so instead of showing fixtures. Seller side: launching a campaign is now **two steps** — pick products, then one screen with *Where it shows*, *Who sees it* (All districts / My district), CPC, budget and top-up — with the Home placement preselected. |
+ **Mart and Pharma posters scroll away, and slow scrolling no longer wobbles.** The SDUI hero poster on **Mart** and **Pharma** is now the first row of the feed instead of being pinned in the header, so it slides up behind the pinned search bar as you scroll and returns to its place when the feed reaches the top — the same behaviour as the Home feed. The bottom nav now reserves its space as a static content inset (as Home already did) instead of animating the scroll viewport's padding every frame, which removes the sudden up-and-down wobble during slow scrolling. No screen, route or button changes. |
 | 1.45 | 29 Nov 2026 | **Closed shops go grey, and the seller stores page is sector-aware.** The seller **Stores** page now shows the fee % and "Pure vegetarian" only for FOOD (the fee still drives settlement), explains under **Vendor live in the app** whether the shop is visible to customers, shows a derived **Open/Closed** badge with the open–close window (orders outside it are rejected with `409 store_closed`), lets the seller type English that transliterates into the Tamil shop-name/description fields, and drops the retired **Restock defaults** and **Compliance defaults** blocks (migrations `0155`/`0156`). In the customer app, a shop outside its active hours renders its vendor card and every item card in greyscale with a **Closed** chip and a `Closed · 09:00 – 21:00` note, and the add control is hidden. |
 | 1.44 | 29 Nov 2026 | **Home sector images now track the real scroll position.** The **Mart / Food / Pharma** tile images are driven by the actual feed offset instead of the header collapse accumulator, so they stay hidden for the whole scroll and only appear when the feed truly rests at the top. Previously, scrolling down and then part-way back up could re-show them (and the labels/rail shift with them) while the feed was still far from the top. |
 | 1.43 | 29 Nov 2026 | **Home opens on real rows, and never on a "Loading…" line.** Every first-frame read now fires under the branded splash instead of after Home mounts — the feed, the header category chips, and the banner layout with its poster download — so on a normal launch the Home body paints rows on its first frame. The location check and the coverage read already started there. When a read genuinely has nothing yet, Home shows a **skeleton** (grey rail-shaped placeholder cards) in place of the old "Loading your feed…" line, and the Deals-of-the-day rail, Hot Brand Deals banner and Discover grid do the same instead of a spinner or "Loading deals…". No screen, route or button changes. |

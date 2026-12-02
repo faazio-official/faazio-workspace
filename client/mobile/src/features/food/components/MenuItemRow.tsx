@@ -60,6 +60,9 @@ const MenuItemRow = memo(function MenuItemRow({
           </View>
           <AppText style={styles.listTitle} numberOfLines={2}>{dishName}</AppText>
         </View>
+        {dish.restaurant ? (
+          <AppText style={styles.listRestaurant} numberOfLines={1}>{dish.restaurant}</AppText>
+        ) : null}
         <AppText numberOfLines={2} style={styles.listDesc}>
           {dishDesc}
         </AppText>
@@ -110,6 +113,7 @@ const styles = StyleSheet.create({
   vegMark: { marginTop: 3 },
   listTitle: { flexShrink: 1, fontSize: ms(16), fontWeight: '600', color: foodTheme.textPrimary, marginBottom: 4 },
   listDesc: { fontSize: ms(13), color: foodTheme.textSecondary, lineHeight: 18, marginBottom: 8 },
+  listRestaurant: { fontSize: ms(11), color: foodTheme.textSecondary, marginBottom: 4 },
   listPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6) },
   listPrice: { fontSize: ms(13), fontWeight: 'bold', color: PRICE_COLOR },
   listMrp: {

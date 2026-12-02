@@ -16,8 +16,10 @@
 - Collapsing header: one solid **Faazio-blue** band (no white fade into the feed) carrying the
   location chip (white filled pin + address, pushes the **PinLocation** page — **Pin your delivery
   point** map with its own back header), the
-  search entry (`Search` route), then the **Mart / Food / Pharma** tiles below the search, then the
-  header category rail.
+  search entry (`Search` route), then the **Mart / Food / Pharma** tiles below the search. The
+  header category rail that used to sit under the tiles is **not rendered on Home as of now** (no
+  header slot, no `HEADER_RAIL_H` in the header height); the component and
+  `GET /categories/rail` remain for a later reinstatement.
 - Top hero: when a promo is published, the SDUI banner sits on the header's Faazio blue and fades to
   white at its bottom, so the header + hero read as one blue band above **Hot Brand Deals**. The
   blue top is tucked under the header, so while scrolling the banner emerges/slides exactly at the
@@ -83,10 +85,10 @@
 - **Success:** server-ordered sections render with joined rows.
 - **Loading:** an honest "Loading your feed…" state until `GET /sdui/home` answers.
 - **Error/offline:** online error → retry state; gateway disabled → static registry + fixtures.
-- **Header category rail:** the rail above the feed collapses silently — no **Retry** chip — when
-  the gateway refuses it (401 without a session) or when the super admin has turned every rail
-  element off (empty list). Retry is reserved for real network/5xx failures. The same rule then
-  applies to the Mart header (`usePagedRail` + `HeaderCategoryRail`).
+- **Header category rail:** not rendered on the Home hub as of now (removed from the UI; the
+  component and `GET /categories/rail` remain). Where it is mounted, it collapses silently — no
+  **Retry** chip — when the gateway refuses it (401 without a session) or when the super admin has
+  turned every rail element off (empty list); Retry was reserved for real network/5xx failures.
 - **Empty:** a section with no server rows is omitted (or shows its own honest empty note); the
   feed itself shows an honest empty state when the server returns no sections.
 

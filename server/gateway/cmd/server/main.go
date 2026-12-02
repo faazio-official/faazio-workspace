@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/admins"
+	"github.com/faazio/server/gateway/internal/blood"
 	"github.com/faazio/server/gateway/internal/catalog"
 	"github.com/faazio/server/gateway/internal/categories"
 	"github.com/faazio/server/gateway/internal/districts"
@@ -167,6 +168,13 @@ func main() {
 		go catalog.NewPurger(catalog.New(pool), nil).Run(workerCtx)
 		go districts.NewPurger(districts.NewRepo(pool), nil).Run(workerCtx)
 		go categories.NewPurger(categories.NewRepo(pool), nil).Run(workerCtx)
+	}
+
+	// Blood request expiry worker: deletes requests past the requester's chosen shelf life (1/2/5/7
+	// days) so the contact/address on them leaves the database. The board also hides expired rows on
+	// read, so this is the durable half. Hourly, one indexed delete per pass.
+	if pool != nil {
+		go blood.NewSweeper(blood.New(pool), nil).Run(workerCtx)
 	}
 
 	handler := server.NewRouter(server.Deps{

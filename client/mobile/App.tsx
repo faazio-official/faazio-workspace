@@ -31,6 +31,7 @@ import { useOnboardingStore } from './src/state/onboardingStore';
 import { useAuthFunnelStore } from './src/state/authFunnelStore';
 import { hydrateUserStores } from './src/services/sessionStores';
 import { startCustomerPush } from './src/services/customerPush';
+import { startStoreHoursTick, stopStoreHoursTick } from './src/state/storeHoursStore';
 import { useNotificationPermissionStore } from './src/state/notificationPermissionStore';
 import NotificationPermissionSheet from './src/components/shared/NotificationPermissionSheet';
 import {
@@ -47,6 +48,11 @@ import { probePlayServicesAvailability } from './src/services/playServices';
 import { warmSplashReads } from './src/services/startupWarmup';
 import { flushPendingPaymentCallback, startPaymentCallbackLinks } from './src/services/paymentLinks';
 import { reconcilePendingUpiOrder } from './src/services/paymentReconciliation';
+import { enableFreeze } from 'react-native-screens';
+
+// Off-screen screens must not keep rendering or running effects: this is the global switch that
+// makes `freezeOnBlur` (set on the stacks and tabs) actually stop JS work for a blurred screen.
+enableFreeze(true);
 
 // Branded splash stays visible for at least this long on cold start. The native
 // launch theme (Android splash theme / iOS LaunchScreen) hands off to this JS
@@ -172,6 +178,20 @@ export default function App() {
     startMonitoring();
     return () => useConnectivityStore.getState().stopMonitoring();
   }, [startMonitoring]);
+
+  // One shared 60s tick recomputes every card's open/closed flag, so the cards themselves never
+  // parse store hours. Paused while backgrounded: nothing reads the flag off-screen.
+  useEffect(() => {
+    startStoreHoursTick();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') startStoreHoursTick();
+      else stopStoreHoursTick();
+    });
+    return () => {
+      sub.remove();
+      stopStoreHoursTick();
+    };
+  }, []);
 
   // When connectivity returns with a navigation blocked, replay the destination the user intended —
   // its screens mount fresh and run their normal HTTP reads.

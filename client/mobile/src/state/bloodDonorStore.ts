@@ -38,6 +38,15 @@ export interface BloodWriteResult {
 }
 
 /**
+ * Shelf life a requester can pick for a public board post. The server deletes the row once
+ * `now() + expiresInDays` passes, so the contact details on it do not outlive the need.
+ */
+export type BloodRequestExpiryDays = 1 | 2 | 5 | 7;
+
+/** The choices the expiry picker offers, in day order. */
+export const BLOOD_REQUEST_EXPIRY_DAYS: readonly BloodRequestExpiryDays[] = [1, 2, 5, 7];
+
+/**
  * A local-first write awaiting a durable server ack. Kept in the same AsyncStorage blob as the
  * optimistic rows so an offline write survives a restart and is retried on hydration/foreground.
  * Carries no clinical payload — only the reference needed to replay the call (the payload is read
@@ -60,6 +69,8 @@ interface PendingDonorOp {
   contactPerson?: string;
   /** Contact number for a `request` op (PII). */
   contact?: string;
+  /** Shelf life in days for a `request` op (1, 2, 5 or 7); absent on ops queued before the picker. */
+  expiresInDays?: number;
   /** Recipient response for a `match-status` op. */
   status?: 'accepted' | 'declined';
   createdAt: string;
@@ -228,6 +239,8 @@ interface BloodDonorState {
   postBloodRequest: (input: PublicBloodRequestInput) => Promise<BloodWriteResult>;
   /** Re-reads the recipient's incoming requests from the server (called when the dashboard mounts). */
   refreshIncoming: () => Promise<void>;
+  /** Changes the donor's own blood group (dashboard "edit" action). Server first, local mirror after. */
+  updateBloodGroup: (group: BloodGroup) => Promise<BloodWriteResult>;
   reset: () => void;
 }
 
@@ -244,6 +257,8 @@ export interface PublicBloodRequestInput {
   contactPerson: string;
   /** Contact number (10-digit Indian mobile; the server canonicalises to +91…). */
   contact: string;
+  /** How long the request stays live (1, 2, 5 or 7 days). The server deletes it when it expires. */
+  expiresInDays: BloodRequestExpiryDays;
 }
 
 /** The persisted slice, read back at write time so a later local edit wins over a stale replay payload. */
@@ -487,13 +502,13 @@ export const useBloodDonorStore = create<BloodDonorState>()((set, get) => ({
     const op: PendingDonorOp = {
       id, kind: 'request', targetId: id, bloodGroup: input.bloodGroup, city,
       districtCode: input.districtCode.trim() || undefined,
-      patientName, contactPerson, contact, createdAt: nowIso(), attempts: 0,
+      patientName, contactPerson, contact, expiresInDays: input.expiresInDays, createdAt: nowIso(), attempts: 0,
     };
     set((s) => ({ pendingOps: enqueueOp(s.pendingOps, op), lastWriteStatus: 'queued' }));
     persistAll();
     const outcome = await gateway.createBloodRequest({
       bloodGroup: input.bloodGroup, city, districtCode: input.districtCode.trim() || undefined,
-      patientName, contactPerson, contact,
+      patientName, contactPerson, contact, expiresInDays: input.expiresInDays,
     });
     return applyOutcome(op, outcome);
   },
@@ -504,6 +519,40 @@ export const useBloodDonorStore = create<BloodDonorState>()((set, get) => ({
     } catch {
       // Offline — keep the cached incoming list.
     }
+  },
+  updateBloodGroup: async (group) => {
+    const { registration } = get();
+    if (!registration) return { ok: false, status: 'offline' };
+    if (registration.profile.bloodGroup === group) return { ok: true, status: 'synced' };
+    const previous = registration.profile.bloodGroup;
+    set({
+      registration: { ...registration, profile: { ...registration.profile, bloodGroup: group } },
+      draft: { ...get().draft, bloodGroup: group },
+    });
+    if (!gateway.remoteEnabled) {
+      persistAll();
+      return { ok: true, status: 'offline' };
+    }
+    const outcome = await gateway.saveDonorProfile({
+      name: useAuthStore.getState().user?.name?.trim() || 'Faazio User',
+      bloodGroup: group,
+      city: registration.profile.preferredLocation?.trim() || '',
+    });
+    if (outcome !== 'synced') {
+      // The server kept the old group (offline/error). Roll the mirror back so the dashboard never
+      // shows a blood type the registry does not hold — a donor matched to the wrong group is unsafe.
+      const current = get().registration;
+      if (current) {
+        set({
+          registration: { ...current, profile: { ...current.profile, bloodGroup: previous } },
+          draft: { ...get().draft, bloodGroup: previous },
+        });
+        persistAll();
+      }
+      return { ok: false, status: outcome };
+    }
+    persistAll();
+    return { ok: true, status: 'synced' };
   },
   reset: () => {
     set({
@@ -566,6 +615,8 @@ async function flushPendingOps(): Promise<void> {
           patientName: op.patientName ?? '',
           contactPerson: op.contactPerson ?? '',
           contact: op.contact ?? '',
+          // Ops queued before the picker existed carry no choice; 7 days matches the picker default.
+          expiresInDays: op.expiresInDays ?? 7,
         });
       }
       applyOutcome(op, outcome);

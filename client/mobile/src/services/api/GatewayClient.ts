@@ -472,6 +472,15 @@ export type HomeFeedSection = SduiSection & {
  * parent/child tree backs the Home category rail and the drill-in. `searchQuery` is the vendor query
  * the drill-in leaf routes to (nullable for non-leaf rows), and `iconUrl` is the rail chip icon.
  */
+/** `taxonomy.rail_layouts` row (`0167`): the superadmin-owned shape of the sub-app category rail. */
+export interface RailLayout {
+  app: CategoryApp;
+  rows: number;
+  tileSize: 'sm' | 'md' | 'lg';
+  maxItems: number;
+  showLabels: boolean;
+}
+
 export interface Category {
   id: string;
   /**
@@ -492,6 +501,8 @@ export interface Category {
   /** Tamil display description (server translation, 0107). Empty → fall back to `description`. */
   descriptionTa?: string;
   iconUrl?: string;
+  /** Cropped square (1:1) tile art for the sub-app category rail (0167); empty → draw `iconUrl`. */
+  railImageUrl?: string;
   parentId: string | null;
   /** Free-text vendor query for a leaf category (drill-in). Null on parent rows. */
   searchQuery?: string;
@@ -1503,6 +1514,15 @@ export class GatewayClient {
     return this.http<Category[]>('/categories/rail');
   }
 
+  /**
+   * Shape of the sub-app category rail (`GET /categories/rail-layout`, `0167`): how many rows stack,
+   * the tile size and how many curated tiles show. Superadmin-owned; MART defaults to 3 rows.
+   */
+  async fetchRailLayout(app: CategoryApp): Promise<RailLayout> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<RailLayout>(`/categories/rail-layout${queryString({ app })}`);
+  }
+
   /** One restaurant venue by id (server-only single read; throws offline). */
   async getVenue(id: string): Promise<Venue | undefined> {
     return this.serverOnly(
@@ -1797,20 +1817,21 @@ export class GatewayClient {
    * LIVE sponsored ads for a placement (public, anon, cached 600 s server-side). Paid placements
    * are **never** fabricated offline, so the rail collapses rather than faking a disclosure.
    */
-  async getLiveAds(placement?: string): Promise<LiveAd[]> {
+  async getLiveAds(placement?: string, district?: string): Promise<LiveAd[]> {
     return this.serverOnly(
-      () => this.http<LiveAd[]>(`/ads/live${queryString({ slot: placement })}`),
+      () => this.http<LiveAd[]>(`/ads/live${queryString({ slot: placement, district })}`),
     );
   }
 
   /**
-   * LIVE sponsored products for a placement, joined to the catalog. `LiveAd`s are ID-only (SDUI
+   * LIVE sponsored products for a placement, joined to the catalog, scoped to the shopper's
+   * district (`?district=`, migration 0165). `LiveAd`s are ID-only (SDUI
    * rule): resolve each `productId` via `getProductsByIds` and drop any id the catalog no longer
    * has, preserving ad order. Empty when there are no LIVE rows. Each row keeps its `slotId` so the
    * rail can report impressions/clicks.
    */
-  async getSponsoredProducts(placement?: string): Promise<SponsoredProduct[]> {
-    const ads = await this.getLiveAds(placement);
+  async getSponsoredProducts(placement?: string, district?: string): Promise<SponsoredProduct[]> {
+    const ads = await this.getLiveAds(placement, district);
     const ids = ads.map((a) => a.productId);
     if (ids.length === 0) return [];
     const products = await this.getProductsByIds(ids);
@@ -2066,7 +2087,7 @@ export class GatewayClient {
    * a failed post is `offline`/`signed-out`, never a fabricated local row (the board reloads from
    * the server so a non-durable post cannot masquerade as a live one).
    */
-  async createBloodRequest(input: Partial<BloodRequestRecord> & { bloodGroup: string }): Promise<BloodWriteOutcome> {
+  async createBloodRequest(input: Partial<BloodRequestRecord> & { bloodGroup: string; expiresInDays?: number }): Promise<BloodWriteOutcome> {
     if (!REMOTE_ENABLED) return 'offline';
     try {
       await this.http<BloodRequestRecord>('/blood-requests', { method: 'POST', body: JSON.stringify(input) });

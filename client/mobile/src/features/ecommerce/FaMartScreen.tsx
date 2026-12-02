@@ -15,6 +15,7 @@ import { gateway } from '@/services/api/GatewayClient';
 import { openCatalogTarget } from '@/services/adsTarget';
 import { useActiveDiscounts } from '@/services/pricing';
 import { trackProductView } from '@/services/productViews';
+import { warmDeals, warmVendor } from '@/services/routePrefetch';
 import { useViewableTracking } from '@/hooks/useViewableTracking';
 import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
@@ -48,6 +49,11 @@ interface FaMartScreenProps {
   onViewAllDiscounts?: (vendor: StoreProfile) => void;
   /** Hero poster rendered as the first scroll row so it passes behind the pinned header. */
   headerBanner?: React.ReactNode;
+  /**
+   * Superadmin-curated category rail (stacked image grid), drawn directly under the hero banner so
+   * it is the first thing below the creative instead of scrolling away in the pinned header.
+   */
+  headerRail?: React.ReactNode;
   /** Static bottom clearance so the last row clears the floating nav (no layout animation). */
   contentBottomInset?: number;
 }
@@ -66,6 +72,7 @@ export function FaMartScreen({
   onVendorPress,
   onViewAllDiscounts,
   headerBanner,
+  headerRail,
   contentBottomInset = 0,
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
@@ -225,20 +232,43 @@ export function FaMartScreen({
 
   // Rail "View All" → the Deals landing grid (server list mode, no Home-owned fixture).
   const handleViewAllDeals = useCallback(() => {
-    navigation.navigate('DealsLanding', {
-      mode: 'martDeals',
+    const params = {
+      mode: 'martDeals' as const,
       productIds: pricedDeals.map((d) => d.id),
       title: 'Deals of the Day',
-    });
+    };
+    warmDeals(params);
+    navigation.navigate('DealsLanding', params);
   }, [navigation, pricedDeals]);
 
   const handleViewAllEssentials = useCallback(() => {
-    navigation.navigate('DealsLanding', {
-      mode: 'martEssentials',
+    const params = {
+      mode: 'martEssentials' as const,
       productIds: pricedEssentials.map((i) => i.id),
       title: 'Daily Essentials',
-    });
+    };
+    warmDeals(params);
+    navigation.navigate('DealsLanding', params);
   }, [navigation, pricedEssentials]);
+
+  /**
+   * Open a vendor the way a vendor card does: the in-wrapper profile drill-in, which the wrapper owns
+   * so the header/tab-bar hiding and the cart scope follow. The rail only carries nearby stores, so a
+   * store outside it opens the pushed vendor page immediately — its store row and inventory are
+   * prefetched at t = 0ms, so the page never waits on a blocking resolve before navigating.
+   */
+  const openVendorProfile = useCallback(
+    (storeId: string) => {
+      const known = feed?.localVendors.find((v) => v.id === storeId);
+      if (known && onVendorPress) {
+        onVendorPress(known);
+        return;
+      }
+      warmVendor(storeId);
+      navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
+    },
+    [feed?.localVendors, navigation, onVendorPress],
+  );
 
   const handleAddProduct = useCallback(
     (product: Product) => {
@@ -248,27 +278,25 @@ export function FaMartScreen({
       });
       // Adding from a feed/search card (not already inside a vendor page) opens that vendor.
       const storeId = product.storeId;
-      if (!vendor && storeId) {
-        navigation.navigate('VendorDetails', { storeId, app: 'FA_MART' });
-      }
+      if (!vendor && storeId) openVendorProfile(storeId);
     },
-    [addToCart, navigation, vendor],
+    [addToCart, openVendorProfile, vendor],
   );
 
   const handleDealAdd = useCallback(
     (deal: MartDeal) => {
       addToCart(deal.id, deal.name, deal.price, 'mart', undefined, undefined, undefined, undefined, { app: 'MART' });
-      if (deal.storeId) navigation.navigate('VendorDetails', { storeId: deal.storeId, app: 'FA_MART' });
+      if (deal.storeId) openVendorProfile(deal.storeId);
     },
-    [addToCart, navigation],
+    [addToCart, openVendorProfile],
   );
 
   const handleEssentialAdd = useCallback(
     (item: MartEssential) => {
       addToCart(item.id, item.name, item.price, item.emoji, undefined, undefined, undefined, undefined, { app: 'MART' });
-      if (item.storeId) navigation.navigate('VendorDetails', { storeId: item.storeId, app: 'FA_MART' });
+      if (item.storeId) openVendorProfile(item.storeId);
     },
-    [addToCart, navigation],
+    [addToCart, openVendorProfile],
   );
 
   // Section nodes keyed by the registry id; the paid/organic order comes from MART_FEED_SECTIONS
@@ -283,9 +311,7 @@ export function FaMartScreen({
         onProductClick={onProductClick}
         addToCart={addToCart}
         onAdded={(product) => {
-          if (product.storeId) {
-            navigation.navigate('VendorDetails', { storeId: product.storeId, app: 'FA_MART' });
-          }
+          if (product.storeId) openVendorProfile(product.storeId);
         }}
         quantityOf={quantityOf}
         onIncrement={(id) => void updateQuantity(id, 1)}
@@ -450,7 +476,14 @@ export function FaMartScreen({
         styles.feedContent,
         { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
       ]}
-      ListHeaderComponent={headerBanner ? <>{headerBanner}</> : null}
+      ListHeaderComponent={
+        headerBanner || headerRail ? (
+          <>
+            {headerBanner}
+            {headerRail}
+          </>
+        ) : null
+      }
       refreshing={refreshing}
       onRefresh={withRefreshToing(refresh)}
       onScroll={onNavScroll}

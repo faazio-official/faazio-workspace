@@ -142,6 +142,21 @@ rendered on the error card** (plus the first stack frame in a dev build) — tha
   fingerprint is not the cause when typing works but "Use my current location" fails — that is now a
   high-accuracy fix timing out and falling back to a coarse fix; if both fail the device's GPS/
   network provider is off.
+- **"Faazio is not responding" / Android ANR on Home** → this is separate from a process crash. Check
+  `adb logcat` or DropBox `data_app_anr` for `synchronouslyUpdateUIProps failed` and
+  `RetryableMountingLayerException: Unable to find SurfaceMountingManager for tag`, with
+  `NativeProxy.synchronouslyUpdateUIProps` called from `react-native-svg` `VirtualView.setClientRect`
+  during `SvgView.onDraw`. On React Native 0.86, Reanimated 4.5.1 reflectively updates Fabric props
+  for views that may already be unmounted; each stale tag prints a full stack trace on the UI thread
+  and can cause an ANR. `patches/react-native-reanimated+4.5.1.patch` skips updates for missing views
+  and avoids full stack-trace logging. This changes Android native code: install a newly built
+  customer APK from CI; a JS reload is not sufficient.
+- **App exits after granting Approximate location** → check `adb logcat` for
+  `Listener must not be null` from `PlayServicesLocationManager$2.onLocationResult`. This is a native
+  geolocation-library callback race fixed by `patches/@react-native-community+geolocation+3.4.0.patch`;
+  JS reloads do not update native code. Install a newly built customer APK from CI after confirming
+  `npm ci` applied the patch (the built callback must remove `this`, not the mutable
+  `mSingleLocationCallback` field).
 - **"Use my current location" spins then shows the red location error** → both the high-accuracy
   fix (`getHighAccuracyPosition`, 15 s) and the coarse fallback (`getCoarsePosition`, 10 s) failed.
   Usually the OS Location master switch is off or permission was revoked — re-check the Location

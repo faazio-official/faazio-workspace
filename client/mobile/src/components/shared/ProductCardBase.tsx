@@ -52,6 +52,8 @@ interface ProductCardBaseProps {
   priceLabel?: string;
   /** Delivery promise line under the title (e.g. "14 mins"). Omitted when not supplied. */
   etaText?: string;
+  /** Secondary one-line label under the title (e.g. the restaurant a dish belongs to). */
+  subtitle?: string;
 }
 
 const ProductCardBase = memo(function ProductCardBase({
@@ -62,7 +64,7 @@ const ProductCardBase = memo(function ProductCardBase({
   showHeart = false, showBadge = true, showAdLabel = false, originalPrice,
   roundedImageBottom = false, imageAspect = 3 / 4, nameLines = 2,
   showPrice = true, showAddButton = true, ratingOnImage = false, compactPrice = false,
-  priceLabel, etaText,
+  priceLabel, etaText, subtitle,
 }: ProductCardBaseProps) {
   const tokens = brandTokens[appBrand];
   const language = useLanguageStore((s) => s.language);
@@ -235,6 +237,9 @@ const ProductCardBase = memo(function ProductCardBase({
             >
               {displayName}
             </AppText>
+            {subtitle ? (
+              <AppText style={styles.subtitle} numberOfLines={1}>{subtitle}</AppText>
+            ) : null}
             {etaText ? (
               <View style={styles.etaRow}>
                 <Zap size={ms(10)} color={neutral.inkMuted} strokeWidth={2.5} />
@@ -265,6 +270,9 @@ const ProductCardBase = memo(function ProductCardBase({
             >
               {displayName}
             </AppText>
+            {subtitle ? (
+              <AppText style={styles.subtitle} numberOfLines={1}>{subtitle}</AppText>
+            ) : null}
             {showDescription && displayDesc ? (
               <AppText style={styles.desc} numberOfLines={1}>{displayDesc}</AppText>
             ) : null}
@@ -390,6 +398,7 @@ const styles = StyleSheet.create({
   name: { fontSize: ms(12), fontWeight: '700', color: neutral.ink, lineHeight: ms(16), minHeight: ms(32) },
   nameSingleLine: { minHeight: 0 },
   desc: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', marginTop: vs(2) },
+  subtitle: { fontSize: ms(11), fontWeight: '400', color: neutral.inkMuted, marginTop: vs(1) },
   priceRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(4) },
   price: { fontSize: ms(13), fontWeight: '600', flexShrink: 1 },
   priceCompact: { fontSize: ms(12), fontWeight: '600', color: PRICE_COLOR },

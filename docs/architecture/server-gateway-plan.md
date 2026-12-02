@@ -54,7 +54,11 @@ caller) and are event-purged on store live toggle and product edit/status change
   `/vendors/:id/reviews` (+ `/summary`), `/stores` (public rows carry `fssaiNumber`; PHARMA rows also
   carry `drugLicenseNumber` for the store-profile footer, certificate keys/assets stay private),
   `/stores/nearby?lat=&lng=&radius=&app=`,
-  `/store/:id`, `/products/nearby?lat=&lng=&radius=&app=`, `/venues`, `/venues/:id/menu`,
+  `/store/:id`, `/products/nearby?lat=&lng=&radius=&app=`, `/venues`, `/venues/:id/menu`
+  (all customer projections honour `0169`: `show_seller_name=false` renders **"Faazio store"** and
+  `show_address=false` omits the registered address; the SUPER_ADMIN-only
+  `PUT /admin/seller-stores/{id}/customer-visibility` flips both and purges the affected
+  store/venue/SDUI/search/nearby/product caches),
   `/stock/:id`, `/orders`, `/profile` (GET; PUT `{name}` = sign-in name write-through), `/profile/details`, `/profile/addresses` (GET/PUT/DELETE),
   `DELETE /users/me` (account deletion: anonymises the user row, erases PII tables — incl. the
   author's `blood.requests` via `created_by` and a `delivery_orders.route_sequence` reset, 0061 —

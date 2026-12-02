@@ -30,17 +30,24 @@
    for the `feedLoading` row and the empty-feed loading state), the Deals-of-the-day rail, the Hot
    Brand Deals banner, and the Discover grid. No "Loading…" text or spinner is used on Home — the
    skeleton is the only loading affordance, and it collapses the instant rows arrive.
-7. The header category rail (`HeaderCategoryRail` → `usePagedRail`) renders every curated Mart +
-   Pharma chip (unbounded, any tree level, FOOD excluded) in a horizontal ScrollView. It pages in more
-   chips as the strip nears its right edge **and** whenever a page does not fill the viewport width,
-   so nothing past page 1 is stranded. Tapping a chip pushes `CategoryDrillIn` for that category's
-   app; a child chip opens that node's subtree. A standalone `MAIN_APP_HEADER` chip (e.g.
-   "Electronics") carries `treeApp: 'MAIN_APP_HEADER'`: the drill-in walks that header's own
-   sub-categories while the vendor body searches the Mart pool. Header-only sub-categories are never
-   chips themselves — they are reached through the parent's drill-in.
+7. The Mart home category rail is a **stacked image grid under the hero banner** (`CategoryImageRail`,
+   `0167`), drawn as the first section of the Mart home scroll body — it used to be a horizontal chip
+   strip pinned in the search header, where chips scrolled out of reach. The grid follows the
+   superadmin's `taxonomy.rail_layouts` row for `MART` (rows, tile size → 3/4/5 columns, how many
+   curated categories show, labels on/off; defaults 3 rows / medium / 24 / on) and renders only the
+   `show_on_home_rail` MART categories. Each tile draws its cropped 1:1 `railImageUrl` (uploaded in
+   the portal with the banner cropper, 512×512 WebP); a category with no art yet draws its `iconUrl`
+   and, failing that, a neutral glyph — the Food category treatment — so nothing is a blank or an
+   untappable tile. Tapping a tile pushes `CategoryDrillIn`, exactly as the old chips did. A failed or
+   empty read renders no rail (no fixture tiles). The old combined Mart + Pharma header rail
+   (`HeaderCategoryRail`) is no longer mounted in the Mart header.
 8. The Home header is a collapsing overlay: while the feed scrolls, the **Mart/Food/Pharma sector
-   row, the search bar and the category rail stay pinned**; only the logo/location row and the
+   row and the search bar stay pinned**; only the logo/location row and the
    notification bell on its right end (and the location nudge) above them slide up and fade out.
+   **The Home hub renders no header category rail** — the `HeaderCategoryRail` chips that sat under
+   the search bar are removed from the UI as of now. The component, `usePagedRail` and
+   `GET /categories/rail` stay in place for a later reinstatement, and `expandedHeaderH` is called
+   without the rail height, so nothing reserves its slot.
    The bell (`HomeTabScreen.tsx`) sits in the same row as the location, opens `Notifications`, and
    shows a red unread dot from `useNotificationsStore` (the unread count stays in the button's
    accessibility label), refreshed on every Home focus
@@ -49,31 +56,24 @@
    scrolling part-way back up never re-shows them). Hide/show is a **latched, hysteretic toggle**:
    the images collapse once the feed passes a small scroll threshold and return only within a few px
    of the top, each animating once via `withTiming`, with a dead-band between the edges — so a
-   slight or held scroll (micro-jitter) leaves them untouched and they never flicker. The labels and
-   rail reclaim the space in the same beat, and the feed closes the same art height inside its own
+   slight or held scroll (micro-jitter) leaves them untouched and they never flicker. The sector
+   labels reclaim the space in the same beat, and the feed closes the same art height inside its own
    **content** (a top spacer in `HomeView`) so its first row always meets the header's bottom edge
    instead of leaving a blank band below the sector row. The feed's frame never moves: translating
    the scroll view under a resting finger changes the touch coordinate Android's `RecyclerView`
    reads from, which returns as a phantom `onScroll` delta and re-triggers the art latch.
-   The Mart sub-app header pins its rail the same
-   way. On the same gesture the floating **bottom nav slides down on scroll-down and back in on
+   On the same gesture the floating **bottom nav slides down on scroll-down and back in on
    scroll-up** (`hooks/useAutoHideNavBar.ts`); the sub-app (Mart/Pharma/Food) navs do the same, and
    every nav re-shows on mount/focus/tab change.
-9. The rail's slot is **not** reserved when the superadmin has curated zero chips: after the first
-   fetch settles with no chips, `HeaderCategoryRail` renders nothing and reports
-   `onAvailabilityChange(false)`, so the Home header (and the Mart sub-app header) closes the rail
-   band instead of leaving a blank strip. During the first fetch the slot is reserved to avoid a
-   layout jump when chips arrive.
-10. Pull-to-refresh (`AppRefreshControl`) on the body re-fetches the feed and bumps the shared
-   `refreshStore` `home` counter, which also re-fetches the sibling header category rail
-   (`HeaderCategoryRail` → `usePagedRail`). It only counts as a pull when the finger touched down
+9. Pull-to-refresh (`AppRefreshControl`) on the body re-fetches the feed and bumps the shared
+   `refreshStore` `home` counter. It only counts as a pull when the finger touched down
    with the feed already at the top (`usePullToRefreshGate`): a fling back to the top stops cleanly
-   without a spinner. Stale rows stay visible while the spinner runs; a failed
-   rail fetch keeps the already-loaded chips (only an `app` scope change clears them) and logs the
-   failure in dev.
-11. If the rail has never loaded and the fetch fails, `HeaderCategoryRail` renders a single **Retry**
-    chip (instead of a silent blank strip) that re-runs `usePagedRail().refresh`; the rail slot stays
-    reserved while the retry affordance is shown.
+   without a spinner. Stale rows stay visible while the spinner runs.
+10. The header category rail (`HeaderCategoryRail`) is **not mounted on the Home hub as of now** —
+   neither a curated-chips read, an availability callback nor a **Retry** chip exists there. The
+   component, its `usePagedRail` paging and the `GET /categories/rail` endpoint are unchanged and
+   still available should the rail be reinstated; only its header slot, its rising animation with the
+   sector art, and its `HEADER_RAIL_H` contribution to the header height are gone.
 
 ## State
 
@@ -132,9 +132,10 @@
   (`GET /promo/active-discounts`), `fetchCategoryRail` (`GET /categories/rail` — active rows tagged
   `MAIN_APP_HEADER` in `taxonomy.category_headers` (`0115`), with the legacy `show_on_home_rail`
   column still honoured as a fallback; unbounded Mart + Pharma combined, any tree level; FOOD is
-  not eligible). The rail endpoint sits behind the same `auth.Require` middleware as the rest of the
-  app, so an unauthenticated/expired session gets a `401 authentication required` (surfaced by the
-  Retry chip), not an empty server list.
+  not eligible). Nothing on the Home hub calls it as of now — Mart's `CategoryImageRail` and the
+  startup warm-up do. The rail endpoint sits behind the same `auth.Require` middleware as the rest of
+  the app, so an unauthenticated/expired session gets a `401 authentication required`, not an empty
+  server list.
 - Offline shell: `@data/home/sections` registry + section fixtures, used only when the gateway is
   disabled. Online rails render server rows or an honest empty/error state.
 
@@ -145,13 +146,13 @@
 - **Refreshing:** `refreshing` true drives the branded spinner; existing rows stay on screen. A
   failed pull keeps the rows, stops the spinner and flips `error` — it never blanks or fabricates.
 - **Error/offline:** online error → retry; gateway disabled → static registry + fixtures.
-- **Rail error:** the header rail never silently blanks. On failure it keeps the chips already
-  loaded for the current scope (the shared `home` pull does not clear them) and, when it has no
-  chips, renders a Retry chip. The failure is logged in dev with the error (e.g.
+- **Rail error:** the Home hub no longer mounts the header rail, so Home shows no rail state at
+  all. Where the rail is still mounted (Mart's `CategoryImageRail` reads the same endpoint) a failed
+  read renders no grid rather than fixture tiles; the failure is logged in dev with the error (e.g.
   `GatewayHttpError 401 unauthorized`).
-- **Rail empty:** zero curated chips (superadmin deactivated every rail category) collapse the rail
-  slot entirely — the header shrinks and no blank band/margin is left. Only a failed fetch keeps the
-  slot (Retry chip).
+- **Rail empty:** zero curated rows means the header rail is simply not rendered on Home; a
+  superadmin deactivating every rail category leaves no blank band, because the slot is not reserved
+  at all.
 - **Empty:** a section with no rows is omitted or shows an honest empty note.
 - **Closed shop (0155):** the gateway's store/venue rows carry `openTime`/`closeTime` (IST window).
   The API client registers them in `state/storeHoursStore`; when a shop is outside its window its

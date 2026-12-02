@@ -25,6 +25,24 @@ let appStateSubscription: { remove: () => void } | null = null;
 let started = false;
 let inFlight: Promise<boolean> | null = null;
 
+/** Start the 30s poll. Idempotent; also used when the app returns to the foreground. */
+function startPoll(): void {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    void useConnectivityStore.getState().checkConnectivity();
+  }, POLL_INTERVAL_MS);
+}
+
+/**
+ * Stop the poll without tearing down monitoring. A backgrounded app has nothing to probe for, and a
+ * timer that keeps firing there wakes the JS thread and the network stack for no benefit.
+ */
+function stopPoll(): void {
+  if (!pollTimer) return;
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
 interface ConnectivityState {
   /** `null` until the first probe completes, so the UI never flashes "offline" on a cold start. */
   isOnline: boolean | null;
@@ -86,21 +104,22 @@ export const useConnectivityStore = create<ConnectivityState>()((set, get) => ({
     if (started) return;
     started = true;
     void get().checkConnectivity();
-    pollTimer = setInterval(() => {
-      void get().checkConnectivity();
-    }, POLL_INTERVAL_MS);
-    // Returning to the foreground is the most likely moment connectivity changed; re-check then.
+    startPoll();
+    // Foreground is the likeliest moment connectivity changed, so re-check and resume the poll;
+    // backgrounding pauses the poll so no timer fires while the app is not visible.
     appStateSubscription = AppState.addEventListener('change', (next: AppStateStatus) => {
-      if (next === 'active') void get().checkConnectivity();
+      if (next === 'active') {
+        startPoll();
+        void get().checkConnectivity();
+      } else {
+        stopPoll();
+      }
     });
   },
 
   stopMonitoring: () => {
     started = false;
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    stopPoll();
     appStateSubscription?.remove();
     appStateSubscription = null;
   },

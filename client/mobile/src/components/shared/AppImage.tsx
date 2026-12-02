@@ -1,5 +1,5 @@
 import React, { useCallback, useRef } from 'react';
-import { Animated, Image } from 'react-native';
+import { Animated, Image, StyleSheet } from 'react-native';
 import type {
   ImageProps,
   ImageSourcePropType,
@@ -31,14 +31,36 @@ export interface AppImageProps extends Omit<ImageProps, 'style' | 'source' | 're
    * Android bitmap sizing when source dimensions differ from the view (RN `Image.resizeMethod`).
    * `'resize'` downsamples a large image *before* decode (lower peak memory — use this for
    * full-resolution network photos); `'scale'` decodes at full size and only makes sense for
-   * images already smaller than the view; `'auto'` (default) picks per image; `'none'` is passed
-   * through unchanged.
+   * images already smaller than the view; `'auto'` picks per image; `'none'` is passed through
+   * unchanged.
+   *
+   * Defaults differ by source: an image whose layout is bounded (see `maxWidth`/`maxHeight` or a
+   * numeric `width`/`height` in `style`) gets `'resize'` so the decoder samples down to the view
+   * instead of allocating a full-resolution bitmap; an unbounded image keeps `'auto'`, where the
+   * source size is the only signal available. Pass an explicit value to override either way.
    */
   resizeMethod?: 'auto' | 'resize' | 'scale' | 'none';
 }
 
 function normalizeSource(source: ImageSourcePropType | string): ImageSourcePropType {
   return typeof source === 'string' ? { uri: source } : source;
+}
+
+/**
+ * True when the caller told us the render size, so the decoder can be trusted to downsample:
+ * explicit caps, or a numeric width/height (or aspect ratio) in the style. Percentage and
+ * flex-only sizing can't be resolved before layout, so those fall back to the per-image heuristic.
+ */
+function hasBoundedLayout(
+  style: StyleProp<ImageStyle>,
+  maxWidth?: number,
+  maxHeight?: number,
+): boolean {
+  if (maxWidth != null || maxHeight != null) return true;
+  const flat = StyleSheet.flatten(style) as ImageStyle | undefined;
+  if (!flat) return false;
+  const bounded = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
+  return bounded(flat.width) || bounded(flat.height) || bounded(flat.aspectRatio);
 }
 
 function toResizeMode(

@@ -20,10 +20,17 @@ links to a slab from that master.
 2. **Main app header section** lists the standalone `MAIN_APP_HEADER` categories (e.g. "Electronics")
    plus the Mart/Pharma categories shared into the mobile main header. A shared Mart/Pharma row stays
    in its own app table too (one canonical `taxonomy.categories` row, several header labels).
+2a. **Mart category rail card** (top of the page) edits `taxonomy.rail_layouts[app='MART']`: rows
+   (1–6, default 3), tile size (small/medium/large → 5/4/3 per row), how many categories show, and
+   labels on/off, with a live tile-count preview. *Save layout* calls
+   `PUT /admin/categories/rail-layout` (values clamped server-side); the customer app reads it from
+   `GET /categories/rail-layout?app=MART` and draws exactly that grid under the Mart hero banner.
 3. **Create:** *New category* opens the sheet — App (Mart / Food / Pharma / **Main app header**),
    **GST rate** (mandatory select from the slab master, filtered to the chosen app's sector; for
    **Main app header** the pick-list combines the active Mart **and** Pharma slabs, since that pool
-   carries both), **Header labels**, Name, **Name (Tamil)**, Icon URL, Vendor
+   carries both), **Header labels**, Name, **Name (Tamil)**, Icon URL, **Rail image** (square 1:1
+   tile for the home category rail — pick a picture, position it in the banner cropper, saved as
+   512×512 WebP; empty means the app draws the icon), Vendor
    search query, Sort order, Active, and **Sub-categories**. Save calls `POST /categories` with
    `headerLabels`, `gstRateCategoryId`, `gstRatePct` and `subCategories`. The Tamil name field
    validates with `tamilFieldError` (`src/lib/tamil.ts`) — Tamil letters, digits and light punctuation

@@ -395,10 +395,14 @@ future). `AskBloodSheet` gains a **Post to the public board** action (search + r
 collects patient name, contact person and contact number alongside city + group (the post button
 stays disabled until the names are 2+ chars and the number is a valid 10-digit Indian mobile),
 writes `POST /blood-requests` via the outcome-returning `createBloodRequest` and reloads the board;
-it never fabricates a local row. The queued `request` op carries the identity fields so an offline
-replay posts a complete, actionable request. The dashboard bell is now a non-interactive, **honest** indicator
-(live server notification count + pending incoming — no seed, no dead tap) and the funnel opens a
-`FilterSheet` (blood group / urgency / city) over the existing board filters.
+it never fabricates a local row. The **Request expires in** dropdown (1, 2, 5, 7 days, default 2) rides
+along as `expiresInDays`; the server validates the set and stamps `blood.requests.expires_at`
+(migration 0170), the board hides a request once the deadline passes, and the hourly `blood.Sweeper`
+deletes expired rows. The queued `request` op carries the identity fields so an offline
+replay posts a complete, actionable request. The dashboard bell opens **Notifications** (badge =
+live server notifications + pending incoming, no seed) and the header's edit-group pill saves the
+donor's own blood group; the funnel is gone — the district and blood-group pills under the search
+field open `BoardFilterSheets` (`DistrictSheet` from `GET /geo/districts`, `BloodGroupSheet`).
 
 The dashboard hospital-request feed is **server-backed** (`hooks/useBloodRequests` →
 `GatewayClient.fetchBloodRequests()` → `blood.requests`, a no-fallback read that throws
@@ -517,9 +521,9 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
  uncovered clear/white band under them. The inner `headerSlid` stack slides up with a `translateY`
  (`headerSlideStyle`). The list container is full-screen with `contentContainerStyle.paddingTop = stackH`, so
  at rest the first section sits flush below the expanded header and, as the header slides up, the
-  freed area simply reveals already-laid-out content. It pins a compact **category rail**
-  (`components/shared/HeaderCategoryRail.tsx`) below the search bar, fed by `usePagedRail` from the
-   **server-backed** taxonomy (`GET /categories/rail`, superadmin-owned `taxonomy.categories` filtered
+  freed area simply reveals already-laid-out content. As of now the Home header no longer pins a
+  category rail — `components/shared/HeaderCategoryRail.tsx` (fed by `usePagedRail` from the
+  **server-backed** taxonomy `GET /categories/rail`, superadmin-owned `taxonomy.categories` filtered
    to active rows tagged `MAIN_APP_HEADER` in `taxonomy.category_headers` (`0115`; the legacy
    `show_on_home_rail` column is still honoured as a fallback) — unbounded, Mart + Pharma combined,
    any tree level, curated in the portal; `GatewayClient.fetchCategoryRail`, projected to chips by
@@ -529,9 +533,10 @@ The Home hub header (`features/home/HomeTabScreen.tsx` + `hubHeader.ts`) is a **
    Header-only sub-categories (`app = MAIN_APP_HEADER` with a `parent_id`) are excluded server-side
    and reached only through the parent's drill-in. Paging advances on scroll
    **and** whenever a page does not overflow the viewport, so every curated chip is reachable.
-   The same rail is reused by the Mart sub-app header (pinned below its searchbar). Tapping a chip
-   opens the **category drill-in page** (`features/catalog/CategoryDrillInScreen.tsx`, route
-   `CategoryDrillIn`) scoped to that category/app (see below). On scroll the header
+   The Mart sub-app no longer mounts this chip rail either — its categories render as the stacked
+   `CategoryImageRail` under the banner. A drill-in (`features/catalog/CategoryDrillInScreen.tsx`,
+   route `CategoryDrillIn`) is still scoped to a category/app and reachable from that grid (see
+   below). On scroll the header
  **shrinks**: the `headerSlid` stack translates up by `min(clamp, collapseCap)`, and the two blocks
  that would otherwise be hard-clipped fade out **on the UI thread** (Reanimated, reading only
  shared values — no JS work and no layout per frame):
@@ -611,10 +616,13 @@ keep their own insets.
 **Sub-app header (Mart / Pharma):** `components/shared/SubAppHeader.tsx` renders a compact header
 for Mart & Pharma — back button + a **white live searchbar** (no address pill anymore) that filters
 the in-place feed via `searchQuery`. When `hideBrandRow` is set the brand row is dropped. Mart's
-header additionally pins the shared `HeaderCategoryRail` below the searchbar (via `belowSearchSlot`),
-so the category rail stays visible while the feed scrolls beneath it — the same pattern as the Home
-hub header. The wrapper (`components/SubAppWrapper.tsx`) passes `compactHeader` (renamed from the old
-`hasAddressBar`) to toggle the compact layout and supplies the rail for `FA_MART`. The sub-app header
+header pins **no** category rail (`0167`): the superadmin-curated categories now render as a stacked
+image grid directly under the hero banner in the home scroll body
+(`components/shared/CategoryImageRail.tsx`, fed by `fetchCategoryRail` + `fetchRailLayout('MART')`),
+so tiles cannot scroll out of reach as the old pinned chip strip did. Each tile draws its cropped
+`railImageUrl` and falls back to `iconUrl` → a neutral glyph. The grid's rows / tile size / tile
+count / labels come from `taxonomy.rail_layouts`. The wrapper (`components/SubAppWrapper.tsx`) passes
+`headerRail` to `FaMartScreen`, which renders it as the row after `headerBanner`. The sub-app header
 carries **no drop shadow**. When a Mart hero is live, the wrapper squares the header's bottom two
 corners and paints a yellow (`baseLift` → `base`) backdrop behind the banner that owns the rounded
 bottom corners, so header + banner read as one rounded Faazio-yellow band; the hero band mounts
@@ -688,11 +696,12 @@ empty/error state. Wired surfaces: Home body (`useHomeFeed` on the `Animated.Fla
 `progressViewOffset` so the spinner starts below the overlay header), Food home grid
 (`useRestaurantFeed` → `RestaurantGrid` FlashList `refreshControl`), Pharma home (`usePharmaFeed`
 feed `ScrollView`), and the category drill-in body (`useCategoryVendors` + `useCategoryTree`; one
-pull re-runs both the vendor body and the taxonomy chips). The Home header category rail
-(`HeaderCategoryRail` → `usePagedRail`) is a sibling of the body inside the collapsing header, so it
-cannot receive props from the body's pull; the signal is shared through `src/state/refreshStore.ts`
+pull re-runs both the vendor body and the taxonomy chips). The Home hub no longer mounts the header
+category rail (`HeaderCategoryRail` → `usePagedRail`) as of now, so on Home the shared refresh signal
+only re-reads the feed; wherever the rail is mounted it is a sibling of the body, so it cannot
+receive props from the body's pull — the signal is shared through `src/state/refreshStore.ts`
 (a `home` counter — `useHomeFeed.refresh` bumps it and `usePagedRail` re-reads on it), so one pull
-refreshes the feed and the rail together. A pull re-reads the same 300 s Valkey-cached server doc
+refreshes both. A pull re-reads the same 300 s Valkey-cached server doc
 until the key lapses (see [`../../user-interaction-workflow/KNOWN_GAPS.md`](../../user-interaction-workflow/KNOWN_GAPS.md)).
 
 **Refresh sound** — every pull plays a short "toing" as gesture confirmation
@@ -1872,10 +1881,11 @@ cannot earn or redeem coins on its own:
 
 The Food sub-app exposes a Zomato-style **All / Veg / Non-Veg** toggle (`DietToggle` in the
 Food home header + Search headers) backed by the session-scoped `foodFilterStore`. One store
-drives every Food screen + food search at once. The Food home header (`FoodHeader`) is now a
-back chevron with the toggle centered in the row (the old address block — area + "Delivering to
-Home" — was removed); the toggle is uncontrolled, so it writes the shared store like the rest of
-the home. Venues are classified by `dietType`
+drives every Food screen + food search at once. The Food home header (`FoodHeader`) is a single
+row: the back chevron with the live search field filling the row to its right (the old address
+block — area + "Delivering to Home" — was removed); the toggle itself now lives below the hero
+banner in `FoodDietBar` and is uncontrolled, so it writes the shared store like the rest of the
+home. Venues are classified by `dietType`
 (`veg`/`nonveg`/`both`); dishes by `isVeg?`. Pure-veg venues drop in Non-Veg mode and
 pure-non-veg venues drop in Veg mode; `both` venues stay in both. Unclassifiable dishes
 (`isVeg` undefined) are hidden while a filter is active. Match semantics live in

@@ -79,6 +79,9 @@ interface RawSeller {
   inquiryStage?: SellerRecord["inquiryStage"];
   inquiryAssignedTo?: string;
   inquiryAssignedAt?: string;
+  storeId?: string;
+  showSellerName?: boolean;
+  showAddress?: boolean;
 }
 
 interface RawLedgerEntry {

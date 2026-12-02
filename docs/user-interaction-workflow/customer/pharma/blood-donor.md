@@ -55,8 +55,22 @@
    missing). A `400`/`429` is reported as `rejected` and is **not** queued in the offline retry
    outbox, because replaying it can never succeed. The sheet's four outcomes are posted, queued
    offline, signed out, and rejected.
-7. The board lists every row `GET /blood-requests` returns — **active or expired** — so a served
-   request still opens and still shows its call button.
+6b. Board controls (`DonorDashboard`): a **district pill** and a **blood-group pill** sit under the
+   search field (the old funnel button is gone). Each opens a bottom sheet — the district sheet lists
+   `GET /geo/districts` rows with a search field and an **All districts** row, the group sheet lists
+   the ABO/Rh chips with **Any group** — and a pick applies the filter immediately (no Apply button).
+   The pills show the active choice and tint red while constrained; filtering is client-side on the
+   fetched board (district matches the request's `city`, which the server derived from district).
+   The header carries an **edit blood-group** pill (droplet + the donor's current group) that opens the
+   same group sheet and writes the change through `useBloodDonorStore.updateBloodGroup()`
+   (`PUT /donors/me`); the bell beside it opens `Notifications`, where `BLOOD_REQUEST_NEW` entries
+   appear and deep-link to the request detail (or the board when the id is missing).
+7. Posting uses the **Request expires in** dropdown (1, 2, 5 or 7 days; default 2) sent as
+   `expiresInDays`; the server validates the set (`400` otherwise), stamps
+   `blood.requests.expires_at = now() + days`, and an hourly sweeper (`blood.Sweeper`, started in
+   `cmd/server/main.go`) hard-deletes expired rows in batches so the request's PII leaves the
+   database. The board hides a request the moment its deadline passes (`expires_at > now()`), even
+   before the sweep lands; legacy rows with a NULL `expires_at` stay listed.
 8. The board detail screen (`BloodRequestDescriptionScreen`) shows **Patient** and **Ask for** (the
    patient name, which now stands in for the retired contact-person field) above
    age/gender/contact/location, and the share text names both. All three identity fields are

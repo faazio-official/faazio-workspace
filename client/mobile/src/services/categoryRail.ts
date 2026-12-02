@@ -16,6 +16,8 @@ export interface CategoryRailItem {
   name: string;
   /** Category icon uri (rendered contain); may be empty. */
   icon: string;
+  /** Cropped square rail tile art (`railImageUrl`, 0167); empty until the superadmin uploads one. */
+  image?: string;
   /** Sub-app whose product pool backs the drill-in. */
   app: VendorApp;
   /**
@@ -48,6 +50,7 @@ export function categoryToRailItem(c: Category, language = 'en'): CategoryRailIt
     id: c.id,
     name: localizedName({ name: c.name, nameTa: c.nameTa }, language),
     icon: c.iconUrl ?? '',
+    image: c.railImageUrl ?? '',
     app,
     treeApp: c.app,
   };

@@ -40,15 +40,16 @@ board.
   is `synced`, never on the optimistic enqueue), on a foreground `BLOOD_REQUEST_NEW` push
   (`services/pushRefresh.ts` `subscribeBoardRefresh`, fed by `services/customerPush.ts`), and on
   refocus. Concurrent loads are ticket-guarded (newest wins).
-- The board lists **every** request in the database, active or expired — it is a record of what was
-  asked for, so a served request stays openable and callable. Each card opens
+- The board lists every **live** request (`expires_at is null or expires_at > now()`); a request past
+  its Ask-Blood deadline drops off the board and the hourly sweeper deletes the row. Each card opens
   `BloodRequestDescription`, whose primary action dials the stored number through the native dialer
   as `tel:+91…` (`toE164` from `lib/phone`, the same +91 convention as the Sell With Us form), next
   to share and map.
 - The request feed is fully server-backed (`GET /blood-requests` via `useBloodRequests`): a server
   `200 []` is an honest empty, and offline shows a labelled stale/offline chip — never fixture rows.
-  The feed keeps its filters (chips + the funnel `FilterSheet`), search, details page, Interested
-  action, Accept & Proceed action, share, phone, map, and nearby-request behavior.
+  The feed keeps its chips, search, details page, Interested
+  action, Accept & Proceed action, share, phone, map, and nearby-request behavior, with district and
+  blood-group filtering through the two pills under the search field (`BoardFilterSheets`).
 
 ## Key files
 

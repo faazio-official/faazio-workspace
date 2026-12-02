@@ -12,8 +12,9 @@
 3. AsyncStorage `faazio/rewards/v1` is a **read-through cache only**; it never overwrites a fresher
    server reconcile (race-guarded).
 4. Coins are earned **inside the checkout order transaction** on every vertical, at that vertical's
-   rate snapped onto the order; there is no client earn/redeem path. The screen's "How you earn" card
-   prints the served rates and states that coins are spent on Food orders only.
+   rate snapped onto the order; there is no client earn/redeem path. The screen's **How You Earn**
+   card prints the served rates one row per vertical (Mart / Food / Pharma) and states that coins are
+   spent on Food orders only. The blue hero prints the redeem rule (`1 coin = ₹0.01 · Redeem in whole rupees`).
 5. Redemption is validated against the server-held balance during `POST /orders`; an over-balance
    redemption is rejected with `400 insufficient_coins`, and a redemption on any app other than
    `earnRates.redeemApp` (default FOOD) with `400 coins_not_redeemable`.
@@ -47,10 +48,15 @@
 
 ## Success / error / empty
 
-- **Success:** server balance + capped ledger. A missed streak calendar day reads as `0/7`; counter
-  and progress dots match, and the gateway heals the stored expired streak to 0.
-- **Error/offline:** cached read-through value, clearly not a new earn; reconcile retries.
-- **Empty:** zero-balance state with no fabricated history.
+- **Success:** server balance + capped ledger. The **Coins History** card sums positive entries into
+  **Coins Received** and negative ones into **Coins Used**, and lists the latest 3 ledger entries with
+  a **View All** toggle once there are more than 3. The screen shows the hero, **How You Earn** and
+  **Coins History** only — the streak dots and discount-card tiles are no longer rendered here; the
+  gateway still returns streak/card data and the You-page streak card still reads it.
+- **Error/offline:** cached read-through value, clearly not a new earn; reconcile retries, and the
+  sync error prints as one line under the hero.
+- **Empty:** zero-balance state with the receipt-and-coin illustration (**No transactions yet** /
+  "Start shopping to earn and use coins!") — no fabricated history.
 
 ## Known gaps
 

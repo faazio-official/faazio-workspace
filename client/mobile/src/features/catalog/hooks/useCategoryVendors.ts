@@ -4,6 +4,11 @@ import { gateway } from '@/services/api/GatewayClient';
 import { withLiveDistance } from '@/utils/distance';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
 import { useActiveDiscounts, applyActiveDiscounts } from '@/services/pricing';
+import {
+  invalidateRouteData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { VendorApp, VendorProducts } from '@/services/categoryVendors';
 
 const APP_BRAND: Record<VendorApp, 'MART' | 'PHARMA'> = {
@@ -56,9 +61,16 @@ export function useCategoryVendors(app: VendorApp, query: string): CategoryVendo
       }
       try {
         const brand = APP_BRAND[app];
+        const storesKey = ROUTE_PREFETCH_KEYS.categoryStores(brand);
+        const searchKey = ROUTE_PREFETCH_KEYS.categorySearch(brand, query);
+        if (nonce > 0) {
+          invalidateRouteData(storesKey);
+          invalidateRouteData(searchKey);
+        }
+        // Both legs join the tap-time prefetch when the drill-in was warmed on press.
         const [stores, products] = await Promise.all([
-          gateway.getStores(brand),
-          gateway.searchProducts(query, brand),
+          prefetchRouteData(storesKey, () => gateway.getStores(brand)),
+          prefetchRouteData(searchKey, () => gateway.searchProducts(query, brand)),
         ]);
         const storeMap = new Map<string, StoreProfile>(
           stores.map((s) => [s.id, s as unknown as StoreProfile]),

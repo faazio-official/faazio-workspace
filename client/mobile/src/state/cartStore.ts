@@ -40,6 +40,12 @@ const SYNC_ERROR = 'Could not sync your cart. Please try again.';
 
 interface CartState {
   cart: CartItem[];
+  /**
+   * `quantity` per product id, rebuilt with `cart` on every write. Cards read it through
+   * `useCartLineQuantity`, so rendering a line is an O(1) lookup instead of a linear scan of the
+   * whole cart for every mounted card on every mutation.
+   */
+  qtyById: Record<string, number>;
   /** True once the durable cart has been pulled from the gateway (remote mode only). */
   hydrated: boolean;
   /** A server write is in flight. */
@@ -90,6 +96,18 @@ function canSyncCart(): boolean {
   return gateway.remoteEnabled && useAuthStore.getState().isAuthenticated;
 }
 
+/** Rebuild the O(1) quantity index from the cart array. */
+function qtyMap(cart: CartItem[]): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const line of cart) map[line.id] = line.quantity;
+  return map;
+}
+
+/** Cart writes go through here so `cart` and `qtyById` can never drift apart. */
+function cartPatch(cart: CartItem[], extra: Partial<CartState> = {}): Partial<CartState> {
+  return { cart, qtyById: qtyMap(cart), ...extra };
+}
+
 /**
  * Take the vertical/vendor the gateway resolved from the catalog for the lines it just returned.
  * The server is the authority on where a product is sold, so its scope wins over the caller's hint.
@@ -99,22 +117,25 @@ function adoptServerScope(
   remote: { productId: string; app?: CartItem['category']; storeId?: string }[],
 ) {
   const byId = new Map(remote.map((line) => [line.productId, line]));
-  set((state) => ({
-    cart: state.cart.map((item) => {
-      const line = byId.get(item.id);
-      if (!line || (line.app === undefined && !line.storeId)) return item;
-      return {
-        ...item,
-        category: line.app ?? item.category,
-        // The server's `coalesce(store_id, '')` can hand back an empty string for a
-        // catalog row with no store: never let it overwrite a real vendor tag.
-        storeId: line.storeId || item.storeId,
-      };
-    }),
-  }));
+  set((state) =>
+    cartPatch(
+      state.cart.map((item) => {
+        const line = byId.get(item.id);
+        if (!line || (line.app === undefined && !line.storeId)) return item;
+        return {
+          ...item,
+          category: line.app ?? item.category,
+          // The server's `coalesce(store_id, '')` can hand back an empty string for a
+          // catalog row with no store: never let it overwrite a real vendor tag.
+          storeId: line.storeId || item.storeId,
+        };
+      }),
+    ),
+  );
 }
 export const useCartStore = create<CartState>()((set, get) => ({
   cart: [],
+  qtyById: {},
   hydrated: false,
   syncing: false,
   syncError: null,
@@ -166,7 +187,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
             ...(addonSummary ? { addonSummary } : {}),
           },
         ];
-    set({ cart: nextCart, syncError: null });
+    set(cartPatch(nextCart, { syncError: null }));
 
     if (!canSyncCart()) return;
 
@@ -180,7 +201,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       adoptServerScope(set, written.items);
       void gateway.trackEvent(id, 'cart_add').catch(() => {});
     } catch {
-      set({ cart: prev, syncError: SYNC_ERROR });
+      set(cartPatch(prev, { syncError: SYNC_ERROR }));
     } finally {
       set({ syncing: false });
     }
@@ -189,7 +210,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
   removeFromCart: async (itemId) => {
     const prev = get().cart;
     if (!prev.some((i) => i.id === itemId)) return;
-    set({ cart: prev.filter((i) => i.id !== itemId), syncError: null });
+    set(cartPatch(prev.filter((i) => i.id !== itemId), { syncError: null }));
 
     if (!canSyncCart()) return;
 
@@ -197,7 +218,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
     try {
       await gateway.removeCartItem(itemId);
     } catch {
-      set({ cart: prev, syncError: SYNC_ERROR });
+      set(cartPatch(prev, { syncError: SYNC_ERROR }));
     } finally {
       set({ syncing: false });
     }
@@ -212,7 +233,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       nextQty > 0
         ? prev.map((i) => (i.id === itemId ? { ...i, quantity: nextQty } : i))
         : prev.filter((i) => i.id !== itemId);
-    set({ cart: nextCart, syncError: null });
+    set(cartPatch(nextCart, { syncError: null }));
 
     if (!canSyncCart()) return;
 
@@ -222,7 +243,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
         await gateway.updateCartItem(itemId, nextQty, current.addonIds, current.addonPrice, current.addonSummary);
       else await gateway.removeCartItem(itemId);
     } catch {
-      set({ cart: prev, syncError: SYNC_ERROR });
+      set(cartPatch(prev, { syncError: SYNC_ERROR }));
     } finally {
       set({ syncing: false });
     }
@@ -232,7 +253,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
     const prev = get().cart;
     if (prev.length === 0) return;
     const ids = prev.map((i) => i.id);
-    set({ cart: [], syncError: null });
+    set(cartPatch([], { syncError: null }));
 
     if (!canSyncCart()) return;
 
@@ -244,7 +265,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       );
       if (failed.size > 0) {
         // Re-add only the lines the server refused to delete; successfully deleted lines stay gone.
-        set({ cart: prev.filter((i) => failed.has(i.id)), syncError: SYNC_ERROR });
+        set(cartPatch(prev.filter((i) => failed.has(i.id)), { syncError: SYNC_ERROR }));
       }
     } finally {
       set({ syncing: false });
@@ -259,10 +280,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
     const prev = get().cart;
     const ids = prev.filter((i) => inScope(i, scope)).map((i) => i.id);
     if (ids.length === 0) return;
-    set({
-      cart: prev.filter((i) => !inScope(i, scope)),
-      syncError: null,
-    });
+    set(cartPatch(prev.filter((i) => !inScope(i, scope)), { syncError: null }));
 
     if (!canSyncCart()) return;
 
@@ -273,17 +291,18 @@ export const useCartStore = create<CartState>()((set, get) => ({
         ids.filter((_, i) => results[i].status === 'rejected'),
       );
       if (failed.size > 0) {
-        set({
-          cart: prev.filter((i) => !inScope(i, scope) || failed.has(i.id)),
-          syncError: SYNC_ERROR,
-        });
+        set(
+          cartPatch(prev.filter((i) => !inScope(i, scope) || failed.has(i.id)), {
+            syncError: SYNC_ERROR,
+          }),
+        );
       }
     } finally {
       set({ syncing: false });
     }
   },
 
-  replaceCart: (items) => set({ cart: items }),
+  replaceCart: (items) => set(cartPatch(items)),
 
   hydrate: async () => {
     if (!canSyncCart()) {
@@ -296,7 +315,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
       const remote = await gateway.getCart();
       if (!remote.items.length) {
         // A successful empty response is authoritative: never keep fixture/previous-user lines.
-        set({ cart: [], hydrated: true, syncError: null });
+        set(cartPatch([], { hydrated: true, syncError: null }));
         return;
       }
       const products = await gateway.getProductsByIds(remote.items.map((i) => i.productId));
@@ -317,7 +336,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
           addonSummary: ci.addonSummary,
         };
       });
-      set({ cart: items, hydrated: true, syncError: null });
+      set(cartPatch(items, { hydrated: true, syncError: null }));
     } catch {
       // Keep the current cache (stale-but-honest) and surface the failed refresh.
       set({ hydrated: true, syncError: 'Could not load your cart.' });
@@ -325,7 +344,7 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   resetLocal: () =>
-    set({ cart: [], hydrated: false, syncing: false, syncError: null }),
+    set(cartPatch([], { hydrated: false, syncing: false, syncError: null })),
 
   totalQty: () => get().cart.reduce((acc, curr) => acc + curr.quantity, 0),
 }));

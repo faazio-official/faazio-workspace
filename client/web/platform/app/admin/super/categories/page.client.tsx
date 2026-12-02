@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Pencil, Plus, RotateCcw, Tags, Trash2 } from "lucide-react";
+import { CategoryRailImageField } from "@/components/categories/CategoryRailImageField";
+import { CategoryRailLayoutCard } from "@/components/categories/CategoryRailLayoutCard";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -201,6 +203,9 @@ export function CategoriesPage() {
   // Optional Tamil name (0107). Tamil letters only; blank = not translated.
   const [formNameTa, setFormNameTa] = useState("");
   const [formIconUrl, setFormIconUrl] = useState("");
+  // Cropped square tile art for the sub-app category rail (0167). Empty = draw the icon instead.
+  const [formRailImageUrl, setFormRailImageUrl] = useState("");
+  const [railImageBusy, setRailImageBusy] = useState(false);
   const [formSearchQuery, setFormSearchQuery] = useState("");
   const [formSortOrder, setFormSortOrder] = useState("0");
   const [formActive, setFormActive] = useState(true);
@@ -304,6 +309,7 @@ export function CategoriesPage() {
     setFormName("");
     setFormNameTa("");
     setFormIconUrl("");
+    setFormRailImageUrl("");
     setFormSearchQuery("");
     setFormSortOrder("0");
     setFormActive(true);
@@ -324,6 +330,7 @@ export function CategoriesPage() {
     setFormName(row.name);
     setFormNameTa(row.nameTa ?? "");
     setFormIconUrl(row.iconUrl ?? "");
+    setFormRailImageUrl(row.railImageUrl ?? "");
     setFormSearchQuery(row.searchQuery ?? "");
     setFormSortOrder(String(row.sortOrder));
     setFormActive(row.isActive);
@@ -437,6 +444,8 @@ export function CategoriesPage() {
       ...(formApp !== "FOOD" ? { gstRateCategoryId: formGstId } : {}),
       subCategories,
       ...(formIconUrl.trim() ? { iconUrl: formIconUrl.trim() } : {}),
+      // Always sent: "" clears the tile back to the icon fallback.
+      railImageUrl: formRailImageUrl.trim(),
       ...(formSearchQuery.trim() ? { searchQuery: formSearchQuery.trim() } : {}),
     };
     setBusy(true);
@@ -681,6 +690,8 @@ export function CategoriesPage() {
           GST rates could not be loaded ({gstError}). Saving a category will be blocked until they load.
         </p>
       ) : null}
+
+      <CategoryRailLayoutCard />
 
       <SectionCard title="Main app header" bodyClassName="p-0">
         <p className="border-b border-border px-3 py-2 text-[12px] text-muted-foreground">
@@ -1105,6 +1116,12 @@ export function CategoriesPage() {
                 placeholder="https://…"
               />
             </div>
+
+            <CategoryRailImageField
+              value={formRailImageUrl}
+              onChange={setFormRailImageUrl}
+              onBusyChange={setRailImageBusy}
+            />
 
             <div className="space-y-1.5">
               <Label htmlFor="category-search">Vendor search query</Label>

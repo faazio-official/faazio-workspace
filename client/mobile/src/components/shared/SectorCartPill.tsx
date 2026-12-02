@@ -71,7 +71,7 @@ const SectorCartPill = memo(function SectorCartPill({
         accessibilityLabel={`${count} ${count === 1 ? 'item' : 'items'} in cart. View cart`}
       >
         <View style={[styles.iconWrap, { backgroundColor: colors.soft }]}>
-          <ShoppingCart color={colors.ink} size={ms(20)} />
+          <ShoppingCart color={colors.ink} size={ms(16)} />
         </View>
         <AppText style={[styles.count, { color: colors.ink }]} numberOfLines={1}>
           {countLabel(count)}
@@ -79,13 +79,17 @@ const SectorCartPill = memo(function SectorCartPill({
         <AppText style={[styles.cta, { color: colors.ink }]} numberOfLines={1}>
           Order Now
         </AppText>
-        <ArrowRight color={colors.ink} size={ms(18)} />
+        <ArrowRight color={colors.ink} size={ms(15)} />
       </TouchableOpacity>
     </Animated.View>
   );
 });
 
 export default SectorCartPill;
+
+/** Compact pill metrics — deliberately smaller than FLOATING_NAV.BAR_H so it reads as a chip. */
+const PILL_H = vs(44);
+const PILL_ICON = vs(32);
 
 const styles = StyleSheet.create({
   wrap: {
@@ -97,31 +101,31 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: hs(8),
-    height: FLOATING_NAV.BAR_H,
-    paddingLeft: hs(8),
-    paddingRight: hs(18),
-    borderRadius: FLOATING_NAV.BAR_H / 2,
+    gap: hs(6),
+    height: PILL_H,
+    paddingLeft: hs(5),
+    paddingRight: hs(13),
+    borderRadius: PILL_H / 2,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
+    shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 12,
+    shadowRadius: 12,
+    elevation: 8,
   },
   iconWrap: {
-    width: vs(42),
-    height: vs(42),
-    borderRadius: vs(21),
+    width: PILL_ICON,
+    height: PILL_ICON,
+    borderRadius: PILL_ICON / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   count: {
-    fontSize: ms(18),
+    fontSize: ms(15),
     fontWeight: '800',
     letterSpacing: 0.2,
   },
   cta: {
-    fontSize: ms(15),
+    fontSize: ms(13),
     fontWeight: '700',
     letterSpacing: 0.2,
   },

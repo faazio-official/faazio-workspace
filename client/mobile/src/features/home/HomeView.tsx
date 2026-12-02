@@ -26,7 +26,7 @@ import { nearbyOffers } from '@data/home/nearbyOffers';
 
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
-import BrandCampaignsSection from '@/features/home/sections/BrandCampaignsSection';
+import SponsoredAdsSection from '@/features/home/sections/SponsoredAdsSection';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
 import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import SponsoredRailSection from '@/features/home/sections/SponsoredRailSection';
@@ -77,7 +77,7 @@ interface HomeRow {
   banners?: SduiBanner[];
 }
 
-export default function HomeView({
+function HomeView({
   onLaunchSubApp,
   onProductClick,
   onStoreClick,
@@ -234,7 +234,7 @@ export default function HomeView({
         case 'adBanner': return <AdBannerSection {...sectionProps} />;
         case 'feedLoading':
           return <HomeFeedSkeleton />;
-        case 'hotBrandDeals': return <BrandCampaignsSection {...sectionProps} campaigns={campaigns} />;
+        case 'hotBrandDeals': return <SponsoredAdsSection {...sectionProps} />;
         case 'dealsOfDay':
           return (
             <>
@@ -327,6 +327,10 @@ export default function HomeView({
     />
   );
 }
+
+// Memoized: HomeTabScreen re-renders on cart-count changes and screen focus; the feed itself only
+// needs to re-render when its data or callbacks change.
+export default React.memo(HomeView);
 
 const styles = StyleSheet.create({
   list: {

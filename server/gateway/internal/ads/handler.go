@@ -63,6 +63,12 @@ func (h *Handler) Register(r chi.Router) {
 	})
 }
 
+// districtParam reads the shopper's district code (`?district=`) from a public read. Unknown
+// location stays "" so untargeted campaigns still serve.
+func districtParam(r *http.Request) string {
+	return strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district")))
+}
+
 // subjectKey resolves the dedupe identity: an app user wins over a device id. An anonymous caller
 // must present a plausible device id, otherwise the event is rejected.
 func subjectKey(r *http.Request, deviceID string) string {
@@ -139,13 +145,14 @@ func (h *Handler) live(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid slot")
 		return
 	}
-	key := cache.AdsLive(placement)
+	district := districtParam(r)
+	key := cache.AdsLive(placement, district)
 	var cached []LiveAd
 	if h.cache.GetJSON(r.Context(), key, &cached) {
 		httpx.JSON(w, http.StatusOK, cached)
 		return
 	}
-	ads, err := h.repo.Live(r.Context(), placement)
+	ads, err := h.repo.Live(r.Context(), placement, district)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "ads_unavailable", "ads unavailable")
 		return
@@ -291,7 +298,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "ad slot not found")
 		return
 	}
-	h.cache.Del(r.Context(), cache.AdSlot(id), cache.AdsLive(after.Placement))
+	h.cache.Del(r.Context(), cache.AdSlot(id), cache.AdsLive(after.Placement, ""))
 	h.log(r, "AD_"+req.Status, "ads.sponsored_slots", id,
 		map[string]string{"status": before.Status}, map[string]string{"status": after.Status})
 	httpx.JSON(w, http.StatusOK, after)
@@ -385,8 +392,9 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		BudgetPaisa int64     `json:"budgetPaisa"`
-		Items       []NewItem `json:"items"`
+		BudgetPaisa   int64     `json:"budgetPaisa"`
+		DistrictCodes []string  `json:"districtCodes"`
+		Items         []NewItem `json:"items"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
@@ -395,13 +403,15 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	for i := range body.Items {
 		body.Items[i].Placement = strings.ToUpper(strings.TrimSpace(body.Items[i].Placement))
 	}
-	order, err := h.repo.CreateOrder(r.Context(), auth.SellerID(r.Context()), body.BudgetPaisa, body.Items)
+	order, err := h.repo.CreateOrder(r.Context(), auth.SellerID(r.Context()), body.BudgetPaisa, body.DistrictCodes, body.Items)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrWalletEmpty):
 			httpx.Fail(w, http.StatusPaymentRequired, "wallet_low", "top up the ad wallet to cover this budget")
 		case errors.Is(err, ErrProductNotOwned):
 			httpx.Fail(w, http.StatusForbidden, "forbidden", "a selected product is not yours")
+		case errors.Is(err, ErrDistrictNotAllowed):
+			httpx.Fail(w, http.StatusForbidden, "forbidden", "you can only target your own district")
 		default:
 			httpx.Fail(w, http.StatusBadRequest, "ad_order_failed", err.Error())
 		}
@@ -449,8 +459,8 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "ads_unavailable", "campaign unavailable")
 		return
 	}
-	h.cache.Del(r.Context(), cache.AdsLive(""), cache.AdsLive("HOME_TOP"),
-		cache.AdsLive("SPONSORED_SHOWCASE"), cache.AdsLive("SECTOR_RAIL"))
+	// Invalidate every placement × district permutation a shopper may have cached.
+	h.cache.DelPrefix(r.Context(), "faazio:v1:ads:live:")
 	h.log(r, "AD_ORDER_"+status, "ads.ad_orders", id,
 		map[string]string{"status": before.Status}, map[string]string{"status": after.Status})
 	httpx.JSON(w, http.StatusOK, after)

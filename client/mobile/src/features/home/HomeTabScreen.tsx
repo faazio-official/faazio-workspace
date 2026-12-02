@@ -39,12 +39,11 @@ import {
 } from '@/features/home/hubHeader';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
 import type { SubAppId } from '@/state/uiStore';
-import HeaderCategoryRail from '@/components/shared/HeaderCategoryRail';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
-import type { CategoryRailItem } from '@/services/categoryRail';
-import { useLocationStore } from '@/state/locationStore';
+import { warmSectorFeed } from '@/services/routePrefetch';
+import { useLocationStore, selectOrigin } from '@/state/locationStore';
 import { useAuthStore } from '@/state/authStore';
 import { useNotificationsStore } from '@/state/notificationsStore';
 import { revealNavBar } from '@/hooks/useAutoHideNavBar';
@@ -54,7 +53,13 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
-const launchSubApp = (navigation: Props['navigation'], id: SubAppId) => {
+const launchSubApp = (
+  navigation: Props['navigation'],
+  id: SubAppId,
+  origin: { latitude: number; longitude: number } | null,
+) => {
+  // Fire the destination's server read at t = 0ms; navigation is never blocked on it.
+  warmSectorFeed(id, origin);
   if (id === 'FOOD') {
     navigation.navigate('FoodApp');
   } else {
@@ -65,6 +70,8 @@ const launchSubApp = (navigation: Props['navigation'], id: SubAppId) => {
 export function HomeTabScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const savedAddress = useLocationStore((s) => s.activeLocation?.address ?? '');
+  const originLat = useLocationStore((s) => selectOrigin(s)?.latitude ?? null);
+  const originLng = useLocationStore((s) => selectOrigin(s)?.longitude ?? null);
   const locationStatus = useLocationStore((s) => s.status);
   const locationSource = useLocationStore((s) => s.activeLocation?.source ?? null);
   const permissionGranted = useLocationStore((s) => s.permissionGranted);
@@ -106,8 +113,15 @@ export function HomeTabScreen({ navigation }: Props) {
   );
 
   const handleLaunchSubApp = useCallback(
-    (id: SubAppId) => launchSubApp(navigation, id),
-    [navigation],
+    (id: SubAppId) =>
+      launchSubApp(
+        navigation,
+        id,
+        originLat !== null && originLng !== null
+          ? { latitude: originLat, longitude: originLng }
+          : null,
+      ),
+    [navigation, originLat, originLng],
   );
   const handleProductClick = useCallback(
     (product: any) => navigation.navigate('ProductDetail', { product }),
@@ -182,22 +196,10 @@ export function HomeTabScreen({ navigation }: Props) {
       ?.navigate('Cart', {});
   }, [navigation]);
 
-  const handleRailCategoryPress = useCallback(
-    (item: CategoryRailItem) => {
-      navigation.navigate('CategoryDrillIn', {
-        tabId: item.id,
-        title: item.name,
-        app: item.app,
-        treeApp: item.treeApp,
-      });
-    },
-    [navigation],
-  );
-
   const scrollY = useSharedValue(0);
   const clamp = useSharedValue(0);
   const collapseCap = useSharedValue(0);
-  const [stackH, setStackH] = useState(expandedHeaderH(insets.top, true));
+  const [stackH, setStackH] = useState(expandedHeaderH(insets.top));
   // Measured height of the location/nudge block above the search bar. The header slides by exactly
   // this (plus its own top gap) so the search bar rests at the status-bar inset when collapsed.
   const [topBlockH, setTopBlockH] = useState(vs(44));
@@ -214,8 +216,8 @@ export function HomeTabScreen({ navigation }: Props) {
     return Math.max(0, Math.min(1, clamp.value / cap));
   });
 
-  // Only the location row dissolves; the Mart/Food/Pharma sectors, the search bar and the category
-  // rail stay pinned. The sector art collapses too, so the header itself shrinks by the art height.
+  // Only the location row dissolves; the Mart/Food/Pharma sectors and the search bar stay pinned.
+  // The sector art collapses too, so the header itself shrinks by the art height.
   // The fade finishes only as the block has fully slid out (`clampProgress` 1). Fading it to 0 at the
   // half-way stop used to leave an invisible-but-still-present location row reserving blank blue
   // between the status bar and the search bar while the header was only part-way collapsed.
@@ -260,12 +262,6 @@ export function HomeTabScreen({ navigation }: Props) {
     const visible = Math.max(0, stackH - art - Math.min(clamp.value, collapseCap.value));
     return { transform: [{ scaleY: stackH > 0 ? visible / stackH : 1 }] };
   }, [stackH]);
-
-  // The category rail rises with the sector art/labels in the same beat, so the reclaimed art
-  // height never leaves a blank band between the labels and the rail.
-  const railRiseStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -SECTOR_ART_H * sectorArtProgress.value }],
-  }));
 
   // The feed's top gap is closed inside the list CONTENT (HomeView's header spacer), not by
   // translating the feed's frame here: moving the scrollable under a resting finger changes the
@@ -403,10 +399,6 @@ export function HomeTabScreen({ navigation }: Props) {
                 artProgress={sectorArtProgress}
               />
             </View>
-
-            <Animated.View style={railRiseStyle}>
-              <HeaderCategoryRail onCategoryPress={handleRailCategoryPress} />
-            </Animated.View>
           </View>
         </Animated.View>
       </Animated.View>

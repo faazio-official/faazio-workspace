@@ -13,11 +13,14 @@ func sortPoints(points []Point) {
 	sort.Slice(points, func(i, j int) bool { return points[i].Date < points[j].Date })
 }
 
-// StoreFee is one of the seller's stores with the platform fee that applies to its lines.
+// StoreFee is one of the seller's stores with the platform fee that applies to its lines and the
+// Super Admin customer-visibility settings (0169) used by the seller page toggles.
 type StoreFee struct {
 	StoreID        string `json:"storeId"`
 	ShopName       string `json:"shopName"`
 	PlatformFeePct int    `json:"platformFeePct"`
+	ShowSellerName bool   `json:"showSellerName"`
+	ShowAddress    bool   `json:"showAddress"`
 }
 
 // ProductInsight is one live product of the seller with its traffic and sales for the window.
@@ -110,14 +113,14 @@ func (r *Repo) SellerLedger(ctx context.Context, sellerID string, days int) (*Se
 	}
 
 	storeRows, err := r.pool.Query(ctx, `
-		select id, name, platform_fee_pct
+		select id, name, platform_fee_pct, show_seller_name, show_address
 		  from directory.stores where seller_id = $1 order by name`, sellerID)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: seller ledger stores: %w", err)
 	}
 	for storeRows.Next() {
 		var s StoreFee
-		if err := storeRows.Scan(&s.StoreID, &s.ShopName, &s.PlatformFeePct); err != nil {
+		if err := storeRows.Scan(&s.StoreID, &s.ShopName, &s.PlatformFeePct, &s.ShowSellerName, &s.ShowAddress); err != nil {
 			storeRows.Close()
 			return nil, fmt.Errorf("analytics: seller ledger store scan: %w", err)
 		}

@@ -20,6 +20,11 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { getStoreById, type StoreRecord } from '@data/directory/stores';
 import { gateway } from '@/services/api/GatewayClient';
+import {
+  consumePrefetchedData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { Product } from '@data/types';
 import { matchesQuery } from '@/services/categoryVendors';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
@@ -30,6 +35,8 @@ import { useCartProductActions } from '@/components/shared/hooks';
 import { MART_GRID_COLUMNS, useGridMetrics } from '@/theme/cards';
 import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 import { formatRating } from '@/components/shared/format';
+import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
+import VendorProfileSkeleton from '@/features/ecommerce/components/vendor/VendorProfileSkeleton';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'VendorDetails'>;
 
@@ -99,14 +106,22 @@ export function VendorDetailScreen({ navigation, route }: Props) {
   // The server row (directory.stores) is the origin while the gateway is enabled; the
   // local directory entry is used only as an explicit offline shell. A failed live read
   // resolves to the "Store not found" empty state — never a fixture store shown as live.
+  // Tap-time prefetch seeds the row so the route gate can open without a second read.
   const [store, setStore] = useState<StoreRecord | undefined>(() =>
-    gateway.remoteEnabled ? undefined : getStoreById(storeId),
+    gateway.remoteEnabled
+      ? consumePrefetchedData<StoreRecord | undefined>(ROUTE_PREFETCH_KEYS.vendorStore(storeId)) ??
+        undefined
+      : getStoreById(storeId),
   );
-  const [resolved, setResolved] = useState(false);
+  const [resolved, setResolved] = useState(
+    () =>
+      !gateway.remoteEnabled ||
+      consumePrefetchedData<StoreRecord | undefined>(ROUTE_PREFETCH_KEYS.vendorStore(storeId)) !==
+        undefined,
+  );
   useEffect(() => {
     let active = true;
-    gateway
-      .getStore(storeId)
+    prefetchRouteData(ROUTE_PREFETCH_KEYS.vendorStore(storeId), () => gateway.getStore(storeId))
       .then((s) => {
         if (active && s) setStore(s);
       })
@@ -150,23 +165,16 @@ export function VendorDetailScreen({ navigation, route }: Props) {
     [app, handleProductPress],
   );
 
-  if (!store) {
-    if (!resolved) {
-      return (
-        <View style={[styles.container, styles.center]}>
-          <ActivityIndicator color={parentRamp.base} />
-        </View>
-      );
-    }
-    return (
-      <View style={[styles.container, styles.center]}>
-        <AppText style={styles.emptyTitle}>Store not found</AppText>
-        <AppText style={styles.emptySub}>This vendor is no longer available.</AppText>
-      </View>
-    );
-  }
+  const storeReady = resolved;
 
   return (
+    <RouteTransitionGate
+      isReady={storeReady}
+      variant="store"
+      status={store ? `Opening ${localizedName(store, language)}...` : 'Opening this store...'}
+      skeleton={<VendorProfileSkeleton />}
+    >
+    {store ? (
     <View style={styles.container}>
       {/* Top bar: back arrow + inline searchbar filling the rest. */}
       <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
@@ -294,6 +302,13 @@ export function VendorDetailScreen({ navigation, route }: Props) {
         showsVerticalScrollIndicator={false}
       />
     </View>
+    ) : (
+      <View style={[styles.container, styles.center]}>
+        <AppText style={styles.emptyTitle}>Store not found</AppText>
+        <AppText style={styles.emptySub}>This vendor is no longer available.</AppText>
+      </View>
+    )}
+    </RouteTransitionGate>
   );
 }
 

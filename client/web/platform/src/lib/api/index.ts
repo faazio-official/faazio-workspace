@@ -364,6 +364,10 @@ export interface SellerLedgerStore {
   storeId: string;
   shopName: string;
   platformFeePct: number;
+  /** Super Admin customer-visibility toggle (0169): false renders "Faazio store". */
+  showSellerName: boolean;
+  /** Super Admin customer-visibility toggle (0169): false hides the registered address. */
+  showAddress: boolean;
 }
 
 /** A live product with the window's visits, orders and the fee those orders earn the platform. */
@@ -573,6 +577,8 @@ export interface CategoryRow {
   atomicCategory?: string;
   atomicSubcategory?: string;
   iconUrl?: string;
+  /** Cropped square rail tile art (`0167`); empty → the app draws `iconUrl`/a neutral glyph. */
+  railImageUrl?: string;
   parentId: string | null;
   searchQuery?: string;
   isActive: boolean;
@@ -630,6 +636,8 @@ export interface CategoryInput {
   slug?: string;
   nameTa?: string;
   iconUrl?: string;
+  /** Cropped square rail tile art (`0167`). Send "" to clear it back to the icon fallback. */
+  railImageUrl?: string;
   parentId?: string | null;
   searchQuery?: string;
   sortOrder?: number;
@@ -785,6 +793,28 @@ export async function createCategory(input: CategoryInput): Promise<CategoryRow>
 /** Superadmin-only: update a category (audit-logged). */
 export async function updateCategory(id: string, input: CategoryInput): Promise<CategoryRow> {
   return remote.put<CategoryRow>(`/categories/${encodeURIComponent(id)}`, input);
+}
+
+/**
+ * The sub-app category rail's shape (`0167`): rows stacked, tile size, curated tiles shown and
+ * whether labels are drawn. Superadmin-editable; an app with no saved row returns the 3-row default.
+ */
+export interface RailLayout {
+  app: CategoryApp;
+  rows: number;
+  tileSize: "sm" | "md" | "lg";
+  maxItems: number;
+  showLabels: boolean;
+}
+
+/** Superadmin-only: read the rail shape for one app. */
+export async function fetchRailLayout(app: CategoryApp): Promise<RailLayout> {
+  return remote.get<RailLayout>(`/admin/categories/rail-layout?app=${app}`);
+}
+
+/** Superadmin-only: replace the rail shape (audit-logged; values are clamped server-side). */
+export async function saveRailLayout(layout: RailLayout): Promise<RailLayout> {
+  return remote.put<RailLayout>("/admin/categories/rail-layout", layout);
 }
 
 /** What one category delete trashed and how many listings it re-linked to the destination leaf. */
@@ -1693,6 +1723,9 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
       inquiryStage?: InquiryStage;
       inquiryAssignedTo?: string;
       inquiryAssignedAt?: string;
+      storeId?: string;
+      showSellerName?: boolean;
+      showAddress?: boolean;
     }[]
   >("/sellers");
   return rows.map((s) => ({
@@ -2037,6 +2070,34 @@ export async function updateVendorPlatformFee(
     entity: "directory.stores",
     entityId: storeId,
     after: { sellerId, storeId, platformFeePct },
+  });
+}
+
+/**
+ * Superadmin: show or hide one seller store's name and registered address in the customer app.
+ * When off, catalog/directory reads render the generic "Faazio store" label and omit the address.
+ */
+export async function updateStoreCustomerVisibility(
+  storeId: string,
+  showSellerName: boolean,
+  showAddress: boolean,
+): Promise<void> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  await remote.put(`/admin/seller-stores/${encodeURIComponent(storeId)}/customer-visibility`, {
+    showSellerName,
+    showAddress,
+  });
+  // Keep the hydrated seller slice (the list switches) in sync without a full re-hydration.
+  state().set((s) => ({
+    sellers: s.sellers.map((sel) =>
+      sel.storeId === storeId ? { ...sel, showSellerName, showAddress } : sel,
+    ),
+  }));
+  audit({
+    action: "STORE_CUSTOMER_VISIBILITY",
+    entity: "directory.stores",
+    entityId: storeId,
+    after: { showSellerName, showAddress },
   });
 }
 
@@ -3071,6 +3132,8 @@ export interface AdOrder {
   status: string;
   budgetPaisa: number;
   spentPaisa: number;
+  /** Shopper district codes this campaign serves in; empty = all districts (0165). */
+  districtCodes: string[];
   views: number;
   clicks: number;
   ordersAttributed: number;
@@ -3104,8 +3167,9 @@ export async function fetchAdOrders(sellerId?: string): Promise<AdOrder[]> {
 export async function createAdOrder(
   budgetPaisa: number,
   items: { productId: string; placement: string }[],
+  districtCodes: string[] = [],
 ): Promise<AdOrder> {
-  return remote.post<AdOrder>("/ads/orders", { budgetPaisa, items });
+  return remote.post<AdOrder>("/ads/orders", { budgetPaisa, districtCodes, items });
 }
 
 export async function setAdOrderStatus(orderId: string, status: string): Promise<AdOrder> {

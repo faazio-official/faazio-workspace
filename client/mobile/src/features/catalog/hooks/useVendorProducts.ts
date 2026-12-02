@@ -3,6 +3,12 @@ import type { Product } from '@data/types';
 import { gateway, type ActiveDiscount } from '@/services/api/GatewayClient';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { isDiscounted } from '@/services/categoryVendors';
+import {
+  consumePrefetchedData,
+  invalidateRouteData,
+  prefetchRouteData,
+} from '@/services/routePrefetchCache';
+import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 
 export interface VendorProducts {
   /** The store's ACTIVE catalog rows, with any server festival discount overlaid. */
@@ -31,7 +37,9 @@ export function useVendorProducts(
   storeId: string | undefined,
   discounts?: Record<string, ActiveDiscount>,
 ): VendorProducts {
-  const [raw, setRaw] = useState<Product[]>([]);
+  const [raw, setRaw] = useState<Product[]>(() =>
+    storeId ? (consumePrefetchedData<Product[]>(ROUTE_PREFETCH_KEYS.vendorProducts(storeId)) ?? []) : [],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -42,11 +50,20 @@ export function useVendorProducts(
       setRaw([]);
       return;
     }
+    const key = ROUTE_PREFETCH_KEYS.vendorProducts(storeId);
+    if (reloadKey > 0) invalidateRouteData(key);
+    const cached = reloadKey === 0 ? consumePrefetchedData<Product[]>(key) : undefined;
+    if (cached) {
+      // Tap-time prefetch already answered this read: no duplicate request.
+      setRaw(cached);
+      setLoading(false);
+      setError(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(false);
-    gateway
-      .getStoreProducts(storeId)
+    prefetchRouteData(key, () => gateway.getStoreProducts(storeId))
       .then((rows) => {
         if (active) setRaw(rows as unknown as Product[]);
       })
