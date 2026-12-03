@@ -74,14 +74,22 @@ const CategoryImageRail = memo(function CategoryImageRail({
       .fetchRailLayout(categoryApp)
       .then((layout) => {
         if (!active) return;
-        setRows(layout.rows);
+        // A missing row answers as an empty shape: fall back to the default 4-column labelled grid
+        // instead of collapsing every tile away.
+        setRows(layout.rows > 0 ? layout.rows : DEFAULT_ROWS);
         setColumns((TILE[layout.tileSize] ?? TILE.md).columns);
         setEdge((TILE[layout.tileSize] ?? TILE.md).edge);
-        setMaxItems(layout.maxItems);
+        setMaxItems(layout.maxItems > 0 ? layout.maxItems : DEFAULT_MAX_ITEMS);
         setShowLabels(layout.showLabels);
       })
       .catch(() => {
-        // The default 3-row grid is the contract when the layout read fails.
+        // The default labelled 4-column grid is the contract when the layout read fails.
+        if (!active) return;
+        setRows(DEFAULT_ROWS);
+        setColumns(TILE.md.columns);
+        setEdge(TILE.md.edge);
+        setMaxItems(DEFAULT_MAX_ITEMS);
+        setShowLabels(true);
       });
     return () => {
       active = false;

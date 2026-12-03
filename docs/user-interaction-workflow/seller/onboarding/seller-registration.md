@@ -258,14 +258,22 @@ shop's `directory.stores` gallery). Each button disables while its request is pe
 ## Draft autosave and the superadmin draft board
 
 Every keystroke debounces 600 ms into the local draft (`sellerDraft.ts`) and, for a signed-in
-applicant, a gateway mirror (`PUT /seller-drafts/me` — owner name, phone, shop name, step only).
-Backing out, closing the app or tapping **Next** flushes the same mirror on unmount. KYC documents,
-bank details and photos never leave the device until the application is submitted. The superadmin
-console reads the mirrors at `/admin/super/sell-with-us-drafts` (who started, which phone to call,
-how far they got, when they last typed) with a **View** dialog per row; submitting or emptying the
-form clears the row (`DELETE /seller-drafts/me`, migration `0164`). The board's read is
-`GET /seller-drafts` and answers a **bare JSON array** (no envelope); the portal renders the empty
-state if the payload is not an array instead of failing the render.
+applicant, a gateway mirror (`PUT /seller-drafts/me` carrying the **whole form as typed** plus a
+per-slot attachment status). Backing out, closing the app or tapping **Next** flushes the same mirror
+on unmount. The mirror is the applicant's answers only — KYC/bank text and a `captured`/`missing`
+status per attachment (shop photo, licence document, passbook). Draft image and PDF bytes stay on
+the device and are uploaded only when the application is submitted.
+
+The superadmin console reads the mirrors at `/admin/super/sell-with-us-drafts` (who started, which
+phone to call, how far they got, when they last typed) and renders each draft in the **same form
+layout the applicant sees** — `01 Business account`, `02 Owner PAN & licence`, `03 Payout account`,
+`04 Rate card` — with an `answered / total` meter, every unanswered question shown as *Not
+answered*, and each attachment stamped **Captured** or **Missing**. The form is rendered by one shared
+component (`DraftFormView.tsx`) in the inline row expansion **and** in the **View form** dialog, so the
+popup is never a pared-down field list. Submitting or emptying the form clears the row
+(`DELETE /seller-drafts/me`, migration `0164`). The board's read is `GET /seller-drafts` and answers a
+**bare JSON array** (no envelope) whose rows carry `details` (migration `0184`); the portal renders
+the empty state if the payload is not an array instead of failing the render.
 
 The board reads the app's **two** wizard steps, not a longer rail: `1 · Business account (owner,
 shop & address)` and `2 · Licence, bank & passbook`. Rows untouched for more than 14 days carry a

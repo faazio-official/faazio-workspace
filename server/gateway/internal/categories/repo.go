@@ -56,6 +56,12 @@ type Category struct {
 	GSTRatePct          int    `json:"gstRatePct"`
 	GSTRateCategoryID   string `json:"gstRateCategoryId,omitempty"`
 	GSTRateCategoryName string `json:"gstRateCategoryName,omitempty"`
+	// AllowedUnits / PackSizeSpecs are the leaf's pack vocabulary (0186), seeded from
+	// mart_image_taxonomy_v3.xlsx. The seller form constrains the net-quantity unit to
+	// AllowedUnits and offers PackSizeSpecs as quick-pick size chips. Both are empty on a row
+	// that has no pack spec yet.
+	AllowedUnits  []string `json:"allowedUnits"`
+	PackSizeSpecs []string `json:"packSizeSpecs"`
 	// ProductCount is how many live listings link directly to this node. A delete needs a move
 	// target as soon as this node or any descendant reports a non-zero count.
 	ProductCount int64 `json:"productCount"`
@@ -184,10 +190,17 @@ const gstSelect = `coalesce((select g.gst_rate_pct from tax.category_gst_rates g
    join tax.gst_rate_categories r on r.id = g.gst_rate_category_id
    where g.category_id = taxonomy.categories.id), '')`
 
+// packSpecsSelect pulls the leaf's pack vocabulary (0186) without a join fan-out. An empty array
+// means the leaf has no spec row yet — the form falls back to its generic unit list.
+const packSpecsSelect = `coalesce((select s.allowed_units from taxonomy.category_pack_specs s
+   where s.category_id = taxonomy.categories.id), '{}'::text[]),
+ coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s
+   where s.category_id = taxonomy.categories.id), '{}'::text[])`
+
 const rowSelect = `select id, app::text, name, slug, coalesce(icon_url, ''), coalesce(rail_image_url, ''),
 	parent_id, coalesce(search_query, ''), is_active, show_on_home_rail, sort_order,
 	created_at::text, updated_at::text, created_by, coalesce(updated_by, ''),
-	coalesce(name_ta, ''), coalesce(price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `,
+	coalesce(name_ta, ''), coalesce(price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
 	(select count(*) from catalog.products p
 	  where p.deleted_at is null and p.taxonomy_category_id = taxonomy.categories.id),
 	deleted_at, delete_reason, coalesce(atomic_category, ''), coalesce(atomic_subcategory, '')`
@@ -199,10 +212,17 @@ func scanCategory(row pgx.Row) (Category, error) {
 		&c.ParentID, &c.SearchQuery, &c.IsActive, &c.ShowOnHomeRail, &c.SortOrder,
 		&c.CreatedAt, &c.UpdatedAt, &c.CreatedBy, &c.UpdatedBy, &c.NameTA, &c.PriceTierSet,
 		&c.HeaderLabels, &c.GSTRatePct, &c.GSTRateCategoryID, &c.GSTRateCategoryName,
+		&c.AllowedUnits, &c.PackSizeSpecs,
 		&c.ProductCount, &deletedAt, &c.DeleteReason,
 		&c.AtomicCategory, &c.AtomicSubcategory)
 	if c.HeaderLabels == nil {
 		c.HeaderLabels = []string{}
+	}
+	if c.AllowedUnits == nil {
+		c.AllowedUnits = []string{}
+	}
+	if c.PackSizeSpecs == nil {
+		c.PackSizeSpecs = []string{}
 	}
 	if deletedAt != nil {
 		c.DeletedAt = deletedAt.UTC().Format(time.RFC3339)
@@ -226,10 +246,13 @@ func (r *Repo) List(ctx context.Context, opts ListOptions) ([]Category, error) {
 		   and ($5::text = '' or exists (
 		         select 1 from taxonomy.category_headers h
 		          where h.category_id = taxonomy.categories.id and h.header = $5))
-		   and (not $6 or ((show_on_home_rail or exists (
+		   and (not $6 or (((show_on_home_rail or exists (
 		         select 1 from taxonomy.category_headers h
 		          where h.category_id = taxonomy.categories.id
 		            and h.header = 'MAIN_APP_HEADER'))
+		         -- The 0166 MART roots are the mart home grid itself: a portal edit that clears their
+		         -- rail flag must not silently empty the customer Mart category grid.
+		         or (app::text = 'MART' and parent_id is null))
 		         and app::text <> 'FOOD'
 		         -- A header-only sub-category is reached through its parent's drill-in, never as a
 		         -- sibling chip on the rail.

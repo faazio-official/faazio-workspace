@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Trash2 } from "lucide-react";
-import { PageHeader, Card, Sheet, TextField, Toggle, EmptyState, FixedActionBar, RadioRow } from "@/components/sellers/kit";
+import { PageHeader, Card, Sheet, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
+import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { deleteProduct, saveProductImage, updateProduct, upsertPrice } from "@/lib/api";
 import { useProduct } from "@/lib/api/hooks";
@@ -13,7 +14,8 @@ import { productGallery } from "@/lib/media/productImages";
 import { tamilFieldError } from "@/lib/tamil";
 import { sectorLabel } from "@/lib/sector";
 import { cn } from "@/lib/utils";
-import { NET_UNITS, PACK_TYPES, RETURN_POLICIES, deriveUnit, lockedNetUnit } from "@/lib/productOptions";
+import { NET_UNITS, deriveUnit, packTypeForNetUnit } from "@/lib/productOptions";
+import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import type { NetUnit, PackType, ProductStatus } from "@/data/types";
 
 const STATUS_PILL: Record<ProductStatus, string> = {
@@ -47,21 +49,30 @@ function EditProduct() {
   const [name, setName] = useState(product?.name ?? "");
   const [description, setDescription] = useState(product?.description ?? "");
   const [nameTa, setNameTa] = useState(product?.nameTa ?? "");
+  // An existing Tamil name is the seller's own wording — keep it until they retype the field.
+  const [nameTaEdited, setNameTaEdited] = useState(Boolean(product?.nameTa));
+  const liveTamil = useLiveTamil(name);
+  useEffect(() => {
+    if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
+  }, [liveTamil.text, nameTaEdited]);
   const [descriptionTa, setDescriptionTa] = useState(product?.descriptionTa ?? "");
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [brand, setBrand] = useState(product?.brand ?? "");
-  const [price, setPrice] = useState(product ? String(product.pricePaisa / 100) : "");
-  const [mrp, setMrp] = useState(product?.mrpPaisa ? String(product.mrpPaisa / 100) : "");
-  const [sameAsPrice, setSameAsPrice] = useState(!product?.mrpPaisa);
-  const [packType, setPackType] = useState<PackType | "">(product?.packType ?? "");
-  const [netQty, setNetQty] = useState(product?.netQty ? String(product.netQty) : "");
-  const [netUnit, setNetUnit] = useState<NetUnit | "">(product?.netUnit ?? "");
-  const locked = lockedNetUnit(packType);
+  const [packRows, setPackRows] = useState<PackRowValue[]>([
+    {
+      qty: product?.netQty ? String(product.netQty) : "",
+      unit: (product?.netUnit ?? "") as NetUnit | "",
+      price: product?.pricePaisa ? String(product.pricePaisa / 100) : "",
+      mrp: product?.mrpPaisa ? String(product.mrpPaisa / 100) : "",
+      sameAsPrice: !product?.mrpPaisa,
+      stock: "",
+    },
+  ]);
   const [variantLabel, setVariantLabel] = useState(product?.variantLabel ?? "");
   const [isPrescription, setIsPrescription] = useState(product?.isPrescription ?? false);
   const [isVeg, setIsVeg] = useState(product?.isVeg ?? true);
-  const [images, setImages] = useState<string[]>(product ? productGallery(product) : []);
+  const [image, setImage] = useState<string | null>(product ? productGallery(product)[0] ?? null : null);
   const lm = product?.attributes?.legalMetrology;
   const [countryOfOrigin, setCountryOfOrigin] = useState(lm?.countryOfOrigin ?? "India");
   const [manufacturerName, setManufacturerName] = useState(lm?.manufacturerName ?? "");
@@ -70,7 +81,6 @@ function EditProduct() {
   const [packerAddress, setPackerAddress] = useState(lm?.packerAddress ?? "");
   const [shelfLifeDays, setShelfLifeDays] = useState(lm?.shelfLifeDays ? String(lm.shelfLifeDays) : "");
   const [storage, setStorage] = useState(lm?.storage ?? "");
-  const [returnPolicy, setReturnPolicy] = useState(lm?.returnPolicy ?? RETURN_POLICIES[0]!.value);
   const [highlights, setHighlights] = useState(
     Array.isArray(product?.attributes?.highlights) ? (product?.attributes?.highlights as string[]).join("\n") : "",
   );
@@ -81,8 +91,6 @@ function EditProduct() {
     typeof product?.attributes?.saltComposition === "string" ? product.attributes.saltComposition : "",
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [returnPicker, setReturnPicker] = useState(false);
-
   if (!product) {
     return (
       <>
@@ -97,15 +105,17 @@ function EditProduct() {
     );
   }
 
-  const pricePaisa = parseRupeesToPaisa(price);
-  const mrpPaisa = sameAsPrice ? pricePaisa : parseRupeesToPaisa(mrp);
-  const derivedUnit = deriveUnit(packType, Number(netQty) || undefined, netUnit);
+  const mainRow = packRows[0] ?? emptyPackRow();
+  const pricePaisa = parseRupeesToPaisa(mainRow.price);
+  const mrpPaisa = mainRow.sameAsPrice ? pricePaisa : parseRupeesToPaisa(mainRow.mrp);
+  const packType = packTypeForNetUnit(mainRow.unit);
+  const derivedUnit = deriveUnit(packType, Number(mainRow.qty) || undefined, mainRow.unit);
   const discountPct = mrpPaisa > pricePaisa ? Math.round(((mrpPaisa - pricePaisa) / mrpPaisa) * 100) : 0;
   const saveable =
     pricePaisa > 0 &&
     mrpPaisa >= pricePaisa &&
     name.trim().length >= 3 &&
-    (!packType || Number(netQty) > 0) &&
+    (!mainRow.unit || Number(mainRow.qty) > 0) &&
     !nameTaError &&
     !descriptionTaError;
 
@@ -131,13 +141,13 @@ function EditProduct() {
           </Card>
         ) : null}
         <Card>
-          <p className="mb-2 text-sm font-bold">Photos</p>
+          <p className="mb-2 text-sm font-bold">Product photo</p>
           <p className="mb-3 text-[11px] text-muted-foreground">
             Exactly what shoppers see on the product page, cards and search results.
           </p>
-          <ImageUploader images={images} onChange={setImages} />
-          {images.length === 0 && (
-            <p className="mt-2 text-[11px] text-brand">This listing has no photo; shoppers will skip it. Upload at least one.</p>
+          <ImageUploader image={image} onChange={setImage} />
+          {!image && (
+            <p className="mt-2 text-[11px] text-brand">This listing has no photo; shoppers will skip it. Upload one.</p>
           )}
         </Card>
 
@@ -147,10 +157,28 @@ function EditProduct() {
             {product.productId} · {sectorLabel(product.sector)} · {product.category}
           </p>
           <TextField label="Name" value={name} onChange={setName} />
+          <TamilSuggestions
+            value={nameTa}
+            candidates={liveTamil.candidates}
+            words={liveTamil.words}
+            onPick={(v) => {
+              setNameTaEdited(true);
+              setNameTa(v);
+            }}
+          />
+          <TextField
+            label="Name (Tamil)"
+            lang="ta"
+            value={nameTa}
+            onChange={(v) => {
+              setNameTaEdited(true);
+              setNameTa(v);
+            }}
+            placeholder="Fills in as you type the English name"
+          />
+          {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
           <TextField label="Brand" value={brand} onChange={setBrand} />
           <TextField label="Description" value={description} onChange={setDescription} />
-          <TextField label="Name (Tamil)" lang="ta" value={nameTa} onChange={setNameTa} placeholder="தமிழில் மட்டும்" />
-          {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
           <TextField label="Description (Tamil)" lang="ta" value={descriptionTa} onChange={setDescriptionTa} placeholder="தமிழில் மட்டும்" />
           {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
           {product.sector !== "PHARMA" && (
@@ -168,70 +196,28 @@ function EditProduct() {
         </Card>
 
         <Card>
-          <p className="mb-2 text-sm font-bold">Pack size</p>
-          <div className="flex flex-wrap gap-2">
-            <Chip active={packType === ""} onClick={() => { setPackType(""); setNetQty(""); setNetUnit(""); }}>
-              No pack size
-            </Chip>
-            {PACK_TYPES.map((p) => (
-              <Chip key={p.value} active={packType === p.value} onClick={() => { setPackType(p.value); setNetUnit(lockedNetUnit(p.value) ?? "piece"); }}>
-                {p.label}
-              </Chip>
-            ))}
-          </div>
-          {packType ? (
-            <div className="mt-3 space-y-3">
-              <TextField
-                label={packType === "KG" || packType === "G" ? "Weight" : packType === "L" || packType === "ML" ? "Volume" : "Quantity in pack"}
-                type="number"
-                value={netQty}
-                onChange={setNetQty}
-              />
-              {locked ? (
-                <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm">
-                  Net unit: <b>{locked}</b>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {NET_UNITS.slice(0, 4).map((u) => (
-                    <Chip key={u.value} active={netUnit === u.value} onClick={() => setNetUnit(u.value)}>
-                      {u.label}
-                    </Chip>
-                  ))}
-                </div>
-              )}
-              {derivedUnit ? <p className="text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p> : null}
-              <TextField label="Variant label" value={variantLabel} onChange={setVariantLabel} placeholder={derivedUnit || "e.g. Shade 04"} />
-            </div>
+          <p className="mb-1 text-sm font-bold">Pack &amp; price</p>
+          <p className="mb-3 text-[11px] text-muted-foreground">
+            Selling price on the left, pack size in the middle. Shoppers see the pack size as the
+            option label (&ldquo;1 L&rdquo;, &ldquo;500 ml&rdquo;).
+          </p>
+          <PackRows
+            rows={packRows}
+            onChange={setPackRows}
+            unitOptions={NET_UNITS.map((u) => u.value)}
+            showStock={false}
+          />
+          {derivedUnit ? (
+            <p className="mt-2 text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p>
           ) : null}
-        </Card>
-
-        <Card>
-          <p className="mb-2 text-sm font-bold">Price & MRP</p>
-          <TextField label="Selling price (₹, GST included)" type="number" value={price} onChange={setPrice} />
-          <div className="flex items-center justify-between border-t border-border py-3">
-            <div>
-              <p className="text-sm font-medium">Same as selling price</p>
-              <p className="text-[11px] text-muted-foreground">Turn off to declare a higher MRP and show a discount.</p>
-            </div>
-            <Toggle label="Same as selling price" checked={sameAsPrice} onChange={setSameAsPrice} />
-          </div>
-          {!sameAsPrice && (
-            <>
-              <TextField label="MRP (₹)" type="number" value={mrp} onChange={setMrp} />
-              {pricePaisa > 0 && mrpPaisa < pricePaisa ? (
-                <p className="text-[11px] text-brand">MRP cannot be lower than the selling price.</p>
-              ) : null}
-              {discountPct > 0 ? (
-                <p className="text-[12px] font-semibold text-success">
-                  Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
-                </p>
-              ) : null}
-            </>
-          )}
-          <div className="rounded-xl border border-border bg-muted/40 px-3 py-3">
+          {discountPct > 0 ? (
+            <p className="mt-1 text-[12px] font-semibold text-success">
+              Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
+            </p>
+          ) : null}
+          <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-2">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">GST</p>
-            <p className="mt-1 text-xs">Rate is set by the platform category master.</p>
+            <p className="mt-0.5 text-xs">Rate is set by the platform category master.</p>
           </div>
           <p className="border-t border-border pt-3 text-xs text-muted-foreground">
             New shelf price <b className="text-foreground">{pricePaisa > 0 ? formatINR(pricePaisa) : "—"}</b> · GST included
@@ -248,10 +234,6 @@ function EditProduct() {
           <TextField label="Packer address" value={packerAddress} onChange={setPackerAddress} />
           <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
           <TextField label="Storage instructions" value={storage} onChange={setStorage} />
-          <Card onClick={() => setReturnPicker(true)} className="mt-1 cursor-pointer border-border shadow-none">
-            <p className="text-xs font-medium text-muted-foreground">Return policy</p>
-            <p className="mt-1 text-sm font-semibold">{RETURN_POLICIES.find((p) => p.value === returnPolicy)?.label ?? "Pick a policy"}</p>
-          </Card>
           <div className="mt-3 border-t border-border pt-3">
             <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
             <textarea value={highlights} onChange={(e) => setHighlights(e.target.value)} rows={3} className="w-full rounded-lg border border-border px-3 py-2 text-sm" />
@@ -288,8 +270,7 @@ function EditProduct() {
                 ...(packerAddress.trim() ? { packerAddress: packerAddress.trim() } : {}),
                 ...(shelfLifeDays ? { shelfLifeDays: Number(shelfLifeDays) } : {}),
                 ...(storage.trim() ? { storage: storage.trim() } : {}),
-                returnPolicy,
-              },
+          },
             };
             updateProduct(product.productId, {
               name: name.trim(),
@@ -297,16 +278,17 @@ function EditProduct() {
               nameTa: nameTa.trim(),
               descriptionTa: descriptionTa.trim(),
               brand: brand.trim(),
-              ...(packType ? { packType, netQty: Number(netQty), netUnit: (netUnit || "piece") as NetUnit } : {}),
-              variantLabel: variantLabel.trim(),
+              ...(packType
+                ? { packType, netQty: Number(mainRow.qty), netUnit: (mainRow.unit || "piece") as NetUnit }
+                : {}),
+              variantLabel: variantLabel.trim() || derivedUnit,
               attributes,
               ...(product.sector !== "PHARMA" ? { isVeg } : {}),
               ...(product.sector === "PHARMA" ? { isPrescription } : {}),
-              imageUrl: images[0] ?? "",
-              galleryUrls: images.slice(1),
+              imageUrl: image ?? "",
             });
             upsertPrice(product.productId, pricePaisa, mrpPaisa);
-            saveProductImage(product.productId, images[0]);
+            if (image) saveProductImage(product.productId, image);
             toast.success("Listing updated");
           }}
           className="flex-[2] rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
@@ -315,11 +297,6 @@ function EditProduct() {
         </button>
       </FixedActionBar>
 
-      <Sheet open={returnPicker} onClose={() => setReturnPicker(false)} title="Return policy">
-        {RETURN_POLICIES.map((p) => (
-          <RadioRow key={p.value} label={p.label} checked={returnPolicy === p.value} onClick={() => { setReturnPolicy(p.value); setReturnPicker(false); }} />
-        ))}
-      </Sheet>
 
       <Sheet
         open={confirmDelete}

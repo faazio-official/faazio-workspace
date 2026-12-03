@@ -65,6 +65,42 @@ export interface PortalSessionUser {
   districtCode?: string;
 }
 
+/**
+ * The in-progress "Sell with us" form as the superadmin console reads it back, mirroring the app's
+ * own questions. Attachment slots carry a status only — the file never leaves the device.
+ */
+export interface SellerDraftDetails {
+  ownerName?: string;
+  ownerPhone?: string;
+  ownerPhoneCountry?: string;
+  contactEmail?: string;
+  pan?: string;
+  gstin?: string;
+  businessAddress?: string;
+  shopName?: string;
+  shopPhone?: string;
+  shopPhoneSameAsOwner?: boolean;
+  shopAddress?: string;
+  category?: string;
+  categoryLabel?: string;
+  categoryPath?: string;
+  stateCode?: string;
+  districtCode?: string;
+  pinAddress?: string;
+  latitude?: number;
+  longitude?: number;
+  pinned?: boolean;
+  licenceLabel?: string;
+  licenceNumber?: string;
+  platformFee?: string;
+  tierCode?: string;
+  bankBeneficiary?: string;
+  bankName?: string;
+  bankAccount?: string;
+  bankIfsc?: string;
+  photos?: { shop?: string; licence?: string; passbook?: string };
+}
+
 /** Token pair issued by the gateway-native portal auth endpoints. */
 export interface PortalLoginResult {
   accessToken: string;
@@ -1334,10 +1370,20 @@ export class GatewayClient {
   }
 
   /** Full-text search over the catalog (remote FTS). */
-  async searchProducts(query: string, app?: AppBrand): Promise<ProductView[]> {
-    return this.serverOnly(
-      () => this.http<ProductView[]>(`/search?q=${encodeURIComponent(query)}${app ? `&app=${app}` : ''}`),
-    );
+  async searchProducts(
+    query: string,
+    app?: AppBrand,
+    ids?: { categoryId?: string; subcategoryId?: string },
+  ): Promise<ProductView[]> {
+    return this.serverOnly(() => {
+      const params = new URLSearchParams({ q: query });
+      if (app) params.set('app', app);
+      // The id drill-in narrows the FTS read to one taxonomy node (`GET /search` reads
+      // `category_id`/`subcategory_id` and rejects both together).
+      if (ids?.categoryId) params.set('category_id', ids.categoryId);
+      else if (ids?.subcategoryId) params.set('subcategory_id', ids.subcategoryId);
+      return this.http<ProductView[]>(`/search?${params.toString()}`);
+    });
   }
 
   /**
@@ -2291,16 +2337,17 @@ export class GatewayClient {
   }
 
   /**
-   * Mirror the in-progress "Sell with us" draft's identity fields (owner name, phone, shop name,
-   * step) to the gateway so the superadmin console can see who started and stopped. The rest of the
-   * form (KYC, bank, photos) stays on the device. Best-effort: callers swallow failures — the local
-   * draft is the source of truth for the form itself.
+   * Mirror the in-progress "Sell with us" draft to the gateway so the superadmin console shows the
+   * application as the merchant typed it — every answered question plus whether each attachment was
+   * captured. Attachment bytes never leave the device; only a "captured" / "missing" status does.
+   * Best-effort: callers swallow failures — the local draft is the source of truth for the form.
    */
   async saveSellerDraft(input: {
     ownerName: string;
     contactPhone: string;
     shopName: string;
     step: number;
+    details?: SellerDraftDetails;
   }): Promise<{ saved: boolean }> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<{ saved: boolean }>('/seller-drafts/me', {

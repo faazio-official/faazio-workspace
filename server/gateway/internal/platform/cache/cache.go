@@ -40,9 +40,27 @@ func VoiceQuery(candidates ...string) string {
 	return fmt.Sprintf("faazio:v1:search:voice:%s", hex.EncodeToString(sum[:12]))
 }
 
+// CategoryBrowseQuery builds the cache key for an id-based category drill-in
+// (`?category_id=` / `?subcategory_id=`). The ids are fixed leading segments after the app,
+// exactly like SearchQuery, so one id-scoped result can never answer another id's read.
+func CategoryBrowseQuery(app, categoryID, subcategoryID string, limit int) string {
+	if app == "" {
+		app = "all"
+	}
+	return fmt.Sprintf("faazio:v1:search:cat:%s:%d:%s:%s", app, limit, categoryID, subcategoryID)
+}
+
 // VoiceMissKey is the hash of empty-result voice queries (field = query, value =
 // count). Never PII: only the cleaned dish phrase is stored.
 func VoiceMissKey() string           { return "faazio:v1:search:voice:miss" }
+
+// Transliteration is the debounced typing cache for GET /transliterate. The query is lowercased
+// and hashed so a long product name never becomes a huge key, and lang leads the key so a future
+// language can never read another's result. Not PII: the seller's draft name is the query.
+func Transliteration(lang, q string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(q))))
+	return fmt.Sprintf("faazio:v1:translit:%s:%s", lang, hex.EncodeToString(sum[:12]))
+}
 func Product(id string) string       { return fmt.Sprintf("faazio:v1:catalog:product:%s", id) }
 func Store(id string) string         { return fmt.Sprintf("faazio:v1:directory:store:%s", id) }
 func PickupPoints(key string) string { return fmt.Sprintf("faazio:v1:directory:pickup:%s", key) }
@@ -274,6 +292,9 @@ func PortalDeny(jti string) string { return "faazio:v1:auth:deny:" + jti }
 // TTL helpers.
 const (
 	TTLSearch = 600 * time.Second
+	// TTLTransliteration bounds one English→Tamil spelling of a seller-typed name. The rule table is
+	// fixed at build time, so a day is safe and keeps typing costs at one map lookup per keystroke.
+	TTLTransliteration = 24 * time.Hour
 	// TTLVoiceSearch bounds one normalized voice-query result; a spoken phrase is
 	// stable enough to serve for an hour and the miss counter lives 30 days.
 	TTLVoiceSearch = 3600 * time.Second

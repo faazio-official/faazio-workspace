@@ -23,10 +23,12 @@ import {
   PageHeader,
   PillTabs,
   Sheet,
+  TamilSuggestions,
   TextField,
   Toggle,
   VegMark,
 } from "@/components/sellers/kit";
+import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { resolveImage } from "@/lib/media/productImages";
 import { tamilFieldError } from "@/lib/tamil";
@@ -261,6 +263,14 @@ function SellerMenus() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<MenuItemRecord | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
+  // Live English→Tamil fill of form.nameTa stops the moment the seller edits the Tamil box.
+  const [nameTaEdited, setNameTaEdited] = useState(false);
+  const liveTamil = useLiveTamil(form.name);
+  useEffect(() => {
+    if (nameTaEdited || !liveTamil.text) return;
+    const next = liveTamil.text;
+    setForm((f) => (f.nameTa === next ? f : { ...f, nameTa: next }));
+  }, [liveTamil.text, nameTaEdited]);
   const [busy, setBusy] = useState(false);
   const [tamilOpen, setTamilOpen] = useState(false);
   const [addonsOpen, setAddonsOpen] = useState(false);
@@ -370,6 +380,7 @@ function SellerMenus() {
   function openCreate() {
     setEditing(null);
     setForm(emptyForm());
+    setNameTaEdited(false);
     resetAttributes();
     setSelectedAddons([]);
     setTamilOpen(false);
@@ -380,6 +391,7 @@ function SellerMenus() {
   function openEdit(m: MenuItemRecord) {
     setEditing(m);
     setForm(toForm(m));
+    setNameTaEdited(Boolean(m.nameTa));
     setAttrSelected(m.attributeOptionIds ?? []);
     setAttrTouched(new Set(m.attributeOptionIds ?? []));
     setAttrSuppressed(new Set());
@@ -901,6 +913,26 @@ function SellerMenus() {
             placeholder="Mutton Biryani"
           />
 
+          <TamilSuggestions
+            value={form.nameTa}
+            candidates={liveTamil.candidates}
+            words={liveTamil.words}
+            onPick={(v) => {
+              setNameTaEdited(true);
+              setForm({ ...form, nameTa: v });
+            }}
+          />
+          <TextField
+            label="Tamil name"
+            value={form.nameTa}
+            lang="ta"
+            placeholder="Fills in as you type the dish name"
+            onChange={(v) => {
+              setNameTaEdited(true);
+              setForm({ ...form, nameTa: v });
+            }}
+          />
+
           <TextField
             label="Description"
             value={form.description}
@@ -1074,13 +1106,6 @@ function SellerMenus() {
           </button>
           {tamilOpen ? (
             <div className="pt-1">
-              <TextField
-                label="Tamil name"
-                value={form.nameTa}
-                lang="ta"
-                placeholder="தமிழில் பெயர்"
-                onChange={(v) => setForm({ ...form, nameTa: v })}
-              />
               <TextField
                 label="Tamil description"
                 value={form.descriptionTa}

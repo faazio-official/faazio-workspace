@@ -12,27 +12,52 @@
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
    `catalog.products.taxonomy_category_id`, never from the free-text `catalog.products.category` label.
-2. Seller fills name, brand, description and photos. Two optional Tamil fields — **Name (Tamil)** and
+2. Seller fills name, brand, description and one cover photo. Two optional Tamil fields — **Name (Tamil)** and
    **Description (Tamil)** — accept the Tamil display copy and validate with `tamilFieldError`
    (`src/lib/tamil.ts`): Tamil letters, digits and light punctuation only; blank means "not translated".
    A non-Tamil character blocks Save; the gateway re-validates with `locale.IsTamilText`.
+   **Name (Tamil)** sits directly under the English name and fills itself live: typing the English
+   name debounces 250 ms into `GET /transliterate?lang=ta&q=` (`useLiveTamil`,
+   `src/lib/transliterateLive.ts`) and writes the best Tamil spelling into the editable box; up to four
+   alternative readings (whole name, or per word, labelled with the English source) appear as chips
+   above it and replace the text when tapped. Any keystroke or chip tap in the Tamil box sets
+   `nameTaEdited`, which stops the live fill from overwriting the seller's own wording. If the gateway
+   is unreachable the local `transliterateTa` rule table fills the box instead, so typing never blocks.
    The form is **one page of four stacked sections** — 1 Category, 2 Basics, 3 Pack & price,
    4 Compliance & stock — with no wizard step gate: every field is visible and scrollable, a chip row
    at the top jumps to each section, and each section header shows a tick (or "n left" once submit has
    been attempted). The same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ
    (Vegetarian for MART/FOOD, Prescription required and Salt composition for PHARMA).
-   Pack & price collects the structured pack (`packType` chips + `netQty`/`netUnit`) — KG/G/L/ML/PIECE
-   lock the net unit, and the gateway derives the display `unit` ("500 g", "Pack of 6"). Pricing is
-   **selling price + MRP** with a "Same as selling price" toggle (MRP is required in the form; the
+   Pack & price is a set of **compact side-by-side rows** — `Selling price ₹ | Pack size | Stock` on
+   one line per row, with a small `+ MRP` toggle tucked under the price and the shopper label derived
+   from the formatted pack size (`1 L`, `500 ml`, `1 kg`, `500 g`, `6 pc` — never a lowercase `1 l`).
+   The row's pack size is a `[ Qty ] + [ Unit ]` pair constrained to the leaf's `allowed_units`, with
+   the derived label shown live ("Shoppers see: 1 L"); `packType` is derived from the chosen unit, so
+   the gateway still receives a structured pack and computes the display `unit`. The leaf's
+   **pack vocabulary** (`taxonomy.category_pack_specs`, `0186`, seeded from
+   `mart_image_taxonomy_v3.xlsx`) renders its `pack_size_specs` as **quick-pick chips** above the
+   qty/unit pair ("500ml", "1L", "2L") that fill both in one tap, and names its `allowed_units` under
+   the rows ("Milk is sold in ml, L"). A **`+ Add pack`** button under the rows appends another
+   side-by-side row, so `₹70 | 1 L` and `₹35 | 500 ml` are entered in seconds; extra rows carry their
+   own stock and a `×` remove. Two or more valid rows are sent as `options[]` on the create call, and
+   the gateway writes them as **one variant group** (shared `variant_group_id`, one `variant_order` per
+   row), so the customer app's "Choose an option" sheet has its sizes immediately — no second edit
+   round trip. Pricing is
+   **selling price + MRP** with a compact per-row `+ MRP` toggle (MRP is required in the form; the
    gateway tolerates omission from legacy clients by defaulting MRP = price and enforces `mrp >= price`),
-   with a read-only GST rate card (from the leaf) and the deductions breakdown.
-   Compliance & stock captures country of origin, manufacturer/packer, shelf life, storage, return policy,
+   with a read-only GST rate card (from the leaf) and the deductions breakdown. The edit page
+   (`/seller/products/[id]/edit`) uses the same single-row compact layout.
+   Compliance & stock captures country of origin, manufacturer/packer, shelf life, storage,
    highlights and ingredients (PHARMA adds salt composition), prefilled from the shop's saved
-   `directory.stores.compliance_defaults`, plus the opening stock quantity.
-3. Image upload uses the media pipeline (`POST /media/upload-url` → R2 `PUT` → `POST /media/confirm`).
+   `directory.stores.compliance_defaults`, plus the opening stock quantity. Return/refund policy is
+   not collected: refunds belong to the order flow, and the form posts no return-policy key.
+3. The single cover photo uses the media pipeline (`POST /media/upload-url` → R2 `PUT` →
+   `POST /media/confirm`); that one image is the product's cover in the customer app.
 4. Save calls `createProduct(input)` (`POST /seller/products`) with `taxonomyCategoryId`, `mrp`,
-   `brand`, `packType`/`netQty`/`netUnit`, `galleryKeys` and `attributes` (legal-metrology JSONB); a
-   filled Tamil field is sent as `nameTa`/`descriptionTa`, an empty one is omitted. "Add another
+   `brand`, `packType`/`netQty`/`netUnit`, the cover `imageUrl` and `attributes` (legal-metrology JSONB); a
+   filled Tamil field is sent as `nameTa`/`descriptionTa`, an empty one is omitted — and the gateway
+   then words an omitted/blank `name_ta` itself with `translit.Tamil(name)`, merging it plus its
+   phonetic aliases into `phonetic_aliases` so Tamil voice search still matches the listing. "Add another
    size/shade" opens `/seller/products/new?variantOf=<id>`, which prefills the sibling and writes the
    shared `variantGroupId`. The bottom action bar carries the only save control — "Submit for
    review" — with a live "n required fields left" counter; pressing it with gaps fills the section

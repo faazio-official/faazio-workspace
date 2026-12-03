@@ -16,7 +16,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
-	"github.com/faazio/server/gateway/internal/voice"
+	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -53,10 +53,13 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
- left join directory.stores d on d.id = p.store_id`
+ left join directory.stores d on d.id = p.store_id
+ left join taxonomy.categories tc on tc.id = p.taxonomy_category_id
+ left join taxonomy.categories tp on tp.id = tc.parent_id`
 
 // productListSelect is the slim projection for list/search/batch reads. It never fetches the
 // TOAST-able desc_text / attributes columns (constant placeholders keep the scan shape identical),
@@ -78,10 +81,13 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
- left join directory.stores d on d.id = p.store_id`
+ left join directory.stores d on d.id = p.store_id
+ left join taxonomy.categories tc on tc.id = p.taxonomy_category_id
+ left join taxonomy.categories tp on tp.id = tc.parent_id`
 
 // ByID returns one ACTIVE product with stock. This is the public detail read (GET /product/{id}, and
 // the ProductReader the SDUI/reco feeds compile through), so it must not surface a DRAFT,
@@ -282,6 +288,32 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]co
 	return scanProducts(rows, r.cdnBase)
 }
 
+// BrowseByCategory is the id-based category drill-in behind `?category_id=` / `?subcategory_id=`
+// on GET /search. categoryID matches a leaf id directly or a root id (any active child leaf of it),
+// so a drill-in from the Mart home grid and one from a subcategory pill run the same read.
+// subcategoryID narrows to one leaf. Only ACTIVE rows surface (mirroring SearchScoped). Sorted by
+// the variant order so a multi-pack group lists its sizes in the seller's chosen sequence.
+func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategoryID string, limit int) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	rows, err := r.pool.Query(ctx, productListSelect+`
+ where p.deleted_at is null and p.status = 'ACTIVE'
+   and ($1::text = '' or p.app::text = $1)
+   and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
+   and ($3::text = '' or p.taxonomy_category_id = $3)
+ order by coalesce(p.variant_order, 0), p.rating desc, p.id
+ limit $4`, app, categoryID, subcategoryID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanProducts(rows, r.cdnBase)
+}
+
 // voiceSearchText is the exact expression the products_voice_search_trgm_idx index
 // covers (0161). Keep it byte-for-byte in sync with the migration or the planner
 // falls back to a sequential scan.
@@ -386,6 +418,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &brand, &packType, &netQty, &netUnit,
 			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &hasVariants,
+			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 		); err != nil {
 			return nil, err
 		}
@@ -685,6 +718,16 @@ type SellerProduct struct {
 	VariantOrder       int            `json:"variantOrder,omitempty"`
 	Attributes         map[string]any `json:"attributes,omitempty"`
 	TaxonomyCategoryID string         `json:"taxonomyCategoryId,omitempty"`
+	// ParentCategoryID/Name are derived from taxonomy.categories.parent_id at read time (never
+	// stored): the drill-in groups siblings by the root and the portal summary card shows the
+	// bound parent (e.g. "Super market") next to the leaf.
+	ParentCategoryID   string `json:"parentCategoryId,omitempty"`
+	ParentCategoryName string `json:"parentCategoryName,omitempty"`
+	// GSTRatePct is the leaf's mandatory rate (defaults to 5). AllowedUnits/PackSizeSpecs are the
+	// leaf's pack vocabulary (0186), used by the portal form's unit list and size chips.
+	GSTRatePct     int      `json:"gstRatePct,omitempty"`
+	AllowedUnits   []string `json:"allowedUnits,omitempty"`
+	PackSizeSpecs  []string `json:"packSizeSpecs,omitempty"`
 	Description        string         `json:"description,omitempty"`
 	NameTA             string         `json:"nameTa,omitempty"`
 	DescriptionTA      string         `json:"descriptionTa,omitempty"`
@@ -726,10 +769,20 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        p.gallery_keys, coalesce(p.variant_group_id,''), coalesce(p.variant_label,''), coalesce(p.variant_order,0),
-       p.attributes, coalesce(p.taxonomy_category_id,'')
+       p.attributes, coalesce(p.taxonomy_category_id,''),
+       coalesce(t.parent_id,''), coalesce(t.parent_name,''),
+       coalesce((select g.gst_rate_pct from tax.category_gst_rates g where g.category_id = p.taxonomy_category_id), 0),
+       coalesce((select s.allowed_units from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
+       coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[])
 from catalog.products p
 left join inventory.stock s on s.product_id = p.id
-left join directory.stores st on st.id = p.store_id`
+left join directory.stores st on st.id = p.store_id
+left join lateral (
+  select par.id as parent_id, par.name as parent_name
+    from taxonomy.categories leaf
+    join taxonomy.categories par on par.id = leaf.parent_id
+   where leaf.id = p.taxonomy_category_id
+) t on true`
 
 // SellerProducts lists a seller's products (status "" = all), newest edit first.
 // SellerProducts lists products scoped to a seller or a district. A district admin passes
@@ -819,26 +872,82 @@ type ProductCreateInput struct {
 	IsVeg              *bool
 	IsPrescription     bool
 	Attributes         map[string]any
+	// StockQty seeds inventory.stock.in_stock_qty for the single-item path (nil = 0). Sellers now
+	// track stock per option row, so it is a pointer.
+	StockQty *int64
+	// Options is the inline multi-pack builder payload: one row per pack/option. Empty means the
+	// legacy single-item call (the product-level PackType/NetQty/Price/Mrp/VariantLabel apply).
+	// 2+ options are inserted as one variant group in this transaction.
+	Options []ProductOption
+	// VariantOf names the source product of a ?variantOf=<id> creation. When the base product has
+	// no variant_group_id it is adopted into the new group in the same transaction, so the mobile
+	// "Add → Choose an option" sheet always links the first size with its siblings.
+	VariantOf string
+}
+
+// ProductOption is one pack/option row of the seller's inline builder. Price/Mrp are rupees;
+// VariantLabel is the storefront label ("500 ml", "1 L") and defaults to the derived unit.
+type ProductOption struct {
+	PackType     string
+	NetQty       *float64
+	NetUnit      string
+	VariantLabel string
+	Price        int64
+	Mrp          *int64
+	StockQty     *int64
+}
+
+// newVariantGroupID returns a random group id shared by every option of one created product.
+func newVariantGroupID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "vg-" + hex.EncodeToString(b)
 }
 
 // ErrInvalidTaxonomy is returned when a product's taxonomy_category_id is not an active leaf of the
 // store's app brand. The handler maps it to 400 (the store itself was valid).
 var ErrInvalidTaxonomy = errors.New("catalog: invalid taxonomy category")
 
-// taxonomyLeaf resolves an active leaf category for the app and returns its name + vendor search
-// query. A top-level/non-leaf id is rejected: products must attach to a drill-in leaf.
-func (r *Repo) taxonomyLeaf(ctx context.Context, q pgxQuerier, app, id string) (name, query string, err error) {
-	err = q.QueryRow(ctx, `
-		select t.name, coalesce(t.search_query, '')
+// taxonomyLeafInfo is what the seller product flows need from a leaf row: its display name, the
+// vendor search query, its parent root (for the drill-in grouping and the portal summary card),
+// the mandatory GST rate and the leaf's pack vocabulary (0186).
+type taxonomyLeafInfo struct {
+	ID             string
+	Name           string
+	Query          string
+	ParentID       string
+	ParentName     string
+	GSTRatePct     int
+	AllowedUnits   []string
+	PackSizeSpecs  []string
+}
+
+// taxonomyLeaf resolves an active leaf category for the app. A top-level/non-leaf id is rejected:
+// products must attach to a drill-in leaf. The parent (root) columns come from
+// taxonomy.categories.parent_id — derived server-side, never trusted from the client.
+func (r *Repo) taxonomyLeaf(ctx context.Context, q pgxQuerier, app, id string) (taxonomyLeafInfo, error) {
+	var info taxonomyLeafInfo
+	err := q.QueryRow(ctx, `
+		select t.id, t.name, coalesce(t.search_query, ''),
+		       coalesce(p.id, ''), coalesce(p.name, ''),
+		       coalesce((select g.gst_rate_pct from tax.category_gst_rates g
+		          where g.category_id = t.id), 5),
+		       coalesce((select s.allowed_units from taxonomy.category_pack_specs s
+		          where s.category_id = t.id), '{}'::text[]),
+		       coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s
+		          where s.category_id = t.id), '{}'::text[])
 		  from taxonomy.categories t
+		  left join taxonomy.categories p on p.id = t.parent_id
 		 where t.id = $1 and t.app::text = $2 and t.is_active
 		   and not exists (
 		     select 1 from taxonomy.categories c where c.parent_id = t.id and c.is_active
-		   )`, id, app).Scan(&name, &query)
+		   )`, id, app).
+		Scan(&info.ID, &info.Name, &info.Query, &info.ParentID, &info.ParentName,
+			&info.GSTRatePct, &info.AllowedUnits, &info.PackSizeSpecs)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", ErrInvalidTaxonomy
+		return taxonomyLeafInfo{}, ErrInvalidTaxonomy
 	}
-	return name, query, err
+	return info, err
 }
 
 // pgxQuerier is satisfied by both *pgxpool.Pool and pgx.Tx.
@@ -906,7 +1015,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 
 	var attrJSON []byte
 	if e.Attributes != nil {
-		b, err := json.Marshal(e.Attributes)
+		b, err := json.Marshal(sanitizeProductAttributes(e.Attributes))
 		if err != nil {
 			return SellerProduct{}, false, err
 		}
@@ -914,12 +1023,14 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	}
 
 	taxonomyName, taxonomyQuery := "", ""
+	tax := taxonomyLeafInfo{Name: "", ParentName: ""}
 	var taxonomyPtr *string
 	if taxonomyID != "" {
-		taxonomyName, taxonomyQuery, err = r.taxonomyLeaf(ctx, tx, app, taxonomyID)
+		tax, err = r.taxonomyLeaf(ctx, tx, app, taxonomyID)
 		if err != nil {
 			return SellerProduct{}, false, err
 		}
+		taxonomyName, taxonomyQuery = tax.Name, tax.Query
 		taxonomyPtr = &taxonomyID
 		if category == "" {
 			// The GST label was omitted: fall back to the leaf name. It is a display label only —
@@ -929,70 +1040,135 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	}
 
 	id := newProductID(app)
-	pricePaisa := e.Price * 100
-	mrpRupees := e.Price
-	if e.Mrp != nil {
-		mrpRupees = *e.Mrp
-	}
-	if mrpRupees < 0 || mrpRupees > 10_000_000 || mrpRupees < e.Price {
-		return SellerProduct{}, false, fmt.Errorf("catalog: invalid mrp")
-	}
-	mrpPaisa := mrpRupees * 100
-	unit := strings.TrimSpace(e.Unit)
-	if e.PackType != "" {
-		if !ValidPackType(e.PackType) {
-			return SellerProduct{}, false, fmt.Errorf("catalog: invalid pack type")
-		}
-		if lock, ok := packUnitLocks(e.PackType); ok {
-			e.NetUnit = lock
-		} else {
-			if e.NetUnit == "" {
-				e.NetUnit = "piece"
-			}
-			if !ValidNetUnit(e.NetUnit) {
-				return SellerProduct{}, false, fmt.Errorf("catalog: invalid net unit")
-			}
-		}
-		if e.NetQty == nil || *e.NetQty <= 0 {
-			return SellerProduct{}, false, fmt.Errorf("catalog: net quantity is required")
-		}
-		unit = deriveUnit(e.PackType, e.NetQty, e.NetUnit)
-	}
 	galleryKeys := normalizeGalleryKeys(e.GalleryKeys)
-	// Ownership is not written here: the product's owner is its store's owner (0070).
-	if _, err := tx.Exec(ctx, `
-		insert into catalog.products
-		  (id, app, category, name, search_tokens, price_paisa, rating, reviews_count,
-		   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
-		   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
-		   mrp_paisa, brand, pack_type, net_qty, net_unit, gallery_keys,
-		   variant_group_id, variant_label, variant_order, phonetic_aliases)
-		values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
-		        $7, $8, $9, $10, $11, $12, $13, $14,
-		        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-		        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
-		id, app, category, name,
-		searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), pricePaisa,
-		strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
-		strings.TrimSpace(e.Desc), unit, storeID, e.IsPrescription, e.IsVeg,
-		attrJSON, taxonomyPtr, strings.TrimSpace(e.NameTA), strings.TrimSpace(e.DescTA),
-		mrpPaisa, strings.TrimSpace(e.Brand), nullIfEmpty(e.PackType), e.NetQty,
-		nullIfEmpty(e.NetUnit), galleryKeys,
-		nullIfEmpty(e.VariantGroupID), nullIfEmpty(e.VariantLabel), e.VariantOrder,
-		voice.Enrich(name+" "+strings.TrimSpace(e.NameTA))); err != nil {
-		return SellerProduct{}, false, err
+	// A seller may skip the Tamil field; the name then gets a deterministic
+	// transliteration so Tamil shoppers and voice search still see it (same rule
+	// the live /transliterate typeahead uses).
+	nameTA := strings.TrimSpace(e.NameTA)
+	if nameTA == "" {
+		nameTA = translit.Tamil(name)
 	}
-	if _, err := tx.Exec(ctx, `
-		insert into inventory.stock
-		  (product_id, available, in_stock_qty, price_paisa, eta, is_prescription)
-		values ($1, true, 0, $2, '', $3)`,
-		id, pricePaisa, e.IsPrescription); err != nil {
-		return SellerProduct{}, false, err
+	descTA := strings.TrimSpace(e.DescTA)
+
+	// One row per pack/option. A single-item payload (no `options` array) keeps the product-level
+	// pack fields, so the existing single-pack callers stay byte-compatible.
+	options := e.Options
+	if len(options) == 0 {
+		options = []ProductOption{{
+			PackType: e.PackType, NetQty: e.NetQty, NetUnit: e.NetUnit,
+			VariantLabel: e.VariantLabel, Price: e.Price, Mrp: e.Mrp, StockQty: e.StockQty,
+		}}
+	}
+	// 2+ options are one variant group: a single shared id and sequential variant_order, all rows
+	// inserted in this transaction so a half-built group can never be committed.
+	groupID := strings.TrimSpace(e.VariantGroupID)
+	if len(options) >= 2 && groupID == "" {
+		groupID = newVariantGroupID()
+	}
+
+	firstID := id
+	for i, opt := range options {
+		rowID := id
+		if i > 0 {
+			rowID = newProductID(app)
+		}
+		packType := strings.TrimSpace(opt.PackType)
+		netUnit := strings.TrimSpace(opt.NetUnit)
+		optUnit := strings.TrimSpace(e.Unit)
+		if packType != "" {
+			if !ValidPackType(packType) {
+				return SellerProduct{}, false, fmt.Errorf("catalog: invalid pack type")
+			}
+			if lock, ok := packUnitLocks(packType); ok {
+				netUnit = lock
+			} else {
+				if netUnit == "" {
+					netUnit = "piece"
+				}
+				if !ValidNetUnit(netUnit) {
+					return SellerProduct{}, false, fmt.Errorf("catalog: invalid net unit")
+				}
+			}
+			if opt.NetQty == nil || *opt.NetQty <= 0 {
+				return SellerProduct{}, false, fmt.Errorf("catalog: net quantity is required")
+			}
+			optUnit = deriveUnit(packType, opt.NetQty, netUnit)
+		}
+		if opt.Price < 0 || opt.Price > 10_000_000 {
+			return SellerProduct{}, false, fmt.Errorf("catalog: invalid price")
+		}
+		optPricePaisa := opt.Price * 100
+		mrpRupees := opt.Price
+		if opt.Mrp != nil {
+			mrpRupees = *opt.Mrp
+		}
+		if mrpRupees < 0 || mrpRupees > 10_000_000 || mrpRupees < opt.Price {
+			return SellerProduct{}, false, fmt.Errorf("catalog: invalid mrp")
+		}
+		// The label the storefront and the option sheet show ("500 ml", "1 L"). Defaults to the
+		// derived unit so a seller who only picks a size chip still gets a clean label.
+		label := strings.TrimSpace(opt.VariantLabel)
+		if label == "" {
+			label = optUnit
+		}
+		order := e.VariantOrder
+		if len(options) >= 2 {
+			order = i
+		}
+		stockQty := int64(0)
+		if opt.StockQty != nil {
+			if *opt.StockQty < 0 {
+				return SellerProduct{}, false, fmt.Errorf("catalog: invalid stock quantity")
+			}
+			stockQty = *opt.StockQty
+		}
+		// Ownership is not written here: the product's owner is its store's owner (0070).
+		if _, err := tx.Exec(ctx, `
+			insert into catalog.products
+			  (id, app, category, name, search_tokens, price_paisa, rating, reviews_count,
+			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
+			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
+			   mrp_paisa, brand, pack_type, net_qty, net_unit, gallery_keys,
+			   variant_group_id, variant_label, variant_order, phonetic_aliases)
+			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
+			        $7, $8, $9, $10, $11, $12, $13, $14,
+			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+			rowID, app, category, name,
+			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
+			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
+			strings.TrimSpace(e.Desc), optUnit, storeID, e.IsPrescription, e.IsVeg,
+			attrJSON, taxonomyPtr, nameTA, descTA,
+			mrpRupees*100, strings.TrimSpace(e.Brand), nullIfEmpty(packType), opt.NetQty,
+			nullIfEmpty(netUnit), galleryKeys,
+			nullIfEmpty(groupID), nullIfEmpty(label), order,
+			translit.Aliases(name, nameTA)); err != nil {
+			return SellerProduct{}, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			insert into inventory.stock
+			  (product_id, available, in_stock_qty, price_paisa, eta, is_prescription)
+			values ($1, true, $4, $2, '', $3)`,
+			rowID, optPricePaisa, e.IsPrescription, stockQty); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	// ?variantOf=<id>: a base product created before variant groups existed has no group id, so
+	// "Add → Choose an option" could never link its first size. Adopt it into this group in the
+	// same transaction (only when the base is still ungrouped, so an existing group is never split).
+	if baseID := strings.TrimSpace(e.VariantOf); baseID != "" && groupID != "" {
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set variant_group_id = $2
+			 where id = $1 and variant_group_id is null and deleted_at is null`,
+			baseID, groupID); err != nil {
+			return SellerProduct{}, false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return SellerProduct{}, false, err
 	}
-	return r.sellerProductByID(ctx, id)
+	return r.sellerProductByID(ctx, firstID)
 }
 
 // searchTokens mirrors the client tokenizer: lowercase, split on non [a-z0-9], de-duplicated.
@@ -1127,10 +1303,11 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 		}
 		taxonomyName, taxonomyQuery := "", ""
 		if taxonomyID != "" {
-			taxonomyName, taxonomyQuery, err = r.taxonomyLeaf(ctx, tx, app, taxonomyID)
+			tax, err := r.taxonomyLeaf(ctx, tx, app, taxonomyID)
 			if err != nil {
 				return SellerProduct{}, false, err
 			}
+			taxonomyName, taxonomyQuery = tax.Name, tax.Query
 			if newCategory == "" {
 				newCategory = taxonomyName
 			}
@@ -1138,6 +1315,13 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 		var taxonomyPtr *string
 		if taxonomyID != "" {
 			taxonomyPtr = &taxonomyID
+		}
+		// An empty submitted Tamil name is filled from the English one; a missing
+		// field (nil) leaves the stored spelling alone.
+		submitTA := trimPtr(e.NameTA)
+		nameTA := submitTA
+		if submitTA != nil && *submitTA == "" {
+			nameTA = nullIfEmpty(translit.Tamil(newName))
 		}
 		if _, err := tx.Exec(ctx, `
 			update catalog.products
@@ -1154,8 +1338,8 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			 where id = $1`,
 			id, newName, newDesc, newCategory,
 			searchTokens(newName, newCategory, newDesc, taxonomyName, taxonomyQuery),
-			e.IsVeg, e.IsPrescription, taxonomyPtr, trimPtr(e.NameTA), trimPtr(e.DescriptionTA),
-			voice.Enrich(newName+" "+deref(trimPtr(e.NameTA)))); err != nil {
+			e.IsVeg, e.IsPrescription, taxonomyPtr, nameTA, trimPtr(e.DescriptionTA),
+			translit.Aliases(newName, deref(nameTA))); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -1514,8 +1698,15 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		&expiry, &p.ReviewReason, &updatedAt, &deletedAt, &p.DeleteReason,
 		&p.NameTA, &p.DescriptionTA,
 		&mrpPaisa, &p.Brand, &p.PackType, &p.NetQty, &p.NetUnit,
-		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID); err != nil {
+		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
+		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs); err != nil {
 		return SellerProduct{}, err
+	}
+	if p.AllowedUnits == nil {
+		p.AllowedUnits = []string{}
+	}
+	if p.PackSizeSpecs == nil {
+		p.PackSizeSpecs = []string{}
 	}
 	if len(attrsRaw) > 0 {
 		_ = json.Unmarshal(attrsRaw, &p.Attributes)

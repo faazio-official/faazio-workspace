@@ -51,13 +51,20 @@ function SuperSellers() {
     credential: SellerLoginCredential;
   } | null>(null);
   const sellers = useSellers({ status });
-  const rows = sellers.filter((s) =>
-    query
-      ? s.shopName.toLowerCase().includes(query.toLowerCase()) ||
-        s.districtCode?.toLowerCase() === query.toLowerCase() ||
-        s.stateCode.toLowerCase() === query.toLowerCase()
-      : true,
-  );
+  const needle = query.trim().toLowerCase();
+  // Phone numbers reach the admin in every shape (+91 98765 43210, 098765-43210, bare digits), so a
+  // digit-only comparison runs alongside the literal one.
+  const needleDigits = needle.replace(/\D/g, "");
+  const rows = sellers.filter((s) => {
+    if (!needle) return true;
+    if (s.shopName.toLowerCase().includes(needle)) return true;
+    if (s.contactEmail?.toLowerCase().includes(needle)) return true;
+    if (s.contactPhone?.toLowerCase().includes(needle)) return true;
+    if (needleDigits.length >= 3 && s.contactPhone?.replace(/\D/g, "").includes(needleDigits)) {
+      return true;
+    }
+    return s.districtCode?.toLowerCase() === needle || s.stateCode.toLowerCase() === needle;
+  });
 
   const activate = async (seller: SellerRecord) => {
     setBusy(seller.sellerId);
@@ -134,8 +141,10 @@ function SuperSellers() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, district or state"
-              className="h-9 w-56"
+              placeholder="Search name, phone, email, district or state"
+              type="search"
+              aria-label="Search sellers by name, phone, email, district or state"
+              className="h-9 w-72"
             />
             <ComponentHelp id="seller-search" label="About searching sellers" />
           </div>
@@ -183,6 +192,11 @@ function SuperSellers() {
                     >
                       {seller.shopName}
                     </Link>
+                    {seller.contactPhone || seller.contactEmail ? (
+                      <span className="block text-[11px] font-normal text-muted-foreground">
+                        {[seller.contactPhone, seller.contactEmail].filter(Boolean).join(" · ")}
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell className="num text-[13px] font-medium">
                     {seller.districtCode ?? seller.stateCode}

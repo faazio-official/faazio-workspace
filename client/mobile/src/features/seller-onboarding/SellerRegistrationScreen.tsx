@@ -40,6 +40,7 @@ import {
   type SellerApplication,
   type SellerApplicationInput,
   type SellerDocumentRequest,
+  type SellerDraftDetails,
 } from '@/services/api/GatewayClient';
 import { deriveAccountGeo } from './sellerGeo';
 import { useAuthStore } from '@/state/authStore';
@@ -193,6 +194,66 @@ export function licenceFor(vendor: VendorDraft): ShopLicence {
     required: false,
     slot: 'fssai',
     capture: 'fssai',
+  };
+}
+
+/**
+ * The draft as the superadmin console reads it: every question on both steps, plus whether each
+ * attachment was captured. Never the bytes — a draft attachment stays on the merchant's phone.
+ */
+export function mirrorDraftDetails(input: {
+  form: FormState;
+  vendor: VendorDraft | undefined;
+  passbookUri: string | null;
+  tierCode: string | null;
+  phoneCountry: string;
+}): SellerDraftDetails {
+  const { form, vendor, passbookUri, tierCode, phoneCountry } = input;
+  const licence = vendor ? licenceFor(vendor) : null;
+  const path: string[] = [];
+  if (vendor?.categoryId) {
+    const top = vendor.categories.find((c) => c.id === vendor.categoryId);
+    if (top) path.push(top.name);
+    if (vendor.subCategoryId) {
+      const sub = vendor.categories.find((c) => c.id === vendor.subCategoryId);
+      if (sub) path.push(sub.name);
+    }
+  }
+  const useAccountBank = !vendor || vendor.sameAsAccountBank;
+  return {
+    ownerName: form.ownerName,
+    ownerPhone: form.contactPhone,
+    ownerPhoneCountry: phoneCountry,
+    contactEmail: form.contactEmail,
+    pan: form.pan,
+    gstin: form.gstin,
+    businessAddress: form.businessAddress,
+    shopName: vendor?.shopName ?? '',
+    shopPhone: vendor?.shopPhone ?? '',
+    shopPhoneSameAsOwner: vendor?.sameAsOwnerPhone ?? true,
+    shopAddress: vendor?.pinnedAddress || vendor?.shopAddress || '',
+    category: vendor?.app ?? '',
+    categoryLabel: CATEGORY_OPTIONS.find((o) => o.app === vendor?.app)?.label ?? '',
+    categoryPath: path.join(' › '),
+    stateCode: form.stateCode,
+    districtCode: form.districtCode,
+    pinAddress: vendor?.pinnedAddress ?? '',
+    latitude: vendor?.latitude ?? 0,
+    longitude: vendor?.longitude ?? 0,
+    pinned: typeof vendor?.latitude === 'number' && typeof vendor?.longitude === 'number',
+    licenceLabel: licence?.name ?? '',
+    licenceNumber: licence?.number ?? '',
+    platformFee: vendor?.platformFee ?? '',
+    tierCode: tierCode ?? '',
+    bankBeneficiary: useAccountBank ? form.bankBeneficiary : vendor.bankBeneficiary,
+    bankName: useAccountBank ? form.bankName : vendor.bankName,
+    bankAccount: useAccountBank ? form.bankAccountNumber : vendor.bankAccountNumber,
+    bankIfsc: useAccountBank ? form.bankIfsc : vendor.bankIfsc,
+    photos: {
+      shop: (vendor?.shopPhotoUris.length ?? 0) > 0 ? 'captured' : 'missing',
+      licence: licence?.uri ? 'captured' : 'missing',
+      passbook: passbookUri ? 'captured' : 'missing',
+    },
   };
 }
 
@@ -573,7 +634,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const latestDraftRef = useRef<{
     userKey: string;
     draft: SellerDraft;
-    mirror: { ownerName: string; contactPhone: string; shopName: string; step: number };
+    mirror: { ownerName: string; contactPhone: string; shopName: string; step: number; details: SellerDraftDetails };
   } | null>(null);
   useEffect(() => {
     if (!draftHydratedRef.current || draftDisabledRef.current || submitting) return;
@@ -585,34 +646,25 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       tierCode,
       phoneCountry,
     });
-    latestDraftRef.current = {
-      userKey,
-      draft,
-      mirror: {
-        ownerName: form.ownerName,
-        contactPhone: form.contactPhone,
-        shopName: vendors[0]?.shopName ?? '',
-        step,
-      },
+    const mirror = {
+      ownerName: form.ownerName,
+      contactPhone: form.contactPhone,
+      shopName: vendors[0]?.shopName ?? '',
+      step,
+      details: mirrorDraftDetails({ form, vendor: vendors[0], passbookUri, tierCode, phoneCountry }),
     };
+    latestDraftRef.current = { userKey, draft, mirror };
     const timer = setTimeout(() => {
       if (draftDisabledRef.current) return;
       const filled = hasDraftContent(draft);
       if (filled) void writeSellerDraft(userKey, draft);
       else void clearSellerDraft(userKey);
-      // Mirror just the identity fields to the gateway so the superadmin console can see how many
-      // applicants are half-filled (and who to call). Anonymous visitors have no row to attach it
-      // to; KYC/bank/photos never leave the device.
+      // Mirror the whole form to the gateway so the superadmin console shows the application as the
+      // merchant typed it, in the same layout, updated within the debounce of their last keystroke.
+      // Anonymous visitors have no row to attach it to; attachment bytes never leave the device.
       if (!user) return;
       if (filled) {
-        void gateway
-          .saveSellerDraft({
-            ownerName: form.ownerName,
-            contactPhone: form.contactPhone,
-            shopName: vendors[0]?.shopName ?? '',
-            step,
-          })
-          .catch(() => {});
+        void gateway.saveSellerDraft(mirror).catch(() => {});
       } else {
         void gateway.clearSellerDraft().catch(() => {});
       }

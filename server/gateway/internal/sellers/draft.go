@@ -2,6 +2,7 @@ package sellers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,35 +14,165 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
 
-// In-progress "Sell with us" drafts (migration 0163). The customer app autosaves the onboarding form
-// on the device on every keystroke; this mirrors the identity part of that draft to the server so the
-// superadmin console can see how many sellers started and stopped, and follow up by name + phone.
+// In-progress "Sell with us" drafts (migrations 0163, 0184). The customer app autosaves the
+// onboarding form on the device on every change; this mirrors the same form to the server so the
+// superadmin console can follow up on a half-filled application — who they are, what they typed,
+// which step they stopped at, and which attachments they already captured.
 //
-// Deliberately narrow: only owner name, contact phone and shop name leave the device. KYC numbers,
-// documents, PAN/GSTIN, bank details, addresses and captured photos stay local until the merchant
-// submits the real application (POST /sellers).
+// What crosses the wire is the applicant's own answers (identity, shop, category, licence, payout)
+// plus an attachment *status* per captured slot. Draft image/PDF bytes never leave the device: they
+// are uploaded only when the merchant submits the real application (POST /sellers).
 
 const (
-	draftNameMax  = 160
-	draftPhoneMax = 20
-	draftStepMax  = 9
+	draftNameMax    = 160
+	draftPhoneMax   = 20
+	draftEmailMax   = 160
+	draftTextMax    = 240
+	draftAccountMax = 34
+	draftCodeMax    = 32
+	draftStepMax    = 9
 )
+
+// DraftPhotos records whether the applicant captured each attachment, never the bytes.
+// "captured" or "missing" — anything else is treated as missing.
+type DraftPhotos struct {
+	Shop     string `json:"shop,omitempty"`
+	Licence  string `json:"licence,omitempty"`
+	Passbook string `json:"passbook,omitempty"`
+}
+
+// DraftDetails is the whole "Sell with us" form as the applicant typed it: every question on both
+// steps plus attachment status. The superadmin console renders it in the same section layout the
+// applicant sees, so support can read an application back to them instead of guessing.
+type DraftDetails struct {
+	OwnerName            string      `json:"ownerName,omitempty"`
+	OwnerPhone           string      `json:"ownerPhone,omitempty"`
+	OwnerPhoneCountry    string      `json:"ownerPhoneCountry,omitempty"`
+	ContactEmail         string      `json:"contactEmail,omitempty"`
+	PAN                  string      `json:"pan,omitempty"`
+	GSTIN                string      `json:"gstin,omitempty"`
+	BusinessAddress      string      `json:"businessAddress,omitempty"`
+	ShopName             string      `json:"shopName,omitempty"`
+	ShopPhone            string      `json:"shopPhone,omitempty"`
+	ShopPhoneSameAsOwner bool        `json:"shopPhoneSameAsOwner,omitempty"`
+	ShopAddress          string      `json:"shopAddress,omitempty"`
+	Category             string      `json:"category,omitempty"`
+	CategoryLabel        string      `json:"categoryLabel,omitempty"`
+	CategoryPath         string      `json:"categoryPath,omitempty"`
+	StateCode            string      `json:"stateCode,omitempty"`
+	DistrictCode         string      `json:"districtCode,omitempty"`
+	PinAddress           string      `json:"pinAddress,omitempty"`
+	Latitude             float64     `json:"latitude,omitempty"`
+	Longitude            float64     `json:"longitude,omitempty"`
+	Pinned               bool        `json:"pinned,omitempty"`
+	LicenceLabel         string      `json:"licenceLabel,omitempty"`
+	LicenceNumber        string      `json:"licenceNumber,omitempty"`
+	PlatformFee          string      `json:"platformFee,omitempty"`
+	TierCode             string      `json:"tierCode,omitempty"`
+	BankBeneficiary      string      `json:"bankBeneficiary,omitempty"`
+	BankName             string      `json:"bankName,omitempty"`
+	BankAccount          string      `json:"bankAccount,omitempty"`
+	BankIFSC             string      `json:"bankIfsc,omitempty"`
+	Photos               DraftPhotos `json:"photos"`
+}
+
+// anyTyped reports whether the applicant has answered anything at all. A draft with no identity
+// fields but a typed email or a captured shop photo is still worth a support row.
+func (d DraftDetails) anyTyped() bool {
+	for _, v := range []string{
+		d.OwnerName, d.OwnerPhone, d.ContactEmail, d.PAN, d.GSTIN, d.BusinessAddress,
+		d.ShopName, d.ShopPhone, d.ShopAddress, d.Category, d.CategoryPath, d.PinAddress,
+		d.LicenceNumber, d.TierCode, d.BankBeneficiary, d.BankName, d.BankAccount, d.BankIFSC,
+		d.Photos.Shop, d.Photos.Licence, d.Photos.Passbook,
+	} {
+		if v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// sanitized trims and bounds every mirrored field. The client is our own app, but a draft row is
+// readable by the console, so nothing unbounded or multi-line is stored.
+func (d DraftDetails) sanitized() DraftDetails {
+	out := DraftDetails{
+		OwnerName:            clampText(d.OwnerName, draftNameMax),
+		OwnerPhone:           clampText(d.OwnerPhone, draftPhoneMax),
+		OwnerPhoneCountry:    clampText(d.OwnerPhoneCountry, 6),
+		ContactEmail:         clampText(d.ContactEmail, draftEmailMax),
+		PAN:                  clampCode(d.PAN, 10),
+		GSTIN:                clampCode(d.GSTIN, 15),
+		BusinessAddress:      clampText(d.BusinessAddress, draftTextMax),
+		ShopName:             clampText(d.ShopName, draftNameMax),
+		ShopPhone:            clampText(d.ShopPhone, draftPhoneMax),
+		ShopPhoneSameAsOwner: d.ShopPhoneSameAsOwner,
+		ShopAddress:          clampText(d.ShopAddress, draftTextMax),
+		Category:             clampCode(d.Category, draftCodeMax),
+		CategoryLabel:        clampText(d.CategoryLabel, draftCodeMax),
+		CategoryPath:         clampText(d.CategoryPath, draftTextMax),
+		StateCode:            clampCode(d.StateCode, draftCodeMax),
+		DistrictCode:         clampCode(d.DistrictCode, draftCodeMax),
+		PinAddress:           clampText(d.PinAddress, draftTextMax),
+		LicenceLabel:         clampText(d.LicenceLabel, draftCodeMax),
+		LicenceNumber:        clampCode(d.LicenceNumber, 40),
+		PlatformFee:          clampCode(d.PlatformFee, 10),
+		TierCode:             clampCode(d.TierCode, draftCodeMax),
+		BankBeneficiary:      clampText(d.BankBeneficiary, draftNameMax),
+		BankName:             clampText(d.BankName, draftNameMax),
+		BankAccount:          clampCode(d.BankAccount, draftAccountMax),
+		BankIFSC:             clampCode(d.BankIFSC, 11),
+		Photos: DraftPhotos{
+			Shop:     attachmentStatus(d.Photos.Shop),
+			Licence:  attachmentStatus(d.Photos.Licence),
+			Passbook: attachmentStatus(d.Photos.Passbook),
+		},
+	}
+	if d.Pinned && d.Latitude >= -90 && d.Latitude <= 90 && d.Longitude >= -180 && d.Longitude <= 180 &&
+		(d.Latitude != 0 || d.Longitude != 0) {
+		out.Pinned = true
+		out.Latitude = d.Latitude
+		out.Longitude = d.Longitude
+	}
+	return out
+}
+
+// attachmentStatus keeps the two values the console renders and drops anything else.
+func attachmentStatus(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "captured":
+		return "captured"
+	case "missing":
+		return "missing"
+	}
+	return ""
+}
+
+// clampCode trims and upper-cases a code-ish draft field (PAN, IFSC, category code), no inner spaces.
+func clampCode(v string, max int) string {
+	v = strings.ToUpper(strings.Join(strings.Fields(v), ""))
+	if len(v) > max {
+		v = v[:max]
+	}
+	return v
+}
 
 // Draft is one sellers.drafts row as the superadmin console reads it.
 type Draft struct {
-	UserID       string `json:"userId"`
-	OwnerName    string `json:"ownerName"`
-	ContactPhone string `json:"contactPhone"`
-	ShopName     string `json:"shopName"`
-	Step         int    `json:"step"`
-	UpdatedAt    string `json:"updatedAt"`
+	UserID       string       `json:"userId"`
+	OwnerName    string       `json:"ownerName"`
+	ContactPhone string       `json:"contactPhone"`
+	ShopName     string       `json:"shopName"`
+	Step         int          `json:"step"`
+	Details      DraftDetails `json:"details"`
+	UpdatedAt    string       `json:"updatedAt"`
 }
 
 type draftRequest struct {
-	OwnerName    string `json:"ownerName"`
-	ContactPhone string `json:"contactPhone"`
-	ShopName     string `json:"shopName"`
-	Step         int    `json:"step"`
+	OwnerName    string       `json:"ownerName"`
+	ContactPhone string       `json:"contactPhone"`
+	ShopName     string       `json:"shopName"`
+	Step         int          `json:"step"`
+	Details      DraftDetails `json:"details"`
 }
 
 func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
@@ -54,10 +185,21 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.Decode(r, &req); err != nil {
 		return
 	}
+	details := req.Details.sanitized()
+	// The identity columns mirror the form's own fields when the app does not repeat them.
 	owner := clampText(req.OwnerName, draftNameMax)
+	if owner == "" {
+		owner = details.OwnerName
+	}
 	phone := clampText(req.ContactPhone, draftPhoneMax)
+	if phone == "" {
+		phone = details.OwnerPhone
+	}
 	shop := clampText(req.ShopName, draftNameMax)
-	if owner == "" && phone == "" && shop == "" {
+	if shop == "" {
+		shop = details.ShopName
+	}
+	if owner == "" && phone == "" && shop == "" && !details.anyTyped() {
 		// Nothing worth a support row yet — the device draft still exists locally.
 		httpx.JSON(w, http.StatusOK, map[string]bool{"saved": false})
 		return
@@ -69,7 +211,7 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 	if step > draftStepMax {
 		step = draftStepMax
 	}
-	if err := h.repo.SaveDraft(r.Context(), userID, owner, phone, shop, step); err != nil {
+	if err := h.repo.SaveDraft(r.Context(), userID, owner, phone, shop, step, details); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "draft_unavailable", "draft unavailable")
 		return
 	}
@@ -130,21 +272,26 @@ func clampText(v string, max int) string {
 	return v
 }
 
-// SaveDraft upserts the caller's single in-progress draft row.
-func (r *Repo) SaveDraft(ctx context.Context, userID, ownerName, contactPhone, shopName string, step int) error {
+// SaveDraft upserts the caller's single in-progress draft row with the full form snapshot.
+func (r *Repo) SaveDraft(ctx context.Context, userID, ownerName, contactPhone, shopName string, step int, details DraftDetails) error {
 	if r.pool == nil {
 		return fmt.Errorf("sellers: database not configured")
 	}
-	_, err := r.pool.Exec(ctx, `
-		insert into sellers.drafts (user_id, owner_name, contact_phone, shop_name, step, updated_at)
-		values ($1, $2, $3, $4, $5, now())
+	blob, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `
+		insert into sellers.drafts (user_id, owner_name, contact_phone, shop_name, step, details, updated_at)
+		values ($1, $2, $3, $4, $5, $6::jsonb, now())
 		on conflict (user_id) do update
 		   set owner_name    = excluded.owner_name,
 		       contact_phone = excluded.contact_phone,
 		       shop_name     = excluded.shop_name,
 		       step          = excluded.step,
+		       details       = excluded.details,
 		       updated_at    = now()`,
-		userID, ownerName, contactPhone, shopName, step)
+		userID, ownerName, contactPhone, shopName, step, blob)
 	return err
 }
 
@@ -182,7 +329,7 @@ func (r *Repo) ListDrafts(ctx context.Context, limit int) ([]Draft, error) {
 		limit = 200
 	}
 	rows, err := r.pool.Query(ctx, `
-		select d.user_id, d.owner_name, d.contact_phone, d.shop_name, d.step, d.updated_at
+		select d.user_id, d.owner_name, d.contact_phone, d.shop_name, d.step, d.details, d.updated_at
 		  from sellers.drafts d
 		 where not exists (
 		         select 1
@@ -199,11 +346,18 @@ func (r *Repo) ListDrafts(ctx context.Context, limit int) ([]Draft, error) {
 	out := []Draft{}
 	for rows.Next() {
 		var (
-			d  Draft
-			at time.Time
+			d   Draft
+			raw []byte
+			at  time.Time
 		)
-		if err := rows.Scan(&d.UserID, &d.OwnerName, &d.ContactPhone, &d.ShopName, &d.Step, &at); err != nil {
+		if err := rows.Scan(&d.UserID, &d.OwnerName, &d.ContactPhone, &d.ShopName, &d.Step, &raw, &at); err != nil {
 			return nil, err
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &d.Details); err != nil {
+				// A row written by an older build (or hand-edited) must not fail the whole board.
+				d.Details = DraftDetails{}
+			}
 		}
 		d.UpdatedAt = at.UTC().Format(time.RFC3339)
 		out = append(out, d)

@@ -9,7 +9,6 @@ import { updateSellerStore } from "@/lib/api";
 import { useSellerStores } from "@/lib/api/hooks";
 import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { tamilFieldError } from "@/lib/tamil";
-import { RETURN_POLICIES } from "@/lib/productOptions";
 import type { LegalMetrology } from "@/data/types";
 
 type VendorDraft = {

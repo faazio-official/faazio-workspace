@@ -648,10 +648,10 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
   // ── Sellers ────────────────────────────────────────────────────────────────
   ...pageHints("/admin/super/sellers", {
     "seller-search": {
-      what: "Filters sellers by business name, district or state.",
-      workflow: "Global seller oversight — find a seller.",
+      what: "Filters sellers by business name, contact phone, email, district or state.",
+      workflow: "Global seller oversight — find a seller from a support call or an email.",
       changes: "Filters the table; nothing is changed.",
-      example: "Type 'TCH' to see a district's sellers.",
+      example: "Type a phone number or an email address to pull up that seller.",
       app: ["portal"],
     },
     "status-filter": {

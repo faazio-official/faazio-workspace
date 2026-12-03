@@ -153,6 +153,11 @@ type Product struct {
 	RatingRaw float64 `json:"-"`
 	// VariantGroupID is internal: it drives the sibling lookup. Never serialized.
 	VariantGroupID string `json:"-"`
+	// TaxonomyCategoryID is the leaf the product is filed under (v3 taxonomy). ParentCategoryID is
+	// the leaf's root, both read straight from taxonomy.categories — the customer drill-in filters
+	// and groups by these ids instead of free-text category names.
+	TaxonomyCategoryID string `json:"taxonomyCategoryId,omitempty"`
+	ParentCategoryID   string `json:"parentCategoryId,omitempty"`
 	// HasVariants means the product has at least one other ACTIVE sibling SKU, so the PDP will
 	// show option chips. Set on list/search rows too, where it drives the card's option caret.
 	HasVariants bool `json:"hasVariants,omitempty"`

@@ -31,6 +31,9 @@ const (
 type Reader interface {
 	contracts.ProductReader
 	VoiceSearch(ctx context.Context, candidates []string, app string, limit int) ([]contracts.Product, error)
+	// BrowseByCategory is the id-based drill-in read (implemented by internal/catalog): the
+	// customer app filters by leaf id or root id instead of a free-text `q=` keyword.
+	BrowseByCategory(ctx context.Context, app, categoryID, subcategoryID string, limit int) ([]contracts.Product, error)
 }
 
 // Handler serves search.
@@ -53,18 +56,48 @@ func (h *Handler) Register(r chi.Router) {
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
+	categoryID := strings.TrimSpace(r.URL.Query().Get("category_id"))
+	subcategoryID := strings.TrimSpace(r.URL.Query().Get("subcategory_id"))
 	limit := httpx.LimitParam(r, defaultSearchLimit, maxSearchLimit)
 
-	// Empty queries have no FTS term — return empty instead of running an ORDER BY rating full scan.
-	if q == "" {
-		httpx.JSON(w, http.StatusOK, []contracts.Product{})
-		return
-	}
 	// Whitelist the app filter so an arbitrary app::text value can never bypass the app index.
 	switch app {
 	case contracts.AppMart, contracts.AppFood, contracts.AppPharma:
 	default:
 		app = ""
+	}
+
+	// ID-based category drill-in: no FTS term needed. The leaf id (or a root id matching any of its
+	// active children) drives the filter, so the Mart drill-in never depends on a keyword matching
+	// the category name. Both ids together are rejected — subcategory_id already implies the leaf.
+	if categoryID != "" || subcategoryID != "" {
+		if categoryID != "" && subcategoryID != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "use category_id or subcategory_id, not both")
+			return
+		}
+		key := cache.CategoryBrowseQuery(app, categoryID, subcategoryID, limit)
+		var cached []contracts.Product
+		if h.cache.GetJSON(r.Context(), key, &cached) {
+			httpx.JSON(w, http.StatusOK, cached)
+			return
+		}
+		products, err := h.reader.BrowseByCategory(r.Context(), app, categoryID, subcategoryID, limit)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
+			return
+		}
+		if products == nil {
+			products = []contracts.Product{}
+		}
+		h.cache.SetJSON(r.Context(), key, products, cache.TTLSearch)
+		httpx.JSON(w, http.StatusOK, products)
+		return
+	}
+
+	// Empty queries have no FTS term — return empty instead of running an ORDER BY rating full scan.
+	if q == "" {
+		httpx.JSON(w, http.StatusOK, []contracts.Product{})
+		return
 	}
 
 	// Cache key: faazio:v1:search:q:{app}:{limit}:{query}. The app and limit are fixed leading

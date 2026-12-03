@@ -243,7 +243,7 @@ CREATE TABLE catalog.products (
 > owner (e.g. Sponsored picks) did. Siblings still appear as their own cards in list/search/store
 > reads — they are independent ACTIVE rows, exactly as the demo groups were.
 | `gallery_keys` | TEXT[] | var | ordered extra image keys for the PDP carousel (`0137`); primary stays `image_key` | — |
-| `attributes` | JSONB | var | facets + PDP depth (`highlights`, `ingredients`, `legalMetrology`, `saltComposition`) — **not fetched by list/search reads** | GIN |
+| `attributes` | JSONB | var | facets + PDP depth (`highlights`, `ingredients`, `legalMetrology`, `saltComposition`) — **not fetched by list/search reads**; return/refund-policy keys are retired seller writes (`0185` strips them from existing rows, `catalog.sanitizeProductAttributes` drops them on create) | GIN |
 | `review_reason` | TEXT | var | admin moderation note on a `REJECTED` listing, bounded to 500 bytes; cleared on approve/delist (`0087`) | — |
 | `deleted_at` | TIMESTAMPTZ | 8 | soft-delete tombstone (`0089`); every shopper read filters `deleted_at IS NULL`; `catalog.purge_deleted_products` removes the row + stock after 7 days | partial (`deleted_at IS NOT NULL`) |
 | `delete_reason` | TEXT | var | free-text delete note, bounded to 500 bytes (`0089`) | — |
@@ -2127,6 +2127,7 @@ CREATE TABLE admins.portal_sessions (
   reuse_grace_until     timestamptz,               -- 0038 replay window (30 s): inside = grace, after = theft
   ua_hash               text NOT NULL DEFAULT '',  -- 0038 sha256(User-Agent) prefix; no raw UA
   rotated_to_hash       text,                      -- 0038 child token this row rotated to (grace-chain)
+  device_label          text NOT NULL DEFAULT '',  -- 0183 coarse "Chrome · Windows" / "Faazio app · Android"; no raw UA
   created_at            timestamptz NOT NULL DEFAULT now()
 );
 ```
@@ -2136,7 +2137,8 @@ row's email is free to re-issue), `(active)`, `(seller_id) WHERE seller_id IS NO
 `(state_code) WHERE state_code IS NOT NULL`, `(deleted_at) WHERE deleted_at IS NOT NULL` (0128 trash),
 `portal_sessions(session_id)`, `portal_sessions(user_id)`,
 `portal_sessions(expires_at)`, `portal_sessions(absolute_expires_at)` (0038), `portal_sessions(rotated_to_hash)
-WHERE rotated_to_hash IS NOT NULL` (0038).
+WHERE rotated_to_hash IS NOT NULL` (0038), `portal_sessions(user_id, last_seen_at DESC) WHERE revoked_at IS
+NULL` (0183 — the superadmin signed-in-devices read).
 RLS is enabled and `anon`/`authenticated` are revoked: the gateway (service_role) is the only writer and
 direct Supabase clients never see credential/session rows. **No seed INSERT ships** — the two accounts
 are provisioned manually with `tools/hash-password` (runbook `PORTAL_AUTH.md`); seller and state-admin

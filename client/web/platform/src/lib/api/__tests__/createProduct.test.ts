@@ -58,6 +58,7 @@ vi.mock("@/lib/api/store", () => ({
 import { remoteConfigured } from "@/lib/config";
 import { createProduct, type CreateProductInput } from "@/lib/api/index";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
+import { formatPackSize, packTypeForNetUnit } from "@/lib/productOptions";
 
 function dto(overrides: Partial<CreateProductInput> = {}): CreateProductInput {
   return {
@@ -184,5 +185,29 @@ describe("pricing helpers", () => {
     // toRupees(paisa) is not exported; the same rounding is observable via the write body.
     expect(Math.round(paisa / 100)).toBe(200);
     expect(formatINR(19950)).toBe("₹199.50");
+  });
+});
+
+describe("pack row labels", () => {
+  it("formats pack sizes with a capital L and lowercase ml/g", () => {
+    expect(formatPackSize(1, "l")).toBe("1 L");
+    expect(formatPackSize(500, "ml")).toBe("500 ml");
+    expect(formatPackSize(1, "kg")).toBe("1 kg");
+    expect(formatPackSize(500, "g")).toBe("500 g");
+    expect(formatPackSize(6, "piece")).toBe("6 pc");
+  });
+
+  it("returns an empty label until both qty and unit are set", () => {
+    expect(formatPackSize(undefined, "l")).toBe("");
+    expect(formatPackSize(0, "l")).toBe("");
+    expect(formatPackSize(1, "")).toBe("");
+  });
+
+  it("maps a row's net unit back to the pack type sent to the gateway", () => {
+    expect(packTypeForNetUnit("l")).toBe("L");
+    expect(packTypeForNetUnit("ml")).toBe("ML");
+    expect(packTypeForNetUnit("kg")).toBe("KG");
+    expect(packTypeForNetUnit("g")).toBe("G");
+    expect(packTypeForNetUnit("")).toBe("");
   });
 });

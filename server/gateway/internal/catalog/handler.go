@@ -546,7 +546,8 @@ func (h *Handler) recordView(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"recorded": recorded})
 }
 
-func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {	id := chi.URLParam(r, "id")
+func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
 	var cached contracts.Product
 	if h.cache.GetJSON(r.Context(), cache.Product(id), &cached) {
 		httpx.JSON(w, http.StatusOK, map[string]any{"product": cached})
@@ -669,6 +670,22 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		IsVeg              *bool          `json:"isVeg"`
 		IsPrescription     bool           `json:"isPrescription"`
 		Attributes         map[string]any `json:"attributes"`
+		// Options is the inline multi-pack builder: one row per pack/option. Empty keeps the
+		// single-item legacy shape (the top-level pack/price/mrp/stock fields apply).
+		Options []struct {
+			PackType     string   `json:"packType"`
+			NetQty       *float64 `json:"netQty"`
+			NetUnit      string   `json:"netUnit"`
+			VariantLabel string   `json:"variantLabel"`
+			SellingPrice int64    `json:"sellingPrice"`
+			Price        int64    `json:"price"`
+			Mrp          *int64   `json:"mrp"`
+			StockQty     *int64   `json:"stockQty"`
+		} `json:"options"`
+		// VariantOf names the source product of a ?variantOf=<id> creation (see CreateProduct).
+		VariantOf string `json:"variantOf"`
+		// StockQty seeds inventory for the single-item path (the builder sends one per option).
+		StockQty *int64 `json:"stockQty"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")

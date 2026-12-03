@@ -137,15 +137,7 @@ interface LegalMetrologyView {
   packerAddress?: string;
   shelfLifeDays?: number;
   storage?: string;
-  returnPolicy?: string;
 }
-
-const RETURN_LABELS: Record<string, string> = {
-  '7_DAY_REPLACEMENT': '7-day replacement',
-  NON_RETURNABLE: 'Non-returnable',
-  NO_RETURN_FOOD: 'No return on food',
-  MANUFACTURER_WARRANTY: 'Manufacturer warranty',
-};
 
 export default function CommonProductDetailView({
   product: propProduct,
@@ -454,7 +446,6 @@ export default function CommonProductDetailView({
     ['Net quantity', product.unit],
     ['Shelf life', legalMetrology?.shelfLifeDays ? `${legalMetrology.shelfLifeDays} days` : undefined],
     ['Storage', legalMetrology?.storage],
-    ['Return policy', legalMetrology?.returnPolicy ? RETURN_LABELS[legalMetrology.returnPolicy] ?? legalMetrology.returnPolicy : undefined],
     ['Salt composition', saltComposition],
   ];
   const hasInfo = infoRows.some(([, value]) => Boolean(value));

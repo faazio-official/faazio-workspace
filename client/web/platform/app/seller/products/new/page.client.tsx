@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, Search } from "lucide-react";
-import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar } from "@/components/sellers/kit";
+import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
+import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
 import { useCategoryTree, useProduct, useSellerScope } from "@/lib/api/hooks";
@@ -14,11 +15,13 @@ import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { tamilFieldError } from "@/lib/tamil";
 import {
   NET_UNITS,
-  PACK_TYPES,
-  RETURN_POLICIES,
   deriveUnit,
-  lockedNetUnit,
+  formatNetUnitLabel,
+  formatPackSize,
+  packTypeForNetUnit,
+  packUnitForAllowed,
 } from "@/lib/productOptions";
+import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import type { NetUnit, PackType, Sector } from "@/data/types";
 
 /** One page, four stacked sections — no wizard step gate. Order is the order sellers fill in. */
@@ -153,28 +156,22 @@ export function ProductFormView({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [nameTa, setNameTa] = useState("");
+  // Once the seller touches the Tamil box, live transliteration stops overwriting their spelling.
+  const [nameTaEdited, setNameTaEdited] = useState(false);
+  const liveTamil = useLiveTamil(name);
+  useEffect(() => {
+    if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
+  }, [liveTamil.text, nameTaEdited]);
   const [descriptionTa, setDescriptionTa] = useState("");
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [brand, setBrand] = useState("");
   const [unit, setUnit] = useState("1 unit");
-  const [images, setImages] = useState<string[]>([]);
+  const [image, setImage] = useState<string | null>(null);
   const [isVeg, setIsVeg] = useState(true);
   const [isPrescription, setIsPrescription] = useState(false);
-  const [price, setPrice] = useState("");
-  const [quantity, setQuantity] = useState("0");
-
-  const [packType, setPackType] = useState<PackType | "">("");
-  const [netQty, setNetQty] = useState("");
-  const [netUnit, setNetUnit] = useState<NetUnit | "">("");
-  const locked = lockedNetUnit(packType);
-  useEffect(() => {
-    if (locked) setNetUnit(locked);
-  }, [locked]);
-  const derivedUnit = deriveUnit(packType, Number(netQty) || undefined, netUnit);
-
-  const [sameAsPrice, setSameAsPrice] = useState(true);
-  const [mrp, setMrp] = useState("");
+  // Compact pack rows: row 1 is the listing's own pack; rows 2+ become variant-group options.
+  const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
 
   const [countryOfOrigin, setCountryOfOrigin] = useState("India");
   const [manufacturerName, setManufacturerName] = useState("");
@@ -183,7 +180,6 @@ export function ProductFormView({
   const [packerAddress, setPackerAddress] = useState("");
   const [shelfLifeDays, setShelfLifeDays] = useState("");
   const [storage, setStorage] = useState("");
-  const [returnPolicy, setReturnPolicy] = useState(RETURN_POLICIES[0]!.value);
   const [highlights, setHighlights] = useState("");
   const [ingredients, setIngredients] = useState("");
   const [saltComposition, setSaltComposition] = useState("");
@@ -209,11 +205,16 @@ export function ProductFormView({
     setName(sourceProduct.name);
     setDescription(sourceProduct.description ?? "");
     setBrand(sourceProduct.brand ?? "");
-    setPackType(sourceProduct.packType ?? "");
-    setNetQty(sourceProduct.netQty ? String(sourceProduct.netQty) : "");
-    setNetUnit(sourceProduct.netUnit ?? "");
-    setSameAsPrice(!sourceProduct.mrpPaisa);
-    setMrp(sourceProduct.mrpPaisa ? String(sourceProduct.mrpPaisa / 100) : "");
+    setPackRows([
+      {
+        qty: sourceProduct.netQty ? String(sourceProduct.netQty) : "",
+        unit: (sourceProduct.netUnit ?? "") as NetUnit | "",
+        price: sourceProduct.pricePaisa ? String(sourceProduct.pricePaisa / 100) : "",
+        mrp: sourceProduct.mrpPaisa ? String(sourceProduct.mrpPaisa / 100) : "",
+        sameAsPrice: !sourceProduct.mrpPaisa,
+        stock: "0",
+      },
+    ]);
     setIsVeg(sourceProduct.isVeg);
     setIsPrescription(sourceProduct.isPrescription);
     setVariantLabel(sourceProduct.variantLabel ?? "");
@@ -223,12 +224,35 @@ export function ProductFormView({
   const [storePicker, setStorePicker] = useState(false);
   const [taxPicker, setTaxPicker] = useState(false);
   const [taxQuery, setTaxQuery] = useState("");
-  const [returnPicker, setReturnPicker] = useState(false);
 
-  const pricePaisa = parseRupeesToPaisa(price);
-  const mrpPaisa = sameAsPrice ? pricePaisa : parseRupeesToPaisa(mrp);
-  const taxRatePct = leaves.find((c) => c.id === taxonomyCategoryId)?.gstRatePct ?? 5;
+  const mainRow = packRows[0] ?? emptyPackRow();
+  const pricePaisa = parseRupeesToPaisa(mainRow.price);
+  const mrpPaisa = mainRow.sameAsPrice ? pricePaisa : parseRupeesToPaisa(mainRow.mrp);
+  const quantity = mainRow.stock;
+  const mainPackType = packTypeForNetUnit(mainRow.unit);
+  const derivedUnit = deriveUnit(mainPackType, Number(mainRow.qty) || undefined, mainRow.unit);
+  const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
+  const taxRatePct = selectedLeaf?.gstRatePct ?? 5;
   const feePct = pickedStore?.platformFeePct ?? 0;
+
+  // Pack vocabulary of the selected leaf (`0186`): its size chips and the units it may be sold in.
+  const packSizeSpecs = selectedLeaf?.packSizeSpecs ?? [];
+  const allowedNetUnits = useMemo(() => {
+    const mapped = (selectedLeaf?.allowedUnits ?? [])
+      .map((label) => packUnitForAllowed(label)?.netUnit)
+      .filter((u): u is NetUnit => Boolean(u));
+    return Array.from(new Set(mapped));
+  }, [selectedLeaf]);
+
+  // Rows 2+ are the extra packs; a full set of valid rows becomes one variant group.
+  const unitChoices = useMemo<NetUnit[]>(
+    () => (allowedNetUnits.length > 0 ? allowedNetUnits : NET_UNITS.map((n) => n.value)),
+    [allowedNetUnits],
+  );
+  const validExtraRows = packRows.slice(1).filter(
+    (r) => r.unit && Number(r.qty) > 0 && parseRupeesToPaisa(r.price) > 0,
+  );
+  const multiPack = validExtraRows.length > 0;
 
   const taxQueryNormalized = taxQuery.trim().toLowerCase();
   const filteredLeaves = taxQueryNormalized
@@ -265,7 +289,7 @@ export function ProductFormView({
       missing: [
         name.trim().length > 2 ? "" : "Product name needs at least 3 characters",
         description.trim().length > 5 ? "" : "Description needs at least 6 characters",
-        images.length > 0 ? "" : "Add at least one photo",
+        image ? "" : "Add the product photo",
         nameTaError ?? "",
         descriptionTaError ?? "",
       ].filter(Boolean),
@@ -276,7 +300,7 @@ export function ProductFormView({
       missing: [
         pricePaisa > 0 ? "" : "Enter a selling price above ₹0",
         mrpPaisa >= pricePaisa ? "" : "MRP must be at least the selling price",
-        !packType || Number(netQty) > 0 ? "" : "Enter the quantity in the pack",
+        mainRow.unit && Number(mainRow.qty) > 0 ? "" : "Pick the pack size",
       ].filter(Boolean),
     },
     {
@@ -319,14 +343,44 @@ export function ProductFormView({
         category: taxonomyName.trim(),
         taxonomyCategoryId,
         emoji: "",
-        imageUrl: images[0] ?? "",
-        galleryUrls: images.slice(1),
+        imageUrl: image ?? "",
         unit: derivedUnit || unit,
         pricePaisa,
         mrpPaisa,
         brand: brand.trim(),
-        ...(packType ? { packType, netQty: Number(netQty), netUnit: (netUnit || "piece") as NetUnit } : {}),
+        ...(mainPackType
+          ? { packType: mainPackType, netQty: Number(mainRow.qty), netUnit: (mainRow.unit || "piece") as NetUnit }
+          : {}),
         ...(variantGroupId ? { variantGroupId, variantLabel: variantLabel.trim() || derivedUnit } : {}),
+        // Two or more rows become one variant group on the gateway: option 1 is the main pack row,
+        // the rest are the extra pack rows. All share the same group id.
+        ...(multiPack
+          ? {
+              variantGroupId: variantGroupId ?? (variantOf || ""),
+              options: [
+                {
+                  packType: mainPackType || undefined,
+                  netQty: Number(mainRow.qty),
+                  netUnit: (mainRow.unit || "piece") as NetUnit,
+                  pricePaisa,
+                  mrpPaisa,
+                  stockQty: Number(mainRow.stock) || 0,
+                },
+                ...validExtraRows.map((r) => {
+                  const rowPrice = parseRupeesToPaisa(r.price);
+                  return {
+                    packType: packTypeForNetUnit(r.unit) || undefined,
+                    netQty: Number(r.qty),
+                    netUnit: r.unit as NetUnit,
+                    variantLabel: formatPackSize(Number(r.qty), r.unit),
+                    pricePaisa: rowPrice,
+                    mrpPaisa: r.sameAsPrice ? rowPrice : parseRupeesToPaisa(r.mrp),
+                    stockQty: Number(r.stock) || 0,
+                  };
+                }),
+              ],
+            }
+          : {}),
         attributes: {
           highlights: highlights
             .split("\n")
@@ -342,7 +396,6 @@ export function ProductFormView({
             ...(packerAddress.trim() ? { packerAddress: packerAddress.trim() } : {}),
             ...(shelfLifeDays ? { shelfLifeDays: Number(shelfLifeDays) } : {}),
             ...(storage.trim() ? { storage: storage.trim() } : {}),
-            returnPolicy,
           },
         },
         isVeg: sector === "PHARMA" ? false : isVeg,
@@ -456,6 +509,28 @@ export function ProductFormView({
               />
               <TextField label="Brand" value={brand} onChange={setBrand} placeholder="e.g. Clinique" />
             </div>
+            <div>
+              <TamilSuggestions
+                value={nameTa}
+                candidates={liveTamil.candidates}
+                words={liveTamil.words}
+                onPick={(v) => {
+                  setNameTaEdited(true);
+                  setNameTa(v);
+                }}
+              />
+              <TextField
+                label="Product name (Tamil)"
+                lang="ta"
+                value={nameTa}
+                onChange={(v) => {
+                  setNameTaEdited(true);
+                  setNameTa(v);
+                }}
+                placeholder="Fills in as you type the English name"
+              />
+              {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
+            </div>
             <TextField
               label="Description"
               value={description}
@@ -464,10 +539,6 @@ export function ProductFormView({
               error={showErrors && description.trim().length <= 5 ? "At least 6 characters" : null}
             />
             <div className="md:grid md:grid-cols-2 md:gap-x-4">
-              <div>
-                <TextField label="Product name (Tamil)" lang="ta" value={nameTa} onChange={setNameTa} placeholder="தமிழில் மட்டும்" />
-                {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
-              </div>
               <div>
                 <TextField
                   label="Description (Tamil)"
@@ -482,16 +553,13 @@ export function ProductFormView({
             <div
               className={cn(
                 "rounded-xl border border-dashed p-3",
-                showErrors && images.length === 0 ? "border-brand" : "border-border",
+                showErrors && !image ? "border-brand" : "border-border",
               )}
             >
-              <ImageUploader images={images} onChange={setImages} />
-              {images.length === 0 && (
-                <p className="mt-2 text-[11px] text-brand">At least one photo is required before this listing can go live.</p>
-              )}
-              {images.length === 1 && (
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Add 1–4 more photos so shoppers can see the product from every side.
+              <ImageUploader image={image} onChange={setImage} />
+              {!image && (
+                <p className="mt-2 text-[11px] text-brand">
+                  The product photo is required before this listing can go live.
                 </p>
               )}
             </div>
@@ -519,107 +587,41 @@ export function ProductFormView({
           showErrors={showErrors}
         >
           <Card>
-            <p className="mb-2 text-sm font-bold">Pack size</p>
+            <p className="mb-2 text-sm font-bold">Packs &amp; prices</p>
             <p className="mb-3 text-[11px] text-muted-foreground">
-              Pick the form, then the amount. This is what shoppers see as “500 g”, “1 kg” or “Pack of 6”.
+              One row per pack: selling price on the left, pack size in the middle, stock on the right.
+              Shoppers see the pack size as the option label (&ldquo;1 L&rdquo;, &ldquo;500 ml&rdquo;).
             </p>
-            <div className="flex flex-wrap gap-2">
-              <Chip active={packType === ""} onClick={() => { setPackType(""); setNetQty(""); setNetUnit(""); }}>
-                No pack size
-              </Chip>
-              {PACK_TYPES.map((p) => (
-                <Chip
-                  key={p.value}
-                  active={packType === p.value}
-                  onClick={() => {
-                    setPackType(p.value);
-                    const lock = lockedNetUnit(p.value);
-                    setNetUnit(lock ?? "piece");
-                  }}
-                >
-                  {p.label}
-                </Chip>
-              ))}
-            </div>
-            {packType ? (
-              <div className="mt-3 space-y-3">
-                <TextField
-                  label={packType === "KG" || packType === "G" ? "Weight" : packType === "L" || packType === "ML" ? "Volume" : "Quantity in pack"}
-                  type="number"
-                  value={netQty}
-                  onChange={setNetQty}
-                  required
-                  placeholder={packType === "G" ? "500" : packType === "ML" ? "30" : "1"}
-                  error={
-                    showErrors && packType && !(Number(netQty) > 0)
-                      ? "Enter the quantity in the pack"
-                      : null
-                  }
-                />
-                {locked ? (
-                  <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm">
-                    Net unit: <b>{locked}</b>
-                    <span className="ml-2 text-[11px] text-muted-foreground">Fixed by the pack type.</span>
-                  </div>
-                ) : (
-                  <div>
-                    <p className="mb-1 text-xs font-medium text-muted-foreground">Each item is a</p>
-                    <div className="flex flex-wrap gap-2">
-                      {NET_UNITS.slice(0, 4).map((u) => (
-                        <Chip key={u.value} active={netUnit === u.value} onClick={() => setNetUnit(u.value)}>
-                          {u.label}
-                        </Chip>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {derivedUnit ? (
-                  <p className="text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p>
-                ) : null}
-                <TextField
-                  label="Variant label (optional)"
-                  value={variantLabel}
-                  onChange={setVariantLabel}
-                  placeholder={derivedUnit || "e.g. Shade 04"}
-                />
-              </div>
-            ) : null}
-          </Card>
-
-          <Card>
-            <TextField
-              label="Selling price (₹, GST included)"
-              type="number"
-              value={price}
-              onChange={setPrice}
-              required
-              error={showErrors && pricePaisa <= 0 ? "Enter a price above ₹0" : null}
+            <PackRows
+              rows={packRows}
+              onChange={setPackRows}
+              unitOptions={unitChoices}
+              sizeChips={packSizeSpecs}
+              removable
+              showErrors={showErrors}
             />
-            <p className="text-[11px] text-muted-foreground">Shoppers pay this final price. GST is included, not added on top.</p>
-            <div className="mt-3 flex items-center justify-between border-t border-border py-3">
-              <div>
-                <p className="text-sm font-medium">Same as selling price</p>
-                <p className="text-[11px] text-muted-foreground">Turn off to declare a higher MRP and show a discount.</p>
-              </div>
-              <Toggle label="Same as selling price" checked={sameAsPrice} onChange={setSameAsPrice} />
-            </div>
-            {!sameAsPrice && (
-              <>
-                <TextField label="MRP (₹)" type="number" value={mrp} onChange={setMrp} required />
-                {mrpPaisa > 0 && pricePaisa > 0 && mrpPaisa < pricePaisa ? (
-                  <p className="text-[11px] text-brand">MRP cannot be lower than the selling price.</p>
-                ) : null}
-                {discountPct > 0 ? (
-                  <p className="text-[12px] font-semibold text-success">
-                    Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
-                  </p>
-                ) : null}
-              </>
-            )}
+            {allowedNetUnits.length > 0 ? (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {selectedLeaf?.name} is sold in{" "}
+                {allowedNetUnits.map((u) => formatNetUnitLabel(u)).join(", ")}.
+              </p>
+            ) : null}
+            {mrpPaisa > pricePaisa && pricePaisa > 0 ? (
+              <p className="mt-2 text-[12px] font-semibold text-success">
+                Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and{" "}
+                {Math.round(((mrpPaisa - pricePaisa) / mrpPaisa) * 100)}% OFF.
+              </p>
+            ) : null}
             <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">GST rate (from the category)</p>
-              <p className="mt-1 text-sm font-bold">{taxRatePct}%</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">Not selectable — the category leaf sets it.</p>
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  GST rate (from the category)
+                </p>
+                <p className="text-sm font-bold">{taxRatePct}%</p>
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Not selectable — the category leaf sets it.
+              </p>
             </div>
             {pricePaisa > 0 && (
               <DeductionsCard
@@ -634,6 +636,15 @@ export function ProductFormView({
                 feePct={feePct}
               />
             )}
+          </Card>
+
+          <Card>
+            <p className="text-sm font-bold">Multi-pack</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Use <b>+ Add pack</b> above to sell the same item in several sizes — e.g. ₹70 / 1 L and
+              ₹35 / 500 ml. Each row becomes one option the shopper picks in the app
+              (&ldquo;Choose an option&rdquo;).
+            </p>
           </Card>
         </Section>
 
@@ -683,12 +694,6 @@ export function ProductFormView({
               <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
               <TextField label="Storage instructions" value={storage} onChange={setStorage} />
             </div>
-            <Card onClick={() => setReturnPicker(true)} className="mt-1 cursor-pointer border-border shadow-none">
-              <p className="text-xs font-medium text-muted-foreground">Return policy</p>
-              <p className="mt-1 text-sm font-semibold">
-                {RETURN_POLICIES.find((p) => p.value === returnPolicy)?.label ?? "Pick a policy"}
-              </p>
-            </Card>
             <div className="mt-3 border-t border-border pt-3">
               <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
               <textarea
@@ -713,15 +718,11 @@ export function ProductFormView({
             )}
           </Card>
           <Card>
-            <TextField
-              label="Stock quantity"
-              type="number"
-              value={quantity}
-              onChange={setQuantity}
-              required
-              error={showErrors && (quantity.trim() === "" || Number(quantity) < 0) ? "Required" : null}
-            />
-            <p className="text-[11px] text-muted-foreground">Delivery ETA is platform-owned (30 minutes by default).</p>
+            <p className="text-sm font-bold">Stock &amp; delivery</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Stock is set per pack row in <b>Pack &amp; price</b> above. Delivery ETA is platform-owned
+              (30 minutes by default).
+            </p>
           </Card>
           <p className="px-2 text-[11px] text-muted-foreground">
             On submit the listing goes to <b>PENDING_REVIEW</b> — an admin approves it before shoppers see it.
@@ -801,20 +802,6 @@ export function ProductFormView({
             )}
           </>
         )}
-      </Sheet>
-
-      <Sheet open={returnPicker} onClose={() => setReturnPicker(false)} title="Return policy">
-        {RETURN_POLICIES.map((p) => (
-          <RadioRow
-            key={p.value}
-            label={p.label}
-            checked={returnPolicy === p.value}
-            onClick={() => {
-              setReturnPolicy(p.value);
-              setReturnPicker(false);
-            }}
-          />
-        ))}
       </Sheet>
     </>
   );

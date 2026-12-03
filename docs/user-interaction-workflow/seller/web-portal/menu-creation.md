@@ -38,7 +38,13 @@
    - **Cuisine** (free text with suggestions), **Dietary type** (Veg / Non-veg / Egg).
    - **Price (₹)** (required, ≥ 0) and optional **MRP (₹)**; MRP must be ≥ price, and the inline
      discount % appears when it is higher.
-   - **Tamil translation** (collapsible, optional): Tamil name + Tamil description. Validation is
+   - **Tamil name** (directly under the dish name, optional): fills itself live — typing the English
+     dish name debounces 250 ms into `GET /transliterate?lang=ta&q=` (`useLiveTamil`) and lands in the
+     editable box, with up to four alternative readings as chips (whole phrase or one word, labelled
+     with its English source). Editing the box or tapping a chip sets `nameTaEdited` and stops the
+     auto-fill from overwriting the seller's wording; an offline gateway falls back to the local rule
+     table. Numbers and units (`500mg`, `1kg`, `250ml`, `650`) are kept verbatim.
+   - **Tamil translation** (collapsible, optional): Tamil description. Validation is
      relaxed — Tamil letters, digits and light punctuation (`tamilFieldError`); blank means the app
      falls back to the English copy. A non-Tamil character blocks save with a toast.
    - **Add-ons** (collapsible, optional): tick existing add-ons to attach to this dish, or create a new

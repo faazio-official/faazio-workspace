@@ -63,6 +63,8 @@ import type {
   SubUserInvite,
   SubUserRole,
   FeeChangeRequest,
+  NetUnit,
+  PackType,
   TicketRecord,
   TicketStatus,
 } from "@/data/types";
@@ -426,6 +428,27 @@ export interface SellerLedger {
   products: SellerLedgerProduct[];
 }
 
+/** One live sign-in of a seller's portal login — a refresh-token family, not a token row. */
+export interface SellerDevice {
+  sessionId: string;
+  /** Coarse label from the sign-in User-Agent, e.g. "Chrome · Windows". */
+  device: string;
+  email: string;
+  name?: string;
+  role: string;
+  subRole?: string;
+  signedInAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
+/** `GET /admin/sellers/{id}/devices` — the devices this seller is signed in on, newest first. */
+export interface SellerDevices {
+  sellerId: string;
+  total: number;
+  devices: SellerDevice[];
+}
+
 /** Superadmin-only: one seller's sales, fee, settlement and view-to-order ledger. */
 export async function fetchSellerLedger(sellerId: string, days = 30): Promise<SellerLedger> {
   return remote.get<SellerLedger>(
@@ -615,6 +638,16 @@ export interface CategoryRow {
   gstRateCategoryId?: string;
   /** Display name of the picked GST slab (e.g. "Fresh & Unbranded Staples"). */
   gstRateCategoryName?: string;
+  /**
+   * Pack vocabulary of the leaf (`taxonomy.category_pack_specs`, `0186`, seeded from
+   * mart_image_taxonomy_v3.xlsx): the net units the leaf may be sold in, in seller-form order.
+   */
+  allowedUnits?: string[];
+  /**
+   * Quick-pick size chips for the leaf, as authored in the sheet ("500g", "1 Pack", "6 Pcs").
+   * Empty means the seller types the quantity.
+   */
+  packSizeSpecs?: string[];
   /**
    * Live listings linked directly to this node. A delete needs a move target as soon as this node
    * or any descendant reports a non-zero count.
@@ -1033,9 +1066,25 @@ export function getProduct(productId: string): ProductRecord | undefined {
   return state().products.find((p) => p.productId === productId);
 }
 
+/** One pack/option row of the inline multi-pack builder. Two or more rows become one variant group. */
+export interface ProductOptionInput {
+  packType?: PackType | undefined;
+  netQty?: number | undefined;
+  netUnit?: NetUnit | undefined;
+  /** Label the option sheet shows ("500 ml"); defaults to the derived unit on the gateway. */
+  variantLabel?: string | undefined;
+  /** Selling price in paisa. */
+  pricePaisa: number;
+  /** MRP in paisa; must be >= the selling price. */
+  mrpPaisa?: number | undefined;
+  stockQty?: number | undefined;
+}
+
 export type CreateProductInput = Omit<ProductRecord, "createdAt" | "productId"> & {
   /** Active taxonomy leaf for the store's app; the gateway validates and derives search tokens. */
   taxonomyCategoryId?: string;
+  /** Inline multi-pack rows. Empty keeps the single-item shape (the product-level pack fields). */
+  options?: ProductOptionInput[];
 };
 
 export async function createProduct(dto: CreateProductInput): Promise<ProductRecord> {
@@ -1082,6 +1131,23 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
       attributes: dto.attributes,
       isVeg: dto.isVeg,
       isPrescription: dto.isPrescription,
+      // Two or more rows become one variant group on the gateway (single shared group id, one row
+      // per pack), so the mobile "Choose an option" sheet has its option list after one submit.
+      ...(dto.options && dto.options.length > 1
+        ? {
+            options: dto.options.map((o) => ({
+              packType: o.packType,
+              netQty: o.netQty,
+              netUnit: o.netUnit,
+              variantLabel: o.variantLabel,
+              // The gateway's option row reads `sellingPrice` (rupees); `price` is its alias.
+              sellingPrice: toRupees(o.pricePaisa),
+              price: toRupees(o.pricePaisa),
+              mrp: o.mrpPaisa !== undefined ? toRupees(o.mrpPaisa) : undefined,
+              ...(o.stockQty !== undefined ? { stockQty: o.stockQty } : {}),
+            })),
+          }
+        : {}),
     });
     record.productId = created.id;
     record.status = created.status ?? "PENDING_REVIEW";

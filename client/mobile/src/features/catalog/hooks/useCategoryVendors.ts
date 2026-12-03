@@ -39,7 +39,18 @@ export interface CategoryVendors {
  * A failed *refresh* keeps the previously loaded rows (never blanks mid-pull) and only sets
  * `failed`; an authoritative empty answer still clears them.
  */
-export function useCategoryVendors(app: VendorApp, query: string): CategoryVendors {
+export interface CategoryNodeIds {
+  /** Drill in by parent category id (`GET /search?category_id=`) — the Mart home grid path. */
+  categoryId?: string;
+  /** Drill in by leaf id (`GET /search?subcategory_id=`) — one sub-category section. */
+  subcategoryId?: string;
+}
+
+export function useCategoryVendors(
+  app: VendorApp,
+  query: string,
+  nodeIds?: CategoryNodeIds,
+): CategoryVendors {
   const [vendors, setVendors] = useState<VendorProducts[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -49,6 +60,12 @@ export function useCategoryVendors(app: VendorApp, query: string): CategoryVendo
   // True only for a pull (nonce) re-run — a category/query change must never keep the previous
   // category's rows on failure, but a pull must never blank the body.
   const isRefresh = useRef(false);
+
+  // String keys so an inline `{ subcategoryId }` object literal from a section never re-triggers the
+  // effect on every render; the ids are still read fresh inside it.
+  const nodeKey = `${nodeIds?.categoryId ?? ''}:${nodeIds?.subcategoryId ?? ''}`;
+  const nodeCategoryId = nodeIds?.categoryId;
+  const nodeSubcategoryId = nodeIds?.subcategoryId;
 
   useEffect(() => {
     let active = true;
@@ -62,7 +79,7 @@ export function useCategoryVendors(app: VendorApp, query: string): CategoryVendo
       try {
         const brand = APP_BRAND[app];
         const storesKey = ROUTE_PREFETCH_KEYS.categoryStores(brand);
-        const searchKey = ROUTE_PREFETCH_KEYS.categorySearch(brand, query);
+        const searchKey = ROUTE_PREFETCH_KEYS.categorySearch(brand, query, nodeKey);
         if (nonce > 0) {
           invalidateRouteData(storesKey);
           invalidateRouteData(searchKey);
@@ -70,7 +87,12 @@ export function useCategoryVendors(app: VendorApp, query: string): CategoryVendo
         // Both legs join the tap-time prefetch when the drill-in was warmed on press.
         const [stores, products] = await Promise.all([
           prefetchRouteData(storesKey, () => gateway.getStores(brand)),
-          prefetchRouteData(searchKey, () => gateway.searchProducts(query, brand)),
+          prefetchRouteData(searchKey, () =>
+            gateway.searchProducts(query, brand, {
+              categoryId: nodeCategoryId,
+              subcategoryId: nodeSubcategoryId,
+            }),
+          ),
         ]);
         const storeMap = new Map<string, StoreProfile>(
           stores.map((s) => [s.id, s as unknown as StoreProfile]),
@@ -122,7 +144,7 @@ export function useCategoryVendors(app: VendorApp, query: string): CategoryVendo
     return () => {
       active = false;
     };
-  }, [app, query, nonce]);
+  }, [app, query, nonce, nodeKey, nodeCategoryId, nodeSubcategoryId]);
 
   const refresh = useCallback(() => {
     if (refreshing) return;

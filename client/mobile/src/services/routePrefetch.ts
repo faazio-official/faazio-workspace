@@ -34,7 +34,8 @@ export const ROUTE_PREFETCH_KEYS = {
   campaign: (campaignId: string) => `campaign:${campaignId}`,
   categories: (brand: CategoryApp) => `categories:${brand}`,
   categoryStores: (brand: CategoryApp) => `stores:${brand}`,
-  categorySearch: (brand: CategoryApp, query: string) => `search:${brand}:${query.trim().toLowerCase()}`,
+  categorySearch: (brand: CategoryApp, query: string, nodeId?: string) =>
+    `search:${brand}:${nodeId ?? ''}:${query.trim().toLowerCase()}`,
 } as const;
 
 /** Warm the destination feed for a sector launch. */

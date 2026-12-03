@@ -212,6 +212,31 @@ export function CategoryDrillInPanel({
       />
     }
     >
+    {/* Top sub-category pills: every leaf of this category, by id, so a shopper jumps straight to
+        the section instead of hunting the stacked body. Horizontal, one line. */}
+    {items.length > 1 ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.pillRail}
+      >
+        {items.map((item) => (
+          <TouchableOpacity
+            key={item.id}
+            onPress={() => {
+              const y = sectionOffsets[item.id];
+              if (y !== undefined) scrollViewRef.current?.scrollTo({ y, animated: true });
+            }}
+            activeOpacity={0.75}
+            style={styles.pill}
+            accessibilityRole="button"
+            accessibilityLabel={`Jump to ${item.name}`}
+          >
+            <AppText style={styles.pillText} numberOfLines={1}>{item.name}</AppText>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+    ) : null}
     {items.map((item) => (
       <SubCategorySection
         key={item.id}
@@ -276,6 +301,25 @@ export function CategoryDrillInPanel({
 export default CategoryDrillInPanel;
 
 const styles = StyleSheet.create({
+  pillRail: {
+    paddingHorizontal: hs(16),
+    paddingVertical: vs(10),
+    gap: hs(8),
+  },
+  pill: {
+    minHeight: 34,
+    paddingHorizontal: hs(14),
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: neutral.border,
+    backgroundColor: neutral.surface,
+    justifyContent: 'center',
+  },
+  pillText: {
+    fontSize: ms(12),
+    fontWeight: '600',
+    color: neutral.ink,
+  },
   floatingPill: {
     position: 'absolute',
     right: SPACE.FLOATING_PILL_RIGHT,

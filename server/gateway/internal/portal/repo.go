@@ -592,18 +592,75 @@ func nullable(v string) any {
 }
 
 // CreateSession inserts one rotation row. absoluteExpires is the family's hard cap (set at login,
-// preserved on rotation); uaHash is a one-way browser fingerprint (never the raw UA); last_seen_at
-// is stamped at creation so a never-refreshed session still reports its last activity.
-func (r *Repo) CreateSession(ctx context.Context, sessionID, userID, tokenHash string, expiresAt, absoluteExpiresAt time.Time, ipHash, uaHash string) error {
+// preserved on rotation); uaHash is a one-way browser fingerprint (never the raw UA); deviceLabel is
+// the coarse "Chrome · Windows" form of the same UA (0183); last_seen_at is stamped at creation so a
+// never-refreshed session still reports its last activity.
+func (r *Repo) CreateSession(ctx context.Context, sessionID, userID, tokenHash string, expiresAt, absoluteExpiresAt time.Time, ipHash, uaHash, deviceLabel string) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
 	_, err := r.pool.Exec(ctx, `
 		insert into admins.portal_sessions
-		  (session_id, user_id, token_hash, expires_at, absolute_expires_at, ip_hash, ua_hash, last_seen_at)
-		values ($1,$2,$3,$4,$5,$6,$7, now())`,
-		sessionID, userID, tokenHash, expiresAt, absoluteExpiresAt, ipHash, uaHash)
+		  (session_id, user_id, token_hash, expires_at, absolute_expires_at, ip_hash, ua_hash, device_label, last_seen_at)
+		values ($1,$2,$3,$4,$5,$6,$7,$8, now())`,
+		sessionID, userID, tokenHash, expiresAt, absoluteExpiresAt, ipHash, uaHash, deviceLabel)
 	return err
+}
+
+// SellerDevice is one live sign-in — a refresh-token family — of one of a seller's portal logins.
+type SellerDevice struct {
+	SessionID   string
+	DeviceLabel string
+	Email       string
+	Name        string
+	Role        string
+	SubRole     string
+	SignedInAt  time.Time
+	LastSeenAt  time.Time
+	ExpiresAt   time.Time
+}
+
+// SellerDevices lists a seller's live sign-ins, one row per session family, most recent activity
+// first. A family is live while any of its rotation rows is unrevoked and inside both its idle and
+// absolute expiry, which is what the superadmin console counts as one signed-in device.
+func (r *Repo) SellerDevices(ctx context.Context, sellerID string) ([]SellerDevice, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		select s.session_id,
+		       coalesce(max(nullif(s.device_label, '')), '') as device_label,
+		       u.email,
+		       coalesce(u.display_name, ''),
+		       u.role,
+		       coalesce(u.sub_role, ''),
+		       min(s.created_at) as signed_in_at,
+		       max(coalesce(s.last_seen_at, s.created_at)) as last_seen_at,
+		       max(s.absolute_expires_at) as expires_at
+		  from admins.portal_sessions s
+		  join admins.portal_users u on u.user_id = s.user_id
+		 where u.seller_id = $1
+		   and u.deleted_at is null
+		   and s.revoked_at is null
+		   and s.expires_at > now()
+		   and s.absolute_expires_at > now()
+		 group by s.session_id, u.email, u.display_name, u.role, u.sub_role
+		 order by max(coalesce(s.last_seen_at, s.created_at)) desc`, sellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]SellerDevice, 0, 4)
+	for rows.Next() {
+		var d SellerDevice
+		if err := rows.Scan(&d.SessionID, &d.DeviceLabel, &d.Email, &d.Name, &d.Role,
+			&d.SubRole, &d.SignedInAt, &d.LastSeenAt, &d.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // SessionByTokenHash looks a refresh row up by the SHA-256 hash of the raw token.

@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.125 |
+| Version | 1.128 |
 | Date | 3 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -513,7 +513,8 @@ flowchart TD
 
 | Control | Action | Destination |
 |---|---|---|
-| Sub-category row | Open that sub-category's stores | Vendor details (pre-filtered) |
+| Sub-category pill (horizontal rail under the header) | Scroll the body to that sub-category's section | Same screen (section) |
+| Sub-category row | Open that sub-category's stores — the section reads `GET /search?subcategory_id=<leaf id>`, so it lists exactly that leaf's products | Vendor details (pre-filtered) |
 
 ### Food home — server-published hero & themed header
 
@@ -1219,10 +1220,10 @@ flowchart TD
 
 | Workflow | Steps / controls |
 |---|---|
-| Add product | Products → **New** → one page: Category (searchable sheet), Basics, Pack & price, Compliance & stock → Submit for review |
-| Edit product | Products → row → **Edit** → save |
+| Add product | Products → **New** → one page: Category (searchable sheet), Basics, Pack & price, Compliance & stock → Submit for review. One cover photo only (it is the customer app's product image); return/refund policy is not a product field and is not asked for. Basics: English **Product name**, then the **Product name (Tamil)** box directly under it — it fills itself from the English name (250 ms debounce → `GET /transliterate`) with up to four alternative-spelling chips; typing in it stops the auto-fill |
+| Edit product | Products → row → **Edit** → save (**Name (Tamil)** sits under **Name**, same live fill) |
 | Trash | Products → **Trash** → restore or delete forever |
-| Menu creation (Food) | Menu → section → leaf sub-category → dish + photo → **Publish / Draft** |
+| Menu creation (Food) | Menu → section → leaf sub-category → dish name → **Tamil name** (fills live from the dish name, chips for alternatives) + photo → **Publish / Draft** |
 | Add-ons | Menu/dish → add-on → create / link / review |
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
@@ -1376,7 +1377,7 @@ flowchart TD
 | Governance | **App config** | Global app configuration |
 | Governance | **Users** | Find any customer |
 | Governance | **District coverage** | Create/edit districts (`/districts/[code]`) |
-| Supply | **Sellers** | Global seller directory; each row's **View** opens the seller ledger (`/admin/super/sellers/[id]`) |
+| Supply | **Sellers** | Global seller directory; the search box matches business name, **contact phone** (any formatting — `+91`, spaces or dashes are ignored) and **email** as well as district/state; each row shows the contact line under the name and its **View** opens the seller ledger (`/admin/super/sellers/[id]`) |
 | Supply | **Seller enquiries** | Global enquiries |
 | Supply | **Fee change requests** | Global fee approvals |
 | Supply | **Delivery partners** | Global rider directory |
@@ -1403,6 +1404,7 @@ Reached from **Sellers → View**. Everything on it is a live gateway read; noth
 ```mermaid
 flowchart TD
   LIST["Super admin · Sellers list"] -->|"View"| LEDGER["Seller ledger"]
+  LEDGER --> DEVICES["Signed-in devices<br/>device · signed in as · signed in · last active · expires<br/>badge = total signed in"]
   LEDGER --> WIN["Window: Today · 7 days · 30 days"]
   WIN --> KPIS["Orders, gross sales, platform fee,<br/>seller net, avg orders/day, views → orders"]
   LEDGER --> CHART["Gross sales + orders per IST day"]
@@ -1410,6 +1412,7 @@ flowchart TD
   LEDGER --> FEES["Store platform fee → Edit fee"]
   LEDGER --> PRODUCTS["Products: category · price · sort<br/>views vs orders per product"]
   LEDGER --> PAYOUT["Seller balance + Mark as paid<br/>(manual payout ledger)"]
+  DEVICES -->|"GET /admin/sellers/id/devices"| LEDGER
   VIS -->|"PUT /admin/seller-stores/id/customer-visibility"| LEDGER
   FEES -->|"PATCH /sellers/id/platform-fee"| LEDGER
   PAYOUT -->|"record payout"| LEDGER
@@ -1418,6 +1421,7 @@ flowchart TD
 | Control | What it does | Endpoint |
 |---|---|---|
 | View (on Sellers row) | Opens this ledger for that seller | — |
+| Signed-in devices | One row per live sign-in of the seller's portal logins (web portal or seller app): coarse device label, the email it signed in as, signed in / last active / expiry; the header badge is the live count and a signed-out session drops off the next poll | `GET /admin/sellers/{id}/devices` |
 | Today / 7 days / 30 days | Rolling IST-day window for every figure | `GET /admin/sellers/{id}/ledger?days=` |
 | Customer visibility | One switch per store: on shows the seller name + registered address in the customer app; off shows **"Faazio store"** with no address | `PUT /admin/seller-stores/{id}/customer-visibility` |
 | Edit fee | Dialog → saves the store's platform fee % | `PATCH /sellers/{id}/platform-fee` |
@@ -1577,10 +1581,14 @@ Command center, Hierarchy, Approvals, District admins, Credentials, App config, 
 **Sell with us drafts** (`/admin/super/sell-with-us-drafts`) lists the customer app's half-filled
 applications (`GET /seller-drafts`, bare array): owner name, masked phone, shop name, **Stopped at**
 (`1 · Business account (owner, shop & address)` / `2 · Licence, bank & passbook` — the app has two
-steps), and last-typed time with a **Stale** badge past 14 days. **View** opens the dialog; **Dismiss
-draft** (`DELETE /seller-drafts/{userId}`, superadmin-only) removes the autosave of a lead that will
-not return — never the account or the application. Rows clear when the applicant submits; accounts
-with an application that is not `REJECTED` never appear.
+steps), and last-typed time with a **Stale** badge past 14 days. Each row opens the applicant's form
+in the app's own layout (`01 Business account` → `02 Owner PAN & licence` → `03 Payout account` →
+`04 Rate card`) with every question they typed, *Not answered* where they stopped, and each
+attachment stamped **Captured** / **Missing** — shown inline (chevron) and in the **View form** dialog
+from the same component, so the popup matches the page exactly. An `answered / total` meter sits
+under the shop name. **Dismiss draft** (`DELETE /seller-drafts/{userId}`, superadmin-only) removes the
+autosave of a lead that will not return — never the account or the application. Rows clear when the
+applicant submits; accounts with an application that is not `REJECTED` never appear.
 
 ---
 
@@ -1641,7 +1649,12 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.128 | 3 Dec 2026 | **Pack & price is now a compact side-by-side row layout.** In `/seller/products/new` and `/seller/products/[id]/edit`, each pack is one horizontal row — `Selling price ₹ | Pack size | Stock` — instead of tall stacked blocks. A small `+ MRP` toggle sits under the price; pack size is a `[ Qty ] + [ Unit ]` pair with the leaf's `pack_size_specs` as quick-pick chips above it and the shopper label derived from the formatted size (`1 L`, `500 ml`, `1 kg`, `500 g`, `6 pc` — never lowercase `1 l`). The redundant `Net unit: Fixed by the pack type`, `Shoppers see:` and `Variant label` fields are gone from the main row. A **`+ Add pack`** button appends another side-by-side row (own stock, `×` to remove), so `Milk` is entered once with `₹70 | 1 L` and `₹35 | 500 ml`. Submission is unchanged: two or more valid rows still travel as `options[]` and the gateway writes one `variant_group_id` atomic group, keeping the app's "Choose an option" sheet working. No route was added or removed. |
+| 1.127 | 3 Dec 2026 | **Mart category drill-in reads products by taxonomy id and offers a sub-category pill rail.** Each stacked sub-category section now queries `GET /search?subcategory_id=<leaf id>&app=…` instead of keyword-matching its own name (the gateway's `BrowseByCategory` matches the leaf exactly and orders variant-group siblings by `variant_order`), and a horizontal pill rail under the header jumps to any section. The seller product form (web portal) gains the leaf's **pack vocabulary** from `taxonomy.category_pack_specs` (migration `0186`, seeded from `mart_image_taxonomy_v3.xlsx`): `pack_size_specs` render as quick-pick size chips and `allowed_units` are named under the unit row. A **More pack options** card creates several packs in one submit — the rows travel as `options[]` and the gateway writes them as one variant group, so the app's "Choose an option" sheet is populated straight away. No route was added or removed. || 1.126 | 3 Dec 2026 | **Seller product create/edit drops return & refund policy and asks for one cover photo.** The **Return policy** field (and its refund-window siblings) is gone from the Mart / Pharma / Food product form and the edit page; the gateway also strips `returnPolicy`, `refundPolicy`, `returnWindowDays`, `refundWindowDays` from a product's `attributes` on seller writes, and migration `0185` purges the same keys from existing `catalog.products.attributes` (top level and `legalMetrology`). The form now takes a **single product photo** — that one image is the cover in the customer app — instead of a gallery, so `galleryKeys` is no longer sent. Order-level refunds (reject / cancel → customer refunded) are unchanged. No route was added or removed. |
 | 1.125 | 3 Dec 2026 | **Superadmin View now reveals holder-changed passwords too.** The existing **View** dialog still fetches `GET /admin/portal-users/{id}/password` and offers masked display, **Show/Hide** and **Copy**; now every password change and invite acceptance also replaces the AES-256-GCM sealed `password_view` copy, so the superadmin sees the current password (legacy passwords from before migration `0181` remain unrecoverable until reset). Argon2id `password_hash` remains the sign-in authority and reveals stay audit-logged as `PORTAL_USER_PASSWORD_VIEW`. No route was added or removed. |
+| 1.124 | 3 Dec 2026 | **Seller product and dish forms fill the Tamil name live as you type.** The **Product name (Tamil)** box (product create + edit) now sits directly under the English product name, and the menu drawer's **Tamil name** sits under the dish name; typing the English name debounces 250 ms into `GET /transliterate?lang=ta&q=` and lands in the editable Tamil box, with up to four alternative readings as chips (whole name, or one word labelled with its English source). Editing the box or tapping a chip stops the auto-fill (`nameTaEdited`); an unreachable gateway falls back to the local rule table, and numbers/units (`500mg`, `1kg`, `250ml`, `650`) are kept verbatim. On save, an empty `name_ta` is worded server-side by the same helper and merged into `phonetic_aliases`, so Tamil voice search matches listings even when the seller skips the field. No route was added or removed. |
+| 1.123 | 3 Dec 2026 | **The Sell with us drafts board now shows the applicant's whole form, in their layout, live.** Every answer the customer app collects is mirrored (`PUT /seller-drafts/me` → `sellers.drafts.details` jsonb, migration `0184`): owner name/number/email, PAN, GSTIN, shop name/number/address, category + sub-category path, pinned shop location, licence name/number, payout beneficiary/bank/account/IFSC, contract tier and platform fee — plus a `captured`/`missing` status per attachment (shop photo, licence document, passbook). The board renders it as the app's own form — `01 Business account`, `02 Owner PAN & licence`, `03 Payout account`, `04 Rate card` — with an `answered / total` meter, *Not answered* on every question the applicant skipped, and an attachment stamp per slot, inline (row chevron) and in the **View form** dialog from one shared component, so the popup is the same form and not a summary. Draft image/PDF bytes still never leave the phone. No route was added or removed. |
+| 1.122 | 3 Dec 2026 | **A superadmin can see which devices a seller is signed in on, and how many.** The seller ledger (`Sellers → View`) gains a **Signed-in devices** card under the KPI strip: one row per live sign-in of that seller's logins — web portal or seller app — with the device (`Chrome · Windows`, `Faazio app · Android`), the email it signed in as, signed-in time, last activity and the session's expiry, plus a live "N signed in" badge. It reads `GET /admin/sellers/{id}/devices` from `admins.portal_sessions`; the coarse device label is parsed from the sign-in User-Agent and stored on the session (migration `0183`, raw UA never kept). Signing out or an expired session removes the row on the next poll. No route changed. |
 | 1.120 | 3 Dec 2026 | **Sell with us now asks for a sub-category, and the admin review page is the app's two stacked forms.** Form 1 gains a required searchable **Sub-category** dropdown under the searchable **Category** dropdown, listing only the picked category's active children (one `/categories` read per app; disabled with an honest placeholder when the tree cannot be read), and **Next** names whichever is missing — a category change clears the sub-pick. The picked leaf travels as `subCategoryId`, is validated as an active child (`400` otherwise) and is stored in `sellers.sellers.seller_subcategory_id` (migration `0182`). The shop's pinned location is kept as the **full reverse-geocoded address**, and `/admin/district/sellers/[id]` shows it as the shop address with no map lookup — that page now stacks exactly two forms, **1 · Business account** and **2 · Owner PAN, licence & payout** (the payout account and the KYC files sit inside form 2 instead of a third block). No route changed. |
 | 1.119 | 3 Dec 2026 | **A superadmin can now view a credential's password from the Credentials page.** Each row gains **View** beside **Reset**: a dialog fetches `GET /admin/portal-users/{id}/password`, shows the password masked, and offers **Show/Hide** and **Copy**. The gateway keeps a sealed copy (AES-256-GCM, key derived from `PORTAL_PEPPER`, migration `0181` `admins.portal_users.password_view`) of any password a superadmin issues — approval mint, credential create, reset, district-admin create/grant — while Argon2id `password_hash` stays the sign-in authority; a password the holder sets themselves clears the copy, so **View** answers `password_unavailable` and offers **Reset to issue a viewable password**. Every reveal is audit-logged as `PORTAL_USER_PASSWORD_VIEW`. No route was added or removed. |
 | 1.118 | 3 Dec 2026 | **A district admin's Vertical access now switches that sub-app off for the whole district.** When no active district admin in a district keeps Mart / Food / Pharma ticked, the customer app shows **"<Mart\|Food\|Pharma> from Faazio is not active in your area"** on that sub-app's home page (Mart and Pharma `SubApp`, Food `FoodHome`) with **Back to home** and **Check again**, and no feed request is made. Every such visit is counted per district and the district-admins board's **Access** column strikes the switched-off app name with the district's customer count beside it (tooltip: viewers, page loads, reset rule); turning the vertical back on clears the count so a later switch-off starts fresh. A vertical one admin unticked stays live while another active admin in the district keeps it. No route was added or removed. |
@@ -1694,6 +1707,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.71 | 30 Nov 2026 | **The notification permission is now offered on the first language page.** `LanguageSelectionScreen` asks on mount (root `NotificationPermissionSheet`), so the OS prompt appears during onboarding instead of waiting for Home; an already-granted or unavailable build shows nothing. Home still re-checks on each launch. |
 | 1.70 | 30 Nov 2026 | **Seller category picking is searchable, and the restaurant profile drops "approx. for two".** On portal `/seller/products/new` the **Category** sheet now has a search box that filters taxonomy leaves by name or parent name. On the customer restaurant profile the highlights row shows rating + reviews only — the price-for-two tile (`₹… / approx. for two`) is removed. |
 | 1.69 | 30 Nov 2026 | **A banner published on Growth → Banners now actually replaces the surface's banner.** The layout could hold several hero widgets and the app rendered the first *live* one by priority, so a poster published for **Food** was appended behind the `0148` bootstrap heroes (`hero_rush_091`, `hero_default_001`) and never appeared. Publishing now keeps exactly one hero — the surface's `hero_<vertical>` at priority 1 — and evicts any other hero; the client resolver also sorts by priority instead of trusting array order. Migration `0159` normalises the stored layouts the same way and removes a stale Chennai (`TCH`) district override that was serving an old test creative, so a district falls back to the All-India banner. No screens, routes or buttons changed. |
+| 1.71 | 3 Dec 2026 | **The super-admin Sellers directory searches by contact phone and email.** On `/admin/super/sellers` the search box now matches a seller's contact number (typed in any shape — `+91 98765 43210`, `09876543210` or bare digits all find the same row) and its email address, on top of business name, district and state; it matches as you type, case-insensitively. Each row gained a muted contact line (phone · email) under the business name so a phone or email match is visible, and the box widened to fit its longer placeholder. No routes or buttons changed. |
 | 1.70 | 2 Dec 2026 | **The splash greets a returning user.** Above the Faazio wordmark, a signed-in returning user now sees **"Welcome, <first name>"** with **"Let's order something"** under it in the upper part of the screen, well clear of the wordmark, fading in as the "Fa → Faazio" reveal finishes. The name is read from the saved Keychain session under the splash — no network call and nothing new stored on the device — so a **first launch or a signed-out device shows no greeting lines at all** rather than an empty or "Guest" line. The bottom credit ("Product of FA CREATORS") is a little larger. No screens, routes or buttons changed. |
 | 1.69 | 1 Dec 2026 | **One banner frame on every surface, enforced by the server and the app.** The hero band is drawn at a fixed **7:2** on Home, Mart, Food and Pharma regardless of what a stored layout says, and the SDUI control plane now rejects any other `media.aspect_ratio` on publish and serves `7:2` in the compiled layout — so a Mart poster published before the 7:2 cropper can no longer render a taller band than Home or Food. Pharma renders the same band the moment its first poster is published. No screens, routes or buttons changed. |
 | 1.68 | 30 Nov 2026 | **Food home search moved into the header.** The separate restaurant search bar below the "Restaurants" title is gone; the header's location + search row (themed or plain) is now a live input that filters the restaurant grid by name as you type, with an **✕** to clear. The Food search tab/screen is unchanged. |

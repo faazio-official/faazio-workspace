@@ -62,7 +62,13 @@ All three sub-app headers (and the Home hub) end their search row with the share
   drill-in.
 - Stores: `getStores`, `getStoresNearby`, `getStore` → `directory.stores`.
 - Products: `searchProducts`, `getStoreProducts`, `getProductsByIds`, `getProduct` →
-  `catalog.products` / `inventory.stock`.
+  `catalog.products` / `inventory.stock`. The category drill-in reads by taxonomy **id**, not by
+  name: each stacked sub-category section calls `searchProducts(query, app, { subcategoryId: leafId })`
+  → `GET /search?subcategory_id=<leaf id>`, which `BrowseByCategory` matches exactly
+  (`p.taxonomy_category_id = $3`) and orders by `variant_order`, so a variant group's packs sit
+  together. The panel's horizontal pill rail scrolls to a section by its measured offset. The cache
+  key carries the node id (`ROUTE_PREFETCH_KEYS.categorySearch(brand, query, nodeId)`), so two leaves
+  with the same name under different parents never share a warmed read.
 - Product reviews: `getProduct` (reviews leg) → `GET /product/{id}/reviews`; write
   `submitProductReview` → `PUT /products/{id}/review` → `reviews.reviews` (delivered purchase only,
   latest wins).

@@ -15,7 +15,7 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
-	"github.com/faazio/server/gateway/internal/voice"
+	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -1221,6 +1221,12 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 	// The `leaf` CTE resolves the picked sub-category once and the insert/update guards require it to
 	// be an active FOOD-app category that has a parent. A dish can never be written onto a parent
 	// category (a section header) — enforced here at the DB boundary, not only in the handler.
+	// A seller may leave the Tamil dish name empty; fill it from the English name so
+	// the menu card and Tamil voice search still work (same rule as /transliterate).
+	nameTA := strings.TrimSpace(m.NameTA)
+	if nameTA == "" {
+		nameTA = translit.Tamil(m.Name)
+	}
 	err = tx.QueryRow(ctx, `
 			with leaf as (
 				select c.id from taxonomy.categories c
@@ -1254,10 +1260,10 @@ on conflict (venue_id, dish_id) do update
 		          status::text, coalesce(name_ta, ''), coalesce(description_ta, '')`,
 		m.VenueID, m.DishID, m.Name, m.Price*100, paisaPtr(m.MRP), m.IsVeg, nullIfEmpty(m.Cuisine), m.Rating, m.Image,
 		nullIfEmpty(m.ImageKey), nullIfEmpty(m.ImageAssetID), all, sellerID,
-		strings.TrimSpace(m.NameTA), strings.TrimSpace(m.DescriptionTA),
+		nameTA, strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
 		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
-		voice.Enrich(m.Name+" "+strings.TrimSpace(m.NameTA))).
+		translit.Aliases(m.Name, nameTA)).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
 			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA)

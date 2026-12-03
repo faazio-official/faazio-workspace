@@ -1392,7 +1392,6 @@ export const TAMIL_UI: Record<string, string> = {
   'Resend code': 'குறியீட்டை மீண்டும் அனுப்பு',
   'Resolving address…': 'முகவரி தீர்க்கப்படுகிறது…',
   'Restaurant type': 'உணவக வகை',
-  'Return policy': 'திருப்பிக் கொடுக்கும் கொள்கை',
   'Review every seller in the platform': 'தளத்தில் உள்ள ஒவ்வொரு விற்பனையாளரையும் பரிசீலி',
   'Review platform-fee requests from every district': 'ஒவ்வொரு மாவட்டத்திலிருந்தும் தளக் கட்டணக் கோரிக்கைகளைப் பரிசீலி',
   'Review platform-fee requests in your district': 'உங்கள் மாவட்டத்தில் தளக் கட்டணக் கோரிக்கைகளைப் பரிசீலி',

@@ -30,11 +30,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatINR, formatNumber, formatPercent } from "@/lib/format";
+import { formatDateTime, formatINR, formatNumber, formatPercent } from "@/lib/format";
 import { Switch } from "@/components/ui/switch";
 import {
   updateStoreCustomerVisibility,
   updateVendorPlatformFee,
+  type SellerDevices,
   type SellerLedger,
   type SellerLedgerStore,
 } from "@/lib/api";
@@ -63,6 +64,13 @@ export default function SellerLedgerPage() {
   const { data: ledger, error, loading, refresh } = useLiveJson<SellerLedger>(
     id ? `/admin/sellers/${encodeURIComponent(id)}/ledger?days=${days}` : null,
   );
+  // Live poll: sign-ins appear and drop off on their own (the seller signs in from their phone
+  // while this page is open), so this shares the ledger's polling cadence and ETag behaviour.
+  const {
+    data: sessions,
+    error: sessionsError,
+    loading: sessionsLoading,
+  } = useLiveJson<SellerDevices>(id ? `/admin/sellers/${encodeURIComponent(id)}/devices` : null);
 
   const [category, setCategory] = useState("ALL");
   const [band, setBand] = useState<string>("ALL");
@@ -214,6 +222,68 @@ export default function SellerLedgerPage() {
           ]}
         />
       ) : null}
+
+      <SectionCard
+        title="Signed-in devices"
+        description="Every seller login that is still signed in — the web portal and the seller app alike. Signing out, or a session running past its expiry, drops the device off this list."
+        actions={
+          <span
+            className="num rounded-full border border-border bg-muted px-2.5 py-0.5 text-[12px] text-muted-foreground"
+            aria-live="polite"
+          >
+            {sessions ? `${formatNumber(sessions.total)} signed in` : "—"}
+          </span>
+        }
+        bodyClassName="p-0"
+      >
+        <DataShell
+          loading={sessionsLoading}
+          error={sessionsError}
+          isEmpty={(sessions?.devices.length ?? 0) === 0}
+          empty={
+            <EmptyState
+              title="No devices signed in"
+              description="The seller is signed out everywhere, or every session has expired. They reappear here on their next sign-in."
+            />
+          }
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Device</TableHead>
+                <TableHead>Signed in as</TableHead>
+                <TableHead>Signed in</TableHead>
+                <TableHead>Last active</TableHead>
+                <TableHead>Session expires</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(sessions?.devices ?? []).map((device) => (
+                <TableRow key={device.sessionId}>
+                  <TableCell className="whitespace-nowrap text-[13px]">{device.device}</TableCell>
+                  <TableCell className="max-w-[260px]">
+                    <span className="block truncate text-[13px]">{device.email}</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      {[device.name, device.subRole?.replace(/_/g, " ").toLowerCase()]
+                        .filter(Boolean)
+                        .join(" · ") || device.role}
+                    </span>
+                  </TableCell>
+                  <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
+                    {formatDateTime(device.signedInAt)}
+                  </TableCell>
+                  <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
+                    {formatDateTime(device.lastSeenAt)}
+                  </TableCell>
+                  <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
+                    {formatDateTime(device.expiresAt)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </DataShell>
+      </SectionCard>
 
       <SectionCard
         title="Sales and visits"

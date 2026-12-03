@@ -23,12 +23,16 @@ func NewHandler(repo *Repo) *Handler { return &Handler{repo: repo} }
 
 // Register mounts the category routes.
 func (h *Handler) Register(r chi.Router) {
+	// Public catalog reads (guest browsing): the customer app paints the Mart category grid and the
+	// curated rail before a session exists, so these three reads must answer 200 without a token.
+	// The auth middleware still attaches an identity when a valid one is present; an expired or
+	// malformed Bearer header is ignored rather than rejected on these routes.
+	r.Get("/categories", h.list)
+	r.Get("/categories/rail", h.rail)
+	// The rail's shape (rows, tile size, tiles shown) is a per-app setting (0167).
+	r.Get("/categories/rail-layout", h.getRailLayout)
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
-		g.Get("/categories", h.list)
-		g.Get("/categories/rail", h.rail)
-		// The rail's shape (rows, tile size, tiles shown) is a per-app setting (0167).
-		g.Get("/categories/rail-layout", h.getRailLayout)
 		// Facet read: the seller form and the customer filter drawer read the same definition.
 		g.Get("/categories/{id}/attribute-groups", h.listAttributeGroups)
 	})

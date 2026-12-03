@@ -53,6 +53,7 @@ import (
 	"github.com/faazio/server/gateway/internal/sellers"
 	"github.com/faazio/server/gateway/internal/support"
 	"github.com/faazio/server/gateway/internal/tax"
+	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/faazio/server/gateway/internal/weather"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -214,6 +215,8 @@ func NewRouter(d Deps) http.Handler {
 
 	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).Register(r)
 	search.NewHandler(catalogRepo, d.Cache).Register(r)
+	// English→Tamil spelling for the seller portal's live name_ta field.
+	translit.NewHandler(d.Cache).Register(r)
 	directory.NewHandler(directoryRepo, d.Cache, adminsRepo, mediaRepo).Register(r)
 	cartstock.NewHandler(cartRepo, d.Cache).Register(r)
 	favourites.NewHandler(favouritesRepo, d.Cache).Register(r)

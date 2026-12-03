@@ -542,3 +542,51 @@ func TestListDraftsReturnsBareArray(t *testing.T) {
 		t.Fatalf("body is not a bare JSON array: %v body=%s", err, rec.Body.String())
 	}
 }
+
+// TestDraftDetailsSanitized pins the shape the superadmin console reads back: codes upper-cased and
+// bounded, free text trimmed to one line, attachment status only ever captured/missing, and an
+// out-of-range pin dropped rather than stored.
+func TestDraftDetailsSanitized(t *testing.T) {
+	got := DraftDetails{
+		OwnerName:         "  Ravi   Kumar  ",
+		PAN:               " abcde1234f ",
+		BankIFSC:          " hdfc0001234 ",
+		ShopAddress:       "12 MG Road\nBengaluru",
+		BankAccount:       "1234567890123456789012345678901234567890",
+		LicenceLabel:      "FSSAI licence",
+		LicenceNumber:     " 11223344556677 ",
+		Photos:            DraftPhotos{Shop: "CAPTURED", Licence: "missing", Passbook: "nonsense"},
+		Pinned:            true,
+		Latitude:          12.97,
+		Longitude:         77.59,
+		OwnerPhoneCountry: "+91",
+	}.sanitized()
+
+	if got.OwnerName != "Ravi Kumar" {
+		t.Fatalf("owner name = %q, want single-line trimmed", got.OwnerName)
+	}
+	if got.PAN != "ABCDE1234F" || got.BankIFSC != "HDFC0001234" || got.LicenceNumber != "11223344556677" {
+		t.Fatalf("codes not normalised: pan=%q ifsc=%q licence=%q", got.PAN, got.BankIFSC, got.LicenceNumber)
+	}
+	if got.ShopAddress != "12 MG Road Bengaluru" {
+		t.Fatalf("shop address = %q, want newlines collapsed", got.ShopAddress)
+	}
+	if len(got.BankAccount) != draftAccountMax {
+		t.Fatalf("bank account length = %d, want bounded to %d", len(got.BankAccount), draftAccountMax)
+	}
+	if got.Photos.Shop != "captured" || got.Photos.Licence != "missing" || got.Photos.Passbook != "" {
+		t.Fatalf("photo status = %+v, want captured/missing/empty", got.Photos)
+	}
+	if !got.Pinned || got.Latitude != 12.97 {
+		t.Fatalf("pin lost: %+v", got)
+	}
+	if out := (DraftDetails{Pinned: true, Latitude: 120, Longitude: 77}).sanitized(); out.Pinned {
+		t.Fatalf("out-of-range pin kept: %+v", out)
+	}
+	if (DraftDetails{ContactEmail: "a@b.com"}).anyTyped() != true {
+		t.Fatal("a typed email should count as draft content")
+	}
+	if (DraftDetails{}).anyTyped() {
+		t.Fatal("an empty form should not create a support row")
+	}
+}

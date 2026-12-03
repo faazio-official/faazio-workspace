@@ -77,6 +77,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/portal-users", h.listCredentials)
 		g.Get("/admin/portal-users/trash", h.listDeletedCredentials)
+		g.Get("/admin/sellers/{id}/devices", h.sellerDevices)
 		g.Post("/admin/portal-users", h.createCredential)
 		g.Put("/admin/portal-users/{id}", h.setCredentialActive)
 		g.Put("/admin/portal-users/{id}/password", h.resetCredentialPassword)
@@ -488,7 +489,7 @@ func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, 
 			return tokenDTO{}, err
 		}
 	}
-	if err := h.repo.CreateSession(r.Context(), familyID, user.UserID, refreshHash, refreshExpires, absoluteExpires, ipHash, uaHash); err != nil {
+	if err := h.repo.CreateSession(r.Context(), familyID, user.UserID, refreshHash, refreshExpires, absoluteExpires, ipHash, uaHash, DeviceLabel(r.UserAgent())); err != nil {
 		return tokenDTO{}, err
 	}
 	return tokenDTO{

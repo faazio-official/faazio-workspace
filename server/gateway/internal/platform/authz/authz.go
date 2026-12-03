@@ -99,7 +99,7 @@ func build() map[string]string {
 		"GET /admin/seller/payouts", "GET /admin/seller/payout-invoices/{payoutId}")
 	add("payouts.markPaid", "POST /admin/seller/payouts/{sellerId}/mark-paid")
 
-	add("sellers.read", "GET /admin/sellers/{id}/ledger")
+	add("sellers.read", "GET /admin/sellers/{id}/ledger", "GET /admin/sellers/{id}/devices")
 	add("sellers.activity.read", "GET /admin/seller-activity")
 
 	add("festival.read", "GET /admin/festival/calendar")

@@ -26,7 +26,9 @@ const SubCategorySection = memo(function SubCategorySection({
   onProductPress,
   onLayout,
 }: SubCategorySectionProps) {
-  const { vendors, loading, failed, refreshing, refresh } = useCategoryVendors(app, item.searchQuery);
+  const { vendors, loading, failed, refreshing, refresh } = useCategoryVendors(app, item.searchQuery, {
+    subcategoryId: item.id,
+  });
 
   const filtered = useMemo(() => {
     if (!searchQuery) return vendors;

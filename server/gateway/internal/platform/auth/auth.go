@@ -158,9 +158,12 @@ type Config struct {
 }
 
 // Middleware returns a chi-compatible middleware that attaches the caller identity to the
-// request context. The one exception is a portal session that still has the initial password:
-// it is confined to /auth/portal/* so a shared default can never reach the control plane.
-// SUPER_ADMIN is exempt: it is never issued a forced rotation (see portal.defaultForceChange).
+// request context. A missing, malformed or expired token never fails the request here: the
+// identity stays empty and the handler or a later gate (Require / RequireRole) decides. That is
+// what keeps public catalog reads answering 200 for a guest whose stale Bearer header is still
+// attached by the client. The one exception is a portal session that still has the initial
+// password: it is confined to /auth/portal/* so a shared default can never reach the control
+// plane. SUPER_ADMIN is exempt: it is never issued a forced rotation (see portal.defaultForceChange).
 func Middleware(cfg Config) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

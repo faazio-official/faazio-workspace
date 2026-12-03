@@ -6,9 +6,10 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, Languages, Menu as MenuIcon, Package, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
+import type { TamilWord } from "@/lib/transliterateLive";
 import { sectorChip, sectorLabel } from "@/lib/sector";
 import type { Sector } from "@/data/types";
 
@@ -466,6 +467,50 @@ export function TamilTextField({
           </button>
         ) : null}
       </label>
+    </div>
+  );
+}
+
+/**
+ * Pickable alternatives for a live Tamil spelling: the other whole-name readings first, then each
+ * word's other plausible spelling labelled with its English source so the seller knows what moves.
+ */
+export function TamilSuggestions({
+  value,
+  candidates,
+  words,
+  onPick,
+}: {
+  value: string;
+  candidates: string[];
+  words: TamilWord[];
+  onPick: (v: string) => void;
+}) {
+  const picks = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const c of candidates) if (c && c !== value) out.set(c, c);
+    for (const w of words) {
+      for (const c of w.candidates) {
+        if (!c || c === w.text) continue;
+        const next = value.split(w.text).join(c);
+        if (next !== value) out.set(next, `${w.source}: ${c}`);
+      }
+    }
+    return [...out.entries()].slice(0, 4);
+  }, [value, candidates, words]);
+  if (!picks.length) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-1.5">
+      {picks.map(([next, label]) => (
+        <button
+          key={next}
+          type="button"
+          onClick={() => onPick(next)}
+          className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-info hover:text-info"
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

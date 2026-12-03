@@ -325,7 +325,6 @@ export interface LegalMetrology {
   packerAddress?: string;
   shelfLifeDays?: number;
   storage?: string;
-  returnPolicy?: string;
 }
 
 /** Vertical-specific product depth rendered on the PDP (0137). Sparse by design. */
@@ -960,12 +959,50 @@ export interface StreakAchiever {
 }
 
 /** A half-filled "Sell with us" form mirrored from the app (GET /seller-drafts). */
+/**
+ * The "Sell with us" form as the merchant typed it on the customer app (migration 0184). Attachment
+ * slots are a status only — draft image/PDF bytes stay on the merchant's device until they submit.
+ */
+export interface SellerDraftDetails {
+  ownerName?: string | undefined;
+  ownerPhone?: string | undefined;
+  ownerPhoneCountry?: string | undefined;
+  contactEmail?: string | undefined;
+  pan?: string | undefined;
+  gstin?: string | undefined;
+  businessAddress?: string | undefined;
+  shopName?: string | undefined;
+  shopPhone?: string | undefined;
+  shopPhoneSameAsOwner?: boolean | undefined;
+  shopAddress?: string | undefined;
+  category?: string | undefined;
+  categoryLabel?: string | undefined;
+  categoryPath?: string | undefined;
+  stateCode?: string | undefined;
+  districtCode?: string | undefined;
+  pinAddress?: string | undefined;
+  latitude?: number | undefined;
+  longitude?: number | undefined;
+  pinned?: boolean | undefined;
+  licenceLabel?: string | undefined;
+  licenceNumber?: string | undefined;
+  platformFee?: string | undefined;
+  tierCode?: string | undefined;
+  bankBeneficiary?: string | undefined;
+  bankName?: string | undefined;
+  bankAccount?: string | undefined;
+  bankIfsc?: string | undefined;
+  photos?: { shop?: string | undefined; licence?: string | undefined; passbook?: string | undefined } | undefined;
+}
+
 export interface SellerDraftRecord {
   userId: string;
   ownerName: string;
   contactPhone: string;
   shopName: string;
   step: number;
+  /** Full form snapshot (migration 0184); absent on rows written before it. */
+  details?: SellerDraftDetails | undefined;
   updatedAt: string;
 }
 
