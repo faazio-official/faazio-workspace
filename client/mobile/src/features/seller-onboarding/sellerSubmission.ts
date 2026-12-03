@@ -93,7 +93,13 @@ export function submittedSummary(app?: SellerApplication | null): SubmissionRow[
 
   const shopName = vendor?.name?.trim() || app?.shopName?.trim();
   if (shopName) rows.push({ key: 'Shop', value: shopName });
-  if (appLabel) rows.push({ key: 'Category', value: appLabel });
+  if (appLabel) rows.push({ key: 'App', value: appLabel });
+  // The picks themselves, resolved server-side from the taxonomy, so the merchant sees the stored
+  // category and sub-category rather than the raw ids.
+  if (vendor?.sellerCategoryName) rows.push({ key: 'Category', value: vendor.sellerCategoryName });
+  if (vendor?.sellerSubCategoryName) {
+    rows.push({ key: 'Sub-category', value: vendor.sellerSubCategoryName });
+  }
   if (vendor) rows.push({ key: 'Licence', value: `${licence.name}: ${describeLicence(licence)}` });
   const address = vendor?.address?.trim() || app?.businessAddress?.trim();
   if (address) rows.push({ key: 'Address', value: address });

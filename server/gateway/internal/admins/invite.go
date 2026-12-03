@@ -38,19 +38,25 @@ func HashInviteToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ResendInvite rotates the accept token + expiry for a still-pending district-admin invite (matched
-// by the roster row's email). The previous link stops working immediately. ok=false when the linked
-// login is not a live pending invite.
-func (p *Provisioner) ResendInvite(ctx context.Context, adminID string) (string, string, bool, error) {
+// ResendResult carries the rotated token plus the facts the invite email needs.
+type ResendResult struct {
+	Token        string
+	ExpiresAt    string
+	Email        string
+	Name         string
+	DistrictCode string
+}
+
+func (p *Provisioner) ResendInvite(ctx context.Context, adminID string) (ResendResult, bool, error) {
 	if p.pool == nil {
-		return "", "", false, errors.New("admins: database not configured")
+		return ResendResult{}, false, errors.New("admins: database not configured")
 	}
 	raw, hash, err := newInviteToken()
 	if err != nil {
-		return "", "", false, err
+		return ResendResult{}, false, err
 	}
 	expiresAt := time.Now().Add(InviteTTL)
-	var email string
+	var email, name, districtCode string
 	err = p.pool.QueryRow(ctx, `
 		update admins.portal_users u
 		   set invite_token_hash = $2, invite_expires_at = $3, updated_at = now()
@@ -60,15 +66,18 @@ func (p *Provisioner) ResendInvite(ctx context.Context, adminID string) (string,
 		   and u.role = 'DISTRICT_ADMIN'
 		   and u.deleted_at is null
 		   and u.invite_status = 'pending'
-		 returning u.email`,
-		adminID, hash, expiresAt).Scan(&email)
+		 returning u.email, a.name, a.district_code`,
+		adminID, hash, expiresAt).Scan(&email, &name, &districtCode)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", false, ErrInviteNotPending
+		return ResendResult{}, false, ErrInviteNotPending
 	}
 	if err != nil {
-		return "", "", false, err
+		return ResendResult{}, false, err
 	}
-	return raw, expiresAt.UTC().Format(time.RFC3339), true, nil
+	return ResendResult{
+		Token: raw, ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
+		Email: email, Name: name, DistrictCode: districtCode,
+	}, true, nil
 }
 
 // AcceptInvite consumes a one-time invite token, sets the invitee's own password and flips the login
@@ -108,6 +117,7 @@ func (p *Provisioner) AcceptInvite(ctx context.Context, rawToken, password strin
 	tag, err := p.pool.Exec(ctx, `
 		update admins.portal_users
 		   set password_hash = $2,
+		       password_view = null,
 		       must_change = false,
 		       invite_status = 'active',
 		       invite_token_hash = null,

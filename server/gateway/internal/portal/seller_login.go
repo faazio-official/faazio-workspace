@@ -69,11 +69,18 @@ func (p *SellerLoginProvisioner) ProvisionSellerLogin(ctx context.Context, selle
 	if displayName == "" {
 		displayName = email
 	}
+	// Seal the minted temporary password so the superadmin console can show it again (0181); the
+	// Argon2id hash stays the sign-in authority.
+	sealed, err := p.hasher.Vault().Seal(password)
+	if err != nil {
+		return contracts.SellerLogin{}, err
+	}
 	user, err := p.repo.CreateUser(ctx, PortalUser{
 		UserID:       "pu-" + id,
 		Email:        email,
 		DisplayName:  displayName,
 		PasswordHash: hash,
+		PasswordView: sealed,
 		Role:         auth.RoleSeller,
 		Active:       true,
 		MustChange:   true,

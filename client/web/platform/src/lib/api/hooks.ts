@@ -639,9 +639,26 @@ export function useDistricts(): api.DistrictInfo[] {
   return items;
 }
 
-/** Every district (including deactivated) for the SUPER_ADMIN coverage page. Unlike `useDistricts`
- * this is a controllable fetch (reload after a write) and asks the admin API for all rows. */
-export function useAdminDistricts(stateCode?: string) {
+/**
+ * Unavailable-page counters for the district roster board (`GET /admin/district-verticals/views`,
+ * migration 0178): distinct customers and page loads per district + vertical while that vertical is
+ * switched off. Polled live, so a customer hitting the notice shows up without a manual refresh; the
+ * rows disappear on the poll after the vertical is switched back on.
+ */
+export function useDistrictVerticalViews(): {
+  data: api.DistrictVerticalViewCount[];
+  loading: boolean;
+  error: string | null;
+} {
+  const { data, error, loading } = useLiveJson<api.DistrictVerticalViewCount[]>(
+    remoteConfigured() ? "/admin/district-verticals/views" : null,
+  );
+  return {
+    data: data ?? [],
+    loading: loading && data === undefined,
+    error: data === undefined && error ? "Could not load unavailable views" : null,
+  };
+}export function useAdminDistricts(stateCode?: string) {
   const [items, setItems] = useState<api.AdminDistrictRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1215,41 +1232,99 @@ export function useSduiLayouts(
   return useMemo(() => api.listSduiLayouts(filter), [sduiLayouts, key]);
 }
 
+// In-memory page cache for the admin customer directory. A page is 50 PII rows with a join, so a
+// pagination click back to a page seen moments ago should paint instantly instead of re-reading the
+// gateway. 30 s matches the gateway's Valkey TTL (cache.TTLAdminCustomers); the portal freshness bus
+// (dataVersion) and refresh() bust it. Single-flight so two readers of the same page share a request.
+const CUSTOMERS_TTL_MS = 30_000;
+const customersCache = new Map<string, { page: api.CustomersPage; at: number }>();
+const customersInflight = new Map<string, Promise<api.CustomersPage>>();
+// Admin sessions page through many filter/window combinations; keep the most recent 40 pages only.
+const CUSTOMERS_CACHE_MAX = 40;
+
+function rememberCustomersPage(key: string, page: api.CustomersPage) {
+  customersCache.delete(key);
+  customersCache.set(key, { page, at: Date.now() });
+  while (customersCache.size > CUSTOMERS_CACHE_MAX) {
+    const oldest = customersCache.keys().next().value;
+    if (oldest === undefined) break;
+    customersCache.delete(oldest);
+  }
+}
+
+function customersPage(key: string, filter: api.CustomersFilter): Promise<api.CustomersPage> {
+  const running = customersInflight.get(key);
+  if (running) return running;
+  const p = api
+    .fetchCustomers(filter)
+    .then((page) => {
+      rememberCustomersPage(key, page);
+      return page;
+    })
+    .finally(() => {
+      customersInflight.delete(key);
+    });
+  customersInflight.set(key, p);
+  return p;
+}
+
 export function useCustomers(filter: api.CustomersFilter = {}): api.CustomersState {
-  const key = JSON.stringify(filter);
-  const [data, setData] = useState<CustomerRecord[]>([]);
-  const [total, setTotal] = useState(0);
-  const [totalOrders, setTotalOrders] = useState(0);
-  const [totalSpendPaisa, setTotalSpendPaisa] = useState(0);
+  const dataVersion = usePortalDataVersion();
+  // dataVersion is part of the key: a write elsewhere (freshness bus) never reads a pre-write page.
+  const key = `${dataVersion}|${JSON.stringify(filter)}`;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const seeded = customersCache.get(key);
+  const [data, setData] = useState<CustomerRecord[]>(seeded?.page.items ?? []);
+  const [total, setTotal] = useState(seeded?.page.total ?? 0);
+  const [totalOrders, setTotalOrders] = useState(seeded?.page.totalOrders ?? 0);
+  const [totalSpendPaisa, setTotalSpendPaisa] = useState(seeded?.page.totalSpendPaisa ?? 0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const dataVersion = usePortalDataVersion();
-  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const refresh = useCallback(() => {
+    customersCache.delete(keyRef.current);
+    setVersion((v) => v + 1);
+  }, []);
   useEffect(() => {
     if (!remoteConfigured()) {
       setData([]);
       return;
     }
+    const hit = customersCache.get(key);
+    const apply = (page: api.CustomersPage) => {
+      setData(page.items);
+      setTotal(page.total);
+      setTotalOrders(page.totalOrders);
+      setTotalSpendPaisa(page.totalSpendPaisa);
+      setError(null);
+    };
+    if (hit) {
+      apply(hit.page);
+      // Fresh enough: serve from memory and skip the network entirely.
+      if (Date.now() - hit.at < CUSTOMERS_TTL_MS) {
+        setLoading(false);
+        return;
+      }
+    }
+    // No cache (or stale): a stale page stays on screen while one background refresh runs.
+    setLoading(!hit);
     let cancelled = false;
-    setLoading(true);
-    api
-      .fetchCustomers(JSON.parse(key) as api.CustomersFilter)
+    customersPage(key, filterRef.current)
       .then((page) => {
-        if (cancelled) return;
-        setData(page.items);
-        setTotal(page.total);
-        setTotalOrders(page.totalOrders);
-        setTotalSpendPaisa(page.totalSpendPaisa);
-        setError(null);
+        if (!cancelled) apply(page);
       })
       .catch(() => {
         if (cancelled) return;
-        setData([]);
-        setTotal(0);
-        setTotalOrders(0);
-        setTotalSpendPaisa(0);
-        setError("Could not load customers");
+        if (!hit) {
+          setData([]);
+          setTotal(0);
+          setTotalOrders(0);
+          setTotalSpendPaisa(0);
+          setError("Could not load customers");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -1257,7 +1332,7 @@ export function useCustomers(filter: api.CustomersFilter = {}): api.CustomersSta
     return () => {
       cancelled = true;
     };
-  }, [key, version, dataVersion]);
+  }, [key, version]);
   return { data, total, totalOrders, totalSpendPaisa, loading, error, refresh };
 }
 

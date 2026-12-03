@@ -14,7 +14,23 @@ export interface DistrictInfo {
    */
   latitude?: number | null;
   longitude?: number | null;
+  /**
+   * Which storefronts the district admin roster keeps live here (0178) — served by `GET
+   * /geo/districts`. Absent in the offline fixture and in older cached reads, which means "no
+   * information" (keep every vertical open), never "all switched off".
+   */
+  verticals?: DistrictVerticals;
 }
+
+/** Per-vertical district availability: true = the sub-app is live in the district. */
+export interface DistrictVerticals {
+  mart: boolean;
+  food: boolean;
+  pharma: boolean;
+}
+
+/** The three storefront verticals a district can switch on or off. */
+export type VerticalKey = 'mart' | 'food' | 'pharma';
 
 export const DISTRICTS: DistrictInfo[] = [
   { districtCode: 'TNA', name: 'Ariyalur', stateCode: 'TN' },

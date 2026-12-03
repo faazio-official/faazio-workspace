@@ -251,6 +251,8 @@ type failHasher struct{}
 
 func (failHasher) Hash(string) (string, error) { return "", errors.New("boom") }
 
+func (failHasher) Seal(string) (string, error) { return "", errors.New("boom") }
+
 func TestProvisionRollbackLeavesNoOrphanRoster(t *testing.T) {
 	pool := testenv.Pool(t)
 	p := NewProvisioner(pool, failHasher{})

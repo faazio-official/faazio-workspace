@@ -2075,6 +2075,7 @@ CREATE TABLE admins.portal_users (
   email               text NOT NULL,               -- PII; unique on lower(email)
   display_name        text NOT NULL DEFAULT '',
   password_hash       text NOT NULL,               -- Argon2id PHC (pepper applied upstream)
+  password_view       text,                        -- 0181: AES-256-GCM sealed copy of a superadmin-issued password (superadmin View; cleared when the holder sets their own)
   role                text NOT NULL DEFAULT 'SUPER_ADMIN'
                         CHECK (role IN ('SUPER_ADMIN','STATE_ADMIN','SELLER')),   -- 0033
   seller_id           text REFERENCES sellers.sellers(seller_id) ON DELETE CASCADE, -- 0033, SELLER only
@@ -2092,6 +2093,16 @@ CREATE TABLE admins.portal_users (
   invite_status       text NOT NULL DEFAULT 'active',  -- 0131: pending | active | expired
   invite_token_hash   text,                        -- 0131: sha256 of the one-time invite token
   invite_expires_at   timestamptz,                 -- 0131: 7-day invite TTL
+  -- 0179 delegation: role baseline ∪ this grant; expiry, limits and parent linkage for sub-admins.
+  capabilities        text[] NOT NULL DEFAULT '{}',  -- extra capabilities granted to a delegated role
+  scope_districts     text[] NOT NULL DEFAULT '{}',  -- SUPER_ZONAL_ADMIN: at least one district (scope check)
+  grant_version       int4 NOT NULL DEFAULT 1 CHECK (grant_version > 0),  -- bumped on every grant change
+  grant_expires_at    timestamptz,                 -- expired grant denies at request time (row kept)
+  grant_limits        jsonb NOT NULL DEFAULT '{}',  -- maxSubAdmins, maxPayoutAmount (paisa)
+  parent_user_id      text REFERENCES admins.portal_users(user_id) ON DELETE SET NULL,  -- creator
+  delegation_flags    jsonb NOT NULL DEFAULT '{}',
+  granted_by          text,
+  granted_at          timestamptz,
   CONSTRAINT portal_users_scope_check CHECK (
     (role = 'SUPER_ADMIN' AND seller_id IS NULL AND state_code IS NULL) OR
     (role = 'SELLER'      AND seller_id IS NOT NULL AND state_code IS NULL) OR
@@ -2993,6 +3004,11 @@ CREATE TABLE taxonomy.categories (
 - **`sellers.sellers.seller_category_id`** (nullable FK) records the seller's chosen taxonomy
   category within its app brand (a Food restaurant's type). Onboarding / `edit` validate it against
   the active app-scoped tree; legacy sellers keep only their `category` app_brand.
+- **`sellers.sellers.seller_subcategory_id`** (`0182`, nullable FK → `taxonomy.categories`,
+  indexed) records the leaf the seller picks under that category. `POST /sellers` and
+  `POST /sellers/{id}/edit` accept `subCategoryId` and refuse it unless it is an **active child** of
+  the submitted `categoryId` (`400`); the under-review summary and the admin review page read the
+  stored category/sub-category names.
 - **MART taxonomy v3 (`0166`, `mart_image_taxonomy_v3.xlsx`):** the MART tree is now the sheet's
   12 roots / 50 leaves (`cat_v3_*` / `sub_v3_*`), one GST row per leaf (`tax.category_gst_rates`,
   slugs `gst-mart-fresh|packaged|household`) and a rebuilt `MART` header list. The 274 legacy MART
@@ -3869,3 +3885,40 @@ the invariant holds for new publishes too. `0153` is a fresh-DB bootstrap only �
 - Reads/writes: `GET /rewards` returns `earnRates` + `milestones`; `GET`/`PUT /rewards/rates` in
   `internal/rewards` read/write all of the above; the portal page edits them. Idempotent and
   re-runnable.
+
+### 12.55 District vertical availability + unavailable-page counters (migration `0178`)
+
+**Authority:** `monolith-breakdown.md` §1 (districts row); customer
+[sub-app-vertical-unavailable.md](../user-interaction-workflow/customer/home/sub-app-vertical-unavailable.md);
+portal [district-admin-roster.md](../user-interaction-workflow/seller/web-portal/district-admin-roster.md).
+
+- The district's live verticals are **derived, not stored**: `mart_access`/`food_access`/`pharma_access`
+  on `admins.district_admins` (`0130`) are the switch. A vertical is live in a district while at least
+  one **active** district-admin row for the district holds it; a district with no active admin keeps
+  all three live (so adding an admin never silently switches a district off). `GET /geo/districts`
+  carries the result as `verticals: {mart, food, pharma}`.
+- New table `admins.district_vertical_views` — `(district_code → admins.district_master ON DELETE
+  CASCADE, vertical ∈ mart|food|pharma, viewer_hash = sha256(account id), views > 0,
+  first_viewed_at, last_viewed_at)`, primary key `(district_code, vertical, viewer_hash)`, index
+  `district_vertical_views_district_idx (district_code, vertical)`. No raw user id is stored; RLS is
+  enabled with no policy so only the gateway's service role reads it.
+- `POST /geo/district-verticals/view` (any signed-in account) re-derives availability server-side and
+  either upserts one visit (`views + 1`) or, when the vertical is live again, deletes that district's
+  counter and answers `{recorded:false}` — a stale client read can never inflate a cleared count.
+- Reset: roster create/update/delete (`internal/admins`) and every view report delete the rows of
+  every district+vertical that is currently live, so each switch-off starts from zero.
+- Read: `GET /admin/district-verticals/views` (SUPER_ADMIN) returns
+  `[{districtCode, vertical, viewers, views, lastViewedAt}]` grouped per district+vertical; the
+  district-admins page polls it via the portal's `useLiveJson`.
+
+### 12.56 Admin customer directory — newest-joined-first index (migration `0180`)
+
+**Authority:** `monolith-breakdown.md` §1 (admins row), `caching-cloudflare-valkey.md` §5,
+`user-interaction-workflow/seller/web-portal/super-admin-users.md`.
+
+- `create index if not exists users_created_idx on checkout.users (created_at desc, user_id);`
+  backs the portal's directory order (`order by created_at desc, user_id asc` in
+  `internal/admins/repo.go Customers`), so page 1 is the latest sign-ups and pagination has a stable
+  boundary. Same access model as `users_state_idx`/`users_district_idx`: service_role only, no grant
+  changes; the view `checkout.users_admin` is unchanged.
+- Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.

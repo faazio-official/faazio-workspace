@@ -21,6 +21,9 @@ type PortalUser struct {
 	Email             string
 	DisplayName       string
 	PasswordHash      string
+	// PasswordView is the sealed display copy of a superadmin-issued password (0181); empty when the
+	// holder set their own password. Write-only here — read it through PasswordView().
+	PasswordView      string
 	Role              string
 	Active            bool
 	MustChange        bool
@@ -51,6 +54,29 @@ type PortalUser struct {
 	DeletedAt *time.Time
 	// DeleteReason is the superadmin's stated reason; kept with the trashed row until it is purged.
 	DeleteReason string
+
+	// Hierarchy grant (0179). Capabilities/ScopeDistricts are deny-by-default (empty = role
+	// baseline, resolved by internal/platform/auth). DelegationFlags are the owner's
+	// canManageSubAdmins / canManageDistrictRecord switches on a DISTRICT_ADMIN.
+	Capabilities    []string
+	ScopeDistricts  []string
+	ParentUserID    string
+	DelegationFlags map[string]bool
+	GrantVersion    int
+	GrantExpiresAt  *time.Time
+	GrantLimits     map[string]any
+	GrantedBy       string
+}
+
+// Grant is the 0179 hierarchy grant a portal token carries: minted claims only, never recomputed
+// per request, so a grant edit takes effect at the next mint (≤ the 15-minute access TTL).
+type Grant struct {
+	Capabilities    []string
+	ScopeDistricts  []string
+	ParentUserID    string
+	DelegationFlags map[string]bool
+	GrantVersion    int
+	GrantExpiresAt  *time.Time
 }
 
 // Deleted reports whether the credential is in the trash window.
@@ -90,7 +116,10 @@ const userColumns = `user_id, email, display_name, password_hash, role, active, 
 	failed_attempts, locked_until, last_login_at, password_changed_at,
 	coalesce(seller_id, ''), coalesce(state_code, ''), coalesce(district_code, ''),
 	coalesce(sub_role, ''), coalesce(sub_user_id, ''), coalesce(invite_status, 'active'),
-	invite_expires_at, created_at, deleted_at, coalesce(delete_reason, '')`
+	invite_expires_at, created_at, deleted_at, coalesce(delete_reason, ''),
+	coalesce(capabilities, '{}'), coalesce(scope_districts, '{}'), coalesce(parent_user_id, ''),
+	coalesce(delegation_flags, '{}'::jsonb), coalesce(grant_version, 0), grant_expires_at,
+	coalesce(grant_limits, '{}'::jsonb), coalesce(granted_by, '')`
 
 // ByEmailLower looks an account up case-insensitively. ok=false when absent or trashed — a deleted
 // credential must never authenticate, and its email is free to be re-issued immediately (0128).
@@ -275,7 +304,15 @@ func scanUser(row pgx.Row) (PortalUser, error) {
 	err := row.Scan(&u.UserID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Active,
 		&u.MustChange, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.PasswordChangedAt,
 		&u.SellerID, &u.StateCode, &u.DistrictCode, &u.SubRole, &u.SubUserID, &u.InviteStatus,
-		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason)
+		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
+		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
+		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy)
+	if u.DelegationFlags == nil {
+		u.DelegationFlags = map[string]bool{}
+	}
+	if u.GrantLimits == nil {
+		u.GrantLimits = map[string]any{}
+	}
 	return u, err
 }
 
@@ -314,14 +351,17 @@ func (r *Repo) RecordLoginFailure(ctx context.Context, userID string) (int, *tim
 	return failed, locked, err
 }
 
-// SetPasswordHash stores a new PHC hash and clears must_change.
+// SetPasswordHash stores a new PHC hash and clears must_change. A password the holder sets
+// themselves also clears the sealed display copy: a self-chosen secret is never readable from the
+// superadmin console (0181).
 func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash string) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
 	_, err := r.pool.Exec(ctx, `
 		update admins.portal_users
-		   set password_hash = $2, must_change = false, password_changed_at = now(), updated_at = now()
+		   set password_hash = $2, password_view = null, must_change = false,
+		       password_changed_at = now(), updated_at = now()
 		 where user_id = $1`, userID, hash)
 	return err
 }
@@ -347,8 +387,9 @@ func (r *Repo) UpdateEmail(ctx context.Context, userID, email string) (bool, err
 	return tag.RowsAffected() == 1, nil
 }
 
-// ResetPassword stores a new hash, sets must_change to the requested value and clears any lockout.
-func (r *Repo) ResetPassword(ctx context.Context, userID, hash string, mustChange bool) error {
+// ResetPassword stores a new hash with its sealed display copy (0181, empty when the reset is not
+// console-issued), sets must_change to the requested value and clears any lockout.
+func (r *Repo) ResetPassword(ctx context.Context, userID, hash, passwordView string, mustChange bool) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
@@ -357,7 +398,8 @@ func (r *Repo) ResetPassword(ctx context.Context, userID, hash string, mustChang
 	_, err := r.pool.Exec(ctx, `
 		update admins.portal_users
 		   set password_hash = $2,
-		       must_change = $3,
+		       password_view = nullif($3, ''),
+		       must_change = $4,
 		       failed_attempts = 0,
 		       locked_until = null,
 		       invite_status = 'active',
@@ -365,8 +407,28 @@ func (r *Repo) ResetPassword(ctx context.Context, userID, hash string, mustChang
 		       invite_expires_at = null,
 		       password_changed_at = now(),
 		       updated_at = now()
-		 where user_id = $1`, userID, hash, mustChange)
+		 where user_id = $1`, userID, hash, passwordView, mustChange)
 	return err
+}
+
+// PasswordView returns the sealed display copy of the credential's password (0181). Empty and
+// ok=false when the superadmin console never issued the current password; trashed rows are excluded.
+func (r *Repo) PasswordView(ctx context.Context, userID string) (string, bool, error) {
+	if err := r.ready(); err != nil {
+		return "", false, err
+	}
+	var sealed string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(password_view, '')
+		  from admins.portal_users
+		 where user_id = $1 and deleted_at is null`, userID).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return sealed, sealed != "", nil
 }
 
 // CreateUser inserts one scoped credential. It never accepts a SUPER_ADMIN row from this path;
@@ -377,9 +439,9 @@ func (r *Repo) CreateUser(ctx context.Context, u PortalUser) (PortalUser, error)
 	}
 	_, err := r.pool.Exec(ctx, `
 		insert into admins.portal_users
-		  (user_id, email, display_name, password_hash, role, active, must_change, seller_id, state_code, district_code, sub_role, sub_user_id)
-		values ($1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,$11)`,
-		u.UserID, u.Email, u.DisplayName, u.PasswordHash, u.Role, u.MustChange,
+		  (user_id, email, display_name, password_hash, password_view, role, active, must_change, seller_id, state_code, district_code, sub_role, sub_user_id)
+		values ($1,$2,$3,$4,nullif($5,''),$6,true,$7,$8,$9,$10,$11,$12)`,
+		u.UserID, u.Email, u.DisplayName, u.PasswordHash, u.PasswordView, u.Role, u.MustChange,
 		nullable(u.SellerID), nullable(u.StateCode), nullable(u.DistrictCode),
 		nullable(u.SubRole), nullable(u.SubUserID))
 	if err != nil {

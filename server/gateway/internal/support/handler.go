@@ -36,7 +36,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/returns", h.listReturns)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Put("/support/tickets/{id}", h.setTicketStatus)
 		g.Put("/returns/{id}", h.setReturnStatus)
 	})

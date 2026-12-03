@@ -156,7 +156,14 @@ export function SellerShopCard({
         </div>
         <ShopFact label="Shop phone" value={vendor.phone} mono />
         <ShopFact label="Opening hours" value={vendor.hours} />
-        <ShopFact label="Category" value={vendor.sellerCategoryId} mono />
+        <ShopFact
+          label="Category"
+          value={vendor.sellerCategoryName || vendor.sellerCategoryId}
+        />
+        <ShopFact
+          label="Sub-category"
+          value={vendor.sellerSubCategoryName || vendor.sellerSubCategoryId}
+        />
         <div className="min-w-0">
           <dt className="text-[12px] text-muted-foreground">Map pin</dt>
           <dd className="mt-0.5 text-[14px] leading-5">

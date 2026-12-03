@@ -32,6 +32,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Onboarding | Service-area gate | App-level `ServiceAreaBlockedPage` (no route) | [service-area-gate.md](./onboarding/service-area-gate.md) |
 | Home | SDUI home feed | `MainTabs` → `Home` (`features/home/HomeTabScreen.tsx`) | [home/index.md](./home/index.md) · [home-feed.md](./home/home-feed.md) |
 | Home | Sponsored rail | Home sections | [sponsored-rail.md](./home/sponsored-rail.md) |
+| Home | Sub-app switched off for the district | `SubApp`, `FoodApp` → `FoodHome` (notice page) | [sub-app-vertical-unavailable.md](./home/sub-app-vertical-unavailable.md) |
 | Discovery | Mart / Food / Pharma browse | `SubApp`, `FoodApp`, `CategoryDrillIn`, `SubApp` vendor profile | [discovery/index.md](./discovery/index.md) · [store-drillin.md](./discovery/store-drillin.md) |
 | Discovery | Food search | `FoodApp` → `Search` (`FoodSearchScreen`) | [discovery/food-search.md](./discovery/food-search.md) |
 | Discovery | SDUI banner hero (Home / Mart / Food / Pharma) | `Home` · `Mart` · `FoodApp` → `FoodHome` · `Pharma` | [discovery/food-sdui-hero.md](./discovery/food-sdui-hero.md) |

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DistrictVerticals } from '@data/districts';
 import { useAuthStore } from '@/state/authStore';
 import { useLocationStore } from '@/state/locationStore';
 import { resolveServiceability } from '@/services/serviceability';
@@ -35,6 +36,9 @@ export interface ServiceabilityState {
   stateName: string | null;
   districtCode: string | null;
   districtName: string | null;
+  /** Which sub-apps (Mart/Food/Pharma) are live in the matched district (0178). `null` = the gateway
+   * did not report it (older cached read / offline shell), which never blocks a sub-app. */
+  verticals: DistrictVerticals | null;
   reason: ServiceabilityReason;
   checkedAt: number | null;
   /** The origin this result belongs to (`lat,lng|address`) so a stale result is never shown. */
@@ -78,6 +82,7 @@ const initial = {
   stateName: null,
   districtCode: null,
   districtName: null,
+  verticals: null as DistrictVerticals | null,
   reason: null as ServiceabilityReason,
   checkedAt: null,
   locationKey: null,
@@ -131,6 +136,7 @@ export const useServiceabilityStore = create<ServiceabilityState>()((set, get) =
             stateName: result.match.stateName,
             districtCode: result.match.districtCode,
             districtName: result.match.districtName,
+            verticals: result.match.verticals ?? null,
             reason: null,
             checkedAt: Date.now(),
             locationKey: key,
@@ -142,6 +148,7 @@ export const useServiceabilityStore = create<ServiceabilityState>()((set, get) =
             status: 'failed',
             checking: false,
             reason: 'no_address',
+            verticals: null,
             checkedAt: Date.now(),
             locationKey: key,
           });
@@ -151,6 +158,7 @@ export const useServiceabilityStore = create<ServiceabilityState>()((set, get) =
           status: 'unserviceable',
           checking: false,
           stateName: result.stateName ?? null,
+          verticals: null,
           reason: result.reason,
           checkedAt: Date.now(),
           locationKey: key,
@@ -163,6 +171,7 @@ export const useServiceabilityStore = create<ServiceabilityState>()((set, get) =
           status: 'failed',
           checking: false,
           reason: 'network',
+          verticals: null,
           checkedAt: Date.now(),
           locationKey: key,
         });

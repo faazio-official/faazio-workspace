@@ -34,6 +34,7 @@ import type { DistrictInfo } from '@data/districts';
 import {
   GatewayHttpError,
   gateway,
+  type Category,
   type ContractTier,
   type GeoState,
   type SellerApplication,
@@ -234,6 +235,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   // The category chip starts with nothing selected: the merchant must pick Mart, Food or Pharma
   // explicitly, because the choice decides the licence, the fee floor and the storefront it appears in.
   const [categoryChosen, setCategoryChosen] = useState(false);
+  // taxonomy.categories trees per app brand, fetched once per brand (shared by its shops).
+  const [categoryTree, setCategoryTree] = useState<Partial<Record<string, Category[]>>>({});
   const [passbookUri, setPassbookUri] = useState<string | null>(null);
   const [capture, setCapture] = useState<'passbook' | 'fssai' | 'drug' | 'shop' | null>(null);
   const [captureVendorKey, setCaptureVendorKey] = useState<string | null>(null);
@@ -316,14 +319,44 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     );
   }, [ownerPhoneDigits]);
 
-  // The application carries exactly one shop, so the category is the app brand itself
-  // (Mart / Food / Pharma) — there is no sub-category step. Switching it clears the licence, which
-  // is issued per category.
+  // The category pickers read the superadmin-owned taxonomy: one fetch per app brand in use, shared
+  // by every shop of that app. A failure leaves the list empty and the pickers disabled with an
+  // honest placeholder — categories are never mocked.
+  useEffect(() => {
+    let cancelled = false;
+    for (const app of Array.from(new Set(vendors.map((v) => v.app)))) {
+      if (categoryTree[app]) continue;
+      gateway
+        .fetchCategories(app)
+        .then((rows) => {
+          if (!cancelled) setCategoryTree((prev) => ({ ...prev, [app]: rows }));
+        })
+        .catch(() => {
+          if (!cancelled) setCategoryTree((prev) => ({ ...prev, [app]: [] }));
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [vendors, categoryTree]);
+
+  // Mirror the fetched trees onto their shops (the card reads `vendor.categories`).
+  useEffect(() => {
+    setVendors((prev) =>
+      prev.some((v) => (categoryTree[v.app] ?? []) !== v.categories)
+        ? prev.map((v) => ({ ...v, categories: categoryTree[v.app] ?? [] }))
+        : prev,
+    );
+  }, [categoryTree]);
+
+  // A category belongs to one app brand (Mart / Food / Pharma), so switching the app clears both
+  // the category and its sub-category, plus the licence, which is issued per category.
   const changeVendorApp = (key: string, app: VendorDraft['app']) => {
     setCategoryChosen(true);
     updateVendor(key, {
       app,
       categoryId: null,
+      subCategoryId: null,
       fssaiNumber: '',
       fssaiUri: null,
       drugLicenseNumber: '',
@@ -626,6 +659,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
     if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
     if (!categoryChosen) return 'Choose a category — Mart, Food or Pharma.';
+    if (!shop.categoryId) return 'Pick the shop’s category.';
+    if (!shop.subCategoryId) return 'Pick the shop’s sub-category.';
     if (!phoneValid) return 'Enter a valid owner number for the selected country.';
     if (!isValidPhone(shop.shopPhone, DEFAULT_COUNTRY)) {
       return 'Enter a valid 10-digit shop number.';
@@ -719,8 +754,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         {
           name: v.shopName.trim(),
           app: v.app,
+          categoryId: v.categoryId ?? undefined,
+          subCategoryId: v.subCategoryId ?? undefined,
           platformFeePct: selectedTier?.commissionPct ?? Number(v.platformFee),
-          address: v.shopAddress.trim(),
+          // The pin's reverse-geocoded address is the complete one (house → pin code); a typed
+          // address is only the fallback, so admins read the full address without a map call.
+          address: v.pinnedAddress.trim() || v.shopAddress.trim(),
           phone: toE164(v.shopPhone, DEFAULT_COUNTRY),
           latitude: v.latitude,
           longitude: v.longitude,

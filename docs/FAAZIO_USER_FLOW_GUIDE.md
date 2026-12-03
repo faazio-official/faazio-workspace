@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.115 |
-| Date | 2 December 2026 |
+| Version | 1.120 |
+| Date | 3 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -398,6 +398,28 @@ scoped to it (see §2.8). Mart and Pharma both render the published SDUI banner 
 the scrolling feed directly below the pinned search header; while a banner is live the header squares
 off and a brand-coloured backdrop (Mart yellow / Pharma teal) fuses header and banner into one
 rounded-bottom band.
+
+**A vertical can be switched off for a district.** Ticking a district admin's **Vertical access**
+(Mart / Food / Pharma) in `/admin/super/district-admins` is what keeps that sub-app live there: a
+vertical is live while at least one active district admin in the district keeps it ticked, and on by
+default while the district has no admin. When the vertical is off, opening that sub-app's home page
+(Mart `SubApp`, Pharma `SubApp`, or `FoodApp` → `FoodHome`) shows **"<Mart|Food|Pharma> from Faazio is
+not active in your area"** with a district line and two buttons — **Back to home** and **Check again**
+(re-runs the coverage read; the feed returns without an app restart once the vertical is switched back
+on). No feed request is made while it is off. Each such visit is counted for that district, and the
+roster's **Access** column strikes the switched-off app name and shows the district's customer count
+next to it; the counts reset the moment the vertical is live again.
+
+```mermaid
+flowchart LR
+  TICK["District admin<br/>Vertical access unticked (all admins)"]
+  GEO["GET /geo/districts<br/>verticals: mart/food/pharma"]
+  OPEN["Customer opens<br/>Mart / Food / Pharma home"]
+  NOTICE["'<Sub-app> from Faazio is<br/>not active in your area'<br/>Back to home · Check again"]
+  COUNT["POST /geo/district-verticals/view<br/>count per district"]
+  BOARD["Portal district-admins<br/>struck app name + count"]
+  TICK --> GEO --> OPEN --> NOTICE --> COUNT --> BOARD
+```
 
 Mart's categories are a **stacked image rail directly under that banner**, headed **"What's on your
 mind?"** — not the old horizontal chip strip in the pinned header, where scrolled-away chips became
@@ -971,7 +993,7 @@ flowchart TD
   STATUS -->|"Under review"| REVIEW["Under-review screen<br/>submitted shop summary<br/>+ licence status"]
   STATUS -->|"Rejected"| REJECT["Rejected card<br/>reason + What to fix"]
   STATUS -->|"Active seller"| ACTIVE["Active seller screen<br/>Open seller app / portal"]
-  STEP1 -->|"Next"| STEP2["Step 2 Owner PAN & licence<br/>payout bank, passbook"]
+  STEP1 -->|"Next"| STEP2["Step 2 Owner PAN, licence,<br/>payout bank, passbook"]
   STEP2 --> BACK["Back to business account"]
   BACK --> STEP1
   STEP2 -->|"Submit"| REVIEW
@@ -988,7 +1010,8 @@ flowchart TD
 | Photo capture | Full-screen camera with **auto → on → off** flash (defaults to auto), a **Retake / Use photo** review that shows the whole frame, and a "dark or blurry? retake" prompt so a near-black capture is not submitted |
 | Payout | Bank account details |
 | Shops | One card per shop: category, address, FSSAI / drug licence, photos (up to 5) |
-| Category | Required: the Mart / Food / Pharma chips start unselected; **Next** shows *"Choose a category — Mart, Food or Pharma."* until one is picked (a restored draft keeps its saved choice) |
+| Category | Required searchable dropdown (Mart / Food / Pharma chips replaced it); **Next** shows *"Choose a category — Mart, Food or Pharma."* until one is picked (a restored draft keeps its saved choice) |
+| Sub-category | Required searchable dropdown below the category, listing only that category's active children; disabled with an honest placeholder while the tree cannot be read; **Next** names it when empty and a category change clears it |
 | Shop number | `+91` as plain inline text at the start of the field (no separate box) + 10 national digits (digits only, capped at 10); label left-aligned like every other field; with a **Same as owner number** tick below it: ticked copies the owner number and keeps them in step, with the field read-only |
 | Shop location | **Pin your shop** full-screen map: tap the map / drag the pin onto the shop door, search the address, or **Use my current location**; sets state, district and the customer-visible map position |
 | Submit | **Back to business account** returns to step 1; the large **Submit** button is always enabled — if fields are missing it shows a red inline message naming what to fill in (no OTP signature step and no agreement tick-boxes) |
@@ -1345,8 +1368,11 @@ flowchart TD
 | Group | Page | Purpose |
 |---|---|---|
 | Overview | **Command center** | Global GMV, sector mix, district matrix, alerts |
-| Governance | **District admins** | Roster + invite hand-over |
-| Governance | **Credentials** | Seller credential hand-over |
+| Governance | **District admins** | Roster + invite hand-over. **Assign admin** opens a drawer with one **searchable district dropdown** (filter by name or code; the old state/district filter is gone); the invite is **emailed** to the admin and the link is still offered for copying, and **Resend** mails a fresh link. The **Access** column strikes a vertical that is switched off for the district and shows that district's count of customers who saw the unavailable notice |
+| Governance | **Hierarchy** | Delegated super/zonal sub-admins. **New sub-admin** drawer: name, email, temporary password, role, optional district limitation, optional end date, optional limits (`maxSubAdmins`, payout ₹), and a capability matrix (role defaults locked, owner-only disabled). Row actions: edit, pause/resume, remove (inline confirm), permission history |
+| Governance | **Approvals** | Maker–checker queue: actions over a delegated admin's limit wait here; **Approve** replays the request on the gateway, **Reject** discards it, each with an optional note. Tabs: waiting / approved / rejected / all |
+| Governance | **Team** (district) | District admin creates `DISTRICT_SUB_ADMIN` rows inside their own district with the same drawer, matrix and limits |
+| Governance | **Credentials** | Credential hand-over: **View** (next to **Reset**) reveals the password a superadmin issued — stored as AES-256-GCM ciphertext, never for a password the holder set themselves — with masked display, **Show/Hide** and **Copy**; **Reset** issues a new one, **Delete** trashes it 7 days |
 | Governance | **App config** | Global app configuration |
 | Governance | **Users** | Find any customer |
 | Governance | **District coverage** | Create/edit districts (`/districts/[code]`) |
@@ -1546,7 +1572,7 @@ Dashboard, Sellers, Seller enquiries, Customers, Delivery partners, Products, Li
 
 ## 5.4 Super admin — every sidebar page
 
-Command center, District admins, Credentials, App config, Users, District coverage, Sellers, Seller enquiries, Sell with us drafts, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
+Command center, Hierarchy, Approvals, District admins, Credentials, App config, Users, District coverage, Sellers, Seller enquiries, Sell with us drafts, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
 
 **Sell with us drafts** (`/admin/super/sell-with-us-drafts`) lists the customer app's half-filled
 applications (`GET /seller-drafts`, bare array): owner name, masked phone, shop name, **Stopped at**
@@ -1615,6 +1641,10 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.120 | 3 Dec 2026 | **Sell with us now asks for a sub-category, and the admin review page is the app's two stacked forms.** Form 1 gains a required searchable **Sub-category** dropdown under the searchable **Category** dropdown, listing only the picked category's active children (one `/categories` read per app; disabled with an honest placeholder when the tree cannot be read), and **Next** names whichever is missing — a category change clears the sub-pick. The picked leaf travels as `subCategoryId`, is validated as an active child (`400` otherwise) and is stored in `sellers.sellers.seller_subcategory_id` (migration `0182`). The shop's pinned location is kept as the **full reverse-geocoded address**, and `/admin/district/sellers/[id]` shows it as the shop address with no map lookup — that page now stacks exactly two forms, **1 · Business account** and **2 · Owner PAN, licence & payout** (the payout account and the KYC files sit inside form 2 instead of a third block). No route changed. |
+| 1.119 | 3 Dec 2026 | **A superadmin can now view a credential's password from the Credentials page.** Each row gains **View** beside **Reset**: a dialog fetches `GET /admin/portal-users/{id}/password`, shows the password masked, and offers **Show/Hide** and **Copy**. The gateway keeps a sealed copy (AES-256-GCM, key derived from `PORTAL_PEPPER`, migration `0181` `admins.portal_users.password_view`) of any password a superadmin issues — approval mint, credential create, reset, district-admin create/grant — while Argon2id `password_hash` stays the sign-in authority; a password the holder sets themselves clears the copy, so **View** answers `password_unavailable` and offers **Reset to issue a viewable password**. Every reveal is audit-logged as `PORTAL_USER_PASSWORD_VIEW`. No route was added or removed. |
+| 1.118 | 3 Dec 2026 | **A district admin's Vertical access now switches that sub-app off for the whole district.** When no active district admin in a district keeps Mart / Food / Pharma ticked, the customer app shows **"<Mart\|Food\|Pharma> from Faazio is not active in your area"** on that sub-app's home page (Mart and Pharma `SubApp`, Food `FoodHome`) with **Back to home** and **Check again**, and no feed request is made. Every such visit is counted per district and the district-admins board's **Access** column strikes the switched-off app name with the district's customer count beside it (tooltip: viewers, page loads, reset rule); turning the vertical back on clears the count so a later switch-off starts fresh. A vertical one admin unticked stays live while another active admin in the district keeps it. No route was added or removed. |
+| 1.117 | 3 Dec 2026 | **Assigning a district admin is quicker and the invite now arrives by email.** The **Assign admin** drawer drops its state/district filter pair for a single **searchable district dropdown** — type a district name or code, pick it, done; a drill-down still opens it locked to its district. **Invite** mode now sends the `/accept-invite/admin?token=…` link with **nodemailer from the portal deployment** (the gateway cannot open outbound SMTP, so it hands the invite facts to the portal's server-only route), and **Resend** re-mails a freshly rotated link instead of only copying it. If SMTP is not configured the flow degrades to the copy-only link and says email is unavailable. No route changed. |
 | 1.116 | 3 Dec 2026 | **The super-admin Sell with us drafts board now matches the app's real wizard.** "Stopped at" was labelling a six-step rail that does not exist; the app's form has two steps, so it now reads **1 · Business account (owner, shop & address)** and **2 · Licence, bank & passbook** — someone stalled on bank details is no longer reported as stuck at "Shop & address". Rows untouched for over 14 days carry a **Stale** badge, phone numbers are masked (first three and last two digits) in both the row and the **View** dialog, and the dialog gains **Dismiss draft** (`DELETE /seller-drafts/{userId}`, superadmin-only) to clear a lead that will not return — the autosave only, never the account or the application. The read now excludes any account with an application that is not `REJECTED`, so a submit whose post-submit clear failed cannot sit on the board forever; a rejected applicant stays because their form reopens. Signed-out visitors still never mirror a row. |
 | 1.115 | 2 Dec 2026 | **The seller order ladder gains two rungs: ACCEPTED and OUT_FOR_DELIVERY.** Seller **Accept** now moves a NEW order to **ACCEPTED** (preparing) and a new **Mark Packed** button moves ACCEPTED → **PACKED** (ready for pickup, triggers dispatch); the rider's pickup scan moves PACKED → **OUT_FOR_DELIVERY** and the handover moves it to **DELIVERED**. The seller Orders board **auto-refreshes every 6 s**, and inside the native seller app a newly arrived order **rings the phone** until the NEW queue empties. Admins get a **stale-order alert bell** (store not accepted > 3 min, accepted/packed with no rider > 5 min, rider stuck at pickup, rider offline) with a chime and an acknowledge button, and Manual allocation can pass `immediate: true` to land a job already accepted with no 45 s window. The rider's stop card also gains a **Navigate** button that opens the phone's maps app. | Add sits beside each price and becomes `− 1 +`.** `VariantPickerSheet` no longer selects a row with a round tick. Every row shows its price at the right edge with an **Add** button next to it; tapping Add turns that spot into a `− 1 +` stepper for that SKU (down to 0 returns the Add). Shoppers can therefore take several sibling sizes/packs and several of each in one pass. `confirmVariant` becomes `confirmVariants(selections)` — each chosen SKU lands as its own cart line with its own unit count, then the vendor page opens once. `AddonPickerSheet` keeps its tick + stepper. No route changed. |
 | 1.114 | 2 Dec 2026 | **The variant sheet drops the tick: Add sits beside each price and becomes `− 1 +`.** `VariantPickerSheet` no longer selects a row with a round tick. Every row shows its price at the right edge with an **Add** button next to it; tapping Add turns that spot into a `− 1 +` stepper for that SKU (down to 0 returns the Add). Shoppers can therefore take several sibling sizes/packs and several of each in one pass. `confirmVariant` becomes `confirmVariants(selections)` — each chosen SKU lands as its own cart line with its own unit count, then the vendor page opens once. `AddonPickerSheet` keeps its tick + stepper. No route changed. |

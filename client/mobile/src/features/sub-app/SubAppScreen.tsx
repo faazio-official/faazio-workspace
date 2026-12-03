@@ -14,6 +14,9 @@ import PharmaHomeSkeleton from '@/features/pharma/components/skeletons/PharmaHom
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
+import { useVerticalGate } from '@/hooks/useVerticalGate';
+import { VerticalUnavailablePage } from '@/components/shared/VerticalUnavailablePage';
+import type { VerticalKey } from '@data/districts';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SubApp'>;
 
@@ -41,6 +44,11 @@ export function SubAppScreen({ navigation, route }: Props) {
         : undefined,
   );
 
+  const vertical: VerticalKey = subAppId === 'PHARMA' ? 'pharma' : 'mart';
+  // District switch (0178): a sub-app whose vertical is off for the customer's district shows the
+  // notice instead of its feed, and the mount is counted for the super admin.
+  const verticalGate = useVerticalGate(vertical);
+
   // A launcher passing an unknown/absent id must not blank the whole app.
   if (!subAppId) {
     return (
@@ -61,6 +69,10 @@ export function SubAppScreen({ navigation, route }: Props) {
         </TouchableOpacity>
       </View>
     );
+  }
+
+  if (verticalGate.blocked) {
+    return <VerticalUnavailablePage vertical={vertical} onBack={goBack} />;
   }
 
   return (

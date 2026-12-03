@@ -23,6 +23,14 @@ type Config struct {
 	// PortalPepper is the server-side HMAC pepper applied before Argon2id. Empty is allowed for
 	// local dev; production must set it (see docs/RUNBOOKS/PORTAL_AUTH.md).
 	PortalPepper string
+	// PortalPublicURL is the browser origin of the portal (e.g. https://app.faazio.com) used to build
+	// invite acceptance links.
+	PortalPublicURL string
+	// PortalInviteEmailURL is the portal route that sends transactional mail with nodemailer (Render's
+	// egress blocks outbound SMTP); PortalInviteEmailSecret authenticates the call. Empty disables
+	// invite email and the response keeps the copyable one-time link.
+	PortalInviteEmailURL    string
+	PortalInviteEmailSecret string
 	// PickupHandoverSecret signs the seller→rider pickup QR tokens (0088). It defaults to
 	// PortalJWTSecret (domain-separated in the delivery handler) so no extra secret is required;
 	// set it explicitly to rotate the handover capability independently. Empty disables the flow.
@@ -127,6 +135,9 @@ func Load() Config {
 		SupabaseJWTSecret:           env("SUPABASE_JWT_SECRET", ""),
 		PortalJWTSecret:             env("PORTAL_JWT_SECRET", ""),
 		PortalPepper:                env("PORTAL_PEPPER", ""),
+		PortalPublicURL:             env("PORTAL_PUBLIC_URL", ""),
+		PortalInviteEmailURL:        env("PORTAL_INVITE_EMAIL_URL", ""),
+		PortalInviteEmailSecret:     env("PORTAL_INVITE_EMAIL_SECRET", ""),
 		PickupHandoverSecret:        env("PICKUP_HANDOVER_SECRET", env("PORTAL_JWT_SECRET", "")),
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
 		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),

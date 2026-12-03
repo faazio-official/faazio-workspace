@@ -1,15 +1,18 @@
 package admins
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -22,6 +25,50 @@ type Handler struct {
 	// purger runs one retention pass on the SUPER_ADMIN manual trigger (nil disables POST
 	// /audit-logs/purge; the nightly 00:00 IST pass is the gateway worker in main.go).
 	purger contracts.AuditPurger
+	// inviteNotifier emails district-admin invites through the portal deployment (nil disables
+	// email; the create/resend response then keeps the copyable one-time link).
+	inviteNotifier *InviteNotifier
+	// coverage clears the switched-off-vertical page counters once a roster write makes a vertical
+	// live again (0178). Nil in tests and any build that does not wire it.
+	coverage VerticalCoverage
+	// cache is the Valkey read-through for the customer directory (nil = uncached; the handler then
+	// reads Postgres on every request).
+	cache *cache.Cache
+}
+
+// VerticalCoverage is the district-coverage reset the roster writes need — implemented by the
+// districts repo, which owns the derived availability rule. One call after a roster write drops the
+// counters of every district+vertical that is available again.
+type VerticalCoverage interface {
+	ClearAvailableVerticalViews(ctx context.Context) (int64, error)
+}
+
+// WithVerticalCoverage attaches the counter reset. Chainable so tests and the router can opt in.
+func (h *Handler) WithVerticalCoverage(v VerticalCoverage) *Handler {
+	h.coverage = v
+	return h
+}
+
+// clearCoverage is best effort: the roster write has already committed and is audit-logged, and a
+// missed reset is healed by the next view report or roster write.
+func (h *Handler) clearCoverage(ctx context.Context) {
+	if h.coverage == nil {
+		return
+	}
+	_, _ = h.coverage.ClearAvailableVerticalViews(ctx)
+}
+
+// WithInviteNotifier attaches the portal invite mailer. Chainable so tests and the router can opt in.
+func (h *Handler) WithInviteNotifier(n *InviteNotifier) *Handler {
+	h.inviteNotifier = n
+	return h
+}
+
+// WithCache attaches the Valkey read-through for the customer directory. Chainable; a nil cache
+// leaves the directory uncached and every request reads Postgres.
+func (h *Handler) WithCache(c *cache.Cache) *Handler {
+	h.cache = c
+	return h
 }
 
 // NewHandler builds the admins handler. provisioner owns roster+login writes (unified creator).
@@ -34,20 +81,20 @@ func NewHandler(repo *Repo, provisioner *Provisioner, purger contracts.AuditPurg
 func (h *Handler) Register(r chi.Router) {
 	// Audit trail: any admin role may read.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Get("/audit-logs", h.listLogs)
 		g.Get("/customers", h.listCustomers)
 	})
 	// Retention: SUPER_ADMIN-only manual purge (the nightly pass is the gateway worker, not this
 	// route) — never a state-admin or seller surface.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Post("/audit-logs/purge", h.purgeAuditLogs)
 	})
 	// District-admin directory: super admin only. The legacy /state-admins paths stay mounted for
 	// one release so an older portal build keeps working during the rename.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		for _, base := range []string{"/district-admins", "/state-admins"} {
 			g.Get(base, h.listAdmins)
 			g.Post(base, h.createAdmin)
@@ -116,12 +163,31 @@ func (h *Handler) listCustomers(w http.ResponseWriter, r *http.Request) {
 			filter.DistrictCode = NormaliseDistrictCode(d)
 		}
 	}
-	page, err := h.repo.Customers(r.Context(), filter)
+	page, err := h.currentCustomers(r.Context(), filter)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "customers_unavailable", "customers unavailable")
 		return
 	}
+	// PII-bearing and role-scoped per token: browser and Cloudflare edge caches must not keep a copy.
+	// The tiers that do apply are Valkey (currentCustomers) and the portal's in-memory SWR cache.
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.JSON(w, http.StatusOK, page)
+}
+
+// currentCustomers reads one directory page through Valkey. The key is built from the caller's
+// role plus the scope the handler just resolved, so a district admin never reads a super-admin
+// page. A new sign-up reaches the top of page 1 within cache.TTLAdminCustomers (30 s); there is no
+// registration purge hook.
+func (h *Handler) currentCustomers(ctx context.Context, f CustomerFilter) (CustomersPage, error) {
+	sum := sha256.Sum256([]byte(f.Query))
+	key := cache.AdminCustomers(fmt.Sprintf("%s:%s:%s:%x:%d:%d",
+		strings.ToLower(auth.Role(ctx)), f.StateCode, f.DistrictCode, sum, f.Limit, f.Offset))
+	var page CustomersPage
+	if err := h.cache.ReadStale(ctx, key, &page, cache.TTLAdminCustomers, cache.TTLAdminCustomersStale,
+		func(ctx context.Context) (any, error) { return h.repo.Customers(ctx, f) }); err != nil {
+		return CustomersPage{}, err
+	}
+	return page, nil
 }
 
 func (h *Handler) listAdmins(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +295,7 @@ func (h *Handler) createAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.auditCreate(r, res)
+	h.clearCoverage(r.Context())
 	out := map[string]any{"admin": res.Admin}
 	if res.LoginIssued {
 		out["credential"] = res.Credential
@@ -236,6 +303,8 @@ func (h *Handler) createAdmin(w http.ResponseWriter, r *http.Request) {
 	if res.InviteToken != "" {
 		out["inviteToken"] = res.InviteToken
 		out["inviteExpiresAt"] = res.InviteExpiresAt
+		out["inviteEmail"] = h.deliverInviteEmail(r.Context(), req.Email, req.Name,
+			req.DistrictCode, res.InviteToken, res.InviteExpiresAt, "invite")
 	}
 	if len(res.Warnings) > 0 {
 		// Soft, non-blocking notices (shared phone across a seller/roster row) — creation succeeded.
@@ -335,6 +404,7 @@ func (h *Handler) setAdminActive(w http.ResponseWriter, r *http.Request) {
 		ActorID: auth.UserID(r.Context()), ActorRole: auth.Role(r.Context()),
 		Action: "DISTRICT_ADMIN_UPDATE", Entity: "admins.district_admins", EntityID: admin.AdminID, After: after,
 	})
+	h.clearCoverage(r.Context())
 	httpx.JSON(w, http.StatusOK, admin)
 }
 
@@ -342,7 +412,8 @@ func (h *Handler) setAdminActive(w http.ResponseWriter, r *http.Request) {
 // new raw token (shown once). 409 when the login is not a live pending invite.
 func (h *Handler) resendInvite(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	token, expiresAt, ok, err := h.provisioner.ResendInvite(r.Context(), id)
+	res, ok, err := h.provisioner.ResendInvite(r.Context(), id)
+	token, expiresAt := res.Token, res.ExpiresAt
 	if err != nil {
 		if errors.Is(err, ErrInviteNotPending) {
 			httpx.Fail(w, http.StatusConflict, "invite_not_pending", "this invite can no longer be resent")
@@ -359,7 +430,11 @@ func (h *Handler) resendInvite(w http.ResponseWriter, r *http.Request) {
 		ActorID: auth.UserID(r.Context()), ActorRole: auth.Role(r.Context()),
 		Action: "DISTRICT_ADMIN_INVITE_RESEND", Entity: "admins.portal_users", EntityID: id,
 	})
-	httpx.JSON(w, http.StatusOK, map[string]any{"inviteToken": token, "inviteExpiresAt": expiresAt})
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"inviteToken": token, "inviteExpiresAt": expiresAt,
+		"inviteEmail": h.deliverInviteEmail(r.Context(), res.Email, res.Name,
+			res.DistrictCode, token, expiresAt, "resend"),
+	})
 }
 
 type acceptInviteRequest struct {
@@ -411,6 +486,7 @@ func (h *Handler) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 		ActorID: auth.UserID(r.Context()), ActorRole: auth.Role(r.Context()),
 		Action: "DISTRICT_ADMIN_DELETE", Entity: "admins.district_admins", EntityID: id,
 	})
+	h.clearCoverage(r.Context())
 	httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -9,6 +9,7 @@
 | Flow | Doc |
 |---|---|
 | SDUI home feed + section rails | [home-feed.md](./home-feed.md) |
+| Sub-app switched off for the district | [sub-app-vertical-unavailable.md](./sub-app-vertical-unavailable.md) |
 | Sponsored rail / hero ads | [sponsored-rail.md](./sponsored-rail.md) |
 
 ## What the screen composes

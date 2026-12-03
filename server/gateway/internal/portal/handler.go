@@ -42,13 +42,17 @@ type Handler struct {
 	cache  *cache.Cache
 	audit  contracts.AuditWriter
 	hasher *Hasher
+	vault  *Vault
 	minter *Minter
 }
 
 // NewHandler builds the portal handler. An empty jwtSecret disables login (503) rather than
 // silently falling back to the unsettled legacy path.
 func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, jwtSecret, pepper string) *Handler {
-	return &Handler{repo: repo, cache: c, audit: audit, hasher: NewHasher(pepper), minter: NewMinter(jwtSecret)}
+	return &Handler{
+		repo: repo, cache: c, audit: audit,
+		hasher: NewHasher(pepper), vault: NewVault(pepper), minter: NewMinter(jwtSecret),
+	}
 }
 
 // Register mounts /auth/portal/*. Login/refresh/logout are unauthenticated by design (they mint or
@@ -76,6 +80,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/admin/portal-users", h.createCredential)
 		g.Put("/admin/portal-users/{id}", h.setCredentialActive)
 		g.Put("/admin/portal-users/{id}/password", h.resetCredentialPassword)
+		g.Get("/admin/portal-users/{id}/password", h.revealCredentialPassword)
 		g.Delete("/admin/portal-users/{id}", h.deleteCredential)
 		g.Post("/admin/portal-users/{id}/restore", h.restoreCredential)
 	})
@@ -124,6 +129,14 @@ type userDTO struct {
 	DeletedAt    string `json:"deletedAt,omitempty"`
 	DeleteReason string `json:"deleteReason,omitempty"`
 	PurgeAt      string `json:"purgeAt,omitempty"`
+	// 0179 delegated authority. Capabilities is the effective set (role baseline + live grant), which
+	// is what the portal renders its capability-aware nav and controls from.
+	Capabilities    []string        `json:"capabilities,omitempty"`
+	ScopeDistricts  []string        `json:"scopeDistricts,omitempty"`
+	ParentUserID    string          `json:"parentUserId,omitempty"`
+	DelegationFlags map[string]bool `json:"delegationFlags,omitempty"`
+	GrantExpiresAt  string          `json:"grantExpiresAt,omitempty"`
+	GrantVersion    int             `json:"grantVersion,omitempty"`
 }
 
 type tokenDTO struct {
@@ -133,6 +146,9 @@ type tokenDTO struct {
 	ExpiresIn    int64   `json:"expiresIn"`
 	User         userDTO `json:"user"`
 }
+
+// grantExpired reports whether a minted grant has lapsed (the role baseline still applies).
+func grantExpired(at *time.Time) bool { return at != nil && !at.After(time.Now()) }
 
 func toUserDTO(u PortalUser) userDTO {
 	lastLogin := ""
@@ -149,6 +165,14 @@ func toUserDTO(u PortalUser) userDTO {
 		StateCode: u.StateCode, DistrictCode: u.DistrictCode, SubRole: u.SubRole,
 		InviteStatus: u.InviteStatus,
 		LastLoginAt:  lastLogin, CreatedAt: created, DeleteReason: u.DeleteReason,
+		ScopeDistricts:  u.ScopeDistricts,
+		ParentUserID:    u.ParentUserID,
+		DelegationFlags: u.DelegationFlags,
+		GrantVersion:    u.GrantVersion,
+		Capabilities:    auth.EffectiveCapabilities(u.Role, u.Capabilities, grantExpired(u.GrantExpiresAt)),
+	}
+	if u.GrantExpiresAt != nil {
+		dto.GrantExpiresAt = u.GrantExpiresAt.UTC().Format(time.RFC3339)
 	}
 	if u.InviteExpiresAt != nil {
 		dto.InviteExpiresAt = u.InviteExpiresAt.UTC().Format(time.RFC3339)
@@ -448,7 +472,14 @@ func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, 
 		}
 		vertical = VerticalScope{Scoped: scoped, Mart: mart, Food: food, Pharma: pharma}
 	}
-	access, _, _, err := h.minter.MintAccess(user.UserID, user.Role, user.SellerID, user.DistrictCode, user.StateCode, user.SubRole, user.MustChange, vertical)
+	access, _, _, err := h.minter.MintAccessWithGrant(user.UserID, user.Role, user.SellerID, user.DistrictCode, user.StateCode, user.SubRole, user.MustChange, vertical, Grant{
+		Capabilities:    user.Capabilities,
+		ScopeDistricts:  user.ScopeDistricts,
+		ParentUserID:    user.ParentUserID,
+		DelegationFlags: user.DelegationFlags,
+		GrantVersion:    user.GrantVersion,
+		GrantExpiresAt:  user.GrantExpiresAt,
+	})
 	if err != nil {
 		return tokenDTO{}, err
 	}
@@ -600,8 +631,15 @@ func (h *Handler) createCredential(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "password_hash_failed", "could not create credential")
 		return
 	}
+	// Keep the sealed display copy so the console can show the password it issued (0181).
+	sealed, err := h.vault.Seal(req.Password)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "password_hash_failed", "could not create credential")
+		return
+	}
 	user, err := h.repo.CreateUser(r.Context(), PortalUser{
-		UserID: "pu-" + id, Email: req.Email, DisplayName: req.Name, PasswordHash: hash,
+		UserID: "pu-" + id, Email: req.Email, DisplayName: req.Name,
+		PasswordHash: hash, PasswordView: sealed,
 		Role: role, Active: true, MustChange: defaultForceChange(role, req.ForceChange),
 		SellerID: sellerID, StateCode: stateCode, DistrictCode: districtCode,
 	})
@@ -710,13 +748,57 @@ func (h *Handler) resetCredentialPassword(w http.ResponseWriter, r *http.Request
 		return
 	}
 	force := defaultForceChange(user.Role, req.ForceChange)
-	if err := h.repo.ResetPassword(r.Context(), user.UserID, hash, force); err != nil {
+	// Keep the sealed display copy so the console can show the password again (0181).
+	sealed, err := h.vault.Seal(req.NewPassword)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "password_hash_failed", "could not reset password")
+		return
+	}
+	if err := h.repo.ResetPassword(r.Context(), user.UserID, hash, sealed, force); err != nil {
 		failUnavailable(w, "credentials_reset", "could not reset password", err)
 		return
 	}
 	_ = h.repo.RevokeUserSessions(r.Context(), user.UserID)
 	h.record(r, "PORTAL_USER_PASSWORD_RESET", auth.UserID(r.Context()), auth.Role(r.Context()), shortHash(clientIP(r)), "success")
 	httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "mustChange": force})
+}
+
+// revealCredentialPassword answers GET /admin/portal-users/{id}/password with the superadmin-issued
+// password sealed at issue time (0181). A password the holder set themselves is never stored, so it
+// answers 404 password_unavailable and the console offers a reset instead.
+func (h *Handler) revealCredentialPassword(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsPortal(r.Context()) {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	userID := chi.URLParam(r, "id")
+	user, found, err := h.repo.ByID(r.Context(), userID)
+	if err != nil {
+		failUnavailable(w, "credentials_password_view_lookup", "credentials unavailable", err)
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "credential not found")
+		return
+	}
+	sealed, ok, err := h.repo.PasswordView(r.Context(), user.UserID)
+	if err != nil {
+		failUnavailable(w, "credentials_password_view", "could not read the password", err)
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "password_unavailable",
+			"no stored password for this credential: it was set by the user or issued before the archive existed — reset it to issue a viewable one")
+		return
+	}
+	password, err := h.vault.Open(sealed)
+	if err != nil {
+		// A rotated PORTAL_PEPPER makes old copies unreadable; never leak the ciphertext.
+		failUnavailable(w, "credentials_password_open", "could not read the password", err)
+		return
+	}
+	h.record(r, "PORTAL_USER_PASSWORD_VIEW", auth.UserID(r.Context()), auth.Role(r.Context()), shortHash(clientIP(r)), "success")
+	httpx.JSON(w, http.StatusOK, map[string]string{"password": password})
 }
 
 type deleteCredentialRequest struct {

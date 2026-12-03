@@ -37,7 +37,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/notifications/read-all", h.markAllRead)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Get("/admin/notifications", h.outbox)
 		// Manual drain trigger: runs one synchronous, bounded outbox batch (503 when no push provider).
 		g.Post("/notifications/drain", h.drain)

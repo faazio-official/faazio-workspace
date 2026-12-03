@@ -269,7 +269,8 @@ func (h *Handler) sellerActivity(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, items)
 }
 
-func (h *Handler) list(w http.ResponseWriter, r *http.Request) {	f := ListFilter{
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	f := ListFilter{
 		SellerID:     strings.TrimSpace(r.URL.Query().Get("sellerId")),
 		StateCode:    strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state"))),
 		DistrictCode: geo.Normalise(r.URL.Query().Get("district")),
@@ -355,9 +356,12 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 // vendorApplication is one VENDOR (shop) created with the account. The account itself is
 // brand-agnostic (0068); app brand, platform fee, taxonomy category and FSSAI live here.
 type vendorApplication struct {
-	Name           string `json:"name"`
-	App            string `json:"app"`
-	CategoryID     string `json:"categoryId"`
+	Name       string `json:"name"`
+	App        string `json:"app"`
+	CategoryID string `json:"categoryId"`
+	// SubCategoryID is the finer taxonomy row picked in the app under CategoryID; optional, but when
+	// present it must be an active child of CategoryID in the same app pool.
+	SubCategoryID  string `json:"subCategoryId"`
 	PlatformFeePct int    `json:"platformFeePct"`
 	FSSAINumber    string `json:"fssaiNumber"`
 	FSSAIFileKey   string `json:"fssaiFileKey"`
@@ -505,6 +509,23 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// A sub-category needs its parent: reject a lone sub-category, then verify it is an active
+		// child of the submitted category in the same app pool.
+		if v.SubCategoryID != "" {
+			if v.CategoryID == "" {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category requires a category")
+				return
+			}
+			ok, err := h.repo.ValidSubCategoryID(r.Context(), v.App, v.SubCategoryID, v.CategoryID)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !ok {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category is not an active sub-category of the chosen category")
+				return
+			}
+		}
 		// Licences are optional at submission: an admin verifies them during review, and a vendor may
 		// attach them later. If one half is supplied, require the number + certificate together.
 		if v.FSSAINumber != "" || v.FSSAIFileKey != "" || v.FSSAIAssetID != "" {
@@ -610,7 +631,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		vendors = append(vendors, VendorSeed{
 			Name: v.Name, App: v.App, StateCode: req.StateCode, Address: v.Address, Phone: v.Phone,
 			Hours: v.Hours, Latitude: v.Latitude, Longitude: v.Longitude, PlatformFeePct: v.PlatformFeePct,
-			SellerCategoryID: v.CategoryID, FSSAINumber: v.FSSAINumber,
+			SellerCategoryID: v.CategoryID, SellerSubCategoryID: v.SubCategoryID, FSSAINumber: v.FSSAINumber,
 			FSSAICertKey: strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),
 			DrugLicenseNumber: v.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(v.DrugLicenseFileKey),
 			DrugLicenseCertAssetID: strings.TrimSpace(v.DrugLicenseAssetID),
@@ -624,7 +645,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	accountID := auth.UserID(r.Context())
 	seller := Seller{
 		OwnerName: req.OwnerName,
-		GSTIN: req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
+		GSTIN:     req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
 		ContactPhone: req.ContactPhone, ContactEmail: req.ContactEmail, StateCode: req.StateCode,
 		DistrictCode: req.DistrictCode,
 		Latitude:     req.Latitude, Longitude: req.Longitude,
@@ -1096,7 +1117,7 @@ func (h *Handler) edit(w http.ResponseWriter, r *http.Request) {
 	}
 	after, changes, err := h.repo.EditRequest(r.Context(), id, Seller{
 		OwnerName: req.OwnerName,
-		GSTIN: req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
+		GSTIN:     req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
 		ContactPhone: req.ContactPhone, ContactEmail: strings.TrimSpace(req.ContactEmail),
 		StateCode: req.StateCode, DistrictCode: req.DistrictCode,
 		Latitude: req.Latitude, Longitude: req.Longitude,

@@ -473,6 +473,37 @@ least one superadmin provisioned. Full provisioning/rotation/rollback steps:
 fails the build when `NEXT_PUBLIC_GATEWAY_URL` is missing, so a deployment can never ship with every
 portal auth route returning `503 not_configured`.
 
+### Portal env vars (Vercel project, Root Directory `client/web/platform`)
+
+Set these on the **portal** project only (the landing-page project needs none of them). Values are
+never committed: `SMTP_PASSWORD`, `OTP_EMAIL_SECRET` and `OTP_STORE_DSN` come from the secret store.
+
+| Key | Value | Required |
+| --- | --- | --- |
+| `NEXT_PUBLIC_GATEWAY_URL` | gateway origin, e.g. `https://api.faazio.com` | yes (build-time; redeploy after a change) |
+| `NEXT_PUBLIC_MEDIA_CDN_BASE` | `https://img.faazio.com` | optional |
+| `NEXT_PUBLIC_TERMS_URL` / `NEXT_PUBLIC_PRIVACY_URL` | landing-page legal pages | optional |
+| `SMTP_HOST` | `smtp.gmail.com` (or the transactional provider's host) | for invite email |
+| `SMTP_PORT` | `587` (STARTTLS) or `465` with `SMTP_SECURE=true` | for invite email |
+| `SMTP_SECURE` | `false` for 587, `true` for 465 | for invite email |
+| `SMTP_USERNAME` | SMTP login (alias: `SMTP_USER`) | for invite email |
+| `SMTP_PASSWORD` | SMTP app password (alias: `SMTP_PASS`) | for invite email |
+| `SMTP_SENDER` | full From header, e.g. `AARVETHU <hicoretechofficial@gmail.com>` (alias: `SMTP_FROM`) | for invite email |
+| `SMTP_REPLY_TO` | reply-to mailbox | optional |
+| `OTP_EMAIL_SECRET` | 64-char shared secret; **identical** to the gateway's `PORTAL_INVITE_EMAIL_SECRET` (alias: `PORTAL_EMAIL_SECRET`) | for invite email |
+| `PORTAL_PUBLIC_URL` | `https://app.faazio.com` (invite links must match this host) | for invite email |
+| `OTP_STORE_DSN` | Neon Postgres DSN for the email-OTP store — reserved, no route reads it yet | not yet |
+
+**Rollback:** every key here is additive and read at request time. Unset `SMTP_*`,
+`OTP_EMAIL_SECRET` or `PORTAL_PUBLIC_URL` and redeploy — the invite endpoint answers `503 disabled` /
+`503 smtp_unconfigured` and the admin drawer falls back to the copyable invite link; nothing is lost.
+Reverting the code side is symmetric: `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `PORTAL_EMAIL_SECRET`
+still resolve, so an old deployment keeps sending after a key rename.
+
+A Gmail sender is fine for a pilot but lands in spam easily: prefer a domain with SPF + DKIM + DMARC.
+All of these are read at **request time** except `NEXT_PUBLIC_*`, so an SMTP change needs only a
+redeploy of the running build, not a code change.
+
 ### Razorpay Route removed — manual payouts (`0077`)
 
 Razorpay Route (seller splits) is **removed**: `internal/platform/razorpayroute` + `internal/settlement`

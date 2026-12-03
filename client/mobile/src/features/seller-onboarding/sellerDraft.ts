@@ -30,6 +30,7 @@ export interface DraftVendor {
   shopAddress: string;
   platformFee: string;
   categoryId: string | null;
+  subCategoryId: string | null;
   fssaiNumber: string;
   fssaiUri: string | null;
   drugLicenseNumber: string;
@@ -84,6 +85,7 @@ function toDraftVendor(v: VendorDraft): DraftVendor {
     shopAddress: v.shopAddress,
     platformFee: v.platformFee,
     categoryId: v.categoryId,
+    subCategoryId: v.subCategoryId,
     fssaiNumber: v.fssaiNumber,
     fssaiUri: v.fssaiUri,
     drugLicenseNumber: v.drugLicenseNumber,
@@ -115,6 +117,7 @@ export function restoreVendor(d: DraftVendor): VendorDraft {
     shopAddress: str(d.shopAddress),
     platformFee: str(d.platformFee) || '10',
     categoryId: typeof d.categoryId === 'string' ? d.categoryId : null,
+    subCategoryId: typeof d.subCategoryId === 'string' ? d.subCategoryId : null,
     fssaiNumber: str(d.fssaiNumber),
     fssaiUri: typeof d.fssaiUri === 'string' ? d.fssaiUri : null,
     drugLicenseNumber: str(d.drugLicenseNumber),
@@ -162,7 +165,8 @@ export function hasDraftContent(draft: SellerDraft): boolean {
       v.latitude != null ||
       v.longitude != null ||
       filled(v.bankName) ||
-      Boolean(v.categoryId),
+      Boolean(v.categoryId) ||
+      Boolean(v.subCategoryId),
   );
 }
 

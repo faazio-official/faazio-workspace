@@ -17,6 +17,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/faazio/server/gateway/internal/platform/authz"
+	"github.com/go-chi/chi/v5"
 	"strings"
 	"time"
 
@@ -36,7 +39,35 @@ const (
 	// keep compiling; the wire value is DISTRICT_ADMIN.
 	RoleStateAdmin = RoleDistrictAdmin
 	RoleSuperAdmin = "SUPER_ADMIN"
+	// RoleSuperSubAdmin is a delegated super console login: global scope, capabilities fixed by the
+	// owner's grant (0179). It can never touch owner-only settings, secrets or the last super admin.
+	RoleSuperSubAdmin = "SUPER_SUB_ADMIN"
+	// RoleSuperZonalAdmin is a delegated super console login narrowed to an explicit district set.
+	RoleSuperZonalAdmin = "SUPER_ZONAL_ADMIN"
+	// RoleDistrictSubAdmin is a district admin's own sub admin: one district, never further delegates.
+	RoleDistrictSubAdmin = "DISTRICT_SUB_ADMIN"
 )
+
+// IsAdminRole reports whether a role belongs to the portal admin hierarchy (any super variant or any
+// district variant). Seller credentials are not admins.
+func IsAdminRole(role string) bool {
+	switch role {
+	case RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsSuperFamilyRole reports whether the role logs into the super console.
+func IsSuperFamilyRole(role string) bool {
+	switch role {
+	case RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin:
+		return true
+	default:
+		return false
+	}
+}
 
 // canonicalRole maps the retired STATE_ADMIN wiring value onto its DISTRICT_ADMIN replacement so
 // legacy tokens, dev headers and old tests keep working after the rename.
@@ -77,6 +108,29 @@ type Identity struct {
 	MartAccess   bool
 	FoodAccess   bool
 	PharmaAccess bool
+	// Capabilities is the effective capability set (role baseline ∪ granted) minted at login (0179).
+	// Empty for non-portal callers and for a pre-0179 token; such a token falls back to the role
+	// baseline so a live session is never locked out by the upgrade.
+	Capabilities []string
+	// ScopeDistricts is a SUPER_ZONAL_ADMIN's explicit district set. Empty means "not district-set
+	// scoped" (every other role, and a legacy token).
+	ScopeDistricts []string
+	// ParentUserID is the admin that created this delegated login ("" for a root login).
+	ParentUserID string
+	// DelegationFlags is the JSON-decoded delegation policy of a SUPER_ADMIN/DISTRICT_ADMIN row.
+	DelegationFlags DelegationFlags
+	// GrantVersion changes on every grant edit; the portal surfaces it so a stale session can be
+	// detected. GrantExpired drops every granted capability but keeps the role baseline.
+	GrantVersion int
+	GrantExpired bool
+}
+
+// DelegationFlags is the owner-controlled delegation policy on an admin row.
+type DelegationFlags struct {
+	CanManageSubAdmins      bool `json:"canManageSubAdmins"`
+	CanManageDistrictRecord bool `json:"canManageDistrictRecord"`
+	CanCreateZonalAdmins    bool `json:"canCreateZonalAdmins"`
+	CanAssignZonalDistricts bool `json:"canAssignZonalDistricts"`
 }
 
 // UserResolver maps a verified auth subject (Firebase UID / legacy auth.uid) to an app user slug.
@@ -139,6 +193,14 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				id.MartAccess = claims.MartAccess
 				id.FoodAccess = claims.FoodAccess
 				id.PharmaAccess = claims.PharmaAccess
+				id.Capabilities = claims.effectiveCaps(time.Now().Unix())
+				id.ScopeDistricts = claims.ScopeDistricts
+				id.ParentUserID = claims.ParentUserID
+				if claims.DelegationFlags != nil {
+					id.DelegationFlags = *claims.DelegationFlags
+				}
+				id.GrantVersion = claims.GrantVersion
+				id.GrantExpired = claims.grantExpired(time.Now().Unix())
 			}
 			if id.Portal && id.MustChange && id.Role != RoleSuperAdmin && !strings.HasPrefix(r.URL.Path, "/auth/portal/") {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -158,15 +220,35 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 	}
 }
 
-// Require rejects unauthenticated requests (no resolved app user id).
+// Require rejects unauthenticated requests (no resolved app user id). It also enforces the
+// route → capability map (internal/platform/authz): when the resolved pattern requires a capability
+// the caller's effective set lacks, the request is refused with 403 and the missing key. Routes
+// outside the map are unaffected, so mobile/app routes and public flows keep their own gates.
 func Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if UserID(r.Context()) == "" {
 			unauthorized(w)
 			return
 		}
+		if required, ok := authz.Lookup(r.Method, chi.RouteContext(r.Context()).RoutePattern()); ok {
+			if id, found := IdentityFromContext(r.Context()); !found {
+				forbiddenCapability(w, required)
+				return
+			} else if id.Role != RoleSeller && !id.HasCapability(required) {
+				// Sellers keep their own per-handler ownership checks: every seller-scoped route is
+				// authorized by the JWT seller_id, and a seller holds no portal capability baseline.
+				forbiddenCapability(w, required)
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func forbiddenCapability(w http.ResponseWriter, capability string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(`{"error":"you do not have permission for this action","code":"forbidden","capability":"` + capability + `"}`))
 }
 
 // RequireRole rejects callers whose app_role is not one of roles. A resolved app user id with no
@@ -180,15 +262,30 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := allowed[Role(r.Context())]; !ok {
-				if _, identified := r.Context().Value(identityKey{}).(Identity); identified {
-					forbidden(w)
-				} else {
-					unauthorized(w)
-				}
+			if _, ok := allowed[Role(r.Context())]; ok {
+				next.ServeHTTP(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
+			id, identified := IdentityFromContext(r.Context())
+			if !identified {
+				unauthorized(w)
+				return
+			}
+			// Delegated hierarchy roles (0179) are not in the legacy role lists above. For them the
+			// authz route map is the authority: a mapped route is allowed exactly when the identity
+			// holds its capability, and refused with that capability named. Legacy roles keep their
+			// role-list semantics unchanged, so nothing widens for SELLER/DISTRICT_ADMIN.
+			if isDelegatedRole(id.Role) {
+				if required, mapped := authz.Lookup(r.Method, chi.RouteContext(r.Context()).RoutePattern()); mapped {
+					if id.HasCapability(required) {
+						next.ServeHTTP(w, r)
+						return
+					}
+					forbiddenCapability(w, required)
+					return
+				}
+			}
+			forbidden(w)
 		})
 	}
 }
@@ -230,6 +327,15 @@ func EnforceSubUserReadOnly() func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// isDelegatedRole reports the 0179 roles whose authority is the capability map, not a role list.
+func isDelegatedRole(role string) bool {
+	switch role {
+	case RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictSubAdmin:
+		return true
+	}
+	return false
 }
 
 func unauthorized(w http.ResponseWriter) {
@@ -313,9 +419,15 @@ func IsPortal(ctx context.Context) bool {
 // district claim — strict scoping never falls back to state for a district-scoped resource.
 func AdminScope(ctx context.Context) (district string, super bool, ok bool) {
 	switch Role(ctx) {
-	case RoleSuperAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return "", true, true
-	case RoleDistrictAdmin:
+	case RoleSuperZonalAdmin:
+		// A zonal admin acts district by district: the acting district arrives from the verified
+		// X-Acting-District header (see Middleware), so every district-scoped handler keeps its
+		// single-district shape without widening.
+		d := DistrictCode(ctx)
+		return d, false, d != ""
+	case RoleDistrictAdmin, RoleDistrictSubAdmin:
 		d := DistrictCode(ctx)
 		return d, false, d != ""
 	default:
@@ -323,10 +435,52 @@ func AdminScope(ctx context.Context) (district string, super bool, ok bool) {
 	}
 }
 
-// IsAdmin reports whether the caller is a state or super admin.
+// AllowedDistricts returns the district set a caller may act for. unrestricted=true means every
+// district (super family). ok=false means the caller is not an admin or has no resolvable scope.
+// The returned slice is never the Identity's backing slice.
+func AllowedDistricts(ctx context.Context) (districts []string, unrestricted bool, ok bool) {
+	switch Role(ctx) {
+	case RoleSuperAdmin, RoleSuperSubAdmin:
+		return nil, true, true
+	case RoleSuperZonalAdmin:
+		id, found := ctx.Value(identityKey{}).(Identity)
+		if !found || len(id.ScopeDistricts) == 0 {
+			return nil, false, false
+		}
+		return append([]string(nil), id.ScopeDistricts...), false, true
+	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+		d := DistrictCode(ctx)
+		if d == "" {
+			return nil, false, false
+		}
+		return []string{d}, false, true
+	default:
+		return nil, false, false
+	}
+}
+
+// InDistrictScope reports whether a district is inside the caller's allowed set. A non-admin (or a
+// caller with no scope) is never in scope; unrestricted admins always are.
+func InDistrictScope(ctx context.Context, districtCode string) bool {
+	districts, unrestricted, ok := AllowedDistricts(ctx)
+	if !ok {
+		return false
+	}
+	if unrestricted {
+		return true
+	}
+	for _, d := range districts {
+		if d == districtCode && d != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAdmin reports whether the caller is a state or super admin (any super variant included).
 func IsAdmin(ctx context.Context) bool {
 	switch Role(ctx) {
-	case RoleStateAdmin, RoleSuperAdmin:
+	case RoleStateAdmin, RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin:
 		return true
 	default:
 		return false
@@ -334,12 +488,15 @@ func IsAdmin(ctx context.Context) bool {
 }
 
 // CanActForSeller reports whether the caller may act on the given seller's data: the seller
-// themself, a super admin, or a district/state admin whose scope matches.
+// themself, a super admin, or a district/state admin whose scope matches. A zonal admin needs the
+// seller's district — use CanActForSellerDistrict.
 func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 	switch Role(ctx) {
-	case RoleSuperAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return true
-	case RoleDistrictAdmin:
+	case RoleSuperZonalAdmin:
+		return false
+	case RoleDistrictAdmin, RoleDistrictSubAdmin:
 		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
 	case RoleSeller:
 		return SellerID(ctx) != "" && SellerID(ctx) == sellerID
@@ -349,13 +506,15 @@ func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 }
 
 // CanActForDistrict reports whether the caller may act on a row scoped to a district. Super admins
-// may act anywhere. A district admin with a district claim must match it; a legacy state-scoped
-// admin (no district claim) falls back to the parent state so pre-district rows stay reachable.
+// may act anywhere; a zonal admin only inside their district set; a district admin must match its
+// district; a legacy state-scoped admin (no district claim) falls back to the parent state.
 func CanActForDistrict(ctx context.Context, districtCode, stateCode string) bool {
 	switch Role(ctx) {
-	case RoleSuperAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return true
-	case RoleDistrictAdmin:
+	case RoleSuperZonalAdmin:
+		return InDistrictScope(ctx, districtCode)
+	case RoleDistrictAdmin, RoleDistrictSubAdmin:
 		if d := DistrictCode(ctx); d != "" {
 			return districtCode != "" && d == districtCode
 		}
@@ -367,11 +526,13 @@ func CanActForDistrict(ctx context.Context, districtCode, stateCode string) bool
 
 // CanActForState reports whether the caller may act on a resource that only carries a parent-state
 // scope (e.g. support tickets). Super admins may act anywhere; a district admin must match the
-// state claim. A row with no state is only actionable by a super admin.
+// state claim. A zonal admin has no state claim, so state-only rows stay super-only for them.
 func CanActForState(ctx context.Context, stateCode string) bool {
 	switch Role(ctx) {
-	case RoleSuperAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return true
+	case RoleSuperZonalAdmin:
+		return false
 	case RoleStateAdmin:
 		return stateCode != "" && StateCode(ctx) == stateCode
 	default:
@@ -442,12 +603,15 @@ func AllowsVertical(ctx context.Context, verticals ...string) bool {
 
 // CanActForSellerDistrict is the district-precise predicate used by the sellers context. A district
 // admin with a district claim may only act on sellers in that district; a legacy state-scoped admin
-// (district claim empty) falls back to the state match. Super admins may act anywhere.
+// (district claim empty) falls back to the state match. A zonal admin is limited to their district
+// set. Super admins (including the delegated super variants) may act anywhere.
 func CanActForSellerDistrict(ctx context.Context, sellerID, districtCode, stateCode string) bool {
 	switch Role(ctx) {
-	case RoleSuperAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return true
-	case RoleDistrictAdmin:
+	case RoleSuperZonalAdmin:
+		return InDistrictScope(ctx, districtCode)
+	case RoleDistrictAdmin, RoleDistrictSubAdmin:
 		// A district claim is authoritative when the seller has a district; legacy sellers without
 		// one still fall back to the parent-state match (migration 0047 backfill is best-effort).
 		if d := DistrictCode(ctx); d != "" && districtCode != "" {
@@ -527,8 +691,34 @@ type jwtClaims struct {
 	MartAccess     bool `json:"mart_access"`
 	FoodAccess     bool `json:"food_access"`
 	PharmaAccess   bool `json:"pharma_access"`
+	// Hierarchy grant (0179): minted only on portal tokens. A legacy token (claims absent) falls
+	// back to the role baseline in grantFallback() so a live session is never locked out.
+	Capabilities    []string         `json:"caps"`
+	ScopeDistricts  []string         `json:"scope_districts"`
+	ParentUserID    string           `json:"parent_user_id"`
+	DelegationFlags *DelegationFlags `json:"delegation_flags"`
+	GrantVersion    int              `json:"grant_version"`
+	GrantExpiresAt  int64            `json:"grant_expires_at"`
 	// Portal marks a gateway-native portal token (never serialized from the wire).
 	Portal bool `json:"-"`
+}
+
+// grantExpired reports whether a minted grant has lapsed at time now.
+func (c jwtClaims) grantExpired(now int64) bool {
+	return c.GrantExpiresAt > 0 && now >= c.GrantExpiresAt
+}
+
+// effectiveCaps resolves the token's capability set: the minted list when present, otherwise the
+// role baseline (pre-0179 token). Owner-only capabilities never survive a grant even if a stale
+// token still lists them.
+func (c jwtClaims) effectiveCaps(now int64) []string {
+	expired := c.grantExpired(now)
+	granted := c.Capabilities
+	if len(granted) == 0 && !expired {
+		// Legacy token: mint the baseline into the identity so RequireCapability works unchanged.
+		return RoleBaseline(c.appRole())
+	}
+	return EffectiveCapabilities(c.appRole(), granted, expired)
 }
 
 func (c jwtClaims) appRole() string {
@@ -671,6 +861,13 @@ func Phone(ctx context.Context) string {
 		return id.Phone
 	}
 	return ""
+}
+
+// IdentityFromContext returns the verified identity (the same value Role/UserID read) and whether
+// one is present. Contexts without a verified identity yield the zero Identity.
+func IdentityFromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(identityKey{}).(Identity)
+	return id, ok
 }
 
 // WithIdentity returns a context carrying an explicit identity. It is used by in-process tests and

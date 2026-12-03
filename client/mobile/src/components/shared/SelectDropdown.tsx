@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { Check, ChevronDown } from 'lucide-react-native';
+import { ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { Check, ChevronDown, Search } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -19,6 +19,8 @@ interface Props<T extends string> {
   required?: boolean;
   placeholder?: string;
   disabled?: boolean;
+  /** Show a filter box atop the option list — for long lists like the category taxonomy. */
+  searchable?: boolean;
 }
 
 /**
@@ -33,9 +35,15 @@ export default function SelectDropdown<T extends string>({
   required = false,
   placeholder = 'Select',
   disabled = false,
+  searchable = false,
 }: Props<T>) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const selected = options.find((o) => o.value === value);
+  // Reset the filter each time the sheet opens so a stale query never hides the picked option.
+  const visible = !searchable || query.trim() === ''
+    ? options
+    : options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
     <View style={styles.fieldWrap}>
@@ -61,9 +69,23 @@ export default function SelectDropdown<T extends string>({
       <SlideUpSheet visible={open} onRequestClose={() => setOpen(false)}>
         <View style={styles.sheetHeader}>
           <AppText style={styles.sheetTitle}>{label}</AppText>
+          {searchable ? (
+            <View style={styles.searchWrap}>
+              <Search size={ms(15)} color={neutral.inkSubtle} strokeWidth={2.2} />
+              <TextInput
+                style={styles.searchInput}
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search…"
+                placeholderTextColor={neutral.inkSubtle}
+                accessibilityLabel={`Search ${label}`}
+                autoCorrect={false}
+              />
+            </View>
+          ) : null}
         </View>
         <ScrollView style={styles.sheetList} showsVerticalScrollIndicator={false}>
-          {options.map((option) => {
+          {visible.map((option) => {
             const active = option.value === value;
             return (
               <TouchableOpacity
@@ -84,6 +106,9 @@ export default function SelectDropdown<T extends string>({
               </TouchableOpacity>
             );
           })}
+          {visible.length === 0 ? (
+            <AppText style={styles.emptyText}>No matches</AppText>
+          ) : null}
         </ScrollView>
       </SlideUpSheet>
     </View>
@@ -116,7 +141,19 @@ const styles = StyleSheet.create({
   triggerDisabled: { opacity: 0.5 },
   triggerText: { flex: 1, fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   placeholder: { color: neutral.inkSubtle, fontWeight: '500' },
-  sheetHeader: { alignSelf: 'stretch', paddingBottom: vs(8) },
+  sheetHeader: { alignSelf: 'stretch', paddingBottom: vs(8), gap: vs(8) },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(8),
+    backgroundColor: neutral.surface,
+    borderWidth: 1,
+    borderColor: neutral.border,
+    borderRadius: ms(12),
+    paddingHorizontal: hs(12),
+    minHeight: Math.max(42, vs(42)),
+  },
+  searchInput: { flex: 1, fontSize: ms(14), fontWeight: '600', color: neutral.ink, paddingVertical: 0 },
   sheetTitle: { fontSize: ms(15), fontWeight: '900', color: neutral.ink },
   sheetList: { alignSelf: 'stretch', maxHeight: vs(360) },
   option: {
@@ -131,4 +168,12 @@ const styles = StyleSheet.create({
   optionActive: { backgroundColor: parentRamp.tint, borderRadius: ms(10) },
   optionText: { fontSize: ms(14), fontWeight: '600', color: neutral.inkMuted },
   optionTextActive: { color: parentRamp.base, fontWeight: '800' },
+  emptyText: {
+    alignSelf: 'stretch',
+    textAlign: 'center',
+    paddingVertical: vs(16),
+    fontSize: ms(13),
+    fontWeight: '600',
+    color: neutral.inkSubtle,
+  },
 });

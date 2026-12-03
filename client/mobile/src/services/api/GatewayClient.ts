@@ -22,7 +22,7 @@ import type { StockRow } from '@data/inventory/stock';
 import type { OrderRow } from '@data/checkout/orders';
 import type { ProfileRow, MembershipRow, OrderStatusRow, DetailsTable } from '@data/accounts/profile';
 import type { SduiSection } from '@data/home/sdui';
-import type { DistrictInfo } from '@data/districts';
+import type { DistrictInfo, VerticalKey } from '@data/districts';
 import type { SduiLayoutFetch, SduiScreenLayout } from '@/services/api/sduiLayout';
 import {
   clearSession,
@@ -686,6 +686,8 @@ export interface SellerApplicationVendorInput {
   app: AppBrand;
   /** Optional taxonomy.categories id within the app brand (a Food restaurant's type). */
   categoryId?: string;
+  /** Finer taxonomy row under `categoryId`; must be an active child of it in the same app. */
+  subCategoryId?: string;
   /** Server-owned split percentage; admin may edit per vendor before approval. */
   platformFeePct: number;
   fssaiNumber?: string;
@@ -771,6 +773,10 @@ export interface SellerApplicationVendor {
   rating: number;
   platformFeePct: number;
   sellerCategoryId?: string;
+  sellerSubCategoryId?: string;
+  /** Names resolved server-side from the taxonomy, so the app never re-reads the tree. */
+  sellerCategoryName?: string;
+  sellerSubCategoryName?: string;
   fssaiNumber?: string;
   fssaiCertKey?: string;
   fssaiCertAssetId?: string;
@@ -2264,6 +2270,24 @@ export class GatewayClient {
   async fetchDistricts(stateCode?: string): Promise<DistrictInfo[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DistrictInfo[]>(`/geo/districts${queryString({ state: stateCode })}`);
+  }
+
+  /**
+   * Count one customer landing on a switched-off vertical's home page (`POST
+   * /geo/district-verticals/view`, migration 0178). The gateway re-checks availability instead of
+   * trusting the client: `{recorded:false}` comes back when the vertical is live again. Best effort —
+   * the unavailable notice renders whether or not the count lands.
+   */
+  async recordVerticalUnavailableView(
+    districtCode: string,
+    vertical: VerticalKey,
+  ): Promise<{ recorded: boolean }> {
+    return this.serverOnly(() =>
+      this.http<{ recorded: boolean }>('/geo/district-verticals/view', {
+        method: 'POST',
+        body: JSON.stringify({ districtCode, vertical }),
+      }),
+    );
   }
 
   /**

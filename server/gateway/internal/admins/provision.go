@@ -17,6 +17,8 @@ import (
 // the composition root; admins never imports the sibling portal context, monolith-breakdown.md §2).
 type passwordHasher interface {
 	Hash(password string) (string, error)
+	// Seal keeps the recoverable display copy the superadmin console can reveal (0181).
+	Seal(password string) (string, error)
 }
 
 // ConflictError is a hard duplicate/identity block returned before any row is written. The role/id
@@ -200,7 +202,12 @@ func (p *Provisioner) Create(ctx context.Context, in CreateParams) (CreateResult
 		if err != nil {
 			return CreateResult{}, fmt.Errorf("admins: password hash: %w", err)
 		}
-		loginParams = loginInsert{Hash: hash}
+		// Sealed display copy for the superadmin console's View action (0181).
+		view, err := p.hasher.Seal(in.Password)
+		if err != nil {
+			return CreateResult{}, fmt.Errorf("admins: seal password: %w", err)
+		}
+		loginParams = loginInsert{Hash: hash, View: view}
 	}
 	cred, err := insertDistrictAdminLogin(ctx, tx, in, loginParams)
 	if err != nil {
@@ -325,6 +332,7 @@ func isUniqueViolation(err error) bool {
 // mode. PendingInvite mints the row in invite_status='pending' with a hashed one-time token.
 type loginInsert struct {
 	Hash            string
+	View            string
 	InviteTokenHash string
 	InviteExpiresAt *time.Time
 	PendingInvite   bool
@@ -345,11 +353,11 @@ func insertDistrictAdminLogin(ctx context.Context, tx pgx.Tx, in CreateParams, l
 	var inviteStatus string
 	err = tx.QueryRow(ctx, `
 		insert into admins.portal_users
-		  (user_id, email, display_name, password_hash, role, active, must_change, district_code, state_code,
+		  (user_id, email, display_name, password_hash, password_view, role, active, must_change, district_code, state_code,
 		   invite_status, invite_token_hash, invite_expires_at)
-		values ($1,$2,$3,$4,'DISTRICT_ADMIN',true,true,$5,$6,$7,$8,$9)
+		values ($1,$2,$3,$4,nullif($5,''),'DISTRICT_ADMIN',true,true,$6,$7,$8,$9,$10)
 		returning user_id, email, display_name, role, active, must_change, invite_status, created_at`,
-		userID, in.Email, in.Name, li.Hash, nullIfEmpty(in.DistrictCode), nullIfEmpty(in.StateCode),
+		userID, in.Email, in.Name, li.Hash, li.View, nullIfEmpty(in.DistrictCode), nullIfEmpty(in.StateCode),
 		inviteStatusValue(li.PendingInvite), nullableString(li.InviteTokenHash), li.InviteExpiresAt).
 		Scan(&c.ID, &c.Email, &c.Name, &c.Role, &c.Active, &c.MustChange, &inviteStatus, &createdAt)
 	if err != nil {

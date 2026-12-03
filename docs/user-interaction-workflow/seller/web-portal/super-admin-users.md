@@ -11,7 +11,8 @@ and district — even when the customer has never placed an order.
 
 1. The super admin opens **Platform → Users**. The page loads one page of `GET /customers` — every
    provisioned `checkout.users` row with order count, spend, last order and join date, plus the
-   customer's sign-in **phone**, **pincode**, **district** and stable **customer id**.
+   customer's sign-in **phone**, **pincode**, **district** and stable **customer id** — **newest
+   joined first** (`created_at desc, user_id asc`, so the first page is the latest sign-ups).
 2. **Filter.** Pick a **state** (all states from `GET /geo/states`) and optionally a **district**
    (searchable dropdown over `GET /geo/districts`, scoped to the state). The server applies the
    filters; a district admin's token is additionally forced to its own state/district.
@@ -49,7 +50,14 @@ the immutable FK key for orders/payments etc.; the code is never used for joins.
   the state, and stores `state_code`/`district_code`/`pincode` on `checkout.users` (0132).
 - Role scope: a `DISTRICT_ADMIN` is forced to its own `state_code` (and `district_code` when the
   token carries one) server-side; a `SUPER_ADMIN` sees every state.
-- No caching — the directory is auth-scoped and join-heavy (see `caching-cloudflare-valkey.md` §8).
+- Caching (three tiers; `caching-cloudflare-valkey.md` §2+§5): the portal keeps each seen page in
+  memory for **30 s** (SWR: a page visited again within 30 s paints instantly, an older one paints
+  stale and revalidates in the background; single-flight, busted by the freshness bus and refresh).
+  The gateway read-through caches each page in **Valkey** under
+  `faazio:v1:admins:customers:{role}:{scope}:{q-hash}:{limit}:{offset}` (30 s + 120 s stale-while-error),
+  role + scope in the key so no scope ever reads another's page. **Cloudflare edge stays bypassed**
+  (`private, no-store`): the body is PII-bearing and token-scoped, and a URL-keyed edge cache would
+  leak one scope's directory to another.
 
 ## Success / error / empty
 

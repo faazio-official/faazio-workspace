@@ -28,7 +28,7 @@ func (h *Handler) Register(r chi.Router) {
 	})
 	// Admin-only: read a user's behaviour trail (ID-only; closes the monitoring loop).
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Get("/admin/user-trail", h.userTrail)
 	})
 }

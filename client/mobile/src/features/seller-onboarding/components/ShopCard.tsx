@@ -21,6 +21,9 @@ export interface VendorDraft {
   shopAddress: string;
   platformFee: string;
   categoryId: string | null;
+  /** Finer taxonomy row under `categoryId`; cleared whenever the category changes. */
+  subCategoryId: string | null;
+  /** The app's whole category tree (top-level rows plus their children), from one gateway read. */
   categories: Category[];
   categoriesLoading: boolean;
   fssaiNumber: string;
@@ -52,6 +55,7 @@ export function newVendorDraft(app: AppBrand = 'MART'): VendorDraft {
     shopAddress: '',
     platformFee: '10',
     categoryId: null,
+    subCategoryId: null,
     categories: [],
     categoriesLoading: false,
     fssaiNumber: '',
@@ -102,10 +106,18 @@ export default function ShopCard({
   onRemoveShopPhoto,
   onAddAnother,
 }: Props) {
-  const categoryOptions: SelectOption<string>[] = vendor.categories.map((c) => ({
-    value: c.id,
-    label: c.name,
-  }));
+  const categoryOptions: SelectOption<string>[] = vendor.categories
+    .filter((c) => !c.parentId)
+    .map((c) => ({
+      value: c.id,
+      label: c.name,
+    }));
+  const subCategoryOptions: SelectOption<string>[] = vendor.categories
+    .filter((c) => c.parentId && c.parentId === vendor.categoryId)
+    .map((c) => ({
+      value: c.id,
+      label: c.name,
+    }));
   const pinned = vendor.latitude != null && vendor.longitude != null;
   const locationLabel = pinned
     ? vendor.pinnedAddress ||
@@ -156,19 +168,42 @@ export default function ShopCard({
       {vendor.categoriesLoading ? (
         <ActivityIndicator color={parentRamp.base} style={styles.categoryLoader} />
       ) : (
-        <SelectDropdown
-          label={vendor.app === 'FOOD' ? 'Restaurant type' : 'Category'}
+        <>
+          <SelectDropdown
+            label={vendor.app === 'FOOD' ? 'Restaurant type' : 'Category'}
           required
+          searchable
           options={categoryOptions}
           value={vendor.categoryId}
-          onChange={(categoryId) => onChange({ categoryId })}
+          onChange={(categoryId) =>
+            // A sub-category belongs to one parent: changing the category clears any stale pick.
+            onChange({ categoryId, subCategoryId: null })
+          }
           placeholder={
             vendor.categories.length === 0
               ? `Categories unavailable for ${vendor.app}`
-              : 'Select a category'
+              : 'Search and select a category'
           }
           disabled={vendor.categories.length === 0}
         />
+
+        <SelectDropdown
+          label="Sub-category"
+          required
+          searchable
+          options={subCategoryOptions}
+          value={vendor.subCategoryId}
+          onChange={(subCategoryId) => onChange({ subCategoryId })}
+          placeholder={
+            !vendor.categoryId
+              ? 'Pick a category first'
+              : subCategoryOptions.length === 0
+                ? `No sub-categories under this ${vendor.app === 'FOOD' ? 'restaurant type' : 'category'}`
+                : 'Search and select a sub-category'
+          }
+            disabled={subCategoryOptions.length === 0}
+          />
+        </>
       )}
 
       <TextInputField

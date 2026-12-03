@@ -274,10 +274,12 @@ type CustomersPage struct {
 }
 
 // Customers reads one page of the customer projection plus totals, optionally scoped to a state,
-// district and/or search term. The search matches name, phone, user id, customer code and pincode
-// server-side (ILIKE on the trigram indexes) so a zero-spend customer that sorts past the page limit
-// is still findable. The gateway connects as service_role, so it reads the full view; direct
-// Supabase clients are never granted SELECT on it (0017).
+// district and/or search term. Newest-joined first (`created_at desc`, then user_id for a stable
+// page boundary), so the directory opens on the most recent sign-ups. The search matches name,
+// phone, user id, customer code and pincode server-side (ILIKE on the trigram indexes) so a
+// zero-spend customer that sorts past the page limit is still findable. The gateway connects as
+// service_role, so it reads the full view; direct Supabase clients are never granted SELECT on it
+// (0017).
 func (r *Repo) Customers(ctx context.Context, f CustomerFilter) (CustomersPage, error) {
 	if r.pool == nil {
 		return CustomersPage{}, fmt.Errorf("admins: database not configured")
@@ -324,7 +326,7 @@ func (r *Repo) Customers(ctx context.Context, f CustomerFilter) (CustomersPage, 
 		        or user_id ilike '%' || $3 || '%'
 		        or customer_code ilike '%' || $3 || '%'
 		        or pincode ilike '%' || $3 || '%')
-		 order by spend_paisa desc, user_id asc
+		 order by created_at desc, user_id asc
 		 limit $4 offset $5`, stateCode, districtCode, query, f.Limit, f.Offset)
 	if err != nil {
 		return CustomersPage{}, err

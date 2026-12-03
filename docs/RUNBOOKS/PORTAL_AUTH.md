@@ -167,7 +167,10 @@ them (the district drill-down opens the same drawer with the district fixed). Pe
 
 - **Send invite** (default, `inviteMode`): the server mints the login as `invite_status='pending'` with
   a 7-day single-use token (only its SHA-256 hash is stored) and returns the raw token once — the page
-  shows a copyable `/accept-invite/admin?token=…` link. The invitee sets their own password there,
+  shows a copyable `/accept-invite/admin?token=…` link and — when SMTP is configured — also **emails
+  it** (nodemailer from the portal deployment, see `docs/architecture/web-portal.md`
+  "Transactional email"; the gateway posts the facts to `/api/internal/email/district-admin-invite`).
+  Without SMTP the link stays copy-only and the UI says email is unavailable. The invitee sets their own password there,
   which activates the login (`invite_status='active'`, `must_change=false`). A pending login cannot
   sign in (`invalid_credentials`). **New invite link** on a pending row rotates the token
   (`POST /district-admins/{id}/resend-invite`), which is also the recovery path for an expired invite.
@@ -347,4 +350,12 @@ entity id = user id, `after = {result, ipHash}` — never a password or token):
 `PORTAL_REFRESH_GRACE` (replay inside the reuse window — expected under concurrent refresh),
 `PORTAL_REFRESH_EXPIRED` (idle or absolute-cap hit), `PORTAL_REFRESH_REUSE` (replay after grace —
 theft signal), `PORTAL_LOGOUT`, `PORTAL_PASSWORD_CHANGE`, `PORTAL_USER_CREATE`,
-`PORTAL_USER_UPDATE`, `PORTAL_USER_PASSWORD_RESET`.
+`PORTAL_USER_UPDATE`, `PORTAL_USER_PASSWORD_RESET`, `PORTAL_USER_PASSWORD_VIEW` (a superadmin
+revealed a sealed password — the log holds actor, role and IP hash only, never the password).
+
+Migration `0181` adds `admins.portal_users.password_view`, the sealed copy **View** reveals: AES-256-GCM
+under a key derived from `PORTAL_PEPPER`. It is written only when a superadmin issues the password
+(credential create, reset, approval mint, district-admin create/grant) and cleared the moment the
+holder sets their own. Rotating `PORTAL_PEPPER` makes old copies unreadable — **View** then answers
+500 `credentials_password_open`; a **Reset** re-seals. `password_hash` (Argon2id) stays the only
+sign-in authority.

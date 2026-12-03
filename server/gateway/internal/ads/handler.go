@@ -56,7 +56,7 @@ func (h *Handler) Register(r chi.Router) {
 
 	// Moderation / platform control: legacy takedown, rate writes and the all-seller board.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Put("/ads/slots/{id}", h.setStatus)
 		g.Put("/ads/rate-card", h.setRate)
 		g.Get("/ads/admin/overview", h.adminOverview)

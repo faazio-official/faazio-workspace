@@ -19,9 +19,15 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
 1. Applicant enters account fields (owner name, PAN, optional GSTIN) and one shop entry
    (app, category, per-store fee, FSSAI or drug licence, own pin, optional masked
    bank override, and **at least one shop-front photo**, up to five).
-   The **category** (Mart / Food / Pharma) is a required choice: the chips start with nothing
-   selected, and **Next** refuses with *"Choose a category — Mart, Food or Pharma."* until the
-   merchant picks one (a restored draft keeps its saved choice).
+   The **category** (Mart / Food / Pharma) is a required searchable dropdown — the app brand, then
+   its tree — and a required **Sub-category** dropdown sitting directly below it lists only that
+   category's active children (one real `/categories` read per app; it stays disabled with an honest
+   placeholder while the tree cannot be read). **Next** refuses with *"Choose a category — Mart,
+   Food or Pharma."* / *"Pick the shop's sub-category."* until both are picked, and changing the app or the
+   category clears the sub-category pick (a restored draft keeps its saved choices).
+   The pinned shop location is stored as the **full reverse-geocoded address** the pin resolves to,
+   which is what the merchant's application, the under-review card and the admin review page show —
+   no map lookup is repeated on the admin side.
    The **shop number** is a single field like the fields around it: the `+91` dial code is plain
    inline text at the start of the value line (no separate box or control), followed by the 10
    national digits — the field strips non-digits and caps at 10. A **Same as owner number** tick below it mirrors the owner number into the shop
@@ -232,13 +238,12 @@ in the merchant's own order, so a reviewer checks the application the way it was
    details**), shop name and shop address, plus OTP-verified ("Not recorded" until an operator records
    one, since `0158`) and terms-accepted timestamps. Its own
    **Edit** writes owner name, phone and address (an address change re-enters review).
-2. **2 · Owner PAN & licence** — owner PAN (masked until revealed), GSTIN (checksum-validated), the
-   category licence number and contract tier, and, inside the same block, **Documents on file**: every
+2. **2 · Owner PAN, licence & payout** — owner PAN (masked until revealed), GSTIN (checksum-validated), the
+   category licence number and contract tier, then, inside the same block, **Documents on file**: every
    KYC document with **View**, **Verify** and **Request** (re-upload), plus request buttons for the
    missing document types. **View** opens the file in an in-page preview dialog (image or PDF embed)
-   instead of a new tab.
-3. **2 · Payout account** — beneficiary, bank name, masked account number and IFSC with its own
-   **Edit**; a corrected IFSC clears a compliance block on save.
+   instead of a new tab. The block closes with the **Payout account** — beneficiary, bank name, masked
+   account number and IFSC with its own **Edit**; a corrected IFSC clears a compliance block on save.
 
 Each block shows labelled 12px labels over 14px values, two columns on desktop and one on phones. The
 shop itself renders inside block 1 as its own card with live/paused state, address, phone, hours,

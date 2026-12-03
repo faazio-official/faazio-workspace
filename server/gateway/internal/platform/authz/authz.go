@@ -1,0 +1,192 @@
+// Package authz is the single route → capability map for the partner portal's admin surface (0179).
+//
+// Why a map and not per-handler checks: the portal had ~70 admin routes authorized by role alone.
+// Security review showed a role check cannot express "this super sub admin may read catalog but not
+// delete it", and a per-handler retrofit drifts the moment a route is added. The map is checked by
+// auth.Require for every request (so a missing capability is a hard 403), and
+// TestAdminRouteCapabilityCoverage walks the real router and fails the build when a route exists
+// without a map entry. Adding an admin route therefore requires naming its capability.
+//
+// Keys are "METHOD /route/pattern", exactly as chi reports them (RoutePattern()).
+package authz
+
+// Lookup returns the capability a route requires and whether the route is in the map.
+func Lookup(method, pattern string) (string, bool) {
+	c, ok := routes[method+" "+pattern]
+	return c, ok
+}
+
+// Size reports the number of mapped routes (the coverage test asserts it is non-trivial).
+func Size() int { return len(routes) }
+
+// Routes returns a copy of the map (tests and documentation generation).
+func Routes() map[string]string {
+	out := make(map[string]string, len(routes))
+	for k, v := range routes {
+		out[k] = v
+	}
+	return out
+}
+
+// routes is built once at init from the compact table below; grouping by capability keeps the
+// intent readable and the diff small when a route moves.
+var routes = build()
+
+func build() map[string]string {
+	m := map[string]string{}
+	add := func(capability string, keys ...string) {
+		for _, k := range keys {
+			if _, dup := m[k]; dup {
+				panic("authz: duplicate route " + k)
+			}
+			m[k] = capability
+		}
+	}
+
+	add("appConfig.read", "GET /admin/app-config")
+	add("appConfig.manage", "PUT /admin/app-config/{key}", "DELETE /admin/app-config/{key}")
+
+	add("districts.read", "GET /admin/districts", "GET /admin/districts/trash")
+	add("districts.manage",
+		"POST /admin/districts", "PUT /admin/districts/{code}", "DELETE /admin/districts/{code}",
+		"DELETE /admin/districts/{code}/permanent", "POST /admin/districts/{code}/restore",
+		"PATCH /admin/districts/{code}/toggle", "GET /admin/district-verticals/views")
+
+	add("districtAdmins.read", "GET /district-admins")
+	add("districtAdmins.manage",
+		"POST /district-admins", "PUT /district-admins/{id}", "DELETE /district-admins/{id}",
+		"POST /district-admins/{id}/resend-invite")
+
+	add("stateAdmins.manage", "GET /state-admins", "POST /state-admins", "PUT /state-admins/{id}",
+		"DELETE /state-admins/{id}")
+
+	add("audit.read", "GET /audit-logs")
+	add("audit.purge", "POST /audit-logs/purge")
+
+	add("portalUsers.read", "GET /admin/portal-users", "GET /admin/portal-users/trash")
+	add("portalUsers.manage",
+		"POST /admin/portal-users", "PUT /admin/portal-users/{id}", "DELETE /admin/portal-users/{id}",
+		"POST /admin/portal-users/{id}/restore", "PUT /admin/portal-users/{id}/password",
+		"GET /admin/portal-users/{id}/password")
+
+	add("alerts.read", "GET /admin/alerts")
+	add("alerts.manage", "POST /admin/alerts/{alertID}/ack")
+
+	add("catalog.read",
+		"GET /admin/categories", "GET /admin/categories/trash", "GET /admin/categories/{id}/attribute-groups",
+		"GET /admin/food-master")
+	add("categories.manage",
+		"PUT /admin/categories/rail-layout", "PUT /admin/categories/{id}/attribute-groups")
+	add("storefronts.manage", "PUT /admin/seller-stores/{id}/customer-visibility")
+
+	add("riders.read", "GET /admin/delivery-boys", "GET /admin/delivery-boys/{id}/location")
+	add("riders.blacklist", "PUT /delivery/boys/{id}/blacklist")
+
+	add("orders.read", "GET /admin/orders", "GET /admin/orders/{orderID}", "GET /admin/district/orders")
+	add("orders.manage", "PUT /admin/orders/{orderID}/status")
+
+	add("delivery.read",
+		"GET /admin/delivery/orders", "GET /admin/delivery/orders/{orderId}",
+		"GET /admin/delivery/orders/{orderId}/riders")
+	add("delivery.dispatch",
+		"POST /admin/delivery/orders/{orderId}/allocate", "POST /admin/delivery/orders/{orderId}/manual-fare",
+		"PUT /admin/delivery/orders/{orderId}/payout-mode")
+
+	add("deliveryPayouts.read", "GET /admin/delivery/payouts")
+	add("deliveryPayouts.markPaid", "POST /admin/delivery/payouts/{orderId}/mark-paid")
+
+	add("payouts.read",
+		"GET /admin/seller/payouts", "GET /admin/seller/payout-invoices/{payoutId}")
+	add("payouts.markPaid", "POST /admin/seller/payouts/{sellerId}/mark-paid")
+
+	add("sellers.read", "GET /admin/sellers/{id}/ledger")
+	add("sellers.activity.read", "GET /admin/seller-activity")
+
+	add("festival.read", "GET /admin/festival/calendar")
+	add("festival.manage", "POST /admin/festival/calendar", "DELETE /admin/festival/calendar/{id}")
+
+	add("sdui.read",
+		"GET /admin/sdui/home", "GET /admin/sdui/layouts", "GET /admin/sdui/versions",
+		"GET /admin/sdui/districts")
+	add("sdui.manage",
+		"PUT /admin/sdui/home", "POST /admin/sdui/layouts/publish", "POST /admin/sdui/layouts/rollback",
+		"POST /admin/sdui/media", "POST /admin/sdui/media/upload-url")
+
+	add("tax.read",
+		"GET /admin/tax/gst-rate-categories", "GET /admin/tax/category-gst-rates",
+		"GET /admin/tax/order-pricing")
+	add("tax.manage",
+		"POST /admin/tax/gst-rate-categories", "PUT /admin/tax/gst-rate-categories/{id}",
+		"DELETE /admin/tax/gst-rate-categories/{id}", "PUT /admin/tax/category-gst-rates/{id}",
+		"PUT /admin/tax/order-pricing")
+
+	add("weather.read", "GET /admin/weather/usage")
+	add("weather.manage", "PUT /admin/weather/override")
+
+	add("notifications.manage", "GET /admin/notifications")
+	add("productViews.read", "GET /admin/product-views")
+	add("userTrail.read", "GET /admin/user-trail")
+
+	// 0179 hierarchy + approvals queue.
+	add("portalUsers.read", "GET /admin/hierarchy/admins", "GET /admin/hierarchy/admins/{id}",
+		"GET /admin/hierarchy/capabilities")
+	add("portalUsers.manage",
+		"POST /admin/hierarchy/admins", "PATCH /admin/hierarchy/admins/{id}",
+		"DELETE /admin/hierarchy/admins/{id}")
+	add("audit.read", "GET /admin/hierarchy/admins/{id}/history")
+	add("approvals.read", "GET /admin/approvals/", "GET /admin/approvals/actions")
+	add("approvals.decide", "POST /admin/approvals/{id}/decide")
+	add("approvals.read", "POST /admin/approvals/")
+
+	// Admin console routes that live outside /admin. They were role-gated only (StateAdmin/SuperAdmin),
+	// which locked out every delegated role; auth.Require now enforces the capability map on them.
+	add("customers.read", "GET /customers")
+
+	add("analytics.read", "GET /analytics/series", "GET /analytics/ranks")
+	add("ads.read", "GET /ads/slots", "GET /ads/slots/{id}", "GET /ads/orders", "GET /ads/rate-card")
+	add("ads.manage", "PUT /ads/slots/{id}", "PUT /ads/rate-card", "GET /ads/admin/overview")
+
+	add("categories.manage",
+		"POST /categories", "PUT /categories/{id}", "PATCH /categories/{id}/toggle",
+		"DELETE /categories/{id}", "POST /categories/{id}/restore")
+	add("catalog.delete", "DELETE /categories/{id}/permanent")
+
+	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
+	add("notifications.manage", "POST /notifications/drain")
+	add("appConfig.manage", "PUT /app-config/delivery-upi-qr")
+
+	add("promo.read", "GET /promo/campaigns/{id}", "GET /promo/coupons")
+	add("promo.manage",
+		"PUT /promo/sector-caps", "POST /promo/campaigns", "PUT /promo/campaigns/{id}",
+		"PUT /promo/optins/{id}/status", "POST /promo/coupons", "PUT /promo/coupons/{id}/toggle")
+
+	add("reviews.moderate", "PUT /reviews/{id}/moderate")
+	add("reports.read",
+		"GET /rewards/ledger", "GET /rewards/rates", "GET /rewards/achievers")
+	add("rewards.manage", "PUT /rewards/rates")
+
+	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
+	add("enquiries.read", "GET /seller-inquiries")
+	add("enquiries.manage",
+		"PATCH /seller-inquiries/{id}", "POST /seller-inquiries/{id}/assign",
+		"GET /seller/fee-change-requests")
+
+	add("sellers.read",
+		"GET /sellers", "GET /sellers/{id}", "GET /sellers/{id}/detail", "GET /sellers/{id}/kyc")
+	add("sellers.review",
+		"PATCH /sellers/{id}/status", "POST /sellers/{id}/verify-kyc", "POST /sellers/{id}/verify-doc/{docType}",
+		"POST /sellers/{id}/reject")
+	add("sellers.manage",
+		"POST /sellers/{id}/kyc", "PUT /sellers/{id}/kyc/{docType}",
+		"POST /sellers/{id}/document-requests", "PATCH /sellers/{id}/platform-fee",
+		"PATCH /seller/fee-change-requests/{id}/approve", "PATCH /seller/fee-change-requests/{id}/reject")
+
+	add("support.manage", "PUT /support/tickets/{id}", "PUT /returns/{id}")
+	add("blood.manage", "DELETE /blood-requests/{id}")
+
+	add("payouts.read", "GET /settlements")
+	add("deliveryPayouts.markPaid", "POST /delivery/payouts/{orderId}/settle")
+	add("riders.manage", "PUT /delivery/register/{id}/activate", "PUT /delivery/boys/{id}/suspend")
+
+	return m
+}

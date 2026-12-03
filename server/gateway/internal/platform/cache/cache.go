@@ -78,6 +78,13 @@ func Favourites(userID string) string { return fmt.Sprintf("faazio:v1:favourites
 func Rewards(userID string) string    { return fmt.Sprintf("faazio:v1:rewards:view:%s", userID) }
 func BloodRequests(key string) string { return fmt.Sprintf("faazio:v1:blood:requests:%s", key) }
 
+// AdminCustomers is one page of the admin customer directory. key is built by the handler from the
+// caller's role, resolved state/district scope, search term and page window — all of it, so two
+// different scopes never share a cached page.
+func AdminCustomers(key string) string {
+	return fmt.Sprintf("faazio:v1:admins:customers:%s", key)
+}
+
 // BloodPostRate is the per-user daily counter for public blood-request posts. A post fans out a
 // push to matching donors, so this cap is what stops one account amplifying notifications.
 func BloodPostRate(userID, day string) string {
@@ -185,6 +192,7 @@ func MediaAsset(id string) string    { return fmt.Sprintf("faazio:v1:media:asset
 func PromoPublicCoupons(app, state string) string {
 	return fmt.Sprintf("faazio:v1:promo:coupons:public:%s:%s", app, state)
 }
+
 // AdsLive caches the anon-visible LIVE ad projection per placement and shopper district
 // (empty district = unknown location; migration 0165).
 func AdsLive(placement, district string) string {
@@ -309,6 +317,16 @@ const (
 
 	// TTLNotifications bounds the auth-scoped notification inbox (mutable; invalidated on enqueue).
 	TTLNotifications = 30 * time.Second
+
+	// TTLAdminCustomers bounds one page of the admin customer directory (portal /admin/super/users).
+	// Auth-scoped and PII-bearing: the key carries the caller's role + resolved scope, so a scoped
+	// admin never reads a super-admin page. Short TTL: a new sign-up must reach the top of the list
+	// within half a minute, and there is no registration purge hook to invalidate on.
+	TTLAdminCustomers = 30 * time.Second
+
+	// TTLAdminCustomersStale is the stale-while-revalidate window behind TTLAdminCustomers: a
+	// lapse serves the last page while one refresh runs, and the page survives a brief DB blip.
+	TTLAdminCustomersStale = 120 * time.Second
 
 	// TTLBloodRequests bounds the public (redacted) blood-requests board; auth callers bypass it.
 	TTLBloodRequests = 60 * time.Second

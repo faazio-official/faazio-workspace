@@ -94,7 +94,7 @@ function PlatformUsers() {
     <div className="space-y-4">
       <PageHeader
         title="Users"
-        description="Platform-wide customer directory — filter by state and district, and find any customer by phone, customer id or pincode. Read-only."
+        description="Platform-wide customer directory, newest sign-ups first — filter by state and district, and find any customer by phone, customer id or pincode. Read-only."
       />
 
       <SectionCard bodyClassName="p-0">

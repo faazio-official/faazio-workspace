@@ -49,7 +49,7 @@ func (h *Handler) Register(r chi.Router) {
 	})
 	// Admin-only management.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Put("/promo/sector-caps", h.setCap)
 		g.Get("/promo/campaigns/{id}", h.getCampaign)
 		g.Post("/promo/campaigns", h.createCampaign)

@@ -9,7 +9,7 @@ import { useHydrated } from "@/lib/hooks/useHydrated";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { OfflineState } from "@/components/patterns/OfflineState";
-import { homeFor, ROLE_LABEL } from "@/lib/auth/permissions";
+import { homeFor, ROLE_LABEL, can, type Capability } from "@/lib/auth/permissions";
 import { restoreSession, signOut } from "@/lib/api";
 import {
   isBlockedInNativeSellerApp,
@@ -17,7 +17,16 @@ import {
   isSellerScopedPath,
 } from "@/lib/appContext";
 
-export function RoleGate({ allow, children }: { allow: Role[]; children: ReactNode }) {
+export function RoleGate({
+  allow,
+  capability,
+  children,
+}: {
+  allow: Role[];
+  /** The console's entry capability: a delegated role holding it enters without being listed. */
+  capability?: Capability;
+  children: ReactNode;
+}) {
   const hydrated = useHydrated();
   const session = useSession();
   const status = useSessionStatus();
@@ -98,7 +107,7 @@ export function RoleGate({ allow, children }: { allow: Role[]; children: ReactNo
     );
   }
 
-  if (!allow.includes(session.role)) {
+  if (!allow.includes(session.role) && !(capability && can(session, capability))) {
     return (
       <Denied
         title="Not your workspace"

@@ -46,6 +46,27 @@ if (cdn.endsWith("/assets")) {
     "NEXT_PUBLIC_MEDIA_CDN_BASE points at the gateway /assets path — leave it empty unless a real CDN custom domain exists.",
   );
 }
+// Aliases: the deployment uses SMTP_USERNAME/SMTP_PASSWORD/SMTP_SENDER; SMTP_USER/SMTP_PASS/SMTP_FROM
+// still resolve at runtime. `envAliases[k]` lists every key that satisfies field `k`.
+const envAliases = {
+  SMTP_HOST: ["SMTP_HOST"],
+  SMTP_USERNAME: ["SMTP_USERNAME", "SMTP_USER"],
+  SMTP_PASSWORD: ["SMTP_PASSWORD", "SMTP_PASS"],
+  SMTP_SENDER: ["SMTP_SENDER", "SMTP_FROM"],
+};
+const smtpKeys = Object.keys(envAliases);
+const smtpSet = smtpKeys.filter((key) => envAliases[key].some((name) => (env[name] ?? "").trim()));
+if (smtpSet.length > 0 && smtpSet.length < smtpKeys.length) {
+  warnings.push(
+    `Invite email SMTP is partial (${smtpSet.join(", ")} set; need all of ${smtpKeys.join(", ")}) — /api/internal/email/district-admin-invite returns 503 smtp_unconfigured.`,
+  );
+}
+const inviteSecret = (env.OTP_EMAIL_SECRET ?? env.PORTAL_EMAIL_SECRET ?? "").trim();
+if (smtpSet.length === smtpKeys.length && !inviteSecret) {
+  warnings.push(
+    "OTP_EMAIL_SECRET is unset — the gateway cannot authenticate to the invite email endpoint, so invites fall back to the copyable link.",
+  );
+}
 if (!hasLocal && /^https:\/\//.test(gateway)) {
   warnings.push(
     "No .env.local — copy .env.example to .env.local and use http://localhost:8080 for local dev; keep https://api.faazio.com for prod preview only (and redeploy after changing it).",

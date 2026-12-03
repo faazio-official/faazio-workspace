@@ -13,6 +13,11 @@ interface PortalUser {
   districtCode?: string;
   stateCode?: string;
   subRole?: "STAFF" | "VIEWER";
+  capabilities?: string[];
+  scopeDistricts?: string[];
+  parentUserId?: string;
+  delegationFlags?: Record<string, boolean>;
+  grantExpiresAt?: string;
 }
 
 interface PortalResponse {
@@ -87,6 +92,11 @@ function toAuthUser(user: PortalUser): AuthUser {
     districtCode: user.districtCode,
     stateCode: user.stateCode,
     subRole: user.subRole,
+    capabilities: user.capabilities,
+    scopeDistricts: user.scopeDistricts,
+    parentUserId: user.parentUserId,
+    delegationFlags: user.delegationFlags,
+    grantExpiresAt: user.grantExpiresAt,
   };
 }
 

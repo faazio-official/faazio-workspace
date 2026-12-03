@@ -92,7 +92,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/media/private/{id}", h.privateURL)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Put("/media/{id}/status", h.setStatus)
 		g.Delete("/media/{id}", h.remove)
 		// Manual GC trigger: reclaims one batch of orphaned DRAFT assets (503 when GC unconfigured).

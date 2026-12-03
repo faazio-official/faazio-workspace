@@ -2,7 +2,18 @@
 // money = integer paisa, ids = stable slugs, enums UPPERCASE, timestamps ISO.
 
 export type Sector = "MART" | "FOOD" | "PHARMA";
-export type Role = "SELLER" | "DISTRICT_ADMIN" | "SUPER_ADMIN";
+/**
+ * Portal roles. SUPER_SUB_ADMIN / SUPER_ZONAL_ADMIN / DISTRICT_SUB_ADMIN are the delegated hierarchy
+ * roles added by migration 0179; STATE_ADMIN is the legacy state-scoped login.
+ */
+export type Role =
+  | "SELLER"
+  | "STATE_ADMIN"
+  | "DISTRICT_ADMIN"
+  | "DISTRICT_SUB_ADMIN"
+  | "SUPER_ZONAL_ADMIN"
+  | "SUPER_SUB_ADMIN"
+  | "SUPER_ADMIN";
 
 export type SellerStatus =
   | "INQUIRY"
@@ -54,6 +65,16 @@ export interface AuthUser {
   sellerId?: string | undefined; // seller_id
   /** Seller sub-user role; empty/undefined for the owner and admins. */
   subRole?: SubUserRole | undefined;
+  /** 0179: effective capabilities (role baseline + live grant), sent by the gateway session DTO. */
+  capabilities?: string[] | undefined;
+  /** 0179: districts a SUPER_ZONAL_ADMIN is limited to. */
+  scopeDistricts?: string[] | undefined;
+  /** 0179: the district admin that created this delegated login. */
+  parentUserId?: string | undefined;
+  /** 0179: owner-set delegation policy on a district admin. */
+  delegationFlags?: Record<string, boolean> | undefined;
+  /** 0179: grant expiry (ISO); an expired grant keeps the role baseline only. */
+  grantExpiresAt?: string | undefined;
 }
 
 /** sellers.sellers */
@@ -216,6 +237,10 @@ export interface SellerVendorRecord {
   isLive: boolean;
   platformFeePct: number;
   sellerCategoryId?: string | undefined;
+  sellerSubCategoryId?: string | undefined;
+  /** Names resolved from taxonomy.categories on the gateway read (never re-derived client-side). */
+  sellerCategoryName?: string | undefined;
+  sellerSubCategoryName?: string | undefined;
   fssaiNumber?: string | undefined;
   fssaiCertKey?: string | undefined;
   fssaiCertAssetId?: string | undefined;

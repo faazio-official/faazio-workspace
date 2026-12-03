@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Copy, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
@@ -38,6 +38,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
   Table,
   TableBody,
   TableCell,
@@ -56,6 +65,7 @@ import {
   listPortalCredentials,
   resetPortalCredentialPassword,
   restorePortalCredential,
+  revealPortalCredentialPassword,
   setPortalCredentialActive,
   districtAdminConflictMessage,
   type CreatePortalCredentialInput,
@@ -125,6 +135,11 @@ function CredentialsPage() {
   const [resetForceChange, setResetForceChange] = useState(true);
   const [deleting, setDeleting] = useState<PortalCredential | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
+  const [viewing, setViewing] = useState<PortalCredential | null>(null);
+  const [viewPassword, setViewPassword] = useState<string | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewRevealed, setViewRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -312,7 +327,7 @@ function CredentialsPage() {
       setNewPassword("");
       toast.success(
         mustChange
-          ? "Temporary password set — share it once."
+          ? "Temporary password set — copy it now or view it again from the row."
           : "Password updated — sessions were revoked.",
       );
     } catch (err) {
@@ -321,6 +336,40 @@ function CredentialsPage() {
       });
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Show the password this console issued for a credential (0181). The gateway seals a copy at
+   * issue time; a password the holder set themselves is never stored, so that case explains itself
+   * and offers a reset instead. */
+  async function openView(c: PortalCredential) {
+    setViewing(c);
+    setViewPassword(null);
+    setViewError(null);
+    setViewLoading(true);
+    setViewRevealed(false);
+    try {
+      setViewPassword(await revealPortalCredentialPassword(c.id));
+    } catch (err) {
+      setViewError(
+        err instanceof ApiError && err.code === "password_unavailable"
+          ? "This password was set by the holder or issued before passwords were archived, so it cannot be shown. Reset it to issue one you can view."
+          : err instanceof Error
+            ? err.message
+            : "Could not read the password.",
+      );
+    } finally {
+      setViewLoading(false);
+    }
+  }
+
+  async function copyViewPassword() {
+    if (!viewPassword) return;
+    try {
+      await navigator.clipboard.writeText(viewPassword);
+      toast.success("Password copied");
+    } catch {
+      toast.error("Could not copy — select the password and copy it manually.");
     }
   }
 
@@ -580,6 +629,14 @@ function CredentialsPage() {
                           size="sm"
                           variant="outline"
                           className="gap-1.5"
+                          onClick={() => void openView(c)}
+                        >
+                          <Eye className="size-3.5" /> View
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5"
                           onClick={() => {
                             setResetting(c);
                             setNewPassword(generatePassword());
@@ -741,7 +798,8 @@ function CredentialsPage() {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                At least {MIN_PASSWORD} characters. Copy it now; it is not shown again.
+                At least {MIN_PASSWORD} characters. You can view or copy this password again from
+                the credential row.
               </p>
             </div>
             <div className="flex items-start gap-2">
@@ -852,6 +910,81 @@ function CredentialsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={Boolean(viewing)} onOpenChange={(next) => !next && setViewing(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Password for {viewing?.name}</DialogTitle>
+            <DialogDescription>
+              {viewing?.email} · {viewing ? roleLabel(viewing.role) : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            {viewLoading ? (
+              <div className="space-y-2" aria-busy="true" aria-live="polite">
+                <span className="sr-only">Reading the password…</span>
+                <Skeleton className="h-11 w-full" />
+                <Skeleton className="h-3 w-2/3" />
+              </div>
+            ) : viewError ? (
+              <div className="space-y-3">
+                <p className="rounded-md border border-border bg-muted/50 p-3 text-[13px] text-muted-foreground">
+                  {viewError}
+                </p>
+                <Button
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => {
+                    const target = viewing;
+                    setViewing(null);
+                    if (target) {
+                      setResetting(target);
+                      setNewPassword(generatePassword());
+                      setResetForceChange(target.role !== "SUPER_ADMIN");
+                    }
+                  }}
+                >
+                  <KeyRound className="size-4" /> Reset to issue a viewable password
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-2">
+                  <span className="num min-w-0 flex-1 break-all px-1 text-[13px] leading-6">
+                    {viewRevealed ? viewPassword : "•".repeat(12)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={viewRevealed ? "Hide password" : "Show password"}
+                    aria-pressed={viewRevealed}
+                    onClick={() => setViewRevealed((v) => !v)}
+                  >
+                    {viewRevealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Copy password"
+                    onClick={() => void copyViewPassword()}
+                  >
+                    <Copy className="size-4" />
+                  </Button>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Issued by a superadmin and stored encrypted. A password the holder sets themselves
+                  is never stored, so it cannot be shown here.
+                </p>
+              </>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setViewing(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

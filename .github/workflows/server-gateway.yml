@@ -88,3 +88,8 @@ jobs:
 
       - name: Boundary lint
         run: go run ./tools/importlint
+
+      - name: Admin route capability gate
+        # Phase-3 hard gate: every admin route must name a capability in internal/platform/authz,
+        # and every mapped route must still exist on the router. Fails the build otherwise.
+        run: go test ./internal/server -run TestAdminRouteCapabilityCoverage -count=1 -v

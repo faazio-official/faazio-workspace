@@ -53,7 +53,34 @@ type PickerDistrict struct {
 	StateCode    string   `json:"stateCode"`
 	Latitude     *float64 `json:"latitude,omitempty"`
 	Longitude    *float64 `json:"longitude,omitempty"`
+	// Verticals is which storefronts (Mart/Food/Pharma) the district admin roster keeps live here
+	// (0178): a vertical is live when at least one active district admin for the district holds it, and
+	// on by default while the district has no active admin. The customer app shows the unavailable
+	// notice on a switched-off sub-app's home page.
+	Verticals Verticals `json:"verticals"`
 }
+
+// Verticals is per-vertical district availability, derived from admins.district_admins' 0130 scope.
+type Verticals struct {
+	Mart   bool `json:"mart"`
+	Food   bool `json:"food"`
+	Pharma bool `json:"pharma"`
+}
+
+// VerticalViewCount is a grouped visitors/visits count for one switched-off vertical in one district.
+// It exists only while the vertical is unavailable — the rows are deleted when the vertical comes
+// back on, so the next switch-off starts from zero.
+type VerticalViewCount struct {
+	DistrictCode string `json:"districtCode"`
+	Vertical     string `json:"vertical"`
+	// Viewers is distinct signed-in accounts that saw the unavailable page; Views is total page loads.
+	Viewers      int    `json:"viewers"`
+	Views        int    `json:"views"`
+	LastViewedAt string `json:"lastViewedAt"`
+}
+
+// ErrBadVertical is returned for a vertical outside mart/food/pharma.
+var ErrBadVertical = errors.New("districts: unknown vertical")
 
 // Input is a create/update payload. Code is only read on create — it is the primary key, so an
 // update addresses the row by its code and never rewrites it.
@@ -105,11 +132,18 @@ func (r *Repo) List(ctx context.Context, stateCode string) ([]PickerDistrict, er
 		return nil, fmt.Errorf("districts: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, `
-		select district_code as "districtCode", district_name as "name", state_code::text as "stateCode",
-		       latitude, longitude
-		  from admins.district_master
-		 where is_active and deleted_at is null and ($1 = '' or state_code = $1)
-		 order by (state_code <> 'TN'), state_code, district_name`, stateCode)
+		select dm.district_code as "districtCode", dm.district_name as "name",
+		       dm.state_code::text as "stateCode", dm.latitude, dm.longitude,
+		       coalesce(scope.mart, true), coalesce(scope.food, true), coalesce(scope.pharma, true)
+		  from admins.district_master dm
+		  left join lateral (
+		        select bool_or(mart_access) as mart, bool_or(food_access) as food,
+		               bool_or(pharma_access) as pharma
+		          from admins.district_admins a
+		         where a.district_code = dm.district_code and a.active
+		       ) scope on true
+		 where dm.is_active and dm.deleted_at is null and ($1 = '' or dm.state_code = $1)
+		 order by (dm.state_code <> 'TN'), dm.state_code, dm.district_name`, stateCode)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +151,8 @@ func (r *Repo) List(ctx context.Context, stateCode string) ([]PickerDistrict, er
 	out := []PickerDistrict{}
 	for rows.Next() {
 		var d PickerDistrict
-		if err := rows.Scan(&d.DistrictCode, &d.Name, &d.StateCode, &d.Latitude, &d.Longitude); err != nil {
+		if err := rows.Scan(&d.DistrictCode, &d.Name, &d.StateCode, &d.Latitude, &d.Longitude,
+			&d.Verticals.Mart, &d.Verticals.Food, &d.Verticals.Pharma); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

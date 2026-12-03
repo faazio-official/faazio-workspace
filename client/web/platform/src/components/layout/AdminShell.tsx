@@ -17,9 +17,9 @@ import {
   DISTRICT_ADMIN_NAV,
   normalizeNavPath,
   SUPER_ADMIN_NAV,
-} from "@/components/layout/nav";
-import { MobileNavDrawer } from "@/components/layout/MobileNavDrawer";
+} from "@/components/layout/nav";import { MobileNavDrawer } from "@/components/layout/MobileNavDrawer";
 import { SidebarNavGroupLabel, SidebarNavLink } from "@/components/layout/SidebarNavLink";
+import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CommandDialog,
@@ -46,7 +46,7 @@ import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { FaazioWordmark } from "@/components/brand/FaazioWordmark";
 import { ThemeMenu } from "@/components/layout/ThemeToggle";
-import { ROLE_LABEL } from "@/lib/auth/permissions";
+import { ROLE_LABEL, can } from "@/lib/auth/permissions";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 export function AdminShell({
@@ -65,9 +65,18 @@ export function AdminShell({
   const pathname = usePathname();
   const guardNavigation = useConnectivityStore((s) => s.guardNavigation);
 
-  const nav = scope === "DISTRICT" ? DISTRICT_ADMIN_NAV : SUPER_ADMIN_NAV;
+  const fullNav = scope === "DISTRICT" ? DISTRICT_ADMIN_NAV : SUPER_ADMIN_NAV;
+  // 0179: a delegated admin sees only what they can use, and a deep link to anything else is
+  // refused below rather than rendered empty.
+  const nav = useMemo(
+    () => fullNav.filter((item) => !item.capability || can(session, item.capability)),
+    [fullNav, session],
+  );
   const groups = useMemo(() => Array.from(new Set(nav.map((i) => i.group))), [nav]);
   const current = activeNavHref(pathname, nav);
+  const guardHref = activeNavHref(pathname, fullNav);
+  const guardItem = guardHref ? (fullNav.find((i) => normalizeNavPath(i.to) === guardHref) ?? null) : null;
+  const deniedItem = guardItem && !nav.includes(guardItem) ? guardItem : null;
   const closeMobileNav = useCallback(() => setMobileNav(false), []);
 
   useEffect(() => {
@@ -92,7 +101,13 @@ export function AdminShell({
   }, []);
 
   return (
-    <RoleGate allow={scope === "DISTRICT" ? ["DISTRICT_ADMIN", "SUPER_ADMIN"] : ["SUPER_ADMIN"]}>
+    <RoleGate
+      allow={
+        scope === "DISTRICT"
+          ? ["DISTRICT_ADMIN", "DISTRICT_SUB_ADMIN", "STATE_ADMIN", "SUPER_ADMIN"]
+          : ["SUPER_ADMIN", "SUPER_SUB_ADMIN", "SUPER_ZONAL_ADMIN"]
+      }
+    >
       <div className="flex min-h-screen bg-background lg:h-screen lg:overflow-hidden">
         <aside
           className={cn(
@@ -243,7 +258,14 @@ export function AdminShell({
           </header>
           <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 lg:min-h-0 lg:overflow-y-auto lg:px-6">
             <AdminAlertBell />
-            {children}
+            {deniedItem ? (
+              <NoAccess
+                item={deniedItem.label}
+                home={scope === "DISTRICT" ? "/admin/district" : "/admin/super"}
+              />
+            ) : (
+              children
+            )}
           </main>
         </div>
       </div>
@@ -271,5 +293,22 @@ export function AdminShell({
         </CommandList>
       </CommandDialog>
     </RoleGate>
+  );
+}
+
+/** Shown when a signed-in admin opens a page their grant does not include. */
+function NoAccess({ item, home }: { item: string; home: string }) {
+  return (
+    <div className="mx-auto max-w-md py-16 text-center">
+      <ShieldAlert className="mx-auto size-7 text-muted-foreground" />
+      <h1 className="mt-3 text-[15px] font-semibold">No access to {item}</h1>
+      <p className="mt-1 text-[13px] text-muted-foreground">
+        Your permissions do not include this page. Ask the owner, or your district admin, to grant it from
+        Hierarchy.
+      </p>
+      <Button asChild size="sm" variant="outline" className="mt-4">
+        <Link href={home}>Back to overview</Link>
+      </Button>
+    </div>
   );
 }

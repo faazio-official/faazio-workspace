@@ -258,6 +258,17 @@ export async function resetPortalCredentialPassword(
   return { mustChange: res.mustChange ?? true };
 }
 
+/** Superadmin-only: the password this console issued for a credential (create, reset or seller
+ * mint). A password the holder set themselves is never stored, so that case rejects with an
+ * ApiError whose code is `password_unavailable` and the page offers a reset instead. */
+export async function revealPortalCredentialPassword(id: string): Promise<string> {
+  const res = await remote.get<{ password?: string }>(
+    `/admin/portal-users/${encodeURIComponent(id)}/password`,
+  );
+  if (!res.password) throw new Error("No stored password for this credential.");
+  return res.password;
+}
+
 /**
  * Superadmin-only: move a credential to the trash. It stops authenticating immediately and can be
  * restored for 7 days, after which the gateway purges the row for good. Returns the purge instant.
@@ -2681,11 +2692,31 @@ export interface DistrictInfo {
   districtCode: string;
   name: string;
   stateCode: string;
+  /** Which verticals are live in the district (0178). Absent in an older gateway response. */
+  verticals?: { mart: boolean; food: boolean; pharma: boolean };
 }
 
 export async function fetchDistricts(): Promise<DistrictInfo[]> {
   if (!remoteConfigured()) return [];
   return remote.get<DistrictInfo[]>("/geo/districts");
+}
+
+/** One grouped counter from `GET /admin/district-verticals/views` (0178): how many customers were
+ * shown "<Mart|Food|Pharma> from Faazio is not active in your area" in a district. Rows exist only
+ * while the vertical is switched off; turning it back on clears them. */
+export interface DistrictVerticalViewCount {
+  districtCode: string;
+  vertical: "mart" | "food" | "pharma";
+  /** Distinct signed-in customers that saw the unavailable page. */
+  viewers: number;
+  /** Total page loads (a customer reopening the sub-app counts again). */
+  views: number;
+  lastViewedAt: string;
+}
+
+export async function fetchDistrictVerticalViews(): Promise<DistrictVerticalViewCount[]> {
+  if (!remoteConfigured()) return [];
+  return remote.get<DistrictVerticalViewCount[]>("/admin/district-verticals/views");
 }
 
 /** One district row from the SUPER_ADMIN coverage API (`GET /admin/districts`) — every row,
@@ -3240,6 +3271,13 @@ export interface CreateDistrictAdminInput extends DistrictAdminVerticalScope {
   password?: string | undefined;
 }
 
+/** Non-fatal invite-email delivery report (the copyable link is always the fallback). */
+export interface InviteEmailDelivery {
+  sent: boolean;
+  recipient?: string | undefined;
+  error?: string | undefined;
+}
+
 export interface DistrictAdminCreateResult {
   admin: DistrictAdmin;
   credential?: PortalCredential | undefined;
@@ -3247,6 +3285,8 @@ export interface DistrictAdminCreateResult {
   inviteToken?: string | undefined;
   /** When the pending invite link stops working. */
   inviteExpiresAt?: string | undefined;
+  /** Whether the gateway got the invite email sent through the portal's SMTP deployment. */
+  inviteEmail?: InviteEmailDelivery | undefined;
   /** Non-blocking soft notices from the server: a shared phone that already belongs to a seller/roster row. */
   warnings?: string[] | undefined;
 }
@@ -3271,6 +3311,7 @@ export async function createDistrictAdminWithLogin(
     credential?: PortalCredential;
     inviteToken?: string;
     inviteExpiresAt?: string;
+    inviteEmail?: InviteEmailDelivery;
     warnings?: string[];
   }>("/district-admins", {
     name: input.name,
@@ -3296,6 +3337,7 @@ export async function createDistrictAdminWithLogin(
     credential: res.credential,
     inviteToken: res.inviteToken,
     inviteExpiresAt: res.inviteExpiresAt,
+    inviteEmail: res.inviteEmail,
     warnings: res.warnings,
   };
 }
@@ -3306,13 +3348,23 @@ export async function createDistrictAdminWithLogin(
  */
 export async function resendDistrictAdminInvite(
   adminId: string,
-): Promise<{ inviteToken: string; inviteExpiresAt?: string | undefined }> {
+): Promise<{
+  inviteToken: string;
+  inviteExpiresAt?: string | undefined;
+  inviteEmail?: InviteEmailDelivery | undefined;
+}> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
-  const res = await remote.post<{ inviteToken: string; inviteExpiresAt?: string }>(
-    `/district-admins/${encodeURIComponent(adminId)}/resend-invite`,
-  );
+  const res = await remote.post<{
+    inviteToken: string;
+    inviteExpiresAt?: string;
+    inviteEmail?: InviteEmailDelivery;
+  }>(`/district-admins/${encodeURIComponent(adminId)}/resend-invite`);
   audit({ action: "DISTRICT_ADMIN_INVITE_RESEND", entity: "admins.portal_users", entityId: adminId });
-  return { inviteToken: res.inviteToken, inviteExpiresAt: res.inviteExpiresAt };
+  return {
+    inviteToken: res.inviteToken,
+    inviteExpiresAt: res.inviteExpiresAt,
+    inviteEmail: res.inviteEmail,
+  };
 }
 
 export interface IdentityHint {

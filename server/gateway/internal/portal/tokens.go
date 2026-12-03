@@ -57,13 +57,20 @@ type VerticalScope struct {
 	Pharma bool
 }
 
-// MintAccess returns a signed HS256 access JWT and its jti/expiry. A seller login carries
+// MintAccess is the legacy shorthand: no hierarchy grant (role baseline only).
+func (m *Minter) MintAccess(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope) (token, jti string, expiresAt time.Time, err error) {
+	return m.MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole, mustChange, vertical, Grant{})
+}
+
+// MintAccessWithGrant returns a signed HS256 access JWT and its jti/expiry. A seller login carries
 // seller_id; a district-admin login carries district_code plus the parent state_code (legacy
 // state-scoped admins may carry only state_code). A seller sub-user also carries sub_role
 // (STAFF|VIEWER) so the gateway can enforce the read-only / owner-only boundary server-side. The
 // verifier rejects a missing scope. A scoped district admin additionally carries its 0130 vertical
-// flags so every context can enforce them without a DB round-trip.
-func (m *Minter) MintAccess(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope) (token, jti string, expiresAt time.Time, err error) {
+// flags so every context can enforce them without a DB round-trip. A delegated hierarchy login
+// (0179) carries its grant: minted caps, scope districts, parent link, delegation flags, version
+// and expiry — the verifier resolves the effective set, never trusting owner-only keys.
+func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope, grant Grant) (token, jti string, expiresAt time.Time, err error) {
 	if !m.Enabled() {
 		return "", "", time.Time{}, errors.New("portal: jwt secret not configured")
 	}
@@ -93,6 +100,29 @@ func (m *Minter) MintAccess(userID, role, sellerID, districtCode, stateCode, sub
 		claimsMap["mart_access"] = vertical.Mart
 		claimsMap["food_access"] = vertical.Food
 		claimsMap["pharma_access"] = vertical.Pharma
+	}
+	if len(grant.Capabilities) > 0 || len(grant.ScopeDistricts) > 0 || grant.ParentUserID != "" ||
+		grant.GrantVersion > 0 || grant.GrantExpiresAt != nil || len(grant.DelegationFlags) > 0 {
+		// Mint only non-empty grant keys: an absent key means "role baseline" to the verifier, so a
+		// partially-filled grant can never look like a full one.
+		if len(grant.Capabilities) > 0 {
+			claimsMap["caps"] = grant.Capabilities
+		}
+		if len(grant.ScopeDistricts) > 0 {
+			claimsMap["scope_districts"] = grant.ScopeDistricts
+		}
+		if grant.ParentUserID != "" {
+			claimsMap["parent_user_id"] = grant.ParentUserID
+		}
+		if len(grant.DelegationFlags) > 0 {
+			claimsMap["delegation_flags"] = grant.DelegationFlags
+		}
+		if grant.GrantVersion > 0 {
+			claimsMap["grant_version"] = grant.GrantVersion
+		}
+		if grant.GrantExpiresAt != nil {
+			claimsMap["grant_expires_at"] = grant.GrantExpiresAt.Unix()
+		}
 	}
 	claims, _ := json.Marshal(claimsMap)
 	signing := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(claims)

@@ -26,6 +26,7 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 | [architecture/monolith-breakdown.md](./architecture/monolith-breakdown.md) | **Refactor authority**: context → package → schema → scaling-service ownership, boundaries, extraction playbook | Engineers / infra |
 | [architecture/mobile-app.md](./architecture/mobile-app.md) | Deep dive: RN app internals (modules, state, nav, boundaries) | Engineers |
 | [architecture/web-portal.md](./architecture/web-portal.md) | Deep dive: Next.js Partner Portal (routing split, migration decisions, data seam) | Engineers |
+| [architecture/admin-hierarchy.md](./architecture/admin-hierarchy.md) | Authority: roles, capability registry, route map, grants (expiry/limits/scope), approvals, enforcement gate | Engineers |
 | [architecture/data-layer-sdui.md](./architecture/data-layer-sdui.md) | Deep dive: `data/` layer + SDUI path + GatewayClient | Engineers |
 | [architecture/server-gateway-plan.md](./architecture/server-gateway-plan.md) | Deep dive: production monolith + scaling-stage Go Chi microservices plan | Engineers / infra |
 | [architecture/db-schema.md](./architecture/db-schema.md) | Deep dive: production DB schemas + scaling-stage microservice targets (tables, datatypes, sample rows) | Engineers / infra |

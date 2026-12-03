@@ -1,0 +1,161 @@
+"use client";
+// Typed client for the 0179 hierarchy + approvals API. Server shapes live in
+// server/gateway/internal/hierarchy/repo.go and internal/approvals/approvals.go.
+import { remote } from "./http";
+
+export type DelegableRole = "SUPER_SUB_ADMIN" | "SUPER_ZONAL_ADMIN" | "DISTRICT_SUB_ADMIN";
+
+export interface DelegatedAdmin {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: string;
+  districtCode?: string;
+  stateCode?: string;
+  active: boolean;
+  mustChange: boolean;
+  capabilities: string[];
+  effectiveCapabilities: string[];
+  scopeDistricts?: string[];
+  parentUserId?: string;
+  delegationFlags?: Record<string, boolean>;
+  grantVersion: number;
+  grantExpiresAt?: string;
+  grantExpired: boolean;
+  grantLimits?: Record<string, unknown>;
+  grantedBy?: string;
+  createdAt?: string;
+}
+
+export interface CapabilityMeta {
+  key: string;
+  label: string;
+  description: string;
+  scope: string;
+  risk: "normal" | "destructive" | "owner-only";
+  dependsOn?: string[];
+}
+
+export interface HierarchyCatalog {
+  capabilities: CapabilityMeta[];
+  baselines: Record<string, string[]>;
+}
+
+export interface GrantHistoryEntry {
+  changeKind: string;
+  actorUserId: string;
+  actorRole: string;
+  before: unknown;
+  after: unknown;
+  createdAt: string;
+}
+
+export interface CreateAdminInput {
+  email: string;
+  displayName: string;
+  role: DelegableRole;
+  districtCode?: string;
+  districts?: string[];
+  capabilities: string[];
+  limits?: Record<string, unknown>;
+  expiresAt?: string;
+  password?: string;
+}
+
+export interface UpdateAdminPatch {
+  capabilities?: string[];
+  districts?: string[];
+  limits?: Record<string, unknown>;
+  expiresAt?: string | null;
+  active?: boolean;
+  delegation?: Record<string, boolean>;
+}
+
+export async function listAdmins(): Promise<DelegatedAdmin[]> {
+  const res = await remote.get<{ admins: DelegatedAdmin[] }>("/admin/hierarchy/admins");
+  return res.admins ?? [];
+}
+
+export async function getAdmin(id: string): Promise<DelegatedAdmin> {
+  return remote.get<DelegatedAdmin>(`/admin/hierarchy/admins/${encodeURIComponent(id)}`);
+}
+
+export async function createAdmin(input: CreateAdminInput): Promise<DelegatedAdmin> {
+  return remote.post<DelegatedAdmin>("/admin/hierarchy/admins", input);
+}
+
+export async function updateAdmin(id: string, patch: UpdateAdminPatch): Promise<DelegatedAdmin> {
+  return remote.patch<DelegatedAdmin>(`/admin/hierarchy/admins/${encodeURIComponent(id)}`, patch);
+}
+
+export async function deleteAdmin(id: string): Promise<void> {
+  await remote.delete(`/admin/hierarchy/admins/${encodeURIComponent(id)}`);
+}
+
+export async function adminHistory(id: string): Promise<GrantHistoryEntry[]> {
+  const res = await remote.get<{ history: GrantHistoryEntry[] }>(
+    `/admin/hierarchy/admins/${encodeURIComponent(id)}/history`,
+  );
+  return res.history ?? [];
+}
+
+export async function hierarchyCatalog(): Promise<HierarchyCatalog> {
+  return remote.get<HierarchyCatalog>("/admin/hierarchy/capabilities");
+}
+
+/* --------------------------------- approvals ------------------------------ */
+
+export interface ApprovalRequest {
+  approvalId: string;
+  capability: string;
+  action: string;
+  payload: unknown;
+  requesterId: string;
+  requesterRole: string;
+  districtCode?: string;
+  status: "pending" | "approved" | "rejected" | string;
+  deciderId?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+  executedAt?: string;
+  errorMessage?: string;
+  createdAt: string;
+}
+
+export interface ApprovalAction {
+  action: string;
+  capability: string;
+  summary: string;
+  method: string;
+  path: string;
+}
+
+export async function listApprovals(status?: string): Promise<ApprovalRequest[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const res = await remote.get<{ approvals: ApprovalRequest[] }>(`/admin/approvals/${query}`);
+  return res.approvals ?? [];
+}
+
+export async function listApprovalActions(): Promise<ApprovalAction[]> {
+  const res = await remote.get<{ actions: ApprovalAction[] }>("/admin/approvals/actions");
+  return res.actions ?? [];
+}
+
+export async function decideApproval(
+  id: string,
+  decision: "approve" | "reject",
+  note: string,
+): Promise<ApprovalRequest> {
+  return remote.post<ApprovalRequest>(
+    `/admin/approvals/${encodeURIComponent(id)}/decide`,
+    { decision, note },
+  );
+}
+
+export async function raiseApproval(
+  action: string,
+  capability: string,
+  payload: unknown,
+): Promise<ApprovalRequest> {
+  return remote.post<ApprovalRequest>("/admin/approvals", { action, capability, payload });
+}

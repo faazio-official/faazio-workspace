@@ -40,6 +40,8 @@ import { SduiHeroBand, selectHeroWidget, useSduiScreenLayout } from '@/component
 import Button from '@/components/Button';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
+import { useVerticalGate } from '@/hooks/useVerticalGate';
+import { VerticalUnavailablePage } from '@/components/shared/VerticalUnavailablePage';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
 
@@ -53,6 +55,8 @@ export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
   // Lifts the transition gate as soon as the tap-time prefetch settles (cold deep links count ready).
   const foodPrefetchReady = useRoutePrefetchReady(ROUTE_PREFETCH_KEYS.foodFeed);
+  // District switch (0178): the Food vertical can be off for the customer's district.
+  const foodGate = useVerticalGate('food');
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const [activeTab, setActiveTab] = useState<FoodTab>('Home');
   const [searchQuery, setSearchQuery] = useState('');
@@ -306,6 +310,10 @@ export function FoodHomeScreen({ navigation }: Props) {
     sdui.layout,
     sdui.clockOffset,
   ]);
+
+  if (foodGate.blocked) {
+    return <VerticalUnavailablePage vertical="food" onBack={goBack} />;
+  }
 
   if (!feed) {
     return (

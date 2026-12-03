@@ -720,6 +720,22 @@ NEXT_PUBLIC_PRIVACY_URL=        # optional Privacy Policy link on /login (defaul
 and fails the build when `NEXT_PUBLIC_GATEWAY_URL` is unset, so a build can never ship with every
 auth route returning `503 not_configured`.
 
+**Transactional email (district-admin invites).** The gateway cannot open outbound SMTP on Render, so
+it POSTs the invite facts to the portal's server-only route `app/api/internal/email/district-admin-invite`
+(`src/lib/portal/invite-email.ts`), which sends the mail with **nodemailer**. The route fails closed
+(`503 disabled` without `OTP_EMAIL_SECRET`, `503 smtp_unconfigured` without a complete SMTP
+identity), authenticates the gateway with a constant-time compare of the `x-portal-email-key` header,
+rate-limits per admin id, validates the recipient and only lets the invite link point at
+`PORTAL_PUBLIC_URL`. Env (`client/web/platform/.env.example`): `SMTP_HOST`, `SMTP_PORT` (587),
+`SMTP_SECURE` (false = STARTTLS), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER`, `SMTP_REPLY_TO`,
+`OTP_EMAIL_SECRET` (must equal the gateway's `PORTAL_INVITE_EMAIL_SECRET`), `PORTAL_PUBLIC_URL`.
+The runtime also accepts the earlier `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `PORTAL_EMAIL_SECRET`
+names, so an existing deployment keeps working after a rename. `OTP_STORE_DSN` is reserved for the
+email-OTP store — no portal route reads it yet.
+Unset SMTP keeps the copyable-link fallback: the response carries `inviteEmail.error` and the UI says
+email is unavailable. Send from a domain with SPF + DKIM + DMARC and a plain-text + HTML body with a
+listed postal address, or the message lands in spam.
+
 ## Portal auth (gateway-native)
 
 The portal is the only auth mode. There is **no new IdP**: the gateway already owns
@@ -953,7 +969,9 @@ project's Environment Variables for a live deployment.
 Set `NEXT_PUBLIC_GATEWAY_URL` to the gateway origin. Those route handlers run on
 Vercel's Node runtime and call the gateway server-side, so the gateway's
 `ALLOWED_ORIGINS` can stay exact (the browser only ever talks to the portal
-origin). The gateway still needs `PORTAL_JWT_SECRET` + `PORTAL_PEPPER` and
+origin). The invite-mailer env (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`)
+is read at request time and belongs on the same portal project — the key-by-key
+table is in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars". The gateway still needs `PORTAL_JWT_SECRET` + `PORTAL_PEPPER` and
 migrations `0032` + `0033` + `0034` + `0038` applied before the first login (deploy order in
 `docs/RUNBOOKS/PORTAL_AUTH.md`).
 ## Freshness and new deployments

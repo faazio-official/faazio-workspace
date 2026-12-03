@@ -45,7 +45,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/orders/{orderID}/feedback", h.rateOrder)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require)
 		g.Put("/reviews/{id}/moderate", h.moderate)
 	})
 }

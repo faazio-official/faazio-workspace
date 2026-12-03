@@ -15,6 +15,7 @@ import (
 	"github.com/faazio/server/gateway/internal/alerts"
 	"github.com/faazio/server/gateway/internal/analytics"
 	"github.com/faazio/server/gateway/internal/appconfig"
+	"github.com/faazio/server/gateway/internal/approvals"
 	"github.com/faazio/server/gateway/internal/blood"
 	"github.com/faazio/server/gateway/internal/cartstock"
 	"github.com/faazio/server/gateway/internal/catalog"
@@ -27,6 +28,7 @@ import (
 	"github.com/faazio/server/gateway/internal/errorsink"
 	"github.com/faazio/server/gateway/internal/favourites"
 	"github.com/faazio/server/gateway/internal/festival"
+	"github.com/faazio/server/gateway/internal/hierarchy"
 	"github.com/faazio/server/gateway/internal/media"
 	"github.com/faazio/server/gateway/internal/notifications"
 	"github.com/faazio/server/gateway/internal/payouts"
@@ -193,6 +195,10 @@ func NewRouter(d Deps) http.Handler {
 	// Seller sub-users with the VIEWER role are read-only server-side (all contexts, not just
 	// settings); portal credential endpoints stay open so they can rotate their own password.
 	r.Use(auth.EnforceSubUserReadOnly())
+	// Maker–checker (0179): the dual-control routes are parked as approvals here and replayed through
+	// this same router when a second admin approves, so audit/cache side effects stay single-pathed.
+	approvalsStore := approvals.NewStore(d.Pool, approvals.Registry{})
+	r.Use(approvals.NewGate(approvalsStore, r, grantLimits{pool: d.Pool}).Middleware())
 
 	r.Get("/health", healthHandler(d))
 
@@ -239,12 +245,27 @@ func NewRouter(d Deps) http.Handler {
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,
 	}).Register(r)
-	admins.NewHandler(adminsRepo, admins.NewProvisioner(d.Pool, portal.NewHasher(d.Config.PortalPepper)), d.AuditPurger).Register(r)
+	admins.NewHandler(adminsRepo, admins.NewProvisioner(d.Pool, portal.NewHasher(d.Config.PortalPepper)), d.AuditPurger).
+		WithInviteNotifier(admins.NewInviteNotifier(
+			admins.NewPortalInviteMailer(d.Config.PortalInviteEmailURL, d.Config.PortalInviteEmailSecret),
+			d.Config.PortalPublicURL,
+		)).
+		// A roster write can switch a vertical back on for a district; the counters of the pages
+		// customers saw while it was off are dropped then (0178).
+		WithVerticalCoverage(districts.NewRepo(d.Pool)).
+		// The customer directory is read-through cached per (role, scope, search, page) in Valkey.
+		WithCache(d.Cache).
+		Register(r)
 	portal.NewHandler(portalRepo, d.Cache, adminsRepo, d.Config.PortalJWTSecret, d.Config.PortalPepper).Register(r)
 	// Central remote config (0059): public GET /app-config for the mobile apps + SUPER_ADMIN control
 	// plane (GET/PUT/DELETE /admin/app-config). Audited through the admins context.
 	appconfig.NewHandler(appconfigRepo, adminsRepo).Register(r)
 	portalHasher := portal.NewHasher(d.Config.PortalPepper)
+	// Delegated admin hierarchy (0179): super sub admins, super zonal admins and district sub admins.
+	// Grants are minted into the portal token; auth.Require enforces the authz route map.
+	hierarchy.NewHandler(hierarchy.NewRepo(d.Pool, portalHasher)).Register(r)
+	// Maker–checker queue (0179): pending approvals, decision and execution.
+	approvals.NewHandler(approvalsStore).Register(r)
 	sellers.NewHandler(sellersRepo, d.Cache, adminsRepo,
 		portal.NewSellerLoginProvisioner(portalRepo, portalHasher)).
 		WithSubUsers(portal.NewSubUserLoginProvisioner(portalRepo, portalHasher)).

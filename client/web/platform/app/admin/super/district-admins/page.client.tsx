@@ -57,10 +57,14 @@ import {
   resendDistrictAdminInvite,
   updateDistrictAdmin,
 } from "@/lib/api";
-import { usePortalLoading, useSellers, useDistrictAdmins, useDistricts, useStates } from "@/lib/api/hooks";
+import { usePortalLoading, useSellers, useDistrictAdmins, useDistricts, useStates, useDistrictVerticalViews } from "@/lib/api/hooks";
 import { usePortalStore } from "@/lib/api/store";
 import { districtName } from "@/lib/api/reference";
-import { DistrictAdminDrawer, VerticalAccessBadges } from "@/components/admin/DistrictAdminDrawer";
+import {
+  DistrictAdminDrawer,
+  VerticalAccessBadges,
+  type VerticalViewCounts,
+} from "@/components/admin/DistrictAdminDrawer";
 import type { PortalCredential, DistrictAdmin } from "@/data/types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -72,6 +76,26 @@ function DistrictAdminAccounts() {
   const sellers = useSellers();
   const districts = useDistricts();
   const states = useStates();
+  // Live district availability + the unavailable-page counters (0178). Availability is derived from
+  // the district's active admins (at least one keeps the vertical ticked), so a vertical only reads
+  // as switched off when nobody in the district manages it.
+  const unavailableViews = useDistrictVerticalViews();
+  const districtVerticals = useMemo(() => {
+    const map = new Map<string, { mart: boolean; food: boolean; pharma: boolean }>();
+    for (const d of districts) {
+      if (d.verticals) map.set(d.districtCode, d.verticals);
+    }
+    return map;
+  }, [districts]);
+  const verticalViews = useMemo(() => {
+    const map = new Map<string, VerticalViewCounts>();
+    for (const row of unavailableViews.data) {
+      const entry = map.get(row.districtCode) ?? {};
+      entry[row.vertical] = { viewers: row.viewers, views: row.views };
+      map.set(row.districtCode, entry);
+    }
+    return map;
+  }, [unavailableViews.data]);
   const [creds, setCreds] = useState<PortalCredential[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<DistrictAdmin | null>(null);
@@ -180,12 +204,19 @@ function DistrictAdminAccounts() {
   async function handleResend(admin: DistrictAdmin) {
     setResending(admin.adminId);
     try {
-      const { inviteToken } = await resendDistrictAdminInvite(admin.adminId);
+      const { inviteToken, inviteEmail } = await resendDistrictAdminInvite(admin.adminId);
       const link = districtAdminInviteUrl(inviteToken);
-      void navigator.clipboard?.writeText(link);
-      toast.success("New invite link copied", {
-        description: "The previous link no longer works. Send it to the admin.",
-      });
+      if (inviteEmail?.sent) {
+        toast.success("New invite emailed", {
+          description: `Sent to ${inviteEmail.recipient ?? admin.email}. The previous link no longer works.`,
+        });
+        void navigator.clipboard?.writeText(link);
+      } else {
+        void navigator.clipboard?.writeText(link);
+        toast.success("New invite link copied", {
+          description: "The previous link no longer works and email is unavailable. Send it to the admin.",
+        });
+      }
     } catch (err) {
       toast.error("Could not resend the invite", {
         description: err instanceof Error ? err.message : undefined,
@@ -347,6 +378,10 @@ function DistrictAdminAccounts() {
                         martAccess={admin.martAccess}
                         foodAccess={admin.foodAccess}
                         pharmaAccess={admin.pharmaAccess}
+                        districtVerticals={
+                          admin.districtCode ? districtVerticals.get(admin.districtCode) : undefined
+                        }
+                        views={admin.districtCode ? verticalViews.get(admin.districtCode) : undefined}
                       />
                     </TableCell>
                     <TableCell className="num text-[12px]">{formatDate(admin.createdAt)}</TableCell>

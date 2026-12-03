@@ -355,9 +355,8 @@ function SellerReview() {
             onRequest={(docType) => void requestDoc(docType)}
           />
         }
+        payout={<PayoutAccountForm seller={seller} revealed={revealed} busy={busy} onSave={saveBank} />}
       />
-
-      <PayoutAccountForm seller={seller} revealed={revealed} busy={busy} onSave={saveBank} />
 
       {seller.rejectionReason ? (
         <SectionCard title="Last rejection" description="The seller can edit and resubmit.">
@@ -593,19 +592,21 @@ function BusinessAccountForm({
   );
 }
 
-/** Step 2 of the app form, first sheet: the owner's PAN, the category licence and the KYC files. */
+/** Step 2 of the app form: the owner's PAN, licence, KYC files and the payout account, one stacked form. */
 function OwnerPanLicenceForm({
   seller,
   revealed,
   busy,
   onSave,
   documents,
+  payout,
 }: {
   seller: SellerDetail;
   revealed: boolean;
   busy: boolean;
   onSave: (patch: SellerProfilePatch) => Promise<void>;
   documents: React.ReactNode;
+  payout: React.ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ pan: seller.pan, gstin: seller.gstin ?? "" });
@@ -638,8 +639,8 @@ function OwnerPanLicenceForm({
 
   return (
     <SectionCard
-      title="2 · Owner PAN & licence"
-      description="The second form of Sell with us: the owner's PAN, the licence that fits the category, and the documents uploaded with them."
+      title="2 · Owner PAN, licence & payout"
+      description="The second form of Sell with us: the owner's PAN, the licence that fits the category, the documents uploaded with them, and the payout account."
       actions={
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing((v) => !v)}>
           {editing ? "Cancel" : "Edit"}
@@ -689,11 +690,12 @@ function OwnerPanLicenceForm({
       )}
 
       <div className="mt-4 border-t border-border pt-4">{documents}</div>
+      <div className="mt-4 border-t border-border pt-4">{payout}</div>
     </SectionCard>
   );
 }
 
-/** Step 2 of the app form, second sheet: the bank account the shop is paid into. */
+/** The bank account the shop is paid into, shown inside the app's second form. */
 function PayoutAccountForm({
   seller,
   revealed,
@@ -723,14 +725,14 @@ function PayoutAccountForm({
 
   if (!bank) {
     return (
-      <SectionCard
-        title="2 · Payout account"
-        description="The bank account the shop's payouts settle into."
-      >
-        <p className="text-[13px] text-muted-foreground">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          Payout account
+        </p>
+        <p className="mt-1 text-[13px] text-muted-foreground">
           No payout account on record. The merchant adds it in the app; verification is refused until one exists.
         </p>
-      </SectionCard>
+      </div>
     );
   }
 
@@ -755,15 +757,20 @@ function PayoutAccountForm({
   };
 
   return (
-    <SectionCard
-      title="2 · Payout account"
-      description="The bank account the shop's payouts settle into. A corrected IFSC clears a compliance block on save."
-      actions={
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Payout account
+          </p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">
+            The bank account the shop's payouts settle into. A corrected IFSC clears a compliance block on save.
+          </p>
+        </div>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing((v) => !v)}>
           {editing ? "Cancel" : "Edit"}
         </Button>
-      }
-    >
+      </div>
       {editing ? (
         <div className="space-y-3">
           <Field label="Beneficiary name">
@@ -812,7 +819,7 @@ function PayoutAccountForm({
           <Fact label="IFSC" value={bank.ifsc} mono />
         </dl>
       )}
-    </SectionCard>
+    </div>
   );
 }
 

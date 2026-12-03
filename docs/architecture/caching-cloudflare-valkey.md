@@ -63,7 +63,10 @@ the edge). Free-tier allows ~5 rules, so prefixes are combined:
 | `/coupons*`, `/promo/*`, `/ads/live*` | 300 s | 60 s | Public promo content |
 
 **Never edge-cache (Bypass)** `/cart*`, `/orders*`, `/profile*`, `/checkout*`, `/favourites*`,
-`/events`, `/app-config*` — auth-scoped or a live-control value. Also bypass any request bearing an
+`/events`, `/app-config*`, `/admin/customers` — auth-scoped or a live-control value. `/admin/customers`
+(the portal user directory) is PII-bearing and role-scoped per token, so a shared URL-keyed edge cache
+would leak one admin's scope to another; it is cached one tier down instead (Valkey + portal memory).
+Also bypass any request bearing an
 `Authorization` header or returning `Set-Cookie`, plus lat/long-dependent reads
 (`/stores/nearby*`, `/checkout/delivery-fee*`) that must reach the origin.
 
@@ -104,6 +107,7 @@ Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:sdui:
 
 | Endpoint / entity | Valkey TTL | Edge TTL | Invalidation |
 |---|---|---|---|
+| Admin customer directory page (`GET /customers`, portal `/admin/super/users`) | 30 s (+120 s stale-while-error), key `faazio:v1:admins:customers:{role}:{scope}:{q-hash}:{limit}:{offset}` | **bypass** (`private, no-store` — PII, role-scoped per token) | TTL-bounded (30 s); a new sign-up tops page 1 within 30 s; portal memory tier busts on the freshness bus / refresh |
 | SDUI home tree | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump |
 | SDUI Mart projection (`/sdui/mart`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | SDUI Food projection (`/sdui/food`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
@@ -318,7 +322,9 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
   `faazio:v1:geo:districts` key exists (a TTL/purge would add obligations for zero gain). `0127` grew
   the table to 777 rows (all 36 states/UTs, TN+PY active) with a `google_place_id` index, still a
   trivial read. The in-process `geo` snapshot (not Valkey) is the hot cache and is reloaded on every
-  write.
+  write. Since `0178` each row also carries `verticals` (mart/food/pharma availability, read from
+  `admins.district_admins` in the same query); the key set and TTL are unchanged — a roster write is
+  visible on the next read, and the customer app re-check is the app's only delay (60 s client TTL).
 - **Audit logs (`admins.audit_logs`, `0015`/`0037`)** — still **never cached** (no `faazio:v1:audit:*`
   key exists). The 7-day retention purge is an **origin DELETE** (gateway worker calling
   `admins.purge_audit_logs()` at 00:00 IST), not a cache TTL — authorities:
@@ -364,7 +370,14 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
 >
 > **Partner completion (v3, `0017`):** a food-menu edit (`/seller/menus`) invalidates
 > `directory:menu:{venueId}`. Customer monitoring (`/customers`) reads the `checkout.users_admin`
-> projection and is **never cached** (auth-scoped, join-heavy). `rewards.rates` is a single admin-editable
+> projection and keeps exactly one key, `faazio:v1:admins:customers:{role}:{scope}:{q-hash}:{limit}:{offset}`
+> (30 s + 120 s stale-while-error, `cache.TTLAdminCustomers`; `0180` adds `users_created_idx` for the
+> newest-joined-first ordering). The key carries the caller's role and resolved scope, so a district
+> admin can never read a super-admin page; the portal browser tier adds an in-memory 30 s SWR copy
+> keyed the same way. **Cloudflare edge stays bypassed** for this path: the body is PII-bearing and
+> role-scoped per token, and a shared edge cache keyed only by URL would leak one scope's directory
+> to another (per-token cache keys need an Enterprise rule or a Worker). `rewards.rates` is a single
+> admin-editable
 > row read live (no key); the rewards *view* keeps `faazio:v1:rewards:view:{userId}` 24 h and the ledger
 > stays append-only under the server-only writer. On `GET /rewards`, an expired streak is reset in
 > `rewards.balances` and this per-user view key is invalidated before the response is served. The state

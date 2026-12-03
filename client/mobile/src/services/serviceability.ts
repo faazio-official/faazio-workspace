@@ -1,4 +1,4 @@
-import type { DistrictInfo } from '@data/districts';
+import type { DistrictInfo, DistrictVerticals } from '@data/districts';
 import {
   gateway,
   type GeoState,
@@ -21,6 +21,9 @@ export type ServiceabilityMatch = {
   stateName: string;
   districtCode: string;
   districtName: string;
+  /** Which sub-apps the district admin roster keeps live here (0178). Absent = not reported
+   * (offline fixture or an older cached read) — never treated as "everything switched off". */
+  verticals?: DistrictVerticals;
 };
 
 /** The origin point the coverage decision is for (the chosen delivery location). */
@@ -262,6 +265,7 @@ export function matchServiceability(
       stateName: state.name,
       districtCode: district.districtCode,
       districtName: district.name,
+      verticals: district.verticals,
     },
   };
 }

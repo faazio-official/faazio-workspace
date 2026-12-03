@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, Copy, RefreshCw } from "lucide-react";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { Combobox } from "@/components/patterns/Combobox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -89,7 +90,6 @@ export function DistrictAdminDrawer({
   onCreated,
 }: DistrictAdminDrawerProps) {
   const [mode, setMode] = useState<Mode>("invite");
-  const [districtQuery, setDistrictQuery] = useState("");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -114,16 +114,17 @@ export function DistrictAdminDrawer({
   useEffect(() => {
     if (!open) return;
     setForm((f) => ({ ...f, districtCode: lockedDistrictCode ?? "" }));
-    setDistrictQuery("");
   }, [open, lockedDistrictCode]);
 
-  const visibleDistricts = useMemo(() => {
-    const q = districtQuery.trim().toLowerCase();
-    if (!q) return districts;
-    return districts.filter(
-      (d) => d.districtCode.toLowerCase().includes(q) || d.name.toLowerCase().includes(q),
-    );
-  }, [districts, districtQuery]);
+  const districtOptions = useMemo(
+    () =>
+      districts.map((d) => ({
+        value: d.districtCode,
+        label: d.name,
+        description: d.districtCode,
+      })),
+    [districts],
+  );
 
   const phoneDigits = normalizePhoneDigits(form.phone);
   const duplicateHint = districtAdminDuplicateHint(
@@ -144,7 +145,6 @@ export function DistrictAdminDrawer({
 
   function resetForm() {
     setMode("invite");
-    setDistrictQuery("");
     setForm({
       name: "",
       email: "",
@@ -228,9 +228,13 @@ export function DistrictAdminDrawer({
 
             {inviteLink ? (
               <div className="space-y-2 rounded-md border border-border bg-muted/30 px-3 py-3">
-                <p className="text-[12px] font-medium">Invite link</p>
+                <p className="text-[12px] font-medium">
+                  {created.inviteEmail?.sent ? "Invite emailed" : "Invite link"}
+                </p>
                 <p className="text-[11px] text-muted-foreground">
-                  Share it with {created.admin.email}. It works once and expires{" "}
+                  {created.inviteEmail?.sent
+                    ? `Sent to ${created.inviteEmail.recipient ?? created.admin.email}. It works once and expires `
+                    : `Share it with ${created.admin.email}. It works once and expires `}
                   {created.inviteExpiresAt ? formatDateTime(created.inviteExpiresAt) : "in 7 days"}.
                 </p>
                 <div className="break-all rounded-md border border-border bg-background px-2 py-1.5 text-[11px]">
@@ -290,34 +294,15 @@ export function DistrictAdminDrawer({
                   <span className="ml-1.5 text-muted-foreground">{lockedDistrict.name}</span>
                 </div>
               ) : (
-                <>
-                  <Input
-                    value={districtQuery}
-                    onChange={(e) => setDistrictQuery(e.target.value)}
-                    placeholder="Filter districts..."
-                    className="h-8 text-[12px]"
-                    aria-label="Filter districts"
-                  />
-                  <Select
-                    value={form.districtCode}
-                    onValueChange={(next) => setForm((f) => ({ ...f, districtCode: next }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Choose a district" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {visibleDistricts.length === 0 ? (
-                        <div className="px-2 py-3 text-[12px] text-muted-foreground">No districts match.</div>
-                      ) : (
-                        visibleDistricts.map((d) => (
-                          <SelectItem key={d.districtCode} value={d.districtCode}>
-                            {d.districtCode} · {d.name}
-                          </SelectItem>
-                        ))
-                      )}
-                    </SelectContent>
-                  </Select>
-                </>
+                <Combobox
+                  value={form.districtCode}
+                  onChange={(next) => setForm((f) => ({ ...f, districtCode: next }))}
+                  options={districtOptions}
+                  placeholder="Choose a district"
+                  searchPlaceholder="Search district or code…"
+                  emptyText="No districts match."
+                  className="w-full"
+                />
               )}
             </div>
 
@@ -472,35 +457,69 @@ export function DistrictAdminDrawer({
   );
 }
 
-/** Small MART / FOOD / PHARMA badges for the roster table. */
+/** Per-vertical unavailable-page counters for one district (0178): the customers shown the
+ * "not active in your area" notice while that vertical is switched off. */
+export type VerticalViewCounts = Partial<
+  Record<"mart" | "food" | "pharma", { viewers: number; views: number }>
+>;
+
+/** Live state of a district's verticals, derived from its active district admins (0178). */
+export type DistrictVerticals = { mart: boolean; food: boolean; pharma: boolean };
+
+/** Small MART / FOOD / PHARMA badges for the roster table. A vertical the admin cannot manage is
+ * struck through; when the district itself has the vertical switched off, the badge also carries how
+ * many customers hit the unavailable notice there (cleared when the vertical is switched back on). */
 export function VerticalAccessBadges({
   martAccess,
   foodAccess,
   pharmaAccess,
+  districtVerticals,
+  views,
 }: {
   martAccess?: boolean | undefined;
   foodAccess?: boolean | undefined;
   pharmaAccess?: boolean | undefined;
+  districtVerticals?: DistrictVerticals | undefined;
+  views?: VerticalViewCounts | undefined;
 }) {
   const items = [
-    { on: martAccess !== false, label: "MART" },
-    { on: foodAccess !== false, label: "FOOD" },
-    { on: pharmaAccess !== false, label: "PHARMA" },
+    { on: martAccess !== false, label: "MART", key: "mart" as const },
+    { on: foodAccess !== false, label: "FOOD", key: "food" as const },
+    { on: pharmaAccess !== false, label: "PHARMA", key: "pharma" as const },
   ];
   return (
-    <div className="flex flex-wrap gap-1">
-      {items.map(({ on, label }) => (
-        <span
-          key={label}
-          className={
-            on
-              ? "rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
-              : "rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground/60 line-through"
-          }
-        >
-          {label}
-        </span>
-      ))}
+    <div className="flex flex-wrap items-center gap-1">
+      {items.map(({ on, label, key }) => {
+        const districtOff = districtVerticals ? districtVerticals[key] === false : false;
+        const count = districtOff ? views?.[key] : undefined;
+        const title = districtOff
+          ? count
+            ? `${label} is switched off for this district — ${count.viewers} customer${
+                count.viewers === 1 ? "" : "s"
+              } saw the unavailable notice (${count.views} page load${count.views === 1 ? "" : "s"}). Switching it back on clears this count.`
+            : `${label} is switched off for this district. Nobody has opened the unavailable notice yet.`
+          : !on
+            ? `${label} is not in this admin's scope; another active admin in the district still covers it.`
+            : undefined;
+        return (
+          <span
+            key={label}
+            title={title}
+            className={
+              on && !districtOff
+                ? "inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+                : "inline-flex items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground/70"
+            }
+          >
+            <span className={on && !districtOff ? undefined : "line-through"}>{label}</span>
+            {count ? (
+              <span className="num rounded bg-destructive/10 px-1 text-[10px] font-medium text-destructive">
+                {count.viewers}
+              </span>
+            ) : null}
+          </span>
+        );
+      })}
     </div>
   );
 }

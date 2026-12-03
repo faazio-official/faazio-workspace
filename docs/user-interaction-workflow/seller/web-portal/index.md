@@ -26,6 +26,9 @@
 | Team invite acceptance | [accept-invite.md](./accept-invite.md) |
 | District admins (roster, vertical scope, invite hand-over) | [district-admin-roster.md](./district-admin-roster.md) |
 | District admin invite acceptance (set own password) | [district-admin-invite-accept.md](./district-admin-invite-accept.md) |
+| Super admin delegated hierarchy (sub-admins, capability matrix, scope, expiry, limits, history) | [super-admin-hierarchy.md](./super-admin-hierarchy.md) |
+| District admin team (district sub-admins) | [district-admin-team.md](./district-admin-team.md) |
+| Super admin approvals queue (maker–checker for over-limit actions) | [super-admin-approvals.md](./super-admin-approvals.md) |
 | Super admin category taxonomy + mandatory GST + inline sub-categories + header labels / main app header + 7-day trash (soft delete, restore, bulk delete forever) | [super-admin-categories.md](./super-admin-categories.md) |
 | Super admin platform settings (TCS %, FaazioCoins, SLA) + embedded account security + appearance | [super-admin-settings.md](./super-admin-settings.md) |
 | Super admin GST rate slab master | [super-admin-gst-rates.md](./super-admin-gst-rates.md) |

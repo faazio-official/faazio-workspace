@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -112,6 +113,39 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 		if claims.DistrictCode == "" && len(claims.StateCode) != 2 {
 			return jwtClaims{}, errors.New("portal district-admin token missing district_code/state_code")
 		}
+	case RoleSuperSubAdmin:
+		// Global scope (all districts) by design; nothing else may be claimed.
+		claims.DistrictCode = ""
+		claims.StateCode = ""
+	case RoleSuperZonalAdmin:
+		// The only district-limited super role: scope_districts is mandatory, every entry must be a
+		// known district, and no single-district/state claim may also be present.
+		if len(claims.ScopeDistricts) == 0 {
+			return jwtClaims{}, errors.New("portal zonal token missing scope_districts")
+		}
+		seen := map[string]bool{}
+		for _, d := range claims.ScopeDistricts {
+			d = geo.Normalise(d)
+			if !geo.IsValid(d) || seen[d] {
+				return jwtClaims{}, errors.New("portal zonal token has an unknown scope_district")
+			}
+			seen[d] = true
+		}
+		claims.ScopeDistricts = sortedKeys(seen)
+		claims.DistrictCode = ""
+		claims.StateCode = ""
+	case RoleDistrictSubAdmin:
+		// Delegated child of a district admin: hard district scope plus a parent link, and grant
+		// expiry (if minted) is enforced by the identity resolver, not here — an expired grant
+		// keeps the session alive at the role baseline rather than logging the user out mid-shift.
+		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
+		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
+			return jwtClaims{}, errors.New("portal district-sub token missing district_code")
+		}
+		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
+		if claims.ParentUserID == "" {
+			return jwtClaims{}, errors.New("portal district-sub token missing parent_user_id")
+		}
 	default:
 		return jwtClaims{}, errors.New("portal token role not allowed")
 	}
@@ -124,4 +158,15 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 	}
 	claims.Portal = true
 	return claims, nil
+}
+
+// sortedKeys returns the keys of a non-empty string set in a deterministic order (grant claims are
+// compared by tests and by the grant-version bump, so claim order must not wobble).
+func sortedKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

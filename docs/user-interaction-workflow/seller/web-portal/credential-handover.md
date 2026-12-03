@@ -11,9 +11,10 @@ the approving admin must be able to hand that login to the seller — usually ov
 
 The gateway mints the login **server-side on approval** (`setStatus`/`verifyKYC` →
 `ProvisionSellerLogin`): a `SELLER` `admins.portal_users` row scoped to `seller_id`, `must_change=true`,
-password from `crypto/rand`, Argon2id-hashed at rest, returned **once** as
-`credential.temporaryPassword`. The hash cannot be reversed and the plaintext is never stored or
-logged, so the only moment the password can be shared is the response to the approval call.
+password from `crypto/rand`, Argon2id-hashed at rest (`password_hash` is the sign-in authority).
+Since 0181 a second, sealed copy (`password_view`, AES-256-GCM under `PORTAL_PEPPER`) is written
+whenever a superadmin issues a password, so **Portal credentials → View** can show it again. A
+password the holder sets themselves clears that copy.
 
 Before this flow the super-admin board used a fire-and-forget `PATCH` and discarded that response:
 the seller was activated with a login whose password nobody had seen. The board now awaits the call
@@ -30,8 +31,8 @@ and surfaces the credential.
    - **Copy login** → `email\npassword` on the clipboard.
    - **Share on WhatsApp** → opens `wa.me/<contact phone>` pre-filled with the portal URL, email and
      temporary password. With no usable phone on file the message is copied instead and a toast says so.
-4. Closing the sheet discards the password — it cannot be shown again. If it was missed, reset the
-   login from **Portal credentials** (flow B).
+4. Closing the sheet discards the password from the page, but it stays retrievable: **Portal
+   credentials → View** shows the same password again (flow B).
 
 Edge cases rendered by the same card:
 
@@ -42,22 +43,27 @@ Edge cases rendered by the same card:
 - The gateway can refuse an activation; the row rolls back to its previous status and an error toast
   shows the server message, so the UI never claims a status the DB does not have.
 
-### B. Reset a login that was never handed over (`/admin/super/credentials`)
+### B. View a credential password (`/admin/super/credentials`)
 
-The approval is the only moment a temporary password exists. If it was missed, the super admin
-recovers access by **resetting** the login rather than revealing it:
+1. Switch to the **Sellers** role tab (or **All**) and find the credential row.
+2. Press **View** (next to **Reset**). A dialog fetches
+   `GET /admin/portal-users/{id}/password`, shows the password masked, and offers
+   **Show/Hide** and **Copy**.
+3. The gateway reveals only a password a superadmin issued (approval mint, create, reset): that
+   copy is sealed at issue time. A password the holder set themselves — or one issued before 0181 —
+   has no sealed copy, so the dialog explains this and offers **Reset to issue a viewable password**.
+4. Every reveal is audit-logged as `PORTAL_USER_PASSWORD_VIEW` (actor + IP hash only, never the
+   password).
 
-1. Switch to the **Sellers** role tab (or **All**) on `/admin/super/credentials`, find the seller's
-   login (its `Last sign-in` reads **Never** until the seller accepts).
-2. Press **Reset**. A fresh strong password is generated and applied with
-   `PUT /admin/portal-users/{id}/password` (`forceChange`), then copy it and send it over WhatsApp
-   from the seller's contact phone.
-3. This is a real reset: any previous temporary password stops working immediately. There is no
-   "reveal", because only the Argon2id hash exists server-side. There is no separate
-   "ready to share" recovery list — the approval response already carries the password once, and
-   subsequent hand-overs go through Reset.
+### C. Reset a login (`/admin/super/credentials`)
 
-### C. Delete a login (`/admin/super/credentials`)
+1. Press **Reset** on the row. A fresh strong password is generated and applied with
+   `PUT /admin/portal-users/{id}/password` (`forceChange`), and its sealed copy is stored so **View**
+   and **Reset** stay consistent.
+2. Copy it and send it over the seller's contact phone (WhatsApp).
+3. This is a real reset: any previous password stops working immediately and is no longer viewable.
+
+### D. Delete a login (`/admin/super/credentials`)
 
 1. Press **Delete** on a row. An optional reason can be recorded.
 2. The login stops authenticating immediately and every session is revoked. It moves to the
@@ -68,7 +74,7 @@ recovers access by **resetting** the login rather than revealing it:
 4. The last active super admin and the super admin's own signed-in login cannot be deleted
    (`last_super_admin` / `self_delete`).
 
-### D. Approve from the district seller review (`/admin/district/sellers/[id]`)
+### E. Approve from the district seller review (`/admin/district/sellers/[id]`)
 
 **Verify KYC & activate** returns the credential from `POST /sellers/{id}/verify-kyc` and renders the
 same card under **Seller login** — identical copy/WhatsApp hand-over.
@@ -92,13 +98,17 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   `portal/seller_login.go ProvisionSellerLogin` → `admins.portal_users` (Argon2id via `PORTAL_PEPPER`).
 - `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner.
 - `resetPortalCredentialPassword()` → `PUT /admin/portal-users/{id}/password` → `portal/repo.go`
-  `ResetPassword`.
+  `ResetPassword` (hash + sealed `password_view`).
+- `revealPortalCredentialPassword()` → `GET /admin/portal-users/{id}/password` →
+  `portal/handler.go revealCredentialPassword` → `repo.PasswordView` → `portal/vault.go` `Open`
+  (AES-256-GCM). 404 `password_unavailable` when no sealed copy exists.
 - `deletePortalCredential()` → `DELETE /admin/portal-users/{id}` → `portal/repo.go` `SoftDelete`
   (trash + session revoke); `restorePortalCredential()` → `POST /admin/portal-users/{id}/restore` →
   `Restore`. The hourly `portal.Purger` and the on-list sweep run `PurgeDeleted` after 7 days.
 - Migration `0128` adds `deleted_at`/`delete_reason` and swaps the email unique index to live rows
-  only.
-- No plaintext credential is ever stored; the approval response carries the one-time password.
+  only; migration `0181` adds `password_view`.
+- No plaintext credential is stored: `password_view` is ciphertext, and it is cleared whenever the
+  holder sets their own password (`SetPasswordHash`, invite accept).
 
 ## Success / error / empty
 
@@ -112,11 +122,17 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
 
 ## Security notes
 
-- The temporary password exists in the admin's browser memory and clipboard only — never in
-  `localStorage`, the audit log, or the URL.
-- No plaintext credential table was added: a retrievable store of live passwords is a standing
-  breach target, and the reset-and-share path covers the same need.
-- Every seller must change the password at first sign-in (`must_change`).
+- The password is shown only in the response body and the admin's browser memory/clipboard — never in
+  `localStorage`, the audit log, or the URL. The reveal dialog is masked until **Show** is pressed.
+- `password_view` widens the blast radius of a database leak by design (the owner asked for a
+  readable password): it is AES-256-GCM ciphertext under a key derived from `PORTAL_PEPPER`, so a DB
+  dump alone reveals nothing, but anyone holding both the dump and the pepper can read every
+  superadmin-issued password. Rotating the pepper makes old copies unreadable (View then answers 500;
+  Reset re-seals). The Argon2id `password_hash` remains the sign-in authority.
+- Every reveal is audit-logged (`PORTAL_USER_PASSWORD_VIEW`); the log holds actor, role and IP hash
+  only.
+- Every seller must change the password at first sign-in (`must_change`); the moment they do, their
+  self-chosen password is not stored and the old viewable copy is cleared.
 - A trashed credential cannot authenticate (`deleted_at is null` guards every lookup) and no longer
   blocks its email (live-only unique index); deletes and restores are audit-logged
   (`PORTAL_USER_DELETE` / `PORTAL_USER_RESTORE`).

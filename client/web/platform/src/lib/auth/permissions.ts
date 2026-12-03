@@ -1,68 +1,38 @@
-import type { Role } from "@/data/types";
+import type { AuthUser, Role } from "@/data/types";
+import { CAPABILITIES, type CapabilityKey } from "./capabilities.generated";
 
-export type Capability =
-  | "products.createOwn"
-  | "products.editOwn"
-  | "products.moderate"
-  | "pricing.editOwn"
-  | "pricing.audit"
-  | "festival.caps.manage"
-  | "festival.campaign.manage"
-  | "festival.optin"
-  | "sellers.verify"
-  | "districtAdmins.manage"
-  | "coupons.manage"
-  | "ads.request"
-  | "ads.approve"
-  | "analytics.own"
-  | "analytics.district"
-  | "analytics.global"
-  | "audit.read"
-  | "settings.platform";
+/**
+ * The capability vocabulary is generated from the gateway registry
+ * (server/gateway/internal/platform/auth/capabilities.json), which is the single source of truth.
+ * Never hand-write a capability string here: a drift test fails the build when the two diverge.
+ */
+export type Capability = CapabilityKey;
 
-const MATRIX: Record<Role, Capability[]> = {
-  SELLER: [
-    "products.createOwn",
-    "products.editOwn",
-    "pricing.editOwn",
-    "festival.optin",
-    "ads.request",
-    "analytics.own",
-  ],
-  DISTRICT_ADMIN: [
-    "products.moderate",
-    "pricing.audit",
-    "festival.campaign.manage",
-    "sellers.verify",
-    "coupons.manage",
-    "ads.approve",
-    "analytics.district",
-    "audit.read",
-  ],
-  SUPER_ADMIN: [
-    "products.moderate",
-    "pricing.audit",
-    "festival.caps.manage",
-    "festival.campaign.manage",
-    "sellers.verify",
-    "districtAdmins.manage",
-    "coupons.manage",
-    "ads.approve",
-    "analytics.district",
-    "analytics.global",
-    "audit.read",
-    "settings.platform",
-  ],
-};
+export const CAPABILITY_KEYS: readonly Capability[] = CAPABILITIES.map((c) => c.key);
 
-export function can(role: Role | undefined, capability: Capability): boolean {
-  if (!role) return false;
-  return MATRIX[role].includes(capability);
+const CAPABILITY_LABEL = new Map(CAPABILITIES.map((c) => [c.key, c.label] as const));
+
+export function capabilityLabel(key: string): string {
+  return CAPABILITY_LABEL.get(key as Capability) ?? key;
+}
+
+/**
+ * Whether the signed-in portal user holds a capability.
+ *
+ * The session's `capabilities` is the gateway's effective set (role baseline ∪ live grant, expired
+ * grants dropped) — the client never reconstructs it from a role matrix. Trusting the server set is
+ * what makes a grant apply to the UI the moment the session refreshes.
+ */
+export function can(user: Pick<AuthUser, "capabilities"> | null | undefined, capability: Capability): boolean {
+  const caps = user?.capabilities;
+  if (!caps) return false;
+  return caps.includes("*") || caps.includes(capability);
 }
 
 export function homeFor(role: Role): string {
   if (role === "SELLER") return "/seller/orders";
-  if (role === "DISTRICT_ADMIN") return "/admin/district";
+  if (role === "DISTRICT_ADMIN" || role === "DISTRICT_SUB_ADMIN" || role === "STATE_ADMIN")
+    return "/admin/district";
   return "/admin/super";
 }
 
@@ -83,4 +53,8 @@ export const ROLE_LABEL: Record<Role, string> = {
   SELLER: "Seller",
   DISTRICT_ADMIN: "District Admin",
   SUPER_ADMIN: "Super Admin",
+  SUPER_SUB_ADMIN: "Super Sub Admin",
+  SUPER_ZONAL_ADMIN: "Super Zonal Admin",
+  DISTRICT_SUB_ADMIN: "District Sub Admin",
+  STATE_ADMIN: "State Admin",
 };

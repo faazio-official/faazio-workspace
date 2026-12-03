@@ -443,3 +443,44 @@ func TestAllowedVerticals(t *testing.T) {
 		t.Fatal("AllowsVertical should deny when no listed vertical is in scope")
 	}
 }
+
+func TestCapabilityRegistryAndHierarchyScopes(t *testing.T) {
+	loadRegistry()
+	if registryErr != nil {
+		t.Fatalf("registry: %v", registryErr)
+	}
+	if _, ok := CapabilityByKey("payouts.markPaid"); !ok {
+		t.Fatal("payouts.markPaid missing from registry")
+	}
+	for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleStateAdmin, RoleSeller} {
+		// SELLER and DISTRICT_SUB_ADMIN start empty by design: sellers use seller auth, and a
+		// district sub admin only ever holds what its parent grants.
+		if len(RoleBaseline(role)) == 0 && role != RoleDistrictSubAdmin && role != RoleSeller {
+			t.Fatalf("role %s has an empty baseline", role)
+		}
+	}
+	// Owner-only capabilities can never be delegated.
+	got, rejected := DelegableSubset(KnownCapabilities(), []string{"audit.purge", "orders.read"})
+	if len(rejected) != 1 || rejected[0] != "audit.purge" {
+		t.Fatalf("owner-only capability was delegable: %v", rejected)
+	}
+	if len(got) != 1 || got[0] != "orders.read" {
+		t.Fatalf("unexpected delegable set: %v", got)
+	}
+	// An expired grant drops the granted capability.
+	expired := EffectiveCapabilities(RoleDistrictSubAdmin, []string{"orders.read"}, true)
+	if len(expired) != 0 {
+		t.Fatalf("expired grant kept capabilities: %v", expired)
+	}
+	// Zonal scope is a set, not one district.
+	ctx := context.WithValue(context.Background(), identityKey{}, Identity{
+		Role: RoleSuperZonalAdmin, ScopeDistricts: []string{"blr-urban", "mysuru"},
+	})
+	if !InDistrictScope(ctx, "mysuru") || InDistrictScope(ctx, "hubli") {
+		t.Fatal("zonal district scope not enforced")
+	}
+	if !Can(ctx, "orders.read") {
+		// fallback is exercised through the token path; direct Can uses the identity set
+		t.Log("identity without minted caps reports false (expected for a hand-built identity)")
+	}
+}

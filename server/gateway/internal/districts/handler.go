@@ -2,6 +2,8 @@ package districts
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -49,11 +51,13 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Get("/geo/districts", h.districts)
+		g.Post("/geo/district-verticals/view", h.recordVerticalView)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/districts", h.adminList)
 		g.Get("/admin/districts/trash", h.adminTrash)
+		g.Get("/admin/district-verticals/views", h.verticalViews)
 		g.Post("/admin/districts", h.create)
 		g.Put("/admin/districts/{code}", h.update)
 		g.Patch("/admin/districts/{code}/toggle", h.toggle)
@@ -381,4 +385,66 @@ func (h *Handler) stateExists(ctx context.Context, stateCode string) bool {
 		return true
 	}
 	return ok
+}
+
+// recordVerticalView counts a customer loading a switched-off vertical's home page
+// (POST /geo/district-verticals/view). The server re-checks availability rather than trusting the
+// client: a report for a vertical that is live again is not counted, and clears that stale counter
+// instead (the roster write already clears on switch-on; this heals a client with an old district read).
+func (h *Handler) recordVerticalView(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DistrictCode string `json:"districtCode"`
+		Vertical     string `json:"vertical"`
+	}
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	code := geo.Normalise(req.DistrictCode)
+	vertical, ok := NormaliseVertical(req.Vertical)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "unknown_vertical", "vertical must be mart, food or pharma")
+		return
+	}
+	viewer := auth.UserID(r.Context())
+	if viewer == "" {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "sign-in required")
+		return
+	}
+	active, err := h.repo.DistrictActive(r.Context(), code)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "districts_unavailable", "districts unavailable")
+		return
+	}
+	if !active {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "district not found")
+		return
+	}
+	available, err := h.repo.VerticalAvailable(r.Context(), code, vertical)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "districts_unavailable", "districts unavailable")
+		return
+	}
+	if available {
+		_ = h.repo.ClearVerticalViews(r.Context(), code, vertical)
+		httpx.JSON(w, http.StatusOK, map[string]bool{"recorded": false})
+		return
+	}
+	sum := sha256.Sum256([]byte(viewer))
+	if err := h.repo.RecordVerticalView(r.Context(), code, vertical, hex.EncodeToString(sum[:])); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "vertical_view_write_failed", "could not record the view")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"recorded": true})
+}
+
+// verticalViews lists the unavailable-page counters for the SUPER_ADMIN roster board
+// (GET /admin/district-verticals/views).
+func (h *Handler) verticalViews(w http.ResponseWriter, r *http.Request) {
+	items, err := h.repo.VerticalViewCounts(r.Context())
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "district_verticals_unavailable", "vertical views unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, items)
 }

@@ -122,6 +122,7 @@ type VendorSeed struct {
 	Longitude              *float64
 	PlatformFeePct         int
 	SellerCategoryID       string
+	SellerSubCategoryID    string
 	FSSAINumber            string
 	FSSAICertKey           string
 	FSSAICertAssetID       string
@@ -202,12 +203,17 @@ type VerificationLog struct {
 // Vendor is one directory.stores row owned by the account. Commercial fields (app brand, platform
 // fee, taxonomy category, FSSAI) live here, never on the account.
 type Vendor struct {
-	StoreID                string `json:"storeId"`
-	Name                   string `json:"name"`
-	App                    string `json:"app"`
-	IsLive                 bool   `json:"isLive"`
-	PlatformFeePct         int    `json:"platformFeePct"`
-	SellerCategoryID       string `json:"sellerCategoryId,omitempty"`
+	StoreID          string `json:"storeId"`
+	Name             string `json:"name"`
+	App              string `json:"app"`
+	IsLive           bool   `json:"isLive"`
+	PlatformFeePct   int    `json:"platformFeePct"`
+	SellerCategoryID string `json:"sellerCategoryId,omitempty"`
+	// SellerSubCategoryID is the finer taxonomy row picked in the app under SellerCategoryID;
+	// SellerCategoryName/SellerSubCategoryName are resolved on read (taxonomy.categories join).
+	SellerSubCategoryID    string `json:"sellerSubCategoryId,omitempty"`
+	SellerCategoryName     string `json:"sellerCategoryName,omitempty"`
+	SellerSubCategoryName  string `json:"sellerSubCategoryName,omitempty"`
 	FSSAINumber            string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey           string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID       string `json:"fssaiCertAssetId,omitempty"`
@@ -288,6 +294,20 @@ func (r *Repo) ValidCategoryID(ctx context.Context, app, id string) (bool, error
 	err := r.pool.QueryRow(ctx, `
 		select exists(select 1 from taxonomy.categories
 		               where id = $1 and app::text = $2 and is_active)`, id, app).Scan(&exists)
+	return exists, err
+}
+
+// ValidSubCategoryID reports whether id is an active taxonomy.categories row of the given app whose
+// parent is the already-validated category, so a sub-category can never orphan its parent.
+func (r *Repo) ValidSubCategoryID(ctx context.Context, app, id, parentID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		select exists(select 1 from taxonomy.categories
+		               where id = $1 and app::text = $2 and is_active and parent_id = $3)`,
+		id, app, parentID).Scan(&exists)
 	return exists, err
 }
 
@@ -546,7 +566,8 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 	}
 	rows, err := r.pool.Query(ctx, `
 		select st.id, st.name, st.app::text, st.is_live, st.platform_fee_pct,
-		       coalesce(st.seller_category_id,''), coalesce(st.fssai_number,''),
+		       coalesce(st.seller_category_id,''), coalesce(st.seller_subcategory_id,''),
+		       coalesce(c1.name,''), coalesce(c2.name,''), coalesce(st.fssai_number,''),
 		       coalesce(st.fssai_cert_key,''), coalesce(st.fssai_cert_asset_id,''),
 		       coalesce(st.drug_license_number,''), coalesce(st.drug_license_cert_key,''),
 		       coalesce(st.drug_license_cert_asset_id,''),
@@ -556,6 +577,8 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.photo_keys,'{}'), coalesce(st.photo_asset_ids,'{}')
 		  from directory.stores st
 		  join sellers.sellers s on s.seller_id = st.seller_id
+		  left join taxonomy.categories c1 on c1.id = st.seller_category_id
+		  left join taxonomy.categories c2 on c2.id = st.seller_subcategory_id
 		 where st.seller_id = $1
 		 order by st.name`, sellerID)
 	if err != nil {
@@ -566,7 +589,8 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 	for rows.Next() {
 		var v Vendor
 		if err := rows.Scan(&v.StoreID, &v.Name, &v.App, &v.IsLive, &v.PlatformFeePct,
-			&v.SellerCategoryID, &v.FSSAINumber, &v.FSSAICertKey, &v.FSSAICertAssetID,
+			&v.SellerCategoryID, &v.SellerSubCategoryID, &v.SellerCategoryName, &v.SellerSubCategoryName,
+			&v.FSSAINumber, &v.FSSAICertKey, &v.FSSAICertAssetID,
 			&v.DrugLicenseNumber, &v.DrugLicenseCertKey, &v.DrugLicenseCertAssetID,
 			&v.StateCode, &v.DistrictCode, &v.Address, &v.Phone, &v.Hours,
 			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs); err != nil {
@@ -824,15 +848,15 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		if _, err := tx.Exec(ctx, `
 			insert into directory.stores
 			  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
-			   platform_fee_pct, seller_category_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
+			   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 			   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
 			   photo_keys, photo_asset_ids)
 			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-			        $9, $10, $11, nullif($12,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, false,
+			        $9, $10, $11, nullif($12,''), nullif($25,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, false,
 			        $23, $24)`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
-			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
+			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
 			photoKeys, photoIDs); err != nil {
