@@ -68,6 +68,10 @@ func (p *SubUserLoginProvisioner) CreateSubUserLogin(ctx context.Context, in con
 	if err != nil {
 		return contracts.SubUserLoginResult{}, err
 	}
+	sealed, err := p.hasher.Seal(in.Password)
+	if err != nil {
+		return contracts.SubUserLoginResult{}, err
+	}
 	id, err := randomHex(12)
 	if err != nil {
 		return contracts.SubUserLoginResult{}, err
@@ -77,6 +81,7 @@ func (p *SubUserLoginProvisioner) CreateSubUserLogin(ctx context.Context, in con
 		Email:        email,
 		DisplayName:  display,
 		PasswordHash: hash,
+		PasswordView: sealed,
 		Role:         auth.RoleSeller,
 		Active:       true,
 		MustChange:   false,

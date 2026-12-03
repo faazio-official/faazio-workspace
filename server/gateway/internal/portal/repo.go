@@ -17,12 +17,13 @@ var ErrEmailTaken = errors.New("portal: email already in use")
 
 // PortalUser is one admins.portal_users row (never carries the raw password).
 type PortalUser struct {
-	UserID            string
-	Email             string
-	DisplayName       string
-	PasswordHash      string
-	// PasswordView is the sealed display copy of a superadmin-issued password (0181); empty when the
-	// holder set their own password. Write-only here — read it through PasswordView().
+	UserID       string
+	Email        string
+	DisplayName  string
+	PasswordHash string
+	// PasswordView is the sealed display copy of the credential's current password (0181), written on
+	// every set/change/reset so the superadmin console can reveal it. Write-only here — read it
+	// through PasswordView().
 	PasswordView      string
 	Role              string
 	Active            bool
@@ -351,18 +352,16 @@ func (r *Repo) RecordLoginFailure(ctx context.Context, userID string) (int, *tim
 	return failed, locked, err
 }
 
-// SetPasswordHash stores a new PHC hash and clears must_change. A password the holder sets
-// themselves also clears the sealed display copy: a self-chosen secret is never readable from the
-// superadmin console (0181).
-func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash string) error {
+// SetPasswordHash stores a new PHC hash and sealed display copy, and clears must_change.
+func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash, passwordView string) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
 	_, err := r.pool.Exec(ctx, `
 		update admins.portal_users
-		   set password_hash = $2, password_view = null, must_change = false,
+		   set password_hash = $2, password_view = nullif($3, ''), must_change = false,
 		       password_changed_at = now(), updated_at = now()
-		 where user_id = $1`, userID, hash)
+		 where user_id = $1`, userID, hash, passwordView)
 	return err
 }
 

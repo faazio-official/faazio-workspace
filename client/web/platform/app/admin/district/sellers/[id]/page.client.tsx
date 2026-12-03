@@ -407,7 +407,7 @@ function SellerReview() {
       {credential ? (
         <SectionCard
           title="Seller login"
-          description="Provisioned automatically on approval. The password is shown once and never stored in the clear."
+          description="Provisioned automatically on approval. The password is stored encrypted and can be viewed from Portal credentials."
         >
           <SellerCredentialCard
             credential={credential}

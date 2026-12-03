@@ -765,7 +765,9 @@ browser                        Next.js route handlers                 Go gateway
   (any role), plus the superadmin credential surface
   `GET|POST /admin/portal-users`, `GET /admin/portal-users/trash`, `PUT /admin/portal-users/{id}`,
   `PUT /admin/portal-users/{id}/password`, `DELETE /admin/portal-users/{id}`,
-  `POST /admin/portal-users/{id}/restore`. Creating/resetting a scoped credential defaults to
+  `POST /admin/portal-users/{id}/restore`. `PUT /auth/portal/password` also seals the holder's new
+  password so `GET /admin/portal-users/{id}/password` can reveal it. Creating/resetting a scoped
+  credential defaults to
   `must_change=true` (`forceChange:false` opts out) and revokes that user's refresh sessions; a
   superadmin is reset with the password active immediately (`must_change=false`). `DELETE` is a soft
   delete (`0128`): the row moves to the trash, stops authenticating, and is restorable for 7 days

@@ -763,9 +763,8 @@ func (h *Handler) resetCredentialPassword(w http.ResponseWriter, r *http.Request
 	httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "mustChange": force})
 }
 
-// revealCredentialPassword answers GET /admin/portal-users/{id}/password with the superadmin-issued
-// password sealed at issue time (0181). A password the holder set themselves is never stored, so it
-// answers 404 password_unavailable and the console offers a reset instead.
+// revealCredentialPassword answers GET /admin/portal-users/{id}/password with the credential's
+// current password sealed whenever it was set or changed (0181).
 func (h *Handler) revealCredentialPassword(w http.ResponseWriter, r *http.Request) {
 	if !auth.IsPortal(r.Context()) {
 		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
@@ -788,7 +787,7 @@ func (h *Handler) revealCredentialPassword(w http.ResponseWriter, r *http.Reques
 	}
 	if !ok {
 		httpx.Fail(w, http.StatusNotFound, "password_unavailable",
-			"no stored password for this credential: it was set by the user or issued before the archive existed — reset it to issue a viewable one")
+			"no stored password for this credential: it predates the encrypted archive — reset it to issue a viewable one")
 		return
 	}
 	password, err := h.vault.Open(sealed)
@@ -1004,7 +1003,12 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "password_change_failed", "could not change password")
 		return
 	}
-	if err := h.repo.SetPasswordHash(r.Context(), user.UserID, hash); err != nil {
+	sealed, err := h.vault.Seal(req.NewPassword)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "password_change_failed", "could not change password")
+		return
+	}
+	if err := h.repo.SetPasswordHash(r.Context(), user.UserID, hash, sealed); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "password_change_failed", "could not change password")
 		return
 	}

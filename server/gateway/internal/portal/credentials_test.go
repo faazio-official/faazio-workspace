@@ -129,3 +129,25 @@ func TestValidEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestVaultSealsAndRevealsPassword(t *testing.T) {
+	password := "holder-chosen-password"
+	vault := NewVault("test-pepper")
+	sealed, err := vault.Seal(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sealed == password || strings.Contains(sealed, password) {
+		t.Fatal("sealed password contains plaintext")
+	}
+	opened, err := vault.Open(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened != password {
+		t.Fatalf("opened password = %q, want original", opened)
+	}
+	if _, err := NewVault("different-pepper").Open(sealed); err == nil {
+		t.Fatal("opening with a different pepper succeeded")
+	}
+}

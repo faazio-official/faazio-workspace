@@ -129,8 +129,8 @@ export function SellerCredentialCard({
 
       <p className="text-[11px] text-muted-foreground">
         {password
-          ? "Shown once and never stored in the clear — copy it now. The seller must change it at first sign-in."
-          : "Only an email hand-over is possible: the stored password cannot be read back. Reset it from Portal credentials if the seller lost it."}
+          ? "Stored encrypted and viewable from Portal credentials — copy it now. The seller must change it at first sign-in."
+          : "Only an email hand-over is possible here: this activation did not change the password. View or reset it from Portal credentials."}
       </p>
     </div>
   );

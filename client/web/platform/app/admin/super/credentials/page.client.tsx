@@ -339,9 +339,9 @@ function CredentialsPage() {
     }
   }
 
-  /** Show the password this console issued for a credential (0181). The gateway seals a copy at
-   * issue time; a password the holder set themselves is never stored, so that case explains itself
-   * and offers a reset instead. */
+  /** Show the credential's current password (0181). The gateway seals a copy whenever the password is
+   * set, changed or reset; only passwords older than the archive explain themselves and offer a
+   * reset instead. */
   async function openView(c: PortalCredential) {
     setViewing(c);
     setViewPassword(null);
@@ -353,7 +353,7 @@ function CredentialsPage() {
     } catch (err) {
       setViewError(
         err instanceof ApiError && err.code === "password_unavailable"
-          ? "This password was set by the holder or issued before passwords were archived, so it cannot be shown. Reset it to issue one you can view."
+          ? "This password predates the encrypted archive, so it cannot be shown. Reset it to issue one you can view."
           : err instanceof Error
             ? err.message
             : "Could not read the password.",
@@ -972,8 +972,8 @@ function CredentialsPage() {
                   </Button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  Issued by a superadmin and stored encrypted. A password the holder sets themselves
-                  is never stored, so it cannot be shown here.
+                  Stored encrypted. Every password set, changed or reset in the portal is archived
+                  for this view.
                 </p>
               </>
             )}

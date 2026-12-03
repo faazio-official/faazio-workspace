@@ -354,8 +354,8 @@ theft signal), `PORTAL_LOGOUT`, `PORTAL_PASSWORD_CHANGE`, `PORTAL_USER_CREATE`,
 revealed a sealed password — the log holds actor, role and IP hash only, never the password).
 
 Migration `0181` adds `admins.portal_users.password_view`, the sealed copy **View** reveals: AES-256-GCM
-under a key derived from `PORTAL_PEPPER`. It is written only when a superadmin issues the password
-(credential create, reset, approval mint, district-admin create/grant) and cleared the moment the
-holder sets their own. Rotating `PORTAL_PEPPER` makes old copies unreadable — **View** then answers
-500 `credentials_password_open`; a **Reset** re-seals. `password_hash` (Argon2id) stays the only
-sign-in authority.
+under a key derived from `PORTAL_PEPPER`. It is refreshed whenever a password is set (credential create,
+reset, approval mint, district-admin create/grant, invite acceptance, or holder password change), so
+superadmins can reveal the current password. Rows whose password predates 0181 have no copy. Rotating
+`PORTAL_PEPPER` makes old copies unreadable — **View** then answers 500 `credentials_password_open`; a
+**Reset** re-seals. `password_hash` (Argon2id) stays the sign-in authority.

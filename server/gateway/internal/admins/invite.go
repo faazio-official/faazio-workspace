@@ -112,12 +112,16 @@ func (p *Provisioner) AcceptInvite(ctx context.Context, rawToken, password strin
 	if err != nil {
 		return "", err
 	}
+	sealed, err := p.hasher.Seal(password)
+	if err != nil {
+		return "", err
+	}
 	// Guarded update (not a plain update by id) so a concurrent second accept of the same token
 	// loses the race and is rejected rather than overwriting the first invitee's password.
 	tag, err := p.pool.Exec(ctx, `
 		update admins.portal_users
 		   set password_hash = $2,
-		       password_view = null,
+		       password_view = nullif($4, ''),
 		       must_change = false,
 		       invite_status = 'active',
 		       invite_token_hash = null,
@@ -129,7 +133,7 @@ func (p *Provisioner) AcceptInvite(ctx context.Context, rawToken, password strin
 		 where user_id = $1
 		   and invite_token_hash = $3
 		   and invite_status = 'pending'
-		   and deleted_at is null`, userID, hash, tokenHash)
+		   and deleted_at is null`, userID, hash, tokenHash, sealed)
 	if err != nil {
 		return "", err
 	}

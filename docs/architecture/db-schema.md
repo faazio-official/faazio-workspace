@@ -2075,7 +2075,7 @@ CREATE TABLE admins.portal_users (
   email               text NOT NULL,               -- PII; unique on lower(email)
   display_name        text NOT NULL DEFAULT '',
   password_hash       text NOT NULL,               -- Argon2id PHC (pepper applied upstream)
-  password_view       text,                        -- 0181: AES-256-GCM sealed copy of a superadmin-issued password (superadmin View; cleared when the holder sets their own)
+  password_view       text,                        -- 0181: AES-256-GCM sealed copy of the current password (superadmin View; refreshed on every password set/change/reset)
   role                text NOT NULL DEFAULT 'SUPER_ADMIN'
                         CHECK (role IN ('SUPER_ADMIN','STATE_ADMIN','SELLER')),   -- 0033
   seller_id           text REFERENCES sellers.sellers(seller_id) ON DELETE CASCADE, -- 0033, SELLER only

@@ -10,7 +10,7 @@ import (
 	"errors"
 )
 
-// Vault seals the recoverable display copy of a password a superadmin issues (0181
+// Vault seals the recoverable display copy of a portal credential's current password (0181
 // password_view). The sign-in authority stays the one-way Argon2id hash; this copy exists only so
 // the credentials console can show the password again. It is AES-256-GCM encrypted under a key
 // derived from PORTAL_PEPPER, so a stolen database without the env secret reveals nothing.

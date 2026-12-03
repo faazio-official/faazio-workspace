@@ -13,8 +13,9 @@ The gateway mints the login **server-side on approval** (`setStatus`/`verifyKYC`
 `ProvisionSellerLogin`): a `SELLER` `admins.portal_users` row scoped to `seller_id`, `must_change=true`,
 password from `crypto/rand`, Argon2id-hashed at rest (`password_hash` is the sign-in authority).
 Since 0181 a second, sealed copy (`password_view`, AES-256-GCM under `PORTAL_PEPPER`) is written
-whenever a superadmin issues a password, so **Portal credentials → View** can show it again. A
-password the holder sets themselves clears that copy.
+whenever the password is set — console create/reset/mint, a holder change, or invite acceptance — so
+**Portal credentials → View** can show the current password. Rows whose password predates the archive
+have no copy.
 
 Before this flow the super-admin board used a fire-and-forget `PATCH` and discarded that response:
 the seller was activated with a login whose password nobody had seen. The board now awaits the call
@@ -49,9 +50,9 @@ Edge cases rendered by the same card:
 2. Press **View** (next to **Reset**). A dialog fetches
    `GET /admin/portal-users/{id}/password`, shows the password masked, and offers
    **Show/Hide** and **Copy**.
-3. The gateway reveals only a password a superadmin issued (approval mint, create, reset): that
-   copy is sealed at issue time. A password the holder set themselves — or one issued before 0181 —
-   has no sealed copy, so the dialog explains this and offers **Reset to issue a viewable password**.
+3. The gateway reveals the current password whether it was set by a superadmin or by the holder;
+   every password set/change is sealed. A password that predates migration 0181 has no sealed copy,
+   so the dialog explains this and offers **Reset to issue a viewable password**.
 4. Every reveal is audit-logged as `PORTAL_USER_PASSWORD_VIEW` (actor + IP hash only, never the
    password).
 
@@ -107,8 +108,8 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   `Restore`. The hourly `portal.Purger` and the on-list sweep run `PurgeDeleted` after 7 days.
 - Migration `0128` adds `deleted_at`/`delete_reason` and swaps the email unique index to live rows
   only; migration `0181` adds `password_view`.
-- No plaintext credential is stored: `password_view` is ciphertext, and it is cleared whenever the
-  holder sets their own password (`SetPasswordHash`, invite accept).
+- No plaintext credential is stored: `password_view` is ciphertext, refreshed whenever a password is
+  set/changed/reset (including `SetPasswordHash` and invite acceptance).
 
 ## Success / error / empty
 
@@ -126,13 +127,13 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   `localStorage`, the audit log, or the URL. The reveal dialog is masked until **Show** is pressed.
 - `password_view` widens the blast radius of a database leak by design (the owner asked for a
   readable password): it is AES-256-GCM ciphertext under a key derived from `PORTAL_PEPPER`, so a DB
-  dump alone reveals nothing, but anyone holding both the dump and the pepper can read every
-  superadmin-issued password. Rotating the pepper makes old copies unreadable (View then answers 500;
-  Reset re-seals). The Argon2id `password_hash` remains the sign-in authority.
+  dump alone reveals nothing, but anyone holding both the dump and the pepper can read every current
+  password, including one the holder set. Rotating the pepper makes old copies unreadable (View then
+  answers 500; Reset re-seals). The Argon2id `password_hash` remains the sign-in authority.
 - Every reveal is audit-logged (`PORTAL_USER_PASSWORD_VIEW`); the log holds actor, role and IP hash
   only.
-- Every seller must change the password at first sign-in (`must_change`); the moment they do, their
-  self-chosen password is not stored and the old viewable copy is cleared.
+- Every seller must change the password at first sign-in (`must_change`); the new password is sealed
+  for superadmin View and the previous ciphertext is replaced.
 - A trashed credential cannot authenticate (`deleted_at is null` guards every lookup) and no longer
   blocks its email (live-only unique index); deletes and restores are audit-logged
   (`PORTAL_USER_DELETE` / `PORTAL_USER_RESTORE`).

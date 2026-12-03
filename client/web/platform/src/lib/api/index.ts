@@ -258,9 +258,9 @@ export async function resetPortalCredentialPassword(
   return { mustChange: res.mustChange ?? true };
 }
 
-/** Superadmin-only: the password this console issued for a credential (create, reset or seller
- * mint). A password the holder set themselves is never stored, so that case rejects with an
- * ApiError whose code is `password_unavailable` and the page offers a reset instead. */
+/** Superadmin-only: reveals the credential's current password, encrypted at rest whenever it is set,
+ * changed or reset. Credentials predating the encrypted archive can still reject with
+ * `password_unavailable`, in which case the page offers a reset. */
 export async function revealPortalCredentialPassword(id: string): Promise<string> {
   const res = await remote.get<{ password?: string }>(
     `/admin/portal-users/${encodeURIComponent(id)}/password`,
