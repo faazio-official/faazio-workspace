@@ -1,8 +1,6 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Global command center", "Platform GMV, orders, seller supply, state health matrix and festival governance overview.");
-
+/** `/admin/super` is the shell's home link — land on the catalog board, the Super Admin's main job. */
 export default function Page() {
-  return <PageClient />;
+  redirect("/admin/super/products");
 }

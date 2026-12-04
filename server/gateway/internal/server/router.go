@@ -210,7 +210,8 @@ func NewRouter(d Deps) http.Handler {
 	checkoutService := checkout.NewService(checkoutRepo, cartRepo, d.Cache, rewardsRepo, promoRepo, promoRepo, adsRepo,
 		deliveryHandler, weatherChecker, festivalRepo)
 	reviewsService := reviews.NewService(reviewsRepo, checkoutRepo, checkoutRepo, d.Cache)
-	sduiService := sdui.NewService(recoRepo, recoRepo, catalogRepo, directoryRepo, d.Cache)
+	sduiService := sdui.NewService(recoRepo, recoRepo, catalogRepo, directoryRepo, d.Cache).
+		WithAutoFill(catalogRepo, directoryRepo)
 	recoService := reco.NewService(recoRepo, catalogRepo, d.Cache)
 
 	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).Register(r)

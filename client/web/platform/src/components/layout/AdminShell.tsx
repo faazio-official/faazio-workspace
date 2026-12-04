@@ -41,7 +41,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/hooks/useSession";
 import { useConnectivityStore } from "@/lib/connectivityStore";
 import { signOut } from "@/lib/api";
-import { useDistricts } from "@/lib/api/hooks";
+import { useDistricts, useNotifications } from "@/lib/api/hooks";
 import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { FaazioWordmark } from "@/components/brand/FaazioWordmark";
@@ -61,6 +61,8 @@ export function AdminShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const session = useSession();
   const districts = useDistricts();
+  const notifications = useNotifications();
+  const unreadAlerts = scope === "SUPER" ? notifications.items.filter((n) => !n.readAt).length : 0;
   const router = useRouter();
   const pathname = usePathname();
   const guardNavigation = useConnectivityStore((s) => s.guardNavigation);
@@ -224,12 +226,18 @@ export function AdminShell({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Notifications"
+                aria-label={unreadAlerts > 0 ? `Notifications, ${unreadAlerts} unread` : "Notifications"}
+                className="relative"
                 onClick={() =>
                   router.push(scope === "DISTRICT" ? "/admin/district/notifications" : "/admin/super/notifications")
                 }
               >
                 <Bell className="size-4" />
+                {unreadAlerts > 0 ? (
+                  <span className="num absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground">
+                    {unreadAlerts > 99 ? "99+" : unreadAlerts}
+                  </span>
+                ) : null}
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

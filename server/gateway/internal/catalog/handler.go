@@ -56,6 +56,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/seller/products", h.createProduct)
 		g.Get("/seller/products", h.sellerProducts)
 		g.Get("/seller/products/trash", h.sellerTrash)
+		g.Get("/seller/products/{id}", h.getSellerProduct)
 		g.Delete("/seller/products/{id}", h.deleteProduct)
 		g.Delete("/seller/products/{id}/permanent", h.permanentDeleteProduct)
 		g.Post("/seller/products/{id}/restore", h.restoreProduct)
@@ -188,6 +189,24 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		VariantGroupID     *string   `json:"variantGroupId"`
 		VariantLabel       *string   `json:"variantLabel"`
 		VariantOrder       *int      `json:"variantOrder"`
+		// Options replaces the whole pack group when present: rows carrying an id are updated,
+		// rows without one are inserted under the same variant_group_id, and dropped siblings are
+		// soft deleted — all inside the same transaction as the field edits above.
+		Options *[]struct {
+			ID           string   `json:"id"`
+			SellingPrice int64    `json:"sellingPrice"`
+			Price        int64    `json:"price"`
+			Mrp          *int64   `json:"mrp"`
+			PackType     string   `json:"packType"`
+			NetQty       *float64 `json:"netQty"`
+			NetUnit      string   `json:"netUnit"`
+			VariantLabel string   `json:"variantLabel"`
+			InStock      *bool    `json:"inStock"`
+		} `json:"options"`
+		// Resubmit asks the gateway to move a CHANGES_REQUESTED/REJECTED listing back into
+		// PENDING_REVIEW in the same transaction. Sellers are also auto-resubmitted when they edit a
+		// returned listing without sending the flag; an admin save keeps the review status.
+		Resubmit bool `json:"resubmit"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
@@ -305,6 +324,43 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		body.GalleryKeys = &galleryKeys
 	}
+	var options *[]ProductOption
+	if body.Options != nil {
+		opts := make([]ProductOption, 0, len(*body.Options))
+		for _, o := range *body.Options {
+			price := o.SellingPrice
+			if price == 0 {
+				price = o.Price
+			}
+			if price <= 0 || price > 10_000_000 {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid pack price")
+				return
+			}
+			if o.Mrp != nil && (*o.Mrp < price || *o.Mrp > 10_000_000) {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "mrp must be greater than or equal to the selling price")
+				return
+			}
+			packType := strings.TrimSpace(o.PackType)
+			if packType != "" && !ValidPackType(packType) {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid pack type")
+				return
+			}
+			opts = append(opts, ProductOption{
+				ID: strings.TrimSpace(o.ID), PackType: packType, NetQty: o.NetQty,
+				NetUnit: strings.TrimSpace(o.NetUnit), VariantLabel: strings.TrimSpace(o.VariantLabel),
+				Price: price, Mrp: o.Mrp, InStock: o.InStock,
+			})
+		}
+		if len(opts) == 0 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "keep at least one pack option")
+			return
+		}
+		options = &opts
+	}
+	// Only a seller edit resubmits (the repo only flips DRAFT/CHANGES_REQUESTED/REJECTED back into the
+	// queue). A Super Admin or district admin save keeps the current review status intact so the
+	// approve / request-changes decision stays a deliberate action.
+	resubmit := !auth.IsAdmin(r.Context())
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, ProductEdit{
 		Price: body.Price, InStock: body.InStock, Available: body.Available,
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
@@ -315,6 +371,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		Mrp: body.Mrp, PackType: body.PackType, NetQty: body.NetQty,
 		NetUnit: body.NetUnit, GalleryKeys: body.GalleryKeys,
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
+		Options: options, Resubmit: resubmit,
 	})
 	if err != nil {
 		if errors.Is(err, ErrInvalidTaxonomy) {
@@ -331,6 +388,10 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	h.purgeProductCaches(r.Context(), p)
 	h.purgeNearbyProductTiles(r, p.StoreID)
 	h.log(r, "PRODUCT_EDIT", id, map[string]any{"price": p.Price})
+	if p.Resubmitted {
+		h.log(r, "PRODUCT_RESUBMITTED", id, map[string]string{"status": p.Status})
+		h.notifySuperAdmins(r, p, "PRODUCT_RESUBMITTED", "Product updated & resubmitted: "+p.Name)
+	}
 	httpx.JSON(w, http.StatusOK, p)
 }
 
@@ -781,6 +842,18 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.GalleryKeys = galleryKeys
+	options := make([]ProductOption, 0, len(body.Options))
+	for _, o := range body.Options {
+		price := o.SellingPrice
+		if price == 0 {
+			price = o.Price
+		}
+		options = append(options, ProductOption{
+			PackType: strings.TrimSpace(o.PackType), NetQty: o.NetQty,
+			NetUnit: strings.TrimSpace(o.NetUnit), VariantLabel: strings.TrimSpace(o.VariantLabel),
+			Price: price, Mrp: o.Mrp, InStock: o.InStock,
+		})
+	}
 	p, found, err := h.repo.CreateProduct(r.Context(), sellerID, district, ProductCreateInput{
 		StoreID: storeID, Name: name, Category: category, TaxonomyCategoryID: taxonomyCategoryID, Desc: desc,
 		NameTA: nameTA, DescTA: descTA,
@@ -791,6 +864,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		Unit: body.Unit, Emoji: body.Emoji,
 		ImageURL: imageURL, ImageKey: imageKey, ImageAssetID: imageAssetID,
 		IsVeg: body.IsVeg, IsPrescription: body.IsPrescription, Attributes: body.Attributes,
+		InStock: body.InStock, Options: options, VariantOf: strings.TrimSpace(body.VariantOf),
 	})
 	if err != nil {
 		if errors.Is(err, ErrInvalidTaxonomy) {
@@ -809,6 +883,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	h.log(r, "PRODUCT_CREATE", p.ID, map[string]any{
 		"storeId": p.StoreID, "status": p.Status, "price": p.Price,
 	})
+	h.notifySuperAdmins(r, p, "PRODUCT_SUBMITTED", "New product submitted: "+p.Name)
 	httpx.JSON(w, http.StatusCreated, p)
 }
 
@@ -1033,7 +1108,9 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	h.purgeProductCaches(r.Context(), p)
 	h.purgeNearbyProductTiles(r, p.StoreID)
 	after := map[string]string{"status": status}
-	if status == "REJECTED" {
+	// The note is part of the audit trail for both blocking decisions, not only rejections — the
+	// seller row keeps only the latest, and review history has to survive a later resubmission.
+	if status == "REJECTED" || status == "CHANGES_REQUESTED" {
 		after["reason"] = reason
 	}
 	h.log(r, "PRODUCT_"+status, id, after)
@@ -1058,6 +1135,10 @@ func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, rea
 		kind = "PRODUCT_REJECTED"
 		title = "Product rejected"
 		body = p.Name + " was rejected: " + reason
+	case "CHANGES_REQUESTED":
+		kind = "PRODUCT_CHANGES_REQUESTED"
+		title = "Changes requested on " + p.Name
+		body = p.Name + " needs changes: " + reason
 	default:
 		return
 	}
@@ -1067,6 +1148,65 @@ func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, rea
 		"status":    status,
 		"deepLink":  "/seller/products/" + p.ID + "/edit",
 	})
+}
+
+// adminAudience is the slice of the notifications repo the catalog handler needs to fan a review
+// event out to every active Super Admin. It is asserted off the injected Notifier so the handler
+// keeps working with a test double that only implements the base interface.
+type adminAudience interface {
+	ActiveSuperAdminIDs(ctx context.Context) ([]string, error)
+}
+
+// notifySuperAdmins puts one PENDING inbox row per active Super Admin when a seller submits a new
+// listing or resubmits an edited one. Best effort: a failure here must never fail the seller's write,
+// and the deep link opens the review modal for that product id.
+func (h *Handler) notifySuperAdmins(r *http.Request, p SellerProduct, kind, title string) {
+	if h.notifier == nil {
+		return
+	}
+	aud, ok := h.notifier.(adminAudience)
+	if !ok {
+		return
+	}
+	ids, err := aud.ActiveSuperAdminIDs(r.Context())
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	_ = h.notifier.EnqueueManyInbox(r.Context(), ids, kind, title,
+		"Open the review queue to approve it or request changes.",
+		map[string]any{
+			"productId": p.ID,
+			"storeId":   p.StoreID,
+			"status":    p.Status,
+			"deepLink":  "/admin/super/products?productId=" + p.ID,
+		})
+}
+
+// getSellerProduct returns one listing with every sibling pack of its variant group
+// (GET /seller/products/{id}). It exists so the seller edit page and the Super Admin review modal can
+// open a product straight from a notification deep link without relying on the hydrated list, and so
+// a multi-pack product is always edited as one grouped item.
+func (h *Handler) getSellerProduct(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	sellerID, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+		return
+	}
+	items, found, err := h.repo.ProductWithSiblings(r.Context(), id, sellerID, district)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		return
+	}
+	if !found || len(items) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
+		return
+	}
+	if app := items[0].App; !auth.CanAccessVertical(r.Context(), app) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"product": items[0], "siblings": items})
 }
 
 // managementScope resolves the row filter for product management. A seller is scoped to their own

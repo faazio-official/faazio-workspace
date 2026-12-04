@@ -175,6 +175,31 @@ type ProductVariant struct {
 	Order         int    `json:"order"`
 }
 
+// CollapseVariants folds same-group SKUs into the one card a rail or drill-in should show, keeping
+// the first occurrence's position (the caller's sort decides what "primary" means) and marking the
+// survivor HasVariants so the card renders "Choose an option" instead of a bare Add. Rows without a
+// variant group pass through untouched, so single-SKU listings are never reordered.
+func CollapseVariants(in []Product) []Product {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]Product, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, p := range in {
+		if p.VariantGroupID == "" {
+			out = append(out, p)
+			continue
+		}
+		if _, dup := seen[p.VariantGroupID]; dup {
+			continue
+		}
+		seen[p.VariantGroupID] = struct{}{}
+		p.HasVariants = true
+		out = append(out, p)
+	}
+	return out
+}
+
 // Store is a directory.stores row, JSON shaped for StoreRecord.
 type Store struct {
 	ID             string   `json:"id"`
@@ -337,10 +362,17 @@ type OrderFeedback struct {
 
 // SduiSection is one ID-only Home section (Mongo sdui_layouts).
 type SduiSection struct {
-	ID         string         `json:"id"`
-	Title      string         `json:"title"`
-	Subtitle   string         `json:"subtitle,omitempty"`
-	Accent     string         `json:"accent"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	Accent     string `json:"accent"`
+	// FillMode decides how the compile pass fills the rail (super-admin choice, default pinned):
+	//   "" / "pinned" — serve ProductIDs exactly (legacy behaviour);
+	//   "pinned_auto"  — pinned first, then the newest approved products of the district up to Limit;
+	//   "auto"         — ignore ProductIDs, serve only the newest approved products up to Limit.
+	FillMode string `json:"fillMode,omitempty"`
+	// Limit bounds an auto-filled rail (auto / pinned_auto). Zero means the rail's default limit.
+	Limit      int            `json:"limit,omitempty"`
 	ProductIDs []string       `json:"productIds"`
 	StoreIDs   []string       `json:"storeIds,omitempty"`
 	Chips      []SduiChip     `json:"chips,omitempty"`
@@ -434,6 +466,53 @@ type ProductReader interface {
 	ByID(ctx context.Context, id string) (Product, bool, error)
 	ByIDs(ctx context.Context, ids []string) ([]Product, error)
 	Search(ctx context.Context, q, app, district string, limit int) ([]Product, error)
+}
+
+// ProductFeeder is the optional district-scoped read set the SDUI rails use to fill a section
+// beyond its admin-pinned ids (implemented by internal/catalog; a reader that does not implement it
+// simply serves the pinned ids alone). district may be empty — callers then get the nationwide
+// newest order instead of a hard error, so an unresolved address never blanks Home.
+type ProductFeeder interface {
+	// ByIDsScoped is ByIDs restricted to the shopper's district (empty district = unscoped).
+	ByIDsScoped(ctx context.Context, ids []string, district string) ([]Product, error)
+	// NewestApproved lists ACTIVE products of one app, newest approval first.
+	NewestApproved(ctx context.Context, app, district string, limit int) ([]Product, error)
+	// NewestDiscounted lists the newest ACTIVE products priced below their MRP.
+	NewestDiscounted(ctx context.Context, app, district string, limit int) ([]Product, error)
+}
+
+// DishReader reads directory menus (implemented by internal/directory). It is optional on the SDUI
+// service: without it the Food rail serves its pinned ids only.
+type DishReader interface {
+	// NewestDishes lists ACTIVE dishes of live stores in the district, newest approval first.
+	NewestDishes(ctx context.Context, district string, limit int) ([]DishCard, error)
+	// CuisinePills lists the cuisines with ACTIVE dishes in the district, most dishes first.
+	CuisinePills(ctx context.Context, district string, limit int) ([]CuisinePill, error)
+}
+
+// DishCard is one ACTIVE menu dish flattened for a Home rail card. It carries its venue so the card
+// can name the restaurant without a second read.
+type DishCard struct {
+	DishID   string   `json:"id"`
+	VenueID  string   `json:"venueId"`
+	Venue    string   `json:"venue,omitempty"`
+	Name     string   `json:"name"`
+	NameTA   string   `json:"nameTa,omitempty"`
+	Price    int64    `json:"price"`
+	Original *int64   `json:"originalPrice,omitempty"`
+	Image    string   `json:"image,omitempty"`
+	Cuisine  string   `json:"cuisine,omitempty"`
+	IsVeg    *bool    `json:"isVeg,omitempty"`
+	Rating   *float64 `json:"rating,omitempty"`
+	InStock  bool     `json:"inStock"`
+}
+
+// CuisinePill is one Food cuisine/category pill: the label a shopper taps and the id the drill-in
+// filters by.
+type CuisinePill struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Count int    `json:"count"`
 }
 
 // StoreReader reads directory stores (implemented by internal/directory).
@@ -685,6 +764,11 @@ type HomeSection struct {
 	// Stores are the rows joined from the section's StoreIDs (dining rails). Empty for
 	// product-only sections.
 	Stores []Store `json:"stores,omitempty"`
+	// Dishes are the ACTIVE menu dishes compiled into a Food rail (foodSpecials auto-fill). Empty
+	// for a product/store-only section, so Mart and Home payloads are unchanged.
+	Dishes []DishCard `json:"dishes,omitempty"`
+	// Cuisines are the Food cuisine/category pills available in the shopper's district.
+	Cuisines []CuisinePill `json:"cuisines,omitempty"`
 }
 
 // OrderOwnership reports whether a checkout order belongs to a user (implemented by checkout.Repo).

@@ -44,9 +44,19 @@ func (h *Handler) Register(r chi.Router) {
 	})
 }
 
+// districtOf resolves the shopper's active district for a feed request. The client sets
+// X-District-Code from the saved address; an explicit ?district= wins for debugging and for the
+// portal preview. Empty means unresolved and the feed falls back to the nationwide newest set.
+func districtOf(r *http.Request) string {
+	if d := strings.TrimSpace(r.URL.Query().Get("district")); d != "" {
+		return strings.ToUpper(d)
+	}
+	return strings.ToUpper(strings.TrimSpace(r.Header.Get("X-District-Code")))
+}
+
 func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Home(r.Context(), locale)
+	sections, version, err := h.service.Home(r.Context(), locale, districtOf(r))
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home feed unavailable")
 		return
@@ -58,7 +68,7 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 // small payload and its own ETag instead of downloading the whole Home feed.
 func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Mart(r.Context(), locale)
+	sections, version, err := h.service.Mart(r.Context(), locale, districtOf(r))
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "mart feed unavailable")
 		return
@@ -70,7 +80,7 @@ func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 // a small payload and its own ETag instead of downloading the whole Home feed.
 func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Food(r.Context(), locale)
+	sections, version, err := h.service.Food(r.Context(), locale, districtOf(r))
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "food feed unavailable")
 		return
@@ -107,7 +117,7 @@ func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, tag string, 
 // screen gets a small payload and its own ETag instead of downloading the whole Home feed.
 func (h *Handler) pharma(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Pharma(r.Context(), locale)
+	sections, version, err := h.service.Pharma(r.Context(), locale, districtOf(r))
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "pharma feed unavailable")
 		return

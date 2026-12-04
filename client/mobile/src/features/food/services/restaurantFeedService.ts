@@ -1,4 +1,4 @@
-import { gateway, type Venue, type ProductView } from '@/services/api/GatewayClient';
+import { gateway, type CuisinePill, type DishCard, type Venue, type ProductView } from '@/services/api/GatewayClient';
 import type { StoreRecord } from '@data/directory/stores';
 import type { SduiSection } from '@data/home/sdui';
 import type { FoodType, FoodRestaurant } from '../types';
@@ -7,6 +7,8 @@ import type { SpecialDish } from '@data/types';
 export interface RestaurantFeed {
   specials: SpecialDish[];
   restaurants: FoodRestaurant[];
+  /** Cuisine / category pills derived from the district's real ACTIVE dishes (`foodSpecials.cuisines`). */
+  cuisines: CuisinePill[];
   topFoods: FoodType[];
   /**
    * True when the vendor list — the union of seller-owned FOOD delivery kitchens (`directory.stores`,
@@ -24,6 +26,10 @@ export interface RestaurantFeed {
 type FoodFeedSection = SduiSection & {
   products: ProductView[];
   stores?: { id: string }[];
+  /** Newest approved ACTIVE dishes of the shopper's district. */
+  dishes?: DishCard[];
+  /** Cuisine / category pills of the district. */
+  cuisines?: CuisinePill[];
 };
 
 /** Map a server catalog row to the Food specials rail model (server money/image wins). */
@@ -113,10 +119,33 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
 }
 
 /**
+ * Map one server `DishCard` (an ACTIVE `directory.menus` row of a live store in the shopper's
+ * district) onto the rail's `SpecialDish`. Menu rows carry no rating/cuisine of their own, so only
+ * the fields the server actually owns are set.
+ */
+function dishCardToDish(d: DishCard): SpecialDish {
+  return {
+    id: d.id,
+    dishName: d.name,
+    ...(d.nameTa ? { dishNameTa: d.nameTa } : {}),
+    restaurant: d.venue ?? '',
+    restaurantId: d.venueId,
+    price: d.price,
+    ...(d.originalPrice ? { mrp: d.originalPrice } : {}),
+    image: d.image ?? '',
+    isVeg: d.isVeg ?? true,
+    description: '',
+    ...(d.rating ? { rating: d.rating } : {}),
+  };
+}
+
+/**
  * Food-first home feed. Online, every rail is server-derived:
  * - the restaurant grid from the union of the authoritative `GET /stores?app=FOOD` (seller-owned
  *   delivery kitchens, `is_live`-filtered server-side) and `GET /venues?app=FOOD` lists,
- * - "Today's Special" from the `foodSpecials` joined products,
+ * - "Today's Special" from the `foodSpecials` joined products, then the newest approved dishes of
+ *   the shopper's district (`foodSpecials.dishes`) the catalog join did not already carry,
+ * - the cuisine pill rail from the district's real ACTIVE dishes (`foodSpecials.cuisines`),
  * - the hero only from the published `food`/`food` promo widget.
  * The two vendor id spaces (`store-f*` stores and `tr-*`/`dn-*` dining venues) are disjoint, so the
  * grid is their de-duplicated union, richest (rating) first. A network/HTTP error leaves the
@@ -131,6 +160,7 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
       specials: [],
       restaurants: [],
       topFoods: [],
+      cuisines: [],
       vendorsAuthoritative: false,
       feedAuthoritative: false,
     };
@@ -186,15 +216,20 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
   }
   vendors.sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
 
-  // Specials: the server-joined `foodSpecials` rows (money/image/rating from the gateway). An
-  // empty join is an honest empty rail online, never an authored fixture list.
-  const specialDishes = feedAuthoritative
-    ? (specials?.products ?? []).map(productToDish)
-    : [];
+  // Specials: the server-joined `foodSpecials` rows (money/image/rating from the gateway), then the
+  // newest approved dishes of the shopper's district that the join did not carry. An empty pair is
+  // an honest empty rail online, never an authored fixture list.
+  const joinedSpecials = (specials?.products ?? []).map(productToDish);
+  const joinedIds = new Set(joinedSpecials.map((d) => d.id));
+  const newestDishes = (specials?.dishes ?? [])
+    .filter((d) => !joinedIds.has(d.id))
+    .map(dishCardToDish);
+  const specialDishes = feedAuthoritative ? [...joinedSpecials, ...newestDishes] : [];
 
   return {
     specials: specialDishes,
     restaurants: vendors,
+    cuisines: feedAuthoritative ? (specials?.cuisines ?? []) : [],
     // There is no server-backed category/snack feed yet: an online rail is an honest empty.
     topFoods: [],
     vendorsAuthoritative: storesAuthoritative && venuesAuthoritative,

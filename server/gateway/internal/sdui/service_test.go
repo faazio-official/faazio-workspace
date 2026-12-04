@@ -87,7 +87,7 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 		c,
 	)
 
-	sections, _, err := svc.Home(ctx, "en")
+	sections, _, err := svc.Home(ctx, "en", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 		c,
 	)
 
-	sections, _, err := svc.Mart(ctx, "en")
+	sections, _, err := svc.Mart(ctx, "en", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 		c,
 	)
 
-	sections, _, err := svc.Food(ctx, "en")
+	sections, _, err := svc.Food(ctx, "en", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestPharmaCompilesOnlyPharmaSections(t *testing.T) {
 		c,
 	)
 
-	sections, _, err := svc.Pharma(ctx, "en")
+	sections, _, err := svc.Pharma(ctx, "en", "")
 	if err != nil {
 		t.Fatal(err)
 	}

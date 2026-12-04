@@ -98,7 +98,7 @@ faazio:v{N}:{service}:{entity}:{id}
 - `{entity}` = `sdui` · `q` (query) · `product` · `store` · `venues` · `stock` · `orders` · `reco` · `segment`.
 - `{id}` = the stable slug / userIdHash / locale / path.
 
-Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:sdui:home:en`,
+Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:gateway:sdui:en/home:IN-TN-CHENNAI`,
 `faazio:v1:reco:<sha256>:home`.
 
 **District segment (0188).** Every shopper-facing discovery key that can be district-scoped carries

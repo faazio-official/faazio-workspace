@@ -12,9 +12,17 @@
    from the taxonomy tree), matching how the customer app lays out the menu. A Mart/Pharmacy shop that
    reaches this URL gets a guard, not a form (menus are FOOD-only).
 2. **Add dish** opens a drawer. The seller fills:
-   - **Dish photo** — a drag-and-drop / tap dropzone. The picked file is previewed locally and uploaded
-     only on save (so an abandoned form leaves no orphan asset). Upload goes through the shared media
-     registry (`POST /media/upload-url` → presigned PUT → `POST /media/confirm`, owner type `MENU`),
+   - **Dish photo** — a drag-and-drop / tap dropzone. Picking or dropping a file (JPG, PNG, WebP or
+     AVIF, ≤ 8 MB) immediately opens the locked **1:1 `SquareImageCropModal`**
+     (`src/components/media/SquareImageCropModal.tsx`): a fixed square frame with no aspect handles,
+     pointer/touch drag to pan and a 1.0×–3.0× zoom slider clamped so the photo always covers the
+     frame. **Crop & Save** renders that exact frame to an offscreen canvas at ≤1024×1024 (source
+     resolution when smaller — never upscaled) and encodes **WebP at 0.82** (JPEG fallback on white
+     only when the browser cannot encode WebP), so what the seller frames is what shoppers see. The
+     cropped square is previewed locally and uploaded only on save (so an abandoned form leaves no
+     orphan asset). Upload goes through the shared media
+     registry (`POST /media/upload`, which writes the bytes to R2 server-side — no presigned browser
+     PUT, so no bucket CORS rule is needed; owner type `MENU`, with the declared `width`/`height`),
      yielding an `r2:<key>` reference. The seller never pastes a URL.
    - **Dish name** (required) and an optional **English description**.
    - **Menu section** — the parent category (a section header). **Sub-category** — the leaf; only leaves
@@ -87,8 +95,10 @@
   Both `GET /seller/menus` and the public `GET /venues/{id}/menu` project `attributeOptionIds`.
 - `setMenuStatus` → `PUT /seller/menus/{venueId}/{dishId}/status` → `status` (`ACTIVE` / `DELISTED`).
 - `deleteMenu` → `DELETE /seller/menus/{venueId}/{dishId}`.
-- Image: `POST /media/upload-url` (owner `MENU`) → presigned PUT → `POST /media/confirm`; the stored
-  value is an `r2:<key>` object reference.
+- Image: `POST /media/upload` (owner `MENU`, gateway-side PutObject, `?width=&height=` declared from
+  the cropped square) → an ACTIVE asset; the stored value is an `r2:<key>` object reference. A
+  non-square pair is refused `400 not_square` for `MENU`/`PRODUCT` owners (2px rounding tolerance),
+  and `/media/confirm` re-checks the stored dimensions before publishing.
 - Public customer read: `GET /venues/{venueId}/menu` serves `ACTIVE` rows only, now including
   `sectionId` / `subCategoryId` / `sectionName` / `subCategoryName` / `dietaryType`, ordered by the
   taxonomy sort order so the app can group by section → sub-category.

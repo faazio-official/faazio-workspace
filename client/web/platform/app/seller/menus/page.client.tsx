@@ -30,7 +30,9 @@ import {
 } from "@/components/sellers/kit";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { resolveImage } from "@/lib/media/productImages";
+import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
+import { SquareImageCropModal } from "@/components/media/SquareImageCropModal";
+import { assertUploadableImage } from "@/lib/media/imageCompression";
 import { tamilFieldError } from "@/lib/tamil";
 import {
   approveAddon,
@@ -100,6 +102,8 @@ interface FormState {
   imageKey: string;
   imagePreview: string;
   imageFile: File | null;
+  /** Pixel size of the cropped square (`imageFile`), declared to the media registry. */
+  imageSize: { width: number; height: number } | null;
 }
 
 function emptyForm(): FormState {
@@ -117,6 +121,7 @@ function emptyForm(): FormState {
     imageKey: "",
     imagePreview: "",
     imageFile: null,
+    imageSize: null,
   };
 }
 
@@ -135,6 +140,7 @@ function toForm(m: MenuItemRecord): FormState {
     imageKey: m.imageKey ?? "",
     imagePreview: m.imageKey ? (resolveImage(m.imageKey) ?? "") : "",
     imageFile: null,
+    imageSize: null,
   };
 }
 
@@ -274,7 +280,7 @@ function SellerMenus() {
   const [busy, setBusy] = useState(false);
   const [tamilOpen, setTamilOpen] = useState(false);
   const [addonsOpen, setAddonsOpen] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Facet tags: groups come from the superadmin definition for the picked sub-category. Selections
@@ -403,21 +409,31 @@ function SellerMenus() {
     setOpen(true);
   }
 
-  async function ingestPhoto(files: FileList | null) {
+  function ingestPhoto(files: FileList | null) {
     const file = files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Pick an image file (JPG, PNG or WebP).");
+    try {
+      assertUploadableImage(file);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Pick an image file (JPG, PNG, WebP or AVIF).");
       return;
     }
-    setUploading(true);
-    try {
-      // Preview immediately from the local blob; the real upload happens on save so an abandoned
-      // form never leaves an orphaned asset behind.
-      setForm((f) => ({ ...f, imageFile: file, imagePreview: URL.createObjectURL(file) }));
-    } finally {
-      setUploading(false);
-    }
+    // The locked 1:1 crop runs before anything is kept: the cropped square is the real upload, so
+    // the preview already shows exactly what shoppers get.
+    setPendingPhoto(file);
+  }
+
+  function acceptCroppedPhoto(cropped: File, dimensions: { width: number; height: number }) {
+    setPendingPhoto(null);
+    if (form.imagePreview.startsWith("blob:")) URL.revokeObjectURL(form.imagePreview);
+    // Preview from the cropped blob; the real upload happens on save so an abandoned form never
+    // leaves an orphaned asset behind.
+    setForm((f) => ({
+      ...f,
+      imageFile: cropped,
+      imagePreview: URL.createObjectURL(cropped),
+      imageSize: dimensions,
+    }));
   }
 
   async function save(intent: "ACTIVE" | "DRAFT") {
@@ -472,6 +488,7 @@ function SellerMenus() {
       ...(form.descriptionTa.trim() ? { descriptionTa: form.descriptionTa.trim() } : {}),
       ...(form.imageKey ? { imageKey: form.imageKey } : {}),
       ...(form.imageFile ? { imageFile: form.imageFile } : {}),
+      ...(form.imageFile && form.imageSize ? { imageSize: form.imageSize } : {}),
       attributeOptionIds: attrSelected,
       sellerId,
     };
@@ -866,13 +883,11 @@ function SellerMenus() {
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
-                  void ingestPhoto(e.dataTransfer.files);
+                  ingestPhoto(e.dataTransfer.files);
                 }}
-                className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-border text-muted-foreground hover:border-info hover:text-info"
+                className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-border text-muted-foreground hover:border-info hover:text-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
               >
-                {uploading ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : form.imagePreview ? (
+                {form.imagePreview ? (
                   <img src={form.imagePreview} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <ImagePlus className="h-5 w-5" />
@@ -880,12 +895,15 @@ function SellerMenus() {
               </button>
               <div className="text-[11px] text-muted-foreground">
                 <p>Drop a photo or tap to choose.</p>
-                <p>JPG, PNG or WebP. Uploaded when you save.</p>
+                <p>JPG, PNG, WebP or AVIF up to 8 MB. Uploaded when you save.</p>
+                <p className="text-muted-foreground/80">
+                  Cropped to 1:1 square and compressed to WebP automatically for fast mobile loading.
+                </p>
                 {form.imagePreview ? (
                   <button
                     type="button"
                     onClick={() =>
-                      setForm((f) => ({ ...f, imageFile: null, imagePreview: "", imageKey: "" }))
+                      setForm((f) => ({ ...f, imageFile: null, imageSize: null, imagePreview: "", imageKey: "" }))
                     }
                     className="mt-1 font-semibold text-brand"
                   >
@@ -900,7 +918,7 @@ function SellerMenus() {
               accept="image/*"
               className="hidden"
               onChange={(e) => {
-                void ingestPhoto(e.target.files);
+                ingestPhoto(e.target.files);
                 e.target.value = "";
               }}
             />
@@ -1226,6 +1244,12 @@ function SellerMenus() {
           </button>
         ))}
       </Sheet>
+
+      <SquareImageCropModal
+        file={pendingPhoto}
+        onCancel={() => setPendingPhoto(null)}
+        onConfirm={acceptCroppedPhoto}
+      />
     </>
   );
 }

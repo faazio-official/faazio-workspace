@@ -186,24 +186,38 @@ func nearbyTilePrefixes(kind string, lat, lng float64) []string {
 	return out
 }
 
-func SduiHome(locale string) string { return fmt.Sprintf("faazio:v1:gateway:sdui:%s:/home", locale) }
+// SduiPrefix is the subtree every compiled feed lives under (locale + district variants). Layout
+// publish writes around it, so one publish clears every district's Home/Mart/Food/Pharma projection
+// instead of only the locale the admin happened to be browsing.
+const SduiPrefix = "faazio:v1:gateway:sdui:"
+
+// sduiKey is the one feed-key shape: faazio:v1:gateway:sdui:<locale>/<screen>:<district>. The
+// district segment is what keeps a Trichy shopper's auto-filled rails out of the Chennai response —
+// without it one shopper's district would leak into everyone's feed through the shared cache. An
+// unresolved address caches under "all" (the nationwide fallback the compile pass builds).
+func sduiKey(locale, screen, district string) string {
+	if district == "" {
+		district = "all"
+	}
+	return fmt.Sprintf("%s%s/%s:%s", SduiPrefix, locale, screen, district)
+}
+
+func SduiHome(locale, district string) string { return sduiKey(locale, "home", district) }
 
 // SduiMart caches the compiled Mart-only SDUI projection (martHero/martDeals/martEssentials) so the
 // Mart screen never downloads or couples to the full Home feed. Same TTL as the Home feed; purged
-// on layout publish (write-around).
-func SduiMart(locale string) string { return fmt.Sprintf("faazio:v1:gateway:sdui:%s:/mart", locale) }
+// on layout publish (write-around), keyed per district like the Home feed.
+func SduiMart(locale, district string) string { return sduiKey(locale, "mart", district) }
 
 // SduiFood caches the compiled Food-only SDUI projection (foodHero/foodSpecials/mostRatedVenues)
 // so the Food screen never downloads or couples to the full Home feed. Same TTL as the Home feed;
-// purged on layout publish (write-around).
-func SduiFood(locale string) string { return fmt.Sprintf("faazio:v1:gateway:sdui:%s:/food", locale) }
+// purged on layout publish (write-around), keyed per district like the Home feed.
+func SduiFood(locale, district string) string { return sduiKey(locale, "food", district) }
 
 // SduiPharma caches the compiled Pharma-only SDUI projection (pharmaHero/pharmaPopular/
 // pharmaEssentials) so the Pharma screen never downloads or couples to the full Home feed. Same TTL
 // as the other feeds; purged on layout publish (write-around).
-func SduiPharma(locale string) string {
-	return fmt.Sprintf("faazio:v1:gateway:sdui:%s:/pharma", locale)
-}
+func SduiPharma(locale, district string) string { return sduiKey(locale, "pharma", district) }
 
 // HomeCampaigns caches the compiled anon editorial-campaign list (Home "Deals of the day" drill-in).
 // HomeCampaign caches one campaign by id. Both are purged write-around on layout publish via

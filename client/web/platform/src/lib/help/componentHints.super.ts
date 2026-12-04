@@ -605,10 +605,17 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
       app: ["consumer"],
     },
     "section-product-ids": {
-      what: "The catalog product ids shown in the rail, comma-separated.",
-      workflow: "Merchandising — curate a rail.",
-      changes: "Edits the draft only; ids must exist in the catalog.",
-      example: "Enter md-1, md-2 to pin those two products.",
+      what:
+        "The products pinned to the rail, the fill mode, and the rail limit. Pick from the ACTIVE " +
+        "catalog, or paste ids in bulk.",
+      workflow: "Merchandising — curate a rail or let approved listings fill it.",
+      changes:
+        "Pinned only = exactly these ids. Pinned + auto = these ids first, then the district's newest " +
+        "approved rows. Auto = newest approved only. Limit caps the rail (1–30). Pins that are not " +
+        "ACTIVE or not in the shopper's district are dropped at render.",
+      example:
+        "Pin two hero products under Pinned + auto with a limit of 12 to lead the rail and let new " +
+        "approvals follow.",
       app: ["consumer"],
     },
     "campaign-editor": {

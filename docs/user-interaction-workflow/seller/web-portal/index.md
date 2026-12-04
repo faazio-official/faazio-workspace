@@ -35,6 +35,7 @@
 | Super admin FOOD master data (atomic cuisine taxonomy, carousel map, store rules, sample dishes) | [super-admin-food-master.md](./super-admin-food-master.md) |
 | Super admin district coverage (district master CRUD) | [super-admin-district-coverage.md](./super-admin-district-coverage.md) |
 | Super admin global catalog + seller product requests | [super-admin-products.md](./super-admin-products.md) |
+| Super admin notifications inbox + outbox (product review alerts) | [super-admin-notifications.md](./super-admin-notifications.md) |
 | Super admin all orders (customer delivery lookup) | [super-admin-orders.md](./super-admin-orders.md) |
 | Super admin users directory (find a customer by phone) | [super-admin-users.md](./super-admin-users.md) |
 | Super admin seller credential hand-over (approve → share login) | [credential-handover.md](./credential-handover.md) |

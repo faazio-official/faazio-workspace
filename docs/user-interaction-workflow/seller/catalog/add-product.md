@@ -12,7 +12,14 @@
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
    `catalog.products.taxonomy_category_id`, never from the free-text `catalog.products.category` label.
-2. Seller fills name, description and one cover photo. Two optional Tamil fields — **Name (Tamil)** and
+2. Seller fills name, description and one cover photo. Picking or dropping the cover photo (JPG, PNG,
+   WebP or AVIF, ≤ 8 MB) opens the locked **1:1 `SquareImageCropModal`**
+   (`src/components/media/SquareImageCropModal.tsx`): fixed square frame, no aspect handles, drag to
+   pan plus a 1.0×–3.0× zoom slider clamped so the photo always covers the frame. **Crop & Save**
+   renders exactly that frame at ≤1024×1024 (source size when smaller, never upscaled) and encodes
+   **WebP at 0.82** (JPEG-on-white fallback only when the browser cannot encode WebP); the cropped
+   square is what uploads, so the card, search row and detail hero all show the seller's framing.
+   Two optional Tamil fields — **Name (Tamil)** and
    **Description (Tamil)** — accept the Tamil display copy and validate with `tamilFieldError`
    (`src/lib/tamil.ts`): Tamil letters, digits and light punctuation only; blank means "not translated".
    A non-Tamil character blocks Save; the gateway re-validates with `locale.IsTamilText`.
@@ -62,8 +69,12 @@
    collects, so a listing can never be blocked on them. Stock is a per-row **In stock** checkbox
    (default on) sent as `inStock` per option; there is no opening quantity. Return/refund policy is
    not collected: refunds belong to the order flow, and the form posts no return-policy key.
-3. The single cover photo uses the media pipeline (`POST /media/upload-url` → R2 `PUT` →
-   `POST /media/confirm`); that one image is the product's cover in the customer app.
+3. The cropped square is POSTed to the gateway (`POST /media/upload`, which writes it to R2
+   server-side and answers the `r2:<key>` reference; a presigned browser PUT would need a bucket CORS
+   rule the deployment cannot create). The request declares the crop's real `width`/`height`; a
+   non-square pair is refused `400 not_square` for `PRODUCT` owners (2px rounding tolerance) and
+   `/media/confirm` re-checks the stored dimensions, so a photo cannot bypass the cropper. That one
+   image is the product's cover in the customer app.
 4. Save calls `createProduct(input)` (`POST /seller/products`) with `taxonomyCategoryId`, `mrp`,
    `packType`/`netQty`/`netUnit`, the cover `imageUrl` and `attributes` (legal-metrology JSONB); a
    filled Tamil field is sent as `nameTa`/`descriptionTa`, an empty one is omitted — and the gateway
@@ -122,7 +133,7 @@
 - `PUT /seller/products/{id}/status` → `catalog.products.status`, `catalog.products.review_reason`;
   ACTIVE/REJECTED enqueues `notifications.outbox` (seller fan-out).
 - `PUT /seller/inventory/{productId}` → `inventory.stock`.
-- `POST /media/upload-url` + `POST /media/confirm` → `media.assets`.
+- `POST /media/upload` (browser image bytes, gateway-side PutObject) → `media.assets` ACTIVE.
 - Cache purges: `faazio:v1:catalog:product:{id}`, `faazio:v1:stock:{id}`,
   `faazio:v1:catalog:store-products:{storeId}`, and the store's geo product tiles.
 
@@ -145,7 +156,10 @@ plain unit suite stays green without Docker):
    (store-products key purged; requires Valkey).
 2. **Go media happy path** — `server/gateway/internal/media/handler_test.go` adds
    `TestUploadURLHappyPath` (minted `img_` asset + presigned PUT, DRAFT row), `TestConfirmHappyPath`
-   (DRAFT → ACTIVE + owner link), and `TestConfirmRejectsUnknownAsset` (404).
+   (DRAFT → ACTIVE + owner link), `TestConfirmRejectsUnknownAsset` (404), and the browser path
+   `TestUploadBytesStoresServerSide` / `...RollsBackRowWhenStoreFails` / `...RefusesForeignDuplicate` /
+   `...RejectsOversize` / `...RejectsUnknownMime` / `...RequiresObjectStore` (no presigned URL, no bucket
+   CORS rule — bytes are written by the gateway).
 3. **Portal unit tests** — `client/web/platform/src/lib/api/__tests__/createProduct.test.ts`
    (vitest) covers live-mode id/status adoption, whole-rupee conversion, `data:` rejection,
    `r2:`→`imageKey`, https passthrough, offline seed mode, and pricing parsing.

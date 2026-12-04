@@ -308,6 +308,131 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 	return out, rows.Err()
 }
 
+// NewestDishes lists the ACTIVE dishes of live restaurants in the district, newest approval first —
+// the auto-fill source for the Food "Today's Special Near You" rail, so a dish a restaurant
+// published a minute ago appears without any Mongo edit. A dish only surfaces while its venue is
+// live and in the shopper's district; an empty district falls back to the nationwide newest set
+// rather than an empty rail. Only in-stock dishes are returned, because a sold-out dish cannot be
+// added from a rail card.
+func (r *Repo) NewestDishes(ctx context.Context, district string, limit int) ([]contracts.DishCard, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	if limit <= 0 || limit > 60 {
+		limit = 20
+	}
+	rows, err := r.pool.Query(ctx, `
+		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
+		       m.price_paisa, m.mrp_paisa, coalesce(m.image_key, m.image, ''),
+		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true)
+		  from directory.menus m
+		  join directory.stores st on st.id = m.venue_id
+		 where m.status = 'ACTIVE'::product_status
+		   and st.is_live
+		   and coalesce(m.in_stock, true)
+		   and ($1 = '' or st.district_code = $1)
+		 order by m.approved_at desc nulls last, m.dish_id asc
+		 limit $2`, district, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.DishCard{}
+	for rows.Next() {
+		var (
+			d        contracts.DishCard
+			price    int64
+			mrp      *int64
+			imageKey string
+			isVeg    *bool
+			rating   *float64
+		)
+		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
+			&price, &mrp, &imageKey, &d.Cuisine, &isVeg, &rating, &d.InStock); err != nil {
+			return nil, err
+		}
+		d.Price = price / 100
+		if mrp != nil && *mrp > price {
+			orig := *mrp / 100
+			d.Original = &orig
+		}
+		d.Image = menuImageURL(imageKey, r.cdnBase)
+		d.IsVeg = isVeg
+		d.Rating = rating
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// CuisinePills lists the cuisines that actually have an ACTIVE dish in the shopper's district, most
+// dishes first — the real Food chips behind "What's on your mind". A district with no live kitchen
+// returns an empty slice (never a hardcoded list), so the rail stays honest.
+func (r *Repo) CuisinePills(ctx context.Context, district string, limit int) ([]contracts.CuisinePill, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	if limit <= 0 || limit > 40 {
+		limit = 20
+	}
+	rows, err := r.pool.Query(ctx, `
+		select coalesce(m.cuisine, ''), count(*)
+		  from directory.menus m
+		  join directory.stores st on st.id = m.venue_id
+		 where m.status = 'ACTIVE'::product_status
+		   and st.is_live
+		   and coalesce(m.cuisine, '') <> ''
+		   and ($1 = '' or st.district_code = $1)
+		 group by 1
+		 order by count(*) desc, 1 asc
+		 limit $2`, district, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.CuisinePill{}
+	for rows.Next() {
+		var p contracts.CuisinePill
+		if err := rows.Scan(&p.Label, &p.Count); err != nil {
+			return nil, err
+		}
+		p.ID = cuisineSlug(p.Label)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// cuisineSlug is the stable id a chip sends back as the drill-in filter. It is the label lowercased
+// with runs of non-alphanumerics collapsed to one dash, so "South Indian" and "south-indian" arrive
+// as the same filter.
+func cuisineSlug(label string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(label) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			dash = false
+			b.WriteRune(r)
+		default:
+			dash = true
+		}
+	}
+	return b.String()
+}
+
+// menuImageURL resolves a menu image to the media CDN when the row carries a key.
+func menuImageURL(key, cdnBase string) string {
+	if key == "" {
+		return ""
+	}
+	if cdnBase != "" {
+		return cdnBase + "/" + key
+	}
+	return key
+}
+
 // venueListSelect is the public list projection: like storeListSelect it never fetches the PII
 // columns (address/phone), so an anonymous venue list cannot reach the wire or the edge cache.
 const venueListSelect = `
@@ -1387,8 +1512,9 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 	)
 	err := r.pool.QueryRow(ctx, `
 		update directory.menus set
-		  status = coalesce(nullif($4,''), status)::product_status,
-		  in_stock = coalesce($6, in_stock)
+		  status = coalesce(nullif($4,'')::product_status, status),
+		  in_stock = coalesce($6, in_stock),
+		  approved_at = case when $4 = 'ACTIVE' then now() else approved_at end
 		 where venue_id = $1 and dish_id = $2
 		   and ($5 or exists (
 		          select 1 from directory.stores st

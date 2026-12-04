@@ -367,6 +367,8 @@ export interface ProductRecord {
   status: ProductStatus;
   /** Admin moderation note when status is REJECTED (migration 0087). */
   reviewReason?: string | undefined;
+  /** When the listing last entered PENDING_REVIEW (create or seller resubmission, 0190). */
+  submittedAt?: string | undefined;
   createdAt: string;
 }
 
@@ -786,6 +788,11 @@ export interface SduiSection {
   title: string;
   subtitle?: string | undefined;
   accent: string;
+  /** How the compile pass fills the rail: "pinned" (ids exactly), "pinned_auto" (ids first, then
+   * newest approved), "auto" (newest approved only). Empty means "pinned". */
+  fillMode?: "pinned" | "pinned_auto" | "auto" | undefined;
+  /** Upper bound for an auto-filled rail; 0 means the rail's own default. */
+  limit?: number | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: SduiChip[] | undefined;

@@ -106,7 +106,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
           <Image
             source={{ uri: product.image }}
             style={[styles.image, closed ? styles.imageClosed : null]}
-            resizeMode="contain"
+            resizeMode="cover"
           />
         </View>
 
@@ -207,7 +207,8 @@ const styles = StyleSheet.create({
   },
   imageWrap: {
     width: ms(90),
-    aspectRatio: 3 / 4,
+    height: ms(90),
+    aspectRatio: 1,
     backgroundColor: '#FFFFFF',
   },
   image: {

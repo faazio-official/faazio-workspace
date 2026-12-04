@@ -107,39 +107,70 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (options.allow404 && res.status === 404) return null as T;
-  if (!res.ok) {
-    let code = "request_failed";
-    let message = `Request failed (${res.status})`;
-    let conflictingRole: string | undefined;
-    let conflictingId: string | undefined;
-    try {
-      const body = (await res.json()) as {
-        error?: string;
-        code?: string;
-        message?: string;
-        conflictingRole?: string;
-        conflictingId?: string;
-      };
-      if (body.code) code = body.code;
-      if (body.error) message = body.error;
-      else if (body.message) message = body.message;
-      conflictingRole = body.conflictingRole;
-      conflictingId = body.conflictingId;
-    } catch {
-      // non-JSON error body
-    }
-    if (res.status === 401 && DEAD_SESSION_CODES.has(code)) {
-      // The server cleared the HttpOnly cookies; a live UI would lie. Go sign in again.
-      bounceToLogin();
-    }
-    throw new ApiError(res.status, code, message, conflictingRole, conflictingId);
-  }
+  if (!res.ok) await failFromResponse(res);
   if ((options.method ?? "GET") !== "GET") {
     // Any landed write moves server rows other slices (and other devices) read: let the store and
     // every live board re-read instead of waiting for a manual refresh.
     notifyPortalWrite();
   }
   if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+/** Throws the ApiError a failed gateway response carries (shared by JSON and binary requests). */
+async function failFromResponse(res: Response): Promise<never> {
+  let code = "request_failed";
+  let message = `Request failed (${res.status})`;
+  let conflictingRole: string | undefined;
+  let conflictingId: string | undefined;
+  try {
+    const body = (await res.json()) as {
+      error?: string;
+      code?: string;
+      message?: string;
+      conflictingRole?: string;
+      conflictingId?: string;
+    };
+    if (body.code) code = body.code;
+    if (body.error) message = body.error;
+    else if (body.message) message = body.message;
+    conflictingRole = body.conflictingRole;
+    conflictingId = body.conflictingId;
+  } catch {
+    // non-JSON error body
+  }
+  if (res.status === 401 && DEAD_SESSION_CODES.has(code)) {
+    // The server cleared the HttpOnly cookies; a live UI would lie. Go sign in again.
+    bounceToLogin();
+  }
+  throw new ApiError(res.status, code, message, conflictingRole, conflictingId);
+}
+
+/**
+ * POSTs a raw binary body (an image blob) through the same-origin proxy. The JSON `request` helper
+ * cannot carry binary, and the CORS-free upload path needs it: a presigned PUT to R2 is a
+ * cross-origin request whose preflight the bucket can only answer with a CORS rule the gateway's
+ * object-scoped credentials cannot create. Failures reject with the same ApiError contract.
+ */
+async function requestBinary<T>(path: string, body: Blob, contentType: string): Promise<T> {
+  if (!remoteConfigured()) {
+    throw new ApiError(0, "offline", "Gateway is not configured");
+  }
+  let res: Response;
+  try {
+    res = await fetch(url(path), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": contentType },
+      body,
+    });
+  } catch (error) {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      useConnectivityStore.getState().setOnline(false);
+    }
+    throw error;
+  }
+  if (!res.ok) await failFromResponse(res);
+  notifyPortalWrite();
   return (await res.json()) as T;
 }
 
@@ -154,6 +185,9 @@ export const remote = {
     request<T>(path, { ...opts, method: "PATCH", body }),
   delete: <T>(path: string, body?: unknown, opts?: Omit<RequestOptions, "method" | "body">) =>
     request<T>(path, { ...opts, method: "DELETE", ...(body !== undefined ? { body } : {}) }),
+  /** Raw binary POST (image uploads): the gateway writes the bytes to R2 server-side. */
+  postBinary: <T>(path: string, body: Blob, contentType: string) =>
+    requestBinary<T>(path, body, contentType),
 };
 
 /**

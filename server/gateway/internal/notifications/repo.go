@@ -181,8 +181,7 @@ func (r *Repo) EnqueueManyInbox(ctx context.Context, userIDs []string, kind, tit
 	return nil
 }
 
-// EnqueueSeller fans a PENDING row out to the active owner login(s) of the sellers owning the given
-// stores, gated by that seller's alert preferences. Store ids only — the outbox row never carries
+// EnqueueSeller fans a PENDING row out to the active owner login(s) of the sellers owning the given// stores, gated by that seller's alert preferences. Store ids only — the outbox row never carries
 // customer PII. Sub-user staff logins do not receive account alerts (the owner is the account).
 func (r *Repo) EnqueueSeller(ctx context.Context, storeIDs []string, kind, title, body string, data map[string]any) error {
 	if r.pool == nil || len(storeIDs) == 0 {
@@ -227,6 +226,36 @@ func (r *Repo) EnqueueSeller(ctx context.Context, storeIDs []string, kind, title
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ActiveSuperAdminIDs resolves the login ids of every active, unlocked Super Admin so a module can
+// fan an actionable inbox row out to the people who run the review queue (PRODUCT_SUBMITTED /
+// PRODUCT_RESUBMITTED). Mirrors the blood module's district-admin fan-out: a tokenless admin still
+// gets an in-app row, so this returns user ids rather than pushing.
+func (r *Repo) ActiveSuperAdminIDs(ctx context.Context) ([]string, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("notifications: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select user_id
+		  from admins.portal_users
+		 where role = 'SUPER_ADMIN'
+		   and active
+		   and (locked_until is null or locked_until < now())
+		 order by user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // inboxExcludedKinds are outbox kinds that are delivered as a live push (an incoming call rings

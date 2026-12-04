@@ -1,13 +1,15 @@
 "use client";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
+import { ProductPicker } from "@/components/patterns/ProductPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Table,
   TableBody,
@@ -17,7 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
-import { usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
+import { useLiveProducts, usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
 import { saveSduiLayoutHome } from "@/lib/api";
 import type { SduiCampaign, SduiSection } from "@/data/types";
 
@@ -35,6 +37,17 @@ function SuperSdui() {
   const layout = layouts[0];
   const [draft, setDraft] = useState<SduiSection[]>([]);
   const [dirty, setDirty] = useState(false);
+  // One authoritative ACTIVE catalog read for every row's picker (never a per-row fetch).
+  const { data: catalog } = useLiveProducts({ status: "ACTIVE" });
+  const options = useMemo(
+    () =>
+      catalog.map((p) => ({
+        id: p.productId,
+        name: p.name,
+        sector: p.sector,
+      })),
+    [catalog],
+  );
 
   useEffect(() => {
     setDraft(layout?.sections ?? []);
@@ -108,8 +121,8 @@ function SuperSdui() {
                 </TableHead>
                 <TableHead>
                   <span className="inline-flex items-center gap-1.5">
-                    Product ids
-                    <ComponentHelp id="section-product-ids" label="About the product ids" />
+                    Products &amp; fill
+                    <ComponentHelp id="section-product-ids" label="About pinned products and fill" />
                   </span>
                 </TableHead>
                 <TableHead className="w-24 text-right">Rows</TableHead>
@@ -128,13 +141,49 @@ function SuperSdui() {
                       />
                     </TableCell>
                     <TableCell className="align-top">
-                      <Textarea
-                        value={s.productIds.join(", ")}
-                        rows={2}
-                        onChange={(e) => patch(s.id, { productIds: parseIds(e.target.value) })}
-                        aria-label={`${s.id} product ids`}
-                        placeholder="md-1, md-2, …"
-                      />
+                      <div className="space-y-2">
+                        <ProductPicker
+                          options={options}
+                          value={s.productIds}
+                          onChange={(productIds) => patch(s.id, { productIds })}
+                          ariaLabel={`${s.id} products`}
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <ToggleGroup
+                            type="single"
+                            size="sm"
+                            value={s.fillMode ?? "pinned_auto"}
+                            onValueChange={(v) =>
+                              v && patch(s.id, { fillMode: v as SduiSection["fillMode"] })
+                            }
+                            aria-label={`${s.id} fill mode`}
+                          >
+                            <ToggleGroupItem value="pinned" className="text-xs">
+                              Pinned only
+                            </ToggleGroupItem>
+                            <ToggleGroupItem value="pinned_auto" className="text-xs">
+                              Pinned + auto
+                            </ToggleGroupItem>
+                            <ToggleGroupItem value="auto" className="text-xs">
+                              Auto
+                            </ToggleGroupItem>
+                          </ToggleGroup>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={s.limit ?? 12}
+                            onChange={(e) =>
+                              patch(s.id, {
+                                limit: Math.min(30, Math.max(1, Number(e.target.value) || 12)),
+                              })
+                            }
+                            aria-label={`${s.id} rail limit`}
+                            className="h-8 w-16 text-xs"
+                          />
+                          <span className="text-xs text-muted-foreground">per rail</span>
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell className="num align-top text-right text-xs text-muted-foreground">
                       {s.storeIds?.length || s.campaigns?.length || "—"}

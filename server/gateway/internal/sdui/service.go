@@ -23,11 +23,24 @@ type Service struct {
 	products contracts.ProductReader
 	stores   contracts.StoreReader
 	cache    *cache.Cache
+	// feeder/dishes are optional: nil means the rail serves its admin-pinned ids only (the
+	// pre-auto-fill behaviour), so a deployment without these readers keeps working.
+	feeder contracts.ProductFeeder
+	dishes contracts.DishReader
 }
 
 // NewService builds the SDUI service.
 func NewService(layouts contracts.LayoutSource, writer contracts.LayoutWriter, products contracts.ProductReader, stores contracts.StoreReader, c *cache.Cache) *Service {
 	return &Service{layouts: layouts, writer: writer, products: products, stores: stores, cache: c}
+}
+
+// WithAutoFill attaches the district-scoped readers that fill a rail beyond its pinned ids. Passing
+// a nil interface for either side leaves that rail pinned-only. It returns the service so main can
+// chain it onto NewService.
+func (s *Service) WithAutoFill(feeder contracts.ProductFeeder, dishes contracts.DishReader) *Service {
+	s.feeder = feeder
+	s.dishes = dishes
+	return s
 }
 
 // Layout returns the raw ID-only Home sections + version (no product/store join) for the admin
@@ -44,7 +57,9 @@ func (s *Service) SaveHome(ctx context.Context, sections []contracts.SduiSection
 	if err != nil {
 		return 0, err
 	}
-	s.cache.Del(ctx, cache.SduiHome("en"), cache.SduiMart("en"), cache.SduiFood("en"), cache.SduiPharma("en"))
+	// Every district caches its own compiled projection now, so a publish clears the whole subtree
+	// rather than the four "en" keys — otherwise a Trichy shopper would keep a stale rail until TTL.
+	s.cache.DelPrefix(ctx, cache.SduiPrefix)
 	s.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
 	return version, nil
 }
@@ -79,27 +94,55 @@ var pharmaSectionIDs = map[string]struct{}{
 	"pharmaEssentials": {},
 }
 
+// railFill is the auto-fill recipe for one Home/Mart/Food/Pharma rail: which app's newest approved
+// rows top it up, whether the discounted subset leads (Deals of the Day), and whether the source is
+// directory.menus dishes instead of catalog products (Today's Special).
+type railFill struct {
+	app        contracts.App
+	discounted bool
+	dishes     bool
+}
+
+// railFills maps a rail id to its fill recipe. A rail that is not listed keeps the legacy pinned-only
+// behaviour, so adding a new section never changes another section's contents by accident. Every
+// listed rail still honours admin pins first (FillMode "pinned_auto"); FillMode "auto" drops them.
+var railFills = map[string]railFill{
+	"dealsOfDay":       {app: contracts.AppMart},
+	"martEssentials":   {app: contracts.AppMart},
+	"nearbyOffers":     {app: contracts.AppMart},
+	"filterFeed":       {app: contracts.AppMart},
+	"martDeals":        {app: contracts.AppMart, discounted: true},
+	"pharmaPopular":    {app: contracts.AppPharma},
+	"pharmaEssentials": {app: contracts.AppPharma},
+	"foodSpecials":     {app: contracts.AppFood, dishes: true},
+}
+
+// railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
+// (the admin editor can override it per rail).
+const railFillLimit = 12
+
 // Home returns the compiled Home feed (ID-only sections + joined products) and the layout version.
-func (s *Service) Home(ctx context.Context, locale string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, cache.SduiHome(localeOrDefault(locale)), nil)
+// district scopes every auto-filled rail to the shopper's active district; empty means nationwide.
+func (s *Service) Home(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
+	return s.compile(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil)
 }
 
 // Mart returns only the compiled Mart sections (martHero/martDeals/martEssentials) joined to the
 // catalog, and the layout version. Cached separately from the Home feed.
-func (s *Service) Mart(ctx context.Context, locale string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, cache.SduiMart(localeOrDefault(locale)), martSectionIDs)
+func (s *Service) Mart(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
+	return s.compile(ctx, locale, district, cache.SduiMart(localeOrDefault(locale), district), martSectionIDs)
 }
 
 // Food returns only the compiled Food sections (foodHero/foodSpecials/mostRatedVenues) joined to
 // the directory/catalog, and the layout version. Cached separately from the Home feed.
-func (s *Service) Food(ctx context.Context, locale string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, cache.SduiFood(localeOrDefault(locale)), foodSectionIDs)
+func (s *Service) Food(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
+	return s.compile(ctx, locale, district, cache.SduiFood(localeOrDefault(locale), district), foodSectionIDs)
 }
 
 // Pharma returns only the compiled Pharma sections (pharmaHero/pharmaPopular/pharmaEssentials)
 // joined to the catalog, and the layout version. Cached separately from the Home feed.
-func (s *Service) Pharma(ctx context.Context, locale string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, cache.SduiPharma(localeOrDefault(locale)), pharmaSectionIDs)
+func (s *Service) Pharma(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
+	return s.compile(ctx, locale, district, cache.SduiPharma(localeOrDefault(locale), district), pharmaSectionIDs)
 }
 
 // cachedCampaigns is the internal Valkey value for the anon editorial-campaign projection.
@@ -239,7 +282,7 @@ func localeOrDefault(locale string) string {
 // compile joins one layout's sections to the catalog/directory and caches the result. `only`, when
 // non-nil, keeps just the allow-listed section ids (the Mart projection); the layout version and
 // ETag semantics are shared with the full Home feed.
-func (s *Service) compile(ctx context.Context, locale, cacheKey string, only map[string]struct{}) ([]contracts.HomeSection, int64, error) {
+func (s *Service) compile(ctx context.Context, locale, district, cacheKey string, only map[string]struct{}) ([]contracts.HomeSection, int64, error) {
 	if locale == "" {
 		locale = "en"
 	}
@@ -261,8 +304,10 @@ func (s *Service) compile(ctx context.Context, locale, cacheKey string, only map
 		sections = kept
 	}
 
-	// One batch join across every section's product ids (was one round-trip per section).
-	byID, err := s.productsByID(ctx, sections)
+	// One batch join across every section's product ids (was one round-trip per section). The read
+	// is district-scoped so a pin only resolves where that product is actually sold, and the fill
+	// sources are loaded once per app rather than once per rail.
+	byID, err := s.productsByID(ctx, sections, district)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -271,13 +316,35 @@ func (s *Service) compile(ctx context.Context, locale, cacheKey string, only map
 	if err != nil {
 		return nil, 0, err
 	}
+	fills, err := s.railFillSource(ctx, sections, district)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
 		products := make([]contracts.Product, 0, len(section.ProductIDs))
-		for _, id := range section.ProductIDs {
-			if p, ok := byID[id]; ok {
-				products = append(products, p)
+		if !dropPins(section.FillMode) {
+			for _, id := range section.ProductIDs {
+				if p, ok := byID[id]; ok {
+					products = append(products, p)
+				}
+			}
+		}
+		rendered := contracts.HomeSection{SduiSection: section}
+		if rule, ok := railFills[section.ID]; ok {
+			limit := section.Limit
+			if limit <= 0 {
+				limit = railFillLimit
+			}
+			products = append(products, fills.top(rule, section.ID, district, limit)...)
+			products = contracts.CollapseVariants(products)
+			if len(products) > limit {
+				products = products[:limit]
+			}
+			if rule.dishes {
+				rendered.Dishes = fills.dishes(section.ID)
+				rendered.Cuisines = fills.cuisines(section.ID)
 			}
 		}
 		stores := make([]contracts.Store, 0, len(section.StoreIDs))
@@ -286,15 +353,127 @@ func (s *Service) compile(ctx context.Context, locale, cacheKey string, only map
 				stores = append(stores, st)
 			}
 		}
-		out = append(out, contracts.HomeSection{SduiSection: section, Products: products, Stores: stores})
+		rendered.Products = products
+		rendered.Stores = stores
+		out = append(out, rendered)
 	}
 	s.cache.SetJSON(ctx, cacheKey, cachedHome{Version: version, Sections: out}, cache.TTLSdui)
 	return out, version, nil
 }
 
+// dropPins reports whether a rail ignores its admin-pinned ids entirely ("auto" mode).
+func dropPins(fillMode string) bool { return fillMode == "auto" }
+
+// fillSource is the per-app auto-fill pool computed once per compile pass: the newest approved rows
+// of each app (and, for Food, the newest dishes + cuisine pills). Rails slice from it, so twelve
+// auto-filled rails cost one query per app instead of twelve.
+type fillSource struct {
+	byApp          map[contracts.App][]contracts.Product
+	discounted     map[contracts.App][]contracts.Product
+	dishesByRail   map[string][]contracts.DishCard
+	cuisinesByRail map[string][]contracts.CuisinePill
+}
+
+func (f fillSource) top(rule railFill, railID, _ string, limit int) []contracts.Product {
+	pool := f.byApp[rule.app]
+	if rule.discounted {
+		pool = f.discounted[rule.app]
+	}
+	if len(pool) > limit {
+		return pool[:limit]
+	}
+	return pool
+}
+
+func (f fillSource) dishes(railID string) []contracts.DishCard { return f.dishesByRail[railID] }
+
+func (f fillSource) cuisines(railID string) []contracts.CuisinePill { return f.cuisinesByRail[railID] }
+
+// railFillSource loads the newest approved catalogue rows each auto-filled rail draws from. Apps
+// without a feeder, and a deployment without the optional readers, yield empty pools — the rail
+// then shows its pinned ids alone, which is the pre-auto-fill behaviour rather than an error.
+func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiSection, district string) (fillSource, error) {
+	src := fillSource{
+		byApp:          map[contracts.App][]contracts.Product{},
+		discounted:     map[contracts.App][]contracts.Product{},
+		dishesByRail:   map[string][]contracts.DishCard{},
+		cuisinesByRail: map[string][]contracts.CuisinePill{},
+	}
+	apps := map[contracts.App]bool{}
+	discounted := map[contracts.App]bool{}
+	foodRail := false
+	for _, section := range sections {
+		rule, ok := railFills[section.ID]
+		if !ok {
+			continue
+		}
+		apps[rule.app] = true
+		if rule.discounted {
+			discounted[rule.app] = true
+		}
+		if rule.dishes {
+			foodRail = true
+		}
+	}
+	limit := railFillLimit
+	for _, section := range sections {
+		if section.Limit > limit {
+			limit = section.Limit
+		}
+	}
+	if feeder, ok := s.products.(contracts.ProductFeeder); ok && feeder != nil {
+		for app := range apps {
+			rows, err := feeder.NewestApproved(ctx, app, district, limit)
+			if err != nil {
+				return src, err
+			}
+			src.byApp[app] = rows
+		}
+		for app := range discounted {
+			rows, err := feeder.NewestDiscounted(ctx, app, district, limit)
+			if err != nil {
+				return src, err
+			}
+			// Fewer discounted rows than the rail needs: top the discounted pool up with the
+			// newest approved items so a thin discount week still fills Deals of the Day.
+			if len(rows) < limit {
+				seen := make(map[string]struct{}, len(rows))
+				for _, p := range rows {
+					seen[p.ID] = struct{}{}
+				}
+				for _, p := range src.byApp[app] {
+					if len(rows) >= limit {
+						break
+					}
+					if _, dup := seen[p.ID]; dup {
+						continue
+					}
+					rows = append(rows, p)
+				}
+			}
+			src.discounted[app] = rows
+		}
+	}
+	if foodRail && s.dishes != nil {
+		dishes, err := s.dishes.NewestDishes(ctx, district, limit)
+		if err != nil {
+			return src, err
+		}
+		cuisines, err := s.dishes.CuisinePills(ctx, district, limit)
+		if err != nil {
+			return src, err
+		}
+		src.dishesByRail["foodSpecials"] = dishes
+		src.cuisinesByRail["foodSpecials"] = cuisines
+	}
+	return src, nil
+}
+
 // productsByID fetches every referenced product in a single query, de-duplicating ids while
-// preserving section order for the caller's fan-out.
-func (s *Service) productsByID(ctx context.Context, sections []contracts.SduiSection) (map[string]contracts.Product, error) {
+// preserving section order for the caller's fan-out. When the reader supports district scoping the
+// ids resolve only where the product is actually sold (and only while ACTIVE), so a stale pin for a
+// delisted or out-of-district product simply drops out instead of rendering a dead card.
+func (s *Service) productsByID(ctx context.Context, sections []contracts.SduiSection, district string) (map[string]contracts.Product, error) {
 	seen := map[string]struct{}{}
 	ids := make([]string, 0)
 	for _, section := range sections {
@@ -310,7 +489,15 @@ func (s *Service) productsByID(ctx context.Context, sections []contracts.SduiSec
 	if len(ids) == 0 {
 		return byID, nil
 	}
-	products, err := s.products.ByIDs(ctx, ids)
+	var (
+		products []contracts.Product
+		err      error
+	)
+	if feeder, ok := s.products.(contracts.ProductFeeder); ok && feeder != nil {
+		products, err = feeder.ByIDsScoped(ctx, ids, district)
+	} else {
+		products, err = s.products.ByIDs(ctx, ids)
+	}
 	if err != nil {
 		return nil, err
 	}

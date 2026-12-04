@@ -77,7 +77,7 @@ CI runs the full suite with Postgres + Valkey service containers
 | `POST /events` | ✔ | reco |
 | `POST /errors` | optional auth | errorsink |
 | `GET /sdui/home?locale=` | — | sdui |
-| `POST /media/upload-url` · `POST /media/confirm` · `GET /media/private/{id}` | ✔ | media |
+| `POST /media/upload` (auth; raw image bytes, server-side PutObject — the web path) · `POST /media/upload-url` · `POST /media/confirm` · `GET /media/private/{id}` | ✔ | media |
 | `GET /media/resolve?ids=` | — | media |
 | `PUT /media/{id}/status` · `DELETE /media/{id}` · `POST /media/gc` | admin | media |
 

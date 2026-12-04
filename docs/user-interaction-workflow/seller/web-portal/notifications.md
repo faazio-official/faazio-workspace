@@ -13,19 +13,30 @@
    unread count.
 3. Tapping a row calls `POST /notifications/{id}/read` and deep-links to the described surface.
    The row payload's `data.deepLink` is used when present (internal paths only), otherwise a
-   `kind` map links the row (`PRODUCT_APPROVED`/`PRODUCT_REJECTED` → `/seller/products`,
+   `kind` map links the row (`PRODUCT_APPROVED`/`PRODUCT_REJECTED`/`PRODUCT_CHANGES_REQUESTED` →
+   `/seller/products`,
    `SELLER_ORDER_NEW` → `/seller/orders`, `RX_READY` → `/seller/prescriptions`).
 4. "Mark all read" calls `POST /notifications/read-all` and is disabled when nothing is unread.
 
 ## Product moderation notifications
 
-Admin approve/reject of a listing (`PUT /seller/products/{id}/status`, see
-[../catalog/add-product.md](../catalog/add-product.md)) enqueues a `PRODUCT_APPROVED` /
-`PRODUCT_REJECTED` outbox row via `contracts.Notifier.EnqueueSeller` from
-`server/gateway/internal/catalog/handler.go`. The payload is PII-free: `productId`, `storeId`,
-`status`, and a `/seller/products/{id}/edit` deep link, so the seller lands directly on the edit
-screen to fix and resubmit a rejected listing. The edit save persists the correction through
-`PUT /seller/products/{id}` (see [../catalog/product-trash.md](../catalog/product-trash.md)).
+Admin approve / request-changes / reject of a listing (`PUT /seller/products/{id}/status`, see
+[../catalog/add-product.md](../catalog/add-product.md)) enqueues a `PRODUCT_APPROVED`,
+`PRODUCT_CHANGES_REQUESTED` or `PRODUCT_REJECTED` outbox row via
+`contracts.Notifier.EnqueueSeller` from `server/gateway/internal/catalog/handler.go`. The payload is
+PII-free: `productId`, `storeId`, `status`, and a `/seller/products/{id}/edit` deep link, so the
+seller lands directly on the edit screen to fix and resubmit a listing that was sent back. The edit
+save persists the correction through `PUT /seller/products/{id}`, which also enqueues
+`PRODUCT_RESUBMITTED` to every super admin (a create enqueues `PRODUCT_SUBMITTED`), so the review
+inbox matches the queue without polling.
+
+## Super admin review inbox
+
+`/admin/super/notifications` reads the same `GET /notifications` feed for the signed-in admin
+(`GET /admin/notifications` for the outbox tab), labels the product kinds, and deep-links a
+`PRODUCT_SUBMITTED` / `PRODUCT_RESUBMITTED` row to `/admin/super/products?productId=<id>`, which opens
+that request's review form. See
+[super-admin-notifications.md](./super-admin-notifications.md).
 
 ## State
 

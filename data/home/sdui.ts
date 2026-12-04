@@ -29,6 +29,11 @@ export interface SduiSection {
   title: string;
   subtitle?: string;
   accent: string;
+  /** How the compile pass fills the rail: `pinned` (ids exactly), `pinned_auto` (ids first, then
+   * the newest approved products of the shopper's district) or `auto` (newest approved only). */
+  fillMode?: 'pinned' | 'pinned_auto' | 'auto';
+  /** Upper bound for an auto-filled rail; absent means the rail's own default. */
+  limit?: number;
   /** Catalog product ids shown in this section's rail. */
   productIds: string[];
   /** Store ids shown in this section. */

@@ -19,6 +19,7 @@ import { dishMatchesQuery } from '../utils/foodSearch';
 import FoodHeader from '../components/FoodHeader';
 import FoodDietBar from '../components/FoodDietBar';
 import FoodCategoryRail from '../components/FoodCategoryRail';
+import CuisinePillRail from '../components/CuisinePillRail';
 import SectionHeader from '../components/SectionHeader';
 import FeaturedDishCarousel from '../components/FeaturedDishCarousel';
 import FoodSectionHeader from '../components/FoodSectionHeader';
@@ -258,6 +259,8 @@ export function FoodHomeScreen({ navigation }: Props) {
         </Animated.View>
         {/* All / Veg / Non-Veg filter under the hero banner (moved out of the header). */}
         <FoodDietBar />
+        {/* Cuisine pills: only the cuisines with ACTIVE dishes in this district (server-derived). */}
+        <CuisinePillRail cuisines={feed.cuisines} onPress={openSearch} />
         {/* Plain (non-animated) block: a layout entry inside the FlashList header starts the rail
             offset under the hero at opacity 0 and leaves it invisible if that entry is interrupted. */}
         <View style={styles.categoryRailWrap}>
@@ -301,6 +304,7 @@ export function FoodHomeScreen({ navigation }: Props) {
     incrementDish,
     decrementDish,
     openMindSearch,
+    openSearch,
     goBack,
     openVenue,
     navigation,

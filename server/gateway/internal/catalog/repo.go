@@ -76,7 +76,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
+       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
@@ -149,7 +149,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		           cos(radians($1)) * cos(radians(d.latitude)) * cos(radians(d.longitude) - radians($2))
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
 		       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-		       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
+		       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
@@ -225,7 +225,80 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Product, er
 	return out, nil
 }
 
-// ByStorePage returns a store's ACTIVE products (vendor drill-in), ordered by (rating desc, id asc)
+// ByIDsScoped is ByIDs restricted to the shopper's district (directory.stores.district_code). An
+// empty district keeps the nationwide read, so a shopper whose address has not resolved yet still
+// sees a Home rail instead of an empty one. Pinned but cross-district ids simply drop out.
+func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if len(ids) == 0 {
+		return []contracts.Product{}, nil
+	}
+	rows, err := r.pool.Query(ctx, productListSelect+`
+		where p.id = any($1)
+		  and p.status = 'ACTIVE'
+		  and p.deleted_at is null
+		  and ($2 = '' or d.district_code = $2)`, ids, district)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	// Re-order to the requested id sequence (the admin's pin order wins over approval order).
+	byID := make(map[string]contracts.Product, len(products))
+	for _, p := range products {
+		byID[p.ID] = p
+	}
+	out := make([]contracts.Product, 0, len(ids))
+	for _, id := range ids {
+		if p, ok := byID[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// NewestApproved lists the newest ACTIVE products of one app in the shopper's district — the
+// auto-fill source for every product rail. Approval time leads (a resubmitted listing re-enters at
+// the top), created_at breaks ties for rows approved in the same pass, id keeps it deterministic.
+// Empty district = nationwide newest.
+func (r *Repo) NewestApproved(ctx context.Context, app, district string, limit int) ([]contracts.Product, error) {
+	return r.newestActive(ctx, app, district, limit, false)
+}
+
+// NewestDiscounted is NewestApproved for rows priced below their MRP (mrp_paisa > effective price),
+// the auto-fill source for "Deals of the Day".
+func (r *Repo) NewestDiscounted(ctx context.Context, app, district string, limit int) ([]contracts.Product, error) {
+	return r.newestActive(ctx, app, district, limit, true)
+}
+
+func (r *Repo) newestActive(ctx context.Context, app, district string, limit int, discountedOnly bool) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if limit <= 0 || limit > 60 {
+		limit = 20
+	}
+	rows, err := r.pool.Query(ctx, productListSelect+`
+		where p.status = 'ACTIVE'
+		  and p.deleted_at is null
+		  and p.app::text = $1
+		  and ($2 = '' or d.district_code = $2)
+		  and (not $3::bool or p.mrp_paisa > coalesce(s.price_paisa, p.price_paisa))
+		order by p.approved_at desc nulls last, p.created_at desc, p.id asc
+		limit $4`, app, district, discountedOnly, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanProducts(rows, r.cdnBase)
+}
+
+
 // using keyset pagination. The query fetches limit+1 rows so the caller can tell whether another page
 // exists. Only ACTIVE rows of a live store surface, so a delisted/pending product — or the catalog of
 // a shop that has gone offline — never reaches a shopper.
@@ -295,8 +368,10 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 // BrowseByCategory is the id-based category drill-in behind `?category_id=` / `?subcategory_id=`
 // on GET /search. categoryID matches a leaf id directly or a root id (any active child leaf of it),
 // so a drill-in from the Mart home grid and one from a subcategory pill run the same read.
-// subcategoryID narrows to one leaf. Only ACTIVE rows surface (mirroring SearchScoped). Sorted by
-// the variant order so a multi-pack group lists its sizes in the seller's chosen sequence.
+// subcategoryID narrows to one leaf. Only ACTIVE rows surface (mirroring SearchScoped). In-stock
+// first, then newest approval (approved_at, then created_at) so a listing approved a minute ago is
+// the first card under its category. Multi-pack siblings collapse to one card (primary pack) rather
+// than repeating the same product per size, so the read over-fetches and cuts back to limit.
 func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategoryID, district string, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
@@ -310,13 +385,22 @@ func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategor
    and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
    and ($3::text = '' or p.taxonomy_category_id = $3)
    and ($5::text = '' or d.district_code = $5)
- order by coalesce(p.variant_order, 0), p.rating desc, p.id
- limit $4`, app, categoryID, subcategoryID, limit, district)
+ order by coalesce(p.in_stock, true) desc, coalesce(p.variant_order, 0) asc,
+          p.approved_at desc nulls last, p.created_at desc, p.id asc
+ limit $4`, app, categoryID, subcategoryID, limit*3, district)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProducts(rows, r.cdnBase)
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	products = contracts.CollapseVariants(products)
+	if len(products) > limit {
+		products = products[:limit]
+	}
+	return products, nil
 }
 
 // voiceSearchText is the exact expression the products_voice_search_trgm_idx index
@@ -750,9 +834,16 @@ type SellerProduct struct {
 	// a past expiry makes Available false on every read.
 	BatchNo    string `json:"batchNo,omitempty"`
 	ExpiryDate string `json:"expiryDate,omitempty"` // YYYY-MM-DD
-	// ReviewReason is the admin's moderation note on a REJECTED listing (empty otherwise).
+	// ReviewReason is the admin's moderation note on a REJECTED or CHANGES_REQUESTED listing (empty
+	// otherwise). It stays on the row after a resubmission so the reviewer can see what was asked.
 	ReviewReason string `json:"reviewReason,omitempty"`
 	UpdatedAt    string `json:"updatedAt"`
+	// SubmittedAt is when the listing last entered PENDING_REVIEW (create or seller resubmission,
+	// 0190). Empty for drafts that were never submitted.
+	SubmittedAt string `json:"submittedAt,omitempty"`
+	// Resubmitted is set on the response of a PUT that moved a CHANGES_REQUESTED/REJECTED (or
+	// `resubmit: true`) listing back into PENDING_REVIEW. Response-only, never a column.
+	Resubmitted bool `json:"resubmitted,omitempty"`
 	// DeletedAt/DeleteReason/PurgeAt describe a listing in the trash (soft deleted). Empty on a live
 	// listing. PurgeAt is the moment the row is permanently removed (7 days after the delete).
 	DeletedAt    string `json:"deletedAt,omitempty"`
@@ -774,6 +865,7 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce(p.review_reason, ''), p.updated_at, p.deleted_at, coalesce(p.delete_reason, ''),
        coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
+       p.submitted_at,
        p.gallery_keys, coalesce(p.variant_group_id,''), coalesce(p.variant_label,''), coalesce(p.variant_order,0),
        p.attributes, coalesce(p.taxonomy_category_id,''),
        coalesce(t.parent_id,''), coalesce(t.parent_name,''),
@@ -826,7 +918,9 @@ func (r *Repo) SetProductStatus(ctx context.Context, id, sellerID, district, sta
 	)
 	err := r.pool.QueryRow(ctx, `
 		update catalog.products p set status = $4::product_status,
-		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED') then nullif($5, '') else null end
+		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED') then nullif($5, '') else null end,
+		       submitted_at = case when $4 = 'PENDING_REVIEW' then now() else p.submitted_at end,
+		       approved_at = case when $4 = 'ACTIVE' then now() else p.approved_at end
 		 from directory.stores st
 		 where p.id = $1 and st.id = p.store_id and p.deleted_at is null and (
 		       ($2 <> '' and st.seller_id = $2) or
@@ -892,6 +986,9 @@ type ProductCreateInput struct {
 // ProductOption is one pack/option row of the seller's inline builder. Price/Mrp are rupees;
 // VariantLabel is the storefront label ("500 ml", "1 L") and defaults to the derived unit.
 type ProductOption struct {
+	// ID is the sibling row this option edits on an update. Empty means "insert a new pack row";
+	// it is ignored by CreateProduct, which always allocates fresh ids.
+	ID           string
 	PackType     string
 	NetQty       *float64
 	NetUnit      string
@@ -1131,11 +1228,11 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 			   mrp_paisa, pack_type, net_qty, net_unit, gallery_keys,
-			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock)
+			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, submitted_at)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, now())`,
 			rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
 			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
@@ -1235,6 +1332,14 @@ type ProductEdit struct {
 	// empty string clears the column. ExpiryDate is a YYYY-MM-DD string ("" clears it).
 	BatchNo    *string
 	ExpiryDate *string
+	// Options syncs the whole pack group in the same transaction: rows whose ID matches are updated,
+	// rows without an ID are inserted under the same variant_group_id, and live siblings missing from
+	// the list are soft deleted. nil leaves the group untouched (price/stock-only edits).
+	Options *[]ProductOption
+	// Resubmit moves a CHANGES_REQUESTED/REJECTED listing back into PENDING_REVIEW (and stamps
+	// submitted_at) inside the edit transaction. Only the seller path sets it — an admin editing a
+	// listing keeps its review status so the approve / request-changes decision stays theirs.
+	Resubmit bool
 }
 
 // UpdateProduct edits price/stock for a seller's product. The row must belong to sellerID, or
@@ -1263,17 +1368,20 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 		curNetQty     *float64
 		curNetUnit    string
 		curMrpPaisa   *int64
+		curGroupID    string
+		curStatus     string
 	)
 	if err := tx.QueryRow(ctx, `
 		select st.seller_id, coalesce(se.district_code, ''), st.app::text, p.name,
 		       coalesce(p.desc_text,''), p.category, coalesce(p.taxonomy_category_id, ''),
-		       coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''), p.mrp_paisa
+		       coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''), p.mrp_paisa,
+		       coalesce(p.variant_group_id,''), p.status::text
 		  from catalog.products p
 		  join directory.stores st on st.id = p.store_id
 		  left join sellers.sellers se on se.seller_id = st.seller_id
 		 where p.id = $1 and p.deleted_at is null
 		 for update of p`, id).Scan(&owner, &ownerDistrict, &app, &curName, &curDesc, &curCategory, &curTaxonomy,
-		&curPackType, &curNetQty, &curNetUnit, &curMrpPaisa); err != nil {
+		&curPackType, &curNetQty, &curNetUnit, &curMrpPaisa, &curGroupID, &curStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil
 		}
@@ -1446,6 +1554,27 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 	}
+	resubmitted := false
+	if e.Resubmit && (curStatus == "CHANGES_REQUESTED" || curStatus == "REJECTED" || curStatus == "DRAFT") {
+		// The seller resubmits the exact same row: status flips back into the review queue and
+		// submitted_at is stamped in the same transaction, but id / variant_group_id / review history
+		// stay put so Super Admin sees the updated listing inside the same review item. The old note
+		// is kept on the row until the next decision overwrites it — the reviewer should still see
+		// what was asked the last time.
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set status = 'PENDING_REVIEW'::product_status,
+			       submitted_at = now()
+			 where id = $1`, id); err != nil {
+			return SellerProduct{}, false, err
+		}
+		resubmitted = true
+	}
+	if e.Options != nil {
+		if err := r.syncProductOptions(ctx, tx, id, curGroupID, app, *e.Options); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
 	if e.Available != nil || e.Price != nil || e.Eta != nil || e.IsPrescription != nil ||
 		e.BatchNo != nil || e.ExpiryDate != nil {
 		// Batch/expiry clear on an explicit empty string rather than keeping the old value, so a
@@ -1469,9 +1598,160 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 	if err := tx.Commit(ctx); err != nil {
 		return SellerProduct{}, false, err
 	}
-	return r.sellerProductByID(ctx, id)
+	p, found, err := r.sellerProductByID(ctx, id)
+	if err != nil || !found {
+		return p, found, err
+	}
+	p.Resubmitted = resubmitted
+	return p, true, nil
 }
 
+// syncProductOptions reconciles one variant group with the pack rows the client submitted, inside the
+// caller's transaction. Rows with an ID are updated, rows without one are inserted as new siblings of
+// the same variant_group_id, and live siblings the client dropped are soft deleted. The group's
+// editorial columns (name/description/Tamil/category/image/flags) are then spread from the edited row
+// so every pack of one product reads the same in the storefront and the review queue.
+func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupID, app string, options []ProductOption) error {
+	group := strings.TrimSpace(groupID)
+	if len(options) >= 2 && group == "" {
+		group = newVariantGroupID()
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set variant_group_id = $2
+			 where id = $1 and variant_group_id is null`, baseID, group); err != nil {
+			return err
+		}
+	}
+	keep := make([]string, 0, len(options)+1)
+	keep = append(keep, baseID)
+	for i, opt := range options {
+		packType := strings.TrimSpace(opt.PackType)
+		netUnit := strings.TrimSpace(opt.NetUnit)
+		if packType != "" {
+			if !ValidPackType(packType) {
+				return fmt.Errorf("catalog: invalid pack type")
+			}
+			if lock, ok := packUnitLocks(packType); ok {
+				netUnit = lock
+			} else {
+				if netUnit == "" {
+					netUnit = "piece"
+				}
+				if !ValidNetUnit(netUnit) {
+					return fmt.Errorf("catalog: invalid net unit")
+				}
+			}
+			if opt.NetQty == nil || *opt.NetQty <= 0 {
+				return fmt.Errorf("catalog: net quantity is required")
+			}
+		}
+		if opt.Price <= 0 || opt.Price > 10_000_000 {
+			return fmt.Errorf("catalog: invalid price")
+		}
+		mrp := opt.Price
+		if opt.Mrp != nil {
+			mrp = *opt.Mrp
+		}
+		if mrp < opt.Price || mrp > 10_000_000 {
+			return fmt.Errorf("catalog: invalid mrp")
+		}
+		unit := deriveUnit(packType, opt.NetQty, netUnit)
+		label := strings.TrimSpace(opt.VariantLabel)
+		if label == "" {
+			label = unit
+		}
+		inStock := true
+		if opt.InStock != nil {
+			inStock = *opt.InStock
+		}
+		pricePaisa := opt.Price * 100
+		if rowID := strings.TrimSpace(opt.ID); rowID != "" {
+			tag, err := tx.Exec(ctx, `
+				update catalog.products
+				   set price_paisa   = $2,
+				       mrp_paisa     = $3,
+				       pack_type     = nullif($4,''),
+				       net_qty       = $5,
+				       net_unit      = nullif($6,''),
+				       unit          = nullif($7,''),
+				       variant_label = nullif($8,''),
+				       variant_order = $9,
+				       in_stock      = $10
+				 where id = $11 and deleted_at is null
+				   and (id = $12 or variant_group_id = $13)`,
+				rowID, pricePaisa, mrp*100, packType, opt.NetQty, netUnit, unit, label, i, inStock,
+				rowID, baseID, group)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return fmt.Errorf("catalog: unknown pack option")
+			}
+			if _, err := tx.Exec(ctx, `
+				update inventory.stock
+				   set price_paisa = $2, available = true, updated_at = now()
+				 where product_id = $1`, rowID, pricePaisa); err != nil {
+				return err
+			}
+			keep = append(keep, rowID)
+			continue
+		}
+		// A newly added pack row copies the base listing's editorial columns and overrides the pack.
+		newID := newProductID(app)
+		if _, err := tx.Exec(ctx, `
+			insert into catalog.products
+			  (id, app, category, name, search_tokens, price_paisa, rating, reviews_count, emoji,
+			   image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
+			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta, mrp_paisa,
+			   pack_type, net_qty, net_unit, gallery_keys, variant_group_id, variant_label,
+			   variant_order, phonetic_aliases, in_stock, submitted_at)
+			select $2, b.app, b.category, b.name, b.search_tokens, $3, b.rating, b.reviews_count,
+			       b.emoji, b.image_url, b.image_key, b.image_asset_id, b.desc_text, $4, b.store_id,
+			       b.is_prescription, b.is_veg, b.attributes, b.taxonomy_category_id, b.status,
+			       b.name_ta, b.desc_text_ta, $5, nullif($6,''), $7, nullif($8,''), b.gallery_keys,
+			       $9, nullif($10,''), $11, b.phonetic_aliases, $12, b.submitted_at
+			  from catalog.products b
+			 where b.id = $1`, baseID, newID, pricePaisa, unit, mrp*100, packType, opt.NetQty,
+			netUnit, group, label, i, inStock); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			insert into inventory.stock (product_id, available, price_paisa, eta, is_prescription)
+			select $2, true, $3, coalesce(s.eta,''), s.is_prescription
+			  from inventory.stock s where s.product_id = $1`, baseID, newID, pricePaisa); err != nil {
+			return err
+		}
+		keep = append(keep, newID)
+	}
+	if group != "" {
+		// Dropped packs leave the group but stay restorable from the trash for 7 days.
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set deleted_at = now(), delete_reason = 'Pack option removed'
+			 where variant_group_id = $1 and deleted_at is null and not (id = any($2))`,
+			group, keep); err != nil {
+			return err
+		}
+		// One product, one story: every live sibling shares the edited row's editorial columns and
+		// review status (so a resubmission moves the whole group back into the queue together).
+		if _, err := tx.Exec(ctx, `
+			update catalog.products s
+			   set name = b.name, search_tokens = b.search_tokens, desc_text = b.desc_text,
+			       name_ta = b.name_ta, desc_text_ta = b.desc_text_ta, category = b.category,
+			       taxonomy_category_id = b.taxonomy_category_id, is_veg = b.is_veg,
+			       is_prescription = b.is_prescription, image_url = b.image_url,
+			       image_key = b.image_key, image_asset_id = b.image_asset_id,
+			       gallery_keys = b.gallery_keys, attributes = b.attributes,
+			       phonetic_aliases = b.phonetic_aliases, status = b.status,
+			       submitted_at = b.submitted_at
+			  from catalog.products b
+			 where b.id = $1 and s.variant_group_id = $2 and s.id <> b.id and s.deleted_at is null`,
+			baseID, group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 // SoftDeleteProduct moves a listing to the trash (deleted_at = now()) instead of removing the row.
 // Scope matches UpdateProduct: seller_id for a seller, strict district for a district admin, neither
 // for a super admin. Returns ok=false when the product is absent, already deleted, or out of scope.
@@ -1655,8 +1935,49 @@ func (r *Repo) RecordView(ctx context.Context, productID, customerID string) (bo
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {
-	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
+// ProductWithSiblings loads one listing plus every live sibling sharing its variant_group_id, ordered
+// by variant_order (the first element is always the requested id). Scope matches UpdateProduct:
+// sellerID scopes to one seller, district scopes to that district, both empty means super admin.
+func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district string) ([]SellerProduct, bool, error) {
+	if r.pool == nil {
+		return nil, false, fmt.Errorf("catalog: database not configured")
+	}
+	base, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+`
+		 where p.id = $1 and p.deleted_at is null and (
+		       ($2 <> '' and st.seller_id = $2) or
+		       ($3 <> '' and exists (
+		          select 1 from sellers.sellers se
+		           where se.seller_id = st.seller_id and se.district_code = $3)) or
+		       ($2 = '' and $3 = ''))`, id, sellerID, district))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	out := []SellerProduct{base}
+	if base.VariantGroupID == "" {
+		return out, true, nil
+	}
+	rows, err := r.pool.Query(ctx, sellerProductSelect+`
+		 where p.variant_group_id = $1 and p.deleted_at is null
+		 order by coalesce(p.variant_order, 0), p.id`, base.VariantGroupID)
+	if err != nil {
+		return nil, false, err
+	}
+	siblings, err := scanSellerProducts(rows)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, s := range siblings {
+		if s.ID != base.ID {
+			out = append(out, s)
+		}
+	}
+	return out, true, nil
+}
+
+func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil
@@ -1693,6 +2014,7 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		expiry    *time.Time
 		mrpPaisa  *int64
 		attrsRaw  []byte
+		submitted *time.Time
 	)
 	if err := row.Scan(&p.ID, &p.Name, &p.App, &p.Category, &p.Status, &p.SellerID, &p.StoreID,
 		&p.Price, &p.Description, &p.Unit, &p.Emoji, &p.ImageURL, &p.ImageKey,
@@ -1700,9 +2022,13 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		&expiry, &p.ReviewReason, &updatedAt, &deletedAt, &p.DeleteReason,
 		&p.NameTA, &p.DescriptionTA,
 		&mrpPaisa, &p.PackType, &p.NetQty, &p.NetUnit,
+		&submitted,
 		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
 		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs); err != nil {
 		return SellerProduct{}, err
+	}
+	if submitted != nil {
+		p.SubmittedAt = submitted.UTC().Format(time.RFC3339)
 	}
 	if p.AllowedUnits == nil {
 		p.AllowedUnits = []string{}

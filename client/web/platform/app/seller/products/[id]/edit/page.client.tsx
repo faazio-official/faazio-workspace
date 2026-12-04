@@ -1,91 +1,228 @@
 "use client";
+// Seller edit & resubmit. Loads the listing plus every sibling pack straight from
+// `GET /seller/products/{id}` (so a notification deep link lands on a filled form, never a false
+// "deleted" flash), shows the admin's feedback note, and saves the whole pack group and the
+// resubmission in ONE gateway transaction (`PUT /seller/products/{id}` with `resubmit: true`).
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Trash2 } from "lucide-react";
-import { PageHeader, Card, Sheet, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
-import { useLiveTamil } from "@/lib/transliterateLive";
-import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { deleteProduct, saveProductImage, setProductStatus, updateProduct, upsertPrice } from "@/lib/api";
-import { useProduct } from "@/lib/api/hooks";
+import { AlertTriangle, Trash2 } from "lucide-react";
+import { PageHeader } from "@/components/patterns/PageHeader";
+import { SectionCard } from "@/components/patterns/SectionCard";
+import { DataShell, EmptyState } from "@/components/patterns/DataState";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
-import { productGallery } from "@/lib/media/productImages";
-import { tamilFieldError } from "@/lib/tamil";
-import { sectorLabel } from "@/lib/sector";
-import { cn } from "@/lib/utils";
-import { NET_UNITS, deriveUnit, packTypeForNetUnit } from "@/lib/productOptions";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
-import type { NetUnit, PackType, ProductStatus } from "@/data/types";
+import { fetchProductDetail, saveProductDetail, type SellerProductRow } from "@/lib/api";
+import { useCategoryTree } from "@/lib/api/hooks";
+import { packTypeForNetUnit } from "@/lib/productOptions";
+import { tamilFieldError } from "@/lib/tamil";
+import { formatDate, parseRupeesToPaisa } from "@/lib/format";
+import type { NetUnit, Sector } from "@/data/types";
 
-const STATUS_PILL: Record<ProductStatus, string> = {
-  DRAFT: "bg-muted text-muted-foreground",
-  PENDING_REVIEW: "bg-warning-soft text-warning",
-  ACTIVE: "bg-success-soft text-success",
-  CHANGES_REQUESTED: "bg-warning-soft text-warning",
-  REJECTED: "bg-brand-soft text-brand",
-  DELISTED: "bg-muted text-muted-foreground",
-};
+const RETURNED = new Set<SellerProductRow["status"]>(["CHANGES_REQUESTED", "REJECTED", "DRAFT"]);
 
-function Chip({ active, children, onClick }: { active: boolean; children: React.ReactNode; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "rounded-full border px-3 py-1.5 text-xs font-semibold",
-        active ? "border-foreground bg-foreground text-background" : "border-border bg-card text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
+function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
+  return packs.map((p) => ({
+    qty: p.netQty ? String(p.netQty) : "",
+    unit: (p.netUnit ?? "") as NetUnit | "",
+    price: p.price ? String(p.price) : "",
+    mrp: p.mrpPaisa ? String(Math.round(p.mrpPaisa / 100)) : "",
+    sameAsPrice: !p.mrpPaisa || Math.round(p.mrpPaisa / 100) === p.price,
+    inStock: p.inStock !== false,
+  }));
 }
 
-function EditProduct() {
-  const { id } = useParams<{ id: string }>();
+export default function EditProduct() {
+  const params = useParams<{ id: string }>();
+  const productId = params.id;
   const router = useRouter();
-  const product = useProduct(id);
-  const [name, setName] = useState(product?.name ?? "");
-  const [description, setDescription] = useState(product?.description ?? "");
-  const [nameTa, setNameTa] = useState(product?.nameTa ?? "");
-  // An existing Tamil name is the seller's own wording — keep it until they retype the field.
-  const [nameTaEdited, setNameTaEdited] = useState(Boolean(product?.nameTa));
-  const liveTamil = useLiveTamil(name);
+
+  const [product, setProduct] = useState<SellerProductRow | null>(null);
+  const [packs, setPacks] = useState<SellerProductRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [missing, setMissing] = useState(false);
+
+  const [name, setName] = useState("");
+  const [nameTa, setNameTa] = useState("");
+  const [description, setDescription] = useState("");
+  const [descriptionTa, setDescriptionTa] = useState("");
+  const [image, setImage] = useState<string | null>(null);
+  const [isVeg, setIsVeg] = useState(true);
+  const [isPrescription, setIsPrescription] = useState(false);
+  const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
+  const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
+  const [saving, setSaving] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
+
+  // Pack row ids stay aligned with the visible rows so an edit updates the existing sibling instead
+  // of inserting a duplicate pack.
+  const packIds = useRef<(string | undefined)[]>([]);
+  const prevRows = useRef<PackRowValue[]>([]);
+
   useEffect(() => {
-    if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
-  }, [liveTamil.text, nameTaEdited]);
-  const [descriptionTa, setDescriptionTa] = useState(product?.descriptionTa ?? "");
-  // A saved Tamil description is the seller's own wording — keep it until they retype the field.
-  const [descriptionTaEdited, setDescriptionTaEdited] = useState(Boolean(product?.descriptionTa));
-  const liveDescriptionTamil = useLiveTamil(description);
-  useEffect(() => {
-    if (!descriptionTaEdited && liveDescriptionTamil.text) setDescriptionTa(liveDescriptionTamil.text);
-  }, [liveDescriptionTamil.text, descriptionTaEdited]);
+    let cancelled = false;
+    setLoading(true);
+    fetchProductDetail(productId)
+      .then(({ product: base, siblings }) => {
+        if (cancelled) return;
+        const group = siblings.length > 0 ? siblings : [base];
+        setProduct(base);
+        setPacks(group);
+        setName(base.name);
+        setNameTa(base.nameTa ?? "");
+        setDescription(base.description ?? "");
+        setDescriptionTa(base.descriptionTa ?? "");
+        setImage(base.imageKey ? `r2:${base.imageKey}` : base.imageUrl || null);
+        setIsVeg(base.isVeg !== false);
+        setIsPrescription(Boolean(base.isPrescription));
+        setTaxonomyCategoryId(base.taxonomyCategoryId ?? "");
+        const rows = rowsFrom(group);
+        setPackRows(rows);
+        packIds.current = group.map((p) => p.id);
+        prevRows.current = rows;
+        setMissing(false);
+      })
+      .catch(() => {
+        if (!cancelled) setMissing(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId]);
+
+  const sector = (product?.app ?? "MART") as Sector;
+  const tree = useCategoryTree(sector);
+  const leaves = useMemo(() => {
+    const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
+    return tree.filter((c) => !parents.has(c.id));
+  }, [tree]);
+  const parentName = (id: string | null) =>
+    id ? (tree.find((c) => c.id === id)?.name ?? "") : "";
+  const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
+
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
-  const [packRows, setPackRows] = useState<PackRowValue[]>([
-    {
-      qty: product?.netQty ? String(product.netQty) : "",
-      unit: (product?.netUnit ?? "") as NetUnit | "",
-      price: product?.pricePaisa ? String(product.pricePaisa / 100) : "",
-      mrp: product?.mrpPaisa ? String(product.mrpPaisa / 100) : "",
-      sameAsPrice: !product?.mrpPaisa,
-      inStock: true,
-    },
-  ]);
-  const [variantLabel, setVariantLabel] = useState(product?.variantLabel ?? "");
-  const [isPrescription, setIsPrescription] = useState(product?.isPrescription ?? false);
-  const [isVeg, setIsVeg] = useState(product?.isVeg ?? true);
-  const [image, setImage] = useState<string | null>(product ? productGallery(product)[0] ?? null : null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  if (!product) {
+  const returned = product ? RETURNED.has(product.status) : false;
+
+  function changeRows(next: PackRowValue[]) {
+    const prev = prevRows.current;
+    if (next.length === prev.length) {
+      // In-place edit: ids stay where they are.
+    } else if (next.length > prev.length) {
+      packIds.current = [...packIds.current, undefined];
+    } else {
+      const at = prev.findIndex((row, i) => JSON.stringify(row) !== JSON.stringify(next[i]));
+      packIds.current = packIds.current.filter((_, i) => i !== (at === -1 ? prev.length - 1 : at));
+    }
+    prevRows.current = next;
+    setPackRows(next);
+  }
+
+  async function save(resubmit: boolean) {
+    if (!product) return;
+    if (!name.trim()) {
+      setShowErrors(true);
+      toast.error("Add the product name");
+      return;
+    }
+    const badPack = packRows.find((r) => !(parseRupeesToPaisa(r.price) > 0));
+    if (badPack) {
+      setShowErrors(true);
+      toast.error("Every pack needs a selling price");
+      return;
+    }
+    setSaving(true);
+    try {
+      const options = packRows.map((row, i) => {
+        const pricePaisa = parseRupeesToPaisa(row.price);
+        const mrpPaisa = row.sameAsPrice ? pricePaisa : parseRupeesToPaisa(row.mrp);
+        const style = packTypeForNetUnit(row.unit || "");
+        return {
+          ...(packIds.current[i] ? { id: packIds.current[i] } : {}),
+          pricePaisa,
+          ...(mrpPaisa > pricePaisa ? { mrpPaisa } : {}),
+          packType: style || "PIECE",
+          netQty: Number(row.qty) || 0,
+          netUnit: (row.unit || "piece") as NetUnit,
+          variantLabel: row.qty && row.unit ? `${row.qty} ${row.unit}` : "",
+          inStock: row.inStock,
+        };
+      });
+      const main = options[0];
+      const saved = await saveProductDetail(product.id, {
+        name: name.trim(),
+        nameTa: nameTa.trim(),
+        description: description.trim(),
+        descriptionTa: descriptionTa.trim(),
+        ...(taxonomyCategoryId ? { taxonomyCategoryId } : {}),
+        isVeg,
+        isPrescription,
+        ...(image === null
+          ? { imageKey: "" }
+          : image.startsWith("r2:")
+            ? { imageKey: image.slice(3) }
+            : {}),
+        galleryKeys: product.galleryKeys ?? [],
+        ...(main
+          ? {
+              price: main.pricePaisa,
+              packType: main.packType,
+              netQty: main.netQty,
+              netUnit: main.netUnit,
+            }
+          : {}),
+        options,
+        resubmit,
+      });
+      if (resubmit) {
+        toast.success("Changes saved and resubmitted for review", {
+          description: "The reviewer sees your updated packs inside the same request.",
+        });
+      } else {
+        toast.success("Changes saved", { description: `Updated ${saved.name}.` });
+      }
+      router.push("/seller/products");
+    } catch (err) {
+      toast.error("Could not save the listing", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Edit product" description="Catalog" />
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-32 animate-pulse rounded-xl bg-muted" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (missing || !product) {
     return (
       <>
-        <PageHeader title="Product" />
-        <div className="px-4 pt-4">
-          <EmptyState text="This listing may have been deleted by an admin" />
-          <Link href="/seller/products" className="block text-center text-sm font-semibold text-info">
+        <PageHeader title="Edit product" description="Catalog" />
+        <div className="pt-4">
+          <EmptyState
+            title="This listing could not be loaded"
+            description="It may have been removed, or you are signed in as a different shop."
+          />
+          <Link href="/seller/products" className="block pt-3 text-center text-sm font-semibold text-info">
             Back to products
           </Link>
         </div>
@@ -93,209 +230,160 @@ function EditProduct() {
     );
   }
 
-  const mainRow = packRows[0] ?? emptyPackRow();
-  const pricePaisa = parseRupeesToPaisa(mainRow.price);
-  const mrpPaisa = mainRow.sameAsPrice ? pricePaisa : parseRupeesToPaisa(mainRow.mrp);
-  const packType = packTypeForNetUnit(mainRow.unit);
-  const derivedUnit = deriveUnit(packType, Number(mainRow.qty) || undefined, mainRow.unit);
-  const discountPct = mrpPaisa > pricePaisa ? Math.round(((mrpPaisa - pricePaisa) / mrpPaisa) * 100) : 0;
-  const saveable =
-    pricePaisa > 0 &&
-    mrpPaisa >= pricePaisa &&
+  const ready =
     name.trim().length >= 3 &&
-    (!mainRow.unit || Number(mainRow.qty) > 0) &&
+    packRows.every((r) => parseRupeesToPaisa(r.price) > 0) &&
     !nameTaError &&
     !descriptionTaError;
 
   return (
-    <>
+    <div className="space-y-4 pb-24">
       <PageHeader
         title="Edit product"
-        sub={product.name}
-        right={
-          <span className={cn("rounded px-1.5 py-0.5 text-[9px] font-bold uppercase", STATUS_PILL[product.status])}>
-            {product.status.replace(/_/g, " ")}
-          </span>
-        }
+        description={[product.name, `${packs.length} pack${packs.length === 1 ? "" : "s"}`].join(" · ")}
       />
 
-      <div className="space-y-3 px-4 pt-3 pb-36">
-        {product.status === "REJECTED" ? (
-          <Card className="border-brand/30 bg-brand-soft">
-            <p className="text-sm font-bold text-brand">This listing was rejected</p>
-            <p className="mt-1 text-[12px] text-brand">
-              {product.reviewReason?.trim() || "An admin asked for changes. Update the listing and submit it for review again."}
-            </p>
-          </Card>
-        ) : null}
-        <Card>
-          <p className="mb-2 text-sm font-bold">Product photo</p>
-          <p className="mb-3 text-[11px] text-muted-foreground">
-            Exactly what shoppers see on the product page, cards and search results.
+      {returned && product.reviewReason?.trim() ? (
+        <div className="rounded-xl border border-brand/30 bg-brand-soft p-4">
+          <p className="flex items-center gap-1.5 text-sm font-bold text-brand">
+            <AlertTriangle className="size-4" />
+            {product.status === "REJECTED" ? "This listing was rejected" : "Changes requested"}
           </p>
-          <ImageUploader image={image} onChange={setImage} />
-          {!image && (
-            <p className="mt-2 text-[11px] text-brand">This listing has no photo; shoppers will skip it. Upload one.</p>
-          )}
-        </Card>
+          <p className="mt-1 text-sm text-brand">{product.reviewReason}</p>
+          <p className="mt-2 text-[11px] text-brand/80">
+            Fix the points above, then use “Save &amp; resubmit for review”.
+          </p>
+        </div>
+      ) : null}
 
-        <Card>
-          <p className="mb-2 text-sm font-bold">Listing details</p>
-          <p className="text-[11px] text-muted-foreground">
-            {product.productId} · {sectorLabel(product.sector)} · {product.category}
-          </p>
-          <TextField label="Name" value={name} onChange={setName} />
-          <TamilSuggestions
-            value={nameTa}
-            candidates={liveTamil.candidates}
-            words={liveTamil.words}
-            onPick={(v) => {
-              setNameTaEdited(true);
-              setNameTa(v);
-            }}
-          />
-          <TextField
-            label="Name (Tamil)"
-            lang="ta"
-            value={nameTa}
-            onChange={(v) => {
-              setNameTaEdited(true);
-              setNameTa(v);
-            }}
-            placeholder="Fills in as you type the English name"
-          />
-          {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
-          <TextField label="Description" value={description} onChange={setDescription} />
-          <TextField
-            label="Description (Tamil)"
-            lang="ta"
-            value={descriptionTa}
-            onChange={(v) => {
-              setDescriptionTaEdited(true);
-              setDescriptionTa(v);
-            }}
-            placeholder="Fills in as you type the English description"
-          />
-          {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
-          {product.sector !== "PHARMA" && (
-            <div className="flex items-center justify-between border-t border-border py-3">
-              <span className="text-sm font-medium">Vegetarian</span>
-              <Toggle label="Vegetarian" checked={isVeg} onChange={setIsVeg} />
-            </div>
-          )}
-          {product.sector === "PHARMA" && (
-            <div className="flex items-center justify-between border-t border-border py-3">
-              <span className="text-sm font-medium">Prescription required</span>
-              <Toggle label="Prescription required" checked={isPrescription} onChange={setIsPrescription} />
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <p className="mb-1 text-sm font-bold">Pack &amp; price</p>
-          <p className="mb-3 text-[11px] text-muted-foreground">
-            Set the selling price, optional MRP, and pack size shoppers see on the product card.
-          </p>
-          <PackRows
-            rows={packRows}
-            onChange={setPackRows}
-            unitOptions={NET_UNITS.map((u) => u.value)}
-            showStock={false}
-          />
-          {derivedUnit ? (
-            <p className="mt-2 text-[12px] font-semibold text-success">Shoppers see: {derivedUnit}</p>
-          ) : null}
-          {discountPct > 0 ? (
-            <p className="mt-1 text-[12px] font-semibold text-success">
-              Shoppers see ₹{mrpPaisa / 100} struck through, ₹{pricePaisa / 100} and {discountPct}% OFF.
-            </p>
-          ) : null}
-          <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">GST</p>
-            <p className="mt-0.5 text-xs">Rate is set by the platform category master.</p>
+      <SectionCard title="Product details">
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-name">English name</Label>
+            <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-            New shelf price <b className="text-foreground">{pricePaisa > 0 ? formatINR(pricePaisa) : "—"}</b> · GST included
-          </p>
-          {pricePaisa <= 0 && <p className="mt-1 text-[11px] text-brand">Enter a price greater than zero.</p>}
-        </Card>
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-name-ta">Tamil name</Label>
+            <Input
+              id="edit-name-ta"
+              value={nameTa}
+              onChange={(e) => setNameTa(e.target.value)}
+              placeholder="Fills from the English name when saved blank"
+            />
+            {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-desc">English description</Label>
+            <Textarea
+              id="edit-desc"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-desc-ta">Tamil description</Label>
+            <Textarea
+              id="edit-desc-ta"
+              rows={3}
+              value={descriptionTa}
+              onChange={(e) => setDescriptionTa(e.target.value)}
+            />
+            {descriptionTaError ? (
+              <p className="text-[11px] text-destructive">{descriptionTaError}</p>
+            ) : null}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-category">Category</Label>
+            <select
+              id="edit-category"
+              value={taxonomyCategoryId}
+              onChange={(e) => setTaxonomyCategoryId(e.target.value)}
+              className="h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
+            >
+              <option value="">{product.category || "Pick an approved category"}</option>
+              {leaves.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {parentName(c.parentId) ? `${parentName(c.parentId)} · ` : ""}
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {selectedLeaf ? (
+              <p className="text-[11px] text-muted-foreground">
+                {parentName(selectedLeaf.parentId) || "Top level"} · GST{" "}
+                {selectedLeaf.gstRatePct ?? product.gstRatePct ?? 5}%
+              </p>
+            ) : null}
+          </div>
+          <div className="space-y-1.5">
+            <Label>Cover photo (1:1)</Label>
+            <ImageUploader image={image} onChange={setImage} />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={isVeg} onCheckedChange={(v) => setIsVeg(v === true)} />
+              Vegetarian
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={isPrescription}
+                onCheckedChange={(v) => setIsPrescription(v === true)}
+              />
+              Rx required
+            </label>
+          </div>
+        </div>
+      </SectionCard>
 
+      <SectionCard title="Packs &amp; price" description="Every pack of this product is reviewed and updated together.">
+        <PackRows
+          rows={packRows}
+          onChange={changeRows}
+          unitOptions={(product.allowedUnits as NetUnit[] | undefined) ?? ["piece", "g", "ml"]}
+          sizeChips={(product.packSizeSpecs as string[] | undefined) ?? []}
+          removable={packRows.length > 1}
+          showErrors={showErrors}
+        />
+      </SectionCard>
+
+      <SectionCard title="Review">
+        <dl className="space-y-1.5 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">Status</dt>
+            <dd className="font-semibold">{product.status.replace(/_/g, " ")}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">Submitted</dt>
+            <dd className="num">
+              {product.submittedAt ? formatDate(product.submittedAt) : "Not submitted yet"}
+            </dd>
+          </div>
+        </dl>
+      </SectionCard>
+
+      <div className="sticky bottom-0 flex flex-col gap-2 border-t border-border bg-background/95 py-3 backdrop-blur sm:flex-row">
+        <Button
+          className="flex-1"
+          disabled={saving || !ready}
+          onClick={() => void save(returned)}
+        >
+          {saving ? "Saving…" : returned ? "Save & resubmit for review" : "Save changes"}
+        </Button>
+        <Button variant="outline" disabled={saving} onClick={() => router.push("/seller/products")}>
+          Cancel
+        </Button>
       </div>
 
-      <FixedActionBar>
-        <button
-          onClick={() => setConfirmDelete(true)}
-          className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold text-brand"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete
-        </button>
-        <button
-          disabled={!saveable}
-          onClick={() => {
-            const attributes = {
-              ...(product.attributes ?? {}),
-            };
-            updateProduct(product.productId, {
-              name: name.trim(),
-              description: description.trim(),
-              nameTa: nameTa.trim(),
-              descriptionTa: descriptionTa.trim(),
-              ...(packType
-                ? { packType, netQty: Number(mainRow.qty), netUnit: (mainRow.unit || "piece") as NetUnit }
-                : {}),
-              variantLabel: variantLabel.trim() || derivedUnit,
-              attributes,
-              ...(product.sector !== "PHARMA" ? { isVeg } : {}),
-              ...(product.sector === "PHARMA" ? { isPrescription } : {}),
-              imageUrl: image ?? "",
-            });
-            upsertPrice(product.productId, pricePaisa, mrpPaisa);
-            if (image) saveProductImage(product.productId, image);
-            // A listing sent back with changes returns to review the moment the seller saves, so a
-            // corrected CHANGES_REQUESTED draft never sits invisible waiting for a second action.
-            if (product.status === "CHANGES_REQUESTED") {
-              setProductStatus(product.productId, "PENDING_REVIEW");
-              toast.success("Changes saved and resubmitted for review");
-            } else {
-              toast.success("Listing updated");
-            }
-          }}
-          className="flex-[2] rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-        >
-          Save changes
-        </button>
-      </FixedActionBar>
-
-
-      <Sheet
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title={`Delete ${product.name}?`}
-        footer={
-          <div className="flex gap-2">
-            <button onClick={() => setConfirmDelete(false)} className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold">
-              Keep listing
-            </button>
-            <button
-              onClick={() => {
-                deleteProduct(product.productId, "Seller removed listing");
-                toast.success("Listing deleted");
-                router.push("/seller/products");
-              }}
-              className="flex-1 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-primary-foreground"
-            >
-              Delete
-            </button>
-          </div>
-        }
+      <Link
+        href="/seller/products/trash"
+        className="flex items-center justify-center gap-2 text-xs font-semibold text-muted-foreground"
       >
-        <p className="pb-2 text-xs text-muted-foreground">
-          Shoppers lose this listing immediately. It moves to Trash, where you can restore it for 7 days before it is permanently removed. The action is written to the audit log.
-        </p>
-      </Sheet>
-    </>
+        <Trash2 className="size-3.5" /> Removed listings move to the trash
+      </Link>
+      <DataShell loading={false} isEmpty={false} empty={null}>
+        <span className="sr-only">{packs.length} packs loaded</span>
+      </DataShell>
+    </div>
   );
 }
-
-export default EditProduct;

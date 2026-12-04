@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { DistrictVerticals } from '@data/districts';
 import { useAuthStore } from '@/state/authStore';
 import { useLocationStore } from '@/state/locationStore';
+import { gateway } from '@/services/api/GatewayClient';
 import { resolveServiceability } from '@/services/serviceability';
 
 /**
@@ -194,6 +195,20 @@ export const useServiceabilityStore = create<ServiceabilityState>()((set, get) =
 export function selectServiceabilityBlocked(s: ServiceabilityState): boolean {
   return s.status === 'unserviceable';
 }
+
+/**
+ * Mirror the resolved district into the gateway client, which sends it as `X-District-Code` on every
+ * district-scoped feed read. This is the single writer: SDUI rails, Food dishes and category
+ * drill-ins then fill from the shopper's own district, never a pin from somewhere else.
+ */
+let pushedDistrict: string | null | undefined;
+gateway.setActiveDistrict(useServiceabilityStore.getState().districtCode);
+pushedDistrict = useServiceabilityStore.getState().districtCode;
+useServiceabilityStore.subscribe((s) => {
+  if (s.districtCode === pushedDistrict) return;
+  pushedDistrict = s.districtCode;
+  gateway.setActiveDistrict(s.districtCode);
+});
 
 /**
  * True while there is no settled decision for the *current* origin — either nothing has been read

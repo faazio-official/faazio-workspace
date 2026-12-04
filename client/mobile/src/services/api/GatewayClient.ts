@@ -500,7 +500,34 @@ export interface Venue {
 export type HomeFeedSection = SduiSection & {
   products: ProductView[];
   stores?: StoreRecord[];
+  /** ACTIVE menu dishes compiled into a Food rail (newest approval first). */
+  dishes?: DishCard[];
+  /** Cuisine / category pills available in the shopper's district (Food feed). */
+  cuisines?: CuisinePill[];
 };
+
+/** One ACTIVE dish of a live store in the shopper's district (`contracts.DishCard`). */
+export interface DishCard {
+  id: string;
+  venueId: string;
+  venue?: string;
+  name: string;
+  nameTa?: string;
+  price: number;
+  originalPrice?: number;
+  image?: string;
+  cuisine?: string;
+  isVeg?: boolean;
+  rating?: number;
+  inStock: boolean;
+}
+
+/** One Food cuisine/category pill of the district (`contracts.CuisinePill`). */
+export interface CuisinePill {
+  id: string;
+  label: string;
+  count: number;
+}
 
 /**
  * One `taxonomy.categories` row (`GET /categories` / `GET /categories/rail`). Superadmin-owned; the
@@ -1066,6 +1093,23 @@ export class GatewayClient {
   /** Single-flight 401 recovery so parallel rejected requests share one refresh round-trip. */
   private refreshInFlight: Promise<boolean> | null = null;
 
+  /**
+   * The shopper's active district code (`IN-…`/`DL-…`), pushed here by `serviceabilityStore` whenever
+   * coverage resolves. Feeds send it as `X-District-Code` so the gateway fills auto rails with that
+   * district's newest approved products/dishes only.
+   */
+  private activeDistrictCode: string | null = null;
+
+  /** Set (or clear) the shopper's active district. Called by the serviceability store, not screens. */
+  setActiveDistrict(code: string | null): void {
+    this.activeDistrictCode = code ? code.toUpperCase() : null;
+  }
+
+  /** The district header the district-scoped reads send (empty when coverage is unknown). */
+  private districtHeader(): Record<string, string> {
+    return this.activeDistrictCode ? { 'X-District-Code': this.activeDistrictCode } : {};
+  }
+
   /** True when the client can reach the gateway; reads/writes never fall back to fixtures. */
   get remoteEnabled(): boolean {
     return REMOTE_ENABLED;
@@ -1380,7 +1424,9 @@ export class GatewayClient {
       // `category_id`/`subcategory_id` and rejects both together).
       if (ids?.categoryId) params.set('category_id', ids.categoryId);
       else if (ids?.subcategoryId) params.set('subcategory_id', ids.subcategoryId);
-      return this.http<ProductView[]>(`/search?${params.toString()}`);
+      return this.http<ProductView[]>(`/search?${params.toString()}`, {
+        headers: this.districtHeader(),
+      });
     });
   }
 
@@ -1434,8 +1480,10 @@ export class GatewayClient {
   }
 
   async getStores(app?: AppBrand): Promise<StoreRecord[]> {
-    return this.serverOnly(
-      () => this.http<StoreRecord[]>(`/stores${app ? `?app=${app}` : ''}`),
+    return this.serverOnly(() =>
+      this.http<StoreRecord[]>(`/stores${app ? `?app=${app}` : ''}`, {
+        headers: this.districtHeader(),
+      }),
     );
   }
 
@@ -1529,8 +1577,10 @@ export class GatewayClient {
 
   /** Restaurant venues from `directory.dining_venues` (server-only; throws offline). */
   async getVenues(app?: string): Promise<Venue[]> {
-    return this.serverOnly(
-      () => this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`),
+    return this.serverOnly(() =>
+      this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`, {
+        headers: this.districtHeader(),
+      }),
     );
   }
 
@@ -1541,7 +1591,9 @@ export class GatewayClient {
    */
   async fetchVenues(app?: string): Promise<Venue[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    const venues = await this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`);
+    const venues = await this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`, {
+      headers: this.districtHeader(),
+    });
     registerStoreHours(venues);
     return venues;
   }
@@ -2220,7 +2272,9 @@ export class GatewayClient {
 
   /** Resolve the Home SDUI doc tree into rendered sections with joined data. */
   async getHomeFeed(): Promise<HomeFeedSection[]> {
-    return this.serverOnly(() => this.http<HomeFeedSection[]>('/sdui/home'));
+    return this.serverOnly(() =>
+      this.http<HomeFeedSection[]>('/sdui/home', { headers: this.districtHeader() }),
+    );
   }
 
   /**
@@ -2229,7 +2283,9 @@ export class GatewayClient {
    */
   async getMartFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
     return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/mart'),
+      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/mart', {
+        headers: this.districtHeader(),
+      }),
     );
   }
 
@@ -2237,9 +2293,9 @@ export class GatewayClient {
    * Resolve only the Food SDUI sections (`foodHero`/`foodSpecials`/`mostRatedVenues`) with joined
    * data (`GET /sdui/food`). The Food feed stays decoupled from the full Home payload/ETag.
    */
-  async getFoodFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
-    return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/food'),
+  async getFoodFeed(): Promise<HomeFeedSection[]> {
+    return this.serverOnly(() =>
+      this.http<HomeFeedSection[]>('/sdui/food', { headers: this.districtHeader() }),
     );
   }
 
@@ -2250,7 +2306,9 @@ export class GatewayClient {
    */
   async getPharmaFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
     return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/pharma'),
+      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/pharma', {
+        headers: this.districtHeader(),
+      }),
     );
   }
 

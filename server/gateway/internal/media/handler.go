@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +46,14 @@ const (
 	// photos. The work is bounded by maxAVIFInputBytes + maxAVIFLongEdge, so a longer, detached
 	// deadline is safe.
 	avifProcessTimeout = 45 * time.Second
+	// squareDimensionTolerance allows 1–2px rounding when a cropped square is re-encoded, so a real
+	// 1:1 upload is never rejected for a rounding artefact.
+	squareDimensionTolerance = 2
 )
+
+// squareOwnerTypes are the owner types shown in a 1:1 frame in the customer app (Mart/Pharma product
+// cards and detail hero, Food dish cards and detail). A seller photo for one of these must be square.
+var squareOwnerTypes = map[string]bool{"PRODUCT": true, "MENU": true}
 
 // allowedMimes is the upload allowlist (AGENTS.md security): only web-safe raster images.
 var allowedMimes = map[string]string{
@@ -88,6 +97,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Post("/media/upload-url", h.uploadURL)
+		g.Post("/media/upload", h.uploadBytes)
 		g.Post("/media/confirm", h.confirm)
 		g.Get("/media/private/{id}", h.privateURL)
 	})
@@ -185,8 +195,65 @@ func (h *Handler) uploadURL(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, resp)
 }
 
+// squareDimensions reads the declared ?width=&height= of a product/menu upload. Missing or
+// unparseable dimensions are fine (the metadata stays optional); a declared non-square pair is
+// rejected for the owner types the customer app frames at 1:1, so a photo that skipped the portal
+// cropper cannot land in a square frame.
+func squareDimensions(q url.Values, ownerType string) (width, height int, ok bool) {
+	w, wErr := strconv.Atoi(strings.TrimSpace(q.Get("width")))
+	h, hErr := strconv.Atoi(strings.TrimSpace(q.Get("height")))
+	if wErr != nil || hErr != nil || w <= 0 || h <= 0 {
+		return 0, 0, true
+	}
+	if squareOwnerTypes[ownerType] && absInt(w-h) > squareDimensionTolerance {
+		return w, h, false
+	}
+	return w, h, true
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// optionalDim keeps the "not declared" case absent instead of storing a misleading 0.
+func optionalDim(v int) *int {
+	if v <= 0 {
+		return nil
+	}
+	return &v
+}
+
+// assetRegistry is the slice of the media registry /media/confirm needs (*Repo satisfies it).
+type assetRegistry interface {
+	ByID(ctx context.Context, id string) (contracts.MediaAsset, bool, error)
+	Confirm(ctx context.Context, id, ownerType, ownerID, actorID string, admin bool) (contracts.MediaAsset, bool, error)
+}
+
+// nonSquare reports whether declared dimensions describe a frame that is not 1:1. Absent dimensions
+// are not policed — the metadata is optional — only a declared, clearly non-square pair is.
+func nonSquare(width, height *int) bool {
+	if width == nil || height == nil || *width <= 0 || *height <= 0 {
+		return false
+	}
+	return absInt(*width-*height) > squareDimensionTolerance
+}
+
 // confirm marks a DRAFT ACTIVE and links its owner, then purges the cached identity.
 func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
+	asset, ok := h.serveConfirm(w, r, h.repo)
+	if !ok {
+		return
+	}
+	h.cache.Del(r.Context(), cache.MediaAsset(asset.ID))
+	h.log(r, "MEDIA_CONFIRM", asset)
+	h.respondAsset(w, asset)
+}
+
+// serveConfirm is confirm with its registry injected so the 1:1 guard is testable without Postgres.
+func (h *Handler) serveConfirm(w http.ResponseWriter, r *http.Request, reg assetRegistry) (contracts.MediaAsset, bool) {
 	var body struct {
 		AssetID   string `json:"assetId"`
 		OwnerType string `json:"ownerType"`
@@ -194,26 +261,173 @@ func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
-		return
+		return contracts.MediaAsset{}, false
 	}
 	ownerType := strings.ToUpper(strings.TrimSpace(body.OwnerType))
 	if !allowedOwnerTypes[ownerType] {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid owner type")
-		return
+		return contracts.MediaAsset{}, false
+	}
+	assetID := strings.TrimSpace(body.AssetID)
+	// The locked 1:1 contract: a product or dish photo is framed square everywhere a shopper sees it,
+	// so a non-square asset must not be published even if some other client skipped the portal cropper.
+	if squareOwnerTypes[ownerType] {
+		existing, found, err := reg.ByID(r.Context(), assetID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not load the upload")
+			return contracts.MediaAsset{}, false
+		}
+		if found && nonSquare(existing.Width, existing.Height) {
+			httpx.Fail(w, http.StatusBadRequest, "not_square", "product and menu images must be 1:1 square")
+			return contracts.MediaAsset{}, false
+		}
 	}
 	actor := actorID(r)
-	asset, ok, err := h.repo.Confirm(r.Context(), strings.TrimSpace(body.AssetID), ownerType, strings.TrimSpace(body.OwnerID), actor, auth.IsAdmin(r.Context()))
+	asset, ok, err := reg.Confirm(r.Context(), assetID, ownerType, strings.TrimSpace(body.OwnerID), actor, auth.IsAdmin(r.Context()))
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not confirm upload")
-		return
+		return contracts.MediaAsset{}, false
 	}
 	if !ok {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "asset not found or not confirmable")
+		return contracts.MediaAsset{}, false
+	}
+	return asset, true
+}
+
+// assetWriter is the slice of the registry the byte-upload path needs (*Repo satisfies it).
+type assetWriter interface {
+	Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error)
+	Confirm(ctx context.Context, id, ownerType, ownerID, actorID string, admin bool) (contracts.MediaAsset, bool, error)
+	Delete(ctx context.Context, id, actorID string, admin bool) (bool, error)
+}
+
+// objectStore is the bucket surface the byte-upload path needs (*r2.Signer satisfies it).
+type objectStore interface {
+	Enabled() bool
+	BucketFor(private bool) string
+	PublicURL(key string) string
+	PutObject(ctx context.Context, bucket, key, contentType string, body []byte) error
+}
+
+// uploadBytes accepts the image bytes in the request body and writes them to R2 from the gateway,
+// answering {assetId,key,url,bytes,status} for an asset that is already ACTIVE. Metadata travels in
+// the query string (?kind=&ownerType=&ownerId=), the mime type in Content-Type.
+//
+// Why web clients use this instead of upload-url + confirm: a presigned PUT is a cross-origin,
+// non-simple request, so the browser must clear a CORS preflight first, and the bucket can only grant
+// one through a bucket CORS rule that the gateway's object-scoped R2 credentials cannot create. A
+// browser PUT to a presigned URL therefore fails with "No 'Access-Control-Allow-Origin' header is
+// present on the requested resource" (app.faazio.com → r2.cloudflarestorage.com). React Native keeps
+// presigning — native fetch is not CORS-bound — so both paths stay.
+func (h *Handler) uploadBytes(w http.ResponseWriter, r *http.Request) {
+	asset, ok := h.serveUploadBytes(w, r, h.repo, h.signer)
+	if !ok {
 		return
 	}
 	h.cache.Del(r.Context(), cache.MediaAsset(asset.ID))
-	h.log(r, "MEDIA_CONFIRM", asset)
-	h.respondAsset(w, asset)
+	h.log(r, "MEDIA_UPLOAD", asset)
+}
+
+// serveUploadBytes is uploadBytes with its registry and object store injected, so the CORS-free
+// contract (bytes never leave for R2 through the browser) is testable without Postgres or R2.
+func (h *Handler) serveUploadBytes(w http.ResponseWriter, r *http.Request, reg assetWriter, obj objectStore) (contracts.MediaAsset, bool) {
+	if obj == nil || !obj.Enabled() {
+		httpx.Fail(w, http.StatusServiceUnavailable, "media_unavailable", "media storage not configured")
+		return contracts.MediaAsset{}, false
+	}
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
+	ext, ok := allowedMimes[mime]
+	if !ok || len(mime) > maxMimeLen {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "unsupported image type")
+		return contracts.MediaAsset{}, false
+	}
+	q := r.URL.Query()
+	kind := strings.ToUpper(strings.TrimSpace(q.Get("kind")))
+	if kind == "" {
+		kind = "PUBLIC"
+	}
+	if kind != "PUBLIC" && kind != "PRIVATE" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid asset kind")
+		return contracts.MediaAsset{}, false
+	}
+	ownerType := strings.ToUpper(strings.TrimSpace(q.Get("ownerType")))
+	if !allowedOwnerTypes[ownerType] {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid owner type")
+		return contracts.MediaAsset{}, false
+	}
+	width, height, square := squareDimensions(q, ownerType)
+	if !square {
+		httpx.Fail(w, http.StatusBadRequest, "not_square", "product and menu images must be 1:1 square (cropped in the portal)")
+		return contracts.MediaAsset{}, false
+	}
+	ownerID := strings.TrimSpace(q.Get("ownerId"))
+	if len(ownerID) > maxOwnerID {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "owner id too long")
+		return contracts.MediaAsset{}, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMediaBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpx.Fail(w, http.StatusRequestEntityTooLarge, "bad_request", "image too large")
+			return contracts.MediaAsset{}, false
+		}
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "could not read the image")
+		return contracts.MediaAsset{}, false
+	}
+	if len(body) == 0 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "empty image")
+		return contracts.MediaAsset{}, false
+	}
+
+	actor := actorID(r)
+	hash := sha256Hex(body)
+	id := mintID()
+	key := mintKey(id, hash, ext)
+	asset, err := reg.Create(r.Context(), contracts.MediaAsset{
+		ID: id, OwnerType: ownerType, OwnerID: ownerID, Kind: kind,
+		Bucket: obj.BucketFor(kind == "PRIVATE"), Key: key, Mime: mime,
+		Bytes: int64(len(body)), Width: optionalDim(width), Height: optionalDim(height), Hash: hash, CreatedBy: actor,
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not register upload")
+		return contracts.MediaAsset{}, false
+	}
+
+	switch {
+	case asset.Status == "DRAFT":
+		if err := obj.PutObject(r.Context(), asset.Bucket, asset.Key, mime, body); err != nil {
+			_, _ = reg.Delete(context.WithoutCancel(r.Context()), asset.ID, actor, true)
+			httpx.Fail(w, http.StatusBadGateway, "media_unavailable", "could not store the image")
+			return contracts.MediaAsset{}, false
+		}
+		confirmed, ok, err := reg.Confirm(r.Context(), asset.ID, ownerType, ownerID, actor, false)
+		if err != nil || !ok {
+			_, _ = reg.Delete(context.WithoutCancel(r.Context()), asset.ID, actor, true)
+			httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not confirm upload")
+			return contracts.MediaAsset{}, false
+		}
+		asset = confirmed
+	case asset.Kind != kind || asset.OwnerType != ownerType || asset.CreatedBy != actor:
+		// The key is content-addressed, so identical bytes are already registered to another owner.
+		// Never answer with that asset's id or key (it would expose someone else's object).
+		httpx.Fail(w, http.StatusConflict, "duplicate_asset", "identical image already registered")
+		return contracts.MediaAsset{}, false
+	}
+
+	url := ""
+	if asset.Kind == "PUBLIC" {
+		url = obj.PublicURL(asset.Key)
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{
+		"assetId": asset.ID,
+		"key":     asset.Key,
+		"url":     url,
+		"bytes":   asset.Bytes,
+		"status":  asset.Status,
+	})
+	return asset, true
 }
 
 // avifUpload accepts raw image bytes (JPEG/PNG), converts them to AVIF server-side and stores the

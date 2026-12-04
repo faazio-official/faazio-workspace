@@ -129,8 +129,17 @@ export function FoodCategoryDrillInScreen() {
     let active = true;
     setDishesLoading(true);
     setDishesError(false);
+    // Id-based drill-in first: `?category_id=` is the approved-first read (ACTIVE only, newest
+    // approval first, district-scoped, one card per variant group). The leaf's search text is the
+    // fallback when the taxonomy node has no rows of its own yet.
     gateway
-      .searchProducts(searchQuery, 'FOOD')
+      .searchProducts(searchQuery, 'FOOD', { categoryId: activeLeaf.id })
+      .then(async (rows) => {
+        if (rows.length === 0 && searchQuery) {
+          return gateway.searchProducts(searchQuery, 'FOOD');
+        }
+        return rows;
+      })
       .then((rows) => {
         if (active) setDishes(rows.map(productViewToDish));
       })

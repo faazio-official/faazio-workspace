@@ -188,7 +188,9 @@ CREATE TABLE catalog.products (
   shop          TEXT,
   unit          TEXT,
   attributes    JSONB,                        -- sparse facets
-  review_reason TEXT CHECK (review_reason IS NULL OR octet_length(review_reason) <= 500), -- admin note on REJECTED (0087)
+  review_reason TEXT CHECK (review_reason IS NULL OR octet_length(review_reason) <= 500), -- admin note on REJECTED / CHANGES_REQUESTED (0087)
+  submitted_at  TIMESTAMPTZ,                 -- last entry into PENDING_REVIEW: create or seller resubmission (0190)
+  approved_at   TIMESTAMPTZ,                 -- last transition to ACTIVE: the "newest approved" sort key (0191); backfilled from coalesce(updated_at, created_at)
   deleted_at    TIMESTAMPTZ,                 -- soft-delete tombstone; row purged after 7 days (0089)
   delete_reason TEXT NOT NULL DEFAULT '' CHECK (octet_length(delete_reason) <= 500), -- who/why (0089)
   store_id      TEXT REFERENCES directory.stores(id),
@@ -1200,6 +1202,8 @@ ALTER TABLE directory.menus
 ALTER TABLE directory.menus ADD COLUMN mrp_paisa INT8
   CHECK (mrp_paisa IS NULL OR mrp_paisa >= price_paisa);
 CREATE INDEX menus_venue_idx ON directory.menus (venue_id);
+-- 0191: approval stamp — the "newest approved dish" sort key for Food rails and drill-ins.
+ALTER TABLE directory.menus ADD COLUMN approved_at TIMESTAMPTZ;
 ```
 
 > **Menus are MRP-only for discounts (W45, no migration).** A dish's display discount is the authored

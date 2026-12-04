@@ -1164,6 +1164,138 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
   return record;
 }
 
+/** One live row of `GET /seller/products/{id}` (catalog.SellerProduct, money in rupees + paisa). */
+export interface SellerProductRow {
+  id: string;
+  name: string;
+  status: ProductStatus;
+  sellerId?: string;
+  storeId?: string;
+  sellerName?: string;
+  shopName?: string;
+  ownerName?: string;
+  ownerPhone?: string;
+  address?: string;
+  app?: string;
+  sector?: string;
+  category?: string;
+  taxonomyCategoryId?: string;
+  parentCategoryId?: string;
+  parentCategoryName?: string;
+  gstRatePct?: number;
+  allowedUnits?: NetUnit[];
+  packSizeSpecs?: unknown;
+  price: number;
+  mrpPaisa?: number;
+  description?: string;
+  nameTa?: string;
+  descriptionTa?: string;
+  unit?: string;
+  emoji?: string;
+  imageUrl?: string;
+  imageKey?: string;
+  galleryKeys?: string[];
+  isVeg?: boolean;
+  isPrescription?: boolean;
+  inStock?: boolean;
+  available?: boolean;
+  reviewReason?: string;
+  packType?: string;
+  netQty?: number;
+  netUnit?: string;
+  variantGroupId?: string;
+  variantLabel?: string;
+  variantOrder?: number;
+  attributes?: Record<string, unknown>;
+  submittedAt?: string;
+  updatedAt?: string;
+  resubmitted?: boolean;
+}
+
+export interface ProductDetailResponse {
+  product: SellerProductRow;
+  siblings: SellerProductRow[];
+}
+
+/** One listing with every sibling pack of its variant group (GET /seller/products/{id}). */
+export async function fetchProductDetail(productId: string): Promise<ProductDetailResponse> {
+  return remote.get<ProductDetailResponse>(`/seller/products/${encodeURIComponent(productId)}`);
+}
+
+export interface SaveProductDetailInput {
+  name?: string;
+  description?: string;
+  nameTa?: string;
+  descriptionTa?: string;
+  category?: ProductRecord["category"];
+  taxonomyCategoryId?: string;
+  isVeg?: boolean;
+  isPrescription?: boolean;
+  /** `r2:<key>` reference for the 1:1 cover photo; "" clears it. */
+  imageKey?: string;
+  packType?: PackType;
+  netQty?: number;
+  netUnit?: NetUnit;
+  mrpPaisa?: number;
+  galleryKeys?: string[];
+  /** Full pack group: id present = update that sibling, absent = insert a new pack. */
+  options?: Array<ProductOptionInput & { id?: string }>;
+  /** Ask the gateway to move a returned listing back into PENDING_REVIEW in the same transaction. */
+  resubmit?: boolean;
+}
+
+/**
+ * Saves a listing (and, when `options` is present, its whole pack group) through the gateway in one
+ * transaction (PUT /seller/products/{id}), then refreshes the store from the server.
+ */
+export async function saveProductDetail(
+  productId: string,
+  input: SaveProductDetailInput,
+): Promise<SellerProductRow> {
+  const body = {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.nameTa !== undefined ? { nameTa: input.nameTa } : {}),
+    ...(input.descriptionTa !== undefined ? { descriptionTa: input.descriptionTa } : {}),
+    ...(input.category !== undefined ? { category: input.category } : {}),
+    ...(input.taxonomyCategoryId !== undefined
+      ? { taxonomyCategoryId: input.taxonomyCategoryId }
+      : {}),
+    ...(input.isVeg !== undefined ? { isVeg: input.isVeg } : {}),
+    ...(input.isPrescription !== undefined ? { isPrescription: input.isPrescription } : {}),
+    ...(input.imageKey !== undefined ? { imageKey: input.imageKey } : {}),
+    ...(input.packType !== undefined ? { packType: input.packType } : {}),
+    ...(input.netQty !== undefined ? { netQty: input.netQty } : {}),
+    ...(input.netUnit !== undefined ? { netUnit: input.netUnit } : {}),
+    ...(input.mrpPaisa !== undefined ? { mrp: toRupees(input.mrpPaisa) } : {}),
+    ...(input.galleryKeys !== undefined ? { galleryKeys: input.galleryKeys } : {}),
+    ...(input.options !== undefined
+      ? {
+          options: input.options.map((o) => ({
+            ...(o.id ? { id: o.id } : {}),
+            price: toRupees(o.pricePaisa),
+            ...(o.mrpPaisa !== undefined ? { mrp: toRupees(o.mrpPaisa) } : {}),
+            packType: o.packType,
+            netQty: o.netQty,
+            netUnit: o.netUnit,
+            variantLabel: o.variantLabel,
+            inStock: o.inStock,
+          })),
+        }
+      : {}),
+    ...(input.resubmit ? { resubmit: true } : {}),
+  };
+  const saved = await remote.put<SellerProductRow>(
+    `/seller/products/${encodeURIComponent(productId)}`,
+    body,
+  );
+  // Drop the held ETags so the review board and seller console re-fetch the committed rows instead
+  // of revalidating against a stale validator.
+  clearLiveCache();
+  await mutateSWRCache(() => true, undefined, { revalidate: true });
+  return saved;
+}
+
 /** Applies a product patch to the local store only. Callers push their own gateway write. */
 function patchProductLocal(
   productId: string,
@@ -1463,6 +1595,8 @@ export interface SellerConsoleRow {
   batchNo?: string;
   expiryDate?: string;
   reviewReason?: string;
+  /** When the listing last entered PENDING_REVIEW (create or resubmission, 0190). */
+  submittedAt?: string;
   updatedAt: string;
 }
 
@@ -4118,8 +4252,10 @@ export interface MenuDto {
   rating?: number | undefined;
   /** An already-uploaded `r2:<key>` image reference (kept when editing without re-picking a photo). */
   imageKey?: string | undefined;
-  /** A freshly picked photo; uploaded via the media registry before the write. */
+  /** A freshly picked photo; already cropped to 1:1 and encoded as WebP by the picker. */
   imageFile?: File | undefined;
+  /** Pixel size of that cropped square (the locked 1:1 contract sent to the media registry). */
+  imageSize?: { width: number; height: number } | undefined;
   /** Explicit publish intent: ACTIVE publishes the dish, DRAFT saves it unpublished. */
   status?: Extract<ProductStatus, "ACTIVE" | "DRAFT"> | undefined;
   sellerId?: string | undefined;
@@ -4148,7 +4284,7 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
   // Upload a picked photo first (r2:<key> → bare key for the gateway's imageKey field).
   let imageKey = dto.imageKey?.startsWith("r2:") ? dto.imageKey.slice(3) : dto.imageKey;
   if (dto.imageFile) {
-    const stored = await uploadMenuImage(dto.imageFile);
+    const stored = await uploadMenuImage(dto.imageFile, dto.imageSize);
     imageKey = stored.startsWith("r2:") ? stored.slice(3) : stored;
   }
 
@@ -4225,9 +4361,12 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
  * Uploads a dish photo through the media registry (compressed JPEG → `r2:<key>`), reusing the shared
  * product-image pipeline so the owner type is `MENU` and local dev still falls back to a data URL.
  */
-export async function uploadMenuImage(file: File): Promise<string> {
+export async function uploadMenuImage(
+  file: File,
+  dimensions?: { width: number; height: number },
+): Promise<string> {
   const { uploadProductImage } = await import("@/lib/media/productImages");
-  return uploadProductImage(file, "MENU");
+  return uploadProductImage(file, "MENU", dimensions);
 }
 
 

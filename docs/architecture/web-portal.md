@@ -702,7 +702,19 @@ the real customer name/phone. Either way the board reflects real gateway rows.
   There is no demo directory, no GoTrue/Supabase Auth client and no `X-Dev-*` override.
 - **Media** — `src/lib/media/productImages.ts` uploads through the gateway media registry to
   Cloudflare R2 and stores an `r2:<key>` reference, resolving it to the CDN origin at render.
-  Without a configured gateway it falls back to a compressed data URL for local development.
+  Without a configured gateway it falls back to a data URL for local development.
+- **Seller photos are locked to 1:1 and WebP** — a pick or drop in `ImageUploader`
+  (`seller/products/new`, `seller/products/[id]/edit`) or the inline dish uploader
+  (`app/seller/menus/page.client.tsx`) opens `src/components/media/SquareImageCropModal.tsx`
+  first: a fixed 1:1 frame with pointer drag and a 1–3× zoom clamp (no aspect handles),
+  drawn by the same geometry `squareCropFile` encodes, so the preview is the saved file.
+  `src/lib/media/imageCompression.ts` writes WebP at quality 0.82, scaled to at most
+  1024×1024 (JPEG on white only when the browser cannot encode WebP), and the real
+  `width`/`height` ride along on `POST /media/upload`. The gateway stores those dimensions
+  and answers `400 not_square` for a non-square `PRODUCT`/`MENU` asset (2 px rounding
+  tolerance); `/media/confirm` re-checks the stored pair. Customer surfaces that show the
+  result are 1:1 `cover`: Mart cards (grid and rail), the Mart detail hero, and the
+  `90×90` search row thumbnail.
 
 Bootstrap (`app/providers.tsx`) restores the session then hydrates. Copy
 `client/web/platform/.env.example` to `.env.local` (gitignored — the real local value lives there;

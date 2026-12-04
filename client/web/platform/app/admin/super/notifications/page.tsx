@@ -1,11 +1,11 @@
 import { pageMetadata } from "@/lib/seo";
-import { AdminNotificationsConsole } from "@/components/admin/AdminNotificationsConsole";
+import SuperNotifications from "./page.client";
 
 export const metadata = pageMetadata(
   "Notifications",
-  "Cross-user notification outbox: delivery status and retry attempts across the gateway.",
+  "Super Admin review inbox for seller product submissions and resubmissions, plus the notification outbox log.",
 );
 
 export default function Page() {
-  return <AdminNotificationsConsole />;
+  return <SuperNotifications />;
 }

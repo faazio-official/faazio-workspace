@@ -1,12 +1,12 @@
 // Browser-safe media resolver. Seed rows carry `mock://img/<id>.jpg` placeholders
 // that map to bundled photos for the demo. Uploads go through the gateway media
-// registry to Cloudflare R2 (`POST /media/upload-url` → presigned PUT →
-// `POST /media/confirm`); the stored value is an `r2:<key>` reference resolved
-// here to the CDN origin. When the gateway is unset, uploads fall back to a
-// compressed data URL so local development keeps working.
+// registry to Cloudflare R2 (`POST /media/upload`, server-side PutObject — no
+// browser PUT, so no bucket CORS rule is needed); the stored value is an `r2:<key>`
+// reference resolved here to the CDN origin. When the gateway is unset, uploads
+// fall back to a data URL so local development keeps working.
 import { config, remoteConfigured } from "@/lib/config";
 import { remote } from "@/lib/api/http";
-import { fileToProductImage, uploadMimeFor } from "./imageCompression";
+import { assertUploadableImage, blobToDataUrl, uploadMimeFor } from "./imageCompression";
 import fmM1 from "@/assets/products/fm-m1.jpg";
 import mdM1 from "@/assets/products/md-1.jpg";
 import fmF1 from "@/assets/products/fm-f1.jpg";
@@ -79,48 +79,38 @@ export function productGallery(product: ProductImageSource): string[] {
 export const MAX_PRODUCT_IMAGES = 5;
 
 /**
- * Uploads a picked photo. With the gateway configured the compressed JPEG goes
- * to Cloudflare R2 via the media registry and the stored value is `r2:<key>`;
- * without it, a compressed data URL keeps local development working.
+ * Uploads an already-cropped square photo (from `SquareImageCropModal`, encoded as WebP at ≤1024px).
+ * With the gateway configured the bytes are POSTed to the gateway, which writes them to Cloudflare R2
+ * and answers the `r2:<key>` reference; without it, the cropped blob becomes a data URL so local
+ * development keeps working.
+ *
+ * The bytes go through the gateway rather than a presigned browser PUT: a cross-origin PUT needs the
+ * R2 bucket's CORS preflight, which the object-scoped credentials cannot configure, so app.faazio.com
+ * got "No 'Access-Control-Allow-Origin' header is present" and the photo silently became a data URL.
+ * A configured gateway now fails loudly instead of degrading to one.
+ *
+ * `dimensions` (the actual saved square's pixel size) is declared to the gateway so the media asset
+ * record carries width/height and the 1:1 confirm guard can hold.
  */
-export async function uploadProductImage(file: File, ownerType = "PRODUCT"): Promise<string> {
-  const dataUrl = await fileToProductImage(file);
+export async function uploadProductImage(
+  file: File,
+  ownerType = "PRODUCT",
+  dimensions?: { width: number; height: number },
+): Promise<string> {
+  assertUploadableImage(file);
+  if (!remoteConfigured()) return blobToDataUrl(file);
 
-  if (remoteConfigured()) {
-    try {
-      const blob = await (await fetch(dataUrl)).blob();
-      const mime = uploadMimeFor(blob);
-      if (!mime) throw new Error("unsupported image type");
-      const hash = await sha256Hex(blob);
-      const signed = await remote.post<{ assetId: string; key: string; uploadUrl: string }>(
-        "/media/upload-url",
-        { kind: "PUBLIC", ownerType, mime, bytes: blob.size, hash },
-      );
-      const put = await fetch(signed.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": mime },
-        body: blob,
-      });
-      if (!put.ok) throw new Error(`upload failed (${put.status})`);
-      await remote.post("/media/confirm", { assetId: signed.assetId, ownerType });
-      return `${R2_PREFIX}${signed.key}`;
-    } catch {
-      // fall through to the data-URL path
-    }
+  const mime = uploadMimeFor(file);
+  if (!mime) throw new Error("unsupported image type");
+  const query = new URLSearchParams({ kind: "PUBLIC", ownerType });
+  if (dimensions && dimensions.width > 0 && dimensions.height > 0) {
+    query.set("width", String(dimensions.width));
+    query.set("height", String(dimensions.height));
   }
-
-  return dataUrl;
-}
-
-/** SHA-256 (hex) of a blob — content-addressed dedup for the R2 registry. "" when unavailable. */
-async function sha256Hex(blob: Blob): Promise<string> {
-  if (!globalThis.crypto?.subtle) return "";
-  try {
-    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-  } catch {
-    return "";
-  }
+  const stored = await remote.postBinary<{ assetId: string; key: string; url: string }>(
+    `/media/upload?${query.toString()}`,
+    file,
+    mime,
+  );
+  return `${R2_PREFIX}${stored.key}`;
 }

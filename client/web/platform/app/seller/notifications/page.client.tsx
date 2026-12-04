@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 const KIND_ROUTE: Record<string, string> = {
   PRODUCT_APPROVED: "/seller/products",
   PRODUCT_REJECTED: "/seller/products",
+  PRODUCT_CHANGES_REQUESTED: "/seller/products",
   ADDON_APPROVED: "/seller/inventory?tab=addons",
   ADDON_CHANGES_REQUESTED: "/seller/inventory?tab=addons",
   ADDON_REJECTED: "/seller/inventory?tab=addons",

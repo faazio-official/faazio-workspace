@@ -54,6 +54,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Web portal (admin) | Stale-order alert bell + manual immediate allocation | admin shells (bell), `POST /admin/delivery/allocate` | [web-portal/super-admin-order-alerts.md](./web-portal/super-admin-order-alerts.md) |
 | Web portal | Settings (profile, bank, notifications, sub-users, security) | portal `/seller/settings` | [web-portal/settings.md](./web-portal/settings.md) |
 | Web portal (super admin) | Seller ledger + product visits + payout cycle | portal `/admin/super/sellers/[id]`, `/admin/super/product-views` | [web-portal/seller-insights.md](./web-portal/seller-insights.md) |
+| Web portal (super admin) | App layout — Home/Mart/Food/Pharma rail pins, fill mode + limit, campaigns | portal `/admin/super/sdui` | [web-portal/super-admin-home-layout.md](./web-portal/super-admin-home-layout.md) |
 | Growth | Super-admin banner authoring (Home / Mart / Food / Pharma) | portal `/admin/super/banners` | [web-portal/banners.md](./web-portal/banners.md) |
 | Growth | Self-serve ads — prepaid CPC wizard + campaign board | portal `/seller/ads` | [web-portal/ads.md](./web-portal/ads.md) |
 | Growth | Super Admin ads board — rate card + wallets + campaigns | portal `/admin/super/ads` | [web-portal/super-admin-ads.md](./web-portal/super-admin-ads.md) |

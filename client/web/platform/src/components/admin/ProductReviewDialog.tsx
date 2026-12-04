@@ -1,0 +1,430 @@
+"use client";
+// Super Admin review dialog. Loads one listing plus every sibling pack (`GET /seller/products/{id}`)
+// and renders the same editable layout the seller uses (names, descriptions, category, 1:1 photo,
+// veg/Rx, pack rows), so a reviewer can correct a typo, add a missing pack or fix a price inline and
+// then approve, request changes or reject — all in one decision.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ImageUploader } from "@/components/patterns/ImageUploader";
+import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
+import {
+  fetchProductDetail,
+  saveProductDetail,
+  setProductStatus,
+  type SellerProductRow,
+} from "@/lib/api";
+import { useCategoryTree } from "@/lib/api/hooks";
+import { packTypeForNetUnit } from "@/lib/productOptions";
+import { tamilFieldError } from "@/lib/tamil";
+import { formatDate, formatINR, parseRupeesToPaisa } from "@/lib/format";
+import type { NetUnit, Sector } from "@/data/types";
+
+const MAX_REASON = 500;
+
+type Decision = "ACTIVE" | "CHANGES_REQUESTED" | "REJECTED";
+
+function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
+  return packs.map((p) => ({
+    qty: p.netQty ? String(p.netQty) : "",
+    unit: (p.netUnit ?? "") as NetUnit | "",
+    price: p.price ? String(p.price) : "",
+    mrp: p.mrpPaisa ? String(Math.round(p.mrpPaisa / 100)) : "",
+    sameAsPrice: !p.mrpPaisa || Math.round(p.mrpPaisa / 100) === p.price,
+    inStock: p.inStock !== false,
+  }));
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label>{label}</Label>
+      {children}
+    </div>
+  );
+}
+
+export function ProductReviewDialog({
+  productId,
+  onClose,
+  onDecided,
+}: {
+  productId: string | null;
+  onClose: () => void;
+  /** Called after a decision is pushed so the board can re-read the server. */
+  onDecided: () => void;
+}) {
+  const [base, setBase] = useState<SellerProductRow | null>(null);
+  const [packs, setPacks] = useState<SellerProductRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const [name, setName] = useState("");
+  const [nameTa, setNameTa] = useState("");
+  const [description, setDescription] = useState("");
+  const [descriptionTa, setDescriptionTa] = useState("");
+  const [image, setImage] = useState<string | null>(null);
+  const [isVeg, setIsVeg] = useState(true);
+  const [isPrescription, setIsPrescription] = useState(false);
+  const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
+  const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState<Decision | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
+
+  const packIds = useRef<(string | undefined)[]>([]);
+  const prevRows = useRef<PackRowValue[]>([]);
+
+  const tree = useCategoryTree((base?.sector ?? "MART") as Sector);
+  const leaves = useMemo(() => {
+    const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
+    return tree.filter((c) => !parents.has(c.id));
+  }, [tree]);
+  const parentName = (id: string | null) => (id ? (tree.find((c) => c.id === id)?.name ?? "") : "");
+  const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
+
+  useEffect(() => {
+    if (!productId) return;
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
+    setShowErrors(false);
+    setReason("");
+    setBase(null);
+    fetchProductDetail(productId)
+      .then(({ product, siblings }) => {
+        if (cancelled) return;
+        const group = siblings.length > 0 ? siblings : [product];
+        setBase(product);
+        setPacks(group);
+        setName(product.name);
+        setNameTa(product.nameTa ?? "");
+        setDescription(product.description ?? "");
+        setDescriptionTa(product.descriptionTa ?? "");
+        setImage(product.imageKey ? `r2:${product.imageKey}` : product.imageUrl || null);
+        setIsVeg(product.isVeg !== false);
+        setIsPrescription(Boolean(product.isPrescription));
+        setTaxonomyCategoryId(product.taxonomyCategoryId ?? "");
+        const rows = rowsFrom(group);
+        setPackRows(rows);
+        packIds.current = group.map((p) => p.id);
+        prevRows.current = rows;
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId]);
+
+  function changeRows(next: PackRowValue[]) {
+    const prev = prevRows.current;
+    if (next.length > prev.length) {
+      packIds.current = [...packIds.current, undefined];
+    } else if (next.length < prev.length) {
+      const at = prev.findIndex((row, i) => JSON.stringify(row) !== JSON.stringify(next[i]));
+      packIds.current = packIds.current.filter((_, i) => i !== (at === -1 ? prev.length - 1 : at));
+    }
+    prevRows.current = next;
+    setPackRows(next);
+  }
+
+  const nameTaError = tamilFieldError(nameTa, 200);
+  const descriptionTaError = tamilFieldError(descriptionTa, 4000);
+
+  async function decide(decision: Decision) {
+    if (!base) return;
+    if (!name.trim()) {
+      setShowErrors(true);
+      toast.error("Add the product name");
+      return;
+    }
+    const badPack = packRows.find((r) => !(parseRupeesToPaisa(r.price) > 0));
+    if (badPack) {
+      setShowErrors(true);
+      toast.error("Every pack needs a selling price");
+      return;
+    }
+    if (decision !== "ACTIVE" && reason.trim().length === 0) {
+      toast.error("Add a note so the seller knows what to fix");
+      return;
+    }
+    setBusy(decision);
+    try {
+      const options = packRows.map((row, i) => {
+        const pricePaisa = parseRupeesToPaisa(row.price);
+        const mrpPaisa = row.sameAsPrice ? pricePaisa : parseRupeesToPaisa(row.mrp);
+        return {
+          ...(packIds.current[i] ? { id: packIds.current[i] } : {}),
+          pricePaisa,
+          ...(mrpPaisa > pricePaisa ? { mrpPaisa } : {}),
+          packType: packTypeForNetUnit(row.unit || "") || "PIECE",
+          netQty: Number(row.qty) || 0,
+          netUnit: (row.unit || "piece") as NetUnit,
+          variantLabel: row.qty && row.unit ? `${row.qty} ${row.unit}` : "",
+          inStock: row.inStock,
+        };
+      });
+      const main = options[0];
+      const saved = await saveProductDetail(base.id, {
+        name: name.trim(),
+        nameTa: nameTa.trim(),
+        description: description.trim(),
+        descriptionTa: descriptionTa.trim(),
+        ...(taxonomyCategoryId ? { taxonomyCategoryId } : {}),
+        isVeg,
+        isPrescription,
+        ...(image === null
+          ? { imageKey: "" }
+          : image.startsWith("r2:")
+            ? { imageKey: image.slice(3) }
+            : {}),
+        galleryKeys: base.galleryKeys ?? [],
+        ...(main
+          ? {
+              price: main.pricePaisa,
+              packType: main.packType,
+              netQty: main.netQty,
+              netUnit: main.netUnit,
+            }
+          : {}),
+        options,
+      });
+      setProductStatus(saved.id, decision, decision === "ACTIVE" ? undefined : reason.trim());
+      toast.success(
+        decision === "ACTIVE"
+          ? "Listing approved"
+          : decision === "CHANGES_REQUESTED"
+            ? "Changes requested"
+            : "Listing rejected",
+        {
+          description:
+            decision === "ACTIVE"
+              ? "Your edits are saved and the listing is live for shoppers."
+              : "The seller sees your note and can fix and resubmit this pack group.",
+        },
+      );
+      onDecided();
+      onClose();
+    } catch (err) {
+      toast.error("Could not save the review", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const decided = base?.status === "ACTIVE";
+
+  return (
+    <Dialog open={productId !== null} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-h-[88dvh] max-w-3xl overflow-y-auto">
+        {loading && !base ? (
+          <div className="space-y-3 py-6">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded-lg bg-muted" />
+            ))}
+          </div>
+        ) : failed || !base ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Listing unavailable</DialogTitle>
+              <DialogDescription>This listing may have been removed.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>
+                Close
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle className="min-w-0 truncate">
+                Review · {base.name}
+                {packs.length > 1 ? ` · ${packs.length} packs` : ""}
+              </DialogTitle>
+              <DialogDescription>
+                {base.shopName ? `${base.shopName} · ` : ""}
+                {base.sellerId} · Submitted{" "}
+                {formatDate(base.submittedAt ?? base.updatedAt ?? new Date().toISOString())}
+              </DialogDescription>
+            </DialogHeader>
+
+            {base.reviewReason ? (
+              <div className="flex gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+                <p className="min-w-0">
+                  <b>Previous note:</b> {base.reviewReason}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Product name">
+                <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+              </Field>
+              <Field label="Product name (Tamil)">
+                <Input
+                  value={nameTa}
+                  onChange={(e) => setNameTa(e.target.value)}
+                  maxLength={200}
+                />
+                {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
+              </Field>
+              <Field label="Description">
+                <Textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={2}
+                />
+              </Field>
+              <Field label="Description (Tamil)">
+                <Textarea
+                  value={descriptionTa}
+                  onChange={(e) => setDescriptionTa(e.target.value)}
+                  rows={2}
+                />
+                {descriptionTaError ? (
+                  <p className="text-[11px] text-destructive">{descriptionTaError}</p>
+                ) : null}
+              </Field>
+              <Field label="Category">
+                <select
+                  value={taxonomyCategoryId}
+                  onChange={(e) => setTaxonomyCategoryId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
+                >
+                  <option value="">{base.category || "Pick an approved category"}</option>
+                  {leaves.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {parentName(c.parentId) ? `${parentName(c.parentId)} · ` : ""}
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedLeaf ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {parentName(selectedLeaf.parentId) || "Top level"} · GST{" "}
+                    {selectedLeaf.gstRatePct ?? base.gstRatePct ?? 5}%
+                  </p>
+                ) : null}
+              </Field>
+              <Field label="Cover photo (1:1)">
+                <ImageUploader image={image} onChange={setImage} />
+              </Field>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={isVeg} onCheckedChange={(v) => setIsVeg(v === true)} />
+                Vegetarian
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={isPrescription}
+                  onCheckedChange={(v) => setIsPrescription(v === true)}
+                />
+                Rx required
+              </label>
+            </div>
+
+            <div>
+              <h3 className="mb-1.5 text-[12px] font-semibold text-muted-foreground">
+                Packs &amp; price
+              </h3>
+              <PackRows
+                rows={packRows}
+                onChange={changeRows}
+                unitOptions={(base.allowedUnits as NetUnit[] | undefined) ?? ["piece", "g", "ml"]}
+                sizeChips={(base.packSizeSpecs as string[] | undefined) ?? []}
+                removable={packRows.length > 1}
+                showErrors={showErrors}
+              />
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Seller</span>
+                <span className="min-w-0 truncate text-right font-medium">
+                  {base.shopName ?? base.sellerName ?? base.sellerId}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Status</span>
+                <span className="font-medium">{base.status.replace(/_/g, " ")}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Listed price</span>
+                <span className="num font-medium">{formatINR(base.price * 100)}</span>
+              </div>
+            </div>
+
+            {!decided ? (
+              <div className="space-y-2">
+                <Label htmlFor="review-note">
+                  Note to the seller (required to request changes or reject)
+                </Label>
+                <Textarea
+                  id="review-note"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value.slice(0, MAX_REASON))}
+                  rows={3}
+                  placeholder="e.g. The 500 ml pack photo is blurred — please re-upload it."
+                />
+                <p className="text-right text-[11px] text-muted-foreground">
+                  {reason.length}/{MAX_REASON}
+                </p>
+              </div>
+            ) : null}
+
+            <DialogFooter className="sticky bottom-0 -mx-6 gap-2 border-t border-border bg-background/95 px-6 py-3 backdrop-blur">
+              <Button variant="outline" onClick={onClose} disabled={busy !== null}>
+                Close
+              </Button>
+              {!decided ? (
+                <>
+                  <Button
+                    variant="destructive"
+                    disabled={busy !== null}
+                    onClick={() => void decide("REJECTED")}
+                  >
+                    {busy === "REJECTED" ? "Rejecting…" : "Reject"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy !== null}
+                    onClick={() => void decide("CHANGES_REQUESTED")}
+                  >
+                    {busy === "CHANGES_REQUESTED" ? "Sending…" : "Request changes"}
+                  </Button>
+                  <Button disabled={busy !== null} onClick={() => void decide("ACTIVE")}>
+                    {busy === "ACTIVE" ? "Approving…" : "Save & approve"}
+                  </Button>
+                </>
+              ) : null}
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

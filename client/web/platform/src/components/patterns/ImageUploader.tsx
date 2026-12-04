@@ -4,20 +4,23 @@ import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { SquareImageCropModal } from "@/components/media/SquareImageCropModal";
 import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
+import { assertUploadableImage } from "@/lib/media/imageCompression";
 import { isNativeApp, requestNativePermission } from "@/lib/appContext";
 import { cn } from "@/lib/utils";
 
 /**
  * Product cover photo: one image per listing, used as the item's cover in the
- * customer app. With Supabase configured the value stored is a Storage object
- * key; otherwise a compressed data URL keeps local development working.
+ * customer app. Every pick goes through the locked 1:1 crop step, which saves a
+ * ≤1024px WebP; the gateway stores it in R2 and the value kept is an `r2:<key>`
+ * reference (a data URL when no gateway is configured, so local dev works).
  */
 export function ImageUploader({
   image,
   onChange,
   label = "Product photo",
-  hint = "One photo per listing. It is the cover image shoppers see on cards, search and the product page. JPG, PNG or WebP up to 8 MB.",
+  hint = "Cropped to 1:1 square and compressed to WebP automatically for fast mobile loading.",
 }: {
   image: string | null;
   onChange: (next: string | null) => void;
@@ -27,13 +30,24 @@ export function ImageUploader({
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
 
-  async function ingest(files: FileList | null) {
+  function ingest(files: FileList | null) {
     const file = files?.[0];
     if (!file) return;
+    try {
+      assertUploadableImage(file);
+      setPendingFile(file);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "That image could not be added.");
+    }
+  }
+
+  async function store(cropped: File, dimensions: { width: number; height: number }) {
+    setPendingFile(null);
     setBusy(true);
     try {
-      onChange(await uploadProductImage(file));
+      onChange(await uploadProductImage(cropped, "PRODUCT", dimensions));
       toast.success("Photo added");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "That image could not be added.");
@@ -87,7 +101,7 @@ export function ImageUploader({
             onDrop={(e) => {
               e.preventDefault();
               setDragging(false);
-              void ingest(e.dataTransfer.files);
+              ingest(e.dataTransfer.files);
             }}
             className={cn(
               "flex size-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-[11px] transition-colors",
@@ -108,13 +122,19 @@ export function ImageUploader({
         )}
       </div>
 
+      <SquareImageCropModal
+        file={pendingFile}
+        onCancel={() => setPendingFile(null)}
+        onConfirm={(cropped, dimensions) => void store(cropped, dimensions)}
+      />
+
       <input
         ref={inputRef}
         type="file"
         accept="image/*"
         className="hidden"
         onChange={(e) => {
-          void ingest(e.target.files);
+          ingest(e.target.files);
           e.target.value = "";
         }}
       />

@@ -142,27 +142,11 @@ export async function uploadDeliveryDocumentReplacement(
   if (!mime) {
     throw new Error("Use a JPG, PNG, WebP or AVIF photo for the replacement document.");
   }
-  const signed = await remote.post<{ assetId: string; key: string; uploadUrl: string }>(
-    "/media/upload-url",
-    {
-      kind: "PRIVATE",
-      ownerType: "KYC",
-      ownerId: id,
-      mime,
-      bytes: blob.size,
-    },
+  const signed = await remote.postBinary<{ assetId: string; key: string }>(
+    `/media/upload?${new URLSearchParams({ kind: "PRIVATE", ownerType: "KYC", ownerId: id })}`,
+    blob,
+    mime,
   );
-  const put = await fetch(signed.uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": mime },
-    body: blob,
-  });
-  if (!put.ok) throw new Error(`Replacement upload failed (${put.status}).`);
-  await remote.post("/media/confirm", {
-    assetId: signed.assetId,
-    ownerType: "KYC",
-    ownerId: id,
-  });
   return replaceDeliveryDocument(id, docType, signed.key, signed.assetId, notes);
 }
 

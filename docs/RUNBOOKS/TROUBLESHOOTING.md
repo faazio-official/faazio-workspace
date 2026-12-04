@@ -1015,6 +1015,15 @@ runtime, not build time.
   therefore correct even if the dashboard env is stale. For the clean CDN URL, set
   `R2_CDN_BASE=https://img.faazio.com` on the gateway (and `NEXT_PUBLIC_MEDIA_CDN_BASE` on the
   portal) and republish any banner whose stored `media.url` still says `img.faazio.in`.
+- **Portal image upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`) on the
+  R2 S3 host** — a browser `PUT` to `https://<account>.r2.cloudflarestorage.com/...` (the presigned
+  URL from `POST /media/upload-url`) triggers a CORS preflight the bucket cannot answer: the
+  object-scoped `R2_ACCESS_KEY_ID` cannot create a bucket CORS rule (see the banner entry above). The
+  portal now POSTs the image bytes to **`POST /media/upload`** and the gateway writes the object
+  server-side (`PutObject`) and returns `{assetId,key,url}` with the asset already `ACTIVE`; the
+  product-image, menu-image, KYC, delivery-QR and rider-document-replacement uploads all use it. React
+  Native keeps presigning — native fetch is not CORS-bound. If you still see the console error, the
+  portal build predates `POST /media/upload` — rebuild/redeploy the portal (and the gateway).
 - **Banner poster upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`)** —
   a browser `PUT` to the R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com/...`) needs a
   bucket CORS rule allowing the portal origin. The super-admin Banners page no longer uploads
