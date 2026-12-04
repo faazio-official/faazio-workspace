@@ -34,6 +34,8 @@ restaurants in English and Tamil.
 ## Data path
 
 - `searchProducts` → `GET /search` → `catalog.products` / `directory.stores` (ACTIVE rows only).
+  When the shopper's district has resolved, the app sends it (`?district=` / `X-District`) and the
+  gateway filters to that district (0188); an unknown code is ignored, never an error.
 - `voiceSearch` → `GET /search/voice` → `catalog.products` voice trigram index (`phonetic_aliases`,
   `name_ml`/`name_te`/`name_hi`, embedded `food_phonetics.json`); cached in Valkey for 1 h. No empty
   result is fabricated — a miss returns `[]` and logs the phrase to the Valkey miss hash.

@@ -8,18 +8,18 @@ import {
 import { cn } from "@/lib/utils";
 import type { NetUnit } from "@/data/types";
 
-/** One side-by-side pack row: selling price (+ optional MRP) | pack size | stock. */
+/** One side-by-side pack row: selling price (+ optional MRP) | pack size | In stock. */
 export interface PackRowValue {
   qty: string;
   unit: NetUnit | "";
   price: string;
   mrp: string;
   sameAsPrice: boolean;
-  stock: string;
+  inStock: boolean;
 }
 
-export function emptyPackRow(stock = "0"): PackRowValue {
-  return { qty: "", unit: "", price: "", mrp: "", sameAsPrice: true, stock };
+export function emptyPackRow(inStock = true): PackRowValue {
+  return { qty: "", unit: "", price: "", mrp: "", sameAsPrice: true, inStock };
 }
 
 const inputCls =
@@ -31,7 +31,7 @@ function CellLabel({ children }: { children: React.ReactNode }) {
 
 /**
  * Compact side-by-side pack rows for Section 3 (Pack & price). Each row is
- * `Selling price ₹ | Pack size | Stock | ×` on one line — no tall vertical blocks.
+ * `Selling price ₹ | Pack size | In stock | ×` on one line — no tall vertical blocks.
  */
 export function PackRows({
   rows,
@@ -65,7 +65,7 @@ export function PackRows({
       >
         <span>Selling price ₹</span>
         <span>Pack size</span>
-        {showStock ? <span>Stock</span> : null}
+        {showStock ? <span>In stock</span> : null}
         <span />
       </div>
 
@@ -201,17 +201,17 @@ export function PackRows({
             {showStock ? (
               <div>
                 <div className="sm:hidden">
-                  <CellLabel>Stock</CellLabel>
+                  <CellLabel>In stock</CellLabel>
                 </div>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  value={row.stock}
-                  onChange={(e) => update(i, { stock: e.target.value })}
-                  placeholder="0"
-                  aria-label={`Stock${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                  className={inputCls}
-                />
+                <label className="flex h-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card">
+                  <input
+                    type="checkbox"
+                    checked={row.inStock}
+                    onChange={(e) => update(i, { inStock: e.target.checked })}
+                    aria-label={`In stock${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                    className="h-4 w-4 accent-foreground"
+                  />
+                </label>
               </div>
             ) : null}
 
@@ -234,7 +234,7 @@ export function PackRows({
       {removable ? (
         <button
           type="button"
-          onClick={() => onChange([...rows, { qty: "", unit: "", price: "", mrp: "", sameAsPrice: true, stock: "0" }])}
+          onClick={() => onChange([...rows, emptyPackRow()])}
           className="rounded-xl border border-dashed border-border px-3 py-2 text-xs font-semibold text-foreground hover:border-foreground"
         >
           {addLabel}

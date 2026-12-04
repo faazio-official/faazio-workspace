@@ -23,12 +23,12 @@
    above it and replace the text when tapped. Any keystroke or chip tap in the Tamil box sets
    `nameTaEdited`, which stops the live fill from overwriting the seller's own wording. If the gateway
    is unreachable the local `transliterateTa` rule table fills the box instead, so typing never blocks.
-   The form is **one page of four stacked sections** — 1 Category, 2 Basics, 3 Pack & price,
-   4 Compliance & stock — with no wizard step gate: every field is visible and scrollable, a chip row
-   at the top jumps to each section, and each section header shows a tick (or "n left" once submit has
-   been attempted). The same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ
-   (Vegetarian for MART/FOOD, Prescription required and Salt composition for PHARMA).
-   Pack & price is a set of **compact side-by-side rows** — `Selling price ₹ | Pack size | Stock` on
+   The form is **one page of three stacked sections** — 1 Category, 2 Basics, 3 Pack & price — with no
+   wizard step gate: every field is visible and scrollable, a chip row at the top jumps to each
+   section, and each section header shows a tick (or "n left" once submit has been attempted). The
+   same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ (Vegetarian for
+   MART/FOOD, Prescription required and Salt composition for PHARMA).
+   Pack & price is a set of **compact side-by-side rows** — `Selling price ₹ | Pack size | In stock` on
    one line per row, with a small `+ MRP` toggle tucked under the price and the shopper label derived
    from the formatted pack size (`1 L`, `500 ml`, `1 kg`, `500 g`, `6 pc` — never a lowercase `1 l`).
    The row's pack size is a `[ Qty ] + [ Unit ]` pair constrained to the leaf's `allowed_units`, with
@@ -39,7 +39,7 @@
    qty/unit pair ("500ml", "1L", "2L") that fill both in one tap, and names its `allowed_units` under
    the rows ("Milk is sold in ml, L"). A **`+ Add pack`** button under the rows appends another
    side-by-side row, so `₹70 | 1 L` and `₹35 | 500 ml` are entered in seconds; extra rows carry their
-   own stock and a `×` remove. Two or more valid rows are sent as `options[]` on the create call, and
+   own In stock checkbox and a `×` remove. Two or more valid rows are sent as `options[]` on the create call, and
    the gateway writes them as **one variant group** (shared `variant_group_id`, one `variant_order` per
    row), so the customer app's "Choose an option" sheet has its sizes immediately — no second edit
    round trip. Pricing is
@@ -47,9 +47,10 @@
    gateway tolerates omission from legacy clients by defaulting MRP = price and enforces `mrp >= price`),
    with a read-only GST rate card (from the leaf) and the deductions breakdown. The edit page
    (`/seller/products/[id]/edit`) uses the same single-row compact layout.
-   Compliance & stock captures country of origin, manufacturer/packer, shelf life, storage,
-   highlights and ingredients (PHARMA adds salt composition), prefilled from the shop's saved
-   `directory.stores.compliance_defaults`, plus the opening stock quantity. Return/refund policy is
+   There is no compliance section: country of origin, manufacturer/packer, shelf life, storage,
+   highlights, ingredients and PHARMA salt composition are optional columns the form no longer
+   collects, so a listing can never be blocked on them. Stock is a per-row **In stock** checkbox
+   (default on) sent as `inStock` per option; there is no opening quantity. Return/refund policy is
    not collected: refunds belong to the order flow, and the form posts no return-policy key.
 3. The single cover photo uses the media pipeline (`POST /media/upload-url` → R2 `PUT` →
    `POST /media/confirm`); that one image is the product's cover in the customer app.
@@ -66,32 +67,35 @@
    `search_query` + name into `catalog.products.search_tokens` (so the listing is discoverable in the
    category drill-in), then writes `catalog.products` + `inventory.stock` in one transaction and
    defaults the product to `PENDING_REVIEW`.
-6. `updateStock` (`PUT /seller/inventory/{productId}`) sets qty/ETA.
+6. `updateStock` (`PUT /seller/inventory/{productId}`) sets `inStock`/ETA.
 7. The product appears in `GET /seller/products` and the admin review queue
    (`/admin/*/products/queue`).
 8. Admin activation: the listing appears in the district/super admin product queue
    (`/admin/*/products/queue`). **Approve** calls `setProductStatus(id, "ACTIVE")`; **Reject** opens a
    dialog that collects a required reason and calls `setProductStatus(id, "REJECTED", reason)` →
-   `PUT /seller/products/{id}/status`. The reason is persisted and shown to the seller.
+   `PUT /seller/products/{id}/status`. **Request changes** uses the same dialog but sends
+   `CHANGES_REQUESTED`. The reason is persisted and shown to the seller.
 
 ## Admin moderation
 
 - **Trigger:** a listing reaches `PENDING_REVIEW`.
-- **Steps:** district admin opens `Listing queue` → Approve (one tap) or Reject (dialog + required
-  reason, ≤ 500 chars).
+- **Steps:** district admin opens `Listing queue` → Approve (one tap), Request changes, or Reject
+  (dialog + required reason, ≤ 500 chars). Reject is terminal for that draft; Request changes keeps
+  the listing the seller's to edit.
 - **State:** the portal optimistically updates the product row; a failed write rolls back the row
   and shows a toast.
 - **Data path:** `PUT /seller/products/{id}/status` with `{ status, reason }` → `catalog.products`
-  (`status`, `review_reason`; `review_reason` is set only for `REJECTED` and cleared on
-  `ACTIVE`/`DELISTED`). Admin scope is seller/district-strict (`0057`, no state fallback).
-- **Seller feedback:** a `REJECTED` product shows the admin's note on the seller product list and
-  the edit screen, so the seller can fix it and resubmit. Approve/reject also enqueues a
-  `PRODUCT_APPROVED` / `PRODUCT_REJECTED` notification for the owning seller portal via
-  `contracts.Notifier.EnqueueSeller`, surfaced at `/seller/notifications` and deep-linked to the
+  (`status`, `review_reason`; `review_reason` is set for `REJECTED` and `CHANGES_REQUESTED` and
+  cleared on `ACTIVE`/`DELISTED`). Admin scope is seller/district-strict (`0057`, no state fallback).
+- **Seller feedback:** a `REJECTED` or `CHANGES_REQUESTED` product shows the admin's note on the
+  seller product list and the edit screen. Saving a `CHANGES_REQUESTED` listing resubmits it to
+  `PENDING_REVIEW` in the same save, so the corrected draft never sits invisible. Approve/reject
+  also enqueues a `PRODUCT_APPROVED` / `PRODUCT_REJECTED` notification for the owning seller portal
+  via `contracts.Notifier.EnqueueSeller`, surfaced at `/seller/notifications` and deep-linked to the
   edit screen (see [`../web-portal/notifications.md`](../web-portal/notifications.md)).
-- **Success / error:** status + reason persist and the cache keys are purged; a missing reject
-  reason or one over 500 bytes is rejected with `400`. **Empty:** the queue shows the "Queue is
-  clear" state.
+- **Success / error:** status + reason persist and the cache keys are purged; a missing reason on
+  `REJECTED` or `CHANGES_REQUESTED`, or one over 500 bytes, is rejected with `400`. **Empty:** the
+  queue shows the "Queue is clear" state.
 
 ## State
 

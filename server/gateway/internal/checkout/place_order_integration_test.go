@@ -55,39 +55,28 @@ func callAPI(t *testing.T, h http.Handler, method, path, body string, headers ma
 	return rec
 }
 
-// pickStockedProduct returns a product with a store and at least minQty in stock.
-func pickStockedProduct(t *testing.T, pool *pgxpool.Pool, minQty int64) (productID, storeID string, qty int64) {
+// pickInStockProduct returns a product with a store that is available and toggled In stock.
+func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID string) {
 	t.Helper()
 	err := pool.QueryRow(context.Background(), `
-		select p.id, p.store_id, st.in_stock_qty
+		select p.id, p.store_id
 		  from catalog.products p join inventory.stock st on st.product_id = p.id
-		 where p.store_id is not null and st.available and st.in_stock_qty >= $1
-		 order by st.in_stock_qty desc limit 1`, minQty).Scan(&productID, &storeID, &qty)
+		 where p.store_id is not null and st.available and coalesce(p.in_stock, true)
+		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
-		t.Skipf("no stocked product with a store: %v", err)
+		t.Skipf("no in-stock product with a store: %v", err)
 	}
-	return productID, storeID, qty
+	return productID, storeID
 }
 
-func stockQty(t *testing.T, pool *pgxpool.Pool, productID string) int64 {
-	t.Helper()
-	var q int64
-	if err := pool.QueryRow(context.Background(),
-		`select in_stock_qty from inventory.stock where product_id = $1`, productID).Scan(&q); err != nil {
-		t.Fatalf("read stock: %v", err)
-	}
-	return q
-}
-
-// cleanupOrder reverses a placed order + its stock movement.
-func cleanupOrder(pool *pgxpool.Pool, c *cache.Cache, orderID, productID string, n int64) func() {
+// cleanupOrder reverses a placed order.
+func cleanupOrder(pool *pgxpool.Pool, c *cache.Cache, orderID, productID string) func() {
 	return func() {
 		ctx := context.Background()
 		_, _ = pool.Exec(ctx, `delete from checkout.payments where order_id = $1`, orderID)
 		_, _ = pool.Exec(ctx, `delete from checkout.order_items where order_id = $1`, orderID)
 		_, _ = pool.Exec(ctx, `delete from checkout.idempotency_keys where order_id = $1`, orderID)
 		_, _ = pool.Exec(ctx, `delete from checkout.orders where order_id = $1`, orderID)
-		_, _ = pool.Exec(ctx, `update inventory.stock set in_stock_qty = in_stock_qty + $2 where product_id = $1`, productID, n)
 		c.Del(ctx, cache.Stock(productID))
 	}
 }
@@ -95,8 +84,7 @@ func cleanupOrder(pool *pgxpool.Pool, c *cache.Cache, orderID, productID string,
 func TestPlaceOrderCODHappyPathTransaction(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	ctx := context.Background()
-	productID, _, _ := pickStockedProduct(t, pool, 2)
-	before := stockQty(t, pool, productID)
+	productID, _ := pickInStockProduct(t, pool)
 
 	key := fmt.Sprintf("it-cod-%d", time.Now().UnixNano())
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"paymentMethod":"COD","fulfillment":"PICKUP"}`, productID, key)
@@ -110,7 +98,7 @@ func TestPlaceOrderCODHappyPathTransaction(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &order); err != nil || order.ID == "" {
 		t.Fatalf("decode order: %v (%s)", err, rec.Body.String())
 	}
-	t.Cleanup(cleanupOrder(pool, c, order.ID, productID, 1))
+	t.Cleanup(cleanupOrder(pool, c, order.ID, productID))
 
 	// All four rows land in one transaction.
 	var orders, items, payments, idem int
@@ -126,16 +114,12 @@ func TestPlaceOrderCODHappyPathTransaction(t *testing.T) {
 	if method != "COD" || status != "PAID" {
 		t.Fatalf("payment = (%s,%s), want (COD,PAID)", method, status)
 	}
-	if got := stockQty(t, pool, productID); got != before-1 {
-		t.Fatalf("stock = %d, want %d (one decrement)", got, before-1)
-	}
 }
 
 func TestPlaceOrderIdempotencyReplay(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	ctx := context.Background()
-	productID, _, _ := pickStockedProduct(t, pool, 3)
-	before := stockQty(t, pool, productID)
+	productID, _ := pickInStockProduct(t, pool)
 
 	key := fmt.Sprintf("it-replay-%d", time.Now().UnixNano())
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"paymentMethod":"COD","fulfillment":"PICKUP"}`, productID, key)
@@ -148,7 +132,7 @@ func TestPlaceOrderIdempotencyReplay(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(first.Body.Bytes(), &o1)
-	t.Cleanup(cleanupOrder(pool, c, o1.ID, productID, 1))
+	t.Cleanup(cleanupOrder(pool, c, o1.ID, productID))
 
 	second := callAPI(t, h, http.MethodPost, "/orders", body, nil)
 	if second.Code != http.StatusCreated {
@@ -164,15 +148,12 @@ func TestPlaceOrderIdempotencyReplay(t *testing.T) {
 	if orders != 1 {
 		t.Fatalf("orders = %d, want 1", orders)
 	}
-	if got := stockQty(t, pool, productID); got != before-1 {
-		t.Fatalf("stock = %d, want %d (single decrement on replay)", got, before-1)
-	}
 }
 
 func TestPlaceOrderIdempotencyLockHeld(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	testenv.RequireCache(t, c)
-	productID, _, _ := pickStockedProduct(t, pool, 1)
+	productID, _ := pickInStockProduct(t, pool)
 
 	ctx := context.Background()
 	key := fmt.Sprintf("it-lock-%d", time.Now().UnixNano())
@@ -204,15 +185,15 @@ func TestPlaceOrderOutOfStockRollsBack(t *testing.T) {
 	ctx := context.Background()
 	var productID string
 	if err := pool.QueryRow(ctx, `
-		select product_id from inventory.stock
-		 where available and in_stock_qty >= 1 and in_stock_qty < 99
-		 order by in_stock_qty limit 1`).Scan(&productID); err != nil {
-		t.Skipf("no low-stock product: %v", err)
+		select p.id from catalog.products p
+		  join inventory.stock st on st.product_id = p.id
+		 where st.available and not coalesce(p.in_stock, true)
+		 limit 1`).Scan(&productID); err != nil {
+		t.Skipf("no out-of-stock product: %v", err)
 	}
-	before := stockQty(t, pool, productID)
 
 	key := fmt.Sprintf("it-oos-%d", time.Now().UnixNano())
-	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":99}],"idempotencyKey":%q,"fulfillment":"PICKUP"}`, productID, key)
+	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"fulfillment":"PICKUP"}`, productID, key)
 	rec := callAPI(t, h, http.MethodPost, "/orders", body, nil)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409 out_of_stock (%s)", rec.Code, rec.Body.String())
@@ -220,20 +201,17 @@ func TestPlaceOrderOutOfStockRollsBack(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "out_of_stock") {
 		t.Fatalf("body = %s, want out_of_stock", rec.Body.String())
 	}
-	// Atomic rollback: no order/idempotency row, stock untouched.
+	// Atomic rollback: no idempotency row.
 	var idem int
 	pool.QueryRow(ctx, `select count(*) from checkout.idempotency_keys where "key"=$1`, key).Scan(&idem)
 	if idem != 0 {
 		t.Fatalf("idempotency rows = %d, want 0 (tx must roll back)", idem)
 	}
-	if got := stockQty(t, pool, productID); got != before {
-		t.Fatalf("stock = %d, want unchanged %d", got, before)
-	}
 }
 
 func TestPlaceOrderAddressNotOwned(t *testing.T) {
 	h, pool, _ := newCheckoutRouter(t)
-	productID, _, _ := pickStockedProduct(t, pool, 1)
+	productID, _ := pickInStockProduct(t, pool)
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"addressId":"addr-not-mine-xyz","fulfillment":"DELIVERY"}`, productID)
 	rec := callAPI(t, h, http.MethodPost, "/orders", body, nil)
 	if rec.Code != http.StatusBadRequest {
@@ -246,7 +224,7 @@ func TestPlaceOrderAddressNotOwned(t *testing.T) {
 
 func TestPlaceOrderInvalidDiscountCard(t *testing.T) {
 	h, pool, _ := newCheckoutRouter(t)
-	productID, _, _ := pickStockedProduct(t, pool, 1)
+	productID, _ := pickInStockProduct(t, pool)
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"useDiscountCard":true,"fulfillment":"PICKUP"}`, productID)
 	rec := callAPI(t, h, http.MethodPost, "/orders", body, nil)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_discount_card") {
@@ -257,7 +235,7 @@ func TestPlaceOrderInvalidDiscountCard(t *testing.T) {
 
 func TestPlaceOrderInvalidCoupon(t *testing.T) {
 	h, pool, _ := newCheckoutRouter(t)
-	productID, _, _ := pickStockedProduct(t, pool, 1)
+	productID, _ := pickInStockProduct(t, pool)
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"couponCode":"NOPE-CODE","fulfillment":"PICKUP"}`, productID)
 	rec := callAPI(t, h, http.MethodPost, "/orders", body, nil)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_coupon") {
@@ -268,7 +246,7 @@ func TestPlaceOrderInvalidCoupon(t *testing.T) {
 func TestPayOrderCODCreatesReceiptAndInvalidatesCache(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	ctx := context.Background()
-	productID, _, _ := pickStockedProduct(t, pool, 2)
+	productID, _ := pickInStockProduct(t, pool)
 
 	key := fmt.Sprintf("it-pay-%d", time.Now().UnixNano())
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"paymentMethod":"UPI","fulfillment":"PICKUP"}`, productID, key)
@@ -280,7 +258,7 @@ func TestPayOrderCODCreatesReceiptAndInvalidatesCache(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &order)
-	t.Cleanup(cleanupOrder(pool, c, order.ID, productID, 1))
+	t.Cleanup(cleanupOrder(pool, c, order.ID, productID))
 
 	// Prime the orders cache, then switch-to-COD: a recorded payment must purge it.
 	c.SetJSON(ctx, cache.Orders("user-1"), []Order{{ID: order.ID}}, time.Minute)
@@ -318,7 +296,7 @@ func TestPayOrderCODCreatesReceiptAndInvalidatesCache(t *testing.T) {
 func TestPayOrderRepeatedRecordsSecondPayment_KNOWN_GAP(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	ctx := context.Background()
-	productID, _, _ := pickStockedProduct(t, pool, 2)
+	productID, _ := pickInStockProduct(t, pool)
 
 	key := fmt.Sprintf("it-pay2-%d", time.Now().UnixNano())
 	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"paymentMethod":"COD","fulfillment":"PICKUP"}`, productID, key)
@@ -330,7 +308,7 @@ func TestPayOrderRepeatedRecordsSecondPayment_KNOWN_GAP(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &order)
-	t.Cleanup(cleanupOrder(pool, c, order.ID, productID, 1))
+	t.Cleanup(cleanupOrder(pool, c, order.ID, productID))
 
 	// Placement already records one COD payment row (paymentMethod != "").
 	var before int

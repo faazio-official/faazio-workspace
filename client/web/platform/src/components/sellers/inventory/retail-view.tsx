@@ -1,7 +1,8 @@
 "use client";
-// Retail (Mart / Pharmacy) inventory = unit quantity and replenishment. A shop counts stock, marks
-// a SKU out of stock with an ETA, and restocks it. There is no veg mark, cuisine, or add-on linking
-// here — those belong to the Food view so the two sectors share no state or payloads.
+// Retail (Mart / Pharmacy) inventory = one In stock / Out of stock toggle per SKU, plus the ETA and
+// lot. There is no unit count and no low-stock threshold: a listing is either orderable or not.
+// There is no veg mark, cuisine, or add-on linking here — those belong to the Food view so the two
+// sectors share no state or payloads.
 import Link from "next/link";
 import { useState } from "react";
 import { BookOpen, Search, SlidersHorizontal } from "lucide-react";
@@ -15,11 +16,9 @@ import { cn } from "@/lib/utils";
 import type { Sector } from "@/data/types";
 
 /**
- * The inventory console's own restock values (0155 removed the per-shop overrides from
- * `directory.stores`: no stock quantity is ever persisted, so the shop-level defaults configured
- * nothing). A mart restocking a sack and a pharmacy restocking a strip still share these defaults.
+ * The ETA a SKU gets when the seller turns it back on without choosing one. Stock itself is a
+ * single boolean on `catalog.products.in_stock`, so there is no quantity to default.
  */
-const FALLBACK_RESTOCK_QTY = 10;
 const FALLBACK_RESTOCK_ETA = 30;
 
 type OosItem = { productId: string; name: string } | null;
@@ -31,25 +30,20 @@ function isExpired(expiryDate?: string): boolean {
   return expiryDate < new Date().toISOString().slice(0, 10);
 }
 
-function stockLabel(quantity: number, etaMinutes: number): string {
-  if (quantity <= 0) return "Out of stock";
-  return `${quantity} in stock • ETA ${etaMinutes} min`;
+function stockLabel(inStock: boolean, etaMinutes: number): string {
+  if (!inStock) return "Out of stock";
+  return `In stock • ETA ${etaMinutes} min`;
 }
 
-function StockPill({ quantity, lowStockThreshold }: { quantity: number; lowStockThreshold: number }) {
-  const state = quantity <= 0 ? "out" : quantity <= lowStockThreshold ? "low" : "in";
+function StockPill({ inStock }: { inStock: boolean }) {
   return (
     <span
       className={cn(
         "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
-        state === "out"
-          ? "bg-brand-soft text-brand"
-          : state === "low"
-            ? "bg-warning-soft text-warning"
-            : "bg-success-soft text-success",
+        inStock ? "bg-success-soft text-success" : "bg-brand-soft text-brand",
       )}
     >
-      {state === "out" ? "Out of stock" : state === "low" ? "Low stock" : "In stock"}
+      {inStock ? "In stock" : "Out of stock"}
     </span>
   );
 }
@@ -100,7 +94,7 @@ function OosSheet({
           <button
             onClick={() => {
               if (!item) return;
-              updateStock(item.productId, 0, etaFor(opt));
+              updateStock(item.productId, false, etaFor(opt));
               toast.success(`${item.name} marked out of stock`);
               onClose();
             }}
@@ -231,15 +225,15 @@ export function RetailStockInventoryView({
   const [lot, setLot] = useState<LotItem>(null);
   const [jump, setJump] = useState(false);
   const ql = q.toLowerCase();
-  const restockQtyValue = FALLBACK_RESTOCK_QTY;
   const restockEtaValue = FALLBACK_RESTOCK_ETA;
 
-  const lowCount = rows.filter((r) => r.quantity <= r.lowStockThreshold).length;
+  const usable = (r: (typeof rows)[number]) => r.inStock && !isExpired(r.expiryDate);
+  const outCount = rows.filter((r) => !usable(r)).length;
 
   const categories = Array.from(
     new Map(
       rows
-        .filter((r) => (onlyLow ? r.quantity <= r.lowStockThreshold : true))
+        .filter((r) => (onlyLow ? !usable(r) : true))
         .map((r) => [r.product.category, r.product.category]),
     ).keys(),
   )
@@ -258,9 +252,9 @@ export function RetailStockInventoryView({
         (r) =>
           r.product.category === category &&
           (!q || r.product.name.toLowerCase().includes(ql)) &&
-          (!onlyLow || r.quantity <= r.lowStockThreshold),
+          (!onlyLow || !usable(r)),
       ),
-      out: rows.filter((r) => r.product.category === category && r.quantity <= 0).length,
+      out: rows.filter((r) => r.product.category === category && !usable(r)).length,
     }))
     .filter((g) => g.items.length > 0);
 
@@ -285,7 +279,7 @@ export function RetailStockInventoryView({
             />
           </div>
           <button
-            aria-label="Show low stock only"
+            aria-label="Show out of stock only"
             onClick={() => setOnlyLow((v) => !v)}
             className={cn(
               "rounded-xl border p-2",
@@ -298,13 +292,13 @@ export function RetailStockInventoryView({
         <p className="mt-2 text-[10px] text-muted-foreground">
           {sector === "PHARMA"
             ? "Pharmacy stock — mark a regulated SKU out of stock until your next supply arrives."
-            : "Retail stock — set the unit count customers can order right now."}
+            : "Retail stock — turn a listing In stock or Out of stock for customers right now."}
         </p>
       </div>
 
-      {lowCount > 0 && (
+      {outCount > 0 && (
         <p className="mx-4 mt-3 rounded-xl bg-warning-soft px-4 py-2 text-[11px] font-semibold text-warning">
-          {lowCount} listing{lowCount > 1 ? "s" : ""} at or below the low-stock threshold
+          {outCount} listing{outCount > 1 ? "s" : ""} out of stock
         </p>
       )}
 
@@ -338,18 +332,15 @@ export function RetailStockInventoryView({
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <p className="min-w-0 truncate text-sm">{r.product.name}</p>
-                      <StockPill
-                        quantity={isExpired(r.expiryDate) ? 0 : r.quantity}
-                        lowStockThreshold={r.lowStockThreshold}
-                      />
+                      <StockPill inStock={usable(r)} />
                       {sector === "PHARMA" && r.product.isPrescription && (
                         <span className="shrink-0 rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-info">
                           Rx
                         </span>
                       )}
                     </div>
-                    <p className={cn("text-[10px]", r.quantity <= 0 ? "text-brand" : "text-muted-foreground")}>
-                      {stockLabel(r.quantity, r.etaMinutes)} · {formatINR(r.product.pricePaisa)}
+                    <p className={cn("text-[10px]", usable(r) ? "text-muted-foreground" : "text-brand")}>
+                      {stockLabel(usable(r), r.etaMinutes)} · {formatINR(r.product.pricePaisa)}
                     </p>
                     {(r.batchNo || r.expiryDate) && (
                       <p
@@ -380,10 +371,10 @@ export function RetailStockInventoryView({
                   </button>
                   <Toggle
                     label={r.product.name}
-                    checked={r.quantity > 0 && !isExpired(r.expiryDate)}
+                    checked={usable(r)}
                     onChange={(v) => {
                       if (v) {
-                        updateStock(r.productId, restockQtyValue, restockEtaValue);
+                        updateStock(r.productId, true, restockEtaValue);
                         toast.success(`${r.product.name} is back in stock`);
                       } else {
                         setOos({ productId: r.productId, name: r.product.name });
@@ -433,7 +424,7 @@ export function RetailStockInventoryView({
         onClose={() => setLot(null)}
         onSave={(productId, batchNo, expiryDate) => {
           const row = rows.find((r) => r.productId === productId);
-          updateStock(productId, row?.quantity ?? 0, row?.etaMinutes ?? restockEtaValue, {
+          updateStock(productId, row?.inStock ?? true, row?.etaMinutes ?? restockEtaValue, {
             batchNo,
             expiryDate,
           });

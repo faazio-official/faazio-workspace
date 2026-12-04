@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/faazio/server/gateway/internal/platform/geo"
 )
 
 // Error is the JSON error envelope.
@@ -111,6 +113,25 @@ func MaxBytes(limit int64) func(http.Handler) http.Handler {
 	}
 }
 
+// DistrictParam reads the caller's customer district, if it scopes one. The mobile app sends
+// `?district=TCH` (or the `X-District` header) once the shopper's location resolves; portal callers
+// rely on the token's own scope instead. An unknown code is ignored rather than rejected, so a stale
+// cached app build cannot break browsing. Returns "" when unscoped.
+func DistrictParam(r *http.Request) string {
+	raw := strings.TrimSpace(r.URL.Query().Get("district"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.Header.Get("X-District"))
+	}
+	if raw == "" {
+		return ""
+	}
+	code := geo.Normalise(raw)
+	if !geo.IsValid(code) {
+		return ""
+	}
+	return code
+}
+
 // LimitParam reads a bounded `limit` query param. Falls back to def and never exceeds max
 // (protects the origin from full-table scans as the seed grows).
 func LimitParam(r *http.Request, def, max int) int {
@@ -124,6 +145,18 @@ func LimitParam(r *http.Request, def, max int) int {
 	}
 	if n > max {
 		return max
+	}
+	return n
+}
+
+// LimitParamAtLeast is LimitParam with a floor: the discovery lists (/stores, /stores/nearby,
+// /venues) must always hand the app enough entries to fill a rail, so a `limit=3` cannot shrink the
+// board to a near-empty screen. Search and detail reads keep plain LimitParam — only those three
+// discovery surfaces carry the floor.
+func LimitParamAtLeast(r *http.Request, def, max, floor int) int {
+	n := LimitParam(r, def, max)
+	if n < floor {
+		return floor
 	}
 	return n
 }

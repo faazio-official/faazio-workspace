@@ -36,22 +36,28 @@ function ListingQueue() {
   const loading = usePortalLoading();
   const pending = useProducts({ status: "PENDING_REVIEW" });
   const [rejecting, setRejecting] = useState<{ id: string; name: string } | null>(null);
+  // mode "REJECTED" is terminal-for-the-draft; "CHANGES_REQUESTED" keeps the listing editable so the
+  // seller can fix the flagged details and resubmit without re-entering everything.
+  const [mode, setMode] = useState<"REJECTED" | "CHANGES_REQUESTED">("REJECTED");
   const [reason, setReason] = useState("");
 
-  function openReject(product: { productId: string; name: string }) {
+  function openReview(product: { productId: string; name: string }, next: "REJECTED" | "CHANGES_REQUESTED") {
+    setMode(next);
     setRejecting({ id: product.productId, name: product.name });
     setReason("");
   }
 
-  function confirmReject() {
+  function confirmReview() {
     if (!rejecting) return;
     const message = reason.trim();
     if (!message) {
       toast.error("Add a reason so the seller knows what to fix");
       return;
     }
-    setProductStatus(rejecting.id, "REJECTED", message);
-    toast.success("Listing rejected", { description: "The seller will see your note." });
+    setProductStatus(rejecting.id, mode, message);
+    toast.success(mode === "REJECTED" ? "Listing rejected" : "Changes requested", {
+      description: "The seller will see your note.",
+    });
     setRejecting(null);
     setReason("");
   }
@@ -99,9 +105,9 @@ function ListingQueue() {
                       <ProductThumb product={product} />
                       <span className="min-w-0">
                         <span className="block text-[13px] font-medium">{product.name}</span>
-                        {!product.mrpPaisa || !product.attributes?.legalMetrology?.countryOfOrigin ? (
+                        {!product.mrpPaisa ? (
                           <span className="block text-[10px] font-semibold text-warning">
-                            Missing MRP / compliance
+                            Missing MRP
                           </span>
                         ) : null}
                       </span>
@@ -124,7 +130,10 @@ function ListingQueue() {
                       >
                         Approve
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => openReject(product)}>
+                      <Button size="sm" variant="outline" onClick={() => openReview(product, "CHANGES_REQUESTED")}>
+                        Request changes
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => openReview(product, "REJECTED")}>
                         Reject
                       </Button>
                     </div>
@@ -139,10 +148,14 @@ function ListingQueue() {
       <Dialog open={rejecting !== null} onOpenChange={(open) => !open && setRejecting(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reject this listing?</DialogTitle>
+            <DialogTitle>
+              {mode === "REJECTED" ? "Reject this listing?" : "Request changes on this listing?"}
+            </DialogTitle>
             <DialogDescription>
-              {rejecting?.name} will stay hidden from shoppers. Tell the seller what to fix so they
-              can submit it again.
+              {rejecting?.name}{" "}
+              {mode === "REJECTED"
+                ? "will stay hidden from shoppers. Tell the seller what to fix so they can submit it again."
+                : "stays hidden from shoppers and goes back to the seller to edit. Your note tells them exactly what to fix before resubmitting."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
@@ -162,8 +175,8 @@ function ListingQueue() {
             <Button variant="outline" onClick={() => setRejecting(null)}>
               Cancel
             </Button>
-            <Button variant="destructive" onClick={confirmReject} disabled={reason.trim().length === 0}>
-              Reject listing
+            <Button variant="destructive" onClick={confirmReview} disabled={reason.trim().length === 0}>
+              {mode === "REJECTED" ? "Reject listing" : "Send back with changes"}
             </Button>
           </DialogFooter>
         </DialogContent>

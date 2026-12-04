@@ -23,15 +23,15 @@ func (f *fakeReader) ByID(context.Context, string) (contracts.Product, bool, err
 	return contracts.Product{}, false, nil
 }
 func (f *fakeReader) ByIDs(context.Context, []string) ([]contracts.Product, error) { return nil, nil }
-func (f *fakeReader) Search(_ context.Context, q, app string, _ int) ([]contracts.Product, error) {
+func (f *fakeReader) Search(_ context.Context, q, app, _ string, _ int) ([]contracts.Product, error) {
 	f.called, f.q, f.app = true, q, app
 	return []contracts.Product{}, nil
 }
-func (f *fakeReader) VoiceSearch(_ context.Context, candidates []string, app string, _ int) ([]contracts.Product, error) {
+func (f *fakeReader) VoiceSearch(_ context.Context, candidates []string, app, _ string, _ int) ([]contracts.Product, error) {
 	f.called, f.q, f.app = true, strings.Join(candidates, " "), app
 	return []contracts.Product{}, nil
 }
-func (f *fakeReader) BrowseByCategory(_ context.Context, app, categoryID, subcategoryID string, _ int) ([]contracts.Product, error) {
+func (f *fakeReader) BrowseByCategory(_ context.Context, app, categoryID, subcategoryID, _ string, _ int) ([]contracts.Product, error) {
 	f.called, f.app, f.catID, f.subID = true, app, categoryID, subcategoryID
 	return []contracts.Product{}, nil
 }

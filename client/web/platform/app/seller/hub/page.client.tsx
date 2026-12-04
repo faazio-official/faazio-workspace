@@ -104,7 +104,9 @@ function Hub() {
 
   const delivered = orders.filter((o) => o.status === "DELIVERED").length;
   const cancelled = orders.filter((o) => o.status === "CANCELLED").length;
-  const pending = orders.filter((o) => o.status === "NEW" || o.status === "PACKED");
+  const pending = orders.filter(
+    (o) => o.status === "NEW" || o.status === "ACCEPTED" || o.status === "PACKED",
+  );
   const outForDelivery = orders.filter((o) => o.status === "SHIPPED");
   const health = sellerHealth({
     slaPercent: orders.length ? (delivered / orders.length) * 100 : 0,

@@ -142,6 +142,43 @@ export function groupCartItems(items: CartItem[]): CartGroup[] {
  * `deliveryFeeOverridePaisa` (server quote or client distance estimate) replaces the
  * default base fee; PICKUP always waives delivery.
  */
+/**
+ * Safe, code-specific copy for a failed `POST /orders`. The gateway returns a machine `code`
+ * (`out_of_stock`, `store_closed`, `duplicate`, ...); collapsing every 409 into one "already being
+ * processed" line hides the real red-line cause. Unknown codes fall back to a status-aware line.
+ */
+export function checkoutErrorMessage(status: number, code?: string): string {
+  switch (code) {
+    case 'duplicate':
+    case 'duplicate_order':
+      return 'This order is already being placed. Please check My Orders before trying again.';
+    case 'out_of_stock':
+      return 'One or more items just went out of stock. Remove or replace them, then try again.';
+    case 'store_closed':
+      return 'This store has closed for the day. Order during its open hours or pick another store.';
+    case 'unserviceable_district':
+      return 'This address is outside the delivery area for these stores. Choose another address.';
+    case 'invalid_address':
+      return 'That delivery address is not on your account. Pick one of your saved addresses.';
+    case 'insufficient_coins':
+      return 'You do not have enough FaazioCoins for this redemption. Lower the coins or pay the full amount.';
+    case 'coins_not_redeemable':
+      return 'Coins can only be redeemed on food orders. Remove the coin redemption and try again.';
+    case 'invalid_coupon':
+      return 'This coupon is no longer valid for your cart. Remove it and try again.';
+    case 'invalid_discount_card':
+      return 'This discount card is no longer valid. Remove it and try again.';
+    case 'empty_items':
+      return 'Your cart is empty. Add items before placing the order.';
+    default:
+      return status >= 500
+        ? 'Something went wrong at our end while placing your order. Please try again in a moment.'
+        : status === 409
+          ? 'Your cart changed while placing the order. Review the items and try again.'
+          : 'We could not place your order. Please review your address and items and try again.';
+  }
+}
+
 export function computeTotals(
   items: CartItem[],
   discountAmount: number,

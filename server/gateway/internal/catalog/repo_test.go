@@ -11,7 +11,7 @@ func TestSearchFTSCoffee(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 
-	got, err := repo.Search(context.Background(), "coffee", "", 0)
+	got, err := repo.Search(context.Background(), "coffee", "", "", 0)
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -20,7 +20,7 @@ func TestSearchFTSCoffee(t *testing.T) {
 	}
 
 	// App scoping must filter to the requested brand.
-	mart, err := repo.Search(context.Background(), "coffee", "MART", 0)
+	mart, err := repo.Search(context.Background(), "coffee", "MART", "", 0)
 	if err != nil {
 		t.Fatalf("Search(MART): %v", err)
 	}
@@ -39,7 +39,7 @@ func TestByIDAndByIDsOrder(t *testing.T) {
 	repo := New(pool)
 	ctx := context.Background()
 
-	hits, err := repo.Search(ctx, "coffee", "", 3)
+	hits, err := repo.Search(ctx, "coffee", "", "", 3)
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("seed lookup failed: %v (%d hits)", err, len(hits))
 	}
@@ -188,7 +188,7 @@ func TestSearchActiveOnly(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from catalog.products where id = any($1)`, []string{active, pending})
 	})
 
-	got, err := repo.Search(ctx, probe, "MART", 0)
+	got, err := repo.Search(ctx, probe, "MART", "", 0)
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}

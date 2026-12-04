@@ -24,9 +24,9 @@ import {
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import type { NetUnit, PackType, Sector } from "@/data/types";
 
-/** One page, four stacked sections — no wizard step gate. Order is the order sellers fill in. */
-const SECTION_IDS = ["sec-category", "sec-basics", "sec-pricing", "sec-compliance"] as const;
-const SECTION_LABELS = ["Category", "Basics", "Pack & price", "Compliance & stock"] as const;
+/** One page, three stacked sections — no wizard step gate. Order is the order sellers fill in. */
+const SECTION_IDS = ["sec-category", "sec-basics", "sec-pricing"] as const;
+const SECTION_LABELS = ["Category", "Basics", "Pack & price"] as const;
 
 /** Statutory rates mirrored from tax.platform_settings; the gateway remains authoritative. */
 const PLATFORM_GST_PCT = 18;
@@ -173,14 +173,7 @@ export function ProductFormView({
   // Compact pack rows: row 1 is the listing's own pack; rows 2+ become variant-group options.
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
 
-  const [countryOfOrigin, setCountryOfOrigin] = useState("India");
-  const [manufacturerName, setManufacturerName] = useState("");
-  const [manufacturerAddress, setManufacturerAddress] = useState("");
-  const [packerName, setPackerName] = useState("");
-  const [packerAddress, setPackerAddress] = useState("");
-  const [shelfLifeDays, setShelfLifeDays] = useState("");
   const [storage, setStorage] = useState("");
-  const [highlights, setHighlights] = useState("");
   const [ingredients, setIngredients] = useState("");
   const [saltComposition, setSaltComposition] = useState("");
 
@@ -212,7 +205,7 @@ export function ProductFormView({
         price: sourceProduct.pricePaisa ? String(sourceProduct.pricePaisa / 100) : "",
         mrp: sourceProduct.mrpPaisa ? String(sourceProduct.mrpPaisa / 100) : "",
         sameAsPrice: !sourceProduct.mrpPaisa,
-        stock: "0",
+        inStock: true,
       },
     ]);
     setIsVeg(sourceProduct.isVeg);
@@ -228,7 +221,6 @@ export function ProductFormView({
   const mainRow = packRows[0] ?? emptyPackRow();
   const pricePaisa = parseRupeesToPaisa(mainRow.price);
   const mrpPaisa = mainRow.sameAsPrice ? pricePaisa : parseRupeesToPaisa(mainRow.mrp);
-  const quantity = mainRow.stock;
   const mainPackType = packTypeForNetUnit(mainRow.unit);
   const derivedUnit = deriveUnit(mainPackType, Number(mainRow.qty) || undefined, mainRow.unit);
   const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
@@ -303,15 +295,6 @@ export function ProductFormView({
         mainRow.unit && Number(mainRow.qty) > 0 ? "" : "Pick the pack size",
       ].filter(Boolean),
     },
-    {
-      id: SECTION_IDS[3],
-      label: SECTION_LABELS[3],
-      missing: [
-        countryOfOrigin.trim() ? "" : "Country of origin is required",
-        manufacturerName.trim() || packerName.trim() ? "" : "Add a manufacturer or packer name",
-        quantity.trim() !== "" && Number(quantity) >= 0 ? "" : "Enter the stock quantity",
-      ].filter(Boolean),
-    },
   ];
   const totalMissing = sections.reduce((n, s) => n + s.missing.length, 0);
   const allValid = totalMissing === 0;
@@ -364,7 +347,7 @@ export function ProductFormView({
                   netUnit: (mainRow.unit || "piece") as NetUnit,
                   pricePaisa,
                   mrpPaisa,
-                  stockQty: Number(mainRow.stock) || 0,
+                  inStock: mainRow.inStock,
                 },
                 ...validExtraRows.map((r) => {
                   const rowPrice = parseRupeesToPaisa(r.price);
@@ -375,34 +358,22 @@ export function ProductFormView({
                     variantLabel: formatPackSize(Number(r.qty), r.unit),
                     pricePaisa: rowPrice,
                     mrpPaisa: r.sameAsPrice ? rowPrice : parseRupeesToPaisa(r.mrp),
-                    stockQty: Number(r.stock) || 0,
+                    inStock: r.inStock,
                   };
                 }),
               ],
             }
           : {}),
         attributes: {
-          highlights: highlights
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean),
           ...(ingredients.trim() ? { ingredients: ingredients.trim() } : {}),
           ...(sector === "PHARMA" && saltComposition.trim() ? { saltComposition: saltComposition.trim() } : {}),
-          legalMetrology: {
-            countryOfOrigin: countryOfOrigin.trim(),
-            ...(manufacturerName.trim() ? { manufacturerName: manufacturerName.trim() } : {}),
-            ...(manufacturerAddress.trim() ? { manufacturerAddress: manufacturerAddress.trim() } : {}),
-            ...(packerName.trim() ? { packerName: packerName.trim() } : {}),
-            ...(packerAddress.trim() ? { packerAddress: packerAddress.trim() } : {}),
-            ...(shelfLifeDays ? { shelfLifeDays: Number(shelfLifeDays) } : {}),
-            ...(storage.trim() ? { storage: storage.trim() } : {}),
-          },
+          ...(storage.trim() ? { storage: storage.trim() } : {}),
         },
         isVeg: sector === "PHARMA" ? false : isVeg,
         isPrescription: sector === "PHARMA" ? isPrescription : false,
         status: "PENDING_REVIEW",
       });
-      updateStock(created.productId, Number(quantity), 30);
+      updateStock(created.productId, mainRow.inStock, 30);
       toast.success("Product submitted for review");
       router.push("/seller/products");
     } catch (error) {
@@ -648,86 +619,12 @@ export function ProductFormView({
           </Card>
         </Section>
 
-        <Section
-          id={sections[3]!.id}
-          index={4}
-          title="Compliance & stock"
-          hint="Legal metrology details the listing must carry, plus the opening stock."
-          missing={sections[3]!.missing}
-          showErrors={showErrors}
-        >
-          <Card>
-            <p className="mb-2 text-sm font-bold">Compliance profile</p>
-            <p className="mb-3 text-[11px] text-muted-foreground">
-              Required for Indian e-commerce. Edit only when this product differs from your shop defaults.
-            </p>
-            <TextField
-              label="Country of origin"
-              value={countryOfOrigin}
-              onChange={setCountryOfOrigin}
-              required
-              error={showErrors && !countryOfOrigin.trim() ? "Required" : null}
-            />
-            <div className="md:grid md:grid-cols-2 md:gap-x-4">
-              <TextField
-                label="Manufacturer name"
-                value={manufacturerName}
-                onChange={setManufacturerName}
-                error={
-                  showErrors && !manufacturerName.trim() && !packerName.trim()
-                    ? "Manufacturer or packer is required"
-                    : null
-                }
-              />
-              <TextField label="Manufacturer address" value={manufacturerAddress} onChange={setManufacturerAddress} />
-              <TextField
-                label="Packer name"
-                value={packerName}
-                onChange={setPackerName}
-                error={
-                  showErrors && !manufacturerName.trim() && !packerName.trim()
-                    ? "Manufacturer or packer is required"
-                    : null
-                }
-              />
-              <TextField label="Packer address" value={packerAddress} onChange={setPackerAddress} />
-              <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
-              <TextField label="Storage instructions" value={storage} onChange={setStorage} />
-            </div>
-            <div className="mt-3 border-t border-border pt-3">
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
-              <textarea
-                value={highlights}
-                onChange={(e) => setHighlights(e.target.value)}
-                rows={3}
-                placeholder={"Dermatologist tested\nFragrance free"}
-                className="w-full rounded-lg border border-border px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="mt-3">
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Ingredients</p>
-              <textarea
-                value={ingredients}
-                onChange={(e) => setIngredients(e.target.value)}
-                rows={2}
-                className="w-full rounded-lg border border-border px-3 py-2 text-sm"
-              />
-            </div>
-            {sector === "PHARMA" && (
-              <TextField label="Salt composition" value={saltComposition} onChange={setSaltComposition} />
-            )}
-          </Card>
-          <Card>
-            <p className="text-sm font-bold">Stock &amp; delivery</p>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Stock is set per pack row in <b>Pack &amp; price</b> above. Delivery ETA is platform-owned
-              (30 minutes by default).
-            </p>
-          </Card>
-          <p className="px-2 text-[11px] text-muted-foreground">
-            On submit the listing goes to <b>PENDING_REVIEW</b> — an admin approves it before shoppers see it.
-          </p>
-        </Section>
+        <p className="px-2 text-[11px] text-muted-foreground">
+          On submit the listing goes to <b>PENDING_REVIEW</b> — an admin approves it before shoppers see it.
+          <br />
+          Stock is one <b>In stock</b> toggle per pack row above; delivery ETA is platform-owned (30 minutes
+          by default).
+        </p>
       </div>
 
       <FixedActionBar>

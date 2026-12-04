@@ -6,17 +6,19 @@ import { toast } from "sonner";
 import { Printer } from "lucide-react";
 import { PageHeader, Card, EmptyState, Sheet, RadioRow, SectorBadge, FixedActionBar } from "@/components/sellers/kit";
 import { formatDateTime, formatINR } from "@/lib/format";
-import { acceptOrder, advanceOrder, rejectOrder } from "@/lib/api";
+import { acceptOrder, advanceOrder, packOrder, rejectOrder } from "@/lib/api";
 import { useOrder, useActiveStore } from "@/lib/api/hooks";
 import { orderStatusLabel } from "@/lib/sector";
 import type { OrderRecord, OrderStatus } from "@/data/types";
 
-const FLOW: OrderStatus[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED"];
+const FLOW: OrderStatus[] = ["NEW", "ACCEPTED", "PACKED", "SHIPPED", "DELIVERED"];
 const NEXT_LABEL: Partial<Record<OrderStatus, string>> = {
+  ACCEPTED: "Mark packed",
   PACKED: "Handed over",
   SHIPPED: "Mark delivered",
 };
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
+  ACCEPTED: "PACKED",
   PACKED: "SHIPPED",
   SHIPPED: "DELIVERED",
 };
@@ -156,6 +158,9 @@ function OrderDetail() {
               if (order.status === "NEW") {
                 acceptOrder(order.orderId);
                 toast.success("Order accepted");
+              } else if (order.status === "ACCEPTED") {
+                packOrder(order.orderId);
+                toast.success("Order packed — rider dispatched");
               } else if (next) {
                 advanceOrder(order.orderId, next);
                 toast.success(`Moved to ${next}`);

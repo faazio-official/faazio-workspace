@@ -47,7 +47,6 @@ import type {
   StreakAchiever,
   InquiryStage,
   KycDocument,
-  LegalMetrology,
   ShopPhoto,
 
   SellerLoginCredential,
@@ -1077,7 +1076,8 @@ export interface ProductOptionInput {
   pricePaisa: number;
   /** MRP in paisa; must be >= the selling price. */
   mrpPaisa?: number | undefined;
-  stockQty?: number | undefined;
+  /** This pack's In stock / Out of stock toggle; defaults to true on the gateway. */
+  inStock?: boolean | undefined;
 }
 
 export type CreateProductInput = Omit<ProductRecord, "createdAt" | "productId"> & {
@@ -1085,6 +1085,8 @@ export type CreateProductInput = Omit<ProductRecord, "createdAt" | "productId"> 
   taxonomyCategoryId?: string;
   /** Inline multi-pack rows. Empty keeps the single-item shape (the product-level pack fields). */
   options?: ProductOptionInput[];
+  /** The single-item path's In stock toggle (multi-pack rows carry their own per option). */
+  inStock?: boolean | undefined;
 };
 
 export async function createProduct(dto: CreateProductInput): Promise<ProductRecord> {
@@ -1144,7 +1146,7 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
               sellingPrice: toRupees(o.pricePaisa),
               price: toRupees(o.pricePaisa),
               mrp: o.mrpPaisa !== undefined ? toRupees(o.mrpPaisa) : undefined,
-              ...(o.stockQty !== undefined ? { stockQty: o.stockQty } : {}),
+              ...(o.inStock !== undefined ? { inStock: o.inStock } : {}),
             })),
           }
         : {}),
@@ -1155,7 +1157,7 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
   state().set((s) => ({
     products: [record, ...s.products],
     stock: [
-      { productId: record.productId, quantity: 0, lowStockThreshold: 12, etaMinutes: 30, updatedAt: nowIso() },
+      { productId: record.productId, inStock: dto.inStock ?? true, etaMinutes: 30, updatedAt: nowIso() },
       ...s.stock,
     ],
   }));
@@ -1333,13 +1335,14 @@ export async function purgeDeletedProduct(productId: string): Promise<void> {
 export function setProductStatus(productId: string, status: ProductStatus, reason?: string): void {
   const before = getProduct(productId);
   const note = (reason ?? "").trim();
-  const reviewReason = status === "REJECTED" ? note : "";
+  // REJECTED and CHANGES_REQUESTED both carry the reviewer's note back to the seller.
+  const reviewReason = status === "REJECTED" || status === "CHANGES_REQUESTED" ? note : "";
   patchProductLocal(productId, { status, reviewReason });
   pushWrite(
     `Product ${status}`,
     "put",
     `/seller/products/${encodeURIComponent(productId)}/status`,
-    status === "REJECTED" ? { status, reason: reviewReason } : { status },
+    reviewReason ? { status, reason: reviewReason } : { status },
     () => restoreProductSnapshot(before),
   );
   audit({
@@ -1369,12 +1372,13 @@ export function listStock(sellerId?: string, storeId?: string) {
 }
 
 /**
- * Writes one stock row. `lot` carries the regulated/perishable metadata (0123): omit a key to leave
- * that column alone, pass an empty string to clear it.
+ * Writes one stock row. `inStock` is the single inventory fact — a listing is either orderable or
+ * not. `lot` carries the regulated/perishable metadata (0123): omit a key to leave that column
+ * alone, pass an empty string to clear it.
  */
 export function updateStock(
   productId: string,
-  quantity: number,
+  inStock: boolean,
   etaMinutes: number,
   lot: { batchNo?: string | undefined; expiryDate?: string | undefined } = {},
 ): void {
@@ -1388,7 +1392,7 @@ export function updateStock(
       row.productId === productId
         ? {
             ...row,
-            quantity,
+            inStock,
             etaMinutes: eta,
             ...(hasBatch ? { batchNo: lot.batchNo || undefined } : {}),
             ...(hasExpiry ? { expiryDate: lot.expiryDate || undefined } : {}),
@@ -1403,7 +1407,7 @@ export function updateStock(
     "put",
     `/seller/inventory/${encodeURIComponent(productId)}`,
     {
-      inStockQty: quantity,
+      inStock,
       etaMinutes: eta,
       ...(hasBatch ? { batchNo: lot.batchNo ?? "" } : {}),
       ...(hasExpiry ? { expiryDate: lot.expiryDate ?? "" } : {}),
@@ -1415,7 +1419,7 @@ export function updateStock(
       }));
     },
   );
-  audit({ action: "STOCK_UPDATE", entity: "inventory.stock", entityId: productId, after: { quantity, etaMinutes: eta, ...lot } });
+  audit({ action: "STOCK_UPDATE", entity: "inventory.stock", entityId: productId, after: { inStock, etaMinutes: eta, ...lot } });
 }
 
 /* ------------------- seller console (live gateway reads) ------------------ */
@@ -1455,7 +1459,8 @@ export interface SellerConsoleRow {
   imageKey?: string;
   isVeg?: boolean;
   isPrescription: boolean;
-  inStockQty: number;
+  /** The seller's In stock / Out of stock toggle. */
+  inStock: boolean;
   available: boolean;
   eta?: string;
   /** Regulated/perishable lot (0123). Absent when the SKU carries none. */
@@ -1541,11 +1546,12 @@ export function advanceOrder(orderId: string, status: OrderStatus): void {
   });
 }
 
-/** Seller NEW → PACKED (dispatches). Optimistic with rollback, mirroring advanceOrder. */
+/** Seller NEW → ACCEPTED. Packing is a separate step (`packOrder`), so auto-dispatch only runs
+ *  once the store says the order is actually ready. Optimistic with rollback. */
 export function acceptOrder(orderId: string): void {
   const before = getOrder(orderId);
   state().set((s) => ({
-    orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "PACKED" } : o)),
+    orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "ACCEPTED" } : o)),
   }));
   pushWrite("Accept order", "put", `/seller/orders/${encodeURIComponent(orderId)}/accept`, undefined, () => {
     if (!before) return;
@@ -1555,6 +1561,27 @@ export function acceptOrder(orderId: string): void {
   });
   audit({
     action: "ORDER_ACCEPTED",
+    entity: "checkout.orders",
+    entityId: orderId,
+    before: before && { status: before.status },
+    after: { status: "ACCEPTED" },
+  });
+}
+
+/** Seller ACCEPTED → PACKED ("Mark packed"). This is the step that dispatches a rider. */
+export function packOrder(orderId: string): void {
+  const before = getOrder(orderId);
+  state().set((s) => ({
+    orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "PACKED" } : o)),
+  }));
+  pushWrite("Pack order", "put", `/seller/orders/${encodeURIComponent(orderId)}/pack`, undefined, () => {
+    if (!before) return;
+    state().set((s) => ({
+      orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
+    }));
+  });
+  audit({
+    action: "ORDER_STATUS",
     entity: "checkout.orders",
     entityId: orderId,
     before: before && { status: before.status },
@@ -4232,6 +4259,37 @@ export async function setMenuStatus(
     throw err;
   }
   audit({ action: `MENU_${status}`, entity: "directory.menus", entityId: `${venueId}:${dishId}`, after: { status } });
+}
+
+export async function setMenuInStock(venueId: string, dishId: string, inStock: boolean): Promise<void> {
+  const before = state().menus.find((m) => m.venueId === venueId && m.dishId === dishId);
+  state().set((s) => ({
+    menus: s.menus.map((m) =>
+      m.venueId === venueId && m.dishId === dishId ? { ...m, inStock } : m,
+    ),
+  }));
+  try {
+    if (remoteConfigured()) {
+      await writeAwaited(
+        "put",
+        `/seller/menus/${encodeURIComponent(venueId)}/${encodeURIComponent(dishId)}/status`,
+        { inStock },
+      );
+    }
+  } catch (err) {
+    if (before) {
+      state().set((s) => ({
+        menus: s.menus.map((m) => (m.venueId === venueId && m.dishId === dishId ? before : m)),
+      }));
+    }
+    throw err;
+  }
+  audit({
+    action: inStock ? "MENU_IN_STOCK_ON" : "MENU_IN_STOCK_OFF",
+    entity: "directory.menus",
+    entityId: `${venueId}:${dishId}`,
+    after: { inStock },
+  });
 }
 
 export async function deleteMenu(venueId: string, dishId: string): Promise<void> {

@@ -52,7 +52,7 @@ function row(overrides: Partial<SellerConsoleRow> = {}): SellerConsoleRow {
     updatedAt: "2026-01-01T00:00:00Z",
     isVeg: true,
     isPrescription: false,
-    inStockQty: 5,
+    inStock: true,
     available: true,
     ...overrides,
   };

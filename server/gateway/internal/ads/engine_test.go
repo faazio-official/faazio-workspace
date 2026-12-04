@@ -26,7 +26,7 @@ func TestAdsEngineEndToEnd(t *testing.T) {
 		values ($1,'MART','Ad Store',$2,'TN',true,17.44,78.38)`, storeID, sellerID)
 	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status)
 		values ($1,'MART','Snacks & Beverages','E2E Chips',5000,$2,'ACTIVE')`, productID, storeID)
-	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, in_stock_qty, price_paisa, eta)
+	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, price_paisa, eta)
 		values ($1,true,10,5000,'30 min')`, productID)
 
 	t.Cleanup(func() {
@@ -121,7 +121,7 @@ func TestAdsEngineEndToEnd(t *testing.T) {
 		t.Fatal("closed store must not serve")
 	}
 	mustExec(t, pool, ctx, `update directory.stores set is_live=true where id=$1`, storeID)
-	mustExec(t, pool, ctx, `update inventory.stock set in_stock_qty=0 where product_id=$1`, productID)
+	mustExec(t, pool, ctx, `update catalog.products set in_stock=false where id=$1`, productID)
 	if live, _ = repo.Live(ctx, "SECTOR_RAIL", ""); containsSlot(live, slot2) {
 		t.Fatal("out-of-stock product must not serve")
 	}
@@ -144,7 +144,7 @@ func TestAdsDistrictTargeting(t *testing.T) {
 		values ($1,'MART','District Ad Store',$2,'TN',true,17.44,78.38)`, storeID, sellerID)
 	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status)
 		values ($1,'MART','Snacks & Beverages','District Chips',5000,$2,'ACTIVE')`, productID, storeID)
-	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, in_stock_qty, price_paisa, eta)
+	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, price_paisa, eta)
 		values ($1,true,10,5000,'30 min')`, productID)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from ads.ad_orders where seller_id=$1`, sellerID)

@@ -138,6 +138,13 @@ export async function requestQuickAdd(item: QuickAddInput): Promise<void> {
     useQuickAddStore.getState().setVariantPrompt({ item: { ...item, storeId }, variants });
     return;
   }
+  // The card already knows this SKU has siblings, but the detail read failed: adding the base row
+  // would put a guessed size/price in the cart. Send the shopper to the vendor page to choose
+  // instead of inventing an option.
+  if (!detail && item.hasVariants) {
+    openVendor({ ...item, storeId });
+    return;
+  }
   if (item.app === 'FOOD' && storeId) {
     const addons = await gateway.getDishAddons(storeId, item.id).catch(() => [] as DishAddon[]);
     if (addons.length > 0) {

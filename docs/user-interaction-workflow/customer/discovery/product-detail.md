@@ -33,8 +33,8 @@
    price on the left and a solid brand CTA on the right (stepper + Go to Cart after add).
 4. `trackEvent('view')` records the view (`POST /events`).
 5. Add-to-cart calls `useCartStore.addToCart`, which writes the server cart. The action is gated on
-   the canonical stock row: `available: false` (or `inStockQty: 0`) disables it, and the stepper
-   cannot exceed `inStockQty`.
+   the canonical stock row: `available: false` or `inStock: false` disables it, and there is no
+   per-line quantity ceiling any more — the stepper is bounded only by the cart.
 6. Favourite toggle calls `useFavoriteStore` → `PUT/DELETE /favourites/{productId}`.
 
 ## State
@@ -75,7 +75,8 @@
   Faazio welcome wordmark (`FaazioLogo` `variant="welcome"`) above the message.
 - **Empty:** an empty review list shows "No reviews yet." (the section stays hidden when reviews
   were never loaded, e.g. offline). Out-of-stock products show "Out of stock" and disable the
-  add-to-cart button; low stock (≤5) shows "Only N left in stock".
+  add-to-cart button; there is no low-stock banner — inventory is a single In stock/Out of stock
+  toggle, so the PDP never shows a remaining count.
 
 ## Known gaps
 

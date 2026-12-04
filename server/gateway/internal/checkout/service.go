@@ -34,6 +34,10 @@ var ErrInsufficientStock = errors.New("insufficient stock")
 // app greys the store out, but the window is enforced here so a stale client cannot order anyway.
 var ErrStoreClosed = errors.New("store is outside its active hours")
 
+// ErrUnserviceableDistrict is returned when the delivery address sits in a different district from
+// one or more of the cart's stores — the cart cannot be delivered as-is.
+var ErrUnserviceableDistrict = errors.New("store is outside the delivery district")
+
 // ErrAddressNotOwned is returned when the supplied addressId does not belong to the caller.
 var ErrAddressNotOwned = errors.New("address does not belong to user")
 
@@ -302,6 +306,36 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	snapshots, err := s.repo.ProductSnapshots(ctx, ids)
 	if err != nil {
 		return Order{}, err
+	}
+
+	// District red line: a store outside the delivery address's district cannot serve this cart.
+	if req.AddressID != "" {
+		district, err := s.repo.AddressDistrict(ctx, userID, req.AddressID)
+		if err != nil {
+			return Order{}, err
+		}
+		if district != "" {
+			for _, it := range req.Items {
+				snap, ok := snapshots[it.ProductID]
+				if !ok {
+					continue
+				}
+				storeID := snap.VenueID
+				if snap.StoreID != nil && *snap.StoreID != "" {
+					storeID = *snap.StoreID
+				}
+				if storeID == "" {
+					continue
+				}
+				out, err := s.repo.StoreOutOfDistrict(ctx, storeID, district)
+				if err != nil {
+					return Order{}, err
+				}
+				if out {
+					return Order{}, ErrUnserviceableDistrict
+				}
+			}
+		}
 	}
 
 	// Festival discounts are part of the price the shopper sees, so the server must honor them at
@@ -619,26 +653,21 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 	}
 
-	// Reserve inventory and persist the order, lines, invoice, payment and idempotency key in ONE
-	// transaction: the stock movement and the order row commit or roll back together, so a failed
-	// insert (bad FK, replay-step write error, …) can never drain inventory without an order.
+	// Verify availability and persist the order, lines, invoice, payment and idempotency key in ONE
+	// transaction. Stock is a boolean (in_stock) now, not a count: nothing is decremented at
+	// checkout, and out-of-stock lines fail before the order row is written.
 	if err := s.repo.WithTx(ctx, func(tx pgx.Tx) error {
 		for _, it := range req.Items {
 			// `directory.menus` dishes are made-to-order and have no inventory.stock row; only
-			// catalog products participate in stock reservation.
+			// catalog products participate in the availability check.
 			if snap, ok := snapshots[it.ProductID]; ok && snap.IsMenuDish {
 				continue
 			}
-			if _, ok, err := s.stock.Decrement(ctx, tx, it.ProductID, it.Qty); err != nil {
+			if ok, err := s.stock.EnsureInStock(ctx, tx, it.ProductID); err != nil {
 				return err
 			} else if !ok {
 				return ErrInsufficientStock
 			}
-			// Invalidate the stock read-through cache so the next GET reflects the decrement.
-			s.cache.Del(ctx, cache.Stock(it.ProductID))
-			// Product detail embeds stock (24 h cache); purge it too so /product/{id} never keeps
-			// serving a pre-decrement snapshot after a sale (order.placed → product:{id}).
-			s.cache.Del(ctx, cache.Product(it.ProductID))
 		}
 		return s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, []taxmath.Invoice{invoice}, payments...)
 	}); err != nil {

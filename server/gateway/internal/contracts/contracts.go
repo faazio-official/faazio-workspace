@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ------------------------------------------------------------------ blood-donor DTOs (blood schema)
@@ -91,9 +92,11 @@ const (
 
 // Stock is one inventory row (inventory.stock), JSON shaped for StockRow.
 type Stock struct {
-	ProductID      string `json:"productId"`
-	Available      bool   `json:"available"`
-	InStockQty     int64  `json:"inStockQty"`
+	ProductID string `json:"productId"`
+	// Available is the purchasable state: seller In stock and store/expiry gates pass.
+	Available bool `json:"available"`
+	// InStock is the seller's toggle (catalog.products.in_stock, or directory.menus.in_stock).
+	InStock        bool   `json:"inStock"`
 	Price          int64  `json:"price"` // rupees
 	ETA            string `json:"eta"`
 	IsPrescription bool   `json:"isPrescription,omitempty"`
@@ -268,6 +271,8 @@ type MenuDish struct {
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied (0138): Patty,
 	// Cheese Type, Bun, Dosa Style, etc. The customer filter drawer reads these; optional on a dish.
 	AttributeOptionIDs []string `json:"attributeOptionIds,omitempty"`
+	// InStock mirrors the seller's In stock / Out of stock toggle. The app disables ordering when false.
+	InStock bool `json:"inStock"`
 }
 
 // Venue is a directory.dining_venues row (a pure dining room / food venue). Public list reads use
@@ -430,7 +435,7 @@ type PhotoClaimer interface {
 type ProductReader interface {
 	ByID(ctx context.Context, id string) (Product, bool, error)
 	ByIDs(ctx context.Context, ids []string) ([]Product, error)
-	Search(ctx context.Context, q, app string, limit int) ([]Product, error)
+	Search(ctx context.Context, q, app, district string, limit int) ([]Product, error)
 }
 
 // StoreReader reads directory stores (implemented by internal/directory).
@@ -458,14 +463,15 @@ type LayoutWriter interface {
 // `*db.Pool` (pgxpool.Pool) and `pgx.Tx` both implement it.
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// StockWriter atomically decrements inventory.stock (implemented by internal/cartstock). It runs on
-// the caller-provided Querier so checkout can move stock in the same transaction as the order
-// insert — a failed insert rolls the decrement back instead of silently draining inventory.
-// Future service: Go + DynamoDB (monolith-breakdown §1).
+// StockWriter repairs or verifies the in_stock availability of a listing (implemented by
+// internal/cartstock). It runs on the caller-provided Querier so checkout can update stock in the
+// same transaction as the order insert — a failed insert rolls the stock update back instead of
+// marking a listing in stock with no order. Future service: Go + DynamoDB (monolith-breakdown §1).
 type StockWriter interface {
-	Decrement(ctx context.Context, q Querier, productID string, qty int64) (remaining int64, ok bool, err error)
+	EnsureInStock(ctx context.Context, q Querier, productID string) (ok bool, err error)
 }
 
 // PurchaseGate derives rating eligibility from order history (implemented by

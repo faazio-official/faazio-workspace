@@ -38,6 +38,20 @@ export type CartCategory = 'MART' | 'FOOD' | 'PHARMA';
 
 const SYNC_ERROR = 'Could not sync your cart. Please try again.';
 
+/**
+ * Serialises the gateway cart writes. Each mutation computes its own optimistic patch, but the
+ * remote calls must land in tap order: the gateway SETs the absolute quantity (never increments),
+ * so two overlapping `updateCartItem` calls carrying stale totals can finish out of order and the
+ * last writer wins with the wrong quantity. It also keeps a failed write's rollback from clobbering
+ * a newer successful one. Local optimistic state stays untouched — only the remote writes queue.
+ */
+let cartWriteChain: Promise<void> = Promise.resolve();
+function enqueueCartWrite(run: () => Promise<void>): Promise<void> {
+  const next = cartWriteChain.then(run, run);
+  cartWriteChain = next.catch(() => {});
+  return next;
+}
+
 interface CartState {
   cart: CartItem[];
   /**
@@ -195,20 +209,22 @@ export const useCartStore = create<CartState>()((set, get) => ({
 
     if (!canSyncCart()) return;
 
-    set({ syncing: true });
-    try {
-      // The gateway's POST/PUT both SET the absolute quantity (not increment), so an existing line
-      // must send its next total — otherwise re-adding an item would reset it to 1.
-      const written = existing
-        ? await gateway.updateCartItem(id, nextQty, addonIds, addonPrice, addonSummary)
-        : await gateway.addToCart(id, add, addonIds, addonPrice, addonSummary);
-      adoptServerScope(set, written.items);
-      void gateway.trackEvent(id, 'cart_add').catch(() => {});
-    } catch {
-      set(cartPatch(prev, { syncError: SYNC_ERROR }));
-    } finally {
-      set({ syncing: false });
-    }
+    await enqueueCartWrite(async () => {
+      set({ syncing: true });
+      try {
+        // The gateway's POST/PUT both SET the absolute quantity (not increment), so an existing line
+        // must send its next total — otherwise re-adding an item would reset it to 1.
+        const written = existing
+          ? await gateway.updateCartItem(id, nextQty, addonIds, addonPrice, addonSummary)
+          : await gateway.addToCart(id, add, addonIds, addonPrice, addonSummary);
+        adoptServerScope(set, written.items);
+        void gateway.trackEvent(id, 'cart_add').catch(() => {});
+      } catch {
+        set(cartPatch(prev, { syncError: SYNC_ERROR }));
+      } finally {
+        set({ syncing: false });
+      }
+    });
   },
 
   removeFromCart: async (itemId) => {
@@ -241,16 +257,18 @@ export const useCartStore = create<CartState>()((set, get) => ({
 
     if (!canSyncCart()) return;
 
-    set({ syncing: true });
-    try {
-      if (nextQty > 0)
-        await gateway.updateCartItem(itemId, nextQty, current.addonIds, current.addonPrice, current.addonSummary);
-      else await gateway.removeCartItem(itemId);
-    } catch {
-      set(cartPatch(prev, { syncError: SYNC_ERROR }));
-    } finally {
-      set({ syncing: false });
-    }
+    await enqueueCartWrite(async () => {
+      set({ syncing: true });
+      try {
+        if (nextQty > 0)
+          await gateway.updateCartItem(itemId, nextQty, current.addonIds, current.addonPrice, current.addonSummary);
+        else await gateway.removeCartItem(itemId);
+      } catch {
+        set(cartPatch(prev, { syncError: SYNC_ERROR }));
+      } finally {
+        set({ syncing: false });
+      }
+    });
   },
 
   clearCart: async () => {
@@ -261,19 +279,21 @@ export const useCartStore = create<CartState>()((set, get) => ({
 
     if (!canSyncCart()) return;
 
-    set({ syncing: true });
-    try {
-      const results = await Promise.allSettled(ids.map((id) => gateway.removeCartItem(id)));
-      const failed = new Set(
-        ids.filter((_, i) => results[i].status === 'rejected'),
-      );
-      if (failed.size > 0) {
-        // Re-add only the lines the server refused to delete; successfully deleted lines stay gone.
-        set(cartPatch(prev.filter((i) => failed.has(i.id)), { syncError: SYNC_ERROR }));
+    await enqueueCartWrite(async () => {
+      set({ syncing: true });
+      try {
+        const results = await Promise.allSettled(ids.map((id) => gateway.removeCartItem(id)));
+        const failed = new Set(
+          ids.filter((_, i) => results[i].status === 'rejected'),
+        );
+        if (failed.size > 0) {
+          // Re-add only the lines the server refused to delete; successfully deleted lines stay gone.
+          set(cartPatch(prev.filter((i) => failed.has(i.id)), { syncError: SYNC_ERROR }));
+        }
+      } finally {
+        set({ syncing: false });
       }
-    } finally {
-      set({ syncing: false });
-    }
+    });
   },
 
   clearRestaurantCart: async (restaurantId) => {
@@ -288,22 +308,24 @@ export const useCartStore = create<CartState>()((set, get) => ({
 
     if (!canSyncCart()) return;
 
-    set({ syncing: true });
-    try {
-      const results = await Promise.allSettled(ids.map((id) => gateway.removeCartItem(id)));
-      const failed = new Set(
-        ids.filter((_, i) => results[i].status === 'rejected'),
-      );
-      if (failed.size > 0) {
-        set(
-          cartPatch(prev.filter((i) => !inScope(i, scope) || failed.has(i.id)), {
-            syncError: SYNC_ERROR,
-          }),
+    await enqueueCartWrite(async () => {
+      set({ syncing: true });
+      try {
+        const results = await Promise.allSettled(ids.map((id) => gateway.removeCartItem(id)));
+        const failed = new Set(
+          ids.filter((_, i) => results[i].status === 'rejected'),
         );
+        if (failed.size > 0) {
+          set(
+            cartPatch(prev.filter((i) => !inScope(i, scope) || failed.has(i.id)), {
+              syncError: SYNC_ERROR,
+            }),
+          );
+        }
+      } finally {
+        set({ syncing: false });
       }
-    } finally {
-      set({ syncing: false });
-    }
+    });
   },
 
   replaceCart: (items) => set(cartPatch(items)),

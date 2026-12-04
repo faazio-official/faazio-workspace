@@ -8,7 +8,8 @@ import { catalogIndex } from '../catalog/products';
 export interface StockRow {
   productId: string;
   available: boolean;
-  inStockQty: number;
+  /** The seller's In stock / Out of stock toggle; there is no unit count. */
+  inStock: boolean;
   price: number;
   eta: string;
   isPrescription?: boolean;
@@ -25,8 +26,7 @@ function hashSeed(seed: string): number {
 
 export const stockTable: StockRow[] = catalogIndex.map((entry) => {
   const seed = hashSeed(entry.id);
-  const inStockQty = (seed % 40) + 1;
-  const available = seed % 7 !== 0; // ~85% in stock
+  const inStock = seed % 7 !== 0; // ~85% in stock
   const discount = seed % 30; // 0-29% off
   const price = Math.round(entry.price * (1 - discount / 100));
   const isPrescription =
@@ -35,8 +35,8 @@ export const stockTable: StockRow[] = catalogIndex.map((entry) => {
   const eta = entry.app === 'FOOD' ? '25-30 min' : entry.app === 'PHARMA' ? '45 min' : '1-2 days';
   return {
     productId: entry.id,
-    available,
-    inStockQty,
+    available: inStock,
+    inStock,
     price,
     eta,
     isPrescription: isPrescription || undefined,

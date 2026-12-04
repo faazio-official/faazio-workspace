@@ -44,7 +44,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        case when coalesce(d.show_seller_name, true) then coalesce(nullif(p.shop,''), d.name, '') else 'Faazio store' end,
        coalesce(p.store_id,''),
        p.unit, p.attributes,
-       (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
+       (coalesce(p.in_stock, true) and s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, coalesce(p.in_stock, true) as in_stock, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
@@ -72,7 +72,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        p.emoji, p.image_url, p.image_key, ''::text as desc_text, p.badge,
        case when coalesce(d.show_seller_name, true) then coalesce(d.name, '') else 'Faazio store' end,
        coalesce(p.store_id,''), p.unit, null::jsonb as attributes,
-       (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
+       (coalesce(p.in_stock, true) and s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, coalesce(p.in_stock, true) as in_stock, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
@@ -120,7 +120,7 @@ func (r *Repo) ByID(ctx context.Context, id string) (contracts.Product, bool, er
 
 // Nearby returns ACTIVE products sold by live stores within radiusKm of (lat, lng), nearest first.
 // The bounding box prunes with the store geo index; Haversine orders the survivors.
-func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float64, limit int) ([]contracts.Product, error) {
+func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiusKm float64, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
 	}
@@ -142,7 +142,7 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		       p.emoji, p.image_url, p.image_key, ''::text as desc_text, p.badge,
 		       case when coalesce(d.show_seller_name, true) then coalesce(d.name, '') else 'Faazio store' end,
 		       coalesce(p.store_id,''), p.unit, null::jsonb as attributes,
-		       (s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, s.in_stock_qty, s.price_paisa, s.eta, s.is_prescription,
+		       (coalesce(p.in_stock, true) and s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, coalesce(p.in_stock, true) as in_stock, s.price_paisa, s.eta, s.is_prescription,
 		       coalesce(s.batch_no, ''), s.expiry_date,
 		       (6371.0088 * acos(least(1, greatest(-1,
 		           sin(radians($1)) * sin(radians(d.latitude)) +
@@ -165,9 +165,10 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		  and d.latitude between $3 and $4
 		  and d.longitude between $5 and $6
 		  and ($7 = '' or p.app::text = $7)
+		  and ($9 = '' or d.district_code = $9)
 		order by distance_km asc, p.rating desc, p.id asc
 		limit $8`,
-		lat, lng, lat-latDelta, lat+latDelta, lng-lngDelta, lng+lngDelta, app, limit)
+		lat, lng, lat-latDelta, lat+latDelta, lng-lngDelta, lng+lngDelta, app, limit, district)
 	if err != nil {
 		return nil, err
 	}
@@ -247,15 +248,15 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 	return scanProducts(rows, r.cdnBase)
 }
 
-// Search runs the Postgres FTS query (tsvector + pg_trgm), optionally app-scoped.
-func (r *Repo) Search(ctx context.Context, q, app string, limit int) ([]contracts.Product, error) {
-	return r.SearchScoped(ctx, q, app, limit)
+// Search runs the Postgres FTS query (tsvector + pg_trgm), optionally app- and district-scoped.
+func (r *Repo) Search(ctx context.Context, q, app, district string, limit int) ([]contracts.Product, error) {
+	return r.SearchScoped(ctx, q, app, district, limit)
 }
 
 // SearchScoped is Search with an explicit app filter. Only ACTIVE rows surface (mirroring Nearby and
 // ByStorePage) so a PENDING_REVIEW/DRAFT/REJECTED/DELISTED listing never leaks into shopper search or
 // the category drill-in before an admin approves it.
-func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]contracts.Product, error) {
+func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
 	}
@@ -268,7 +269,9 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]co
 	)
 	if q == "" {
 		rows, err = r.pool.Query(ctx, productListSelect+
-			` where p.deleted_at is null and p.status = 'ACTIVE' and ($1 = '' or p.app::text = $1) order by p.rating desc, p.reviews_count desc limit $2`, app, limit)
+			` where p.deleted_at is null and p.status = 'ACTIVE' and ($1 = '' or p.app::text = $1)
+			    and ($3 = '' or d.district_code = $3)
+			  order by p.created_at desc, p.id desc limit $2`, app, limit, district)
 	} else {
 		// FTS only: the pg_trgm `%` fallback was dropped with products_name_trgm_idx (0005) so the
 		// planner stays on products_search_vec_idx instead of seq-scanning the OR.
@@ -277,9 +280,10 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]co
 			  and p.status = 'ACTIVE'
 			  and p.search_vec @@ websearch_to_tsquery('simple', catalog.immutable_unaccent($1))
 			  and ($2 = '' or p.app::text = $2)
+			  and ($4 = '' or d.district_code = $4)
 			order by ts_rank(p.search_vec, websearch_to_tsquery('simple', catalog.immutable_unaccent($1))) desc,
 			         p.rating desc
-			limit $3`, q, app, limit)
+			limit $3`, q, app, limit, district)
 	}
 	if err != nil {
 		return nil, err
@@ -293,7 +297,7 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app string, limit int) ([]co
 // so a drill-in from the Mart home grid and one from a subcategory pill run the same read.
 // subcategoryID narrows to one leaf. Only ACTIVE rows surface (mirroring SearchScoped). Sorted by
 // the variant order so a multi-pack group lists its sizes in the seller's chosen sequence.
-func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategoryID string, limit int) ([]contracts.Product, error) {
+func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategoryID, district string, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
 	}
@@ -305,8 +309,9 @@ func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategor
    and ($1::text = '' or p.app::text = $1)
    and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
    and ($3::text = '' or p.taxonomy_category_id = $3)
+   and ($5::text = '' or d.district_code = $5)
  order by coalesce(p.variant_order, 0), p.rating desc, p.id
- limit $4`, app, categoryID, subcategoryID, limit)
+ limit $4`, app, categoryID, subcategoryID, limit, district)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +333,7 @@ const voiceSearchText = `lower(coalesce(p.name, '') || ' ' ||
 // alias blob. Up to three speech-recognition candidates are matched; a
 // transaction-local threshold (0.3) keeps short spoken words recall-friendly
 // while still allowing the GIN trigram index to drive the scan.
-func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app string, limit int) ([]contracts.Product, error) {
+func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app, district string, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
 	}
@@ -357,6 +362,7 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app string,
 		where p.deleted_at is null
 		  and p.status = 'ACTIVE'
 		  and ($4 = '' or p.app::text = $4)
+		  and ($6 = '' or d.district_code = $6)
 		  and ($1 <% `+voiceSearchText+`
 		       or $2 <% `+voiceSearchText+`
 		       or $3 <% `+voiceSearchText+`)
@@ -367,7 +373,7 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app string,
 		         ) desc,
 		         p.rating desc,
 		         p.reviews_count desc
-		limit $5`, q1, q2, q3, app, limit)
+		limit $5`, q1, q2, q3, app, limit, district)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +409,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			openTime, closeTime    string
 			imageKey               *string
 			sAvail                 *bool
-			sQty                   *int64
+			sInStock               bool
 			sETA                   *string
 			sRx                    *bool
 			sBatch                 *string
@@ -414,7 +420,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&p.ID, &p.App, &p.Category, &p.Name, &p.SearchTokens,
 			&pricePaisa, &rating, &reviewsCount,
 			&p.Emoji, &p.Image, &imageKey, &p.Desc, &badge, &shop, &p.StoreID, &unit, &attrsRaw,
-			&sAvail, &sQty, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
+			&sAvail, &sInStock, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &brand, &packType, &netQty, &netUnit,
 			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &hasVariants,
@@ -454,7 +460,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			st := &contracts.Stock{
 				ProductID:      p.ID,
 				Available:      *sAvail,
-				InStockQty:     derefInt(sQty),
+				InStock:        sInStock,
 				Price:          toRupees(stockPrice),
 				IsPrescription: sRx != nil && *sRx,
 				BatchNo:        deref(sBatch),
@@ -628,7 +634,7 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 	rows, err := r.pool.Query(ctx, `
 		select p.id, coalesce(p.variant_label,''), p.price_paisa, p.mrp_paisa, coalesce(p.unit,''),
 		       coalesce(p.variant_order, 0),
-		       coalesce(s.in_stock_qty, 0) > 0
+		       coalesce(p.in_stock, true)
 		         and coalesce(s.available, true)
 		         and (s.expiry_date is null or s.expiry_date >= current_date)
 		  from catalog.products p
@@ -737,7 +743,9 @@ type SellerProduct struct {
 	ImageKey           string         `json:"imageKey,omitempty"`
 	IsVeg              *bool          `json:"isVeg,omitempty"`
 	IsPrescription     bool           `json:"isPrescription"`
-	InStockQty         int64          `json:"inStockQty"`
+	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock). The
+	// numeric stock counts it replaced are gone (0187).
+	InStock            bool           `json:"inStock"`
 	Available          bool           `json:"available"`
 	Eta                string         `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
 	// BatchNo/ExpiryDate are the regulated/perishable lot (0123). Empty when the SKU carries none;
@@ -762,7 +770,7 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce(p.store_id,''), p.price_paisa,
        coalesce(p.desc_text,''), coalesce(p.unit,''), coalesce(p.emoji,''),
        coalesce(p.image_url,''), coalesce(p.image_key,''), p.is_veg, p.is_prescription,
-       coalesce(s.in_stock_qty, 0),
+       coalesce(p.in_stock, true),
        coalesce(s.available, true) and (s.expiry_date is null or s.expiry_date >= current_date),
        coalesce(s.eta, ''), coalesce(s.batch_no, ''), s.expiry_date,
        coalesce(p.review_reason, ''), p.updated_at, p.deleted_at, coalesce(p.delete_reason, ''),
@@ -820,7 +828,7 @@ func (r *Repo) SetProductStatus(ctx context.Context, id, sellerID, district, sta
 	)
 	err := r.pool.QueryRow(ctx, `
 		update catalog.products p set status = $4::product_status,
-		       review_reason = case when $4 = 'REJECTED' then nullif($5, '') else null end
+		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED') then nullif($5, '') else null end
 		 from directory.stores st
 		 where p.id = $1 and st.id = p.store_id and p.deleted_at is null and (
 		       ($2 <> '' and st.seller_id = $2) or
@@ -872,9 +880,8 @@ type ProductCreateInput struct {
 	IsVeg              *bool
 	IsPrescription     bool
 	Attributes         map[string]any
-	// StockQty seeds inventory.stock.in_stock_qty for the single-item path (nil = 0). Sellers now
-	// track stock per option row, so it is a pointer.
-	StockQty *int64
+	// InStock is the seller's In stock / Out of stock toggle (defaults true).
+	InStock *bool
 	// Options is the inline multi-pack builder payload: one row per pack/option. Empty means the
 	// legacy single-item call (the product-level PackType/NetQty/Price/Mrp/VariantLabel apply).
 	// 2+ options are inserted as one variant group in this transaction.
@@ -894,7 +901,8 @@ type ProductOption struct {
 	VariantLabel string
 	Price        int64
 	Mrp          *int64
-	StockQty     *int64
+	// InStock is the seller's In stock / Out of stock toggle on the option row (nil = true).
+	InStock      *bool
 }
 
 // newVariantGroupID returns a random group id shared by every option of one created product.
@@ -1056,7 +1064,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	if len(options) == 0 {
 		options = []ProductOption{{
 			PackType: e.PackType, NetQty: e.NetQty, NetUnit: e.NetUnit,
-			VariantLabel: e.VariantLabel, Price: e.Price, Mrp: e.Mrp, StockQty: e.StockQty,
+			VariantLabel: e.VariantLabel, Price: e.Price, Mrp: e.Mrp, InStock: e.InStock,
 		}}
 	}
 	// 2+ options are one variant group: a single shared id and sequential variant_order, all rows
@@ -1115,12 +1123,9 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		if len(options) >= 2 {
 			order = i
 		}
-		stockQty := int64(0)
-		if opt.StockQty != nil {
-			if *opt.StockQty < 0 {
-				return SellerProduct{}, false, fmt.Errorf("catalog: invalid stock quantity")
-			}
-			stockQty = *opt.StockQty
+		inStock := true
+		if opt.InStock != nil {
+			inStock = *opt.InStock
 		}
 		// Ownership is not written here: the product's owner is its store's owner (0070).
 		if _, err := tx.Exec(ctx, `
@@ -1129,11 +1134,11 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 			   mrp_paisa, brand, pack_type, net_qty, net_unit, gallery_keys,
-			   variant_group_id, variant_label, variant_order, phonetic_aliases)
+			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
 			rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
 			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
@@ -1142,14 +1147,14 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			mrpRupees*100, strings.TrimSpace(e.Brand), nullIfEmpty(packType), opt.NetQty,
 			nullIfEmpty(netUnit), galleryKeys,
 			nullIfEmpty(groupID), nullIfEmpty(label), order,
-			translit.Aliases(name, nameTA)); err != nil {
+			translit.Aliases(name, nameTA), inStock); err != nil {
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
 			insert into inventory.stock
-			  (product_id, available, in_stock_qty, price_paisa, eta, is_prescription)
-			values ($1, true, $4, $2, '', $3)`,
-			rowID, optPricePaisa, e.IsPrescription, stockQty); err != nil {
+			  (product_id, available, price_paisa, eta, is_prescription)
+			values ($1, true, $2, '', $3)`,
+			rowID, optPricePaisa, e.IsPrescription); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -1205,7 +1210,9 @@ func newProductID(app string) string {
 // unchanged). ImageKey/ImageAssetID link a confirmed media asset; a pointer to "" clears the image.
 type ProductEdit struct {
 	Price              *int64
-	InStockQty         *int64
+	// InStock flips the seller's In stock / Out of stock toggle (nil = leave unchanged). The numeric
+	// stock counts it replaced are gone (0187).
+	InStock            *bool
 	Available          *bool
 	Eta                *string
 	ImageKey           *string
@@ -1443,22 +1450,29 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 	}
-	if e.InStockQty != nil || e.Available != nil || e.Price != nil || e.Eta != nil || e.IsPrescription != nil ||
+	if e.InStock != nil {
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set in_stock = $2
+			 where id = $1`, id, *e.InStock); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	if e.Available != nil || e.Price != nil || e.Eta != nil || e.IsPrescription != nil ||
 		e.BatchNo != nil || e.ExpiryDate != nil {
 		// Batch/expiry clear on an explicit empty string rather than keeping the old value, so a
 		// seller can retire a lot. A null pointer still means "leave it alone".
 		if _, err := tx.Exec(ctx, `
 			update inventory.stock
 			   set price_paisa     = coalesce($2, price_paisa),
-			       in_stock_qty    = coalesce($3, in_stock_qty),
-			       available       = coalesce($4, available),
-			       eta             = coalesce($5, eta),
-			       is_prescription = coalesce($6, is_prescription),
-			       batch_no        = case when $7::bool then nullif($8,'') else batch_no end,
-			       expiry_date     = case when $9::bool then nullif($10,'')::date else expiry_date end,
+			       available       = coalesce($3, available),
+			       eta             = coalesce($4, eta),
+			       is_prescription = coalesce($5, is_prescription),
+			       batch_no        = case when $6::bool then nullif($7,'') else batch_no end,
+			       expiry_date     = case when $8::bool then nullif($9,'')::date else expiry_date end,
 			       updated_at      = now()
 			 where product_id = $1`, id,
-			mul100(e.Price), e.InStockQty, e.Available, e.Eta, e.IsPrescription,
+			mul100(e.Price), e.Available, e.Eta, e.IsPrescription,
 			e.BatchNo != nil, trimPtr(e.BatchNo),
 			e.ExpiryDate != nil, trimPtr(e.ExpiryDate)); err != nil {
 			return SellerProduct{}, false, err
@@ -1694,7 +1708,7 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 	)
 	if err := row.Scan(&p.ID, &p.Name, &p.App, &p.Category, &p.Status, &p.SellerID, &p.StoreID,
 		&p.Price, &p.Description, &p.Unit, &p.Emoji, &p.ImageURL, &p.ImageKey,
-		&p.IsVeg, &p.IsPrescription, &p.InStockQty, &p.Available, &p.Eta, &p.BatchNo,
+		&p.IsVeg, &p.IsPrescription, &p.InStock, &p.Available, &p.Eta, &p.BatchNo,
 		&expiry, &p.ReviewReason, &updatedAt, &deletedAt, &p.DeleteReason,
 		&p.NameTA, &p.DescriptionTA,
 		&mrpPaisa, &p.Brand, &p.PackType, &p.NetQty, &p.NetUnit,

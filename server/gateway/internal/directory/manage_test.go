@@ -66,7 +66,7 @@ func TestStoreLiveModeration(t *testing.T) {
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, storeID) })
 
 	// A non-live store is hidden from the public list.
-	page, err := repo.ByAppPage(ctx, "MART", 500, 0, "", false)
+	page, err := repo.ByAppPage(ctx, "MART", "", 500, 0, "", false)
 	if err != nil {
 		t.Fatalf("ByAppPage: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestStoreLiveModeration(t *testing.T) {
 	if s, ok, err := repo.SetStoreLive(ctx, storeID, sellerID, "", true); err != nil || !ok || !s.IsLive {
 		t.Fatalf("owner go-live: ok=%v err=%v live=%v", ok, err, s.IsLive)
 	}
-	page, _ = repo.ByAppPage(ctx, "MART", 500, 0, "", false)
+	page, _ = repo.ByAppPage(ctx, "MART", "", 500, 0, "", false)
 	found := false
 	for _, s := range page {
 		if s.ID == storeID {
@@ -153,7 +153,7 @@ func TestMenuLifecycle(t *testing.T) {
 	m, ok, err := repo.UpsertMenu(ctx, SellerMenu{
 		VenueID: venueID, DishID: dishID, Name: "Paneer Tikka", Price: 240, MRP: i64(300),
 		SubCategoryID: leafID,
-	}, sellerID, false)
+	}, sellerID, false, nil)
 	if err != nil || !ok {
 		t.Fatalf("UpsertMenu insert: ok=%v err=%v", ok, err)
 	}
@@ -170,18 +170,18 @@ func TestMenuLifecycle(t *testing.T) {
 	}
 
 	// Cross-seller update denied, owner update allowed.
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Hijack", Price: 1, SubCategoryID: leafID}, "sel-other", false); err != nil || ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Hijack", Price: 1, SubCategoryID: leafID}, "sel-other", false, nil); err != nil || ok {
 		t.Fatalf("cross-seller menu update must be denied: ok=%v err=%v", ok, err)
 	}
-	if m, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Paneer Tikka Deluxe", Price: 260, MRP: i64(320), SubCategoryID: leafID}, sellerID, false); err != nil || !ok || m.Price != 260 || m.MRP == nil || *m.MRP != 320 {
+	if m, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Paneer Tikka Deluxe", Price: 260, MRP: i64(320), SubCategoryID: leafID}, sellerID, false, nil); err != nil || !ok || m.Price != 260 || m.MRP == nil || *m.MRP != 320 {
 		t.Fatalf("owner menu update: ok=%v err=%v m=%+v", ok, err, m)
 	}
 
 	// Status writes are ownership-scoped (the handler separately gates which statuses a role may set).
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, "sel-other", "ACTIVE", false); err != nil || ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, "sel-other", "ACTIVE", false, nil); err != nil || ok {
 		t.Fatalf("cross-seller status write must be denied: ok=%v err=%v", ok, err)
 	}
-	if m, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "ACTIVE", false); err != nil || !ok || m.Status != "ACTIVE" {
+	if m, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "ACTIVE", false, nil); err != nil || !ok || m.Status != "ACTIVE" {
 		t.Fatalf("owner status write: ok=%v err=%v m=%+v", ok, err, m)
 	}
 
@@ -195,7 +195,7 @@ func TestMenuLifecycle(t *testing.T) {
 	}
 
 	// Delisting removes it from the public menu (the seller pull takes effect).
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "DELISTED", false); err != nil || !ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "DELISTED", false, nil); err != nil || !ok {
 		t.Fatalf("delist: ok=%v err=%v", ok, err)
 	}
 	if dishes, err := repo.Menu(ctx, venueID); err != nil || len(dishes) != 0 {
@@ -260,13 +260,13 @@ func TestMenuDiningVenueOwnership(t *testing.T) {
 	}
 
 	// A dining venue has no owning store, so a seller cannot edit its dish; super admin can.
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, false); err != nil || ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, false, nil); err != nil || ok {
 		t.Fatalf("seller dining update must be denied: ok=%v err=%v", ok, err)
 	}
-	if m, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, true); err != nil || !ok || m.Price != 120 {
+	if m, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, true, nil); err != nil || !ok || m.Price != 120 {
 		t.Fatalf("admin dining update: ok=%v err=%v m=%+v", ok, err, m)
 	}
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Hijack", Price: 1, SubCategoryID: leafID}, otherID, false); err != nil || ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Hijack", Price: 1, SubCategoryID: leafID}, otherID, false, nil); err != nil || ok {
 		t.Fatalf("cross-seller dining update must be denied: ok=%v err=%v", ok, err)
 	}
 }
@@ -302,10 +302,10 @@ func TestMenuInsertRequiresVenueOwnership(t *testing.T) {
 	_, leafID := seedLeafCategory(t, pool, "Own Leaf")
 
 	dishID := "dish-own-" + manageID("")
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Rogue", Price: 10, SubCategoryID: leafID}, otherID, false); err != nil || ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Rogue", Price: 10, SubCategoryID: leafID}, otherID, false, nil); err != nil || ok {
 		t.Fatalf("cross-venue insert must be denied: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Mine", Price: 10, SubCategoryID: leafID}, ownerID, false); err != nil || !ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Mine", Price: 10, SubCategoryID: leafID}, ownerID, false, nil); err != nil || !ok {
 		t.Fatalf("owner insert: ok=%v err=%v", ok, err)
 	}
 }
@@ -339,7 +339,7 @@ func TestMenuWritesRequireFoodSector(t *testing.T) {
 	_, leafID := seedLeafCategory(t, pool, "Sector Leaf")
 
 	dishID := "dish-mart-" + manageID("")
-	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: martID, DishID: dishID, Name: "Rogue Dish", Price: 10, SubCategoryID: leafID}, sellerID, false); err != nil || ok {
+	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: martID, DishID: dishID, Name: "Rogue Dish", Price: 10, SubCategoryID: leafID}, sellerID, false, nil); err != nil || ok {
 		t.Fatalf("MART store insert must be denied: ok=%v err=%v", ok, err)
 	}
 
@@ -349,7 +349,7 @@ func TestMenuWritesRequireFoodSector(t *testing.T) {
 		values ($1,$2,'Seeded',10000,'DRAFT')`, martID, dishID); err != nil {
 		t.Fatalf("seed menu row: %v", err)
 	}
-	if _, ok, err := repo.SetMenuStatus(ctx, martID, dishID, sellerID, "ACTIVE", false); err != nil || ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, martID, dishID, sellerID, "ACTIVE", false, nil); err != nil || ok {
 		t.Fatalf("MART store status write must be denied: ok=%v err=%v", ok, err)
 	}
 	if ok, err := repo.DeleteMenu(ctx, martID, dishID, sellerID, false); err != nil || ok {
@@ -415,7 +415,7 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{
 		VenueID: venueID, DishID: "dish-parent-" + manageID(""), Name: "Wrong", Price: 10,
 		SectionID: sectionID, SubCategoryID: sectionID,
-	}, sellerID, false); err != nil || ok {
+	}, sellerID, false, nil); err != nil || ok {
 		t.Fatalf("dish on a parent category must be rejected: ok=%v err=%v", ok, err)
 	}
 
@@ -423,7 +423,7 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 	m, ok, err := repo.UpsertMenu(ctx, SellerMenu{
 		VenueID: venueID, DishID: "dish-leaf-" + manageID(""), Name: "Mutton Biryani", Price: 240,
 		SectionID: sectionID, SubCategoryID: leafID, DietaryType: "NON_VEG",
-	}, sellerID, false)
+	}, sellerID, false, nil)
 	if err != nil || !ok {
 		t.Fatalf("dish on a leaf category: ok=%v err=%v", ok, err)
 	}
@@ -441,7 +441,7 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 	}
 
 	// Publishing the dish makes the public menu read serve the taxonomy placement + names.
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, m.DishID, sellerID, "ACTIVE", false); err != nil || !ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, m.DishID, sellerID, "ACTIVE", false, nil); err != nil || !ok {
 		t.Fatalf("publish dish: ok=%v err=%v", ok, err)
 	}
 	dishes, err := repo.Menu(ctx, venueID)

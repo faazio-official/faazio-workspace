@@ -62,16 +62,16 @@ func TestCreateProduct(t *testing.T) {
 		t.Fatalf("unexpected projection: %+v", p)
 	}
 	var (
-		qty   int64
-		price int64
+		available bool
+		price     int64
 	)
 	if err := pool.QueryRow(ctx, `
-		select in_stock_qty, price_paisa from inventory.stock where product_id = $1`, p.ID).
-		Scan(&qty, &price); err != nil {
+		select available, price_paisa from inventory.stock where product_id = $1`, p.ID).
+		Scan(&available, &price); err != nil {
 		t.Fatalf("stock row missing: %v", err)
 	}
-	if qty != 0 || price != 19900 {
-		t.Fatalf("stock = qty %d price %d, want 0 / 19900", qty, price)
+	if !available || price != 19900 {
+		t.Fatalf("stock = available %v price %d, want true / 19900", available, price)
 	}
 
 	// Another seller cannot create under a store they do not own.
@@ -196,14 +196,14 @@ func TestSellerInventoryAndPricing(t *testing.T) {
 		t.Fatalf("create: ok=%v err=%v", ok, err)
 	}
 
-	qty := int64(42)
+	inStock := false
 	eta := "25"
-	got, ok, err := repo.UpdateProduct(ctx, p.ID, sellerID, "", ProductEdit{InStockQty: &qty, Eta: &eta})
+	got, ok, err := repo.UpdateProduct(ctx, p.ID, sellerID, "", ProductEdit{InStock: &inStock, Eta: &eta})
 	if err != nil || !ok {
 		t.Fatalf("inventory update: ok=%v err=%v", ok, err)
 	}
-	if got.InStockQty != 42 || got.Eta != "25" || !got.Available {
-		t.Fatalf("inventory projection = qty %d eta %q available %v", got.InStockQty, got.Eta, got.Available)
+	if got.InStock || got.Eta != "25" || !got.Available {
+		t.Fatalf("inventory projection = inStock %v eta %q available %v", got.InStock, got.Eta, got.Available)
 	}
 
 	price := int64(90)
@@ -228,7 +228,7 @@ func TestSellerInventoryAndPricing(t *testing.T) {
 	if found == nil {
 		t.Fatalf("product %s missing from SellerProducts", p.ID)
 	}
-	if found.InStockQty != 42 || found.Eta != "25" || found.Price != 90 || found.Unit != "1 pc" {
+	if !found.InStock || found.Eta != "25" || found.Price != 90 || found.Unit != "1 pc" {
 		t.Fatalf("enriched projection mismatch: %+v", *found)
 	}
 }
@@ -361,8 +361,8 @@ func TestStockExpiryHidesProduct(t *testing.T) {
 		t.Fatalf("seed product: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into inventory.stock (product_id, available, in_stock_qty, price_paisa, eta, batch_no, expiry_date)
-		values ($1, true, 25, 10000, '30', 'B-1', current_date - 1)`, productID); err != nil {
+		insert into inventory.stock (product_id, available, price_paisa, eta, batch_no, expiry_date)
+		values ($1, true, 10000, '30', 'B-1', current_date - 1)`, productID); err != nil {
 		t.Fatalf("seed stock: %v", err)
 	}
 	t.Cleanup(func() {

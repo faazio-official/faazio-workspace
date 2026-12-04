@@ -24,7 +24,8 @@
    Mart/Pharma `CategoryDrillIn` (see [`food-categories.md`](./food-categories.md)).
    - Pharma: `fetchPharmaSections` (`GET /sdui/pharma`) + `fetchStores('PHARMA')`.
 3. Mart/Pharma category tap → `CategoryDrillIn`; the hook `useCategoryVendors` groups server search
-   results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Food category chips use the
+   results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Both reads carry the shopper's
+   district when known (`?district=`, 0188), so a drill-in never lists another district's stores. Food category chips use the
    separate `FoodCategoryDrillIn` (leaf chips + dish FTS results).
 4. Store tap → the one vendor profile: `SubApp` with `initialVendorStoreId`, which renders the
    in-wrapper `VendorProfileView` (`FaMartScreen.openVendorProfile(storeId)` uses the same view, so

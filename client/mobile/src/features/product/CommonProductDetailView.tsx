@@ -249,13 +249,12 @@ export default function CommonProductDetailView({
   const cartItem = product ? cartItems.find((i) => i.id === product.id) : undefined;
   const cartQty = cartItem?.quantity ?? 0;
 
-  const outOfStock = stock ? !stock.available || stock.inStockQty <= 0 : false;
+  const outOfStock = stock ? !stock.available || !stock.inStock : false;
   // Active hours (0155): a product whose selling shop is outside its window greys its photo and
   // reads black + disabled on the footer Add, matching the card surfaces.
   const storeClosed = useStoreClosed(product?.storeId);
-  const lowStock = !outOfStock && stock?.available === true && stock.inStockQty > 0 && stock.inStockQty <= 5;
-  const atStockLimit = stock?.available === true && stock.inStockQty > 0 && cartQty >= stock.inStockQty;
-  const canAddMore = !outOfStock && !atStockLimit && !storeClosed;
+  // Stock is one boolean toggle, so there is no per-line quantity ceiling any more.
+  const canAddMore = !outOfStock && !storeClosed;
 
   const handleToggleFavorite = () => {
     if (toggleFavorite && product) toggleFavorite(product.id);
@@ -615,11 +614,6 @@ export default function CommonProductDetailView({
             <View style={styles.availabilityRow}>
               <AlertCircle size={ms(14)} color={semantic.danger} strokeWidth={2.2} />
               <AppText style={styles.outOfStockText}>Out of stock</AppText>
-            </View>
-          ) : lowStock ? (
-            <View style={styles.availabilityRow}>
-              <AlertCircle size={ms(14)} color={semantic.warning} strokeWidth={2.2} />
-              <AppText style={styles.lowStockText}>Only {stock?.inStockQty} left in stock</AppText>
             </View>
           ) : null}
 
@@ -1045,7 +1039,6 @@ const styles = StyleSheet.create({
   rxSub: { fontSize: ms(11), color: neutral.inkMuted, marginTop: vs(2) },
   availabilityRow: { flexDirection: 'row', alignItems: 'center', gap: hs(6), marginTop: vs(10) },
   outOfStockText: { fontSize: ms(12), fontWeight: '600', color: semantic.danger },
-  lowStockText: { fontSize: ms(12), fontWeight: '600', color: semantic.warning },
   retryBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10), marginTop: SPACE.BLOCK, paddingVertical: vs(10), paddingHorizontal: hs(12), borderRadius: ms(12), backgroundColor: semanticTint.warning },
   retryText: { flexShrink: 1, fontSize: ms(12), fontWeight: '500', color: neutral.ink },
   retryBtn: { flexDirection: 'row', alignItems: 'center', gap: hs(4), paddingVertical: vs(4), paddingHorizontal: hs(8), borderRadius: ms(8), backgroundColor: neutral.card },

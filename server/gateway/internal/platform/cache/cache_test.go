@@ -15,11 +15,11 @@ func TestKeyBuildersFreeze(t *testing.T) {
 	cases := []struct {
 		got, want string
 	}{
-		{SearchQuery("", "coffee", 20), "faazio:v1:search:q:all:20:coffee"},
-		{SearchQuery("MART", "coffee", 20), "faazio:v1:search:q:MART:20:coffee"},
+		{SearchQuery("", "", "coffee", 20), "faazio:v1:search:q:all:all:20:coffee"},
+		{SearchQuery("MART", "TCH", "coffee", 20), "faazio:v1:search:q:MART:TCH:20:coffee"},
 		{Product("md-1"), "faazio:v1:catalog:product:md-1"},
 		{Store("store-m3"), "faazio:v1:directory:store:store-m3"},
-		{Venues("FOOD"), "faazio:v1:directory:venues:FOOD"},
+		{Venues("FOOD", ""), "faazio:v1:directory:venues:FOOD:all"},
 		{Stock("md-1"), "faazio:v1:stock:md-1"},
 		{VendorReviews("store-f1"), "faazio:v1:reviews:vendor:store-f1"},
 		{ProductReviews("md-1"), "faazio:v1:reviews:product:md-1"},
@@ -167,7 +167,7 @@ func testCache(t *testing.T) *Cache {
 func TestReadStaleLifecycle(t *testing.T) {
 	c := testCache(t)
 	ctx := context.Background()
-	key := NearbyStores("17.440", "78.380", 25, "FOOD")
+	key := NearbyStores("17.440", "78.380", 25, "FOOD", "")
 	c.Del(ctx, key, key+":fresh")
 
 	var calls int32
@@ -242,7 +242,7 @@ func TestReadStaleLifecycle(t *testing.T) {
 func TestReadStaleStaleIfError(t *testing.T) {
 	c := testCache(t)
 	ctx := context.Background()
-	key := NearbyProducts("17.440", "78.380", 25, "MART")
+	key := NearbyProducts("17.440", "78.380", 25, "MART", "")
 	c.Del(ctx, key, key+":fresh")
 	boom := errors.New("db down")
 

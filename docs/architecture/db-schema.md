@@ -99,11 +99,17 @@ public HTTPS/JSON surface. Every `@mock` entry in `data/DATA_CONTROL.md` maps to
 
 **Production narrowing (migrations `0004`–`0006`).** The Postgres production schema applies a byte diet on top of this
 policy without changing any wire shape: `catalog.products.rating` → `real` (1-decimal), `rating`
-counts/`reviews_count`/`in_stock_qty` → `int4`, `qty` on `checkout.order_items` /
+counts/`reviews_count` → `int4`, `qty` on `checkout.order_items` /
 `inventory.stock_reservations` → `smallint`, and the dead `catalog.products.slug_uid` column plus the
 `products_name_trgm_idx` trigram index are dropped. **Money stays INT8** (`INT4` paisa caps at ₹21M —
 unsafe for order/cart totals and breaks CockroachDB parity). `TIMESTAMPTZ`, ENUMs, slug PKs, and the
 `search_vec` STORED column + FTS GIN are unchanged.
+
+**`in_stock_qty` scale change.** Product inventory count columns stay `int4` but `0187` drops the count
+line (`catalog.products.in_stock_qty`, `inventory.stock.in_stock_qty`) and `inventory.stock_reservations`,
+replacing them with `catalog.products.in_stock boolean not null default true` (per SKU row; variants are
+their own product rows) and `directory.menus.in_stock` for Food dishes. The ten Section 4 legal-metrology
+columns become nullable, so a listing never needs them.
 
 ---
 
@@ -332,7 +338,7 @@ DynamoDB item schema (`data/inventory/stock.ts` `stockTable`):
 |---|---|---|---|
 | `productId` (PK) | S | stable slug | partition key |
 | `available` | BOOL | ~85% in stock | — |
-| `inStockQty` | N | deterministic `hashSeed % 40 + 1` | — |
+| `inStock` | BOOL | the seller's In stock / Out of stock toggle | — |
 | `pricePaisa` | N | `price × (1 − discount)` | — |
 | `mrpPaisa` | N | optional original | — |
 | `eta` | S | `'25-30 min'`/`'45 min'`/`'1-2 days'` | — |
@@ -342,16 +348,16 @@ DynamoDB item schema (`data/inventory/stock.ts` `stockTable`):
 **5 sample rows** — derived by applying the `hashSeed(id)` algorithm from `data/inventory/stock.ts`
 (deterministic across reloads):
 
-| productId | available | inStockQty | pricePaisa | mrpPaisa | eta | isPrescription |
+| productId | available | inStock | pricePaisa | mrpPaisa | eta | isPrescription |
 |---|---|---|---|---|---|---|
-| `fm-f1` | true | (hashSeed) | (computed) | 199900 | 1-2 days | — |
-| `gr-p7` | true | (hashSeed) | (computed) | 58000 | 1-2 days | — |
-| `fm-m1` | true | (hashSeed) | (computed) | 10999900 | 1-2 days | — |
-| `sp-1` | true | (hashSeed) | (computed) | — | 25-30 min | — |
-| `ph-c1` | (seed%7!=0) | (hashSeed) | (computed) | — | 45 min | — (category `cough` ∉ prescription set) |
+| `fm-f1` | true | true | (computed) | 199900 | 1-2 days | — |
+| `gr-p7` | true | true | (computed) | 58000 | 1-2 days | — |
+| `fm-m1` | true | true | (computed) | 10999900 | 1-2 days | — |
+| `sp-1` | true | true | (computed) | — | 25-30 min | — |
+| `ph-c1` | (seed%7!=0) | (seed%7!=0) | (computed) | — | 45 min | — (category `cough` ∉ prescription set) |
 
 > These values are **derived** (not hand-copied): `hashSeed` is `h = h*31 + charCode`, then
-> `inStockQty = seed%40 + 1`, `available = seed%7 !== 0`, `discount = seed%30`, `price = round(price*(1-d/100))`.
+> `inStock = available = seed%7 !== 0`, `discount = seed%30`, `price = round(price*(1-d/100))`.
 > The exact numbers are reproducible at build time; the doc states the algorithm rather than 5
 > hardcoded hashes to avoid drift.
 
@@ -364,8 +370,9 @@ DynamoDB item schema (`data/inventory/stock.ts` `stockTable`):
 | `items` | L (list of `{productId, qty}`) | one doc per cart |
 | `updatedAt` | N | TTL/expiry |
 
-**Atomic decrement (stock)** — DynamoDB **condition expressions**: `SET inStockQty = inStockQty - :q
-WHERE inStockQty >= :q` on `stock`, and an idempotency token on `carts` to prevent double-add.
+**Stock is a boolean** — checkout verifies `catalog.products.in_stock` (and the Food
+`directory.menus.in_stock`) instead of decrementing a count; an out-of-stock line is a `409
+out_of_stock`. The order is idempotent through the idempotency token on `carts`.
 
 ### 6.3 `stock_reservations` (TTL)
 
@@ -391,12 +398,12 @@ Sources: `data/cart/pickup-resolver.ts` (`NEUTRAL_PICKUP` + per-store points fro
 **Firestore mapping column:** if Firestore (Datastore mode) is chosen instead of DynamoDB, each item
 above maps to a Firestore document with the same fields; composite indexes replace GSIs.
 
-**Access patterns:** `getStockByProductId`, `getStockByProductIds`, atomic decrement, TTL reservation
-release, pickup resolution per store. **Cache:** `faazio:v1:stock:{productId}` (TTL 30–60 s);
-**never cache** `carts` (auth-scoped). Invalidation: on stock decrement / reservation commit.
+**Access patterns:** `getStockByProductId`, `getStockByProductIds`, availability check at checkout, TTL
+reservation release, pickup resolution per store. **Cache:** `faazio:v1:stock:{productId}` (TTL 30–60 s);
+**never cache** `carts` (auth-scoped). Invalidation: on an In stock toggle or reservation commit.
 
 **Admin notes:** no PII in `stock`/`pickup_points`; `carts` carries user linkage (protect). Admin
-queries: low-stock scan, pickup-point list.
+queries: out-of-stock scan, pickup-point list.
 
 ---
 
@@ -502,9 +509,14 @@ CREATE TABLE checkout.addresses (
   address    TEXT NOT NULL,          -- PII (full street)
   is_default BOOLEAN NOT NULL DEFAULT false,
   latitude   FLOAT8,                 -- 0125: exact delivery point (PII, paired)
-  longitude  FLOAT8                  -- 0125: null = text-only row / never pinned
+  longitude  FLOAT8,                 -- 0125: null = text-only row / never pinned
+  district_code TEXT                 -- 0188: delivery district; checkout rejects a cart whose
+                                     -- stores sit elsewhere (`unserviceable_district`)
 );
 ```
+
+`district_code` is backfilled from the user's profile district and resolved again from
+`checkout.users` at checkout when NULL, so pre-0188 rows still validate.
 
 `latitude`/`longitude` are **both-or-neither** and range-checked by `0125`'s CHECK constraints
 (`addresses_coordinates_both_or_neither`, `addresses_latitude_range`, `addresses_longitude_range`).
@@ -652,8 +664,11 @@ CREATE TABLE directory.stores (
   phone         TEXT,                 -- PII
   hours         TEXT,
   latitude      FLOAT8,               -- 0041 public store pin
-  longitude     FLOAT8
+  longitude     FLOAT8,
+  district_code TEXT                 -- 0188, denormalised from sellers.sellers for shopper scoping
 );
+-- 0188: discovery reads filter on district_code (backfilled from the owning seller, indexed
+-- `stores_district_idx where district_code is not null`). NULL = legacy/unscoped, always served.
 -- 0041: partial geo indexes for the bounding-box prefilter.
 CREATE INDEX stores_geo_idx ON directory.stores (latitude, longitude)
   WHERE latitude IS NOT NULL AND longitude IS NOT NULL;

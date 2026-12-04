@@ -317,23 +317,12 @@ export type PackType =
 
 export type NetUnit = "g" | "kg" | "ml" | "l" | "piece" | "tablet" | "sheet" | "pack";
 
-export interface LegalMetrology {
-  countryOfOrigin?: string;
-  manufacturerName?: string;
-  manufacturerAddress?: string;
-  packerName?: string;
-  packerAddress?: string;
-  shelfLifeDays?: number;
-  storage?: string;
-}
-
 /** Vertical-specific product depth rendered on the PDP (0137). Sparse by design. */
 export interface ProductAttributes {
   brand?: string;
   highlights?: string[];
   ingredients?: string;
   saltComposition?: string;
-  legalMetrology?: LegalMetrology;
   [key: string]: unknown;
 }
 
@@ -384,8 +373,8 @@ export interface ProductRecord {
 /** inventory.stock */
 export interface StockRecord {
   productId: string;
-  quantity: number;
-  lowStockThreshold: number;
+  /** The seller's In stock / Out of stock toggle. */
+  inStock: boolean;
   etaMinutes: number;
   updatedAt: string;
   /** Regulated/perishable lot (0123). Absent when the SKU carries none. */
@@ -872,6 +861,8 @@ export interface MenuItemRecord {
   dietaryType?: "VEG" | "NON_VEG" | "EGG" | undefined;
   /** Optional facet tags applied to the dish (superadmin-defined attribute options). */
   attributeOptionIds?: string[] | undefined;
+  /** The seller's In stock / Out of stock toggle for this dish. */
+  inStock?: boolean | undefined;
   sellerId?: string | undefined;
   status: ProductStatus;
 }

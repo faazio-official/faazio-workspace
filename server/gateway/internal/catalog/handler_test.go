@@ -127,19 +127,18 @@ func TestCreateProductHandlerHappyPath(t *testing.T) {
 		t.Fatalf("product row = status %q paisa %d imageURL %q", status, paisa, imgURL)
 	}
 
-	// inventory.stock row: available, qty 0, matching price.
+	// inventory.stock row: available, matching price.
 	var (
-		qty        int64
 		stockPaisa int64
 		available  bool
 	)
 	if err := pool.QueryRow(context.Background(),
-		`select in_stock_qty, price_paisa, available from inventory.stock where product_id=$1`, p.ID).
-		Scan(&qty, &stockPaisa, &available); err != nil {
+		`select price_paisa, available from inventory.stock where product_id=$1`, p.ID).
+		Scan(&stockPaisa, &available); err != nil {
 		t.Fatalf("stock row missing: %v", err)
 	}
-	if qty != 0 || stockPaisa != 19900 || !available {
-		t.Fatalf("stock = qty %d paisa %d available %v", qty, stockPaisa, available)
+	if stockPaisa != 19900 || !available {
+		t.Fatalf("stock = paisa %d available %v", stockPaisa, available)
 	}
 }
 

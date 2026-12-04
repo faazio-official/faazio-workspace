@@ -1,4 +1,4 @@
-import type { LegalMetrology, NetUnit, PackType } from "@/data/types";
+import type { NetUnit, PackType } from "@/data/types";
 
 /** Packaging forms the catalog accepts. Mirrors `catalog.products.pack_type` (0137). */
 export const PACK_TYPES: { value: PackType; label: string }[] = [

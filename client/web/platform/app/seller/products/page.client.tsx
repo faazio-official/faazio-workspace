@@ -233,7 +233,6 @@ function ProductRow({ product }: { product: ProductRecord }) {
     product.mrpPaisa && product.mrpPaisa > product.pricePaisa
       ? Math.round(((product.mrpPaisa - product.pricePaisa) / product.mrpPaisa) * 100)
       : 0;
-  const hasCompliance = Boolean(product.attributes?.legalMetrology?.countryOfOrigin);
   return (
     <div className="min-w-0 max-w-full">
       <Link href={`/seller/products/${product.productId}/edit`} className="block min-w-0 max-w-full">
@@ -277,10 +276,7 @@ function ProductRow({ product }: { product: ProductRecord }) {
                 {product.status.replace(/_/g, " ")}
               </span>
             </div>
-            {!hasCompliance ? (
-              <p className="mt-1 text-[10px] font-semibold text-warning">Compliance profile missing — add it before approval.</p>
-            ) : null}
-            {product.status === "REJECTED" && product.reviewReason ? (
+            {(product.status === "REJECTED" || product.status === "CHANGES_REQUESTED") && product.reviewReason ? (
               <p className="mt-1 rounded bg-brand-soft px-2 py-1 text-[11px] break-words text-brand">
                 {product.reviewReason}
               </p>

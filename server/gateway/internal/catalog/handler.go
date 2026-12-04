@@ -61,6 +61,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/seller/products/{id}/restore", h.restoreProduct)
 		g.Put("/seller/products/{id}/status", h.setProductStatus)
 		g.Put("/seller/products/{id}", h.updateProduct)
+		// One-click availability from the seller catalog list: body {inStock: bool}.
+		g.Patch("/seller/products/{productId}/stock", h.setSellerStock)
 		// Inventory + pricing are first-class seller surfaces over the same catalog/stock row.
 		g.Get("/seller/inventory", h.sellerInventory)
 		g.Put("/seller/inventory/{productId}", h.setSellerInventory)
@@ -103,16 +105,17 @@ func (h *Handler) nearby(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit := httpx.LimitParam(r, 40, maxStoreProductLimit)
+	district := httpx.DistrictParam(r)
 	latKey := strconv.FormatFloat(lat, 'f', 3, 64)
 	lngKey := strconv.FormatFloat(lng, 'f', 3, 64)
-	key := cache.NearbyProducts(latKey, lngKey, int(math.Ceil(radius)), app)
+	key := cache.NearbyProducts(latKey, lngKey, int(math.Ceil(radius)), app, district)
 	var products []contracts.Product
 	err := h.cache.ReadStale(r.Context(), key, &products, cache.TTLNearby, cache.TTLNearbyStale,
 		func(ctx context.Context) (any, error) {
 			// Cache one canonical size (the max) so a tile key serves every `limit` variant — the
 			// first requester's limit never poisons the shared list. The response is sliced to the
 			// caller's limit below (order is nearest-first, so the head is correct).
-			p, err := h.repo.Nearby(ctx, app, lat, lng, radius, maxStoreProductLimit)
+			p, err := h.repo.Nearby(ctx, app, district, lat, lng, radius, maxStoreProductLimit)
 			if err != nil {
 				return nil, err
 			}
@@ -158,14 +161,14 @@ func (h *Handler) purgeNearbyProductTiles(r *http.Request, storeID string) {
 	}
 }
 
-// updateProduct edits price/stock/image (seller-scoped). Body: {price?, inStockQty?,
-// available?, imageAssetId?, imageKey?}. A confirmed PUBLIC media asset (by id or object key) is
-// resolved to its canonical key here and linked into catalog.products.
+// updateProduct edits price/stock/image (seller-scoped). Body: {price?, inStock?
+// (In stock toggle), available?, imageAssetId?, imageKey?}. A confirmed PUBLIC media asset (by id
+// or object key) is resolved to its canonical key here and linked into catalog.products.
 func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
 		Price              *int64    `json:"price"`
-		InStockQty         *int64    `json:"inStockQty"`
+		InStock            *bool     `json:"inStock"`
 		Available          *bool     `json:"available"`
 		ImageAssetID       *string   `json:"imageAssetId"`
 		ImageKey           *string   `json:"imageKey"`
@@ -193,10 +196,6 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Price != nil && (*body.Price < 0 || *body.Price > 10_000_000) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid price")
-		return
-	}
-	if body.InStockQty != nil && (*body.InStockQty < 0 || *body.InStockQty > 1_000_000) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid stock quantity")
 		return
 	}
 	if body.Mrp != nil {
@@ -316,7 +315,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		body.GalleryKeys = &galleryKeys
 	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, ProductEdit{
-		Price: body.Price, InStockQty: body.InStockQty, Available: body.Available,
+		Price: body.Price, InStock: body.InStock, Available: body.Available,
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
 		Name: body.Name, Description: body.Description, Category: body.Category,
 		NameTA: body.NameTA, DescriptionTA: body.DescriptionTA,
@@ -680,12 +679,13 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 			SellingPrice int64    `json:"sellingPrice"`
 			Price        int64    `json:"price"`
 			Mrp          *int64   `json:"mrp"`
-			StockQty     *int64   `json:"stockQty"`
+			// InStock is the per-option In stock toggle (nil = true).
+			InStock *bool `json:"inStock"`
 		} `json:"options"`
 		// VariantOf names the source product of a ?variantOf=<id> creation (see CreateProduct).
 		VariantOf string `json:"variantOf"`
-		// StockQty seeds inventory for the single-item path (the builder sends one per option).
-		StockQty *int64 `json:"stockQty"`
+		// InStock is the single-item path's In stock toggle (nil = true).
+		InStock *bool `json:"inStock"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
@@ -850,12 +850,13 @@ func (h *Handler) sellerInventory(w http.ResponseWriter, r *http.Request) {
 	h.sellerProducts(w, r)
 }
 
-// setSellerInventory updates one listing's on-hand quantity and ETA (PUT /seller/inventory/{productId}).
-// Body: {inStockQty?, etaMinutes?}. Seller-scoped; writes catalog+inventory in one transaction.
+// setSellerInventory updates one listing's availability and ETA (PUT /seller/inventory/{productId}).
+// Body: {inStock? (In stock toggle), etaMinutes?}. Seller-scoped; writes catalog+inventory in one
+// transaction.
 func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "productId")
 	var body struct {
-		InStockQty *int64 `json:"inStockQty"`
+		InStock    *bool `json:"inStock"`
 		EtaMinutes *int64 `json:"etaMinutes"`
 		// Batch/expiry (0123). A present empty string clears the lot; an absent field leaves it.
 		BatchNo    *string `json:"batchNo"`
@@ -865,7 +866,7 @@ func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
 		return
 	}
-	if body.InStockQty == nil && body.EtaMinutes == nil && body.BatchNo == nil && body.ExpiryDate == nil {
+	if body.InStock == nil && body.EtaMinutes == nil && body.BatchNo == nil && body.ExpiryDate == nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "nothing to update")
 		return
 	}
@@ -886,10 +887,6 @@ func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 		}
 		body.ExpiryDate = &v
 	}
-	if body.InStockQty != nil && (*body.InStockQty < 0 || *body.InStockQty > 1_000_000) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid stock quantity")
-		return
-	}
 	var eta *string
 	if body.EtaMinutes != nil {
 		if *body.EtaMinutes < 0 || *body.EtaMinutes > 600 {
@@ -900,10 +897,25 @@ func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 		eta = &v
 	}
 	h.applyProductEdit(w, r, id, ProductEdit{
-		InStockQty: body.InStockQty, Eta: eta, BatchNo: body.BatchNo, ExpiryDate: body.ExpiryDate,
+		InStock: body.InStock, Eta: eta, BatchNo: body.BatchNo, ExpiryDate: body.ExpiryDate,
 	}, "INVENTORY_UPDATE",
-		map[string]any{"inStockQty": body.InStockQty, "etaMinutes": body.EtaMinutes,
+		map[string]any{"inStock": body.InStock, "etaMinutes": body.EtaMinutes,
 			"batchNo": body.BatchNo, "expiryDate": body.ExpiryDate})
+}
+
+// setSellerStock flips one listing's In stock toggle (PATCH /seller/products/{productId}/stock).
+// Body: {inStock: true|false}. One-click Out of stock / In stock from the seller catalog list.
+func (h *Handler) setSellerStock(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "productId")
+	var body struct {
+		InStock *bool `json:"inStock"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.InStock == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "inStock (boolean) is required")
+		return
+	}
+	h.applyProductEdit(w, r, id, ProductEdit{InStock: body.InStock}, "IN_STOCK_TOGGLE",
+		map[string]any{"inStock": *body.InStock})
 }
 
 // sellerPricing lists the caller's price rows (GET /seller/pricing). Same projection as inventory;
@@ -1005,9 +1017,9 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "review reason is too long")
 		return
 	}
-	// A rejection must carry a message so the seller learns why the listing was turned down.
-	if status == "REJECTED" && reason == "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a rejection reason is required")
+	// A rejection or a change request must carry a message so the seller learns what to fix.
+	if (status == "REJECTED" || status == "CHANGES_REQUESTED") && reason == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a review reason is required")
 		return
 	}
 	sellerID, district, scopeOK := managementScope(r)
@@ -1090,7 +1102,9 @@ func managementScope(r *http.Request) (sellerID, district string, ok bool) {
 func allowedProductStatus(status string, admin bool) bool {
 	if admin {
 		switch status {
-		case "ACTIVE", "REJECTED", "DELISTED":
+		// CHANGES_REQUESTED is the soft rejection: the listing stays the seller's to edit and
+		// resubmit, instead of the terminal REJECTED that forces a fresh draft.
+		case "ACTIVE", "REJECTED", "CHANGES_REQUESTED", "DELISTED":
 			return true
 		}
 		return false

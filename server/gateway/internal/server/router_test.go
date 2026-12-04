@@ -48,18 +48,18 @@ func do(t *testing.T, h http.Handler, method, path string, body any) *httptest.R
 	return rec
 }
 
-// pickStockedProduct returns a product with a store and at least minQty in stock.
-func pickStockedProduct(t *testing.T, pool *pgxpool.Pool, minQty int64) (productID, storeID string, qty int64) {
+// pickInStockProduct returns a product that is available and toggled In stock.
+func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID string) {
 	t.Helper()
 	err := pool.QueryRow(context.Background(), `
-		select p.id, p.store_id, st.in_stock_qty
+		select p.id, p.store_id
 		  from catalog.products p join inventory.stock st on st.product_id = p.id
-		 where p.store_id is not null and st.available and st.in_stock_qty >= $1
-		 order by st.in_stock_qty desc limit 1`, minQty).Scan(&productID, &storeID, &qty)
+		 where p.store_id is not null and st.available and coalesce(p.in_stock, true)
+		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
-		t.Skipf("no stocked product with a store: %v", err)
+		t.Skipf("no in-stock product with a store: %v", err)
 	}
-	return productID, storeID, qty
+	return productID, storeID
 }
 
 // TestRouterRegistersWithDeps exercises every route registration (chi panics on conflicts) using a
@@ -187,14 +187,15 @@ func TestSearchEndpoint(t *testing.T) {
 }
 
 type stockResp struct {
-	ProductID  string `json:"productId"`
-	InStockQty int64  `json:"inStockQty"`
+	ProductID string `json:"productId"`
+	InStock   bool   `json:"inStock"`
+	Available bool   `json:"available"`
 }
 
-func TestCreateOrderDecrementsStockAndInvalidatesCache(t *testing.T) {
+func TestCreateOrderKeepsStockCacheConsistent(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	ctx := context.Background()
-	productID, _, qty := pickStockedProduct(t, pool, 2)
+	productID, _ := pickInStockProduct(t, pool)
 
 	key := fmt.Sprintf("e2e-order-%d", time.Now().UnixNano())
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
@@ -213,7 +214,6 @@ func TestCreateOrderDecrementsStockAndInvalidatesCache(t *testing.T) {
 	t.Cleanup(func() {
 		pool.Exec(ctx, `delete from checkout.order_items where order_id = $1`, order.ID)
 		pool.Exec(ctx, `delete from checkout.orders where order_id = $1`, order.ID)
-		pool.Exec(ctx, `update inventory.stock set in_stock_qty = in_stock_qty + 1 where product_id = $1`, productID)
 		c.Del(ctx, cache.Stock(productID))
 	})
 
@@ -226,23 +226,24 @@ func TestCreateOrderDecrementsStockAndInvalidatesCache(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.InStockQty != qty-1 {
-		t.Fatalf("stock = %d, want %d", st.InStockQty, qty-1)
+	if !st.InStock || !st.Available {
+		t.Fatalf("stock = inStock %v available %v, want true/true", st.InStock, st.Available)
 	}
 }
 
-func TestCreateOrderInsufficientStock(t *testing.T) {
+func TestCreateOrderOutOfStock(t *testing.T) {
 	h, pool, _ := newTestServer(t)
 	var productID string
 	err := pool.QueryRow(context.Background(), `
-		select product_id from inventory.stock
-		 where available and in_stock_qty >= 1 and in_stock_qty < 99
-		 order by in_stock_qty limit 1`).Scan(&productID)
+		select p.id from catalog.products p
+		  join inventory.stock st on st.product_id = p.id
+		 where st.available and not coalesce(p.in_stock, true)
+		 limit 1`).Scan(&productID)
 	if err != nil {
-		t.Skipf("no low-stock product: %v", err)
+		t.Skipf("no out-of-stock product: %v", err)
 	}
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
-		"items": []map[string]any{{"productId": productID, "qty": 99}},
+		"items": []map[string]any{{"productId": productID, "qty": 1}},
 	})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409 (%s)", rec.Code, rec.Body.String())
@@ -252,7 +253,7 @@ func TestCreateOrderInsufficientStock(t *testing.T) {
 func TestCreateOrderIdempotencyLock(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	testenv.RequireCache(t, c)
-	productID, _, _ := pickStockedProduct(t, pool, 1)
+	productID, _ := pickInStockProduct(t, pool)
 
 	ctx := context.Background()
 	key := fmt.Sprintf("e2e-lock-%d", time.Now().UnixNano())
@@ -273,7 +274,7 @@ func TestCreateOrderIdempotencyLock(t *testing.T) {
 func TestVendorRatingGate(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	ctx := context.Background()
-	productID, storeID, _ := pickStockedProduct(t, pool, 1)
+	productID, storeID := pickInStockProduct(t, pool)
 
 	// Establish purchase proof by ordering the product's store.
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
@@ -290,7 +291,6 @@ func TestVendorRatingGate(t *testing.T) {
 	t.Cleanup(func() {
 		pool.Exec(ctx, `delete from checkout.order_items where order_id = $1`, order.ID)
 		pool.Exec(ctx, `delete from checkout.orders where order_id = $1`, order.ID)
-		pool.Exec(ctx, `update inventory.stock set in_stock_qty = in_stock_qty + 1 where product_id = $1`, productID)
 		pool.Exec(ctx, `delete from reviews.vendor_reviews where id = $1`, "vr-user-1-"+storeID)
 		c.Del(ctx, cache.Stock(productID), cache.VendorReviews(storeID))
 	})

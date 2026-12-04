@@ -181,7 +181,7 @@ func (r *Repo) Live(ctx context.Context, placement, district string) ([]LiveAd, 
 		     select 1 from inventory.stock s
 		      where s.product_id = p.id
 		        and coalesce(s.available, true)
-		        and coalesce(s.in_stock_qty, 0) > 0
+		        and coalesce(p.in_stock, true)
 		        and (s.expiry_date is null or s.expiry_date >= current_date))
 		   and ($1 = '' or i.placement::text = $1)
 		 order by o.created_at desc, i.created_at desc

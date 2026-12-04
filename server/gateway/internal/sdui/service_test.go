@@ -39,7 +39,7 @@ func (f fakeProducts) ByIDs(_ context.Context, ids []string) ([]contracts.Produc
 	}
 	return out, nil
 }
-func (f fakeProducts) Search(context.Context, string, string, int) ([]contracts.Product, error) {
+func (f fakeProducts) Search(context.Context, string, string, string, int) ([]contracts.Product, error) {
 	return nil, nil
 }
 

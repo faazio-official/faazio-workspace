@@ -12,7 +12,9 @@
    `SellerAppShell`, so the board stays live on every seller page. When a NEW order first appears
    inside the native seller WebView, the console posts `{type:"faazio:new-order", state:"start"}`
    and the native shell loops its ring; the ring stops when the NEW queue empties.
-2. Seller opens an order (`GET /seller/orders/{orderId}`).
+2. Seller opens an order (`GET /seller/orders/{orderId}`). The board tabs mirror the server statuses:
+   **New** = `NEW`, **Packed** = `ACCEPTED` + `PACKED` (an accepted order stays on the board until
+   it is packed), **Shipped** = `SHIPPED`, **Delivered** = `DELIVERED`.
 3. **Accept:** `PUT /seller/orders/{id}/accept` moves NEW → ACCEPTED (accepted/preparing) and stamps
    `accepted_at`. The transition is gated: an order with `payment_status ≠ PAID` is rejected with
    `409 payment_pending`.

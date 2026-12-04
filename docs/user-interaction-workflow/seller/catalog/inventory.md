@@ -21,18 +21,17 @@
      per-dish link toggles (`linkAddonToDish` / `unlinkAddonFromDish`). See
      [`../web-portal/addons.md`](../web-portal/addons.md).
 3. **MART / PHARMA → `RetailStockInventoryView`** (`src/components/sellers/inventory/retail-view.tsx`):
-   - `useStock(sellerId, storeId)` lists stock rows (product + qty + low-stock threshold + ETA).
+   - `useStock(sellerId, storeId)` lists stock rows (product + `inStock` toggle + ETA).
    - Rows are grouped by category with a per-category out-of-stock count; each row shows the product
-     image, name, an **In stock / Low stock / Out of stock** pill, `qty in stock • ETA` and price.
+     image, name, an **In stock / Out of stock** pill, `ETA` and price. There is no unit count.
    - Turning a row **off** opens the ETA sheet (2h / 4h / next business day / custom date+time /
-     manual) and writes `updateStock(productId, 0, etaMinutes)`; turning it **on** restocks to the
-     **shop's own** defaults — `directory.stores.restock_qty` / `restock_eta_minutes` (0123, set on
-     `/seller/stores`), falling back to 10 units / 30 min only when the shop has none.
+     manual) and writes `updateStock(productId, false, etaMinutes)`; turning it **on** writes
+     `updateStock(productId, true, restockEta)` — the placement ETA only, no quantity.
    - **Batch & expiry** (0123): a **Lot** button on each row opens a sheet for `batchNo` +
      `expiryDate`, written through the same `PUT /seller/inventory/{productId}`. The lot renders under
-     the row; an expiry in the past turns the row's pill to **Out of stock** and greys the toggle,
+     the row; an expiry in the past makes the row read **Out of stock** and greys the toggle,
      because the gateway treats a past `expiry_date` as unavailable on every read.
-   - A **low-stock-only** filter and a name search narrow the list; a **Jump** sheet scrolls to a
+   - An **out-of-stock-only** filter and a name search narrow the list; a **Jump** sheet scrolls to a
      category.
    - **Pharmacy nuance:** a row whose product is prescription-only carries a read-only **Rx** badge
      so regulated stock is visually distinct, and its batch/expiry is the regulated lot. No veg mark,
@@ -42,7 +41,7 @@
 ## State
 
 - Portal Zustand store slices: `menus` (food), `stock` + `products` (retail).
-- Local page state only: search text, active tab / low-stock filter, sheet open flags, add-on lists
+- Local page state only: search text, active tab / out-of-stock filter, sheet open flags, add-on lists
   fetched on mount.
 
 ## Data path
@@ -51,12 +50,13 @@
   `POST /seller/addons/{id}/submit-for-review`, `DELETE`/delist and `GET/POST /seller/menu-addons`
   + `DELETE /seller/menu-addons/{venueId}/{dishId}/{addonId}` → `directory.addons` +
   `directory.menu_addon_links`.
-- Retail: `GET /seller/inventory` → `inventory.stock` (+ `catalog.products`);
-  `PUT /seller/inventory/{productId}` writes qty + ETA (gateway clamps ETA to 0..600 min) and,
+- Retail: `GET /seller/inventory` → `inventory.stock` (+ `catalog.products.in_stock`);
+  `PUT /seller/inventory/{productId}` writes `inStock` + ETA (gateway clamps ETA to 0..600 min) and,
   optionally, `batchNo` / `expiryDate` (`YYYY-MM-DD`; an explicit empty string clears the column).
+  `PATCH /seller/products/{productId}/stock` flips one listing's toggle from the product list.
 - Availability is *effective* availability: every product/stock read computes
-  `available and (expiry_date is null or expiry_date >= current_date)`, and the checkout
-  `Decrement` adds the same expiry clause, so an expired lot can never be sold.
+  `in_stock and available and (expiry_date is null or expiry_date >= current_date)`, and the checkout
+  `EnsureInStock` applies the same expiry clause, so an expired or toggled-off lot can never be sold.
 - Ownership/sector: the gateway scopes every menu/add-on write to the seller's store **and** requires
   the store's `app` to be `FOOD`, so a Mart/Pharmacy shop cannot write the Food tables even by id.
 
@@ -73,8 +73,9 @@
 
 - Batch/expiry is **single-lot per product row** (`inventory.stock.batch_no` / `expiry_date`): two
   batches of the same SKU on the shelf at once cannot both be represented.
-- The low-stock threshold is still the client constant `12` (`src/lib/api/sync.ts`); restock qty/ETA
-  are per-shop. See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
+- The toggle is one boolean per SKU row (`catalog.products.in_stock`; Food dishes use
+  `directory.menus.in_stock`): there is no unit count, so a shop cannot express "3 left".
+  See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 
 ## Linked docs
 

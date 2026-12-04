@@ -81,16 +81,17 @@ func (r *Repo) ByApp(ctx context.Context, app string) ([]contracts.Store, error)
 // ByAppPage returns stores ordered by (rating desc, id asc) using keyset pagination.
 // When hasCursor is true, rows at or before (cursorRating, cursorID) are skipped. The
 // query fetches limit+1 rows so the caller can tell whether another page exists.
-func (r *Repo) ByAppPage(ctx context.Context, app string, limit int, cursorRating float64, cursorID string, hasCursor bool) ([]contracts.Store, error) {
+func (r *Repo) ByAppPage(ctx context.Context, app, district string, limit int, cursorRating float64, cursorID string, hasCursor bool) ([]contracts.Store, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, storeListSelect+`
 		where ($1 = '' or app::text = $1)
+		  and ($6 = '' or district_code = $6)
 		  and is_live
 		  and (not $2::bool or rating < $3::float8 or (rating = $3::float8 and id > $4))
 		order by rating desc, id asc
-		limit $5`, app, hasCursor, cursorRating, cursorID, limit)
+		limit $5`, app, hasCursor, cursorRating, cursorID, limit, district)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +127,7 @@ func (r *Repo) ByID(ctx context.Context, id string) (contracts.Store, bool, erro
 
 // Nearby returns live stores within radiusKm of (lat, lng), nearest first. The bounding box
 // prunes with the geo index; the Haversine expression orders the survivors. Public projection only.
-func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float64, limit int) ([]contracts.Store, error) {
+func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiusKm float64, limit int) ([]contracts.Store, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
@@ -162,9 +163,10 @@ func (r *Repo) Nearby(ctx context.Context, app string, lat, lng, radiusKm float6
 		  and latitude between $3 and $4
 		  and longitude between $5 and $6
 		  and ($7 = '' or app::text = $7)
+		  and ($9 = '' or district_code = $9)
 		order by distance_km asc, rating desc, id asc
 		limit $8`,
-		lat, lng, lat-latDelta, lat+latDelta, lng-lngDelta, lng+lngDelta, app, limit)
+		lat, lng, lat-latDelta, lat+latDelta, lng-lngDelta, lng+lngDelta, app, limit, district)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +257,8 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		       coalesce(sec.name, ''), coalesce(sub.name, ''), coalesce(m.dietary_type, ''),
 		       coalesce((select array_agg(a.option_id order by a.option_id)
 		                   from directory.menu_item_attributes a
-		                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[])
+		                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[]),
+		       coalesce(m.in_stock, true)
 		  from directory.menus m
 		  left join taxonomy.categories sub on sub.id = m.sub_category_id
 		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
@@ -284,7 +287,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
 			&d.SectionID, &d.SubCategoryID, &d.SectionName, &d.SubCategoryName, &d.DietaryType,
-			&d.AttributeOptionIDs); err != nil {
+			&d.AttributeOptionIDs, &d.InStock); err != nil {
 			return nil, err
 		}
 		if imageKey != nil && *imageKey != "" && r.cdnBase != "" {
@@ -318,13 +321,14 @@ select id, app::text, name, rating, cover_image, categories,
 
 // Venues returns dining venues for one app (empty app = all), best-rated first. This is the list
 // surface the Food home needs; only the PII-free projection is used (caching doc §6).
-func (r *Repo) Venues(ctx context.Context, app string) ([]contracts.Venue, error) {
+func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Venue, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, venueListSelect+`
 		where ($1 = '' or app::text = $1)
-		order by rating desc nulls last, name asc`, app)
+		  and ($3 = '' or directory.dining_venues.district_code = $3)
+		order by rating desc nulls last, name asc`, app, district)
 	if err != nil {
 		return nil, err
 	}
@@ -1061,6 +1065,8 @@ type SellerMenu struct {
 	ImageKey        string   `json:"imageKey,omitempty"`
 	SellerID        string   `json:"sellerId,omitempty"`
 	Status          string   `json:"status"`
+	// InStock is the seller's In stock / Out of stock toggle for this dish.
+	InStock bool `json:"inStock"`
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied to this dish
 	// (Patty: Chicken, Bun: Brioche, …). Optional; nil on a write means "leave unchanged".
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
@@ -1076,6 +1082,7 @@ select m.venue_id, m.dish_id, m.name, coalesce(m.description, ''), coalesce(m.se
        m.price_paisa, m.mrp_paisa, m.is_veg, m.cuisine, m.rating,
        m.image, m.image_key, coalesce(st.seller_id,''), m.status::text,
        coalesce(m.name_ta, ''), coalesce(m.description_ta, ''),
+       coalesce(m.in_stock, true),
        coalesce((select array_agg(a.option_id order by a.option_id)
                    from directory.menu_item_attributes a
                   where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[])
@@ -1160,7 +1167,7 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 		if err := rows.Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID,
 			&m.DietaryType, &m.SectionName, &m.SubCategoryName,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.AttributeOptionIDs); err != nil {
+			&m.NameTA, &m.DescriptionTA, &m.InStock, &m.AttributeOptionIDs); err != nil {
 			return nil, err
 		}
 		if imageKey != nil {
@@ -1189,7 +1196,7 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 // to be a FOOD shop. Without it a Mart/Pharmacy owner who guesses a venue id could write a dish into
 // the food catalog (and it would leak into public food search/venue menus). The check is inside the
 // statement so it is atomic — no extra round trip, no TOCTOU race.
-func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, all bool) (SellerMenu, bool, error) {
+func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
 	}
@@ -1231,12 +1238,12 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			with leaf as (
 				select c.id from taxonomy.categories c
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
-			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases)
+			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock)
 			select $1,$2,$3,$14,$15,$16,
 			       nullif($17,''),
 			       (select id from leaf),
 			       nullif($19,''),
-			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20
+			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true)
 
 		 where (select count(*) from leaf) = 1
 		   and ($12 or exists (
@@ -1248,7 +1255,7 @@ on conflict (venue_id, dish_id) do update
        dietary_type = excluded.dietary_type, price_paisa = excluded.price_paisa, mrp_paisa = excluded.mrp_paisa,
        is_veg = excluded.is_veg, cuisine = excluded.cuisine, rating = excluded.rating,
        image = excluded.image, image_key = excluded.image_key, image_asset_id = excluded.image_asset_id,
-       phonetic_aliases = excluded.phonetic_aliases
+       phonetic_aliases = excluded.phonetic_aliases, in_stock = coalesce($21, directory.menus.in_stock)
 		 where $12 or exists (
 		         select 1 from directory.stores st
 		          where st.id = directory.menus.venue_id and st.seller_id = $13
@@ -1257,16 +1264,16 @@ on conflict (venue_id, dish_id) do update
 		          coalesce(sub_category_id, ''), coalesce(dietary_type, ''),
 		          price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key,
 		          coalesce((select st.seller_id from directory.stores st where st.id = directory.menus.venue_id), ''),
-		          status::text, coalesce(name_ta, ''), coalesce(description_ta, '')`,
+		          status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true)`,
 		m.VenueID, m.DishID, m.Name, m.Price*100, paisaPtr(m.MRP), m.IsVeg, nullIfEmpty(m.Cuisine), m.Rating, m.Image,
 		nullIfEmpty(m.ImageKey), nullIfEmpty(m.ImageAssetID), all, sellerID,
 		nameTA, strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
 		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
-		translit.Aliases(m.Name, nameTA)).
+		translit.Aliases(m.Name, nameTA), inStock).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
-			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA)
+			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA, &out.InStock)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerMenu{}, false, nil
@@ -1366,7 +1373,7 @@ func uniqueNonEmpty(in []string) []string {
 }
 
 // SetMenuStatus updates a dish's moderation status, scoped like UpsertMenu.
-func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status string, all bool) (SellerMenu, bool, error) {
+func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
 	}
@@ -1379,7 +1386,9 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		imageKey *string
 	)
 	err := r.pool.QueryRow(ctx, `
-		update directory.menus set status = $4::product_status
+		update directory.menus set
+		  status = coalesce(nullif($4,''), status)::product_status,
+		  in_stock = coalesce($6, in_stock)
 		 where venue_id = $1 and dish_id = $2
 		   and ($5 or exists (
 		          select 1 from directory.stores st
@@ -1389,11 +1398,11 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		           coalesce(sub_category_id, ''), coalesce(dietary_type, ''),
 		           price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key,
 		           coalesce((select st.seller_id from directory.stores st where st.id = directory.menus.venue_id), ''),
-		           status::text, coalesce(name_ta, ''), coalesce(description_ta, '')`,
-		venueID, dishID, sellerID, status, all).
+		           status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true)`,
+		venueID, dishID, sellerID, status, all, inStock).
 		Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID, &m.DietaryType,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA)
+			&m.NameTA, &m.DescriptionTA, &m.InStock)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerMenu{}, false, nil

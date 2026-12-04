@@ -101,6 +101,15 @@ faazio:v{N}:{service}:{entity}:{id}
 Examples: `faazio:v1:stock:fm-f1`, `faazio:v1:search:q:hoodie`, `faazio:v1:sdui:home:en`,
 `faazio:v1:reco:<sha256>:home`.
 
+**District segment (0188).** Every shopper-facing discovery key that can be district-scoped carries
+the district as its own segment, normalised to `all` when unscoped, so a scoped list can never be
+served to another district: `search:q:{app}:{district}:{limit}:{q}`,
+`search:cat:{app}:{district}:{limit}:{category}:{sub}`,
+`search:voice:{district}:{sha256}`, `directory:venues:{app}:{district}`,
+`geo:nearby:stores:{lat3}:{lng3}:{radius}:{app}:{district}`,
+`geo:nearby:products:{lat3}:{lng3}:{radius}:{app}:{district}`. Keys built before this migration are
+unreachable (the shape changed), which is intended: they were unscoped results.
+
 ---
 
 ## 5. TTL matrix

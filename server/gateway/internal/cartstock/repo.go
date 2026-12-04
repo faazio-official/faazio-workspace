@@ -51,12 +51,15 @@ func (r *Repo) StockByProductID(ctx context.Context, productID string) (contract
 		expiry *time.Time
 	)
 	err := r.pool.QueryRow(ctx, `
-		select product_id,
-		       available and (expiry_date is null or expiry_date >= current_date),
-		       in_stock_qty, price_paisa, eta, is_prescription,
-		       coalesce(batch_no, ''), expiry_date
-		from inventory.stock where product_id = $1`, productID).
-		Scan(&s.ProductID, &s.Available, &s.InStockQty, &s.Price, &s.ETA, &rx, &s.BatchNo, &expiry)
+		select s.product_id,
+		       p.in_stock and s.available
+		         and (s.expiry_date is null or s.expiry_date >= current_date),
+		       coalesce(p.in_stock, true), s.price_paisa, s.eta, s.is_prescription,
+		       coalesce(s.batch_no, ''), s.expiry_date
+		from inventory.stock s
+		join catalog.products p on p.id = s.product_id
+		where s.product_id = $1`, productID).
+		Scan(&s.ProductID, &s.Available, &s.InStock, &s.Price, &s.ETA, &rx, &s.BatchNo, &expiry)
 	if err != nil {
 		if isNoRows(err) {
 			return contracts.Stock{}, false, nil
@@ -78,11 +81,14 @@ func (r *Repo) StockByProductIDs(ctx context.Context, ids []string) (map[string]
 		return out, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-		select product_id,
-		       available and (expiry_date is null or expiry_date >= current_date),
-		       in_stock_qty, price_paisa, eta, is_prescription,
-		       coalesce(batch_no, ''), expiry_date
-		from inventory.stock where product_id = any($1)`, ids)
+		select s.product_id,
+		       p.in_stock and s.available
+		         and (s.expiry_date is null or s.expiry_date >= current_date),
+		       coalesce(p.in_stock, true), s.price_paisa, s.eta, s.is_prescription,
+		       coalesce(s.batch_no, ''), s.expiry_date
+		from inventory.stock s
+		join catalog.products p on p.id = s.product_id
+		where s.product_id = any($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +99,7 @@ func (r *Repo) StockByProductIDs(ctx context.Context, ids []string) (map[string]
 			rx     *bool
 			expiry *time.Time
 		)
-		if err := rows.Scan(&s.ProductID, &s.Available, &s.InStockQty, &s.Price, &s.ETA, &rx,
+		if err := rows.Scan(&s.ProductID, &s.Available, &s.InStock, &s.Price, &s.ETA, &rx,
 			&s.BatchNo, &expiry); err != nil {
 			return nil, err
 		}
@@ -107,35 +113,31 @@ func (r *Repo) StockByProductIDs(ctx context.Context, ids []string) (map[string]
 	return out, rows.Err()
 }
 
-// Decrement atomically reduces stock. Uses SELECT … FOR UPDATE SKIP LOCKED so
-// concurrent decrements don't block each other; returns ok=false when unavailable. Runs on the
-// provided Querier (the checkout transaction's handle, or the pool for a standalone call) so the
-// caller controls the commit boundary.
-func (r *Repo) Decrement(ctx context.Context, q contracts.Querier, productID string, qty int64) (int64, bool, error) {
+// EnsureInStock validates that a product is sellable right now: the listing is ACTIVE, the seller's
+// In stock toggle is on, and the inventory row is available with a live lot. Read-only on purpose —
+// checkout never repairs a seller's stock state behind their back, so an out-of-stock listing fails
+// with ErrInsufficientStock instead of silently becoming buyable. Returns ok=false when the product
+// has no inventory row. Runs on the provided Querier so the caller controls the commit boundary.
+func (r *Repo) EnsureInStock(ctx context.Context, q contracts.Querier, productID string) (bool, error) {
 	if r.pool == nil {
-		return 0, false, fmt.Errorf("cartstock: database not configured")
+		return false, fmt.Errorf("cartstock: database not configured")
 	}
-	if qty <= 0 {
-		return 0, false, ErrInsufficientStock
-	}
-	var remaining int64
+	var ok bool
 	err := q.QueryRow(ctx, `
-		update inventory.stock
-		   set in_stock_qty = in_stock_qty - $2, updated_at = now()
-		 where product_id = (
-		       select product_id from inventory.stock
-		        where product_id = $1 and in_stock_qty >= $2 and available
-		          and (expiry_date is null or expiry_date >= current_date)
-		        for update skip locked
-		     )
-		 returning in_stock_qty`, productID, qty).Scan(&remaining)
+		select coalesce(p.in_stock, true) and s.available
+		       and (s.expiry_date is null or s.expiry_date >= current_date)
+		  from catalog.products p
+		  join inventory.stock s on s.product_id = p.id
+		 where p.id = $1
+		   and p.status = 'ACTIVE'
+		   and p.deleted_at is null`, productID).Scan(&ok)
 	if err != nil {
 		if isNoRows(err) {
-			return 0, false, nil
+			return false, nil
 		}
-		return 0, false, err
+		return false, err
 	}
-	return remaining, true, nil
+	return ok, nil
 }
 
 // GetCart returns the user's cart lines.

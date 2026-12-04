@@ -25,29 +25,40 @@ import (
 // request would write the same key a legitimate `?q=coffee&app=MART` reads, letting an unscoped
 // search poison the app-scoped result. limit is part of the key because the cached value is the
 // limited slice — a `?limit=1` request must not shorten every later caller's result.
-func SearchQuery(app, q string, limit int) string {
+// SearchQuery builds the search cache key. `district` is a key segment ("" → "all"): a
+// district-scoped result list must never answer an unscoped or other-district read.
+func SearchQuery(app, district, q string, limit int) string {
 	if app == "" {
 		app = "all"
 	}
-	return fmt.Sprintf("faazio:v1:search:q:%s:%d:%s", app, limit, q)
+	if district == "" {
+		district = "all"
+	}
+	return fmt.Sprintf("faazio:v1:search:q:%s:%s:%d:%s", app, district, limit, q)
 }
 
 // VoiceQuery builds the voice-search cache key from the (already normalized)
 // speech candidates. Candidates are joined then hashed so a long spoken phrase
 // never becomes a huge key; the app and limit lead the key like SearchQuery.
-func VoiceQuery(candidates ...string) string {
+func VoiceQuery(district string, candidates ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(candidates, "\x00")))
-	return fmt.Sprintf("faazio:v1:search:voice:%s", hex.EncodeToString(sum[:12]))
+	if district == "" {
+		district = "all"
+	}
+	return fmt.Sprintf("faazio:v1:search:voice:%s:%s", district, hex.EncodeToString(sum[:12]))
 }
 
 // CategoryBrowseQuery builds the cache key for an id-based category drill-in
 // (`?category_id=` / `?subcategory_id=`). The ids are fixed leading segments after the app,
 // exactly like SearchQuery, so one id-scoped result can never answer another id's read.
-func CategoryBrowseQuery(app, categoryID, subcategoryID string, limit int) string {
+func CategoryBrowseQuery(app, district, categoryID, subcategoryID string, limit int) string {
 	if app == "" {
 		app = "all"
 	}
-	return fmt.Sprintf("faazio:v1:search:cat:%s:%d:%s:%s", app, limit, categoryID, subcategoryID)
+	if district == "" {
+		district = "all"
+	}
+	return fmt.Sprintf("faazio:v1:search:cat:%s:%s:%d:%s:%s", app, district, limit, categoryID, subcategoryID)
 }
 
 // VoiceMissKey is the hash of empty-result voice queries (field = query, value =
@@ -65,7 +76,13 @@ func Product(id string) string       { return fmt.Sprintf("faazio:v1:catalog:pro
 func Store(id string) string         { return fmt.Sprintf("faazio:v1:directory:store:%s", id) }
 func PickupPoints(key string) string { return fmt.Sprintf("faazio:v1:directory:pickup:%s", key) }
 func Menu(venueID string) string     { return fmt.Sprintf("faazio:v1:directory:menu:%s", venueID) }
-func Venues(key string) string       { return fmt.Sprintf("faazio:v1:directory:venues:%s", key) }
+// Venues app + district ("all" when unscoped) — the list is district-scoped for shoppers.
+func Venues(key, district string) string {
+	if district == "" {
+		district = "all"
+	}
+	return fmt.Sprintf("faazio:v1:directory:venues:%s:%s", key, district)
+}
 func Venue(id string) string         { return fmt.Sprintf("faazio:v1:directory:venue:%s", id) }
 func Prescriptions(userID string) string {
 	return fmt.Sprintf("faazio:v1:pharma:prescriptions:%s", userID)
@@ -129,11 +146,12 @@ func WeatherDegraded(cellID string) string {
 
 // NearbyStores/NearbyProducts cache one geo read. Coordinates are rounded to 3 decimals (~110 m)
 // by the handler so a still user keeps a warm key while walking; radius in km, app may be empty.
-func NearbyStores(lat, lng string, radius int, app string) string {
-	return fmt.Sprintf("faazio:v1:geo:nearby:stores:%s:%s:%d:%s", lat, lng, radius, app)
+// NearbyStores lat/lng (3 dp), radius, app and district — a district change is a different list.
+func NearbyStores(lat, lng string, radius int, app, district string) string {
+	return fmt.Sprintf("faazio:v1:geo:nearby:stores:%s:%s:%d:%s:%s", lat, lng, radius, app, district)
 }
-func NearbyProducts(lat, lng string, radius int, app string) string {
-	return fmt.Sprintf("faazio:v1:geo:nearby:products:%s:%s:%d:%s", lat, lng, radius, app)
+func NearbyProducts(lat, lng string, radius int, app, district string) string {
+	return fmt.Sprintf("faazio:v1:geo:nearby:products:%s:%s:%d:%s:%s", lat, lng, radius, app, district)
 }
 
 // NearbyStoresTilePrefixes returns DelPrefix patterns that purge every geo:nearby:stores key on

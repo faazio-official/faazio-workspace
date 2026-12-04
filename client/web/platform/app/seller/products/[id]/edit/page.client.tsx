@@ -7,7 +7,7 @@ import { Trash2 } from "lucide-react";
 import { PageHeader, Card, Sheet, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { deleteProduct, saveProductImage, updateProduct, upsertPrice } from "@/lib/api";
+import { deleteProduct, saveProductImage, setProductStatus, updateProduct, upsertPrice } from "@/lib/api";
 import { useProduct } from "@/lib/api/hooks";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { productGallery } from "@/lib/media/productImages";
@@ -66,30 +66,13 @@ function EditProduct() {
       price: product?.pricePaisa ? String(product.pricePaisa / 100) : "",
       mrp: product?.mrpPaisa ? String(product.mrpPaisa / 100) : "",
       sameAsPrice: !product?.mrpPaisa,
-      stock: "",
+      inStock: true,
     },
   ]);
   const [variantLabel, setVariantLabel] = useState(product?.variantLabel ?? "");
   const [isPrescription, setIsPrescription] = useState(product?.isPrescription ?? false);
   const [isVeg, setIsVeg] = useState(product?.isVeg ?? true);
   const [image, setImage] = useState<string | null>(product ? productGallery(product)[0] ?? null : null);
-  const lm = product?.attributes?.legalMetrology;
-  const [countryOfOrigin, setCountryOfOrigin] = useState(lm?.countryOfOrigin ?? "India");
-  const [manufacturerName, setManufacturerName] = useState(lm?.manufacturerName ?? "");
-  const [manufacturerAddress, setManufacturerAddress] = useState(lm?.manufacturerAddress ?? "");
-  const [packerName, setPackerName] = useState(lm?.packerName ?? "");
-  const [packerAddress, setPackerAddress] = useState(lm?.packerAddress ?? "");
-  const [shelfLifeDays, setShelfLifeDays] = useState(lm?.shelfLifeDays ? String(lm.shelfLifeDays) : "");
-  const [storage, setStorage] = useState(lm?.storage ?? "");
-  const [highlights, setHighlights] = useState(
-    Array.isArray(product?.attributes?.highlights) ? (product?.attributes?.highlights as string[]).join("\n") : "",
-  );
-  const [ingredients, setIngredients] = useState(
-    typeof product?.attributes?.ingredients === "string" ? product.attributes.ingredients : "",
-  );
-  const [saltComposition, setSaltComposition] = useState(
-    typeof product?.attributes?.saltComposition === "string" ? product.attributes.saltComposition : "",
-  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   if (!product) {
     return (
@@ -225,25 +208,6 @@ function EditProduct() {
           {pricePaisa <= 0 && <p className="mt-1 text-[11px] text-brand">Enter a price greater than zero.</p>}
         </Card>
 
-        <Card>
-          <p className="mb-2 text-sm font-bold">Compliance profile</p>
-          <TextField label="Country of origin" value={countryOfOrigin} onChange={setCountryOfOrigin} />
-          <TextField label="Manufacturer name" value={manufacturerName} onChange={setManufacturerName} />
-          <TextField label="Manufacturer address" value={manufacturerAddress} onChange={setManufacturerAddress} />
-          <TextField label="Packer name" value={packerName} onChange={setPackerName} />
-          <TextField label="Packer address" value={packerAddress} onChange={setPackerAddress} />
-          <TextField label="Shelf life (days)" type="number" value={shelfLifeDays} onChange={setShelfLifeDays} />
-          <TextField label="Storage instructions" value={storage} onChange={setStorage} />
-          <div className="mt-3 border-t border-border pt-3">
-            <p className="mb-1 text-xs font-medium text-muted-foreground">Highlights (one per line)</p>
-            <textarea value={highlights} onChange={(e) => setHighlights(e.target.value)} rows={3} className="w-full rounded-lg border border-border px-3 py-2 text-sm" />
-          </div>
-          <div className="mt-3">
-            <p className="mb-1 text-xs font-medium text-muted-foreground">Ingredients</p>
-            <textarea value={ingredients} onChange={(e) => setIngredients(e.target.value)} rows={2} className="w-full rounded-lg border border-border px-3 py-2 text-sm" />
-          </div>
-          {product.sector === "PHARMA" && <TextField label="Salt composition" value={saltComposition} onChange={setSaltComposition} />}
-        </Card>
       </div>
 
       <FixedActionBar>
@@ -259,18 +223,6 @@ function EditProduct() {
           onClick={() => {
             const attributes = {
               ...(product.attributes ?? {}),
-              highlights: highlights.split("\n").map((l) => l.trim()).filter(Boolean),
-              ...(ingredients.trim() ? { ingredients: ingredients.trim() } : {}),
-              ...(product.sector === "PHARMA" && saltComposition.trim() ? { saltComposition: saltComposition.trim() } : {}),
-              legalMetrology: {
-                countryOfOrigin: countryOfOrigin.trim(),
-                ...(manufacturerName.trim() ? { manufacturerName: manufacturerName.trim() } : {}),
-                ...(manufacturerAddress.trim() ? { manufacturerAddress: manufacturerAddress.trim() } : {}),
-                ...(packerName.trim() ? { packerName: packerName.trim() } : {}),
-                ...(packerAddress.trim() ? { packerAddress: packerAddress.trim() } : {}),
-                ...(shelfLifeDays ? { shelfLifeDays: Number(shelfLifeDays) } : {}),
-                ...(storage.trim() ? { storage: storage.trim() } : {}),
-          },
             };
             updateProduct(product.productId, {
               name: name.trim(),
@@ -289,7 +241,14 @@ function EditProduct() {
             });
             upsertPrice(product.productId, pricePaisa, mrpPaisa);
             if (image) saveProductImage(product.productId, image);
-            toast.success("Listing updated");
+            // A listing sent back with changes returns to review the moment the seller saves, so a
+            // corrected CHANGES_REQUESTED draft never sits invisible waiting for a second action.
+            if (product.status === "CHANGES_REQUESTED") {
+              setProductStatus(product.productId, "PENDING_REVIEW");
+              toast.success("Changes saved and resubmitted for review");
+            } else {
+              toast.success("Listing updated");
+            }
           }}
           className="flex-[2] rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
         >

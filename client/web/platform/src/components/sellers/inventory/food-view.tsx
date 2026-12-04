@@ -1,7 +1,7 @@
 "use client";
-// Food shop inventory = dish availability, not unit counts. A kitchen marks a dish listed or
-// delisted for the shift and manages the add-ons attached to it; it never decrements "42 plates".
-// Retail stock (qty + ETA) lives in retail-view.tsx so the two flows share no state or payloads.
+// Food shop inventory = dish availability for the shift, not unit counts. A kitchen lists or
+// delists a dish and flips its In stock / Out of stock toggle; it never decrements "42 plates".
+// Retail stock (ETA + lot) lives in retail-view.tsx so the two flows share no state or payloads.
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, SlidersHorizontal } from "lucide-react";
@@ -14,6 +14,7 @@ import {
   linkAddonToDish,
   listAddons,
   listMenuAddons,
+  setMenuInStock,
   setMenuStatus,
   submitAddonForReview,
   unlinkAddonFromDish,
@@ -422,8 +423,26 @@ export function FoodInventoryView({ sellerId, storeId }: { sellerId: string; sto
                   {m.cuisine ?? m.venueId} • {formatINR(m.pricePaisa)}
                 </p>
               </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
+                    m.inStock === false ? "bg-brand-soft text-brand" : "bg-success-soft text-success",
+                  )}
+                >
+                  {m.inStock === false ? "Out of stock" : "In stock"}
+                </span>
+                <Toggle
+                  label={`${m.name} in stock`}
+                  checked={m.inStock !== false}
+                  onChange={(v) => {
+                    void setMenuInStock(m.venueId, m.dishId, v);
+                    toast.success(`${m.name} marked ${v ? "in stock" : "out of stock"}`);
+                  }}
+                />
+              </div>
               <Toggle
-                label={m.name}
+                label={`${m.name} listing`}
                 checked={m.status === "ACTIVE"}
                 onChange={(v) => {
                   void setMenuStatus(m.venueId, m.dishId, v ? "ACTIVE" : "DELISTED");

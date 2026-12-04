@@ -395,6 +395,53 @@ func (r *Repo) cacheUserID(ctx context.Context, authUID, userID string) {
 }
 
 // OwnsAddress reports whether addressID belongs to userID (server-side ownership check).
+// AddressDistrict returns the saved address's district ("" when the row has none). The address is
+// already known to belong to userID by OwnsAddress.
+func (r *Repo) AddressDistrict(ctx context.Context, userID, addressID string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("checkout: database not configured")
+	}
+	var district *string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(a.district_code,
+		         (select u.district_code from checkout.users u where u.user_id = a.user_id))
+		  from checkout.addresses a
+		 where a.address_id = $1 and a.user_id = $2`, addressID, userID).Scan(&district)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return "", nil
+		}
+		return "", err
+	}
+	if district == nil {
+		return "", nil
+	}
+	return *district, nil
+}
+
+// StoreOutOfDistrict reports whether a store (or any of its items' sellers) sits outside district.
+// `directory.stores.district_code` is denormalised from the seller (0188) so this is one indexed
+// lookup; a store with no district set is treated as servable (legacy rows predate scoping).
+func (r *Repo) StoreOutOfDistrict(ctx context.Context, storeID, district string) (bool, error) {
+	if district == "" {
+		return false, nil
+	}
+	if r.pool == nil {
+		return false, fmt.Errorf("checkout: database not configured")
+	}
+	var out bool
+	err := r.pool.QueryRow(ctx, `
+		select exists (
+		  select 1 from directory.stores s
+		   where s.id = $1 and s.district_code is not null and s.district_code <> $2)`,
+		storeID, district).Scan(&out)
+	if err != nil {
+		return false, err
+	}
+	return out, nil
+}
+
+// OwnsAddress reports whether addressID belongs to userID.
 func (r *Repo) OwnsAddress(ctx context.Context, userID, addressID string) (bool, error) {
 	if r.pool == nil {
 		return false, fmt.Errorf("checkout: database not configured")

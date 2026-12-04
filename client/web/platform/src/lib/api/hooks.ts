@@ -158,7 +158,10 @@ export function useLiveSellerOrders(enabled = true): void {
     for (const row of rows) {
       const record = row as Record<string, unknown>;
       if (record["status"] !== "NEW") continue;
-      const id = typeof record["orderId"] === "string" ? record["orderId"] : "";
+      // The seller wire keys the row `id`; older payloads used `orderId`. Read both so a NEW
+      // order rings the moment it lands instead of being silently skipped.
+      const rawId = record["id"] ?? record["orderId"];
+      const id = typeof rawId === "string" ? rawId : "";
       if (id) fresh.push(id);
     }
     // The first payload only seeds the set: an order already on the board when the console opens

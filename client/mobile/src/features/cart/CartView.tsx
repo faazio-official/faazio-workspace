@@ -46,7 +46,7 @@ import { buildUpiIntent, launchUpiPayment } from '@/features/cart/payment/UpiInt
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import { detectUpiApps, type UpiApp } from '@/services/upi';
 import BreakdownCard from '@/features/cart/payment/components/BreakdownCard';
-import { computeTotals, DEFAULT_DELIVERY_FEE_PAISA } from './utils';
+import { checkoutErrorMessage, computeTotals, DEFAULT_DELIVERY_FEE_PAISA } from './utils';
 import type { CheckoutStep, DeliveryFeeBreakdown } from './utils';
 import type { RootStackParamList } from '@/navigation/types';
 import { useRewardsStore } from '@/state/rewardsStore';
@@ -828,12 +828,9 @@ export default function CartView({
           }),
         );
       } catch (err) {
-        const message =
-          err instanceof GatewayHttpError
-            ? err.status === 409
-              ? 'This order is already being processed. Please check My Orders before retrying.'
-              : 'We could not place your order. Please review your address and items and try again.'
-            : 'You appear to be offline. Check your connection and try again.';
+        const message = err instanceof GatewayHttpError
+          ? checkoutErrorMessage(err.status, err.code)
+          : 'You appear to be offline. Check your connection and try again.';
         setPaymentError(message);
       } finally {
         setPaymentProcessing(false);

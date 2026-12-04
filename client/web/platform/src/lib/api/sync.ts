@@ -601,8 +601,7 @@ export async function hydrateFromGateway(): Promise<boolean> {
     patch["stock"] = inventory.map(
       (raw): StockRecord => ({
         productId: raw.id,
-        quantity: raw.inStockQty,
-        lowStockThreshold: 12,
+        inStock: raw.inStock,
         etaMinutes: parseEtaMinutes(raw.eta),
         ...(raw.batchNo ? { batchNo: raw.batchNo } : {}),
         ...(raw.expiryDate ? { expiryDate: raw.expiryDate } : {}),

@@ -110,8 +110,7 @@ describe("createProduct (live gateway mode)", () => {
     expect((h.state.products[0] as { productId: string }).productId).toBe("prod-x");
     expect(h.state.stock[0]).toMatchObject({
       productId: "prod-x",
-      quantity: 0,
-      lowStockThreshold: 12,
+      inStock: true,
       etaMinutes: 30,
     });
   });
@@ -164,8 +163,7 @@ describe("createProduct (offline seed mode)", () => {
     expect((h.state.products[0] as { productId: string }).productId).toBe(rec.productId);
     expect(h.state.stock[0]).toMatchObject({
       productId: rec.productId,
-      quantity: 0,
-      lowStockThreshold: 12,
+      inStock: true,
       etaMinutes: 30,
     });
   });

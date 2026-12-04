@@ -23,6 +23,9 @@ import (
 const (
 	defaultStoreLimit = 100
 	maxStoreLimit     = 200
+	// minDiscoveryLimit is the floor for the three discovery lists only (/stores, /stores/nearby,
+	// /venues): the app renders a rail from them, so a small `limit` must not leave it near-empty.
+	minDiscoveryLimit = 10
 	// maxPickupStoreIDs caps the `?storeIds=` set so the derived cache key stays bounded.
 	maxPickupStoreIDs = 50
 )
@@ -86,7 +89,7 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
-	limit := httpx.LimitParam(r, defaultStoreLimit, maxStoreLimit)
+	limit := httpx.LimitParamAtLeast(r, defaultStoreLimit, maxStoreLimit, minDiscoveryLimit)
 
 	var (
 		cursorRating float64
@@ -100,7 +103,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ByAppPage reads the PII-free list projection, so no redaction is needed here.
-	stores, err := h.repo.ByAppPage(r.Context(), app, limit+1, cursorRating, cursorID, hasCursor)
+	district := httpx.DistrictParam(r)
+	stores, err := h.repo.ByAppPage(r.Context(), app, district, limit+1, cursorRating, cursorID, hasCursor)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
@@ -136,17 +140,18 @@ func (h *Handler) nearby(w http.ResponseWriter, r *http.Request) {
 			radius = v
 		}
 	}
-	limit := httpx.LimitParam(r, defaultStoreLimit, maxStoreLimit)
+	limit := httpx.LimitParamAtLeast(r, defaultStoreLimit, maxStoreLimit, minDiscoveryLimit)
+	district := httpx.DistrictParam(r)
 	latKey := strconv.FormatFloat(lat, 'f', 3, 64)
 	lngKey := strconv.FormatFloat(lng, 'f', 3, 64)
-	key := cache.NearbyStores(latKey, lngKey, int(math.Ceil(radius)), app)
+	key := cache.NearbyStores(latKey, lngKey, int(math.Ceil(radius)), app, district)
 	var stores []contracts.Store
 	err := h.cache.ReadStale(r.Context(), key, &stores, cache.TTLNearby, cache.TTLNearbyStale,
 		func(ctx context.Context) (any, error) {
 			// Cache one canonical size (the max) so a tile key serves every `limit` variant — the
 			// first requester's limit never poisons the shared list. The response is sliced to the
 			// caller's limit below (order is nearest-first, so the head is correct).
-			s, err := h.repo.Nearby(ctx, app, lat, lng, radius, maxStoreLimit)
+			s, err := h.repo.Nearby(ctx, app, district, lat, lng, radius, maxStoreLimit)
 			if err != nil {
 				return nil, err
 			}
@@ -283,16 +288,17 @@ func (h *Handler) menu(w http.ResponseWriter, r *http.Request) {
 // PII-free projection, so the cached payload is safe for anonymous callers.
 func (h *Handler) venues(w http.ResponseWriter, r *http.Request) {
 	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
+	district := httpx.DistrictParam(r)
 	key := app
 	if key == "" {
 		key = "all"
 	}
 	var cached []contracts.Venue
-	if h.cache.GetJSON(r.Context(), cache.Venues(key), &cached) {
+	if h.cache.GetJSON(r.Context(), cache.Venues(key, district), &cached) {
 		httpx.JSON(w, http.StatusOK, cached)
 		return
 	}
-	venues, err := h.repo.Venues(r.Context(), app)
+	venues, err := h.repo.Venues(r.Context(), app, district)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
@@ -300,7 +306,7 @@ func (h *Handler) venues(w http.ResponseWriter, r *http.Request) {
 	if venues == nil {
 		venues = []contracts.Venue{}
 	}
-	h.cache.SetJSON(r.Context(), cache.Venues(key), venues, cache.TTLStore)
+	h.cache.SetJSON(r.Context(), cache.Venues(key, district), venues, cache.TTLStore)
 	httpx.JSON(w, http.StatusOK, venues)
 }
 
@@ -992,6 +998,8 @@ type menuRequest struct {
 	// AttributeOptionIDs are the optional facet tags applied to the dish. Nil leaves an existing
 	// dish's tags unchanged; an explicit list (including []) replaces them.
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
+	// InStock toggles the dish between In stock (true) and Out of stock (false). Nil leaves it unchanged.
+	InStock *bool `json:"inStock"`
 }
 
 func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
@@ -1097,7 +1105,7 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		IsVeg: req.IsVeg, Cuisine: req.Cuisine, Rating: req.Rating, Image: req.Image,
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
 		AttributeOptionIDs: req.AttributeOptionIDs,
-	}, sellerID, all)
+	}, sellerID, all, req.InStock)
 	if err != nil {
 		if errors.Is(err, ErrInvalidMenuAttribute) {
 			httpx.Fail(w, http.StatusBadRequest, "invalid_attribute",
@@ -1147,15 +1155,20 @@ func slugDishID(name string) string {
 func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 	status := ""
 	var body struct {
-		Status string `json:"status"`
+		Status  string `json:"status"`
+		InStock *bool  `json:"inStock"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
 	status = strings.ToUpper(strings.TrimSpace(body.Status))
-	if !allowedMenuStatus(status, auth.IsAdmin(r.Context())) {
+	if status != "" && !allowedMenuStatus(status, auth.IsAdmin(r.Context())) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "status not permitted for this role")
+		return
+	}
+	if status == "" && body.InStock == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "status or inStock is required")
 		return
 	}
 	venueID := chi.URLParam(r, "venueId")
@@ -1168,7 +1181,7 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
 		return
 	}
-	m, found, err := h.repo.SetMenuStatus(r.Context(), venueID, chi.URLParam(r, "dishId"), sellerID, status, all)
+	m, found, err := h.repo.SetMenuStatus(r.Context(), venueID, chi.URLParam(r, "dishId"), sellerID, status, all, body.InStock)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
@@ -1178,7 +1191,15 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Menu(venueID))
-	h.log(r, "directory.menus", "MENU_"+status, venueID+":"+m.DishID)
+	if status != "" {
+		h.log(r, "directory.menus", "MENU_"+status, venueID+":"+m.DishID)
+	} else if body.InStock != nil {
+		action := "MENU_IN_STOCK_ON"
+		if !*body.InStock {
+			action = "MENU_IN_STOCK_OFF"
+		}
+		h.log(r, "directory.menus", action, venueID+":"+m.DishID)
+	}
 	httpx.JSON(w, http.StatusOK, m)
 }
 

@@ -10,6 +10,7 @@ import {
   acceptOrder,
   advanceOrder,
   fetchSellerPickupQr,
+  packOrder,
   rejectOrder,
   type SellerPickupQr,
 } from "@/lib/api";
@@ -23,10 +24,22 @@ type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED";
 
 const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED"];
 
-/** Accept is NEW → PACKED; the rest advance along the packed/shipped flows. */
+/**
+ * Accept is NEW → ACCEPTED; the seller then packs (ACCEPTED → PACKED), which dispatches a rider.
+ * The Packed tab holds both so an accepted-but-not-yet-packed order never vanishes from the board.
+ */
 const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
+  ACCEPTED: { to: "PACKED", label: "Mark packed" },
   PACKED: { to: "SHIPPED", label: "Handed over" },
   SHIPPED: { to: "DELIVERED", label: "Mark delivered" },
+};
+
+/** Tab → the order statuses it shows. `PACKED` covers the accepted-awaiting-pack step too. */
+const TAB_STATUSES: Record<TabKey, OrderStatus[]> = {
+  NEW: ["NEW"],
+  PACKED: ["ACCEPTED", "PACKED"],
+  SHIPPED: ["SHIPPED"],
+  DELIVERED: ["DELIVERED"],
 };
 
 /** Reject reasons conditioned on the active shop's sector — no kitchen excuses on a Mart/Pharmacy. */
@@ -116,7 +129,8 @@ function OrderCard({
               ) : null}
               <button
                 onClick={() => {
-                  advanceOrder(o.orderId, next.to);
+                  if (o.status === "ACCEPTED") packOrder(o.orderId);
+                  else advanceOrder(o.orderId, next.to);
                   toast.success(`#${o.orderId} → ${next.label}`);
                 }}
                 className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background"
@@ -168,11 +182,11 @@ function SellerOrders() {
   }, [rejectReasons]);
 
   const sorted = [...orders].sort((a, b) => b.placedAt.localeCompare(a.placedAt));
-  const list = sorted.filter((o) => o.status === tab);
+  const list = sorted.filter((o) => TAB_STATUSES[tab].includes(o.status));
   const closed = sorted.filter((o) => o.status === "CANCELLED" || o.status === "RETURNED");
   const tabs = TAB_KEYS.map((key) => {
     const label = orderStatusLabel(key, sector);
-    const count = orders.filter((o) => o.status === key).length;
+    const count = orders.filter((o) => TAB_STATUSES[key].includes(o.status)).length;
     return count > 0 ? { key, label, count } : { key, label };
   });
   const ql = q.toLowerCase();
