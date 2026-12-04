@@ -56,6 +56,12 @@ function EditProduct() {
     if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
   }, [liveTamil.text, nameTaEdited]);
   const [descriptionTa, setDescriptionTa] = useState(product?.descriptionTa ?? "");
+  // A saved Tamil description is the seller's own wording — keep it until they retype the field.
+  const [descriptionTaEdited, setDescriptionTaEdited] = useState(Boolean(product?.descriptionTa));
+  const liveDescriptionTamil = useLiveTamil(description);
+  useEffect(() => {
+    if (!descriptionTaEdited && liveDescriptionTamil.text) setDescriptionTa(liveDescriptionTamil.text);
+  }, [liveDescriptionTamil.text, descriptionTaEdited]);
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [packRows, setPackRows] = useState<PackRowValue[]>([
@@ -160,7 +166,16 @@ function EditProduct() {
           />
           {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
           <TextField label="Description" value={description} onChange={setDescription} />
-          <TextField label="Description (Tamil)" lang="ta" value={descriptionTa} onChange={setDescriptionTa} placeholder="தமிழில் மட்டும்" />
+          <TextField
+            label="Description (Tamil)"
+            lang="ta"
+            value={descriptionTa}
+            onChange={(v) => {
+              setDescriptionTaEdited(true);
+              setDescriptionTa(v);
+            }}
+            placeholder="Fills in as you type the English description"
+          />
           {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
           {product.sector !== "PHARMA" && (
             <div className="flex items-center justify-between border-t border-border py-3">
@@ -179,8 +194,7 @@ function EditProduct() {
         <Card>
           <p className="mb-1 text-sm font-bold">Pack &amp; price</p>
           <p className="mb-3 text-[11px] text-muted-foreground">
-            Selling price on the left, pack size in the middle. Shoppers see the pack size as the
-            option label (&ldquo;1 L&rdquo;, &ldquo;500 ml&rdquo;).
+            Set the selling price, optional MRP, and pack size shoppers see on the product card.
           </p>
           <PackRows
             rows={packRows}

@@ -163,6 +163,12 @@ export function ProductFormView({
     if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
   }, [liveTamil.text, nameTaEdited]);
   const [descriptionTa, setDescriptionTa] = useState("");
+  // Same contract as the name: live Tamil stops once the seller writes their own description wording.
+  const [descriptionTaEdited, setDescriptionTaEdited] = useState(false);
+  const liveDescriptionTamil = useLiveTamil(description);
+  useEffect(() => {
+    if (!descriptionTaEdited && liveDescriptionTamil.text) setDescriptionTa(liveDescriptionTamil.text);
+  }, [liveDescriptionTamil.text, descriptionTaEdited]);
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [unit, setUnit] = useState("1 unit");
@@ -511,8 +517,11 @@ export function ProductFormView({
                   label="Description (Tamil)"
                   lang="ta"
                   value={descriptionTa}
-                  onChange={setDescriptionTa}
-                  placeholder="தமிழில் மட்டும்"
+                  onChange={(v) => {
+                    setDescriptionTaEdited(true);
+                    setDescriptionTa(v);
+                  }}
+                  placeholder="Fills in as you type the English description"
                 />
                 {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
               </div>
@@ -556,8 +565,8 @@ export function ProductFormView({
           <Card>
             <p className="mb-2 text-sm font-bold">Packs &amp; prices</p>
             <p className="mb-3 text-[11px] text-muted-foreground">
-              One row per pack: selling price on the left, pack size in the middle, stock on the right.
-              Shoppers see the pack size as the option label (&ldquo;1 L&rdquo;, &ldquo;500 ml&rdquo;).
+              Add one or more pack sizes (e.g. 1 L, 500 ml). Shoppers pick from these options when
+              adding to cart.
             </p>
             <PackRows
               rows={packRows}

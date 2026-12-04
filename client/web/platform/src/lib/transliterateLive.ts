@@ -14,6 +14,25 @@ import { transliterateTa } from "@/lib/transliterateTa";
 
 const DEBOUNCE_MS = 250;
 
+/** GET /transliterate rejects a query over 200 runes, so a long description goes out in word-sized chunks. */
+const MAX_QUERY_RUNES = 180;
+
+/** Splits text on word boundaries into gateway-sized chunks, keeping the original spacing. */
+function toChunks(text: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  for (const token of text.split(/(\s+)/)) {
+    if (current.trim() && Array.from(current + token).length > MAX_QUERY_RUNES) {
+      out.push(current);
+      current = token.trimStart();
+      continue;
+    }
+    current += token;
+  }
+  if (current.trim()) out.push(current);
+  return out.length > 1 ? out : [text];
+}
+
 /** One source word with the alternative readings the seller can pick instead. */
 export interface TamilWord {
   source: string;
@@ -59,14 +78,18 @@ export function useLiveTamil(english: string): LiveTamil {
         if (live) setState({ text: local, candidates: [local], words: [], busy: false });
         return;
       }
-      remote
-        .get<Result>("/transliterate", { query: { lang: "ta", q } })
-        .then((res) => {
+      const chunks = toChunks(q);
+      Promise.all(chunks.map((chunk) => remote.get<Result>("/transliterate", { query: { lang: "ta", q: chunk.trim() } })))
+        .then((results) => {
           if (!live) return;
+          // A single chunk is a name: its alternatives are pickable. A split description fills the
+          // whole field, so only its words (not whole-text alternatives) are offered.
+          const single = chunks.length === 1 ? results[0] : undefined;
+          const text = results.map((res) => res.text).join(" ").trim() || local;
           setState({
-            text: res.text || local,
-            candidates: res.candidates?.length ? res.candidates : [res.text || local],
-            words: res.words ?? [],
+            text,
+            candidates: single ? (single.candidates?.length ? single.candidates : [text]) : [text],
+            words: results.flatMap((res) => res.words ?? []),
             busy: false,
           });
         })

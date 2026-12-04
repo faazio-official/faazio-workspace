@@ -10,10 +10,26 @@
 alter table catalog.products add column if not exists in_stock boolean not null default true;
 alter table directory.menus  add column if not exists in_stock boolean not null default true;
 
--- 2. Backfill from the counts before the counts go away.
-update catalog.products p
-   set in_stock = coalesce((select s.in_stock_qty > 0 from inventory.stock s where s.product_id = p.id), true)
- where exists (select 1 from inventory.stock s where s.product_id = p.id);
+-- 2. Backfill from the available source before any remaining count column goes away.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'inventory' and table_name = 'stock' and column_name = 'in_stock_qty'
+  ) then
+    execute $sql$
+      update catalog.products p
+         set in_stock = coalesce((select s.in_stock_qty > 0 from inventory.stock s where s.product_id = p.id), true)
+       where exists (select 1 from inventory.stock s where s.product_id = p.id)
+    $sql$;
+  else
+    update catalog.products p
+       set in_stock = s.available
+      from inventory.stock s
+     where s.product_id = p.id;
+  end if;
+end;
+$$;
 
 -- 3. Drop numeric stock counts.
 alter table inventory.stock drop column if exists in_stock_qty;

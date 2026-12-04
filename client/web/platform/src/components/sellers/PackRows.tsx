@@ -8,7 +8,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { NetUnit } from "@/data/types";
 
-/** One side-by-side pack row: selling price (+ optional MRP) | pack size | In stock. */
+/** One pack card: selling price (+ optional MRP) | pack size, with stock and remove in the header. */
 export interface PackRowValue {
   qty: string;
   unit: NetUnit | "";
@@ -23,15 +23,16 @@ export function emptyPackRow(inStock = true): PackRowValue {
 }
 
 const inputCls =
-  "w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm tabular-nums outline-none focus:border-foreground";
+  "h-9 w-full min-w-0 rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm tabular-nums outline-none focus:border-foreground";
 
 function CellLabel({ children }: { children: React.ReactNode }) {
   return <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</p>;
 }
 
 /**
- * Compact side-by-side pack rows for Section 3 (Pack & price). Each row is
- * `Selling price ₹ | Pack size | In stock | ×` on one line — no tall vertical blocks.
+ * Pack cards for Section 3 (Pack & price). Each pack is a vertical card with a
+ * header bar (`Pack 1 · 1 L`, In stock, ×) and stacked full-width rows on mobile
+ * (price + MRP, then pack size) that widen into three columns at `md:`.
  */
 export function PackRows({
   rows,
@@ -57,18 +58,6 @@ export function PackRows({
 
   return (
     <div className="space-y-2">
-      <div
-        className={cn(
-          "hidden gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid",
-          showStock ? "sm:grid-cols-[1fr_1.35fr_84px_28px]" : "sm:grid-cols-[1fr_1.35fr_28px]",
-        )}
-      >
-        <span>Selling price ₹</span>
-        <span>Pack size</span>
-        {showStock ? <span>In stock</span> : null}
-        <span />
-      </div>
-
       {rows.map((row, i) => {
         const pricePaisa = Math.round(Number(row.price) * 100);
         const mrpPaisa = row.sameAsPrice ? pricePaisa : Math.round(Number(row.mrp) * 100);
@@ -77,155 +66,156 @@ export function PackRows({
         const mrpBad = showErrors && !row.sameAsPrice && mrpPaisa > 0 && mrpPaisa < pricePaisa;
         const sizeBad = showErrors && !(row.unit && Number(row.qty) > 0);
         return (
-          <div
-            key={i}
-            className={cn(
-              "grid grid-cols-2 items-end gap-2 rounded-xl border border-border p-2",
-              showStock ? "sm:grid-cols-[1fr_1.35fr_84px_28px]" : "sm:grid-cols-[1fr_1.35fr_28px]",
-            )}
-          >
-            {/* Left column: selling price, optional compact MRP tucked underneath */}
-            <div>
-              <div className="sm:hidden">
-                <CellLabel>Selling price ₹</CellLabel>
+          <div key={i} className="overflow-hidden rounded-xl border border-border bg-card">
+            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2">
+              <p className="min-w-0 truncate text-xs font-semibold">
+                Pack {i + 1}
+                {shopperLabel ? ` · ${shopperLabel}` : ""}
+              </p>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {showStock ? (
+                  <label
+                    className={cn(
+                      "flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                      row.inStock
+                        ? "border-border bg-card text-foreground"
+                        : "border-border bg-muted text-muted-foreground",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={row.inStock}
+                      onChange={(e) => update(i, { inStock: e.target.checked })}
+                      aria-label={`In stock${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                      className="h-3.5 w-3.5 accent-foreground"
+                    />
+                    In stock
+                  </label>
+                ) : null}
+                {removable && i > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onChange(rows.filter((_, j) => j !== i))}
+                    aria-label={`Remove pack ${i + 1}`}
+                    className="h-8 w-8 shrink-0 rounded-lg border border-border text-sm font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
+                  >
+                    ×
+                  </button>
+                ) : null}
               </div>
-              <input
-                type="number"
-                inputMode="decimal"
-                value={row.price}
-                onChange={(e) => update(i, { price: e.target.value })}
-                placeholder="70"
-                aria-label={`Selling price ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                className={cn(inputCls, priceBad && "border-destructive")}
-              />
-              {row.sameAsPrice ? (
-                <button
-                  type="button"
-                  onClick={() => update(i, { sameAsPrice: false })}
-                  className="mt-0.5 text-[10px] font-semibold text-brand"
-                >
-                  + MRP
-                </button>
-              ) : (
-                <div className="mt-0.5 flex items-center gap-1">
+            </div>
+
+            <div className="space-y-3 p-3 md:grid md:grid-cols-[1fr_1fr_1.4fr] md:items-end md:gap-3 md:space-y-0">
+              {/* Row 1 on mobile — selling price and MRP, side by side; own grid cells from md */}
+              <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
+                <div className="min-w-0">
+                  <CellLabel>Selling price ₹</CellLabel>
                   <input
                     type="number"
                     inputMode="decimal"
-                    value={row.mrp}
-                    onChange={(e) => update(i, { mrp: e.target.value })}
-                    placeholder="MRP ₹"
-                    aria-label={`MRP ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                    className={cn(inputCls, "py-1 text-xs", mrpBad && "border-destructive")}
+                    value={row.price}
+                    onChange={(e) => update(i, { price: e.target.value })}
+                    placeholder="70"
+                    aria-label={`Selling price ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                    className={cn(inputCls, priceBad && "border-destructive")}
                   />
-                  <button
-                    type="button"
-                    onClick={() => update(i, { sameAsPrice: true, mrp: "" })}
-                    aria-label="MRP same as selling price"
-                    className="px-1 text-[10px] font-semibold text-muted-foreground"
-                  >
-                    ✕
-                  </button>
+                  {priceBad ? <p className="mt-1 text-[10px] text-destructive">Enter a price above ₹0</p> : null}
                 </div>
-              )}
-              {priceBad ? <p className="mt-0.5 text-[10px] text-destructive">Enter a price above ₹0</p> : null}
-              {mrpBad ? <p className="mt-0.5 text-[10px] text-destructive">MRP ≥ selling price</p> : null}
-            </div>
 
-            {/* Right column: quick-pick chips + qty + unit dropdown */}
-            <div>
-              <div className="sm:hidden">
-                <CellLabel>Pack size</CellLabel>
-              </div>
-              {sizeChips.length > 0 ? (
-                <div className="mb-1 flex flex-wrap gap-1">
-                  {sizeChips.map((spec) => {
-                    const parsed = parsePackSpec(spec);
-                    const active = Boolean(
-                      parsed && row.unit === parsed.netUnit && Number(row.qty) === parsed.netQty,
-                    );
-                    return (
+                <div className="min-w-0">
+                  <CellLabel>MRP ₹</CellLabel>
+                  {row.sameAsPrice ? (
+                    <button
+                      type="button"
+                      onClick={() => update(i, { sameAsPrice: false })}
+                      className="flex h-9 w-full items-center justify-center rounded-lg border border-dashed border-border text-xs font-semibold text-muted-foreground hover:border-foreground hover:text-foreground"
+                    >
+                      + Add MRP
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={row.mrp}
+                        onChange={(e) => update(i, { mrp: e.target.value })}
+                        placeholder="MRP ₹"
+                        aria-label={`MRP ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                        className={cn(inputCls, "flex-1", mrpBad && "border-destructive")}
+                      />
                       <button
-                        key={spec}
                         type="button"
-                        onClick={() =>
-                          parsed && update(i, { qty: String(parsed.netQty), unit: parsed.netUnit })
-                        }
-                        className={cn(
-                          "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
-                          active
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border bg-card text-foreground",
-                        )}
+                        onClick={() => update(i, { sameAsPrice: true, mrp: "" })}
+                        aria-label="MRP same as selling price"
+                        className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
                       >
-                        {spec}
+                        ✕
                       </button>
-                    );
-                  })}
+                    </div>
+                  )}
+                  {mrpBad ? <p className="mt-1 text-[10px] text-destructive">MRP ≥ selling price</p> : null}
                 </div>
-              ) : null}
-              <div className="flex gap-1">
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  value={row.qty}
-                  onChange={(e) => update(i, { qty: e.target.value })}
-                  placeholder="Qty"
-                  aria-label={`Pack quantity${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                  className={cn(inputCls, "w-16", sizeBad && "border-destructive")}
-                />
-                <select
-                  value={row.unit}
-                  onChange={(e) => update(i, { unit: e.target.value as NetUnit | "" })}
-                  aria-label={`Pack unit${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                  className={cn(inputCls, sizeBad && "border-destructive")}
-                >
-                  <option value="">Unit…</option>
-                  {(unitOptions.includes((row.unit || "") as NetUnit) || !row.unit
-                    ? unitOptions
-                    : [row.unit, ...unitOptions]
-                  ).map((u) => (
-                    <option key={u} value={u}>
-                      {formatNetUnitLabel(u)}
-                    </option>
-                  ))}
-                </select>
               </div>
-              {shopperLabel ? (
-                <p className="mt-0.5 text-[10px] text-muted-foreground">Shoppers see: {shopperLabel}</p>
-              ) : null}
-              {sizeBad ? (
-                <p className="mt-0.5 text-[10px] text-destructive">Pick a quantity and unit</p>
-              ) : null}
-            </div>
 
-            {showStock ? (
-              <div>
-                <div className="sm:hidden">
-                  <CellLabel>In stock</CellLabel>
-                </div>
-                <label className="flex h-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-card">
+              {/* Row 2 on mobile — full-width pack size; third column from md */}
+              <div className="min-w-0">
+                <CellLabel>Pack size</CellLabel>
+                {sizeChips.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {sizeChips.map((spec) => {
+                      const parsed = parsePackSpec(spec);
+                      const active = Boolean(
+                        parsed && row.unit === parsed.netUnit && Number(row.qty) === parsed.netQty,
+                      );
+                      return (
+                        <button
+                          key={spec}
+                          type="button"
+                          onClick={() =>
+                            parsed && update(i, { qty: String(parsed.netQty), unit: parsed.netUnit })
+                          }
+                          className={cn(
+                            "rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                            active
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-card text-foreground",
+                          )}
+                        >
+                          {spec}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <div className="flex gap-2">
                   <input
-                    type="checkbox"
-                    checked={row.inStock}
-                    onChange={(e) => update(i, { inStock: e.target.checked })}
-                    aria-label={`In stock${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                    className="h-4 w-4 accent-foreground"
+                    type="number"
+                    inputMode="decimal"
+                    value={row.qty}
+                    onChange={(e) => update(i, { qty: e.target.value })}
+                    placeholder="Qty"
+                    aria-label={`Pack quantity${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                    className={cn(inputCls, "w-24 shrink-0", sizeBad && "border-destructive")}
                   />
-                </label>
+                  <select
+                    value={row.unit}
+                    onChange={(e) => update(i, { unit: e.target.value as NetUnit | "" })}
+                    aria-label={`Pack unit${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                    className={cn(inputCls, "min-w-0 flex-1", sizeBad && "border-destructive")}
+                  >
+                    <option value="">Unit…</option>
+                    {(unitOptions.includes((row.unit || "") as NetUnit) || !row.unit
+                      ? unitOptions
+                      : [row.unit, ...unitOptions]
+                    ).map((u) => (
+                      <option key={u} value={u}>
+                        {formatNetUnitLabel(u)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {sizeBad ? <p className="mt-1 text-[10px] text-destructive">Pick a quantity and unit</p> : null}
               </div>
-            ) : null}
-
-            <div className="flex justify-end">
-              {removable && i > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onChange(rows.filter((_, j) => j !== i))}
-                  aria-label={`Remove pack ${i + 1}`}
-                  className="h-7 w-7 rounded-lg border border-border text-sm font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
-                >
-                  ×
-                </button>
-              ) : null}
             </div>
           </div>
         );
