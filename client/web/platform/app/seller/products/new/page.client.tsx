@@ -165,7 +165,6 @@ export function ProductFormView({
   const [descriptionTa, setDescriptionTa] = useState("");
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
-  const [brand, setBrand] = useState("");
   const [unit, setUnit] = useState("1 unit");
   const [image, setImage] = useState<string | null>(null);
   const [isVeg, setIsVeg] = useState(true);
@@ -197,7 +196,6 @@ export function ProductFormView({
     setTaxonomyName(sourceProduct.category ?? "");
     setName(sourceProduct.name);
     setDescription(sourceProduct.description ?? "");
-    setBrand(sourceProduct.brand ?? "");
     setPackRows([
       {
         qty: sourceProduct.netQty ? String(sourceProduct.netQty) : "",
@@ -330,7 +328,6 @@ export function ProductFormView({
         unit: derivedUnit || unit,
         pricePaisa,
         mrpPaisa,
-        brand: brand.trim(),
         ...(mainPackType
           ? { packType: mainPackType, netQty: Number(mainRow.qty), netUnit: (mainRow.unit || "piece") as NetUnit }
           : {}),
@@ -478,7 +475,6 @@ export function ProductFormView({
                 required
                 error={showErrors && name.trim().length <= 2 ? "At least 3 characters" : null}
               />
-              <TextField label="Brand" value={brand} onChange={setBrand} placeholder="e.g. Clinique" />
             </div>
             <div>
               <TamilSuggestions

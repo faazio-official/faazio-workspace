@@ -24,7 +24,6 @@ export interface CatalogEntry {
   searchTokens: string[];
   price: number;
   originalPrice?: number;
-  brand?: string;
   packType?: string;
   netQty?: number;
   netUnit?: string;
@@ -83,7 +82,6 @@ function fromProduct(p: Product): CatalogEntry {
     searchTokens: tokenize(p.name, p.desc, p.category, p.shop),
     price: p.price,
     originalPrice: p.originalPrice,
-    brand: p.brand,
     packType: p.packType,
     netQty: p.netQty,
     netUnit: p.netUnit,

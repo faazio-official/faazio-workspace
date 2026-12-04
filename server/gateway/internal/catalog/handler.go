@@ -181,7 +181,6 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		IsVeg              *bool     `json:"isVeg"`
 		IsPrescription     *bool     `json:"isPrescription"`
 		Mrp                *int64    `json:"mrp"`
-		Brand              *string   `json:"brand"`
 		PackType           *string   `json:"packType"`
 		NetQty             *float64  `json:"netQty"`
 		NetUnit            *string   `json:"netUnit"`
@@ -207,14 +206,6 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "mrp must be greater than or equal to the selling price")
 			return
 		}
-	}
-	if body.Brand != nil {
-		brand := strings.TrimSpace(*body.Brand)
-		if len(brand) > 120 {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "brand is too long")
-			return
-		}
-		body.Brand = &brand
 	}
 	if body.PackType != nil {
 		packType := strings.TrimSpace(*body.PackType)
@@ -321,7 +312,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		NameTA: body.NameTA, DescriptionTA: body.DescriptionTA,
 		TaxonomyCategoryID: body.TaxonomyCategoryID,
 		IsVeg:              body.IsVeg, IsPrescription: body.IsPrescription,
-		Mrp: body.Mrp, Brand: body.Brand, PackType: body.PackType, NetQty: body.NetQty,
+		Mrp: body.Mrp, PackType: body.PackType, NetQty: body.NetQty,
 		NetUnit: body.NetUnit, GalleryKeys: body.GalleryKeys,
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
 	})
@@ -653,7 +644,6 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		DescriptionTA      string         `json:"descriptionTa"`
 		Price              int64          `json:"price"`
 		Mrp                *int64         `json:"mrp"`
-		Brand              string         `json:"brand"`
 		PackType           string         `json:"packType"`
 		NetQty             *float64       `json:"netQty"`
 		NetUnit            string         `json:"netUnit"`
@@ -697,11 +687,6 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Mrp != nil && (*body.Mrp < 0 || *body.Mrp > 10_000_000 || *body.Mrp < body.Price) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "mrp must be greater than or equal to the selling price")
-		return
-	}
-	body.Brand = strings.TrimSpace(body.Brand)
-	if len(body.Brand) > 120 {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "brand is too long")
 		return
 	}
 	body.PackType = strings.TrimSpace(body.PackType)
@@ -799,7 +784,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	p, found, err := h.repo.CreateProduct(r.Context(), sellerID, district, ProductCreateInput{
 		StoreID: storeID, Name: name, Category: category, TaxonomyCategoryID: taxonomyCategoryID, Desc: desc,
 		NameTA: nameTA, DescTA: descTA,
-		Price: body.Price, Mrp: body.Mrp, Brand: body.Brand,
+		Price: body.Price, Mrp: body.Mrp,
 		PackType: body.PackType, NetQty: body.NetQty, NetUnit: body.NetUnit,
 		GalleryKeys:    body.GalleryKeys,
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
@@ -856,7 +841,7 @@ func (h *Handler) sellerInventory(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "productId")
 	var body struct {
-		InStock    *bool `json:"inStock"`
+		InStock    *bool  `json:"inStock"`
 		EtaMinutes *int64 `json:"etaMinutes"`
 		// Batch/expiry (0123). A present empty string clears the lot; an absent field leaves it.
 		BatchNo    *string `json:"batchNo"`

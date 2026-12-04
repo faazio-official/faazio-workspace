@@ -12,7 +12,7 @@
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
    `catalog.products.taxonomy_category_id`, never from the free-text `catalog.products.category` label.
-2. Seller fills name, brand, description and one cover photo. Two optional Tamil fields — **Name (Tamil)** and
+2. Seller fills name, description and one cover photo. Two optional Tamil fields — **Name (Tamil)** and
    **Description (Tamil)** — accept the Tamil display copy and validate with `tamilFieldError`
    (`src/lib/tamil.ts`): Tamil letters, digits and light punctuation only; blank means "not translated".
    A non-Tamil character blocks Save; the gateway re-validates with `locale.IsTamilText`.
@@ -55,7 +55,7 @@
 3. The single cover photo uses the media pipeline (`POST /media/upload-url` → R2 `PUT` →
    `POST /media/confirm`); that one image is the product's cover in the customer app.
 4. Save calls `createProduct(input)` (`POST /seller/products`) with `taxonomyCategoryId`, `mrp`,
-   `brand`, `packType`/`netQty`/`netUnit`, the cover `imageUrl` and `attributes` (legal-metrology JSONB); a
+   `packType`/`netQty`/`netUnit`, the cover `imageUrl` and `attributes` (legal-metrology JSONB); a
    filled Tamil field is sent as `nameTa`/`descriptionTa`, an empty one is omitted — and the gateway
    then words an omitted/blank `name_ta` itself with `translit.Tamil(name)`, merging it plus its
    phonetic aliases into `phonetic_aliases` so Tamil voice search still matches the listing. "Add another
@@ -105,7 +105,7 @@
 
 - `POST /seller/products` → `catalog.products` (`category` = GST label, `taxonomy_category_id` =
   validated active leaf, `search_tokens` enriched with the leaf's `search_query`,
-  `name_ta`/`desc_text_ta` = display-only Tamil copy, `mrp_paisa`, `brand`, `pack_type`/`net_qty`/
+  `name_ta`/`desc_text_ta` = display-only Tamil copy, `mrp_paisa`, `pack_type`/`net_qty`/
   `net_unit`, derived `unit`, `gallery_keys`, variant columns, `attributes`), `inventory.stock`.
   Gallery keys are media-registry validated (PUBLIC/ACTIVE/owned). Translations are never folded into
   `search_tokens`; search stays English.

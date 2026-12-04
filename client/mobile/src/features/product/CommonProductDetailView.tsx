@@ -203,13 +203,8 @@ export default function CommonProductDetailView({
   }, [product?.image]);
 
   const attributes = product?.attributes as
-    | { brand?: unknown; highlights?: unknown; ingredients?: unknown; saltComposition?: unknown; legalMetrology?: unknown }
+    | { highlights?: unknown; ingredients?: unknown; saltComposition?: unknown; legalMetrology?: unknown }
     | undefined;
-  const brand =
-    product?.brand ||
-    (typeof attributes?.brand === 'string' ? attributes.brand : undefined) ||
-    product?.shop ||
-    '';
   const highlights = Array.isArray(attributes?.highlights)
     ? (attributes.highlights as unknown[]).filter((v): v is string => typeof v === 'string')
     : [];
@@ -519,7 +514,6 @@ export default function CommonProductDetailView({
         <SurfaceCard style={styles.sectionGap}>
           <View style={styles.titleRow}>
             <View style={styles.titleBlock}>
-              {brand ? <AppText style={styles.brandText} numberOfLines={1}>{brand}</AppText> : null}
               <AppText style={styles.titleText} numberOfLines={2}>{displayName}</AppText>
             </View>
             {product.isVeg !== undefined ? <VegMark isVeg={product.isVeg !== false} /> : null}
@@ -1010,7 +1004,6 @@ const styles = StyleSheet.create({
   sectionGap: { marginHorizontal: hs(12), marginTop: SPACE.BLOCK },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
   titleBlock: { flex: 1 },
-  brandText: { fontSize: ms(13), color: neutral.inkMuted, fontWeight: '600', marginBottom: vs(2) },
   titleText: { fontSize: ms(20), fontWeight: '600', color: neutral.ink, lineHeight: ms(26) },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(10), gap: hs(8) },
   ratingPill: { backgroundColor: semantic.success, borderRadius: ms(6), paddingVertical: vs(3), paddingHorizontal: hs(8), flexDirection: 'row', alignItems: 'center', gap: 3 },

@@ -199,7 +199,6 @@ export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
     unit: raw.unit ?? "",
     pricePaisa: toPaisa(raw.price),
     ...(raw.mrp !== undefined && raw.mrp > 0 ? { mrpPaisa: toPaisa(raw.mrp) } : {}),
-    ...(raw.brand ? { brand: raw.brand } : {}),
     ...(raw.packType ? { packType: raw.packType } : {}),
     ...(typeof raw.netQty === "number" ? { netQty: raw.netQty } : {}),
     ...(raw.netUnit ? { netUnit: raw.netUnit } : {}),

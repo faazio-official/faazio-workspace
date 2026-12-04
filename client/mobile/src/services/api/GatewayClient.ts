@@ -204,7 +204,6 @@ export interface CreateProductInput {
   price: number;
   /** Seller-declared list price (MRP) in whole rupees; >= price. */
   mrp?: number;
-  brand?: string;
   packType?: string;
   netQty?: number;
   netUnit?: string;
@@ -1237,7 +1236,6 @@ export class GatewayClient {
             description: input.description,
             price: Math.round(input.price),
             mrp: input.mrp !== undefined ? Math.round(input.mrp) : undefined,
-            brand: input.brand,
             packType: input.packType,
             netQty: input.netQty,
             netUnit: input.netUnit,

@@ -217,7 +217,6 @@ CREATE TABLE catalog.products (
 | `desc_text_ta` | TEXT | var | Tamil display description (`0107`); `''` when untranslated. Detail reads only; list/search reads send `''`. Folded into `search_vec` at weight B (`0108`) | — |
 | `badge`/`shop`/`unit` | TEXT | var | display; `unit` is the derived display string (0137) | — |
 | `mrp_paisa` | INT8 | 8 | seller-declared list price (`0137`); a strike-through renders only when `mrp_paisa > price_paisa`. Go validates `mrp >= price` on auth writes; legacy rows may be null | partial |
-| `brand` | TEXT | var | actual product brand above the PDP title (`0137`); empty → store name, never the platform name | — |
 | `pack_type` / `net_qty` / `net_unit` | TEXT / NUMERIC / TEXT | var | structured pack size (`0137`); the gateway derives `unit` from these. KG/G/L/ML/PIECE lock their net unit | — |
 
 > **Pack-size coverage (live DB, 26 Nov 2026):** `0144_backfill_product_units.sql` populated every

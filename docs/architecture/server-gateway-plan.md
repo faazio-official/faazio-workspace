@@ -99,7 +99,7 @@ caller) and are event-purged on store live toggle and product edit/status change
   them via `PUT /seller/inventory/{productId}` (qty + ETA) and `PUT /seller/pricing/{productId}`
   (selling price + optional MRP; `0137` restored `catalog.products.mrp_paisa` after `0079`), and edits
   descriptive fields via `PUT /seller/products/{id}` (name/description/category/isVeg/isPrescription,
-  plus `mrp`, `brand`, `packType`/`netQty`/`netUnit`, `galleryKeys`, variant group/label and
+  plus `mrp`, `packType`/`netQty`/`netUnit`, `galleryKeys`, variant group/label and
   `attributes`; re-tokenizes search), all seller-scoped and audit-logged. Create/edit validate every
   gallery key against the media registry (PUBLIC + ACTIVE + owned), lock the net unit for KG/G/L/ML/
   PIECE, derive the legacy `unit` display string server-side, and `mrp >= price`. Both create and edit also accept the optional display-only Tamil

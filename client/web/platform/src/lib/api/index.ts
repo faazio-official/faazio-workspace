@@ -1116,7 +1116,6 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
       // Gateway speaks whole rupees; the DB stores paisa.
       price: toRupees(dto.pricePaisa),
       mrp: dto.mrpPaisa !== undefined ? toRupees(dto.mrpPaisa) : undefined,
-      brand: dto.brand?.trim() || undefined,
       packType: dto.packType,
       netQty: dto.netQty,
       netUnit: dto.netUnit,
@@ -1193,7 +1192,6 @@ export function updateProduct(productId: string, patch: Partial<ProductRecord>):
     isVeg?: boolean;
     isPrescription?: boolean;
     mrp?: number;
-    brand?: string;
     packType?: ProductRecord["packType"];
     netQty?: number;
     netUnit?: ProductRecord["netUnit"];
@@ -1211,7 +1209,6 @@ export function updateProduct(productId: string, patch: Partial<ProductRecord>):
   if (patch.isVeg !== undefined) body.isVeg = patch.isVeg;
   if (patch.isPrescription !== undefined) body.isPrescription = patch.isPrescription;
   if (patch.mrpPaisa !== undefined) body.mrp = toRupees(patch.mrpPaisa);
-  if (patch.brand !== undefined) body.brand = patch.brand;
   if (patch.packType !== undefined) body.packType = patch.packType;
   if (patch.netQty !== undefined) body.netQty = patch.netQty;
   if (patch.netUnit !== undefined) body.netUnit = patch.netUnit;
@@ -1445,7 +1442,6 @@ export interface SellerConsoleRow {
   descriptionTa?: string;
   unit?: string;
   mrp?: number;
-  brand?: string;
   packType?: ProductRecord["packType"];
   netQty?: number;
   netUnit?: ProductRecord["netUnit"];

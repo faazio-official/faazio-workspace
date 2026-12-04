@@ -58,7 +58,6 @@ function EditProduct() {
   const [descriptionTa, setDescriptionTa] = useState(product?.descriptionTa ?? "");
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
-  const [brand, setBrand] = useState(product?.brand ?? "");
   const [packRows, setPackRows] = useState<PackRowValue[]>([
     {
       qty: product?.netQty ? String(product.netQty) : "",
@@ -160,7 +159,6 @@ function EditProduct() {
             placeholder="Fills in as you type the English name"
           />
           {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
-          <TextField label="Brand" value={brand} onChange={setBrand} />
           <TextField label="Description" value={description} onChange={setDescription} />
           <TextField label="Description (Tamil)" lang="ta" value={descriptionTa} onChange={setDescriptionTa} placeholder="தமிழில் மட்டும்" />
           {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
@@ -229,7 +227,6 @@ function EditProduct() {
               description: description.trim(),
               nameTa: nameTa.trim(),
               descriptionTa: descriptionTa.trim(),
-              brand: brand.trim(),
               ...(packType
                 ? { packType, netQty: Number(mainRow.qty), netUnit: (mainRow.unit || "piece") as NetUnit }
                 : {}),

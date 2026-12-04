@@ -47,7 +47,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        (coalesce(p.in_stock, true) and s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, coalesce(p.in_stock, true) as in_stock, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
-       p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
+       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
         p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
         coalesce(d.open_time, ''), coalesce(d.close_time, ''),
        exists (select 1 from catalog.products v
@@ -75,7 +75,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        (coalesce(p.in_stock, true) and s.available and (s.expiry_date is null or s.expiry_date >= current_date)) as available, coalesce(p.in_stock, true) as in_stock, s.price_paisa, s.eta, s.is_prescription,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
-       p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
+       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
        exists (select 1 from catalog.products v
@@ -148,7 +148,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		           sin(radians($1)) * sin(radians(d.latitude)) +
 		           cos(radians($1)) * cos(radians(d.latitude)) * cos(radians(d.longitude) - radians($2))
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
-		       p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
+		       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
 		       null::text[] as gallery_keys, p.is_prescription, ''::text as variant_group_id,
        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
        exists (select 1 from catalog.products v
@@ -399,7 +399,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			reviewsCount           *int64
 			attrsRaw               []byte
 			badge, shop, unit      *string
-			brand, packType        string
+			packType               string
 			netQty                 *float64
 			netUnit                string
 			galleryKeys            []string
@@ -422,7 +422,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&p.Emoji, &p.Image, &imageKey, &p.Desc, &badge, &shop, &p.StoreID, &unit, &attrsRaw,
 			&sAvail, &sInStock, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
-			&mrpPaisa, &brand, &packType, &netQty, &netUnit,
+			&mrpPaisa, &packType, &netQty, &netUnit,
 			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 		); err != nil {
@@ -442,7 +442,6 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		p.Badge = deref(badge)
 		p.Shop = deref(shop)
 		p.Unit = deref(unit)
-		p.Brand = brand
 		p.PackType = packType
 		p.NetQty = netQty
 		p.NetUnit = netUnit
@@ -714,7 +713,6 @@ type SellerProduct struct {
 	StoreID            string         `json:"storeId,omitempty"`
 	Price              int64          `json:"price"`         // rupees
 	Mrp                int64          `json:"mrp,omitempty"` // rupees; 0 = no declared list price
-	Brand              string         `json:"brand,omitempty"`
 	PackType           string         `json:"packType,omitempty"`
 	NetQty             *float64       `json:"netQty,omitempty"`
 	NetUnit            string         `json:"netUnit,omitempty"`
@@ -734,20 +732,20 @@ type SellerProduct struct {
 	GSTRatePct     int      `json:"gstRatePct,omitempty"`
 	AllowedUnits   []string `json:"allowedUnits,omitempty"`
 	PackSizeSpecs  []string `json:"packSizeSpecs,omitempty"`
-	Description        string         `json:"description,omitempty"`
-	NameTA             string         `json:"nameTa,omitempty"`
-	DescriptionTA      string         `json:"descriptionTa,omitempty"`
-	Unit               string         `json:"unit,omitempty"`
-	Emoji              string         `json:"emoji,omitempty"`
-	ImageURL           string         `json:"imageUrl,omitempty"`
-	ImageKey           string         `json:"imageKey,omitempty"`
-	IsVeg              *bool          `json:"isVeg,omitempty"`
-	IsPrescription     bool           `json:"isPrescription"`
+	Description    string   `json:"description,omitempty"`
+	NameTA         string   `json:"nameTa,omitempty"`
+	DescriptionTA  string   `json:"descriptionTa,omitempty"`
+	Unit           string   `json:"unit,omitempty"`
+	Emoji          string   `json:"emoji,omitempty"`
+	ImageURL       string   `json:"imageUrl,omitempty"`
+	ImageKey       string   `json:"imageKey,omitempty"`
+	IsVeg          *bool    `json:"isVeg,omitempty"`
+	IsPrescription bool     `json:"isPrescription"`
 	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock). The
 	// numeric stock counts it replaced are gone (0187).
-	InStock            bool           `json:"inStock"`
-	Available          bool           `json:"available"`
-	Eta                string         `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
+	InStock   bool   `json:"inStock"`
+	Available bool   `json:"available"`
+	Eta       string `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
 	// BatchNo/ExpiryDate are the regulated/perishable lot (0123). Empty when the SKU carries none;
 	// a past expiry makes Available false on every read.
 	BatchNo    string `json:"batchNo,omitempty"`
@@ -775,7 +773,7 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce(s.eta, ''), coalesce(s.batch_no, ''), s.expiry_date,
        coalesce(p.review_reason, ''), p.updated_at, p.deleted_at, coalesce(p.delete_reason, ''),
        coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
-       p.mrp_paisa, coalesce(p.brand,''), coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
+       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        p.gallery_keys, coalesce(p.variant_group_id,''), coalesce(p.variant_label,''), coalesce(p.variant_order,0),
        p.attributes, coalesce(p.taxonomy_category_id,''),
        coalesce(t.parent_id,''), coalesce(t.parent_name,''),
@@ -864,7 +862,6 @@ type ProductCreateInput struct {
 	DescTA             string
 	Price              int64  // rupees
 	Mrp                *int64 // rupees; nil means "same as price"
-	Brand              string
 	PackType           string
 	NetQty             *float64
 	NetUnit            string
@@ -902,7 +899,7 @@ type ProductOption struct {
 	Price        int64
 	Mrp          *int64
 	// InStock is the seller's In stock / Out of stock toggle on the option row (nil = true).
-	InStock      *bool
+	InStock *bool
 }
 
 // newVariantGroupID returns a random group id shared by every option of one created product.
@@ -920,14 +917,14 @@ var ErrInvalidTaxonomy = errors.New("catalog: invalid taxonomy category")
 // vendor search query, its parent root (for the drill-in grouping and the portal summary card),
 // the mandatory GST rate and the leaf's pack vocabulary (0186).
 type taxonomyLeafInfo struct {
-	ID             string
-	Name           string
-	Query          string
-	ParentID       string
-	ParentName     string
-	GSTRatePct     int
-	AllowedUnits   []string
-	PackSizeSpecs  []string
+	ID            string
+	Name          string
+	Query         string
+	ParentID      string
+	ParentName    string
+	GSTRatePct    int
+	AllowedUnits  []string
+	PackSizeSpecs []string
 }
 
 // taxonomyLeaf resolves an active leaf category for the app. A top-level/non-leaf id is rejected:
@@ -1133,18 +1130,18 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			  (id, app, category, name, search_tokens, price_paisa, rating, reviews_count,
 			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
-			   mrp_paisa, brand, pack_type, net_qty, net_unit, gallery_keys,
+			   mrp_paisa, pack_type, net_qty, net_unit, gallery_keys,
 			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 			rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
 			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
 			strings.TrimSpace(e.Desc), optUnit, storeID, e.IsPrescription, e.IsVeg,
 			attrJSON, taxonomyPtr, nameTA, descTA,
-			mrpRupees*100, strings.TrimSpace(e.Brand), nullIfEmpty(packType), opt.NetQty,
+			mrpRupees*100, nullIfEmpty(packType), opt.NetQty,
 			nullIfEmpty(netUnit), galleryKeys,
 			nullIfEmpty(groupID), nullIfEmpty(label), order,
 			translit.Aliases(name, nameTA), inStock); err != nil {
@@ -1209,7 +1206,7 @@ func newProductID(app string) string {
 // ProductEdit is the seller price/stock/image edit payload (money in whole rupees; nil = leave
 // unchanged). ImageKey/ImageAssetID link a confirmed media asset; a pointer to "" clears the image.
 type ProductEdit struct {
-	Price              *int64
+	Price *int64
 	// InStock flips the seller's In stock / Out of stock toggle (nil = leave unchanged). The numeric
 	// stock counts it replaced are gone (0187).
 	InStock            *bool
@@ -1227,7 +1224,6 @@ type ProductEdit struct {
 	IsPrescription     *bool
 	// Rich PDP attributes (0137). Nil = leave unchanged; a pointer to "" clears a text column.
 	Mrp            *int64 // rupees
-	Brand          *string
 	PackType       *string
 	NetQty         *float64
 	NetUnit        *string
@@ -1366,14 +1362,6 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			update catalog.products
 			   set mrp_paisa = case when $2 <= 0 then null else $2 end
 			 where id = $1`, id, *e.Mrp*100); err != nil {
-			return SellerProduct{}, false, err
-		}
-	}
-	if e.Brand != nil {
-		if _, err := tx.Exec(ctx, `
-			update catalog.products
-			   set brand = nullif($2, '')
-			 where id = $1`, id, strings.TrimSpace(*e.Brand)); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -1711,7 +1699,7 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		&p.IsVeg, &p.IsPrescription, &p.InStock, &p.Available, &p.Eta, &p.BatchNo,
 		&expiry, &p.ReviewReason, &updatedAt, &deletedAt, &p.DeleteReason,
 		&p.NameTA, &p.DescriptionTA,
-		&mrpPaisa, &p.Brand, &p.PackType, &p.NetQty, &p.NetUnit,
+		&mrpPaisa, &p.PackType, &p.NetQty, &p.NetUnit,
 		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
 		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs); err != nil {
 		return SellerProduct{}, err

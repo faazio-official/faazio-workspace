@@ -252,7 +252,6 @@ function ProductRow({ product }: { product: ProductRecord }) {
               </span>
             </div>
             <p className="min-w-0 truncate text-[11px] text-muted-foreground">
-              {product.brand ? `${product.brand} · ` : ""}
               {product.category} · {product.productId}
             </p>
             <div className="mt-1 flex min-w-0 items-center gap-2 text-xs">

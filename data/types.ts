@@ -28,8 +28,6 @@ export interface Product {
   unit?: string;
   /** Pre-discount / list price, if the item is on offer. Mirrors the backend MRP field. */
   originalPrice?: number;
-  /** Actual product brand (0137). Empty → fall back to the store name, never the platform name. */
-  brand?: string;
   /** Structured pack size (0137); `unit` remains the derived display string. */
   packType?: string;
   netQty?: number;

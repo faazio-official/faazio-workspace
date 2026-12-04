@@ -124,12 +124,10 @@ type Product struct {
 	Gallery []string `json:"gallery,omitempty"`
 	Desc    string   `json:"desc"`
 	// Tamil display copy (0107). Empty means "not translated" → the app falls back to English.
-	NameTA string `json:"nameTa,omitempty"`
-	DescTA string `json:"descTa,omitempty"`
-	Badge  string `json:"badge,omitempty"`
-	Shop   string `json:"shop,omitempty"`
-	// Brand is the actual product brand (0137). Empty → the app falls back to the store name.
-	Brand   string `json:"brand,omitempty"`
+	NameTA  string `json:"nameTa,omitempty"`
+	DescTA  string `json:"descTa,omitempty"`
+	Badge   string `json:"badge,omitempty"`
+	Shop    string `json:"shop,omitempty"`
 	StoreID string `json:"storeId,omitempty"`
 	// Store hours (0155): the selling store's IST open/close window, mirrored onto every product row
 	// so card surfaces can grey a closed shop's dish and disable its Add without a per-card store

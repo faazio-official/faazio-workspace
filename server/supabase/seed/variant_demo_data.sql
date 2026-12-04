@@ -24,13 +24,13 @@ update catalog.products
 
 insert into catalog.products (
   id, app, category, name, price_paisa, mrp_paisa, rating, reviews_count, emoji, image_url,
-  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg, brand,
+  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg,
   pack_type, net_qty, net_unit, variant_group_id, variant_label, variant_order,
   search_tokens, taxonomy_category_id
 )
 select v.id, p.app, p.category, v.name, v.price_paisa, v.mrp_paisa, p.rating, p.reviews_count,
        p.emoji, p.image_url, p.image_key, p.desc_text, p.shop, v.unit, p.store_id, 'ACTIVE',
-       p.is_prescription, p.is_veg, p.brand, v.pack_type, v.net_qty, v.net_unit,
+       p.is_prescription, p.is_veg, v.pack_type, v.net_qty, v.net_unit,
        'vg-mart-store-g1-milk', v.variant_label, v.variant_order,
        p.search_tokens || v.extra_tokens, p.taxonomy_category_id
   from catalog.products p
@@ -55,13 +55,13 @@ update catalog.products
 
 insert into catalog.products (
   id, app, category, name, price_paisa, mrp_paisa, rating, reviews_count, emoji, image_url,
-  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg, brand,
+  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg,
   pack_type, net_qty, net_unit, variant_group_id, variant_label, variant_order,
   search_tokens, taxonomy_category_id
 )
 select v.id, p.app, p.category, v.name, v.price_paisa, v.mrp_paisa, p.rating, p.reviews_count,
        p.emoji, p.image_url, p.image_key, p.desc_text, p.shop, v.unit, p.store_id, 'ACTIVE',
-       p.is_prescription, p.is_veg, p.brand, v.pack_type, v.net_qty, v.net_unit,
+       p.is_prescription, p.is_veg, v.pack_type, v.net_qty, v.net_unit,
        'vg-food-store-f1-biryani', v.variant_label, v.variant_order,
        p.search_tokens || v.extra_tokens, p.taxonomy_category_id
   from catalog.products p
@@ -90,13 +90,13 @@ update catalog.products
 
 insert into catalog.products (
   id, app, category, name, price_paisa, mrp_paisa, rating, reviews_count, emoji, image_url,
-  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg, brand,
+  image_key, desc_text, shop, unit, store_id, status, is_prescription, is_veg,
   pack_type, net_qty, net_unit, variant_group_id, variant_label, variant_order,
   search_tokens, taxonomy_category_id
 )
 select 'ph-f1-box', p.app, p.category, 'Paracetamol 500mg (Box of 10 Strips)', 42000, 45000,
        p.rating, p.reviews_count, p.emoji, p.image_url, p.image_key, p.desc_text, p.shop,
-       'Box of 10', p.store_id, 'ACTIVE', p.is_prescription, p.is_veg, p.brand,
+       'Box of 10', p.store_id, 'ACTIVE', p.is_prescription, p.is_veg,
        'BOX', 10, 'pack', 'vg-pharma-store-p2-paracetamol', '1 box (10 strips)', 2,
        p.search_tokens || array['box', '10', 'strips']::text[], p.taxonomy_category_id
   from catalog.products p
