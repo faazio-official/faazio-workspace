@@ -35,9 +35,19 @@ export interface PortalTokenPayload {
   user: PortalUserPayload;
 }
 
-/** Gateway origin without a trailing slash. */
+/** Gateway origin only; invalid values fail closed so a path prefix cannot turn routes into 404s. */
 export function gatewayBase(): string {
-  return process.env["NEXT_PUBLIC_GATEWAY_URL"]?.replace(/\/+$/, "") ?? "";
+  const configured = process.env["NEXT_PUBLIC_GATEWAY_URL"]?.trim() ?? "";
+  if (!configured) return "";
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return "";
+    if (parsed.pathname !== "/" && parsed.pathname !== "") return "";
+    return parsed.origin;
+  } catch {
+    return "";
+  }
 }
 
 function cookieOptions(maxAge: number, persist: boolean): {

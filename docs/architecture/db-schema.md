@@ -723,9 +723,7 @@ the Food home no longer exposes a **Pre-order** filter chip.
  as `drugLicenseNumber` for PHARMA rows, alongside `fssaiNumber` for FOOD, so the app can show the
  shop's licence on its profile). A shop may also override the account
  payout account with `bank_name`/`bank_account_number` (masked tail only)/`bank_ifsc`/
- `bank_beneficiary_name` (0083, empty = fall back to `sellers.bank_accounts`). One seller ACCOUNT owns
- exactly one vendor (0149: `stores_one_per_seller_uniq` on `directory.stores(seller_id)`); the earlier
- multi-brand model (0068/0069) is retired. `catalog.products.seller_id` and `directory.menus.seller_id`
+ `bank_beneficiary_name` (0083, empty = fall back to `sellers.bank_accounts`). Since `0192` an account may own **several** shops — one per Mart root category it registered: each shop carries `seller_category_id` + `seller_subcategory_id` (the leaf must be a child of that root), a trigger rejects a MART shop whose root is not an active `parent_id IS NULL` MART row or whose leaf is not one of its children, indexes `stores_seller_category_idx`/`stores_approval_status_idx`, and the per-shop verdict `approval_status seller_status NOT NULL DEFAULT 'PENDING_REVIEW'` (backfilled `ACTIVE` from the account's status; a shop added later by an `ACTIVE` seller starts `PENDING_REVIEW` and does not disturb the live one). `0192` also drops 0149's `stores_one_per_seller_uniq`, so the earlier one-vendor-per-account rule (0068/0149) is retired. `catalog.products.seller_id` and `directory.menus.seller_id`
  were **dropped** (0070); product
  ownership derives via `store_id`, menu ownership via `venue_id` → the owning store (dining-venue menus
  have no owner). The account is explicitly brand-agnostic: `sellers.sellers.category`,
@@ -1854,7 +1852,7 @@ R2 unset). Key minting: with a hash → `media/{hash:2}/{hash}.{ext}` (content-a
 without → `media/{yyyy}/{mm}/{img_id}.{ext}`.
 
 Config: `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_PUBLIC_BUCKET` /
-`R2_PRIVATE_BUCKET` / `R2_CDN_BASE` (optional custom domain, e.g. `img.faazio.in`) / `PUBLIC_BASE_URL`
+`R2_PRIVATE_BUCKET` / `R2_CDN_BASE` (optional custom domain, `img.faazio.com`) / `PUBLIC_BASE_URL`
 (the gateway's own origin, used for `/assets/{key}` when no CDN domain). Owning contexts link a confirmed
 asset via `imageKey` or `imageAssetId` — `PUT /seller/products/{id}` (catalog), `POST`/`PUT /seller/menus/…`
 (directory), `PUT /seller/stores/{id}/cover` (directory) — resolving ownership through the

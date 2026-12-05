@@ -52,7 +52,7 @@ writes the dropped columns. `@data/*` stays seed input + types only, never a run
 | `cart` | `features/cart` | `addresses.ts`, `coupons.ts`, `pickup-resolver.ts` | `@server` + `@mock` (`coupons.ts` hydrates from `GET /coupons`; `pickup-resolver.ts` is an offline/type shell — `getPickupPointsForItems` is `@unused`, self-pickup reads `GET /pickup-points`) |
 | `account` | `features/profile` | `orders.ts` | `@server` |
 | `directory` / `reviews` (vendor) | `features/profile` (rating form/CTA) + every vendor surface | `directory/vendors.ts`, `food/diningVenues.ts`, `reviews/vendorReviews.ts` | `@server` (fixtures are type seeds) |
-| `home` | `features/home` | `sections.ts`, `rails.ts`, `campaigns.ts`, `demographics.ts`, `instantFeed.ts`, `nearbyOffers.ts`, `filterFeed.ts`, `seeds.ts` | `@server` + `@seed`/`@static` registry (authored rows are offline-shell only; online rails are server-only) |
+| `home` | `features/home` | `sections.ts`, `rails.ts`, `campaigns.ts`, `demographics.ts`, `instantFeed.ts`, `filterFeed.ts`, `seeds.ts` | `@server` + `@seed`/`@static` registry (authored rows are offline-shell only; online rails are server-only) |
 
 > **No dining/table-booking feature exists.** The Food sub-app supports only delivery and pickup
 > fulfillment (`FulfillmentMode = 'DELIVERY' | 'PICKUP'`). `directory.dining_venues` (and the
@@ -140,7 +140,7 @@ wiring order in `docs/architecture/data-layer-sdui.md`.
 | `martProducts` | `MartProduct[]` | `FaMartScreen`; `data/home/filterFeed` (data-internal pool) | `@mock` |
 | `MartProduct.storeId` | `string` (**required**) | Vendor link for campaigns, vendor drill-in, product-detail store section, self-pickup. Every `martProducts` row must set **top-level** `storeId` — enforced by the type; `ts:check` fails otherwise | contract |
 | `martStores` | `StoreProfile[]` | `FaMartScreen` "Local Vendors Near You" rail + vendor drill-in (replaces the retired `MART_LOCAL_VENDORS` mock); also the PDP store-block offline/error fallback (server-first via `GET /store/{id}`). Server-first nearby rail via `getStoresNearby` (fixture only when offline / no fix) | `@mock` → `@server` (offline fallback) |
-| `MART_DEALS` / `dealToProduct` | `MartDeal[]` / `(MartDeal) => Product` | `FaMartScreen` `DealsOfDayRail` — **server-controlled** via the SDUI doc (`martDeals.productIds`, read by `martService.fetchMartFeed` → `getMartFeed`); `dealToProduct` and this fixture are the offline first-paint fallback only. `home/DealsOfDaySection` (Home) still resolves `md-*` through the catalog independently. Rows seeded into `catalog.products`. `MartDeal` gained optional `rating?`/`priceNote?` for the minimal deal card | `@static-editorial` (copy) + `@fallback` → SDUI ids, server-priced |
+| `MART_DEALS` / `dealToProduct` | `MartDeal[]` / `(MartDeal) => Product` | `FaMartScreen` `DealsOfDayRail` — **server-controlled** via the SDUI doc (`martDeals`, read by `martService.fetchMartFeed` → `getMartFeed`); `dealToProduct` only shapes a server row. The `MART_DEALS` fixture array was **removed** (W51) — see `mart/deals.ts` | `@static` (shape helper) → SDUI ids, server-priced |
 > **Mart feed resilience + price parity (W43).** `martService.fetchMartFeed` now degrades each leg
 > independently (per-leg `catch` + a body guard) so a failing `GET /stores`/`GET /sdui/home` renders
 > the remaining rails rather than a stuck skeleton. The Deals + Daily-Essentials rails overlay the
@@ -155,8 +155,8 @@ wiring order in `docs/architecture/data-layer-sdui.md`.
 > offline fallback (via `useVendorProducts`/`useCategoryVendors`). The **hero** (`MART_HERO` paid +
 > `martHero.banners` house fallback), **Deals** (`martDeals.productIds`) and **Daily Essentials**
 > (`martEssentials.productIds`) sections are **server-controlled** through the Mongo SDUI doc
-> (`GET /sdui/mart`) and `ads.campaigns`; the `MART_DEALS` fixture (`@data/mart/deals`) remains a
-> first-paint fallback. The former feature-local `MART_DAILY_ESSENTIALS` fixture
+> (`GET /sdui/mart`) and `ads.campaigns`; `@data/mart/deals` now carries only `dealToProduct`
+> (the `MART_DEALS` array was removed — a first-paint fixture would be a fake fallback). The former feature-local `MART_DAILY_ESSENTIALS` fixture
 > (`features/ecommerce/mocks/martHomeFeed.ts`) was **removed** — the Daily-Essentials rail is
 > server-only and renders empty offline. `campaign` mode (`@data/home/campaigns.ts`) is now
 > **server-owned too (W50)**: the `hotBrandDeals.campaigns[]` SDUI leaf compiles into the anon
@@ -422,8 +422,8 @@ the `GROCERY` member was dropped from `AppBrand` / `CartCategory` / `SubAppId` /
 | `restaurantSpecials` | `RestaurantSpecial[]` | **`@unused`** | `@mock` + `@unused` |
 | `mensPicks` / `womensPicks` / `childrensPicks` / `hairSkinPicks` | `Product[]` | home `MensSection` / `WomensSection` / `ChildrensSection` / `HairSkinCareSection` | `@mock` |
 | `instantFeed` | `Product[]` | data-internal only (`filterFeed`); not directly by screens | `@mock` |
-| `nearbyOffers` | `NearbyOffer[]` | home `NearbyOffersSection` | `@mock` → `@server` (`fetchProductsNearby`, offline/no-fix fallback) |
-| `filterChips` / `filterFeedPools` / `FilterChipId` | typed pools | home `FilterFeedSection` (chips online; pools offline shell only) | `@mock` |
+| `nearbyOffers` | ~~`NearbyOffer[]`~~ **removed** | home `NearbyOffersSection` reads SDUI `nearbyOffers` rows + the district `fetchProductsNearby` read; empty collapses the rail | `@server` only (fixture deleted W51) |
+| `filterChips` / `FilterChipId` | chip labels + accents | home `FilterFeedSection` (rows resolved server-side per chip) | `@static` (presentation only — `filterFeedPools` deleted W51) |
 | `seedCartItems` | `CartItem[]` | **`@unused`** (cart is server-authoritative — `state/cartStore` pulls `inventory.carts`; no client reads this fixture) | `@seed` + `@unused` |
 | `seedFavorites` | `string[]` | Supabase seed generator only (`server/supabase/seed/generate.mjs` inserts them into `favourites.items` for the demo user — 15 ids spanning FOOD, MART, PHARMA, explore & `cat-*` search ids, all resolvable in `catalogIndex`); the mobile `state/favoriteStore` is server-authoritative and reads `GET /favourites` | `@seed` → `@server` |
 | `seedLocation` | `string` | **`@unused`** by mobile | `@seed` + `@unused` |

@@ -12,7 +12,7 @@
 #   PORTAL_JWT_SECRET (openssl rand -base64 48), PORTAL_PEPPER (openssl rand -base64 32) — gateway-native
 #   portal auth (migrations 0032 + 0033); provisioning: docs/RUNBOOKS/PORTAL_AUTH.md,
 #   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-#   R2_CDN_BASE (https://img.faazio.in → CDN-served public images; empty → /assets/{key} 302 via
+#   R2_CDN_BASE (https://img.faazio.com → CDN-served public images; empty → /assets/{key} 302 via
 #   PUBLIC_BASE_URL, default RENDER_EXTERNAL_URL),
 #   CF_ZONE_ID + CF_API_TOKEN (CDN purge worker: LISTEN media_updated → purge_cache; see
 #   docs/architecture/caching-cloudflare-valkey.md §6 — the same pair also enables the

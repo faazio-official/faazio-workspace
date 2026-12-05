@@ -173,6 +173,25 @@ func TestCreateProductHandlerValidation(t *testing.T) {
 	}
 }
 
+func TestCreateProductHandlerOfflineStore(t *testing.T) {
+	pool := testenv.Pool(t)
+	c := testenv.Cache(t)
+	h := handlerRouter(t, pool, c, nil)
+	sellerID, storeID := seedSellerAndStore(t, pool, "TCH")
+	if _, err := pool.Exec(context.Background(), `update directory.stores set is_live=false where id=$1`, storeID); err != nil {
+		t.Fatalf("set store offline: %v", err)
+	}
+
+	body := `{"storeId":"` + storeID + `","name":"N","category":"C","price":10}`
+	rec := call(t, h, http.MethodPost, "/seller/products", body, sellerHeaders(sellerID))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("offline-store status = %d, want 404; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
+		t.Fatalf("offline-store body = %s, want not_found", rec.Body.String())
+	}
+}
+
 func TestCreateProductHandlerAuthZ(t *testing.T) {
 	pool := testenv.Pool(t)
 	c := testenv.Cache(t)

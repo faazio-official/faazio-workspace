@@ -91,6 +91,9 @@ type SubCategoryInput struct {
 	IsActive          *bool  `json:"isActive"`
 	GSTRateCategoryID string `json:"gstRateCategoryId"`
 	GSTRatePct        int    `json:"gstRatePct"`
+	// Pack vocabulary of the leaf (0186) authored in the same sheet. nil leaves the column unchanged.
+	AllowedUnits  *[]string `json:"allowedUnits"`
+	PackSizeSpecs *[]string `json:"packSizeSpecs"`
 }
 
 // Input is a create/update payload.
@@ -117,6 +120,10 @@ type Input struct {
 	// SubCategories are the inline child rows (Option B: each child has its own mandatory GST pick).
 	// nil on update = children unchanged; an array = replace the parent's child set.
 	SubCategories *[]SubCategoryInput `json:"subCategories"`
+	// AllowedUnits / PackSizeSpecs are the leaf's pack vocabulary (0186). nil on update = unchanged;
+	// a non-nil slice replaces that column (an empty slice clears it back to free text).
+	AllowedUnits  *[]string `json:"allowedUnits"`
+	PackSizeSpecs *[]string `json:"packSizeSpecs"`
 }
 
 // ListOptions filters a category listing.
@@ -445,6 +452,20 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 			return Category{}, err
 		}
 	}
+	// Pack vocabulary (0186): a nil column means "unchanged", so a name-only save keeps the seeded
+	// units and quick-pick sizes. The seller product form reads them back on the next fetch.
+	if in.AllowedUnits != nil || in.PackSizeSpecs != nil {
+		if _, err := tx.Exec(ctx, `
+			insert into taxonomy.category_pack_specs (category_id, allowed_units, pack_size_specs, updated_at)
+			values ($1, coalesce($2, '{}'), coalesce($3, '{}'), now())
+			on conflict (category_id) do update
+			  set allowed_units = coalesce($2, taxonomy.category_pack_specs.allowed_units),
+			      pack_size_specs = coalesce($3, taxonomy.category_pack_specs.pack_size_specs),
+			      updated_at = now()`,
+			id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
+			return Category{}, fmt.Errorf("categories: pack specs: %w", err)
+		}
+	}
 	c, err := getCategory(ctx, tx, id)
 	if err != nil {
 		return Category{}, err
@@ -546,6 +567,20 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			nullStr(strings.TrimSpace(sub.SearchQuery)), active,
 			int64(i), actor, strings.TrimSpace(sub.NameTA)); err != nil {
 			return err
+		}
+		// Pack vocabulary (0186) for this leaf, edited in the same inline row. A nil pair leaves the
+		// seeded units and quick-pick sizes untouched.
+		if sub.AllowedUnits != nil || sub.PackSizeSpecs != nil {
+			if _, err := tx.Exec(ctx, `
+				insert into taxonomy.category_pack_specs (category_id, allowed_units, pack_size_specs, updated_at)
+				values ($1, coalesce($2, '{}'), coalesce($3, '{}'), now())
+				on conflict (category_id) do update
+				  set allowed_units = coalesce($2, taxonomy.category_pack_specs.allowed_units),
+				      pack_size_specs = coalesce($3, taxonomy.category_pack_specs.pack_size_specs),
+				      updated_at = now()`,
+				id, sub.AllowedUnits, sub.PackSizeSpecs); err != nil {
+				return fmt.Errorf("categories: sub-category pack specs: %w", err)
+			}
 		}
 		if err := replaceHeaderLabels(ctx, tx, id, labels); err != nil {
 			return err

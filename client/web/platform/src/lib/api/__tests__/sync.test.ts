@@ -17,6 +17,10 @@ vi.mock("@/lib/config", () => ({
   remoteConfigured: vi.fn(() => true),
 }));
 
+vi.mock("@/lib/media/mediaUrl", () => ({
+  normalizeMediaUrls: (value: unknown) => value,
+}));
+
 vi.mock("@/lib/api/http", () => ({
   ApiError: class ApiError extends Error {},
   remote: { get: vi.fn() },

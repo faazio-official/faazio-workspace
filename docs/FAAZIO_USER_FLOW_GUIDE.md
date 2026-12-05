@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.134 |
+| Version | 1.136 |
 | Date | 4 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
@@ -1010,7 +1010,7 @@ flowchart TD
 | KYC | Passbook/document upload |
 | Photo capture | Full-screen camera with **auto → on → off** flash (defaults to auto), a **Retake / Use photo** review that shows the whole frame, and a "dark or blurry? retake" prompt so a near-black capture is not submitted |
 | Payout | Bank account details |
-| Shops | One card per shop: category, address, FSSAI / drug licence, photos (up to 5) |
+| Shops | One card per shop: category, address, FSSAI / drug licence, photos (up to 5). Since `0192` an account can hold **several** shops — one per Mart root category — and the under-review / approved card lists every shop with its `category › sub-category` and Live / Under review state, with **Register another category / shop** starting a new shop on the same login (owner details, KYC and bank stay on file; a new shop waits at `PENDING_REVIEW`) |
 | Category | Required searchable dropdown (Mart / Food / Pharma chips replaced it); **Next** shows *"Choose a category — Mart, Food or Pharma."* until one is picked (a restored draft keeps its saved choice) |
 | Sub-category | Required searchable dropdown below the category, listing only that category's active children; disabled with an honest placeholder while the tree cannot be read; **Next** names it when empty and a category change clears it |
 | Shop number | `+91` as plain inline text at the start of the field (no separate box) + 10 national digits (digits only, capped at 10); label left-aligned like every other field; with a **Same as owner number** tick below it: ticked copies the owner number and keeps them in step, with the field read-only |
@@ -1147,7 +1147,7 @@ flowchart TD
 |---|---|
 | `/seller/orders/[id]` | Orders board → order row |
 | `/seller/order-history` | Orders / dashboard |
-| `/seller/products/new` | Products → **Add product** (one page: Category → Basics → Pack & price; the Category sheet has a search box) |
+| `/seller/products/new` | Products → **Add product** (one page: live Store → Category → Basics → Pack & price; the Category sheet has a search box; no live store links to Stores) |
 | `/seller/products/[id]/edit` | Products → edit |
 | `/seller/products/trash` | Products → trash |
 | `/seller/fee-history` | Platform fee page → history (page no longer in the menu) |
@@ -1199,6 +1199,11 @@ flowchart LR
 ```mermaid
 flowchart TD
   PROD["Products list"] --> NEW["New product"]
+  NEW --> LIVE{"Live store available?"}
+  LIVE -->|"Yes"| FORM["Category → Basics → Pack & price"]
+  LIVE -->|"No · Open Stores"| STORE["Stores · turn on a store"]
+  STORE -.-> LIVE
+  FORM --> SUBMIT["Submit for review"]
   PROD --> EDIT["Edit product"]
   PROD --> TRASH["Trash / restore"]
   MENU["Menu (Food)"] --> SEC["Create section"]
@@ -1220,7 +1225,7 @@ flowchart TD
 
 | Workflow | Steps / controls |
 |---|---|
-| Add product | Products → **New** → one page: Category (searchable sheet), Basics, Pack & price → Submit for review. One cover photo only (it is the customer app's product image); return/refund policy is not a product field and is not asked for. Each pack row carries an **In stock** checkbox instead of a quantity. Basics: English **Product name**, then the **Product name (Tamil)** box directly under it — it fills itself from the English name (250 ms debounce → `GET /transliterate`) with up to four alternative-spelling chips; typing in it stops the auto-fill. The **Description (Tamil)** box fills the same way from the English description (typing in it stops the fill) |
+| Add product | Products → **New** → pick a live store, then one page: Category (searchable sheet), Basics, Pack & price → Submit for review. Offline stores are not selectable; if none are live, **Open Stores** links to the store controls. A stale saved selection falls back to the active live store or the first live store. One cover photo only (it is the customer app's product image); return/refund policy is not a product field and is not asked for. Each pack row carries an **In stock** checkbox instead of a quantity. Basics: English **Product name**, then the **Product name (Tamil)** box directly under it — it fills itself from the English name (250 ms debounce → `GET /transliterate`) with up to four alternative-spelling chips; typing in it stops the auto-fill. The **Description (Tamil)** box fills the same way from the English description (typing in it stops the fill) |
 | Edit product | Products → row → **Edit** → save (**Name (Tamil)** sits under **Name**, same live fill; a saved Tamil description is kept, not overwritten) |
 | Trash | Products → **Trash** → restore or delete forever |
 | Menu creation (Food) | Menu → section → leaf sub-category → dish name → **Tamil name** (fills live from the dish name, chips for alternatives) + photo → **Publish / Draft** |
@@ -1410,6 +1415,8 @@ flowchart TD
   LEDGER --> CHART["Gross sales + orders per IST day"]
   LEDGER --> VIS["Customer visibility<br/>show name & address · or Faazio store"]
   LEDGER --> FEES["Store platform fee → Edit fee"]
+  LEDGER --> REVIEW["Shops and Mart category<br/>root · sub-category · Live/Under review<br/>Adjust category · Approve/Reopen"]
+  REVIEW -->|"PATCH /sellers/id/stores/storeId"| LEDGER
   LEDGER --> PRODUCTS["Products: category · price · sort<br/>views vs orders per product"]
   LEDGER --> PAYOUT["Seller balance + Mark as paid<br/>(manual payout ledger)"]
   DEVICES -->|"GET /admin/sellers/id/devices"| LEDGER
@@ -1421,6 +1428,7 @@ flowchart TD
 | Control | What it does | Endpoint |
 |---|---|---|
 | View (on Sellers row) | Opens this ledger for that seller | — |
+| Shops and Mart category | One row per shop on the account: app, bound Mart root, sub-category, verdict. **Adjust category** opens a root → child picker over the live taxonomy and saves; **Approve** publishes a `PENDING_REVIEW` shop (that shop only); **Reopen** moves a rejected shop back to review | `PATCH /sellers/{id}/stores/{storeId}` |
 | Signed-in devices | One row per live sign-in of the seller's portal logins (web portal or seller app): coarse device label, the email it signed in as, signed in / last active / expiry; the header badge is the live count and a signed-out session drops off the next poll | `GET /admin/sellers/{id}/devices` |
 | Today / 7 days / 30 days | Rolling IST-day window for every figure | `GET /admin/sellers/{id}/ledger?days=` |
 | Customer visibility | One switch per store: on shows the seller name + registered address in the customer app; off shows **"Faazio store"** with no address | `PUT /admin/seller-stores/{id}/customer-visibility` |
@@ -1552,7 +1560,7 @@ flowchart LR
 
 | Page | Primary actions |
 |---|---|
-| Products | Add, edit, trash, restore |
+| Products | Add (choose a live store; **Open Stores** if none are live), edit, trash, restore |
 | Price history | Update price, review price-change history |
 | Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft |
 | Offers (Mart/Pharma) | Create offer, link products |
@@ -1648,8 +1656,11 @@ Use this map if a flow changes and the diagram needs to be updated.
 ## Change log
 
 | Version | Date | Change |
-| 1.134 | 4 Dec 2026 | **Approved listings now surface themselves, newest first, in the shopper's own district.** Rails no longer need a super-admin pin to be non-empty: each section carries a fill mode (`Pinned only` / `Pinned + auto` / `Auto`) and a rail limit, and the gateway tops the rail up with the district's newest `approved_at` ACTIVE rows — so a freshly approved product or dish appears without anyone editing the layout, while an admin pin still leads under `Pinned + auto`. On **App layout** the comma-separated ids textarea is a searchable ACTIVE-product picker with removable chips (the paste field stays for bulk ids). **Food Home** gains a cuisine pill rail under the diet bar, listing only cuisines that have ACTIVE dishes in that district, and "Today's Special Near You" continues past the catalog join into those newest approved dishes. **Category/subcategory drill-ins** ask for `?category_id=` first (approved-first, one card per variant group) and fall back to the text search. The app now sends `X-District-Code` on the SDUI feeds, `/search`, `/stores` and `/venues`. No route was added; App layout row gains the picker and fill controls. |
 |---|---|---|
+| 1.137 | 5 Dec 2026 | **Each shop is bound to exactly one Mart category, and a second category means a second shop.** Migration `0192` adds `directory.stores.approval_status` (default `PENDING_REVIEW`, `ACTIVE` backfilled from the account's status), a trigger requiring an active MART root (`parent_id IS NULL`) plus one of its leaves, the indexes `stores_seller_category_idx`/`stores_approval_status_idx`, and drops `0149`'s one-vendor-per-account unique index. `POST /sellers` now requires root + sub-category for a MART shop and, for an `ACTIVE`/`PENDING_REVIEW` account, adds a new `PENDING_REVIEW` shop instead of a second account; `PATCH /sellers/{id}/stores/{storeId}` corrects a shop's binding and/or verdict, and an `ACTIVE` verdict publishes that shop alone. Seller product writes refuse a leaf outside the shop's root. The customer app's under-review and approved cards list every shop with its `category › sub-category` and state, plus **Register another category / shop**. On the portal, `/admin/super/sellers` gains a **Mart category** column and the seller ledger a **Shops and Mart category** table with **Adjust category**, **Approve** and **Reopen**; the Categories sheet saves each sub-category's allowed units and quick-pick pack sizes into `taxonomy.category_pack_specs`. No route was added or removed. |
+| 1.136 | 4 Dec 2026 | Product creation only allows live seller stores, matching the gateway's create scope. Stale offline store selections fall back to a live store, the picker explains when no live store is available and links to Stores, and the submit gate requires a live store. The server-side proxy now accepts only a bare gateway origin; the env guard blocks path-prefixed URLs that would make API requests 404. No API route changed. |
+| 1.135 | 4 Dec 2026 | The seller portal normalizes persisted `img.faazio.in` media URLs to the active `img.faazio.com` host when reading gateway responses, resolving product images and loading/editing SDUI banners. It also normalizes that host in legacy CDN build configuration; Vercel still needs `NEXT_PUBLIC_MEDIA_CDN_BASE=https://img.faazio.com` and a redeploy for the permanent configuration. No route or control changed. |
+
 | 1.133 | 4 Dec 2026 | **Product review is now a real editable form, the request queue is grouped per pack, and moderation is two-way.** Migration `0190` adds `catalog.products.submitted_at` (backfilled from `created_at`; re-stamped on every create or resubmission into `PENDING_REVIEW`). `POST /seller/products` now forwards `options[]`, so a multi-pack submission writes all sibling rows under one `variant_group_id`; a new `GET /seller/products/{id}` returns that product plus its siblings in `variant_order` (owner seller, district admin or super admin). `/admin/super/products` shows `PENDING_REVIEW` **and** `CHANGES_REQUESTED` as one card per pack group (pack chips with each price, submission date), and **Review** opens `ProductReviewDialog` — the seller's own form layout (English/Tamil names and descriptions, category leaf with GST, 1:1 photo, veg/Rx, `PackRows`) — with **Save & approve**, **Request changes** and **Reject**, each note stored in `review_reason` and appended to `admins.audit_logs`. Decisions enqueue `PRODUCT_CHANGES_REQUESTED` / `PRODUCT_REJECTED` / `PRODUCT_APPROVED` to the seller; a resubmission enqueues `PRODUCT_RESUBMITTED` (create: `PRODUCT_SUBMITTED`) to every super admin. New page `/admin/super/notifications` is the review inbox + outbox, with an unread bell in the admin shell, and a `PRODUCT_*` row deep-links to `/admin/super/products?productId=<id>`, which opens that request's review form. The seller edit page loads the group from the detail endpoint, shows the admin's note, and resubmits in one save. |
 | 1.132 | 4 Dec 2026 | **Every seller photo is now cropped to a locked 1:1 square and saved as WebP.** Picking or dropping a cover photo in `/seller/products/new`, `/seller/products/[id]/edit` (Mart/Pharma) or the inline **Dish photo** field in `/seller/menus` (Food) opens a new **Crop to a square** modal: one fixed 1:1 frame with no aspect handles, drag to pan and a `1.00×`–`3.00×` zoom slider clamped so the photo always covers the frame, captioned "Drag to position & zoom — shoppers see this exact 1:1 square frame on cards and detail pages." **Crop & Save** renders that frame at ≤1024×1024 (source size when smaller, never upscaled) and encodes WebP at 0.82 (JPEG-on-white only where the browser cannot encode WebP), so the card, search row and detail hero show the seller's own framing with no silent crop. Uploads go through `POST /media/upload` with the crop's declared `width`/`height`; the gateway stores them and refuses a non-square pair for `PRODUCT`/`MENU` owners (`400 not_square`, 2px tolerance), and `/media/confirm` re-checks stored dimensions before publishing. The Mart **search row** now draws its thumbnail as a 90×90 `cover` square instead of the old 3:4 `contain` box, so no square photo letterboxes in search. No route was added or removed. |
 | 1.131 | 4 Dec 2026 | **Pack & price is now a mobile-first stack of pack cards.** In `/seller/products/new` and `/seller/products/[id]/edit`, each pack is its own card (`Pack 1 · 1 L`) with an **In stock** pill and, on extra packs, a `×` remove in the header bar, and a body of full-width rows on phones — `Selling price ₹` + `MRP ₹` side by side, then `Pack size` (`[ Qty ]` + `[ Unit ]`) across the card — that becomes three columns from `md:` up. Stock and remove no longer wrap into a half-width second row, and the `Unit` select no longer truncates at 360 px. The dashed `+ Add MRP` button opens the MRP field at input height (with an `✕` reset to price), and the section subtitles now read "Add one or more pack sizes…" (new) and "Set the selling price, optional MRP, and pack size…" (edit). Behaviour is unchanged: rows still travel as `options[]` into one variant group. No route was added or removed. |

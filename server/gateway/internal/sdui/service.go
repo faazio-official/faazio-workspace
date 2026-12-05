@@ -4,6 +4,8 @@ package sdui
 
 import (
 	"context"
+	"sort"
+	"strings"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/cache"
@@ -94,27 +96,91 @@ var pharmaSectionIDs = map[string]struct{}{
 	"pharmaEssentials": {},
 }
 
+// dailyEssentialsLeafIDs is the single canonical definition of "Daily Essentials": the
+// taxonomy.categories leaves (migration 0166, the *_v3_* supermarket leaves) a shopper expects on the
+// staples rail. dealsOfDay (Main Home) and martEssentials (Mart Home) both fill from this list, so the
+// two rails agree on what a staple is instead of each pinning its own demo ids. Nothing else may
+// hard-code a second copy of it.
+var dailyEssentialsLeafIDs = []string{
+	"sub_v3_milk_dairy",
+	"sub_v3_sm_dairy_product",
+	"sub_v3_sm_vegetables",
+	"sub_v3_vegetable",
+	"sub_v3_sm_fruits",
+	"sub_v3_fruits",
+	"sub_v3_sm_oil_and_ghee",
+	"sub_v3_sm_grain_and_pulses",
+	"sub_v3_sm_sugar_salt",
+	"sub_v3_sm_flour",
+	"sub_v3_sm_spices_and_masala",
+	"sub_v3_sm_bakery_item",
+	"sub_v3_sm_breakfast",
+}
+
+// discoverChipLeaves maps each "Discover" chip (the filterFeed rail on Main Home) to the real
+// taxonomy.categories leaves it filters on. "For You" carries no leaf list, so it means the newest
+// ACTIVE products across the whole district rather than one subcategory.
+var discoverChipLeaves = map[string][]string{
+	"forYou": nil,
+	// No fashion / home-appliance leaves exist in taxonomy v3 yet, and fastFood / hotMeals are FOOD
+	// dishes (directory.menus) that this product grid cannot render, so these four stay
+	// district-wide newest rather than inventing a leaf. Gap tracked in KNOWN_GAPS.md.
+	"trendy":         nil,
+	"fashion":        nil,
+	"homeAppliances": nil,
+	"fastFood":       nil,
+	"hotMeals":       nil,
+	"snacks":         {"sub_v3_sm_snacks", "sub_v3_sm_biscuit_and_cookies", "sub_v3_sm_chocolate_and_candy"},
+	"skincare":       {"sub_v3_sm_personal_care", "sub_v3_sm_cosmetics"},
+	"freshVeggies":   {"sub_v3_sm_vegetables", "sub_v3_vegetable", "sub_v3_sm_fruits", "sub_v3_fruits"},
+	"coughSyrup":     {"sub_ph2_general_medicine_cough_syrups", "sub_ph2_otc_wellness_otc_cough_drops", "sub_ph2_pediatric_care_pediatric_cough_syrup", "sub_cough"},
+}
+
 // railFill is the auto-fill recipe for one Home/Mart/Food/Pharma rail: which app's newest approved
-// rows top it up, whether the discounted subset leads (Deals of the Day), and whether the source is
-// directory.menus dishes instead of catalog products (Today's Special).
+// rows top it up, whether the discounted subset leads (Deals of the Day), whether the source is
+// directory.menus dishes instead of catalog products (Today's Special), which taxonomy leaves the
+// read is restricted to, and whether it ranks live stores instead of products (dining rails).
 type railFill struct {
 	app        contracts.App
 	discounted bool
 	dishes     bool
+	// taxonomy restricts the product/dish read to these taxonomy.categories leaves. Empty = every
+	// subcategory of the app, which is what a deals or "newest" rail wants.
+	taxonomy []string
+	// stores makes the rail rank live stores of the district instead of products (dining rails).
+	stores bool
+	// minDishes is the minimum ACTIVE dish count a store needs before it may lead a dining rail.
+	minDishes int
 }
 
 // railFills maps a rail id to its fill recipe. A rail that is not listed keeps the legacy pinned-only
 // behaviour, so adding a new section never changes another section's contents by accident. Every
-// listed rail still honours admin pins first (FillMode "pinned_auto"); FillMode "auto" drops them.
+// listed rail still honours admin pins first (FillMode "pinned_auto"); FillMode "auto" drops them, and
+// a recipe flagged replacePins ignores them in either mode — a rail driven by live taxonomy data must
+// never fall back to a demo id.
 var railFills = map[string]railFill{
-	"dealsOfDay":       {app: contracts.AppMart},
-	"martEssentials":   {app: contracts.AppMart},
-	"nearbyOffers":     {app: contracts.AppMart},
+	"dealsOfDay":     {app: contracts.AppMart, taxonomy: dailyEssentialsLeafIDs},
+	"martEssentials": {app: contracts.AppMart, taxonomy: dailyEssentialsLeafIDs},
+	// nearbyOffers carries no fill recipe: the client's district geo read owns that rail, so a
+	// server-joined pool would be a second, unrelated source of truth.
 	"filterFeed":       {app: contracts.AppMart},
 	"martDeals":        {app: contracts.AppMart, discounted: true},
 	"pharmaPopular":    {app: contracts.AppPharma},
 	"pharmaEssentials": {app: contracts.AppPharma},
 	"foodSpecials":     {app: contracts.AppFood, dishes: true},
+	"mostRatedVenues":  {app: contracts.AppFood, stores: true, minDishes: 10},
+	"mostRatedDining":  {app: contracts.AppFood, stores: true, minDishes: 10},
+}
+
+// replacePins lists the rails whose contents come from live data only: their seeded demo ids are
+// ignored so a district without those rows shows an honest empty rail instead of a fake card.
+var replacePins = map[string]bool{
+	"dealsOfDay":      true,
+	"martEssentials":  true,
+	"nearbyOffers":    true,
+	"martDeals":       true,
+	"mostRatedVenues": true,
+	"mostRatedDining": true,
 }
 
 // railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
@@ -324,7 +390,10 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
 		products := make([]contracts.Product, 0, len(section.ProductIDs))
-		if !dropPins(section.FillMode) {
+		rule, filled := railFills[section.ID]
+		// A rail whose contents come from live data only never renders a seeded demo card: its pins
+		// are dropped in both modes, so an empty district shows an empty rail, not a fake one.
+		if !dropPins(section.FillMode) && !(filled && replacePins[section.ID]) {
 			for _, id := range section.ProductIDs {
 				if p, ok := byID[id]; ok {
 					products = append(products, p)
@@ -332,7 +401,7 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 			}
 		}
 		rendered := contracts.HomeSection{SduiSection: section}
-		if rule, ok := railFills[section.ID]; ok {
+		if filled {
 			limit := section.Limit
 			if limit <= 0 {
 				limit = railFillLimit
@@ -346,11 +415,47 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 				rendered.Dishes = fills.dishes(section.ID)
 				rendered.Cuisines = fills.cuisines(section.ID)
 			}
+			if len(section.Chips) > 0 {
+				// Discover: the server owns each chip's rows now. Chip ids are curated leaves, so a
+				// chip shows its own subcategory window (and "For You" the district's newest) instead
+				// of the legacy pinned id lists in the layout document.
+				chipIDs := make([]string, 0, len(section.Chips))
+				for _, chip := range section.Chips {
+					chipIDs = append(chipIDs, chip.ID)
+				}
+				byChip := fills.chipsFor(section.ID, chipIDs, limit)
+				chips := make([]contracts.SduiChip, len(rendered.Chips))
+				copy(chips, rendered.Chips)
+				for i, chip := range chips {
+					pool, ok := byChip[chip.ID]
+					if !ok {
+						continue
+					}
+					ids := make([]string, 0, len(pool))
+					for _, p := range pool {
+						ids = append(ids, p.ID)
+					}
+					chips[i].ProductIDs = ids
+				}
+				rendered.Chips = chips
+			}
 		}
 		stores := make([]contracts.Store, 0, len(section.StoreIDs))
-		for _, id := range section.StoreIDs {
-			if st, ok := storesByID[id]; ok {
-				stores = append(stores, st)
+		if !(filled && rule.stores) {
+			for _, id := range section.StoreIDs {
+				if st, ok := storesByID[id]; ok {
+					stores = append(stores, st)
+				}
+			}
+		}
+		if filled && rule.stores {
+			limit := section.Limit
+			if limit <= 0 {
+				limit = railFillLimit
+			}
+			stores = fills.stores(section.ID, limit)
+			if len(stores) == 0 {
+				stores = make([]contracts.Store, 0)
 			}
 		}
 		rendered.Products = products
@@ -368,17 +473,38 @@ func dropPins(fillMode string) bool { return fillMode == "auto" }
 // of each app (and, for Food, the newest dishes + cuisine pills). Rails slice from it, so twelve
 // auto-filled rails cost one query per app instead of twelve.
 type fillSource struct {
-	byApp          map[contracts.App][]contracts.Product
-	discounted     map[contracts.App][]contracts.Product
+	// byRail is the pool one rail draws from, keyed by rail id so two rails that share an app but
+	// not a taxonomy (Daily Essentials vs Deals of the Day) never render the same rows.
+	byRail map[string][]contracts.Product
+	// chips is the per-chip pool for the Discover rail, keyed by chip id.
+	chips          map[string][]contracts.Product
+	storesByRail   map[string][]contracts.Store
 	dishesByRail   map[string][]contracts.DishCard
 	cuisinesByRail map[string][]contracts.CuisinePill
 }
 
 func (f fillSource) top(rule railFill, railID, _ string, limit int) []contracts.Product {
-	pool := f.byApp[rule.app]
-	if rule.discounted {
-		pool = f.discounted[rule.app]
+	pool := f.byRail[railID]
+	if len(pool) > limit {
+		return pool[:limit]
 	}
+	return pool
+}
+
+func (f fillSource) chipsFor(railID string, chipIDs []string, limit int) map[string][]contracts.Product {
+	out := make(map[string][]contracts.Product, len(chipIDs))
+	for _, id := range chipIDs {
+		pool := f.chips[railID+"|"+id]
+		if len(pool) > limit {
+			pool = pool[:limit]
+		}
+		out[id] = pool
+	}
+	return out
+}
+
+func (f fillSource) stores(railID string, limit int) []contracts.Store {
+	pool := f.storesByRail[railID]
 	if len(pool) > limit {
 		return pool[:limit]
 	}
@@ -389,31 +515,32 @@ func (f fillSource) dishes(railID string) []contracts.DishCard { return f.dishes
 
 func (f fillSource) cuisines(railID string) []contracts.CuisinePill { return f.cuisinesByRail[railID] }
 
-// railFillSource loads the newest approved catalogue rows each auto-filled rail draws from. Apps
-// without a feeder, and a deployment without the optional readers, yield empty pools — the rail
-// then shows its pinned ids alone, which is the pre-auto-fill behaviour rather than an error.
+// poolKey identifies one district read: same app, same discounted flag and same taxonomy leaf set
+// share a query, so Daily Essentials (two rails, one leaf list) costs the database one round-trip.
+func poolKey(app contracts.App, discounted bool, taxonomy []string) string {
+	key := string(app)
+	if discounted {
+		key += "|deal"
+	}
+	if len(taxonomy) > 0 {
+		sorted := append([]string(nil), taxonomy...)
+		sort.Strings(sorted)
+		key += "|" + strings.Join(sorted, ",")
+	}
+	return key
+}
+
+// railFillSource loads the newest approved catalogue rows each auto-filled rail draws from, scoped to
+// the shopper's district and to the rail's taxonomy leaves. Apps without a feeder, and a deployment
+// without the optional readers, yield empty pools — the rail then renders empty rather than falling
+// back to seeded demo ids.
 func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiSection, district string) (fillSource, error) {
 	src := fillSource{
-		byApp:          map[contracts.App][]contracts.Product{},
-		discounted:     map[contracts.App][]contracts.Product{},
+		byRail:         map[string][]contracts.Product{},
+		chips:          map[string][]contracts.Product{},
+		storesByRail:   map[string][]contracts.Store{},
 		dishesByRail:   map[string][]contracts.DishCard{},
 		cuisinesByRail: map[string][]contracts.CuisinePill{},
-	}
-	apps := map[contracts.App]bool{}
-	discounted := map[contracts.App]bool{}
-	foodRail := false
-	for _, section := range sections {
-		rule, ok := railFills[section.ID]
-		if !ok {
-			continue
-		}
-		apps[rule.app] = true
-		if rule.discounted {
-			discounted[rule.app] = true
-		}
-		if rule.dishes {
-			foodRail = true
-		}
 	}
 	limit := railFillLimit
 	for _, section := range sections {
@@ -421,27 +548,59 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			limit = section.Limit
 		}
 	}
-	if feeder, ok := s.products.(contracts.ProductFeeder); ok && feeder != nil {
-		for app := range apps {
-			rows, err := feeder.NewestApproved(ctx, app, district, limit)
-			if err != nil {
-				return src, err
-			}
-			src.byApp[app] = rows
+	foodRail := false
+	hasStores := false
+	for _, section := range sections {
+		rule, ok := railFills[section.ID]
+		if !ok {
+			continue
 		}
-		for app := range discounted {
-			rows, err := feeder.NewestDiscounted(ctx, app, district, limit)
-			if err != nil {
-				return src, err
+		if rule.dishes {
+			foodRail = true
+		}
+		if rule.stores {
+			hasStores = true
+		}
+	}
+	feeder := s.feeder
+	if feeder == nil {
+		feeder, _ = s.products.(contracts.ProductFeeder)
+	}
+	rater, _ := s.stores.(contracts.StoreFeeder)
+	if rater == nil && s.dishes != nil {
+		// The directory repo is wired as a DishReader; it also ranks stores.
+		rater, _ = s.dishes.(contracts.StoreFeeder)
+	}
+	pools := map[string][]contracts.Product{}
+	if feeder != nil {
+		// One read per distinct (app, discounted, taxonomy) recipe, then each rail slices its pool.
+		load := func(rule railFill) ([]contracts.Product, error) {
+			key := poolKey(rule.app, rule.discounted, rule.taxonomy)
+			if pool, ok := pools[key]; ok {
+				return pool, nil
 			}
-			// Fewer discounted rows than the rail needs: top the discounted pool up with the
-			// newest approved items so a thin discount week still fills Deals of the Day.
-			if len(rows) < limit {
+			var rows []contracts.Product
+			var err error
+			if rule.discounted {
+				rows, err = feeder.NewestDiscounted(ctx, rule.app, district, rule.taxonomy, limit)
+			} else {
+				rows, err = feeder.NewestApproved(ctx, rule.app, district, rule.taxonomy, limit)
+			}
+			if err != nil {
+				return nil, err
+			}
+			// Fewer discounted rows than the rail needs: top the discounted pool up with the newest
+			// approved items of the same taxonomy so a thin discount week still fills Deals of the Day.
+			if rule.discounted && len(rows) < limit {
+				approved, err := feeder.NewestApproved(ctx, rule.app, district, rule.taxonomy, limit)
+				if err != nil {
+					return nil, err
+				}
 				seen := make(map[string]struct{}, len(rows))
 				for _, p := range rows {
 					seen[p.ID] = struct{}{}
 				}
-				for _, p := range src.byApp[app] {
+				for _, p := range approved {
 					if len(rows) >= limit {
 						break
 					}
@@ -451,11 +610,42 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 					rows = append(rows, p)
 				}
 			}
-			src.discounted[app] = rows
+			pools[key] = rows
+			return rows, nil
+		}
+		for _, section := range sections {
+			rule, ok := railFills[section.ID]
+			if !ok || rule.dishes || rule.stores {
+				continue
+			}
+			pool, err := load(rule)
+			if err != nil {
+				return src, err
+			}
+			src.byRail[section.ID] = pool
+			// Discover: every chip draws its own taxonomy window; "For You" is the rail's pool
+			// (newest ACTIVE across the district).
+			for _, chip := range section.Chips {
+				leaves, known := discoverChipLeaves[chip.ID]
+				if !known {
+					continue
+				}
+				chipRule := rule
+				chipRule.taxonomy = leaves
+				if len(leaves) == 0 {
+					src.chips[section.ID+"|"+chip.ID] = pool
+					continue
+				}
+				chipPool, err := load(chipRule)
+				if err != nil {
+					return src, err
+				}
+				src.chips[section.ID+"|"+chip.ID] = chipPool
+			}
 		}
 	}
 	if foodRail && s.dishes != nil {
-		dishes, err := s.dishes.NewestDishes(ctx, district, limit)
+		dishes, err := s.dishes.NewestDishes(ctx, district, nil, limit)
 		if err != nil {
 			return src, err
 		}
@@ -465,6 +655,19 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 		}
 		src.dishesByRail["foodSpecials"] = dishes
 		src.cuisinesByRail["foodSpecials"] = cuisines
+	}
+	if hasStores && rater != nil {
+		for _, section := range sections {
+			rule, ok := railFills[section.ID]
+			if !ok || !rule.stores {
+				continue
+			}
+			stores, err := rater.TopRatedStores(ctx, string(rule.app), district, rule.minDishes, limit)
+			if err != nil {
+				return src, err
+			}
+			src.storesByRail[section.ID] = stores
+		}
 	}
 	return src, nil
 }

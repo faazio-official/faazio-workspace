@@ -14,7 +14,7 @@ vi.mock("@/lib/portal/server", async (importOriginal) => {
   };
 });
 
-import { GET } from "../../../../app/api/gateway/[...path]/route";
+import { GET, POST } from "../../../../app/api/gateway/[...path]/route";
 
 /** A JSON response whose body errors part-way, the way a gateway socket dropped mid-payload does. */
 function droppedJSON(): Response {
@@ -31,9 +31,21 @@ function droppedJSON(): Response {
 }
 
 const ctx = { params: Promise.resolve({ path: ["seller-drafts"] }) };
+const createProductCtx = { params: Promise.resolve({ path: ["seller", "products"] }) };
 
 function call() {
   return GET(new NextRequest("https://portal.test/api/gateway/seller-drafts"), ctx);
+}
+
+function postProduct() {
+  return POST(
+    new NextRequest("https://portal.test/api/gateway/seller/products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storeId: "store-1", name: "Product" }),
+    }),
+    createProductCtx,
+  );
 }
 
 describe("gateway proxy", () => {
@@ -56,6 +68,24 @@ describe("gateway proxy", () => {
     expect(res.headers.get("ETag")).toBe('"abc"');
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     await expect(res.json()).resolves.toEqual([{ id: "d1" }]);
+  });
+
+  it("forwards seller product creation to the matching gateway path and preserves upstream 404s", async () => {
+    gw.callGateway.mockResolvedValue(
+      new Response(JSON.stringify({ code: "not_found", error: "store not found or not owned" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const res = await postProduct();
+
+    expect(gw.callGateway).toHaveBeenCalledWith(
+      "/seller/products",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toMatchObject({ code: "not_found" });
   });
 
   it("answers a dropped JSON payload with a retryable 503, not a truncated 200", async () => {

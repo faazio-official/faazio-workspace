@@ -273,6 +273,7 @@ func NewRouter(d Deps) http.Handler {
 	sellers.NewHandler(sellersRepo, d.Cache, adminsRepo,
 		portal.NewSellerLoginProvisioner(portalRepo, portalHasher)).
 		WithSubUsers(portal.NewSubUserLoginProvisioner(portalRepo, portalHasher)).
+		WithAdminAudience(notificationsRepo).
 		WithPhotos(mediaRepo).
 		WithPhotoURLs(d.Signer.PublicURL).
 		WithNotifier(notificationsRepo).Register(r)

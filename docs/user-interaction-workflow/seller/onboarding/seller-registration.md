@@ -25,6 +25,14 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
    placeholder while the tree cannot be read). **Next** refuses with *"Choose a category — Mart,
    Food or Pharma."* / *"Pick the shop's sub-category."* until both are picked, and changing the app or the
    category clears the sub-category pick (a restored draft keeps its saved choices).
+   That pair is the shop's **Mart binding** (`0192`): one active root category and one of its leaves,
+   enforced by a database trigger and re-checked on every seller product write. An account keeps
+   **one shop per category**: an `ACTIVE` or `PENDING_REVIEW` seller who submits again gets a new
+   shop parked at `PENDING_REVIEW` (not a second account), the form skips owner, KYC and bank
+   because they are already on file, and the under-review / approved card lists every shop as
+   `category › sub-category — Live / Under review` with **Register another category / shop**. A new
+   shop never un-publishes the live ones; Super Admin approves it from the seller ledger
+   (`PATCH /sellers/{id}/stores/{storeId}`).
    The pinned shop location is stored as the **full reverse-geocoded address** the pin resolves to,
    which is what the merchant's application, the under-review card and the admin review page show —
    no map lookup is repeated on the admin side.

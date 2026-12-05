@@ -169,6 +169,7 @@ function SuperSellers() {
                 <TableHead>Business</TableHead>
                 <TableHead>District</TableHead>
                 <TableHead>Vendors</TableHead>
+                <TableHead>Mart category</TableHead>
                 <TableHead>Applied</TableHead>
                 <TableHead className="text-right">Rating</TableHead>
                 <TableHead>Status</TableHead>
@@ -210,6 +211,20 @@ function SuperSellers() {
                         <span className="text-[12px] text-muted-foreground">No vendor</span>
                       ) : null}
                     </span>
+                  </TableCell>
+                  <TableCell className="max-w-[200px]">
+                    {seller.vendorCategoryName ? (
+                      <span className="block">
+                        <span className="block truncate text-[12px] font-medium">
+                          {seller.vendorCategoryName}
+                        </span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {seller.vendorSubCategoryName || "No sub-category"}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-muted-foreground">—</span>
+                    )}
                   </TableCell>
                   <TableCell className="num text-[12px]">{formatDate(seller.createdAt)}</TableCell>
                   <TableCell className="num text-right">{seller.rating.toFixed(1)}</TableCell>

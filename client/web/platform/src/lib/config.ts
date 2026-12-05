@@ -1,8 +1,10 @@
 /** Only module allowed to read env. Keeps app code portable. */
+import { normalizeMediaCdnBase } from "@/lib/media/mediaUrl";
+
 const env = {
   gatewayUrl: process.env["NEXT_PUBLIC_GATEWAY_URL"]?.replace(/\/+$/, "") ?? "",
-  /** Cloudflare R2 media CDN origin (custom domain in front of the public bucket), e.g. https://img.faazio.in. */
-  mediaCdnBase: process.env["NEXT_PUBLIC_MEDIA_CDN_BASE"]?.replace(/\/+$/, "") ?? "",
+  /** Cloudflare R2 media CDN origin (custom domain in front of the public bucket), e.g. https://img.faazio.com. */
+  mediaCdnBase: normalizeMediaCdnBase(process.env["NEXT_PUBLIC_MEDIA_CDN_BASE"] ?? ""),
   /** Public legal pages shown on the sign-in screen. */
   termsUrl: process.env["NEXT_PUBLIC_TERMS_URL"]?.trim() ?? "",
   privacyUrl: process.env["NEXT_PUBLIC_PRIVACY_URL"]?.trim() ?? "",

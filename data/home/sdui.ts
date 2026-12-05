@@ -245,7 +245,7 @@ export const homeSdui: SduiSection[] = [
   { id: 'recentlyViewedMart', title: 'Recently Viewed — Mart', accent: '#1627E9', productIds: resolveProductIds(['rvm-1', 'rvm-2', 'rvm-3', 'rvm-4']) },
   { id: 'recentlyViewedFood', title: 'Recently Viewed — Food', accent: '#1E5D44', productIds: resolveProductIds(['rvf-1', 'rvf-2', 'rvf-3']) },
   { id: 'recentlyViewedPharma', title: 'Recently Viewed — Pharma', accent: '#065F46', productIds: resolveProductIds(['rvp-1', 'rvp-2', 'rvp-3']) },
-  { id: 'nearbyOffers', title: 'Nearby Offers', accent: '#111827', productIds: resolveProductIds(['nb-1', 'nb-2', 'nb-3', 'nb-4', 'nb-5', 'nb-6']) },
+  { id: 'nearbyOffers', title: 'Nearby Offers', accent: '#111827', productIds: [] },
   { id: 'mens', title: 'Men', accent: '#1627E9', productIds: resolveProductIds(['men-1', 'men-2', 'men-3', 'men-4', 'men-5', 'men-6']) },
   { id: 'womens', title: 'Women', accent: '#1627E9', productIds: resolveProductIds(['wom-1', 'wom-2', 'wom-3', 'wom-4', 'wom-5', 'wom-6']) },
   { id: 'childrens', title: 'Kids', accent: '#1627E9', productIds: resolveProductIds(['kid-1', 'kid-2', 'kid-3', 'kid-4', 'kid-5']) },

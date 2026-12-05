@@ -140,7 +140,12 @@
 ## Data path
 
 - `gateway.getHomeFeed()` → `GET /sdui/home` → Mongo `sdui_layouts` + Postgres `catalog.products`,
-  `directory.stores`.
+  `directory.stores`. The gateway now **owns rail membership**: every product rail is re-filled from
+  the shopper's district (`catalog.products` / `directory.menus` rows scoped by
+  `district_scope`, approved only) filtered by explicit `taxonomy.categories` leaves —
+  `dealsOfDay`/`martEssentials` = the `dailyEssentialsLeafIDs` set, `martDeals` = discounted rows,
+  Discover chips map to leaves, `nearbyOffers` = the geo read. The seeded `md-*`/`gr-p*`/`tr-*`
+  pins in the Mongo doc are **replaced, not appended**, so no demo id can render.
 - Cache: `faazio:v1:gateway:sdui:{locale}:/home` (300 s), purged on SDUI publish.
 - Supporting: `getProductsByIds` (`POST /products/batch`), `getActiveDiscounts`
   (`GET /promo/active-discounts`), `fetchCategoryRail` (`GET /categories/rail` — active rows tagged
@@ -150,8 +155,11 @@
   startup warm-up do. The rail endpoint sits behind the same `auth.Require` middleware as the rest of
   the app, so an unauthenticated/expired session gets a `401 authentication required`, not an empty
   server list.
-- Offline shell: `@data/home/sections` registry + section fixtures, used only when the gateway is
-  disabled. Online rails render server rows or an honest empty/error state.
+- Offline shell: `@data/home/sections` registry, used only when the gateway is disabled. The
+  product rails no longer carry authored fallback arrays — `dealsOfDay` (`MART_DEALS`),
+  `nearbyOffers` (`data/home/nearbyOffers`), Discover (`filterFeedPools`) and the
+  `recentlyViewed*` rails render server rows or nothing. Online rails render server rows or an
+  honest empty/error state.
 
 ## Success / error / empty
 
@@ -159,7 +167,8 @@
 - **Loading:** honest "Loading your feed..." until the SDUI read answers.
 - **Refreshing:** `refreshing` true drives the branded spinner; existing rows stay on screen. A
   failed pull keeps the rows, stops the spinner and flips `error` — it never blanks or fabricates.
-- **Error/offline:** online error → retry; gateway disabled → static registry + fixtures.
+- **Error/offline:** online error → retry; gateway disabled → static registry shell (product
+  rails render no tiles).
 - **Rail error:** the Home hub no longer mounts the header rail, so Home shows no rail state at
   all. Where the rail is still mounted (Mart's `CategoryImageRail` reads the same endpoint) a failed
   read renders no grid rather than fixture tiles; the failure is logged in dev with the error (e.g.

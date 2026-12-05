@@ -24,7 +24,11 @@ func (f *fakeLayouts) SaveHome(_ context.Context, sections []contracts.SduiSecti
 	return f.version, nil
 }
 
-type fakeProducts struct{ byID map[string]contracts.Product }
+type fakeProducts struct {
+	byID       map[string]contracts.Product
+	newest     []contracts.Product
+	discounted []contracts.Product
+}
 
 func (f fakeProducts) ByID(_ context.Context, id string) (contracts.Product, bool, error) {
 	p, ok := f.byID[id]
@@ -43,7 +47,27 @@ func (f fakeProducts) Search(context.Context, string, string, string, int) ([]co
 	return nil, nil
 }
 
-type fakeStores struct{ byID map[string]contracts.Store }
+func (f fakeProducts) ByIDsScoped(ctx context.Context, ids []string, _ string) ([]contracts.Product, error) {
+	return f.ByIDs(ctx, ids)
+}
+
+func (f fakeProducts) NewestApproved(_ context.Context, _ string, _ string, _ []string, limit int) ([]contracts.Product, error) {
+	if len(f.newest) > limit {
+		return f.newest[:limit], nil
+	}
+	return f.newest, nil
+}
+func (f fakeProducts) NewestDiscounted(_ context.Context, _ string, _ string, _ []string, limit int) ([]contracts.Product, error) {
+	if len(f.discounted) > limit {
+		return f.discounted[:limit], nil
+	}
+	return f.discounted, nil
+}
+
+type fakeStores struct {
+	byID     map[string]contracts.Store
+	topRated []contracts.Store
+}
 
 func (fakeStores) ByApp(context.Context, string) ([]contracts.Store, error) { return nil, nil }
 func (f fakeStores) ByID(_ context.Context, id string) (contracts.Store, bool, error) {
@@ -58,6 +82,12 @@ func (f fakeStores) ByIDs(_ context.Context, ids []string) ([]contracts.Store, e
 		}
 	}
 	return out, nil
+}
+func (f fakeStores) TopRatedStores(_ context.Context, _ string, _ string, _ int, limit int) ([]contracts.Store, error) {
+	if len(f.topRated) > limit {
+		return f.topRated[:limit], nil
+	}
+	return f.topRated, nil
 }
 
 func TestHomeCompilesSectionsWithProducts(t *testing.T) {
@@ -80,10 +110,13 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 			"md-1": {ID: "md-1", Name: "Milk", Price: 60},
 			"md-2": {ID: "md-2", Name: "Bread", Price: 40},
 		}},
-		fakeStores{byID: map[string]contracts.Store{
-			"store-f1": {ID: "store-f1", Name: "Hawker Lane"},
-			"store-f2": {ID: "store-f2", Name: "Ramen House"},
-		}},
+		fakeStores{
+			byID: map[string]contracts.Store{
+				"store-f1": {ID: "store-f1", Name: "Hawker Lane"},
+				"store-f2": {ID: "store-f2", Name: "Ramen House"},
+			},
+			topRated: []contracts.Store{{ID: "store-f2", Name: "Ramen House"}, {ID: "store-f1", Name: "Hawker Lane"}},
+		},
 		c,
 	)
 
@@ -100,7 +133,9 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 	if len(sections[1].Products) != 0 {
 		t.Fatalf("empty section products = %+v", sections[1].Products)
 	}
-	if len(sections[2].Stores) != 2 || sections[2].Stores[0].ID != "store-f1" {
+	// mostRatedDining is live-data-only now: the seeded store ids are ignored and the rail ranks the
+	// district's rated restaurants from the store feeder instead.
+	if len(sections[2].Stores) != 2 || sections[2].Stores[0].ID != "store-f2" {
 		t.Fatalf("dining stores = %+v", sections[2].Stores)
 	}
 	if len(sections[3].Banners) != 1 || sections[3].Banners[0].ID != "hb-1" {
@@ -123,11 +158,20 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 			{ID: "martEssentials", Title: "Essentials", ProductIDs: []string{"gr-p3"}},
 		}},
 		&fakeLayouts{},
-		fakeProducts{byID: map[string]contracts.Product{
-			"md-1":  {ID: "md-1", Name: "Milk", Price: 60},
-			"gr-p3": {ID: "gr-p3", Name: "Fresh Milk", Price: 75},
-		}},
-		fakeStores{byID: map[string]contracts.Store{"store-f1": {ID: "store-f1"}}},
+		fakeProducts{
+			byID: map[string]contracts.Product{
+				"md-1":  {ID: "md-1", Name: "Milk", Price: 60},
+				"gr-p3": {ID: "gr-p3", Name: "Fresh Milk", Price: 75},
+			},
+			// Deals of the Day draws the discounted pool; once it runs short the rail tops up with
+			// the newest approved rows (md-1 here), never the seeded pin.
+			discounted: []contracts.Product{{ID: "sale-p1", Name: "Rice 5kg", Price: 399}},
+			newest:     []contracts.Product{{ID: "md-1", Name: "Milk", Price: 60}},
+		},
+		fakeStores{
+			byID:     map[string]contracts.Store{"store-f1": {ID: "store-f1"}},
+			topRated: []contracts.Store{{ID: "store-f1"}},
+		},
 		c,
 	)
 
@@ -145,10 +189,12 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 	if _, ok := byID["adBanner"]; ok {
 		t.Fatalf("adBanner leaked into the Mart feed")
 	}
-	if len(byID["martDeals"].Products) != 1 || byID["martDeals"].Products[0].ID != "md-1" {
+	// martDeals leads with the discounted row and never renders the seeded "md-1" pin.
+	if len(byID["martDeals"].Products) != 2 || byID["martDeals"].Products[0].ID != "sale-p1" {
 		t.Fatalf("martDeals products = %+v", byID["martDeals"].Products)
 	}
-	if len(byID["martEssentials"].Products) != 1 || byID["martEssentials"].Products[0].ID != "gr-p3" {
+	// martEssentials is pinned-off: the seeded "gr-p3" is replaced by the newest approved row.
+	if len(byID["martEssentials"].Products) != 1 || byID["martEssentials"].Products[0].ID != "md-1" {
 		t.Fatalf("martEssentials products = %+v", byID["martEssentials"].Products)
 	}
 }
@@ -174,10 +220,13 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 			"sp-1": {ID: "sp-1", Name: "Biryani", Price: 499},
 			"sp-2": {ID: "sp-2", Name: "Dum Biryani", Price: 320},
 		}},
-		fakeStores{byID: map[string]contracts.Store{
-			"store-f1": {ID: "store-f1"},
-			"store-f2": {ID: "store-f2"},
-		}},
+		fakeStores{
+			byID: map[string]contracts.Store{
+				"store-f1": {ID: "store-f1"},
+				"store-f2": {ID: "store-f2"},
+			},
+			topRated: []contracts.Store{{ID: "store-f2"}, {ID: "store-f1"}},
+		},
 		c,
 	)
 
@@ -198,14 +247,10 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 	if _, ok := byID["martDeals"]; ok {
 		t.Fatalf("martDeals leaked into the Food feed")
 	}
-	// Home's store-based `mostRatedDining` must NOT leak into the Food feed; Food's venue rail is
-	// `mostRatedVenues` (its `tr-*` ids resolve client-side against GET /venues, so the gateway store
-	// join is legitimately empty here).
-	if _, ok := byID["mostRatedDining"]; ok {
-		t.Fatalf("mostRatedDining leaked into the Food feed (should be mostRatedVenues)")
-	}
-	if got := byID["mostRatedVenues"].StoreIDs; len(got) != 2 || got[0] != "tr-1" {
-		t.Fatalf("mostRatedVenues storeIds = %+v", got)
+	// Food's venue rail is `mostRatedVenues`. It no longer shows the legacy Greenwood City `tr-*`
+	// pins; the rail ranks the district's live restaurants from the store feeder.
+	if got := byID["mostRatedVenues"].Stores; len(got) != 2 || got[0].ID != "store-f2" {
+		t.Fatalf("mostRatedVenues stores = %+v", got)
 	}
 	if len(byID["foodHero"].Banners) != 1 || byID["foodHero"].Banners[0].ID != "fb-1" {
 		t.Fatalf("foodHero banners = %+v", byID["foodHero"].Banners)

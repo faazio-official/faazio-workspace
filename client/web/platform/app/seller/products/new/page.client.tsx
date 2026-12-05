@@ -9,6 +9,7 @@ import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
 import { useCategoryTree, useProduct, useSellerScope } from "@/lib/api/hooks";
+import { resolveLiveProductStoreId } from "@/lib/productStoreScope";
 import { sectorLabel } from "@/lib/sector";
 import { cn } from "@/lib/utils";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
@@ -119,6 +120,7 @@ export interface ProductFormProps {
   sellerId: string;
   stores: SellerStoreSummary[];
   activeStore: SellerStoreSummary | null;
+  storesLoading: boolean;
   sector: Sector;
   leaves: CategoryRow[];
   taxonomyParentName: (id: string | null) => string;
@@ -128,6 +130,7 @@ export function ProductFormView({
   sellerId,
   stores,
   activeStore,
+  storesLoading,
   sector,
   leaves,
   taxonomyParentName,
@@ -136,13 +139,18 @@ export function ProductFormView({
   const [storeId, setStoreId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
-    if (!storeId && activeStore) setStoreId(activeStore.storeId);
-  }, [storeId, activeStore]);
+    if (storesLoading) return;
+    setStoreId((current) =>
+      resolveLiveProductStoreId(stores, [current, activeStore?.storeId]),
+    );
+  }, [stores, storesLoading, activeStore?.storeId]);
   const [showErrors, setShowErrors] = useState(false);
   const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
   const [taxonomyName, setTaxonomyName] = useState("");
 
+  const liveStores = stores.filter((store) => store.isLive);
   const pickedStore = storeId ? stores.find((s) => s.storeId === storeId) : undefined;
+  const selectedStoreIsLive = pickedStore?.isLive === true;
 
   const [sectorForCategory, setSectorForCategory] = useState("");
   useEffect(() => {
@@ -195,9 +203,11 @@ export function ProductFormView({
 
   // Prefill from the product the seller chose to duplicate as a variant.
   useEffect(() => {
-    if (!sourceProduct || prefilledVariant.current) return;
+    if (!sourceProduct || prefilledVariant.current || storesLoading) return;
     prefilledVariant.current = true;
-    setStoreId(sourceProduct.storeId || storeId);
+    setStoreId(
+      resolveLiveProductStoreId(stores, [sourceProduct.storeId, storeId, activeStore?.storeId]),
+    );
     setTaxonomyCategoryId(sourceProduct.taxonomyCategoryId ?? "");
     setTaxonomyName(sourceProduct.category ?? "");
     setName(sourceProduct.name);
@@ -216,7 +226,7 @@ export function ProductFormView({
     setIsPrescription(sourceProduct.isPrescription);
     setVariantLabel(sourceProduct.variantLabel ?? "");
     setUnit(sourceProduct.unit);
-  }, [sourceProduct, storeId]);
+  }, [activeStore?.storeId, sourceProduct, storeId, stores, storesLoading]);
 
   const [storePicker, setStorePicker] = useState(false);
   const [taxPicker, setTaxPicker] = useState(false);
@@ -251,13 +261,28 @@ export function ProductFormView({
   const multiPack = validExtraRows.length > 0;
 
   const taxQueryNormalized = taxQuery.trim().toLowerCase();
+  // 0192 — a Mart shop sells only under the root category it registered for. The console mirrors the
+  // gateway rule, so the seller is never offered a leaf the API would refuse with 403.
+  const boundCategoryId = sector === "MART" ? activeStore?.sellerCategoryId ?? "" : "";
+  const boundCategoryName = activeStore?.sellerCategoryName ?? "";
+  const boundLeaves = useMemo(
+    () => (boundCategoryId ? leaves.filter((c) => c.parentId === boundCategoryId) : leaves),
+    [leaves, boundCategoryId],
+  );
+  // A one-leaf root (e.g. Milk Dairy) needs no picker at all: pick it for the seller.
+  useEffect(() => {
+    const only = boundLeaves.length === 1 ? boundLeaves[0] : undefined;
+    if (!boundCategoryId || taxonomyCategoryId || !only) return;
+    setTaxonomyCategoryId(only.id);
+    setTaxonomyName(only.name);
+  }, [boundCategoryId, boundLeaves, taxonomyCategoryId]);
   const filteredLeaves = taxQueryNormalized
-    ? leaves.filter(
+    ? boundLeaves.filter(
         (c) =>
           c.name.toLowerCase().includes(taxQueryNormalized) ||
           taxonomyParentName(c.parentId).toLowerCase().includes(taxQueryNormalized),
       )
-    : leaves;
+    : boundLeaves;
 
   const taxablePaisa =
     taxRatePct > 0 ? Math.round((pricePaisa * 100) / (100 + taxRatePct)) : pricePaisa;
@@ -275,7 +300,7 @@ export function ProductFormView({
       id: SECTION_IDS[0],
       label: SECTION_LABELS[0],
       missing: [
-        storeId ? "" : "Choose the store that stocks this listing",
+        storesLoading || selectedStoreIsLive ? "" : "Choose a live store that stocks this listing",
         taxonomyCategoryId ? "" : "Choose a category leaf",
       ].filter(Boolean),
     },
@@ -309,6 +334,10 @@ export function ProductFormView({
 
   async function submit() {
     if (submitting) return;
+    if (storesLoading) {
+      toast.error("Stores are still loading", { description: "Wait for your live stores to load, then submit again." });
+      return;
+    }
     const firstMissing = sections.find((s) => s.missing.length > 0);
     if (firstMissing) {
       setShowErrors(true);
@@ -440,12 +469,21 @@ export function ProductFormView({
               <span className="ml-2 text-[11px] text-muted-foreground">Fixed by your registration.</span>
             </p>
           </Card>
+          {boundCategoryId ? (
+            <Card className="border-brand/30 bg-brand/5">
+              <p className="text-xs font-bold uppercase tracking-wide text-brand">Registered Category</p>
+              <p className="mt-1 text-sm font-semibold">{boundCategoryName || "Your Mart category"}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                To list items in another Mart category, submit a new Sell with us registration.
+              </p>
+            </Card>
+          ) : null}
           <Card onClick={() => setStorePicker(true)} className="cursor-pointer">
             <p className="text-xs font-medium text-muted-foreground">
               Store<span className="ml-0.5 text-brand">*</span>
             </p>
             <p className="mt-1 text-sm font-semibold">
-              {stores.find((s) => s.storeId === storeId)?.name ?? "Pick the store that stocks this listing"}
+              {pickedStore?.name ?? "Pick a live store that stocks this listing"}
             </p>
             {pickedStore ? (
               <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -453,15 +491,31 @@ export function ProductFormView({
               </p>
             ) : null}
           </Card>
-          <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
-            <p className="text-xs font-medium text-muted-foreground">
-              Category<span className="ml-0.5 text-brand">*</span>
-            </p>
-            <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick an approved category"}</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Leaf only — sets the home rail / drill-in and its mandatory GST ({taxRatePct}%).
-            </p>
-          </Card>
+          {boundCategoryId && boundLeaves.length <= 1 ? (
+            <Card>
+              <p className="text-xs font-medium text-muted-foreground">
+                Sub-category<span className="ml-0.5 text-brand">*</span>
+              </p>
+              <p className="mt-1 text-sm font-semibold">
+                {taxonomyName || boundLeaves[0]?.name || boundCategoryName}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Locked to your registered category · GST {taxRatePct}%
+              </p>
+            </Card>
+          ) : (
+            <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
+              <p className="text-xs font-medium text-muted-foreground">
+                Sub-category<span className="ml-0.5 text-brand">*</span>
+              </p>
+              <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick a sub-category"}</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {boundCategoryId
+                  ? `Only ${boundCategoryName || "your registered category"} sub-categories · GST ${taxRatePct}%`
+                  : `Leaf only — sets the home rail / drill-in and its mandatory GST (${taxRatePct}%).`}
+              </p>
+            </Card>
+          )}
         </Section>
 
         <Section
@@ -642,7 +696,7 @@ export function ProductFormView({
           </p>
         </div>
         <button
-          disabled={submitting}
+          disabled={submitting || storesLoading}
           onClick={() => void submit()}
           className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40 sm:flex-none sm:px-6"
         >
@@ -651,18 +705,36 @@ export function ProductFormView({
       </FixedActionBar>
 
       <Sheet open={storePicker} onClose={() => setStorePicker(false)} title="Store">
-        {stores.map((s) => (
-          <RadioRow
-            key={s.storeId}
-            label={s.name}
-            sub={s.isLive ? "Live" : "Offline"}
-            checked={storeId === s.storeId}
-            onClick={() => {
-              setStoreId(s.storeId);
-              setStorePicker(false);
-            }}
-          />
-        ))}
+        {storesLoading ? (
+          <p className="py-3 text-sm text-muted-foreground">Loading your stores…</p>
+        ) : liveStores.length === 0 ? (
+          <div className="py-3">
+            <p className="text-sm font-medium">No live stores available</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Turn on a store in Stores before submitting a product.
+            </p>
+            <Link
+              href="/seller/stores"
+              onClick={() => setStorePicker(false)}
+              className="mt-3 inline-block text-sm font-semibold text-info"
+            >
+              Open Stores
+            </Link>
+          </div>
+        ) : (
+          liveStores.map((s) => (
+            <RadioRow
+              key={s.storeId}
+              label={s.name}
+              sub="Live"
+              checked={storeId === s.storeId}
+              onClick={() => {
+                setStoreId(s.storeId);
+                setStorePicker(false);
+              }}
+            />
+          ))
+        )}
       </Sheet>
 
       <Sheet open={taxPicker} onClose={() => { setTaxPicker(false); setTaxQuery(""); }} title="Category">
@@ -747,6 +819,7 @@ function NewProduct() {
       sellerId={sellerId}
       stores={stores}
       activeStore={activeStore}
+      storesLoading={loading}
       sector={sector}
       leaves={leaves}
       taxonomyParentName={taxonomyParentName}

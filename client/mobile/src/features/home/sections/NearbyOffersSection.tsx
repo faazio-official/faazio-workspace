@@ -3,7 +3,6 @@ import { ScrollView, StyleSheet } from 'react-native';
 import { hs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useRailCardWidth } from '@/theme/cards';
-import { nearbyOffers } from '@data/home/nearbyOffers';
 import type { Product } from '@data/types';
 import { gateway, type ProductView } from '@/services/api/GatewayClient';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
@@ -14,7 +13,7 @@ import { SectionHeader, usePricedProducts } from './common';
 import type { SectionProps } from './common';
 
 interface NearbyOffersSectionProps extends SectionProps {
-  /** SDUI feed rows; falls back to the local fixture for first paint / offline. */
+  /** SDUI `nearbyOffers` rows; the district nearby read takes over once it answers. */
   products?: Product[];
   /** Optional explicit origin (SDUI/registry use); otherwise the live fix is used. */
   origin?: Coordinates;
@@ -46,7 +45,7 @@ function toNearbyProduct(p: ProductView): Product {
 }
 
 function NearbyOffersSection({
-  products = nearbyOffers,
+  products,
   origin,
   onProductClick,
   quantityOf,
@@ -57,8 +56,8 @@ function NearbyOffersSection({
   const activeOrigin = origin ?? liveOrigin;
   const latitude = activeOrigin?.latitude;
   const longitude = activeOrigin?.longitude;
-  // null = no authoritative live response (offline / no fix / first paint) → fixture fallback.
-  // [] = the gateway answered with no nearby ACTIVE rows → render honestly empty, never a fixture.
+  // null = no authoritative live response (offline / no fix / first paint) → the server-joined
+  // SDUI rows. [] = a gateway answer with no nearby ACTIVE rows → render honestly empty.
   const [live, setLive] = useState<Product[] | null>(null);
 
   useEffect(() => {
@@ -83,9 +82,10 @@ function NearbyOffersSection({
     };
   }, [latitude, longitude]);
 
-  const source = live ?? products;
+  const source = live ?? products ?? [];
   const priced = usePricedProducts(source);
   const railWidth = useRailCardWidth();
+  if (priced.length === 0) return null;
 
   return (
     <>

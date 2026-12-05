@@ -308,7 +308,7 @@ export default function BannersPage() {
               <Input
                 value={draft.imageUrl}
                 onChange={(e) => patch({ imageUrl: e.target.value })}
-                placeholder="https://img.faazio.in/hero.webp"
+                placeholder="https://img.faazio.com/hero.webp"
                 aria-label="Poster URL"
               />
               <p className="text-[11px] text-muted-foreground">

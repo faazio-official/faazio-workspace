@@ -28,6 +28,11 @@ var ErrNotEditable = errors.New("sellers: application is not editable")
 // (migration 0068 enforces one application per lower-cased contact email).
 var ErrEmailTaken = errors.New("sellers: contact email already registered")
 
+// ErrShopCategoryExists is returned when an already-approved (or still pending) seller submits a
+// shop for a Mart root category they already hold. Selling in another category means registering
+// another shop under a different root; the same root twice is a duplicate.
+var ErrShopCategoryExists = errors.New("sellers: shop already registered for this category")
+
 // Seller is one sellers.sellers row (contact_phone is PII — auth/role-scoped only).
 // Seller is one sellers.sellers row: the ACCOUNT (brand-agnostic business identity). App brand,
 // platform fee, taxonomy category and FSSAI are properties of each vendor (directory.stores), not
@@ -95,6 +100,10 @@ type Seller struct {
 	StoreID        string `json:"storeId,omitempty"`
 	ShowSellerName bool   `json:"showSellerName"`
 	ShowAddress    bool   `json:"showAddress"`
+	// The first shop's Mart binding (0192), so the admin seller list can show the one root category
+	// and sub-category a seller is registered under without opening the detail page.
+	VendorCategoryName    string `json:"vendorCategoryName,omitempty"`
+	VendorSubCategoryName string `json:"vendorSubCategoryName,omitempty"`
 }
 
 // ContractTier is one sellers.contract_tiers row: the server-owned commission + settlement terms a
@@ -297,6 +306,23 @@ func (r *Repo) ValidCategoryID(ctx context.Context, app, id string) (bool, error
 	return exists, err
 }
 
+// ValidRootCategoryID reports whether id is an active root of the given app (parent_id IS NULL).
+// A Mart shop binds to exactly one root: that binding is what the catalog enforces on every product
+// write, so a leaf can never stand in for the root.
+func (r *Repo) ValidRootCategoryID(ctx context.Context, app, id string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	if id == "" {
+		return false, nil
+	}
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		select exists(select 1 from taxonomy.categories
+		               where id = $1 and app::text = $2 and is_active and parent_id is null)`, id, app).Scan(&exists)
+	return exists, err
+}
+
 // ValidSubCategoryID reports whether id is an active taxonomy.categories row of the given app whose
 // parent is the already-validated category, so a sub-category can never orphan its parent.
 func (r *Repo) ValidSubCategoryID(ctx context.Context, app, id, parentID string) (bool, error) {
@@ -404,17 +430,22 @@ const vendorRollup = `
 	         bool_and(show_seller_name) as show_seller_name,
 	         bool_and(show_address) as show_address
 	    from directory.stores group by seller_id
-	) v on v.vendor_seller_id = s.seller_id`
+	) v on v.vendor_seller_id = s.seller_id
+	left join directory.stores vst on vst.id = v.vendor_store_id
+	left join taxonomy.categories vcat on vcat.id = vst.seller_category_id
+	left join taxonomy.categories vsub on vsub.id = vst.seller_subcategory_id`
 
 // vendorRollupColumns are the aggregate columns appended after sellerColumns. Order matters:
-// scanSellerWithVendors decodes them last: count, apps, store id, name flag, address flag, shop name.
-// The trailing column is the account's display name: the first shop it registered (directory.stores),
-// falling back to the owner's name. Business name was a separate column until 0149.
+// scanSellerWithVendors decodes them last: count, apps, store id, name flag, address flag, shop name,
+// then the first shop's Mart root + sub-category names (0192).
+// The trailing shop-name column is the account's display name: the first shop it registered
+// (directory.stores), falling back to the owner's name. Business name was a separate column until 0149.
 const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_apps, '{}'),
 	coalesce(v.vendor_store_id, ''),
 	coalesce(v.show_seller_name, true), coalesce(v.show_address, true),
 	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
-	           order by st.created_at limit 1), s.owner_name)`
+	           order by st.created_at limit 1), s.owner_name),
+	coalesce(vcat.name, ''), coalesce(vsub.name, '')`
 
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
 // and the admin detail so every seller read exposes vendorCount/vendorApps consistently. The base
@@ -876,6 +907,78 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	return created, nil
 }
 
+// AddVendor registers one more shop on an existing seller account (0192). The account itself is left
+// untouched — its KYC, bank and agreements were reviewed with the account — and the new
+// directory.stores row is written as approval_status = PENDING_REVIEW, is_live = false, so shops that
+// are already live keep selling while Super Admin reviews this one. A shop for a Mart root the seller
+// already holds (pending or active) is ErrShopCategoryExists: another category means another root.
+func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, photos contracts.PhotoClaimer) (Seller, error) {
+	if r.pool == nil {
+		return Seller{}, fmt.Errorf("sellers: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Seller{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if v.SellerCategoryID != "" {
+		var dup bool
+		if err := tx.QueryRow(ctx, `
+			select exists(select 1 from directory.stores
+			               where seller_id = $1 and app::text = $2 and seller_category_id = $3
+			                 and approval_status in ('PENDING_REVIEW','ACTIVE'))`,
+			sellerID, v.App, v.SellerCategoryID).Scan(&dup); err != nil {
+			return Seller{}, err
+		}
+		if dup {
+			return Seller{}, ErrShopCategoryExists
+		}
+	}
+
+	photoIDs := make([]string, 0, len(v.ShopPhotos))
+	for _, p := range v.ShopPhotos {
+		photoIDs = append(photoIDs, p.AssetID)
+	}
+	photoKeys, err := claimShopPhotos(ctx, tx, photos, photoIDs, sellerID)
+	if err != nil {
+		return Seller{}, err
+	}
+
+	fee := v.PlatformFeePct
+	if fee == 0 {
+		fee = 10
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into directory.stores
+		  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
+		   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
+		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
+		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
+		   photo_keys, photo_asset_ids, approval_status)
+		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
+		        $9, $10, $11, nullif($12,''), nullif($25,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, false,
+		        $23, $24, 'PENDING_REVIEW'::seller_status)`,
+		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
+		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
+		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
+		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
+		photoKeys, photoIDs); err != nil {
+		return Seller{}, err
+	}
+
+	// Same rollup as GET /sellers/me: the response carries every shop, so the app can show the new one
+	// next to the ones already approved. Read inside the tx so the just-inserted store is visible.
+	shop, err := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, sellerID))
+	if err != nil {
+		return Seller{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Seller{}, err
+	}
+	return shop, nil
+}
+
 // matchOpenInquiry finds an INQUIRY row this merchant already owns, by contact phone or email. It
 // returns its seller id and any shop photos it carries, so an app application promotes the enquiry
 // instead of duplicating it (0129). No match is the normal case.
@@ -967,6 +1070,89 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 		if _, err := tx.Exec(ctx, `delete from sellers.seller_request_history where seller_id=$1`, id); err != nil {
 			return Seller{}, false, err
 		}
+	}
+	// The verdict cascades to the account's shops (0192): approving publishes every shop at once (no
+	// dead manual toggle between "seller approved" and "shop live"), and suspending/rejecting stops
+	// selling without losing the approval trail. A shop added later keeps PENDING_REVIEW until the
+	// Super Admin approves that shop on its own.
+	switch status {
+	case "ACTIVE":
+		if _, err := tx.Exec(ctx, `
+			update directory.stores set approval_status = 'ACTIVE'::seller_status, is_live = true, updated_at = now()
+			 where seller_id = $1`, id); err != nil {
+			return Seller{}, false, err
+		}
+	case "SUSPENDED", "REJECTED":
+		if _, err := tx.Exec(ctx, `
+			update directory.stores set approval_status = $2::seller_status, is_live = false, updated_at = now()
+			 where seller_id = $1`, id, status); err != nil {
+			return Seller{}, false, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Seller{}, false, err
+	}
+	return s, true, nil
+}
+
+// StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category
+// binding it was submitted with, and/or the per-shop verdict.
+type StoreApplicationUpdate struct {
+	SellerCategoryID    *string
+	SellerSubCategoryID *string
+	ApprovalStatus      string
+}
+
+// StoreApp returns the app brand of one shop owned by sellerID, so an admin review validates the
+// category binding against the shop's own brand. ok=false when the shop is not the seller's.
+func (r *Repo) StoreApp(ctx context.Context, sellerID, storeID string) (string, bool, error) {
+	if r.pool == nil {
+		return "", false, fmt.Errorf("sellers: database not configured")
+	}
+	var app string
+	err := r.pool.QueryRow(ctx,
+		`select app::text from directory.stores where id = $1 and seller_id = $2`, storeID, sellerID).Scan(&app)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return app, true, nil
+}
+
+// UpdateStoreApplication lets Super Admin fix or approve one shop of a seller account without touching
+// the account or its other shops. Approving sets is_live so the shop sells immediately; a pending or
+// rejected verdict unpublishes it. Returns ok=false when the shop does not belong to the seller.
+func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID string, in StoreApplicationUpdate) (Seller, bool, error) {
+	if r.pool == nil {
+		return Seller{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
+		update directory.stores set
+		       seller_category_id = coalesce($3, seller_category_id),
+		       seller_subcategory_id = case when $3 is not null then $4 else seller_subcategory_id end,
+		       approval_status = coalesce(nullif($5,'')::seller_status, approval_status),
+		       is_live = case when nullif($5,'') = 'ACTIVE' then true
+		                      when nullif($5,'') is not null then false
+		                      else is_live end,
+		       updated_at = now()
+		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID, in.ApprovalStatus)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Seller{}, false, nil
+	}
+	s, err := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, sellerID))
+	if err != nil {
+		return Seller{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Seller{}, false, err
@@ -1644,7 +1830,8 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	sc := &sellerScan{}
 	dest := append(sc.dest(), &sc.s.VendorCount)
 	var apps []string
-	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName)
+	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName,
+		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName)
 	if err := row.Scan(dest...); err != nil {
 		return Seller{}, err
 	}

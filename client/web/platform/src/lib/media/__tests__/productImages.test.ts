@@ -17,12 +17,26 @@ vi.mock("@/lib/media/imageCompression", () => ({
   uploadMimeFor: (blob: Blob) => (blob.type === "image/webp" ? "image/webp" : "image/jpeg"),
 }));
 
-import { uploadProductImage } from "@/lib/media/productImages";
+import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
 
 // Regression test for the CORS failure on app.faazio.com: a portal image upload must go through the
 // gateway (`POST /media/upload`, server-side PutObject) and must never PUT to the R2 S3 host, whose
 // bucket CORS rule the deployment cannot configure. The browser PUT is what produced
 // "No 'Access-Control-Allow-Origin' header is present on the requested resource".
+describe("resolveImage", () => {
+  it("rewrites persisted legacy media hosts to the current CDN", () => {
+    expect(resolveImage("https://img.faazio.in/media/7d/object.webp")).toBe(
+      "https://img.faazio.com/media/7d/object.webp",
+    );
+  });
+
+  it("does not rewrite unrelated hosts", () => {
+    expect(resolveImage("https://images.example.com/photo.webp")).toBe(
+      "https://images.example.com/photo.webp",
+    );
+  });
+});
+
 describe("uploadProductImage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();

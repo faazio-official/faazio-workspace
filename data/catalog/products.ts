@@ -3,15 +3,13 @@
  * pre-tokenized product records — consolidates mart/grocery/food/pharma/home/explore/
  * categories product data. See data/DATA_CONTROL.md.
  */
-import type { Product, NearbyOffer, ExploreItem, ExploreStack } from '../types';
+import type { Product, ExploreItem, ExploreStack } from '../types';
 import { martProducts } from '../mart/products';
-import { MART_DEALS, dealToProduct } from '../mart/deals';
 import { foodProducts } from '../food/products';
 import { TODAYS_SPECIALS, dishToProduct } from '../food/specials';
 import { pharmaProducts, PHARMA_CATEGORIES } from '../pharma/products';
 import { mensPicks, womensPicks, childrensPicks, hairSkinPicks } from '../home/demographics';
 import { instantFeed } from '../home/instantFeed';
-import { nearbyOffers } from '../home/nearbyOffers';
 import { recentlyViewedMart, recentlyViewedFood, recentlyViewedPharma, hotBrandDeals } from '../home/rails';
 import { exploreStacks } from '../explore/stacks';
 import { categoriesSearchDatabase } from '../categories/searchDatabase';
@@ -101,14 +99,6 @@ function fromProduct(p: Product): CatalogEntry {
   };
 }
 
-function fromNearbyOffer(offer: NearbyOffer): CatalogEntry {
-  const entry = fromProduct(offer);
-  return {
-    ...entry,
-    attributes: { ...(entry.attributes ?? {}), distance: offer.distance },
-  };
-}
-
 function fromExploreItem(item: ExploreItem, stack: ExploreStack): CatalogEntry {
   const desc = `Featured pick from ${item.shop}`;
   return {
@@ -128,7 +118,6 @@ function fromExploreItem(item: ExploreItem, stack: ExploreStack): CatalogEntry {
 
 const allEntries: CatalogEntry[] = [
   ...martProducts.map(fromProduct),
-  ...MART_DEALS.map(dealToProduct).map(fromProduct),
   ...foodProducts.map(fromProduct),
   ...TODAYS_SPECIALS.map(dishToProduct).map(fromProduct),
   ...pharmaProducts.map(fromProduct),
@@ -141,7 +130,6 @@ const allEntries: CatalogEntry[] = [
   ...recentlyViewedFood.map(fromProduct),
   ...recentlyViewedPharma.map(fromProduct),
   ...hotBrandDeals.map(fromProduct),
-  ...nearbyOffers.map(fromNearbyOffer),
   ...exploreStacks.flatMap((stack) => stack.items.map((item) => fromExploreItem(item, stack))),
   ...Object.values(categoriesSearchDatabase).flat().map(fromProduct),
 ];
@@ -184,7 +172,6 @@ export function getProductById(id: string): Product | undefined {
     ...martProducts,
     ...foodProducts,
     ...pharmaProducts,
-    ...MART_DEALS.map(dealToProduct),
     ...TODAYS_SPECIALS.map(dishToProduct),
   ];
   return candidates.find((p) => p.id === id);

@@ -275,7 +275,7 @@ A separate **connectivity** layer (`src/lib/connectivityStore.ts`, `navigator.on
 | `seller/outlet-info` | read-only shop profile from `GET /seller/stores` (address + map link, hours, delivery time, links to stores/reviews/settings) | all |
 | `seller/ads` | product-rail campaigns only (`HOME_TOP` / `SPONSORED_SHOWCASE` / `SECTOR_RAIL`) + campaign KPIs and the rail request list. The storefront `STORE_TOP` playlist and the `CATEGORY_TOP` category picker were **removed** on 2026-11-29 (migration `0152`); the wizard now offers the four hero banners it can still be used for only as a placeholder, because banners are authored by the super admin | all |
 | `seller/products` | catalog list — seller products+stock hydrate from `GET /seller/pricing` + `GET /seller/inventory` | all |
-| `seller/products/new` | create listing — sector fixed from registration, store picked from the seller's own `GET /seller/stores`, category from the **approved GST category master**, no MRP/ETA inputs, live seller "What you keep" deduction preview (platform fee, platform GST, TCS, TDS); submit persists through `POST /seller/products` (seed mode keeps the local demo path) | all |
+| `seller/products/new` | create listing — sector fixed from registration, store picked from the seller's own `GET /seller/stores` and restricted to live stores (stale offline selection falls back to a live store; no-live-store state links to Stores), category from the **approved GST category master**, no MRP/ETA inputs, live seller "What you keep" deduction preview (platform fee, platform GST, TCS, TDS); submit persists through `POST /seller/products` (seed mode keeps the local demo path) | all |
 | `seller/products/[id]/edit` | listing editor — name/desc/category persisted via `PUT /seller/products/{id}`, photos via the media link, `upsertPrice` for money; delete soft-deletes into the trash; no MRP field, GST note | all |
 | `seller/products/trash` | deleted listings (`GET /seller/products/trash`) with a days-left countdown; `POST /seller/products/{id}/restore` within the 7-day window, then auto-purged | all |
 | `seller/inventory` | sector router — FOOD renders `FoodInventoryView` (dish listed/delisted + add-on linking over `directory.menus`/`directory.addons`), MART/PHARMA render `RetailStockInventoryView` (hydrated from `GET /seller/inventory`; qty/ETA writes `PUT /seller/inventory/{productId}`, plus a read-only Rx badge on prescription rows) | all |
@@ -727,9 +727,11 @@ NEXT_PUBLIC_TERMS_URL=          # optional Terms & Conditions link on /login (de
 NEXT_PUBLIC_PRIVACY_URL=        # optional Privacy Policy link on /login (defaults to the landing page /privacy)
 ```
 
-`NEXT_PUBLIC_*` is inlined by `next build`, not read at request time: after changing it you must
-**rebuild/redeploy** the portal. `scripts/check-env.mjs` (wired to `predev`/`prebuild`) warns in dev
-and fails the build when `NEXT_PUBLIC_GATEWAY_URL` is unset, so a build can never ship with every
+`NEXT_PUBLIC_GATEWAY_URL` must be a bare `http(s)` origin with no path, credentials, query or
+fragment; the portal's same-origin proxy appends endpoint paths. `gatewayBase()` rejects malformed
+values, and `scripts/check-env.mjs` blocks them during builds. `NEXT_PUBLIC_*` is inlined by `next build`,
+not read at request time: after changing it you must **rebuild/redeploy** the portal. The env guard warns
+in dev and fails the build when `NEXT_PUBLIC_GATEWAY_URL` is unset, so a build can never ship with every
 auth route returning `503 not_configured`.
 
 **Transactional email (district-admin invites).** The gateway cannot open outbound SMTP on Render, so

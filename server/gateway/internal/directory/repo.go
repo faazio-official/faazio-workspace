@@ -104,6 +104,43 @@ func (r *Repo) ByAppPage(ctx context.Context, app, district string, limit int, c
 	return stores, nil
 }
 
+// TopRatedStores lists the live stores of one app in the district, best-rated first then most
+// recently opened, keeping only those that actually run a menu of at least minDishes ACTIVE dishes.
+// It is the auto-fill source for the dining rails, so a new district restaurant crowds out the
+// legacy demo venue ids instead of leaving the rail empty outside the seed city. The dish-count
+// rule uses directory.menus (the Food catalogue); an app with no menus on file (Mart/Pharma) keeps
+// every live store, because those verticals do not publish menus.
+func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]contracts.Store, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	if limit <= 0 || limit > 60 {
+		limit = 12
+	}
+	if minDishes < 0 {
+		minDishes = 0
+	}
+	rows, err := r.pool.Query(ctx, storeListSelect+`
+		where ($1 = '' or app::text = $1)
+		  and ($2 = '' or district_code = $2)
+		  and is_live
+		  and (not $3::bool or (select count(*) from directory.menus m
+		                         where m.venue_id = directory.stores.id
+		                           and m.status = 'ACTIVE'::product_status) >= $4)
+		order by rating desc nulls last, created_at desc nulls last, id asc
+		limit $5`, app, district, minDishes > 0, minDishes, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	stores, err := scanStores(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	applyCustomerStoreViews(stores)
+	return stores, nil
+}
+
 // ByID returns one store. Callers decide liveness: the public handler rejects an offline shop, while
 // the dispatch path still resolves a store that closed after an order was placed.
 func (r *Repo) ByID(ctx context.Context, id string) (contracts.Store, bool, error) {
@@ -310,16 +347,20 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 
 // NewestDishes lists the ACTIVE dishes of live restaurants in the district, newest approval first —
 // the auto-fill source for the Food "Today's Special Near You" rail, so a dish a restaurant
-// published a minute ago appears without any Mongo edit. A dish only surfaces while its venue is
-// live and in the shopper's district; an empty district falls back to the nationwide newest set
-// rather than an empty rail. Only in-stock dishes are returned, because a sold-out dish cannot be
-// added from a rail card.
-func (r *Repo) NewestDishes(ctx context.Context, district string, limit int) ([]contracts.DishCard, error) {
+// published a minute ago appears without any Mongo edit. subCategoryIDs, when non-empty, restricts
+// the read to those taxonomy.categories leaves (AND m.sub_category_id = ANY(...)). A dish only
+// surfaces while its venue is live and in the shopper's district; an empty district falls back to
+// the nationwide newest set rather than an empty rail. In-stock dishes lead the order; only
+// in-stock dishes are returned, because a sold-out dish cannot be added from a rail card.
+func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs []string, limit int) ([]contracts.DishCard, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
 	if limit <= 0 || limit > 60 {
 		limit = 20
+	}
+	if len(subCategoryIDs) == 0 {
+		subCategoryIDs = nil
 	}
 	rows, err := r.pool.Query(ctx, `
 		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
@@ -331,8 +372,9 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, limit int) ([]
 		   and st.is_live
 		   and coalesce(m.in_stock, true)
 		   and ($1 = '' or st.district_code = $1)
-		 order by m.approved_at desc nulls last, m.dish_id asc
-		 limit $2`, district, limit)
+		   and ($2::text[] is null or m.sub_category_id = any($2::text[]))
+		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.created_at desc, m.dish_id asc
+		 limit $3`, district, subCategoryIDs, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +692,15 @@ type SellerStore struct {
 	// Per-vendor commercial identity (0069): the fee is a property of the shop, not the account.
 	PlatformFeePct   int    `json:"platformFeePct"`
 	SellerCategoryID string `json:"sellerCategoryId,omitempty"`
-	FSSAINumber      string `json:"fssaiNumber,omitempty"`
+	// The Mart binding a shop sells under (0182/0192): the root category plus the leaf picked at
+	// registration. Names are resolved on read; the catalog refuses products outside this root.
+	SellerSubCategoryID   string `json:"sellerSubCategoryId,omitempty"`
+	SellerCategoryName    string `json:"sellerCategoryName,omitempty"`
+	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
+	// ApprovalStatus is the per-shop review verdict (0192): a shop added by an approved seller waits
+	// as PENDING_REVIEW while that seller's live shops keep selling.
+	ApprovalStatus string `json:"approvalStatus,omitempty"`
+	FSSAINumber    string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey     string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID string `json:"fssaiCertAssetId,omitempty"`
 	// PHARMA drug-selling licence (0076): mirrors FSSAI — the licence belongs to the shop, not the
@@ -717,8 +767,12 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 		return nil, fmt.Errorf("directory: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, `
-		select `+sellerStoreColumns+`
+		select `+sellerStoreColumns+`,
+		       coalesce(s.seller_subcategory_id,''), coalesce(pc.name,''), coalesce(sc.name,''),
+		       s.approval_status::text
 		  from directory.stores s
+		  left join taxonomy.categories pc on pc.id = s.seller_category_id
+		  left join taxonomy.categories sc on sc.id = s.seller_subcategory_id
 		 where ($1 = '' or s.seller_id = $1)
 		   and ($2 = '' or exists (
 		          select 1 from sellers.sellers se
@@ -741,7 +795,8 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
 			&s.OpenTime, &s.CloseTime,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
-			&s.ShowSellerName, &s.ShowAddress); err != nil {
+			&s.ShowSellerName, &s.ShowAddress,
+			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName, &s.ApprovalStatus); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10

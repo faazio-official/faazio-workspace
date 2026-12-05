@@ -23,7 +23,6 @@ import {
   childrensPicks,
   hairSkinPicks,
 } from '@data/home/demographics';
-import { nearbyOffers } from '@data/home/nearbyOffers';
 
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
@@ -40,7 +39,6 @@ import ChildrensSection from '@/features/home/sections/ChildrensSection';
 import HairSkinCareSection from '@/features/home/sections/HairSkinCareSection';
 import FilterFeedSection from '@/features/home/sections/FilterFeedSection';
 
-import { recentlyViewedMart, recentlyViewedFood, recentlyViewedPharma } from '@data/home/rails';
 import { brandRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
@@ -249,19 +247,19 @@ function HomeView({
         case 'sponsoredRail': return <SponsoredRailSection {...sectionProps} />;
         case 'mostRatedDining': return <MostRatedRestaurantsSection {...sectionProps} stores={stores} />;
         case 'recentlyViewedMart':
-          return hasRail(recentlyViewedMart)
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Mart" products={rail(recentlyViewedMart)} accent={brandRamp.MART.base} appBrand="MART" />
+          return (products?.length ?? 0) > 0
+            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Mart" products={products!} accent={brandRamp.MART.base} appBrand="MART" />
             : null;
         case 'recentlyViewedFood':
-          return hasRail(recentlyViewedFood)
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Food" products={rail(recentlyViewedFood)} accent={brandRamp.FOOD.base} appBrand="FOOD" />
+          return (products?.length ?? 0) > 0
+            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Food" products={products!} accent={brandRamp.FOOD.base} appBrand="FOOD" />
             : null;
         case 'recentlyViewedPharma':
-          return hasRail(recentlyViewedPharma)
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Pharma" products={rail(recentlyViewedPharma)} accent={brandRamp.PHARMA.base} appBrand="PHARMA" />
+          return (products?.length ?? 0) > 0
+            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Pharma" products={products!} accent={brandRamp.PHARMA.base} appBrand="PHARMA" />
             : null;
         case 'nearbyOffers':
-          return hasRail(nearbyOffers) ? <NearbyOffersSection {...sectionProps} products={rail(nearbyOffers)} /> : null;
+          return <NearbyOffersSection {...sectionProps} products={products} />;
         case 'mens':
           return hasRail(mensPicks) ? <MensSection {...sectionProps} products={rail(mensPicks)} /> : null;
         case 'womens':

@@ -44,6 +44,14 @@ type Handler struct {
 	// notifier tells the applicant when their onboarding status changes (approve/reject/suspend).
 	// nil disables it (unit/test wiring); a notification failure never fails the status change.
 	notifier contracts.Notifier
+	// admins resolves the Super Admin audience for a shop awaiting review (a second "Sell with us"
+	// shop on an existing account). nil disables the nudge; the shop itself is already committed.
+	admins AdminAudience
+}
+
+// AdminAudience lists the user ids that review seller onboarding.
+type AdminAudience interface {
+	ActiveSuperAdminIDs(ctx context.Context) ([]string, error)
 }
 
 // NewHandler builds the sellers handler.
@@ -83,6 +91,12 @@ func (h *Handler) WithPhotoURLs(fn func(key string) string) *Handler {
 // changes (approved / rejected / suspended). nil leaves the status change silent (test wiring).
 func (h *Handler) WithNotifier(n contracts.Notifier) *Handler {
 	h.notifier = n
+	return h
+}
+
+// WithAdminAudience wires the Super Admin lookup a newly submitted shop is announced to.
+func (h *Handler) WithAdminAudience(a AdminAudience) *Handler {
+	h.admins = a
 	return h
 }
 
@@ -183,6 +197,10 @@ func (h *Handler) Register(r chi.Router) {
 		// This is the generic PATCH the portal has always called; POST /sellers/{id}/edit stays the
 		// REJECTED-application resubmission path.
 		g.With(auth.RequireSellerOwner).Patch("/sellers/{id}", h.editProfile)
+		// Per-shop review (0192): a shop added by an already-approved seller waits as PENDING_REVIEW.
+		// Super Admin fixes its Mart category binding and/or approves it on its own, leaving the
+		// account's already-live shops untouched.
+		g.Patch("/sellers/{id}/stores/{storeId}", h.updateStoreApplication)
 	})
 
 	// Seller self-service settings: alert preferences + staff sub-users. Scope comes from the JWT
@@ -426,6 +444,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
+	// An account that already exists and is ACTIVE or PENDING_REVIEW is not filing a new account: it is
+	// adding a shop for another Mart category (0192). Its KYC and bank were reviewed with the account,
+	// so the account-level re-submission fields below are not required again — only the shop is written.
+	accountID := auth.UserID(r.Context())
+	existing, hasAccount, acctErr := h.repo.GetByUserID(r.Context(), accountID)
+	if acctErr != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	addShopOnly := hasAccount && (existing.Status == "ACTIVE" || existing.Status == "PENDING_REVIEW")
 	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
 	req.DistrictCode = geo.Normalise(req.DistrictCode)
 	req.GSTIN = strings.ToUpper(strings.TrimSpace(req.GSTIN))
@@ -468,6 +496,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		v.CategoryID = strings.TrimSpace(v.CategoryID)
 		v.FSSAINumber = strings.TrimSpace(v.FSSAINumber)
 		v.DrugLicenseNumber = strings.TrimSpace(v.DrugLicenseNumber)
+		v.SubCategoryID = strings.TrimSpace(v.SubCategoryID)
 		v.BankName = strings.TrimSpace(v.BankName)
 		v.BankAccountNumber = strings.TrimSpace(v.BankAccountNumber)
 		v.BankIFSC = strings.ToUpper(strings.TrimSpace(v.BankIFSC))
@@ -497,6 +526,28 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		if len(v.ShopPhotoIDs) > maxShopPhotos {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "at most 5 shop pictures per shop")
 			return
+		}
+		// Mart binds a shop to exactly one ROOT category ("Sell with us"): the catalog refuses every
+		// product outside that root's leaves (0192), so both picks are mandatory and a leaf can never
+		// stand in for the root.
+		if v.App == "MART" {
+			if v.CategoryID == "" {
+				httpx.Fail(w, http.StatusBadRequest, "category_required", "pick the Mart category this shop will sell in")
+				return
+			}
+			ok, err := h.repo.ValidRootCategoryID(r.Context(), v.App, v.CategoryID)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !ok {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "category must be an active Mart category")
+				return
+			}
+			if v.SubCategoryID == "" {
+				httpx.Fail(w, http.StatusBadRequest, "sub_category_required", "pick the sub-category of the chosen Mart category")
+				return
+			}
 		}
 		if v.CategoryID != "" {
 			ok, err := h.repo.ValidCategoryID(r.Context(), v.App, v.CategoryID)
@@ -604,15 +655,21 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_contract_tier", "select a valid contract tier")
 		return
 	}
-	masked, ok := maskAccount(req.BankAccountNumber)
-	if !ok || strings.TrimSpace(req.BankName) == "" ||
-		!isIFSC(req.BankIFSC) || strings.TrimSpace(req.BankBeneficiary) == "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "bank name, account number, a valid ifsc (e.g. HDFC0001234) and beneficiary are required")
-		return
-	}
-	if !isStorageKey(req.PassbookFileKey) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "passbook document is required")
-		return
+	// Account-level bank + passbook are re-submitted only with a first application; an added shop rides
+	// on the reviewed account (it is written before these values are ever used).
+	var masked string
+	if !addShopOnly {
+		var ok bool
+		masked, ok = maskAccount(req.BankAccountNumber)
+		if !ok || strings.TrimSpace(req.BankName) == "" ||
+			!isIFSC(req.BankIFSC) || strings.TrimSpace(req.BankBeneficiary) == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "bank name, account number, a valid ifsc (e.g. HDFC0001234) and beneficiary are required")
+			return
+		}
+		if !isStorageKey(req.PassbookFileKey) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "passbook document is required")
+			return
+		}
 	}
 	bank := &BankAccount{
 		BankName: strings.TrimSpace(req.BankName), AccountNumberMasked: masked,
@@ -642,7 +699,35 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	ipHash := shortHash(clientIP(r))
-	accountID := auth.UserID(r.Context())
+
+	// One account, many shops (0192): a seller who already holds an ACTIVE or still-pending account
+	// registers a shop for ANOTHER Mart category instead of filing a second account (which the contact
+	// email would reject with 409). The account row — KYC, bank, agreements — is already reviewed, so
+	// only the new shop is written, as PENDING_REVIEW with is_live=false: the shops that are already
+	// live keep selling while Super Admin reviews this one.
+	if addShopOnly {
+		if len(vendors) != 1 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "one shop per registration is required")
+			return
+		}
+		shop, aerr := h.repo.AddVendor(r.Context(), existing.SellerID, vendors[0], h.photos)
+		if aerr != nil {
+			if errors.Is(aerr, ErrShopCategoryExists) {
+				httpx.Fail(w, http.StatusConflict, "category_exists",
+					"you already have a shop registered for this Mart category — pick another Mart category")
+				return
+			}
+			httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not add the shop")
+			return
+		}
+		h.log(r, "SELLER_SHOP_ADD", shop.SellerID, nil, map[string]string{
+			"categoryId": vendors[0].SellerCategoryID, "subCategoryId": vendors[0].SellerSubCategoryID,
+		})
+		h.notifyNewShop(r.Context(), shop.SellerID, vendors[0])
+		httpx.JSON(w, http.StatusCreated, shop)
+		return
+	}
+
 	seller := Seller{
 		OwnerName: req.OwnerName,
 		GSTIN:     req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
@@ -1028,6 +1113,23 @@ func (h *Handler) notifyStatus(ctx context.Context, sellerID, status, reason str
 	if storeIDs, err := h.repo.StoreIDs(ctx, sellerID); err == nil && len(storeIDs) > 0 {
 		_ = h.notifier.EnqueueSeller(ctx, storeIDs, "SELLER_"+status, title, body, data)
 	}
+}
+
+// notifyNewShop tells the Super Admin bench that an already-approved seller added a shop for another
+// Mart category. Best effort: the shop is already committed, so a notification failure never fails
+// the submission.
+func (h *Handler) notifyNewShop(ctx context.Context, sellerID string, v VendorSeed) {
+	if h.admins == nil || h.notifier == nil {
+		return
+	}
+	ids, err := h.admins.ActiveSuperAdminIDs(ctx)
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	_ = h.notifier.EnqueueMany(ctx, ids, "SELLER_SHOP_PENDING", "New Mart shop awaiting review",
+		v.Name+" was added to an existing seller account and needs approval.", map[string]any{
+			"sellerId": sellerID, "storeName": v.Name, "categoryId": v.SellerCategoryID,
+		})
 }
 
 type editSellerRequest struct {
@@ -1745,6 +1847,100 @@ func (h *Handler) adminFeeRequest(w http.ResponseWriter, r *http.Request) (FeeCh
 		return FeeChangeRequest{}, false
 	}
 	return f, true
+}
+
+// storeApplicationRequest is the Super Admin adjustment of one shop's review (0192).
+type storeApplicationRequest struct {
+	SellerCategoryID    *string `json:"sellerCategoryId"`
+	SellerSubCategoryID *string `json:"sellerSubCategoryId"`
+	ApprovalStatus      string  `json:"approvalStatus"`
+}
+
+// updateStoreApplication fixes a pending shop's Mart category binding and/or approves it. Approving
+// one shop publishes that shop; the account's other shops keep their own verdict.
+func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	storeID := chi.URLParam(r, "storeId")
+	before, ok, err := h.repo.ByID(r.Context(), id)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !ok || !h.sellerVerticalAllowed(w, r, before) {
+		if !ok {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+		}
+		return
+	}
+	var req storeApplicationRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	var app string
+	if a, found, err := h.repo.StoreApp(r.Context(), id, storeID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	} else if found {
+		app = a
+	}
+	if app == "" {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	upd := StoreApplicationUpdate{ApprovalStatus: strings.ToUpper(strings.TrimSpace(req.ApprovalStatus))}
+	switch upd.ApprovalStatus {
+	case "", "PENDING_REVIEW", "ACTIVE", "REJECTED":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid approval status")
+		return
+	}
+	if req.SellerCategoryID != nil {
+		categoryID := strings.TrimSpace(*req.SellerCategoryID)
+		if categoryID != "" {
+			rootOK, err := h.repo.ValidRootCategoryID(r.Context(), app, categoryID)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !rootOK {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "category must be an active root category of this app")
+				return
+			}
+			subCategoryID := ""
+			if req.SellerSubCategoryID != nil {
+				subCategoryID = strings.TrimSpace(*req.SellerSubCategoryID)
+			}
+			if subCategoryID == "" {
+				httpx.Fail(w, http.StatusBadRequest, "sub_category_required", "pick a sub-category of the chosen category")
+				return
+			}
+			subOK, err := h.repo.ValidSubCategoryID(r.Context(), app, subCategoryID, categoryID)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !subOK {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category is not an active sub-category of the chosen category")
+				return
+			}
+			upd.SellerCategoryID = &categoryID
+			upd.SellerSubCategoryID = &subCategoryID
+		}
+	}
+	after, found, err := h.repo.UpdateStoreApplication(r.Context(), id, storeID, upd)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	h.log(r, "SELLER_STORE_REVIEW", id, nil, map[string]string{
+		"storeId": storeID, "approvalStatus": upd.ApprovalStatus,
+	})
+	httpx.JSON(w, http.StatusOK, h.withPhotoURLs(after))
 }
 
 // adminSeller resolves the path seller and enforces admin role + state scope.

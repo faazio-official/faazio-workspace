@@ -247,6 +247,29 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
+	var msg string
+	if req.AllowedUnits, msg = cleanPackVocab(req.AllowedUnits, 12); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
+	if req.PackSizeSpecs, msg = cleanPackVocab(req.PackSizeSpecs, 24); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
+	// Inline child rows carry their own pack vocabulary (0186); clean each one the same way.
+	if req.SubCategories != nil {
+		for i := range *req.SubCategories {
+			child := &(*req.SubCategories)[i]
+			if child.AllowedUnits, msg = cleanPackVocab(child.AllowedUnits, 12); msg != "" {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+				return
+			}
+			if child.PackSizeSpecs, msg = cleanPackVocab(child.PackSizeSpecs, 24); msg != "" {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+				return
+			}
+		}
+	}
 	item, err := h.repo.Update(r.Context(), id, req, auth.UserID(r.Context()))
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -614,4 +637,33 @@ func clampInt(v, lo, hi, fallback int) int {
 		return hi
 	}
 	return v
+}
+
+// cleanPackVocab trims, drops blanks and de-duplicates a leaf's pack vocabulary (0186). A nil input
+// stays nil so the repo leaves that column unchanged; the cleaned slice replaces the column.
+func cleanPackVocab(in *[]string, max int) (*[]string, string) {
+	if in == nil {
+		return nil, ""
+	}
+	out := make([]string, 0, len(*in))
+	seen := make(map[string]bool, len(*in))
+	for _, raw := range *in {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if len(v) > 24 {
+			return nil, "a pack unit or size is longer than 24 characters"
+		}
+		key := strings.ToLower(v)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, v)
+	}
+	if len(out) > max {
+		return nil, "too many pack units or sizes for one category"
+	}
+	return &out, ""
 }

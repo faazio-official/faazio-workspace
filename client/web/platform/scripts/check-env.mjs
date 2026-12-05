@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Portal env guard. NEXT_PUBLIC_* values are inlined by `next build`, not read at request time, so a
 // missing gateway URL ships a build whose every auth route 503s with `not_configured`. This warns in
-// dev (`predev`) and blocks the build (`prebuild --strict`). No dependencies; never prints values.
+// dev (`predev`) and blocks malformed or missing config during builds (`prebuild --strict`). No dependencies; never prints values.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +41,30 @@ if (!gateway) {
 }
 
 const warnings = [];
+if (gateway) {
+  try {
+    const parsed = new URL(gateway);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password ||
+      (parsed.pathname !== "/" && parsed.pathname !== "") ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      blockers.push(
+        "NEXT_PUBLIC_GATEWAY_URL must be a bare http(s) origin without credentials, path, query or fragment; otherwise proxied API routes can point to the wrong endpoint.",
+      );
+    }
+  } catch {
+    blockers.push("NEXT_PUBLIC_GATEWAY_URL must be a valid http(s) origin.");
+  }
+}
+if (cdn.includes("img.faazio.in")) {
+  warnings.push(
+    "NEXT_PUBLIC_MEDIA_CDN_BASE uses retired img.faazio.in — use https://img.faazio.com and redeploy; the build-time compatibility rewrite is temporary.",
+  );
+}
 if (cdn.endsWith("/assets")) {
   warnings.push(
     "NEXT_PUBLIC_MEDIA_CDN_BASE points at the gateway /assets path — leave it empty unless a real CDN custom domain exists.",
@@ -67,16 +91,16 @@ if (smtpSet.length === smtpKeys.length && !inviteSecret) {
     "OTP_EMAIL_SECRET is unset — the gateway cannot authenticate to the invite email endpoint, so invites fall back to the copyable link.",
   );
 }
-if (!hasLocal && /^https:\/\//.test(gateway)) {
+if (!hasLocal && /^https:\/\//.test(gateway) && !strict) {
   warnings.push(
     "No .env.local — copy .env.example to .env.local and use http://localhost:8080 for local dev; keep https://api.faazio.com for prod preview only (and redeploy after changing it).",
   );
 }
 
 if (blockers.length > 0 || warnings.length > 0) {
-  console.error(`[portal env] ${strict && blockers.length > 0 ? "BUILD BLOCKED" : "warning"}:`);
+  console.error(`[portal env] ${blockers.length > 0 ? (strict ? "BUILD BLOCKED" : "error") : "warning"}:`);
   for (const problem of [...blockers, ...warnings]) console.error(`  - ${problem}`);
-  if (strict && blockers.length > 0) process.exit(1);
+  if (blockers.length > 0 && (strict || process.env["NODE_ENV"] === "production")) process.exit(1);
 } else {
   console.log("[portal env] NEXT_PUBLIC_GATEWAY_URL is configured.");
 }

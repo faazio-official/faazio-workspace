@@ -5,6 +5,7 @@
 // A banner is one poster image (the artwork carries any copy), optionally scheduled. The same
 // upload — already cropped to the hero's 7:2 frame by the poster cropper — is published to any
 // surface. There is no house/editorial fallback: an unset or unpublished surface simply has no hero.
+import { normalizeMediaUrl } from "@/lib/media/mediaUrl";
 import type { SduiLayoutPayload, SduiScreen, SduiVertical, SduiWidget } from "@/lib/sdui/layoutSchema";
 
 export const BANNER_SURFACE_KEYS = ["HOME", "MART", "FOOD", "PHARMA"] as const;
@@ -116,7 +117,7 @@ export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priorit
     priority,
     // The app's hero frame is 7:2 and the super-admin cropper uploads the poster at exactly that
     // shape, so the widget must say 7:2 — any other value is a lie the next renderer would trust.
-    media: { kind: "image", url: draft.imageUrl.trim(), aspect_ratio: "7:2" },
+    media: { kind: "image", url: normalizeMediaUrl(draft.imageUrl.trim()), aspect_ratio: "7:2" },
     ...(startsAt && endsAt
       ? {
           schedule: {
@@ -189,7 +190,7 @@ export function draftFromWidget(widget: SduiWidget | undefined | null): BannerDr
   const start = widget.schedule?.starts_at_utc;
   const end = widget.schedule?.expires_at_utc;
   return {
-    imageUrl: widget.media?.url ?? "",
+    imageUrl: widget.media?.url ? normalizeMediaUrl(widget.media.url) : "",
     startsAt: start ? start.slice(0, 10) : "",
     endsAt: end ? end.slice(0, 10) : "",
   };

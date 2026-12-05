@@ -280,8 +280,8 @@ the vendor-campaign carousels are now server-owned too (`hotBrandDeals.campaigns
 cart coupon sheet hydrates from it. The fixture seeds `promo.coupons` (the table `GET /coupons`
 reads); the legacy `checkout.coupons` is unseeded and unused by any repo. The brand-campaign rails
 (`home/campaigns.ts`) are tagged **`@static-editorial`** and, as of W50, their long-term home is live:
-the defs are mirrored onto the SDUI `hotBrandDeals.campaigns[]` leaf; `MART_DEALS` /
-`TOP_RATED_*` remain presentation seeds with no runtime use.
+the defs are mirrored onto the SDUI `hotBrandDeals.campaigns[]` leaf; `dealToProduct` remains a
+shape helper (the `MART_DEALS` / `TOP_RATED_*` fixture arrays have no runtime use).
 The gateway also exposes `GET /ads/live` (LIVE slots); the shared **`components/shared/SponsoredRail`**
 (Home `SponsoredRailSection`, Mart `FaMartScreen`, vendor `DealsLandingScreen`) consumes it via
 `GatewayClient.getLiveAds` (+ `getSponsoredProducts`, the catalog join) for `HOME_TOP`,

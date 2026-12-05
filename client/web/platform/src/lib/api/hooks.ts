@@ -315,13 +315,14 @@ export function useSellerStores(): {
   reload: () => void;
 } {
   const [stores, setStores] = useState<api.SellerStoreSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => remoteConfigured());
   const [version, setVersion] = useState(0);
   const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!remoteConfigured()) {
       setStores([]);
+      setLoading(false);
       return;
     }
     let cancelled = false;

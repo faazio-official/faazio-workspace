@@ -388,6 +388,14 @@ export interface SellerLedgerStore {
   showSellerName: boolean;
   /** Super Admin customer-visibility toggle (0169): false hides the registered address. */
   showAddress: boolean;
+  /** App brand of the shop (MART / FOOD / PHARMA). */
+  app?: string;
+  /** Per-shop verdict (0192): a second Mart shop waits at PENDING_REVIEW until approved. */
+  approvalStatus?: string;
+  sellerCategoryId?: string;
+  sellerCategoryName?: string;
+  sellerSubCategoryId?: string;
+  sellerSubCategoryName?: string;
 }
 
 /** A live product with the window's visits, orders and the fee those orders earn the platform. */
@@ -679,6 +687,10 @@ export interface SubCategoryInput {
   isActive?: boolean;
   /** Mandatory GST slab pick (except FOOD, which is pinned to 5%). */
   gstRateCategoryId: string;
+  /** Net units this leaf may be sold in (0186). Omit to leave the stored list unchanged. */
+  allowedUnits?: string[];
+  /** Quick-pick size chips for this leaf (0186). Omit to leave the stored list unchanged. */
+  packSizeSpecs?: string[];
 }
 
 export interface CategoryInput {
@@ -2318,6 +2330,33 @@ export async function updateVendorPlatformFee(
 }
 
 /**
+ * Admin: correct a shop's Mart category binding and/or set its approval verdict (0192). The gateway
+ * re-checks that the category is an active root of the store's app and that the sub-category is one
+ * of its children; approving publishes that one shop and leaves the account's other shops alone.
+ */
+export async function updateSellerStoreApplication(
+  sellerId: string,
+  storeId: string,
+  patch: {
+    approvalStatus?: SellerStatus;
+    sellerCategoryId?: string;
+    sellerSubCategoryId?: string;
+  },
+): Promise<void> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  await remote.patch(
+    `/sellers/${encodeURIComponent(sellerId)}/stores/${encodeURIComponent(storeId)}`,
+    patch,
+  );
+  audit({
+    action: "SELLER_STORE_REVIEW",
+    entity: "directory.stores",
+    entityId: storeId,
+    after: { sellerId, storeId, ...patch },
+  });
+}
+
+/**
  * Superadmin: show or hide one seller store's name and registered address in the customer app.
  * When off, catalog/directory reads render the generic "Faazio store" label and omit the address.
  */
@@ -2519,6 +2558,15 @@ export interface SellerStoreSummary {
   /** Per-vendor platform fee (0069) — the fee is a property of the shop, not the account. */
   platformFeePct: number;
   sellerCategoryId?: string;
+  /**
+   * The Mart binding a shop sells under (0182/0192): the sub-category leaf picked at registration and
+   * the resolved names. The seller console locks product categories to the root this names.
+   */
+  sellerCategoryName?: string;
+  sellerSubCategoryId?: string;
+  sellerSubCategoryName?: string;
+  /** Per-shop review verdict (0192): a shop added by an approved seller waits as PENDING_REVIEW. */
+  approvalStatus?: SellerStatus;
   /** Per-shop licences: FOOD FSSAI (0069) and PHARMA drug licence (0076). */
   fssaiNumber?: string;
   fssaiCertKey?: string;
@@ -2566,6 +2614,10 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
       isLive?: boolean;
       platformFeePct?: number;
       sellerCategoryId?: string;
+      sellerCategoryName?: string;
+      sellerSubCategoryId?: string;
+      sellerSubCategoryName?: string;
+      approvalStatus?: SellerStatus;
       fssaiNumber?: string;
       fssaiCertKey?: string;
       fssaiCertAssetId?: string;
@@ -2597,6 +2649,10 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
     isLive: row.isLive === true,
     platformFeePct: row.platformFeePct ?? 0,
     ...(row.sellerCategoryId ? { sellerCategoryId: row.sellerCategoryId } : {}),
+    ...(row.sellerCategoryName ? { sellerCategoryName: row.sellerCategoryName } : {}),
+    ...(row.sellerSubCategoryId ? { sellerSubCategoryId: row.sellerSubCategoryId } : {}),
+    ...(row.sellerSubCategoryName ? { sellerSubCategoryName: row.sellerSubCategoryName } : {}),
+    ...(row.approvalStatus ? { approvalStatus: row.approvalStatus } : {}),
     ...(row.fssaiNumber ? { fssaiNumber: row.fssaiNumber } : {}),
     ...(row.fssaiCertKey ? { fssaiCertKey: row.fssaiCertKey } : {}),
     ...(row.fssaiCertAssetId ? { fssaiCertAssetId: row.fssaiCertAssetId } : {}),

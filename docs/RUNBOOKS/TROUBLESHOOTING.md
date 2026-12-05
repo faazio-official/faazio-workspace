@@ -629,9 +629,18 @@ A `503` on `/api/auth/portal/login` has three distinct origins (A/B/C) — the p
 body `code` and shows distinct copy, and `GET /api/auth/portal/status` returns a one-call verdict.
 Full triage table + commands: `docs/RUNBOOKS/PORTAL_AUTH.md` §0.
 
-- **`not_configured` (A)** → the deployed build has no `NEXT_PUBLIC_GATEWAY_URL`. It is inlined at
-  `next build`: set the Vercel env var and **redeploy**. Locally, copy `.env.example` → `.env.local`.
-  `scripts/check-env.mjs` (`predev`/`prebuild`) warns/fails on this.
+- **`not_configured` (A)** → the deployed build has no valid `NEXT_PUBLIC_GATEWAY_URL`. It is inlined at
+  `next build`: set the Vercel env var to the bare gateway origin (e.g. `https://api.faazio.com`, with
+  no `/api` or `/v1` path, credentials, query or fragment) and **redeploy**. Locally, copy
+  `.env.example` → `.env.local`. `scripts/check-env.mjs` (`predev`/`prebuild`) warns/fails on this.
+- **Product creation returns 404** → open the failed request's response body and `X-Request-Id`. A
+  JSON `code: "not_found"` with `store not found or not owned` means the chosen store is offline,
+  missing, or outside the seller account's ownership; the add-product picker now permits only live
+  stores. A plain-text `404 page not found` points to a gateway base URL with an incorrect path or
+  a stale/wrong upstream. Check `/api/auth/portal/status` for the effective gateway host and verify
+  Vercel Production's `NEXT_PUBLIC_GATEWAY_URL` is a bare origin, then redeploy after changes. The
+  portal proxy maps `/api/gateway/seller/products` to gateway `POST /seller/products`; `gatewayBase()`
+  rejects any configured gateway URL that includes a path, and the portal build env guard blocks it.
 - **`gateway_unavailable` (B)** → `GET $GATEWAY/health` is down/unreachable (wrong origin, TLS,
   cold start, origin lock). Check the origin and Cloudflare tunnel, then retry.
 - **`portal_auth_unavailable` (C)** → `PORTAL_JWT_SECRET` is empty on Render. Set it and roll the
@@ -1007,14 +1016,14 @@ runtime, not build time.
 - **KYC image upload rejected (`unsupported image type` / `image too large`)** — the allowlist is
   JPEG/PNG/WebP/AVIF up to 8 MiB. Re-capture at lower resolution; do not convert to PDF. Confirm
   `R2_PRIVATE_BUCKET` is set or `/media/upload-url` returns 503.
-- **Banner/product image 404s with `ERR_NAME_NOT_RESOLVED` on `img.faazio.in`** — `R2_CDN_BASE`
-  points at a custom domain that was planned but never attached to the bucket (the live custom
-  domain is `https://img.faazio.com`, which serves the same `faazio-public` bucket). The signer now
-  resolves the configured CDN host once and, when it does not resolve, emits
-  `${PUBLIC_BASE_URL}/assets/{key}` instead (a 302 to a short-lived presigned GET). New uploads are
-  therefore correct even if the dashboard env is stale. For the clean CDN URL, set
-  `R2_CDN_BASE=https://img.faazio.com` on the gateway (and `NEXT_PUBLIC_MEDIA_CDN_BASE` on the
-  portal) and republish any banner whose stored `media.url` still says `img.faazio.in`.
+- **Image load fails with `ERR_NAME_NOT_RESOLVED` for `img.faazio.in`** — that hostname is retired; the
+  live R2 custom domain is `https://img.faazio.com` and the same object path returns the image there.
+  The gateway's current live SDUI layouts return `api.faazio.com/assets/{key}` when no resolvable CDN
+  domain is configured; that path 302s to a short-lived presigned R2 GET. The portal build also embeds
+  `NEXT_PUBLIC_MEDIA_CDN_BASE` at build time. Set the Vercel variable to `https://img.faazio.com` and
+  redeploy; changing the local `.env` does not change the production bundle. The portal temporarily
+  rewrites the known retired hostname to `.com` in config and gateway JSON responses, so both stale
+  build config and persisted banner/catalog URLs recover while the deployment is corrected.
 - **Portal image upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`) on the
   R2 S3 host** — a browser `PUT` to `https://<account>.r2.cloudflarestorage.com/...` (the presigned
   URL from `POST /media/upload-url`) triggers a CORS preflight the bucket cannot answer: the

@@ -362,10 +362,10 @@ type OrderFeedback struct {
 
 // SduiSection is one ID-only Home section (Mongo sdui_layouts).
 type SduiSection struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	Subtitle   string `json:"subtitle,omitempty"`
-	Accent     string `json:"accent"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+	Accent   string `json:"accent"`
 	// FillMode decides how the compile pass fills the rail (super-admin choice, default pinned):
 	//   "" / "pinned" — serve ProductIDs exactly (legacy behaviour);
 	//   "pinned_auto"  — pinned first, then the newest approved products of the district up to Limit;
@@ -475,17 +475,30 @@ type ProductReader interface {
 type ProductFeeder interface {
 	// ByIDsScoped is ByIDs restricted to the shopper's district (empty district = unscoped).
 	ByIDsScoped(ctx context.Context, ids []string, district string) ([]Product, error)
-	// NewestApproved lists ACTIVE products of one app, newest approval first.
-	NewestApproved(ctx context.Context, app, district string, limit int) ([]Product, error)
-	// NewestDiscounted lists the newest ACTIVE products priced below their MRP.
-	NewestDiscounted(ctx context.Context, app, district string, limit int) ([]Product, error)
+	// NewestApproved lists ACTIVE products of one app in the district, newest approval first.
+	// taxonomyCategoryIDs narrows the read to those taxonomy.categories leaves; empty means every
+	// subcategory, so a rail without a curated leaf list still fills.
+	NewestApproved(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]Product, error)
+	// NewestDiscounted is NewestApproved for rows priced below their MRP (mrp_paisa > price).
+	NewestDiscounted(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]Product, error)
+}
+
+// StoreFeeder is the optional district-scoped store read the dining rails use to drop their pinned
+// venue ids and rank the district's live restaurants. A reader that does not implement it keeps the
+// pinned-only behaviour.
+type StoreFeeder interface {
+	// TopRatedStores lists live stores of one app in the district ordered by rating then recency,
+	// keeping only those with at least minDishes ACTIVE dishes on file.
+	TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]Store, error)
 }
 
 // DishReader reads directory menus (implemented by internal/directory). It is optional on the SDUI
 // service: without it the Food rail serves its pinned ids only.
 type DishReader interface {
 	// NewestDishes lists ACTIVE dishes of live stores in the district, newest approval first.
-	NewestDishes(ctx context.Context, district string, limit int) ([]DishCard, error)
+	// subCategoryIDs narrows the read to those taxonomy.categories leaves; empty means every
+	// subcategory.
+	NewestDishes(ctx context.Context, district string, subCategoryIDs []string, limit int) ([]DishCard, error)
 	// CuisinePills lists the cuisines with ACTIVE dishes in the district, most dishes first.
 	CuisinePills(ctx context.Context, district string, limit int) ([]CuisinePill, error)
 }

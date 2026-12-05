@@ -153,6 +153,42 @@ function dishCardToDish(d: DishCard): SpecialDish {
  * gateway is enabled. When the gateway is disabled the feed is empty (offline shell) rather than a
  * bundled demo catalog.
  */
+/**
+ * "What's on your mind?" rows, derived from the district's real ACTIVE dish cards: one entry per
+ * cuisine carrying a real dish image, the average dish rating and the veg/non-veg mix. An empty
+ * district yields no rows — the rail hides instead of showing authored categories.
+ */
+function mindFoods(dishes: DishCard[]): FoodType[] {
+  const groups = new Map<string, { dishes: DishCard[]; veg: number; nonVeg: number }>();
+  for (const dish of dishes) {
+    const label = (dish.cuisine ?? '').trim();
+    if (!label) continue;
+    const group = groups.get(label) ?? { dishes: [], veg: 0, nonVeg: 0 };
+    group.dishes.push(dish);
+    if (dish.isVeg === true) group.veg += 1;
+    else if (dish.isVeg === false) group.nonVeg += 1;
+    groups.set(label, group);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[1].dishes.length - a[1].dishes.length)
+    .slice(0, 8)
+    .map(([label, group]) => {
+      const rated = group.dishes.filter((d) => typeof d.rating === 'number' && d.rating > 0);
+      const rating = rated.length
+        ? rated.reduce((sum, d) => sum + (d.rating ?? 0), 0) / rated.length
+        : 0;
+      const dietType: FoodType['dietType'] =
+        group.nonVeg > 0 && group.veg > 0 ? 'both' : group.nonVeg > 0 ? 'nonveg' : group.veg > 0 ? 'veg' : 'both';
+      return {
+        id: `mind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        name: label,
+        image: group.dishes.find((d) => d.image)?.image ?? '',
+        rating: Math.round(rating * 10) / 10,
+        dietType,
+      };
+    });
+}
+
 export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
   const offline = !gateway.remoteEnabled;
   if (offline) {
@@ -230,8 +266,9 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
     specials: specialDishes,
     restaurants: vendors,
     cuisines: feedAuthoritative ? (specials?.cuisines ?? []) : [],
-    // There is no server-backed category/snack feed yet: an online rail is an honest empty.
-    topFoods: [],
+    // "What's on your mind?" is the district's real ACTIVE dish cards grouped by cuisine — no
+    // authored category list, and an honest empty when the feed has no dishes.
+    topFoods: feedAuthoritative ? mindFoods(specials?.dishes ?? []) : [],
     vendorsAuthoritative: storesAuthoritative && venuesAuthoritative,
     feedAuthoritative,
   };

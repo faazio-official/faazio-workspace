@@ -6,8 +6,11 @@
 
 ## Steps
 
-1. Seller picks the store, then a **Category** — the active taxonomy **leaf** for that store's app
-   (`GET /categories?app=`, `taxonomy.categories`). The category sheet has a **search box** that
+1. Seller picks one of their **live stores** (`GET /seller/stores`); an offline store cannot accept
+   product submissions. A stale persisted store selection is replaced with the selected live store or
+   the first live store, and the picker links to **Stores** when none are live. Then the seller picks a
+   **Category** — the active taxonomy **leaf** for that store's app (`GET /categories?app=`,
+   `taxonomy.categories`). The category sheet has a **search box** that
    filters leaves by name or parent name as the seller types. The charged GST is not picked separately: the
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
@@ -140,7 +143,11 @@
 ## Success / error / empty
 
 - **Success:** product created (PENDING_REVIEW) and visible to the seller.
-- **Error:** inline error; no fake product row.
+- **Error:** inline error; no fake product row. A gateway `404 not_found` during create means the
+  target store is missing, offline or outside the seller's ownership; the form filters out offline
+  stores and reconciles stale selections before submission. A plain-text upstream `404` is a routing
+  or gateway-origin problem; use the failed request's `X-Request-Id` and compare the configured
+  gateway origin with the API base URL.
 - **Empty:** no products → create-product empty state.
 
 ## Testing
@@ -163,6 +170,10 @@ plain unit suite stays green without Docker):
 3. **Portal unit tests** — `client/web/platform/src/lib/api/__tests__/createProduct.test.ts`
    (vitest) covers live-mode id/status adoption, whole-rupee conversion, `data:` rejection,
    `r2:`→`imageKey`, https passthrough, offline seed mode, and pricing parsing.
+   `src/lib/productStoreScope.test.ts` covers stale/offline store selection and the no-live-store
+   case; `src/lib/portal/__tests__/gatewayProxy.test.ts` asserts the portal maps create to the exact
+   gateway path while preserving handler 404 responses.
+
 4. **Gateway simulation** — `server/gateway/scripts/test-seller-product-create.sh` runs the whole
    HTTP flow (upload-url → confirm → create → list → inventory → admin approve → negatives) against
    a running gateway and prints a PASS/FAIL summary.

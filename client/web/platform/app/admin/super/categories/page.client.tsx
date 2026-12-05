@@ -151,12 +151,24 @@ interface SubRow {
   /** Mandatory Tamil name (0107) — every child is a customer-facing drill-in label. */
   nameTa: string;
   gstRateCategoryId: string;
+  /** Comma-separated net units this leaf may be sold in (`0186`), e.g. "g, kg, Pcs". */
+  units: string;
+  /** Comma-separated quick-pick size chips (`0186`), e.g. "500g, 1 kg, 6 Pcs". */
+  sizes: string;
 }
 
 let subRowSeq = 0;
 function newSubRow(name = "", gstRateCategoryId = ""): SubRow {
   subRowSeq += 1;
-  return { key: `sub-${subRowSeq}`, name, nameTa: "", gstRateCategoryId };
+  return { key: `sub-${subRowSeq}`, name, nameTa: "", gstRateCategoryId, units: "", sizes: "" };
+}
+
+/** Split a comma/newline-separated pack list into trimmed, non-empty entries. */
+function splitPackList(value: string): string[] {
+  return value
+    .split(/[,\n]/)
+    .map((v) => v.trim())
+    .filter(Boolean);
 }
 
 /** Required Tamil copy: blank is blocked here (tamilFieldError only checks script + length). */
@@ -351,6 +363,8 @@ export function CategoriesPage() {
           name: r.name,
           nameTa: r.nameTa ?? "",
           gstRateCategoryId: r.gstRateCategoryId ?? "",
+          units: (r.allowedUnits ?? []).join(", "),
+          sizes: (r.packSizeSpecs ?? []).join(", "),
         })),
     );
     setEditing(row);
@@ -432,6 +446,10 @@ export function CategoriesPage() {
       gstRateCategoryId: s.gstRateCategoryId,
       sortOrder: index,
       isActive: true,
+      // Sent on every save: the row was seeded from the stored lists, so echoing it back is a no-op
+      // unless the admin changed the text (0186).
+      allowedUnits: splitPackList(s.units),
+      packSizeSpecs: splitPackList(s.sizes),
     }));
     const input: CategoryInput = {
       app: formApp,
@@ -1199,6 +1217,32 @@ export function CategoriesPage() {
                           {nameTaError ? (
                             <p className="text-[11px] text-destructive">{nameTaError}</p>
                           ) : null}
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor={`${sub.key}-units`}>Allowed units</Label>
+                          <Input
+                            id={`${sub.key}-units`}
+                            value={sub.units}
+                            onChange={(e) => updateSub(sub.key, { units: e.target.value })}
+                            placeholder="g, kg, ml, L, Pcs, Pack"
+                          />
+                          <p className="text-[11px] text-muted-foreground">
+                            Comma-separated. The seller&apos;s product form offers only these units
+                            for this sub-category.
+                          </p>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor={`${sub.key}-sizes`}>Quick-pick pack sizes</Label>
+                          <Input
+                            id={`${sub.key}-sizes`}
+                            value={sub.sizes}
+                            onChange={(e) => updateSub(sub.key, { sizes: e.target.value })}
+                            placeholder="500g, 1 kg, 6 Pcs"
+                          />
+                          <p className="text-[11px] text-muted-foreground">
+                            Comma-separated chips shown beside the quantity box. Leave empty to let
+                            the seller type the size.
+                          </p>
                         </div>
                         <div className="space-y-1.5">
                           <Label htmlFor={formApp === "FOOD" ? undefined : `${sub.key}-gst`}>

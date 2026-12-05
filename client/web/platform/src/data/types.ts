@@ -118,6 +118,9 @@ export interface SellerRecord {
   /** Vendor rollup from GET /sellers (an account can own shops in several apps). */
   vendorCount?: number | undefined;
   vendorApps?: Sector[] | undefined;
+  /** The account's first shop's Mart root + sub-category names (0192), joined server-side. */
+  vendorCategoryName?: string | undefined;
+  vendorSubCategoryName?: string | undefined;
   /** The account's (single) shop id + customer-visibility flags (0169), for the superadmin toggle. */
   storeId?: string | undefined;
   showSellerName?: boolean | undefined;

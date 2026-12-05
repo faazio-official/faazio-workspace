@@ -309,6 +309,10 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SellerApplication | null>(null);
+  // "Register another category / shop" (0192): an existing ACTIVE or PENDING seller adds a shop for a
+  // different Mart root category. The account identity (owner/KYC/bank) is already on file, so the form
+  // reopens pre-filled and only the new shop's category, sub-category and details are collected.
+  const [addingShop, setAddingShop] = useState(false);
   // Admin-requested document uploads: shown on this screen even while the application is under review.
   const [docRequests, setDocRequests] = useState<SellerDocumentRequest[]>([]);
   const [docRequestCapture, setDocRequestCapture] = useState<SellerDocumentRequest | null>(null);
@@ -727,7 +731,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     return null;
   };
 
-  // Step 2 — licence, payout bank and passbook.
+  // Step 2 — licence, payout bank and passbook. An added shop rides on the account that was already
+  // reviewed, so the bank and passbook block belongs to a first application only (0192).
   const validatePayout = (): string | null => {
     if (!form.pan.trim()) return 'Enter the owner PAN number.';
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(form.pan.trim().toUpperCase())) {
@@ -740,20 +745,22 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     if (!licence.number.trim() && licence.uri && licence.required) {
       return `Enter the ${licence.name} number.`;
     }
-    const required: [string, string][] = [
-      [form.bankBeneficiary, 'beneficiary name'],
-      [form.bankName, 'bank name'],
-      [form.bankAccountNumber, 'bank account number'],
-      [form.bankIfsc, 'IFSC code'],
-    ];
-    const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
-    if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
-    const accountDigits = form.bankAccountNumber.replace(/\D/g, '');
-    if (accountDigits.length < 6 || accountDigits.length > 20) {
-      return 'Bank account number must be 6–20 digits (digits only).';
+    if (!addingShop) {
+      const required: [string, string][] = [
+        [form.bankBeneficiary, 'beneficiary name'],
+        [form.bankName, 'bank name'],
+        [form.bankAccountNumber, 'bank account number'],
+        [form.bankIfsc, 'IFSC code'],
+      ];
+      const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
+      if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
+      const accountDigits = form.bankAccountNumber.replace(/\D/g, '');
+      if (accountDigits.length < 6 || accountDigits.length > 20) {
+        return 'Bank account number must be 6–20 digits (digits only).';
+      }
+      if (form.bankIfsc.trim().length !== 11) return 'IFSC must be 11 characters.';
+      if (!passbookUri) return 'Capture your bank passbook photo.';
     }
-    if (form.bankIfsc.trim().length !== 11) return 'IFSC must be 11 characters.';
-    if (!passbookUri) return 'Capture your bank passbook photo.';
     if (!tierCode || !selectedTier) {
       return 'Could not load the rate card. Reconnect and try again.';
     }
@@ -786,7 +793,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     setSubmitting(true);
     const ownerId = user?.id ? `seller-${user.id}` : 'seller-pending';
     try {
-      const passbook = await gateway.uploadSellerDocument(passbookUri!, ownerId);
+      const passbook = addingShop
+        ? undefined
+        : await gateway.uploadSellerDocument(passbookUri!, ownerId);
       const v = shop;
       const licence = licenceFor(v);
       // The licence slot is per category: FSSAI and the Mart registration certificate share the
@@ -838,12 +847,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         latitude: accountGeo?.latitude,
         longitude: accountGeo?.longitude,
         vendors: vendorPayload,
-        bankName: form.bankName.trim(),
-        bankAccountNumber: form.bankAccountNumber.replace(/\D/g, ''),
-        bankIfsc: form.bankIfsc.trim().toUpperCase(),
-        bankBeneficiary: form.bankBeneficiary.trim(),
-        passbookFileKey: passbook.key,
-        passbookAssetId: passbook.assetId,
+        bankName: addingShop ? '' : form.bankName.trim(),
+        bankAccountNumber: addingShop ? '' : form.bankAccountNumber.replace(/\D/g, ''),
+        bankIfsc: addingShop ? '' : form.bankIfsc.trim().toUpperCase(),
+        bankBeneficiary: addingShop ? '' : form.bankBeneficiary.trim(),
+        passbookFileKey: passbook?.key ?? '',
+        passbookAssetId: passbook?.assetId,
         // The gateway requires a signature/consent record on every application. The app no longer
         // collects them separately: submitting this form is the applicant's acceptance.
         otpVerified: true,
@@ -853,6 +862,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         ipLicenseGranted: true,
       });
       setResult(res);
+      setAddingShop(false);
       setSubmittedApps(vendorPayload.map((item) => item.app).filter(Boolean));
       // The application is on the server now — the local autosaved draft is no longer needed.
       draftDisabledRef.current = true;
@@ -882,6 +892,56 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const applicationStatus = (result?.status ?? 'NOT_APPLIED').toUpperCase();
   const isUnderReview = applicationStatus === 'PENDING_REVIEW';
   const isActiveSeller = applicationStatus === 'ACTIVE';
+  // Every shop this account already holds, with the Mart category it is bound to (0192). The applicant
+  // sees them above the "register another category" action, so a second registration is a choice, not
+  // a guess about why the same category would be refused.
+  const myShops = useMemo(
+    () =>
+      (result?.vendors ?? []).map((v) => ({
+        key: v.id,
+        name: v.name,
+        app: v.app,
+        category: v.sellerCategoryName ?? v.sellerCategoryId ?? '',
+        subCategory: v.sellerSubCategoryName ?? '',
+        live: v.isLive,
+      })),
+    [result],
+  );
+  // Reopen the form for another shop on the same account: owner/KYC/bank are already reviewed, so
+  // they are carried over from the server copy and only the new shop is asked for.
+  const startAnotherShop = () => {
+    const r = result;
+    if (!r) return;
+    const accountPhone = (r.contactPhone ?? form.contactPhone).replace(/\D/g, '').slice(-10);
+    setForm((prev) => ({
+      ...prev,
+      ownerName: r.ownerName || prev.ownerName,
+      gstin: r.gstin || prev.gstin,
+      pan: r.pan || prev.pan,
+      businessAddress: r.businessAddress || prev.businessAddress,
+      contactPhone: r.contactPhone || prev.contactPhone,
+      contactEmail: r.contactEmail || prev.contactEmail,
+      stateCode: r.stateCode || prev.stateCode,
+      districtCode: r.districtCode || prev.districtCode,
+    }));
+    setVendors((prev) => {
+      const app = prev[0]?.app ?? 'MART';
+      const fresh = newVendorDraft();
+      return [
+        {
+          ...fresh,
+          key: prev[0]?.key ?? fresh.key,
+          app,
+          sameAsOwnerPhone: true,
+          shopPhone: accountPhone,
+        },
+      ];
+    });
+    setAddingShop(true);
+    setStep(1);
+    setError(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
   // Prefer the full vendor list when the detail is loaded; otherwise the server's vendorApps
   // rollup (returned by POST /sellers and GET /sellers/me), and only finally the local submit
   // selection. A cross-session fetch echoes the rollup, so it must not fall back to the empty draft.
@@ -890,6 +950,52 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     result?.vendorApps ??
     submittedApps
   ).filter(Boolean);
+
+  // The shops already on this account, each with the Mart category it is bound to (0192). Shown on
+  // both the under-review and the approved card so a second registration is a deliberate choice.
+  const shopsSummary =
+    myShops.length > 0 ? (
+      <View style={styles.shopList}>
+        <AppText style={styles.shopListHeading}>
+          {myShops.length === 1 ? 'Your shop' : `Your shops (${myShops.length})`}
+        </AppText>
+        {myShops.map((shop) => (
+          <View key={shop.key} style={styles.shopRow}>
+            <View style={styles.shopRowCopy}>
+              <AppText style={styles.shopRowName} numberOfLines={2}>
+                {shop.name}
+              </AppText>
+              <AppText style={styles.shopRowMeta} numberOfLines={2}>
+                {[shop.category, shop.subCategory].filter(Boolean).join(' › ') || shop.app}
+              </AppText>
+            </View>
+            <AppText
+              style={[styles.shopRowState, shop.live ? styles.shopRowStateLive : null]}
+            >
+              {shop.live ? 'Live' : 'Under review'}
+            </AppText>
+          </View>
+        ))}
+      </View>
+    ) : null;
+
+  const addShopAction = (
+    <View style={styles.addShopBlock}>
+      <TouchableOpacity
+        style={styles.addShopBtn}
+        onPress={startAnotherShop}
+        activeOpacity={0.9}
+        accessibilityRole="button"
+        accessibilityLabel="Register another category or shop"
+      >
+        <AppText style={styles.addShopText}>Register another category / shop</AppText>
+      </TouchableOpacity>
+      <AppText style={styles.addShopNote}>
+        Each shop is bound to one Mart category. To sell in a different category, register a shop
+        for it on this same account.
+      </AppText>
+    </View>
+  );
 
   const handleDownloadSellerApp = useCallback(() => {
     const androidUrl =
@@ -1073,6 +1179,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 </AppText>
               </View>
             ) : null}
+            {shopsSummary}
+            {addShopAction}
             <TouchableOpacity
               style={[styles.submitBtn, styles.reviewDone]}
               onPress={() => navigation.goBack()}
@@ -1092,24 +1200,51 @@ export function SellerRegistrationScreen({ navigation }: Props) {
             <AppText style={styles.activeBody}>
               To continue, download the Faazio Seller Partner app.
             </AppText>
-            {Platform.OS === 'android' ? (
-              <TouchableOpacity
-                style={styles.downloadBtn}
-                onPress={handleDownloadSellerApp}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-              >
-                <AppText style={styles.downloadBtnText}>Download for Android</AppText>
-              </TouchableOpacity>
-            ) : (
-              <AppText style={styles.iosNote}>
-                The Faazio Seller Partner app is available on Android devices only. Search "Faazio
-                seller partner app" on Play Store and tap Install.
-              </AppText>
-            )}
+            {shopsSummary}
+            <View style={styles.activeDownloadWrap}>
+              {Platform.OS === 'android' ? (
+                <TouchableOpacity
+                  style={styles.downloadBtn}
+                  onPress={handleDownloadSellerApp}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                >
+                  <AppText style={styles.downloadBtnText}>Download for Android</AppText>
+                </TouchableOpacity>
+              ) : (
+                <AppText style={styles.iosNote}>
+                  The Faazio Seller Partner app is available on Android devices only. Search "Faazio
+                  seller partner app" on Play Store and tap Install.
+                </AppText>
+              )}
+            </View>
+            {addShopAction}
           </View>
         ) : (
           <>
+            {addingShop ? (
+              <View style={styles.addingShopBar}>
+                <View style={styles.addingShopCopy}>
+                  <AppText style={styles.addingShopTitle}>Adding a shop to your account</AppText>
+                  <AppText style={styles.addingShopBody}>
+                    Your owner details, KYC and bank are already on file. Only this shop's category
+                    and details are needed.
+                  </AppText>
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setAddingShop(false);
+                    setStep(1);
+                    setError(null);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel adding a shop"
+                >
+                  <AppText style={styles.addingShopCancel}>Cancel</AppText>
+                </TouchableOpacity>
+              </View>
+            ) : null}
             {step === 1 ? (
               <View style={styles.sheet}>
                 <AppText style={styles.sheetTitle}>Business account</AppText>
@@ -1841,6 +1976,76 @@ const styles = StyleSheet.create({
     marginTop: vs(6),
   },
   reviewDone: { alignSelf: 'stretch', marginTop: SPACE.SECTION },
+  shopList: { alignSelf: 'stretch', marginTop: SPACE.BLOCK },
+  shopListHeading: {
+    fontSize: ms(11),
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: neutral.inkSubtle,
+    marginBottom: vs(6),
+  },
+  shopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    alignSelf: 'stretch',
+    paddingVertical: vs(8),
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: neutral.border,
+  },
+  shopRowCopy: { flex: 1, paddingRight: hs(12) },
+  shopRowName: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  shopRowMeta: { fontSize: ms(12), color: neutral.inkSubtle, marginTop: vs(2) },
+  shopRowState: { fontSize: ms(11), fontWeight: '800', color: neutral.inkMuted },
+  shopRowStateLive: { color: semantic.success },
+  addShopBlock: { alignSelf: 'stretch', marginTop: SPACE.SECTION },
+  addShopBtn: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: Math.max(44, vs(44)),
+    borderRadius: ms(14),
+    borderWidth: 1,
+    borderColor: parentRamp.base,
+  },
+  addShopText: {
+    fontSize: ms(12),
+    fontWeight: '800',
+    color: parentRamp.base,
+    textTransform: 'uppercase',
+  },
+  addShopNote: {
+    fontSize: ms(11),
+    color: neutral.inkSubtle,
+    lineHeight: ms(16),
+    marginTop: vs(8),
+    textAlign: 'center',
+  },
+  addingShopBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    alignSelf: 'stretch',
+    backgroundColor: neutral.card,
+    borderRadius: ms(14),
+    padding: hs(14),
+    marginBottom: SPACE.BLOCK,
+  },
+  addingShopCopy: { flex: 1, paddingRight: hs(12) },
+  addingShopTitle: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  addingShopBody: {
+    fontSize: ms(11),
+    color: neutral.inkSubtle,
+    lineHeight: ms(16),
+    marginTop: vs(2),
+  },
+  addingShopCancel: {
+    fontSize: ms(12),
+    fontWeight: '800',
+    color: semantic.danger,
+    textTransform: 'uppercase',
+  },
+  activeDownloadWrap: { alignSelf: 'stretch' },
   activeCard: {
     backgroundColor: neutral.card,
     borderRadius: ms(18),

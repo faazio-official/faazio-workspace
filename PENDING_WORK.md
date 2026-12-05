@@ -14,7 +14,7 @@ Authority docs: `docs/architecture/mvp-backend.md` (production), `monolith-break
 
 Plan: bytes in **Cloudflare R2**, identity in the **`media.assets`** SQL registry (migration `0025`),
 gateway is the **sole minter/signer**. Buckets `faazio-public` / `faazio-private` behind
-`https://img.faazio.in`. Authority: `docs/architecture/db-schema.md §12.16`,
+`https://img.faazio.com`. Authority: `docs/architecture/db-schema.md §12.16`,
 `caching-cloudflare-valkey.md §5/§8`, `monolith-breakdown.md §1`.
 
 | Phase | Scope | Status |
@@ -31,8 +31,8 @@ gateway is the **sole minter/signer**. Buckets `faazio-public` / `faazio-private
 ### Phase 0 — Cloudflare ops (manual, 🔴 blocked — needs account access)
 Prereqs for any live upload/backfill to succeed (see `docs/RUNBOOKS/DATA_FIXTURES.md`):
 - [ ] Create R2 buckets `faazio-public` (public) and `faazio-private` (private).
-- [ ] Attach custom domain `img.faazio.in` to `faazio-public`; add a Cache Rule
-      `max-age=31536000, immutable` (keys are content-addressed).
+- [x] Attach active custom domain `img.faazio.com` to `faazio-public`.
+- [ ] Add/verify a Cache Rule `max-age=31536000, immutable` (keys are content-addressed).
 - [ ] R2 CORS: allow `PUT` from the gateway + portal origins, `Content-Type` header.
 - [ ] Provision an R2 API token (S3 creds) → set `R2_ACCOUNT_ID`/`R2_ACCESS_KEY_ID`/
       `R2_SECRET_ACCESS_KEY`/`R2_PUBLIC_BUCKET`/`R2_PRIVATE_BUCKET`/`R2_CDN_BASE` on the gateway and

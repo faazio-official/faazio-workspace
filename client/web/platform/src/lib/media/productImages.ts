@@ -5,6 +5,7 @@
 // reference resolved here to the CDN origin. When the gateway is unset, uploads
 // fall back to a data URL so local development keeps working.
 import { config, remoteConfigured } from "@/lib/config";
+import { normalizeMediaUrl } from "@/lib/media/mediaUrl";
 import { remote } from "@/lib/api/http";
 import { assertUploadableImage, blobToDataUrl, uploadMimeFor } from "./imageCompression";
 import fmM1 from "@/assets/products/fm-m1.jpg";
@@ -54,7 +55,7 @@ export function resolveImage(value: string | undefined): string | null {
   if (!value) return null;
   if (value.startsWith("mock://")) return null;
   if (value.startsWith("data:") || value.startsWith("blob:")) return value;
-  if (/^https?:\/\//.test(value)) return value;
+  if (/^https?:\/\//.test(value)) return normalizeMediaUrl(value);
   if (value.startsWith(R2_PREFIX)) {
     const key = value.slice(R2_PREFIX.length).replace(/^\/+/, "");
     return config.mediaCdnBase ? `${config.mediaCdnBase}/${key}` : null;

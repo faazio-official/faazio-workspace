@@ -3,6 +3,7 @@
 // /api/gateway proxy, which attaches the HttpOnly portal bearer server-side.
 import { toast } from "sonner";
 import { remoteConfigured } from "@/lib/config";
+import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
 import { useConnectivityStore } from "@/lib/connectivityStore";
 import { notifyPortalWrite } from "./freshness";
 
@@ -114,7 +115,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     notifyPortalWrite();
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return normalizeMediaUrls((await res.json()) as T);
 }
 
 /** Throws the ApiError a failed gateway response carries (shared by JSON and binary requests). */
@@ -171,7 +172,7 @@ async function requestBinary<T>(path: string, body: Blob, contentType: string): 
   }
   if (!res.ok) await failFromResponse(res);
   notifyPortalWrite();
-  return (await res.json()) as T;
+  return normalizeMediaUrls((await res.json()) as T);
 }
 
 export const remote = {

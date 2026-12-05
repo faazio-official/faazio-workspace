@@ -70,14 +70,16 @@ compete with an authored banner.
 
 - Read live layout: `listSduiVersions({vertical, screen, districtId: ""})` →
   `GET /admin/sdui/versions` → `admins.sdui_layout_versions`; the `isLive` row's payload is the draft
-  source and the "Live now" card.
+  source and the "Live now" card. The API client rewrites the retired `img.faazio.in` host to the
+  active `img.faazio.com` domain when reading legacy payloads.
 - Poster upload: pick a file → `PosterCropper` (fixed 7:2 frame; drag + zoom) → `renderPosterCrop()`
   draws the chosen region to `1600×457` and encodes a WebP → `uploadSduiPoster()` →
   `POST /admin/sdui/media` (same-origin `/api/gateway` proxy) → gateway `PutObject` to R2 → public CDN
   URL. No browser→R2 PUT, so no bucket CORS rule is required.
 - Publish: `withBanner(layout, surface, draft)` → `publishSduiLayout()` →
   `POST /admin/sdui/layouts/publish` → `admins.sdui_layout_versions` + pointer bump + `sdui:screen:*`
-  Valkey flush. The app reads it from `GET /sdui/layout?vertical=&screen=&district_id=`.
+  Valkey flush. The app reads it from `GET /sdui/layout?vertical=&screen=&district_id=`. A pasted legacy
+  `img.faazio.in` URL is normalized to `img.faazio.com` before publish.
 - No fallback write: a publish touches only the control plane. There is no Mongo `sdui_layouts`
   mirror, so an unpublished surface simply has no hero (the band is absent, never a stand-in).
 - Client render: `components/sdui/SduiHeroBand` → `SduiHeroCard` on all four screens, polling

@@ -222,9 +222,14 @@ func TestFeedEdgeCacheBoundedToOriginTTL(t *testing.T) {
 	layouts := &fakeLayouts{version: 3, sections: []contracts.SduiSection{
 		{ID: "martEssentials", Title: "Daily Essentials", ProductIDs: []string{"gr-p3"}},
 	}}
-	products := fakeProducts{byID: map[string]contracts.Product{
-		"gr-p3": {ID: "gr-p3", Name: "Fresh Farm Whole Milk", Price: 65, HasVariants: true},
-	}}
+	products := fakeProducts{
+		byID: map[string]contracts.Product{
+			"gr-p3": {ID: "gr-p3", Name: "Fresh Farm Whole Milk", Price: 65, HasVariants: true},
+		},
+		// martEssentials now auto-fills from the district's newest approved rows instead of its
+		// seeded pin, so the live row the assertion looks for comes from the feeder pool.
+		newest: []contracts.Product{{ID: "gr-p3", Name: "Fresh Farm Whole Milk", Price: 65, HasVariants: true}},
+	}
 	r := newFeedRouter(t, layouts, products, fakeStores{})
 	for _, path := range []string{"/sdui/home", "/sdui/mart"} {
 		rec := httptest.NewRecorder()

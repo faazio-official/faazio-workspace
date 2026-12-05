@@ -222,9 +222,9 @@ it into `BrandCampaignsSection`, and the gateway compiles it into the anon
 run only when the gateway is disabled. The "View all" opens
 the **`DealsLanding`** route in `campaign` mode, which reads the server-joined store + products
 (fixture fallback) — see nav graph. The sibling `DealsOfDaySection` (title
-"Daily Essentials") is a display-only rename — its section id `dealsOfDay` is unchanged; it now
-uses the SDUI `dealsOfDay` joined products (falling back to `getProductsByIds(MART_DEALS ids)` only
-when rendered without a join); the `MART_DEALS` fixture is the offline shell only.
+"Daily Essentials") is a display-only rename — its section id `dealsOfDay` is unchanged; it renders
+only the SDUI `dealsOfDay` joined products (the `MART_DEALS` fallback was removed, so an empty join
+renders nothing).
 
 **Home item cards mount a card-level add control.** Every non-ad Home card — the 3-column sections
 (Men/Women/Kids via `AudienceGridSection`, Hair & Skin Care, Discover/FilterFeed) and the horizontal

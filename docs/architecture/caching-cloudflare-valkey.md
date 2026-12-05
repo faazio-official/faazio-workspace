@@ -34,7 +34,7 @@
     (serve stale while revalidating; serve stale up to 24 h on origin error).
   - Search results: `public, max-age=600, stale-while-revalidate=60`.
   - Product detail: `public, max-age=86400, immutable` (24 h) with purge on edit.
-- **Media images (R2 public bucket):** with a custom domain (`img.faazio.in`), the object Cache Rule is
+- **Media images (R2 public bucket):** with the live custom domain (`img.faazio.com`), the object Cache Rule is
   `public, max-age=31536000, immutable` — keys are content-addressed (sha256), so the bytes at a URL never
   change; versioning is a new key. Without a custom domain, public objects use the gateway's stable
   `/assets/{key}` path, which 302-redirects to a 300 s presigned GET (`Cache-Control: public, max-age=300`
@@ -152,7 +152,7 @@ unreachable (the shape changed), which is intended: they were unscoped results.
 | Nearby stores (`GET /stores/nearby`, anon public projection) | 120 s fresh (+ 300 s stale-while-revalidate) | key includes `lat`/`lng` rounded to 3 dp (~110 m), `radiusKm`, `app` | SWR (§7a): a lapsed TTL serves the previous list and refreshes once in the background (single-flight); the cached value is the **canonical max** (`limit` 200 for stores, 100 for products) and is sliced per request, so one tile key is shared across every `limit` variant (the first requester's `limit` never poisons the shared list); store live toggle purges the store's 3×3 tile prefixes (~330 m block) for `geo:nearby:stores:...` + `geo:nearby:products:...` + `directory:store:{id}` + `catalog:store-products:{id}` — readers beyond the tile block stay bounded by the 120 s fresh TTL |
 | Nearby products (`GET /products/nearby`, anon ACTIVE rows) | 120 s fresh (+ 300 s stale-while-revalidate) | same key shape | same SWR + canonical-max limit + live-toggle tile purge (above); a product edit/status change (`catalog.updated`) also purges the store's 3×3 `geo:nearby:products:{lat3}:{lng3}:*` tile prefixes so a delist/re-price lands in nearby reads immediately |
 | Single restaurant venue (anon `GET /venues/{id}`, PII-redacted) | 86400 s (24 h) | — | venue edit / store live toggle (authed reads bypass the cache) |
-| Media asset (public `GET /media/resolve?ids=`, per asset identity) | 86400 s (24 h) | `public, max-age=31536000, immutable` via `img.faazio.in`; no CDN → stable `/assets/{key}` 302 with `max-age=300` | confirm / status change / delete (purges `faazio:v1:media:asset:{id}` + the exact CDN key) |
+| Media asset (public `GET /media/resolve?ids=`, per asset identity) | 86400 s (24 h) | `public, max-age=31536000, immutable` via `img.faazio.com`; no CDN → stable `/assets/{key}` 302 with `max-age=300` | confirm / status change / delete (purges `faazio:v1:media:asset:{id}` + the exact CDN key) |
 | Promo campaigns / coupons (partner) | 300 s | **never** | campaign/coupon write |
 | Public coupons (anon `GET /coupons?app=&state=`) | 600 s | — | coupon write (TTL-bounded) |
 | Active festival discounts (anon `GET /promo/active-discounts?ids=`, per product) | 300 s | — | opt-in approve/reject or campaign status change (invalidated per product; `none` sentinel cached) |
@@ -362,7 +362,7 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
 >
 > **Media GC + CDN purge (Phase 8, `0026`):** a **purge worker** `LISTEN`s on the `media_updated`
 > `pg_notify` (emitted by `0025` on insert/update and by `0026` on delete) and invalidates the affected
-> `faazio:v1:media:asset:{id}` + purges the exact CDN URL (`img.faazio.in/{key}`, when a CDN domain is
+> `faazio:v1:media:asset:{id}` + purges the exact CDN URL (`img.faazio.com/{key}`, when a CDN domain is
 > configured) via the Cloudflare `purge_cache` API (`CF_ZONE_ID` + `CF_API_TOKEN`; ≤30 files/request;
 > best-effort, disabled without creds). Without a CDN domain the `/assets/{key}` redirect simply
 > re-presigns on the next request, so no purge is needed. This lets an immutable-key object still be

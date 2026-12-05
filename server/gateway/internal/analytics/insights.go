@@ -21,6 +21,14 @@ type StoreFee struct {
 	PlatformFeePct int    `json:"platformFeePct"`
 	ShowSellerName bool   `json:"showSellerName"`
 	ShowAddress    bool   `json:"showAddress"`
+	// Mart binding (0192) + per-shop approval, so Super Admin can review and adjust the category
+	// on the seller's detail page before approving the shop.
+	App                   string `json:"app,omitempty"`
+	ApprovalStatus        string `json:"approvalStatus,omitempty"`
+	SellerCategoryID      string `json:"sellerCategoryId,omitempty"`
+	SellerCategoryName    string `json:"sellerCategoryName,omitempty"`
+	SellerSubCategoryID   string `json:"sellerSubCategoryId,omitempty"`
+	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
 }
 
 // ProductInsight is one live product of the seller with its traffic and sales for the window.
@@ -113,14 +121,22 @@ func (r *Repo) SellerLedger(ctx context.Context, sellerID string, days int) (*Se
 	}
 
 	storeRows, err := r.pool.Query(ctx, `
-		select id, name, platform_fee_pct, show_seller_name, show_address
-		  from directory.stores where seller_id = $1 order by name`, sellerID)
+		select s.id, s.name, s.platform_fee_pct, s.show_seller_name, s.show_address,
+		       coalesce(s.app::text, ''), coalesce(s.approval_status::text, ''),
+		       coalesce(s.seller_category_id::text, ''), coalesce(cat.name, ''),
+		       coalesce(s.seller_subcategory_id::text, ''), coalesce(sub.name, '')
+		  from directory.stores s
+		  left join taxonomy.categories cat on cat.id = s.seller_category_id
+		  left join taxonomy.categories sub on sub.id = s.seller_subcategory_id
+		 where s.seller_id = $1 order by s.name`, sellerID)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: seller ledger stores: %w", err)
 	}
 	for storeRows.Next() {
 		var s StoreFee
-		if err := storeRows.Scan(&s.StoreID, &s.ShopName, &s.PlatformFeePct, &s.ShowSellerName, &s.ShowAddress); err != nil {
+		if err := storeRows.Scan(&s.StoreID, &s.ShopName, &s.PlatformFeePct, &s.ShowSellerName, &s.ShowAddress,
+			&s.App, &s.ApprovalStatus, &s.SellerCategoryID, &s.SellerCategoryName,
+			&s.SellerSubCategoryID, &s.SellerSubCategoryName); err != nil {
 			storeRows.Close()
 			return nil, fmt.Errorf("analytics: seller ledger store scan: %w", err)
 		}

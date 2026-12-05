@@ -5,7 +5,7 @@ import { hs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useGridMetrics } from '@/theme/cards';
 import { useDerivedValue, useSharedValue, runOnJS, type SharedValue } from 'react-native-reanimated';
-import { filterChips, filterFeedPools } from '@data/home/filterFeed';
+import { filterChips } from '@data/home/filterFeed';
 import type { FilterChipId } from '@data/home/filterFeed';
 import type { Product } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
@@ -25,8 +25,8 @@ const BATCH_SIZE = 8;
 
 interface FilterFeedSectionProps extends SectionProps {
   /**
-   * SDUI feed chips → product ids, keyed by chip id. When present the active chip's rows are
-   * resolved through the gateway; the local `filterFeedPools` fixture is the offline fallback.
+   * SDUI feed chips → product ids, keyed by chip id. The active chip's rows are resolved
+   * through the gateway; an absent/empty list is an honest empty, never a local pool.
    */
   chipProducts?: Record<string, string[]>;
   scrollY: SharedValue<number>;
@@ -54,8 +54,8 @@ function FilterFeedSection({
 }: FilterFeedSectionProps) {
   const [activeChip, setActiveChip] = useState<FilterChipId>(filterChips[0].id);
   const offline = !gateway.remoteEnabled;
-  // SDUI-resolved rows for the active chip. Online, `null` means "not fetched yet"; an empty
-  // array is an honest authoritative empty. Authored `filterFeedPools` are used only offline.
+  // SDUI-resolved rows for the active chip. `null` means "not fetched yet"; an empty array is
+  // an honest authoritative empty — no authored pool stands in for the server.
   const [feedPool, setFeedPool] = useState<Product[] | null>(null);
   const [fetchState, setFetchState] = useState<'idle' | 'loading' | 'live' | 'error'>('idle');
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -87,7 +87,7 @@ function FilterFeedSection({
     };
   }, [feedIds, offline, reloadNonce]);
 
-  const pool = offline ? filterFeedPools[activeChip] ?? [] : feedPool ?? [];
+  const pool = feedPool ?? [];
   const pricedPool = usePricedProducts(pool);
   const { visibleItems, hasMore, loadMore, total, visibleCount } = useBatchedFeed(pricedPool, BATCH_SIZE);
   const grid = useGridMetrics();

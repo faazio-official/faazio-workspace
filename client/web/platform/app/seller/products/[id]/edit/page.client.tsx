@@ -19,7 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import { fetchProductDetail, saveProductDetail, type SellerProductRow } from "@/lib/api";
-import { useCategoryTree } from "@/lib/api/hooks";
+import { useCategoryTree, useSellerScope } from "@/lib/api/hooks";
 import { packTypeForNetUnit } from "@/lib/productOptions";
 import { tamilFieldError } from "@/lib/tamil";
 import { formatDate, parseRupeesToPaisa } from "@/lib/format";
@@ -100,11 +100,22 @@ export default function EditProduct() {
   }, [productId]);
 
   const sector = (product?.app ?? "MART") as Sector;
+  const { activeStore } = useSellerScope();
   const tree = useCategoryTree(sector);
   const leaves = useMemo(() => {
     const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
     return tree.filter((c) => !parents.has(c.id));
   }, [tree]);
+  // 0192 — a Mart shop sells only under the root category it registered for. The picker mirrors the
+  // gateway rule so a save is never attempted with a leaf the API would refuse with 403.
+  const boundCategoryId = sector === "MART" ? activeStore?.sellerCategoryId ?? "" : "";
+  const boundCategoryName = activeStore?.sellerCategoryName ?? "";
+  const boundLeaves = useMemo(
+    () => (boundCategoryId ? leaves.filter((c) => c.parentId === boundCategoryId) : leaves),
+    [leaves, boundCategoryId],
+  );
+  const outsideBound = Boolean(boundCategoryId) && Boolean(taxonomyCategoryId) &&
+    !boundLeaves.some((c) => c.id === taxonomyCategoryId);
   const parentName = (id: string | null) =>
     id ? (tree.find((c) => c.id === id)?.name ?? "") : "";
   const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
@@ -295,6 +306,15 @@ export default function EditProduct() {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="edit-category">Category</Label>
+            {boundCategoryId ? (
+              <div className="rounded-lg border border-brand/30 bg-brand/5 px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-brand">Registered Category</p>
+                <p className="text-sm font-semibold">{boundCategoryName || "Your Mart category"}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  To list items in another Mart category, submit a new Sell with us registration.
+                </p>
+              </div>
+            ) : null}
             <select
               id="edit-category"
               value={taxonomyCategoryId}
@@ -302,13 +322,19 @@ export default function EditProduct() {
               className="h-9 w-full rounded-lg border border-border bg-card px-2.5 text-sm"
             >
               <option value="">{product.category || "Pick an approved category"}</option>
-              {leaves.map((c) => (
+              {boundLeaves.map((c) => (
                 <option key={c.id} value={c.id}>
                   {parentName(c.parentId) ? `${parentName(c.parentId)} · ` : ""}
                   {c.name}
                 </option>
               ))}
             </select>
+            {outsideBound ? (
+              <p className="text-[11px] text-destructive">
+                This listing is outside {boundCategoryName || "your registered category"} and cannot be saved
+                until it moves to one of its sub-categories.
+              </p>
+            ) : null}
             {selectedLeaf ? (
               <p className="text-[11px] text-muted-foreground">
                 {parentName(selectedLeaf.parentId) || "Top level"} · GST{" "}

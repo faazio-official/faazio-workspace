@@ -105,14 +105,14 @@ Tooling (`server/supabase/seed/`):
 Create the R2 buckets `faazio-public` / `faazio-private`, allow `PUT` CORS from the gateway/portal
 origins, and provision an API token. Set `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` /
 `R2_SECRET_ACCESS_KEY` (optionally `R2_PUBLIC_BUCKET`). Public serving is optional, pick one:
-- **Custom domain (recommended for prod):** attach `img.faazio.in` to the public bucket (Cache Rule
-  `max-age=31536000, immutable`) and set `R2_CDN_BASE=https://img.faazio.in`.
+- **Custom domain (recommended for prod):** attach `img.faazio.com` to the public bucket (Cache Rule
+  `max-age=31536000, immutable`) and set `R2_CDN_BASE=https://img.faazio.com`.
 - **No CDN (production):** leave `R2_CDN_BASE` empty and set `PUBLIC_BASE_URL` to the gateway's public origin;
   public objects are then served by the gateway's `/assets/{key}` route, which 302-redirects to a
   300 s presigned GET. Do **not** use the rate-limited `r2.dev` URL.
 - With neither set, `image_key` decorations are skipped and the legacy `image_url` column (seed
   fixtures) is used.
-- **Activation:** `R2_CDN_BASE=https://img.faazio.in` switches public decoration to CDN URLs. With
+- **Activation:** `R2_CDN_BASE=https://img.faazio.com` switches public decoration to CDN URLs. With
   `CF_ZONE_ID` + `CF_API_TOKEN` set, the gateway's purge worker (`LISTEN media_updated`, migrations
   `0025`/`0026`) invalidates the exact CDN URL on `confirm`/status change/delete, so the immutable
   1-year edge cache never serves stale bytes. Without CF creds, content expires via the Cache Rule

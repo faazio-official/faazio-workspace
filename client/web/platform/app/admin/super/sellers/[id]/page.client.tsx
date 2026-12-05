@@ -10,6 +10,7 @@ import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { SellerPayoutBoard } from "@/components/payouts/SellerPayoutBoard";
+import { ShopCategoryReview } from "@/components/patterns/ShopCategoryReview";
 import { GmvTrend, OrdersTrend } from "@/components/patterns/Charts";
 import { Button } from "@/components/ui/button";
 import {
@@ -222,6 +223,14 @@ export default function SellerLedgerPage() {
           ]}
         />
       ) : null}
+
+      <ShopCategoryReview
+        sellerId={id}
+        stores={ledger?.stores ?? []}
+        loading={loading}
+        error={error}
+        onSaved={refresh}
+      />
 
       <SectionCard
         title="Signed-in devices"

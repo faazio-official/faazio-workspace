@@ -469,9 +469,14 @@ least one superadmin provisioned. Full provisioning/rotation/rollback steps:
 `docs/RUNBOOKS/PORTAL_AUTH.md`.
 
 `NEXT_PUBLIC_*` is inlined at build time: **changing it in the Vercel project requires a redeploy**
-(an old build keeps the previous origin). `npm run build` runs `scripts/check-env.mjs --strict` and
-fails the build when `NEXT_PUBLIC_GATEWAY_URL` is missing, so a deployment can never ship with every
-portal auth route returning `503 not_configured`.
+(an old build keeps the previous origin). `NEXT_PUBLIC_GATEWAY_URL` must be a bare `http(s)` origin
+(e.g. `https://api.faazio.com`), with no path such as `/api` or `/v1`, credentials, query or fragment;
+the portal appends gateway routes itself and the env guard blocks malformed origins. Keep
+`NEXT_PUBLIC_MEDIA_CDN_BASE=https://img.faazio.com`; the
+retired `img.faazio.in` is temporarily normalized at runtime, but the env guard warns so production
+builds converge on the live host. `npm run build` runs `scripts/check-env.mjs --strict` and fails the
+build when `NEXT_PUBLIC_GATEWAY_URL` is missing, so a deployment can never ship with every portal auth
+route returning `503 not_configured`.
 
 ### Portal env vars (Vercel project, Root Directory `client/web/platform`)
 
@@ -480,7 +485,7 @@ never committed: `SMTP_PASSWORD`, `OTP_EMAIL_SECRET` and `OTP_STORE_DSN` come fr
 
 | Key | Value | Required |
 | --- | --- | --- |
-| `NEXT_PUBLIC_GATEWAY_URL` | gateway origin, e.g. `https://api.faazio.com` | yes (build-time; redeploy after a change) |
+| `NEXT_PUBLIC_GATEWAY_URL` | bare gateway origin, e.g. `https://api.faazio.com` (no path/query/fragment/credentials) | yes (build-time; redeploy after a change) |
 | `NEXT_PUBLIC_MEDIA_CDN_BASE` | `https://img.faazio.com` | optional |
 | `NEXT_PUBLIC_TERMS_URL` / `NEXT_PUBLIC_PRIVACY_URL` | landing-page legal pages | optional |
 | `SMTP_HOST` | `smtp.gmail.com` (or the transactional provider's host) | for invite email |

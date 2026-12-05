@@ -28,8 +28,8 @@
 **Product / media images (implemented, `0025`):** bytes live in **Cloudflare R2** (`faazio-public` +
 `faazio-private`), identity in the SQL `media.assets` registry. The gateway (`internal/media` +
 `internal/platform/r2`) is the only minter/signer; clients receive short-lived presigned PUT/GET URLs and
-never hold R2 credentials. The public origin is optional: set `R2_CDN_BASE` to a custom domain
-(`img.faazio.in`, immutable 1-year edge TTL) **or** leave it unset and set `PUBLIC_BASE_URL` — then
+never hold R2 credentials. The public origin is optional: set `R2_CDN_BASE` to the live custom domain
+(`img.faazio.com`, immutable 1-year edge TTL) **or** leave it unset and set `PUBLIC_BASE_URL` — then
 public objects resolve to the gateway's stable `/assets/{key}` path, which 302-redirects to a short-lived
 presigned GET (no custom domain, no `r2.dev` needed; the URL stays stable so cached JSON and
 `AppImage`/`<img>` call sites don't change). With neither set, `PublicURL` returns empty and readers

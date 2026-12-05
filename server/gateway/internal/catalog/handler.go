@@ -374,8 +374,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		Options: options, Resubmit: resubmit,
 	})
 	if err != nil {
-		if errors.Is(err, ErrInvalidTaxonomy) {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "taxonomy category is invalid for this product")
+		if failCatalogCategory(w, err) {
 			return
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
@@ -867,8 +866,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		InStock: body.InStock, Options: options, VariantOf: strings.TrimSpace(body.VariantOf),
 	})
 	if err != nil {
-		if errors.Is(err, ErrInvalidTaxonomy) {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "taxonomy category is invalid for this store")
+		if failCatalogCategory(w, err) {
 			return
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
@@ -1264,4 +1262,26 @@ func (h *Handler) log(r *http.Request, action, entityID string, after any) {
 		ActorID: actorID, ActorRole: role, Action: action,
 		Entity: "catalog.products", EntityID: entityID, After: raw,
 	})
+}
+
+// failCatalogCategory maps the Mart category-binding errors to their contracts (0192): an unknown or
+// inactive leaf is a 400, a leaf outside the shop's registered root is a 403 naming that root, and a
+// legacy shop with no binding is a 400 pointing at a fresh "Sell with us" registration. It reports
+// whether it handled the error so callers can fall through to their own mapping.
+func failCatalogCategory(w http.ResponseWriter, err error) bool {
+	var notAllowed *CategoryNotAllowedError
+	switch {
+	case errors.As(err, &notAllowed):
+		httpx.Fail(w, http.StatusForbidden, "category_not_allowed",
+			"Your store is registered only for "+notAllowed.BoundCategory+
+				". Submit a new Sell with us registration to list products in another category.")
+	case errors.Is(err, ErrStoreCategoryUnbound):
+		httpx.Fail(w, http.StatusBadRequest, "store_category_unbound",
+			"This store has no registered Mart category — submit a Sell with us registration to pick one.")
+	case errors.Is(err, ErrInvalidTaxonomy):
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "taxonomy category is invalid for this product")
+	default:
+		return false
+	}
+	return true
 }

@@ -265,23 +265,27 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 // NewestApproved lists the newest ACTIVE products of one app in the shopper's district — the
 // auto-fill source for every product rail. Approval time leads (a resubmitted listing re-enters at
 // the top), created_at breaks ties for rows approved in the same pass, id keeps it deterministic.
-// Empty district = nationwide newest.
-func (r *Repo) NewestApproved(ctx context.Context, app, district string, limit int) ([]contracts.Product, error) {
-	return r.newestActive(ctx, app, district, limit, false)
+// taxonomyCategoryIDs, when non-empty, restricts the read to those taxonomy.categories leaves
+// (AND p.taxonomy_category_id = ANY(...)). Empty district = nationwide newest.
+func (r *Repo) NewestApproved(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.Product, error) {
+	return r.newestActive(ctx, app, district, taxonomyCategoryIDs, limit, false)
 }
 
 // NewestDiscounted is NewestApproved for rows priced below their MRP (mrp_paisa > effective price),
 // the auto-fill source for "Deals of the Day".
-func (r *Repo) NewestDiscounted(ctx context.Context, app, district string, limit int) ([]contracts.Product, error) {
-	return r.newestActive(ctx, app, district, limit, true)
+func (r *Repo) NewestDiscounted(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.Product, error) {
+	return r.newestActive(ctx, app, district, taxonomyCategoryIDs, limit, true)
 }
 
-func (r *Repo) newestActive(ctx context.Context, app, district string, limit int, discountedOnly bool) ([]contracts.Product, error) {
+func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int, discountedOnly bool) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("catalog: database not configured")
 	}
 	if limit <= 0 || limit > 60 {
 		limit = 20
+	}
+	if len(taxonomyCategoryIDs) == 0 {
+		taxonomyCategoryIDs = nil
 	}
 	rows, err := r.pool.Query(ctx, productListSelect+`
 		where p.status = 'ACTIVE'
@@ -289,15 +293,15 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, limit int
 		  and p.app::text = $1
 		  and ($2 = '' or d.district_code = $2)
 		  and (not $3::bool or p.mrp_paisa > coalesce(s.price_paisa, p.price_paisa))
-		order by p.approved_at desc nulls last, p.created_at desc, p.id asc
-		limit $4`, app, district, discountedOnly, limit)
+		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[]))
+		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
+		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanProducts(rows, r.cdnBase)
 }
-
 
 // using keyset pagination. The query fetches limit+1 rows so the caller can tell whether another page
 // exists. Only ACTIVE rows of a live store surface, so a delisted/pending product — or the catalog of
@@ -1010,6 +1014,40 @@ func newVariantGroupID() string {
 // store's app brand. The handler maps it to 400 (the store itself was valid).
 var ErrInvalidTaxonomy = errors.New("catalog: invalid taxonomy category")
 
+// ErrStoreCategoryUnbound is returned when a MART store has no registered root category (a legacy row
+// written before 0192). The handler maps it to 400: the shop must be bound before it can list.
+var ErrStoreCategoryUnbound = errors.New("catalog: store has no registered Mart category")
+
+// ErrCategoryNotAllowed is returned when a MART seller submits a leaf outside the root category its
+// shop registered for. The handler maps it to 403 with the bound category name.
+var ErrCategoryNotAllowed = errors.New("catalog: category outside the store's registered category")
+
+// CategoryNotAllowedError carries the bound root category into the 403 message so the seller is told
+// exactly which category the shop is registered for.
+type CategoryNotAllowedError struct{ BoundCategory string }
+
+func (e *CategoryNotAllowedError) Error() string {
+	return "catalog: product category is outside " + e.BoundCategory
+}
+
+func (e *CategoryNotAllowedError) Is(target error) bool { return target == ErrCategoryNotAllowed }
+
+// enforceStoreCategory is the Mart binding rule (0192): a shop sells only under leaves of the one root
+// category it registered for. scope is the caller's seller id — admins curating a catalogue are not
+// constrained by a seller's registration. Non-MART shops have no such binding.
+func enforceStoreCategory(scope, app, boundID, boundName string, tax taxonomyLeafInfo) error {
+	if scope == "" || app != "MART" {
+		return nil
+	}
+	if boundID == "" {
+		return ErrStoreCategoryUnbound
+	}
+	if tax.ParentID != boundID {
+		return &CategoryNotAllowedError{BoundCategory: boundName}
+	}
+	return nil
+}
+
 // taxonomyLeafInfo is what the seller product flows need from a leaf row: its display name, the
 // vendor search query, its parent root (for the drill-in grouping and the portal summary card),
 // the mandatory GST rate and the leaf's pack vocabulary (0186).
@@ -1088,17 +1126,21 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
-		app           string
-		storeSeller   string
-		storeLive     bool
-		storeDistrict string
+		app             string
+		storeSeller     string
+		storeLive       bool
+		storeDistrict   string
+		storeCategory   string
+		storeCategoryNm string
 	)
 	if err := tx.QueryRow(ctx, `
-		select s.app::text, coalesce(s.seller_id, ''), s.is_live, coalesce(se.district_code, '')
+		select s.app::text, coalesce(s.seller_id, ''), s.is_live, coalesce(se.district_code, ''),
+		       coalesce(s.seller_category_id, ''), coalesce(sc.name, '')
 		  from directory.stores s
 		  left join sellers.sellers se on se.seller_id = s.seller_id
+		  left join taxonomy.categories sc on sc.id = s.seller_category_id
 		 where s.id = $1`, storeID).
-		Scan(&app, &storeSeller, &storeLive, &storeDistrict); err != nil {
+		Scan(&app, &storeSeller, &storeLive, &storeDistrict, &storeCategory, &storeCategoryNm); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil
 		}
@@ -1134,6 +1176,10 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		}
 		taxonomyName, taxonomyQuery = tax.Name, tax.Query
 		taxonomyPtr = &taxonomyID
+		// 0192: a Mart shop lists only under leaves of the root category it registered for.
+		if err := enforceStoreCategory(sellerID, app, storeCategory, storeCategoryNm, tax); err != nil {
+			return SellerProduct{}, false, err
+		}
 		if category == "" {
 			// The GST label was omitted: fall back to the leaf name. It is a display label only —
 			// checkout resolves the rate from `taxonomy_category_id` → `tax.category_gst_rates`.
@@ -1357,31 +1403,36 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
-		owner         *string
-		ownerDistrict string
-		app           string
-		curName       string
-		curDesc       string
-		curCategory   string
-		curTaxonomy   string
-		curPackType   string
-		curNetQty     *float64
-		curNetUnit    string
-		curMrpPaisa   *int64
-		curGroupID    string
-		curStatus     string
+		owner           *string
+		ownerDistrict   string
+		app             string
+		storeCategory   string
+		storeCategoryNm string
+		curName         string
+		curDesc         string
+		curCategory     string
+		curTaxonomy     string
+		curPackType     string
+		curNetQty       *float64
+		curNetUnit      string
+		curMrpPaisa     *int64
+		curGroupID      string
+		curStatus       string
 	)
 	if err := tx.QueryRow(ctx, `
 		select st.seller_id, coalesce(se.district_code, ''), st.app::text, p.name,
 		       coalesce(p.desc_text,''), p.category, coalesce(p.taxonomy_category_id, ''),
 		       coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''), p.mrp_paisa,
-		       coalesce(p.variant_group_id,''), p.status::text
+		       coalesce(p.variant_group_id,''), p.status::text,
+		       coalesce(st.seller_category_id, ''), coalesce(sc.name, '')
 		  from catalog.products p
 		  join directory.stores st on st.id = p.store_id
 		  left join sellers.sellers se on se.seller_id = st.seller_id
+		  left join taxonomy.categories sc on sc.id = st.seller_category_id
 		 where p.id = $1 and p.deleted_at is null
 		 for update of p`, id).Scan(&owner, &ownerDistrict, &app, &curName, &curDesc, &curCategory, &curTaxonomy,
-		&curPackType, &curNetQty, &curNetUnit, &curMrpPaisa, &curGroupID, &curStatus); err != nil {
+		&curPackType, &curNetQty, &curNetUnit, &curMrpPaisa, &curGroupID, &curStatus,
+		&storeCategory, &storeCategoryNm); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil
 		}
@@ -1419,6 +1470,10 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 				return SellerProduct{}, false, err
 			}
 			taxonomyName, taxonomyQuery = tax.Name, tax.Query
+			// 0192: editing a product may not move it outside the root category the shop registered for.
+			if err := enforceStoreCategory(sellerID, app, storeCategory, storeCategoryNm, tax); err != nil {
+				return SellerProduct{}, false, err
+			}
 			if newCategory == "" {
 				newCategory = taxonomyName
 			}
@@ -1752,6 +1807,7 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 	}
 	return nil
 }
+
 // SoftDeleteProduct moves a listing to the trash (deleted_at = now()) instead of removing the row.
 // Scope matches UpdateProduct: seller_id for a seller, strict district for a district admin, neither
 // for a super admin. Returns ok=false when the product is absent, already deleted, or out of scope.
@@ -1977,7 +2033,8 @@ func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district s
 	return out, true, nil
 }
 
-func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
+func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {
+	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil

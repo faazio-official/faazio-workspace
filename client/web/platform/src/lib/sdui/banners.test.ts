@@ -9,7 +9,7 @@ import {
 } from "./banners";
 
 const draft = {
-  imageUrl: "https://img.faazio.in/banner.webp",
+  imageUrl: "https://img.faazio.com/banner.webp",
   startsAt: "",
   endsAt: "",
 };
@@ -65,9 +65,9 @@ describe("withBanner", () => {
 
   it("replaces in place and keeps other widgets", () => {
     const first = withBanner(null, mart, draft);
-    const second = withBanner(first, mart, { ...draft, imageUrl: "https://img.faazio.in/new.webp" });
+    const second = withBanner(first, mart, { ...draft, imageUrl: "https://img.faazio.com/new.webp" });
     expect(second.widgets).toHaveLength(1);
-    expect(second.widgets[0]?.media?.url).toBe("https://img.faazio.in/new.webp");
+    expect(second.widgets[0]?.media?.url).toBe("https://img.faazio.com/new.webp");
   });
 
   it("evicts a stale higher-priority hero so the published poster wins the slot", () => {
@@ -133,10 +133,16 @@ describe("draftFromWidget", () => {
     const widget = withBanner(null, home, { ...draft, startsAt: "2026-12-01", endsAt: "2026-12-31" })
       .widgets[0];
     expect(draftFromWidget(widget)).toEqual({
-      imageUrl: "https://img.faazio.in/banner.webp",
+      imageUrl: "https://img.faazio.com/banner.webp",
       startsAt: "2026-12-01",
       endsAt: "2026-12-31",
     });
     expect(draftFromWidget(null)).toBeNull();
+  });
+
+  it("normalizes a retired media host when loading a stored widget", () => {
+    const widget = withBanner(null, home, draft).widgets[0]!;
+    widget.media!.url = "https://img.faazio.in/media/7d/object.webp";
+    expect(draftFromWidget(widget)?.imageUrl).toBe("https://img.faazio.com/media/7d/object.webp");
   });
 });

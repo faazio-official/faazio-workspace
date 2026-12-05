@@ -10,7 +10,7 @@ export type {
 
 export { martProducts } from './mart/products';
 export { martStores } from './mart/stores';
-export { MART_DEALS, dealToProduct } from './mart/deals';
+export { dealToProduct } from './mart/deals';
 
 export { foodProducts, topOfWeekDishes } from './food/products';
 export { foodStores } from './food/stores';
@@ -70,8 +70,6 @@ export { portalSectors, topAdSlides, sponsoredAds, recentlyViewedHistory, todays
 
 export { homeSections } from './home/sections';
 export type { HomeSectionKind } from './home/sections';
-
-export { nearbyOffers } from './home/nearbyOffers';
 
 export { adCampaigns, getCampaignProducts, getCampaignStore, carouselOneCampaigns, carouselTwoCampaigns } from './home/campaigns';
 export type { AdCampaign } from './types';
