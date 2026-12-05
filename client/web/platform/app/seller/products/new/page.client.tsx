@@ -182,10 +182,9 @@ export function ProductFormView({
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [unit, setUnit] = useState("1 unit");
   const [image, setImage] = useState<string | null>(null);
-  const [isVeg, setIsVeg] = useState(true);
   const [isPrescription, setIsPrescription] = useState(false);
   // Compact pack rows: row 1 is the listing's own pack; rows 2+ become variant-group options.
-  const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
+  const [packRows, setPackRows] = useState<PackRowValue[]>(() => [{ ...emptyPackRow(), sameAsPrice: false }]);
   // Selling windows (0195): empty = inherit the picked store's open/close hours.
   const [slots, setSlots] = useState<TimeSlot[]>([]);
 
@@ -221,11 +220,10 @@ export function ProductFormView({
         unit: (sourceProduct.netUnit ?? "") as NetUnit | "",
         price: sourceProduct.pricePaisa ? String(sourceProduct.pricePaisa / 100) : "",
         mrp: sourceProduct.mrpPaisa ? String(sourceProduct.mrpPaisa / 100) : "",
-        sameAsPrice: !sourceProduct.mrpPaisa,
+        sameAsPrice: false,
         inStock: true,
       },
     ]);
-    setIsVeg(sourceProduct.isVeg);
     setIsPrescription(sourceProduct.isPrescription);
     setVariantLabel(sourceProduct.variantLabel ?? "");
     setUnit(sourceProduct.unit);
@@ -237,7 +235,7 @@ export function ProductFormView({
 
   const mainRow = packRows[0] ?? emptyPackRow();
   const pricePaisa = parseRupeesToPaisa(mainRow.price);
-  const mrpPaisa = mainRow.sameAsPrice ? pricePaisa : parseRupeesToPaisa(mainRow.mrp);
+  const mrpPaisa = parseRupeesToPaisa(mainRow.mrp);
   const mainPackType = packTypeForNetUnit(mainRow.unit);
   const derivedUnit = deriveUnit(mainPackType, Number(mainRow.qty) || undefined, mainRow.unit);
   const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
@@ -325,8 +323,12 @@ export function ProductFormView({
       id: SECTION_IDS[2],
       label: SECTION_LABELS[2],
       missing: [
+        mrpPaisa > 0 ? "" : "Enter an MRP above ₹0",
         pricePaisa > 0 ? "" : "Enter a selling price above ₹0",
-        mrpPaisa >= pricePaisa ? "" : "MRP must be at least the selling price",
+        mrpPaisa <= 0 || pricePaisa <= 0 || mrpPaisa >= pricePaisa
+          ? ""
+          : "MRP must be at least the selling price",
+        packRows.some((r) => !(parseRupeesToPaisa(r.mrp) > 0)) ? "Enter an MRP for every pack" : "",
         mainRow.unit && Number(mainRow.qty) > 0 ? "" : "Pick the pack size",
       ].filter(Boolean),
     },
@@ -395,7 +397,7 @@ export function ProductFormView({
                     netUnit: r.unit as NetUnit,
                     variantLabel: formatPackSize(Number(r.qty), r.unit),
                     pricePaisa: rowPrice,
-                    mrpPaisa: r.sameAsPrice ? rowPrice : parseRupeesToPaisa(r.mrp),
+                    mrpPaisa: parseRupeesToPaisa(r.mrp),
                     inStock: r.inStock,
                   };
                 }),
@@ -407,7 +409,7 @@ export function ProductFormView({
           ...(sector === "PHARMA" && saltComposition.trim() ? { saltComposition: saltComposition.trim() } : {}),
           ...(storage.trim() ? { storage: storage.trim() } : {}),
         },
-        isVeg: sector === "PHARMA" ? false : isVeg,
+        isVeg: sector !== "PHARMA",
         isPrescription: sector === "PHARMA" ? isPrescription : false,
         ...(slots.length > 0 ? { availabilitySlots: slots } : {}),
         status: "PENDING_REVIEW",
@@ -572,12 +574,6 @@ export function ProductFormView({
                 </p>
               )}
             </div>
-            {sector !== "PHARMA" && (
-              <div className="flex items-center justify-between border-t border-border py-3">
-                <span className="text-sm font-medium">Vegetarian</span>
-                <Toggle label="Vegetarian" checked={isVeg} onChange={setIsVeg} />
-              </div>
-            )}
             {sector === "PHARMA" && (
               <div className="flex items-center justify-between border-t border-border py-3 last:border-0">
                 <span className="text-sm font-medium">Prescription required</span>
@@ -591,7 +587,7 @@ export function ProductFormView({
           id={sections[2]!.id}
           index={3}
           title="Pack & price"
-          hint="Shoppers pay the selling price; GST is already inside it."
+          hint="MRP is required for every pack; shoppers pay the selling price, GST already inside it."
           missing={sections[2]!.missing}
           showErrors={showErrors}
         >
@@ -608,6 +604,8 @@ export function ProductFormView({
               sizeChips={packSizeSpecs}
               removable
               showErrors={showErrors}
+              requireMrp
+              mrpFirst
             />
             {allowedNetUnits.length > 0 ? (
               <p className="mt-2 text-[11px] text-muted-foreground">

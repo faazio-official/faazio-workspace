@@ -46,17 +46,20 @@
    The form is **one page of three stacked sections** — 1 Category, 2 Basics, 3 Pack & price — with no
    wizard step gate: every field is visible and scrollable, a chip row at the top jumps to each
    section, and each section header shows a tick (or "n left" once submit has been attempted). The
-   same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ (Vegetarian for
-   MART/FOOD, Prescription required and Salt composition for PHARMA).
+   same page serves MART, FOOD and PHARMA; only the sector-dependent controls differ (Prescription
+   required and Salt composition for PHARMA — the portal's new-listing form has no Vegetarian toggle;
+   every listing it creates is saved veg except PHARMA, which is never veg, and the toggle on the edit
+   page changes it afterwards).
    Pack & price is a set of **stacked pack cards**. Every field carries its own small uppercase label;
    there is no separate header strip. A card opens with a header bar showing `Pack 1 · 1 L` (the
    shopper label updates live as the size is entered), an **In stock** pill on the right and, for
    extra packs, a `×` remove button — so stock and remove never wrap under the fields. The body is
-   full-width on mobile: `Selling price ₹` and `MRP ₹` side by side, then `Pack size` with
-   `[ Qty ]` + `[ Unit ]` across the whole card, and becomes three columns (`price | MRP | pack size`)
-   from `md:` up. MRP starts collapsed: a dashed `+ Add MRP` button opens the MRP field in place at
-   the same height as the price input, and the `✕` beside it resets MRP to the selling price, so the
-   row never changes height. The pack size `[ Unit ]` select holds only the leaf's `allowed_units`,
+   full-width on mobile: `MRP ₹` and `Selling price ₹` side by side, then `Pack size` with
+   `[ Qty ]` + `[ Unit ]` across the whole card, and becomes three columns (`MRP | price | pack size`)
+   from `md:` up. On this create form MRP is **required** for every pack: the input is always shown at
+   the same height as the price input and submit blocks with "Enter an MRP above ₹0" (and
+   "MRP must be at least the selling price") until it is filled — there is no `+ Add MRP` collapse or
+   `✕` reset here; the edit page keeps them. The pack size `[ Unit ]` select holds only the leaf's `allowed_units`,
    and the header label is the formatted pack size (`1 L`, `500 ml`, `1 kg`, `500 g`, `6 pc` — never a
    lowercase `1 l`). `packType` is derived from the chosen unit, so
    the gateway still receives a structured pack and computes the display `unit`. The leaf's
@@ -69,10 +72,11 @@
    the gateway writes them as **one variant group** (shared `variant_group_id`, one `variant_order` per
    row), so the customer app's "Choose an option" sheet has its sizes immediately — no second edit
    round trip. Pricing is
-   **selling price + MRP** with the per-card `+ Add MRP` button (MRP is required in the form; the
-   gateway tolerates omission from legacy clients by defaulting MRP = price and enforces `mrp >= price`),
+   **selling price + MRP**, both required on this create form (the gateway tolerates an omitted MRP
+   from legacy clients by defaulting MRP = price and enforces `mrp >= price`),
    with a read-only GST rate card (from the leaf) and the deductions breakdown. The edit page
-   (`/seller/products/[id]/edit`) uses the same pack cards without the In stock pill.
+   (`/seller/products/[id]/edit`) uses the same pack cards with the collapsible `+ Add MRP` and
+   without the In stock pill.
    There is no compliance section: country of origin, manufacturer/packer, shelf life, storage,
    highlights, ingredients and PHARMA salt composition are optional columns the form no longer
    collects, so a listing can never be blocked on them. Stock is a per-row **In stock** checkbox

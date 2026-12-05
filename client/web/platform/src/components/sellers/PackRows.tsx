@@ -43,6 +43,8 @@ export function PackRows({
   showStock = true,
   showErrors = false,
   addLabel = "+ Add pack",
+  requireMrp = false,
+  mrpFirst = false,
 }: {
   rows: PackRowValue[];
   onChange: (rows: PackRowValue[]) => void;
@@ -52,6 +54,10 @@ export function PackRows({
   showStock?: boolean;
   showErrors?: boolean;
   addLabel?: string;
+  /** Always render the MRP input and require it (no "+ Add MRP" / clear buttons). */
+  requireMrp?: boolean;
+  /** Render the MRP cell before the selling price cell. */
+  mrpFirst?: boolean;
 }) {
   const update = (i: number, patch: Partial<PackRowValue>) =>
     onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -60,11 +66,68 @@ export function PackRows({
     <div className="space-y-2">
       {rows.map((row, i) => {
         const pricePaisa = Math.round(Number(row.price) * 100);
-        const mrpPaisa = row.sameAsPrice ? pricePaisa : Math.round(Number(row.mrp) * 100);
+        const showMrpInput = requireMrp || !row.sameAsPrice;
+        const mrpPaisa = showMrpInput ? Math.round(Number(row.mrp) * 100) : pricePaisa;
         const shopperLabel = formatPackSize(Number(row.qty) || undefined, row.unit);
         const priceBad = showErrors && !(pricePaisa > 0);
-        const mrpBad = showErrors && !row.sameAsPrice && mrpPaisa > 0 && mrpPaisa < pricePaisa;
+        const mrpBad = showErrors && showMrpInput && (mrpPaisa < pricePaisa || (requireMrp && !(mrpPaisa > 0)));
         const sizeBad = showErrors && !(row.unit && Number(row.qty) > 0);
+        const priceCell = (
+          <div className="min-w-0">
+            <CellLabel>Selling price ₹</CellLabel>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={row.price}
+              onChange={(e) => update(i, { price: e.target.value })}
+              placeholder="70"
+              aria-label={`Selling price ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+              className={cn(inputCls, priceBad && "border-destructive")}
+            />
+            {priceBad ? <p className="mt-1 text-[10px] text-destructive">Enter a price above ₹0</p> : null}
+          </div>
+        );
+        const mrpCell = (
+          <div className="min-w-0">
+            <CellLabel>MRP ₹</CellLabel>
+            {!showMrpInput ? (
+              <button
+                type="button"
+                onClick={() => update(i, { sameAsPrice: false })}
+                className="flex h-9 w-full items-center justify-center rounded-lg border border-dashed border-border text-xs font-semibold text-muted-foreground hover:border-foreground hover:text-foreground"
+              >
+                + Add MRP
+              </button>
+            ) : (
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={row.mrp}
+                  onChange={(e) => update(i, { mrp: e.target.value })}
+                  placeholder="MRP ₹"
+                  aria-label={`MRP ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
+                  className={cn(inputCls, "flex-1", mrpBad && "border-destructive")}
+                />
+                {requireMrp ? null : (
+                  <button
+                    type="button"
+                    onClick={() => update(i, { sameAsPrice: true, mrp: "" })}
+                    aria-label="MRP same as selling price"
+                    className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            )}
+            {mrpBad ? (
+              <p className="mt-1 text-[10px] text-destructive">
+                {requireMrp && !(mrpPaisa > 0) ? "Enter an MRP" : "MRP ≥ selling price"}
+              </p>
+            ) : null}
+          </div>
+        );
         return (
           <div key={i} className="overflow-hidden rounded-xl border border-border bg-card">
             <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2">
@@ -106,55 +169,19 @@ export function PackRows({
             </div>
 
             <div className="space-y-3 p-3 md:grid md:grid-cols-[1fr_1fr_1.4fr] md:items-end md:gap-3 md:space-y-0">
-              {/* Row 1 on mobile — selling price and MRP, side by side; own grid cells from md */}
+              {/* Row 1 on mobile — price and MRP, side by side; own grid cells from md */}
               <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
-                <div className="min-w-0">
-                  <CellLabel>Selling price ₹</CellLabel>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    value={row.price}
-                    onChange={(e) => update(i, { price: e.target.value })}
-                    placeholder="70"
-                    aria-label={`Selling price ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                    className={cn(inputCls, priceBad && "border-destructive")}
-                  />
-                  {priceBad ? <p className="mt-1 text-[10px] text-destructive">Enter a price above ₹0</p> : null}
-                </div>
-
-                <div className="min-w-0">
-                  <CellLabel>MRP ₹</CellLabel>
-                  {row.sameAsPrice ? (
-                    <button
-                      type="button"
-                      onClick={() => update(i, { sameAsPrice: false })}
-                      className="flex h-9 w-full items-center justify-center rounded-lg border border-dashed border-border text-xs font-semibold text-muted-foreground hover:border-foreground hover:text-foreground"
-                    >
-                      + Add MRP
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={row.mrp}
-                        onChange={(e) => update(i, { mrp: e.target.value })}
-                        placeholder="MRP ₹"
-                        aria-label={`MRP ₹${rows.length > 1 ? ` (pack ${i + 1})` : ""}`}
-                        className={cn(inputCls, "flex-1", mrpBad && "border-destructive")}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => update(i, { sameAsPrice: true, mrp: "" })}
-                        aria-label="MRP same as selling price"
-                        className="flex h-9 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  )}
-                  {mrpBad ? <p className="mt-1 text-[10px] text-destructive">MRP ≥ selling price</p> : null}
-                </div>
+                {mrpFirst ? (
+                  <>
+                    {mrpCell}
+                    {priceCell}
+                  </>
+                ) : (
+                  <>
+                    {priceCell}
+                    {mrpCell}
+                  </>
+                )}
               </div>
 
               {/* Row 2 on mobile — full-width pack size; third column from md */}
