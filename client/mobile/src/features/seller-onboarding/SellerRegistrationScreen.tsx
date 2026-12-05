@@ -944,9 +944,14 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         category: v.sellerCategoryName ?? v.sellerCategoryId ?? '',
         subCategory: v.sellerSubCategoryName ?? '',
         live: v.isLive,
+        feePct: v.platformFeePct,
       })),
     [result],
   );
+  // An approved shop and a shop still waiting are different jobs: live shops can take a change
+  // request today, a waiting shop needs the outcome first. Keep them in separate labeled sections.
+  const liveShops = useMemo(() => myShops.filter((shop) => shop.live), [myShops]);
+  const waitingShops = useMemo(() => myShops.filter((shop) => !shop.live), [myShops]);
   // Reopen the form for another shop on the same account: owner/KYC/bank are already reviewed, so
   // they are carried over from the server copy and only the new shop is asked for.
   const startAnotherShop = () => {
@@ -991,31 +996,73 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     submittedApps
   ).filter(Boolean);
 
-  // The shops already on this account, each with the Mart category it is bound to (0192). Shown on
-  // both the under-review and the approved card so a second registration is a deliberate choice.
+  // Shops already on this account, split so an approved shop is never mixed with one still
+  // waiting (0192). Each live row carries its own change request; each waiting row states its
+  // status instead of offering an action that cannot run yet.
+  const renderShopRow = (shop: (typeof myShops)[number]) => (
+    <View key={shop.key} style={styles.shopRow}>
+      <View style={styles.shopRowCopy}>
+        <AppText style={styles.shopRowName} numberOfLines={2}>
+          {shop.name}
+        </AppText>
+        <AppText style={styles.shopRowMeta} numberOfLines={2}>
+          {[shop.category, shop.subCategory].filter(Boolean).join(' › ') || shop.app}
+        </AppText>
+      </View>
+      <View style={styles.shopRowEnd}>
+        <AppText style={[styles.shopRowState, shop.live ? styles.shopRowStateLive : null]}>
+          {shop.live ? 'Live' : 'Under review'}
+        </AppText>
+        {shop.live ? (
+          <TouchableOpacity
+            style={styles.shopRowAction}
+            onPress={() =>
+              navigation.navigate('SellerPlatformFeeRequest', {
+                sellerId: result?.sellerId,
+                storeId: shop.key,
+                app: shop.app,
+                currentFeePct: shop.feePct,
+              })
+            }
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Request a platform fee change for ${shop.name}`}
+          >
+            <AppText style={styles.shopRowActionText}>Request change</AppText>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+
   const shopsSummary =
     myShops.length > 0 ? (
       <View style={styles.shopList}>
-        <AppText style={styles.shopListHeading}>
-          {myShops.length === 1 ? 'Your shop' : `Your shops (${myShops.length})`}
-        </AppText>
-        {myShops.map((shop) => (
-          <View key={shop.key} style={styles.shopRow}>
-            <View style={styles.shopRowCopy}>
-              <AppText style={styles.shopRowName} numberOfLines={2}>
-                {shop.name}
-              </AppText>
-              <AppText style={styles.shopRowMeta} numberOfLines={2}>
-                {[shop.category, shop.subCategory].filter(Boolean).join(' › ') || shop.app}
-              </AppText>
+        {liveShops.length > 0 ? (
+          <View style={styles.shopSection}>
+            <View style={styles.shopSectionHead}>
+              <AppText style={styles.shopSectionTitle}>Active shops</AppText>
+              <AppText style={styles.shopSectionCount}>{liveShops.length}</AppText>
             </View>
-            <AppText
-              style={[styles.shopRowState, shop.live ? styles.shopRowStateLive : null]}
-            >
-              {shop.live ? 'Live' : 'Under review'}
+            {liveShops.map(renderShopRow)}
+            <AppText style={styles.shopSectionNote}>
+              A change request goes to a district admin. Your shop keeps selling while it is
+              reviewed.
             </AppText>
           </View>
-        ))}
+        ) : null}
+        {waitingShops.length > 0 ? (
+          <View style={styles.shopSection}>
+            <View style={styles.shopSectionHead}>
+              <AppText style={styles.shopSectionTitle}>Under review</AppText>
+              <AppText style={styles.shopSectionCount}>{waitingShops.length}</AppText>
+            </View>
+            {waitingShops.map(renderShopRow)}
+            <AppText style={styles.shopSectionNote}>
+              These shops go live once Faazio approves them. Change requests open after approval.
+            </AppText>
+          </View>
+        ) : null}
       </View>
     ) : null;
 
@@ -1028,11 +1075,11 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Register another category or shop"
       >
-        <AppText style={styles.addShopText}>Register another category / shop</AppText>
+        <AppText style={styles.addShopText}>Register another shop</AppText>
       </TouchableOpacity>
       <AppText style={styles.addShopNote}>
-        Each shop is bound to one Mart category. To sell in a different category, register a shop
-        for it on this same account.
+        Each shop sells in one Mart category. Registering another keeps your live shops running
+        while the new one is reviewed.
       </AppText>
     </View>
   );
@@ -1172,11 +1219,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
           <View style={styles.statusLoading}>
             <ActivityIndicator color={parentRamp.base} />
           </View>
-        ) : isUnderReview ? (
+        ) : isUnderReview && !addingShop ? (
           <View style={styles.reviewCard}>
             <View style={styles.reviewIcon}>
               <Store size={ms(32)} color={parentRamp.base} strokeWidth={2.4} />
             </View>
+            <AppText style={styles.workspaceEyebrow}>Seller workspace</AppText>
             <AppText style={styles.reviewTitle}>Your request is under review</AppText>
             <AppText style={styles.reviewBody}>
               Our professionals will contact you soon regarding your seller application.
@@ -1231,11 +1279,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
               <AppText style={styles.submitText}>Done</AppText>
             </TouchableOpacity>
           </View>
-        ) : isActiveSeller ? (
+        ) : isActiveSeller && !addingShop ? (
           <View style={styles.activeCard}>
             <View style={styles.activeIcon}>
               <BadgeCheck size={ms(32)} color={semantic.success} strokeWidth={2.4} />
             </View>
+            <AppText style={styles.workspaceEyebrow}>Seller workspace</AppText>
             <AppText style={styles.activeTitle}>You're an Official Faazio Seller partner.</AppText>
             <AppText style={styles.activeBody}>
               To continue, download the Faazio Seller Partner app.
@@ -2058,13 +2107,36 @@ const styles = StyleSheet.create({
   },
   reviewDone: { alignSelf: 'stretch', marginTop: SPACE.SECTION },
   shopList: { alignSelf: 'stretch', marginTop: SPACE.BLOCK },
-  shopListHeading: {
+  shopSection: { alignSelf: 'stretch', marginTop: SPACE.BLOCK },
+  shopSectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    marginBottom: vs(4),
+  },
+  shopSectionTitle: {
     fontSize: ms(11),
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: 0.6,
     textTransform: 'uppercase',
     color: neutral.inkSubtle,
-    marginBottom: vs(6),
+  },
+  shopSectionCount: {
+    marginLeft: hs(8),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(1),
+    borderRadius: ms(9),
+    overflow: 'hidden',
+    fontSize: ms(10),
+    fontWeight: '600',
+    color: neutral.inkMuted,
+    backgroundColor: neutral.card,
+  },
+  shopSectionNote: {
+    fontSize: ms(11),
+    color: neutral.inkSubtle,
+    lineHeight: ms(16),
+    marginTop: vs(6),
   },
   shopRow: {
     flexDirection: 'row',
@@ -2076,10 +2148,28 @@ const styles = StyleSheet.create({
     borderBottomColor: neutral.border,
   },
   shopRowCopy: { flex: 1, paddingRight: hs(12) },
-  shopRowName: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  shopRowName: { fontSize: ms(13), fontWeight: '600', color: neutral.ink },
   shopRowMeta: { fontSize: ms(12), color: neutral.inkSubtle, marginTop: vs(2) },
-  shopRowState: { fontSize: ms(11), fontWeight: '800', color: neutral.inkMuted },
+  shopRowEnd: { alignItems: 'flex-end' },
+  shopRowState: { fontSize: ms(11), fontWeight: '600', color: neutral.inkMuted },
   shopRowStateLive: { color: semantic.success },
+  shopRowAction: { minHeight: 44, justifyContent: 'center', marginTop: vs(2) },
+  shopRowActionText: {
+    fontSize: ms(11),
+    fontWeight: '600',
+    color: parentRamp.base,
+    textTransform: 'uppercase',
+  },
+  workspaceEyebrow: {
+    alignSelf: 'stretch',
+    textAlign: 'center',
+    fontSize: ms(10),
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: neutral.inkSubtle,
+    marginTop: vs(10),
+  },
   addShopBlock: { alignSelf: 'stretch', marginTop: SPACE.SECTION },
   addShopBtn: {
     alignSelf: 'stretch',
@@ -2087,13 +2177,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     height: Math.max(44, vs(44)),
     borderRadius: ms(14),
-    borderWidth: 1,
-    borderColor: parentRamp.base,
+    backgroundColor: parentRamp.base,
   },
   addShopText: {
     fontSize: ms(12),
-    fontWeight: '800',
-    color: parentRamp.base,
+    fontWeight: '600',
+    color: parentRamp.onBase,
     textTransform: 'uppercase',
   },
   addShopNote: {
@@ -2113,7 +2202,7 @@ const styles = StyleSheet.create({
     marginBottom: SPACE.BLOCK,
   },
   addingShopCopy: { flex: 1, paddingRight: hs(12) },
-  addingShopTitle: { fontSize: ms(13), fontWeight: '800', color: neutral.ink },
+  addingShopTitle: { fontSize: ms(13), fontWeight: '600', color: neutral.ink },
   addingShopBody: {
     fontSize: ms(11),
     color: neutral.inkSubtle,
@@ -2122,7 +2211,7 @@ const styles = StyleSheet.create({
   },
   addingShopCancel: {
     fontSize: ms(12),
-    fontWeight: '800',
+    fontWeight: '600',
     color: semantic.danger,
     textTransform: 'uppercase',
   },
