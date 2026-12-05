@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -16,7 +18,9 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/geo"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Handler serves the seller directory + onboarding. Reads and writes are role-gated; every mutation
@@ -722,6 +726,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 					"you already have a shop registered for this Mart category — pick another Mart category")
 				return
 			}
+			logSellerPersistenceError(r, "add_shop", aerr)
 			httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not add the shop")
 			return
 		}
@@ -762,6 +767,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	seller.ComplianceNote = report.Note
 	s, err := h.repo.CreateExtended(r.Context(), accountID, seller, bank, docs, vendors, report.Checks, h.photos)
 	if err != nil {
+		if !errors.Is(err, ErrEmailTaken) {
+			logSellerPersistenceError(r, "create", err)
+		}
 		if errors.Is(err, ErrEmailTaken) {
 			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			return
@@ -2326,6 +2334,39 @@ func (h *Handler) putBank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, b)
+}
+
+func logSellerPersistenceError(r *http.Request, operation string, err error) {
+	fields := []any{"operation", operation, "request_id", middleware.GetReqID(r.Context())}
+	fields = append(fields, sellerPersistenceErrorFields(err)...)
+	slog.ErrorContext(r.Context(), "seller_persistence_failed", fields...)
+}
+
+func sellerPersistenceErrorFields(err error) []any {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		fields := []any{"sqlstate", pgErr.Code}
+		if pgErr.SchemaName != "" {
+			fields = append(fields, "schema", pgErr.SchemaName)
+		}
+		if pgErr.TableName != "" {
+			fields = append(fields, "table", pgErr.TableName)
+		}
+		if pgErr.ColumnName != "" {
+			fields = append(fields, "column", pgErr.ColumnName)
+		}
+		if pgErr.ConstraintName != "" {
+			fields = append(fields, "constraint", pgErr.ConstraintName)
+		}
+		return fields
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return []any{"error_type", "deadline_exceeded"}
+	}
+	if errors.Is(err, context.Canceled) {
+		return []any{"error_type", "canceled"}
+	}
+	return []any{"error_type", fmt.Sprintf("%T", err)}
 }
 
 // log writes one audit row; never fails the request (best-effort, but recorded).

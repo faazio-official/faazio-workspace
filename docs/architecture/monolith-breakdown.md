@@ -204,6 +204,9 @@ which serves the active `admins.district_master` projection (`districtCode`, `na
 the in-process geo mirror so the enquiry form can send canonical codes with its pin (no DB, no auth,
 no PII, 5-minute public cache). The platform fee is **required** on the enquiry (`platformFeePct`,
 1–100, FOOD ≥ 5) and **at least one shop picture** (1–5 `shopPhotoIds`, already-stored AVIF drafts).
+Seller application persistence failures log the operation and request ID plus only PostgreSQL SQLSTATE
+and schema/table/column/constraint names (or a safe error category); raw error messages and request
+PII are never logged. The same diagnostic path covers adding another shop.
 
 Since `0129` an enquiry **is** the merchant row: the write inserts `sellers.sellers` with
 `status = 'INQUIRY'` and `source = 'web'`, claiming its `SHOP` shop photos in the same transaction —

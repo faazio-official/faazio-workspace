@@ -1,8 +1,13 @@
 package sellers
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestIsStorageKey covers the private-R2-key gate: URLs, inline data and oversized keys are rejected.
@@ -95,6 +100,31 @@ func TestRedactSellerAndHistory(t *testing.T) {
 	}
 	if in[0].OldValue != "+91" {
 		t.Fatal("redactHistory must not mutate its input slice")
+	}
+}
+
+func TestSellerPersistenceErrorFields(t *testing.T) {
+	wrapped := fmt.Errorf("query: %w", &pgconn.PgError{
+		Code: "42703", SchemaName: "directory", TableName: "stores", ColumnName: "created_at",
+	})
+	got := fmt.Sprint(sellerPersistenceErrorFields(wrapped)...)
+	for _, want := range []string{"sqlstate", "42703", "schema", "directory", "table", "stores", "column", "created_at"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("pg fields %q missing %q", got, want)
+		}
+	}
+
+	secret := errors.New("host=db.internal password=hunter2")
+	got = fmt.Sprint(sellerPersistenceErrorFields(secret)...)
+	if strings.Contains(got, "db.internal") || strings.Contains(got, "hunter2") {
+		t.Fatalf("non-pg error leaked detail: %q", got)
+	}
+	if !strings.Contains(got, "error_type") {
+		t.Fatalf("non-pg error fields = %q, want error_type", got)
+	}
+
+	if got := fmt.Sprint(sellerPersistenceErrorFields(context.DeadlineExceeded)...); !strings.Contains(got, "deadline_exceeded") {
+		t.Fatalf("deadline fields = %q", got)
 	}
 }
 
