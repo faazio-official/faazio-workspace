@@ -139,7 +139,7 @@ func (h *Handler) adminTrash(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptions) {
 	items, err := h.repo.List(r.Context(), opts)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "categories_unavailable", "categories unavailable")
+		httpx.FailServer(w, r, "categories_unavailable", "categories unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, items)
@@ -200,7 +200,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusConflict, "conflict", "a category with this id already exists")
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not save category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not save category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, item)
@@ -276,7 +276,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "category not found")
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not save category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not save category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, item)
@@ -298,7 +298,7 @@ func (h *Handler) toggle(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "category not found")
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not update category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not update category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, item)
@@ -332,7 +332,7 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 			"pick another category at the same level in this app")
 		return
 	case err != nil:
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not delete category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not delete category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
@@ -359,7 +359,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request) {
 			"the restore window has closed; this category was permanently deleted")
 		return
 	case err != nil:
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not restore category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not restore category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, item)
@@ -378,7 +378,7 @@ func (h *Handler) permanentRemove(w http.ResponseWriter, r *http.Request) {
 			"listings, stores or menus still point at this category — it cannot be permanently deleted")
 		return
 	case err != nil:
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not delete category")
+		httpx.FailServer(w, r, "categories_write_failed", "could not delete category", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
@@ -398,7 +398,7 @@ func (h *Handler) listAttributeGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	groups, err := h.repo.ListAttributeGroups(r.Context(), id)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "categories_unavailable", "attributes unavailable")
+		httpx.FailServer(w, r, "categories_unavailable", "attributes unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, groups)
@@ -445,7 +445,7 @@ func (h *Handler) replaceAttributeGroups(w http.ResponseWriter, r *http.Request)
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid attribute group or option")
 		return
 	case err != nil:
-		httpx.Fail(w, http.StatusInternalServerError, "categories_write_failed", "could not save attributes")
+		httpx.FailServer(w, r, "categories_write_failed", "could not save attributes", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, groups)
@@ -592,7 +592,7 @@ func (h *Handler) getRailLayout(w http.ResponseWriter, r *http.Request) {
 	}
 	layout, err := h.repo.GetRailLayout(r.Context(), app)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "rail_layout_unavailable", "rail layout unavailable")
+		httpx.FailServer(w, r, "rail_layout_unavailable", "rail layout unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, layout)
@@ -620,7 +620,7 @@ func (h *Handler) setRailLayout(w http.ResponseWriter, r *http.Request) {
 	req.MaxItems = clampInt(req.MaxItems, 1, 60, 24)
 	layout, err := h.repo.SetRailLayout(r.Context(), req.App, req, auth.UserID(r.Context()))
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "rail_layout_write_failed", "could not save rail layout")
+		httpx.FailServer(w, r, "rail_layout_write_failed", "could not save rail layout", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, layout)

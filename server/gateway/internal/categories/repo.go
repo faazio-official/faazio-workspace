@@ -204,13 +204,17 @@ const packSpecsSelect = `coalesce((select s.allowed_units from taxonomy.category
  coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s
    where s.category_id = taxonomy.categories.id), '{}'::text[])`
 
-const rowSelect = `select id, app::text, name, slug, coalesce(icon_url, ''), coalesce(rail_image_url, ''),
-	parent_id, coalesce(search_query, ''), is_active, show_on_home_rail, sort_order,
-	created_at::text, updated_at::text, created_by, coalesce(updated_by, ''),
-	coalesce(name_ta, ''), coalesce(price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
+const rowSelect = `select taxonomy.categories.id, taxonomy.categories.app::text, taxonomy.categories.name,
+	taxonomy.categories.slug, coalesce(taxonomy.categories.icon_url, ''), coalesce(taxonomy.categories.rail_image_url, ''),
+	taxonomy.categories.parent_id, coalesce(taxonomy.categories.search_query, ''), taxonomy.categories.is_active,
+	taxonomy.categories.show_on_home_rail, taxonomy.categories.sort_order,
+	taxonomy.categories.created_at::text, taxonomy.categories.updated_at::text, taxonomy.categories.created_by,
+	coalesce(taxonomy.categories.updated_by, ''),
+	coalesce(taxonomy.categories.name_ta, ''), coalesce(taxonomy.categories.price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
 	(select count(*) from catalog.products p
 	  where p.deleted_at is null and p.taxonomy_category_id = taxonomy.categories.id),
-	deleted_at, delete_reason, coalesce(atomic_category, ''), coalesce(atomic_subcategory, '')`
+	taxonomy.categories.deleted_at, taxonomy.categories.delete_reason,
+	coalesce(taxonomy.categories.atomic_category, ''), coalesce(taxonomy.categories.atomic_subcategory, '')`
 
 func scanCategory(row pgx.Row) (Category, error) {
 	var c Category

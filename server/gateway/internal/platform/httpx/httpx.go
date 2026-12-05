@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -79,6 +80,14 @@ func etagMatches(header, etag string) bool {
 // Fail writes a JSON error with a safe message.
 func Fail(w http.ResponseWriter, status int, code, message string) {
 	JSON(w, status, Error{Error: message, Code: code})
+}
+
+// FailServer logs the underlying error (never to the client) and writes a safe 500. Use it wherever a
+// repo/service error becomes an internal-server response so a failure is never debugged blind.
+func FailServer(w http.ResponseWriter, r *http.Request, code, message string, err error) {
+	slog.ErrorContext(r.Context(), "http 500",
+		"code", code, "method", r.Method, "path", r.URL.Path, "err", err)
+	JSON(w, http.StatusInternalServerError, Error{Error: message, Code: code})
 }
 
 // FailConflict writes a 409 with a machine code and the offending identity (a role + id, never a

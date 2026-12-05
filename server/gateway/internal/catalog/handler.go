@@ -128,7 +128,7 @@ func (h *Handler) nearby(w http.ResponseWriter, r *http.Request) {
 			return p, nil
 		})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if len(products) > limit {
@@ -388,7 +388,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		if failCatalogCategory(w, err) {
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -422,7 +422,7 @@ func (h *Handler) deleteProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	p, found, err := h.repo.SoftDeleteProduct(r.Context(), id, sellerID, district, reason)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -449,7 +449,7 @@ func (h *Handler) sellerTrash(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.repo.PurgeDeletedProducts(r.Context(), productTrashWindow)
 	items, err := h.repo.DeletedProducts(r.Context(), sellerID, district)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, items)
@@ -465,7 +465,7 @@ func (h *Handler) restoreProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	p, found, err := h.repo.RestoreProduct(r.Context(), id, sellerID, district)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -490,7 +490,7 @@ func (h *Handler) permanentDeleteProduct(w http.ResponseWriter, r *http.Request)
 	}
 	storeID, found, err := h.repo.PurgeProduct(r.Context(), id, sellerID, district)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -537,7 +537,7 @@ func (h *Handler) resolveImageLink(w http.ResponseWriter, r *http.Request, asset
 		asset, found, err = h.media.ByKey(r.Context(), rawKey)
 	}
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "media unavailable")
+		httpx.FailServer(w, r, "media_unavailable", "media unavailable", err)
 		return nil, nil, false
 	}
 	actor := auth.UserID(r.Context())
@@ -578,7 +578,7 @@ func (h *Handler) resolveGalleryKeys(w http.ResponseWriter, r *http.Request, key
 		}
 		asset, found, err := h.media.ByKey(r.Context(), key)
 		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "media unavailable")
+			httpx.FailServer(w, r, "media_unavailable", "media unavailable", err)
 			return nil, false
 		}
 		if !found || asset.Kind != "PUBLIC" || asset.Status != "ACTIVE" || (!admin && asset.CreatedBy != actor) {
@@ -616,7 +616,7 @@ func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok, err := h.repo.ByID(r.Context(), id)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !ok {
@@ -640,7 +640,7 @@ func (h *Handler) batch(w http.ResponseWriter, r *http.Request) {
 	}
 	products, err := h.repo.ByIDs(r.Context(), body.IDs)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, products)
@@ -678,7 +678,7 @@ func (h *Handler) storeProducts(w http.ResponseWriter, r *http.Request) {
 
 	products, err := h.repo.ByStorePage(r.Context(), storeID, limit+1, cursorRating, cursorID, hasCursor)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if len(products) > limit {
@@ -892,7 +892,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		if failCatalogCategory(w, err) {
 			return
 		}
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -919,7 +919,7 @@ func (h *Handler) sellerProducts(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := h.repo.SellerProducts(r.Context(), sellerID, district, strings.TrimSpace(r.URL.Query().Get("status")))
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, items)
@@ -1065,7 +1065,7 @@ func (h *Handler) applyProductEdit(w http.ResponseWriter, r *http.Request, id st
 	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, edit)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found {
@@ -1111,7 +1111,7 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	// Vertical scope (0130): a district admin granted only some verticals may not moderate a listing
 	// outside them. Checked against the stored row before any write; same 404 as a foreign product.
 	if app, found, appErr := h.repo.ProductApp(r.Context(), id); appErr != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", appErr)
 		return
 	} else if found && !auth.CanAccessVertical(r.Context(), app) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
@@ -1119,7 +1119,7 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok, err := h.repo.SetProductStatus(r.Context(), id, sellerID, district, status, reason)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !ok {
@@ -1221,7 +1221,7 @@ func (h *Handler) getSellerProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	items, found, err := h.repo.ProductWithSiblings(r.Context(), id, sellerID, district)
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
 	if !found || len(items) == 0 {
