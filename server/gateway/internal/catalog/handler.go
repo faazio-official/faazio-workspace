@@ -15,6 +15,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/faazio/server/gateway/internal/platform/locale"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -189,6 +190,9 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		VariantGroupID     *string   `json:"variantGroupId"`
 		VariantLabel       *string   `json:"variantLabel"`
 		VariantOrder       *int      `json:"variantOrder"`
+		// AvailabilitySlots replaces the item's IST selling windows (0195). Independent of Resubmit:
+		// an ACTIVE listing changes its window immediately, without a review.
+		AvailabilitySlots *[]storehours.TimeSlot `json:"availabilitySlots"`
 		// Options replaces the whole pack group when present: rows carrying an id are updated,
 		// rows without one are inserted under the same variant_group_id, and dropped siblings are
 		// soft deleted — all inside the same transaction as the field edits above.
@@ -210,6 +214,11 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
+		return
+	}
+	slots, slotsErr := NormalizeSlots(body.AvailabilitySlots)
+	if slotsErr != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", slotsErr.Error())
 		return
 	}
 	if body.Price != nil && (*body.Price < 0 || *body.Price > 10_000_000) {
@@ -372,6 +381,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		NetUnit: body.NetUnit, GalleryKeys: body.GalleryKeys,
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
 		Options: options, Resubmit: resubmit,
+		AvailabilitySlots: slots,
 	})
 	if err != nil {
 		if failCatalogCategory(w, err) {
@@ -734,6 +744,8 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		} `json:"options"`
 		// VariantOf names the source product of a ?variantOf=<id> creation (see CreateProduct).
 		VariantOf string `json:"variantOf"`
+		// AvailabilitySlots is the item's IST selling windows (0195); omitted inherits store hours.
+		AvailabilitySlots *[]storehours.TimeSlot `json:"availabilitySlots"`
 		// InStock is the single-item path's In stock toggle (nil = true).
 		InStock *bool `json:"inStock"`
 	}
@@ -744,6 +756,15 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	if body.Price < 0 || body.Price > 10_000_000 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid price")
 		return
+	}
+	createSlotsPtr, slotsErr := NormalizeSlots(body.AvailabilitySlots)
+	if slotsErr != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", slotsErr.Error())
+		return
+	}
+	var createSlots []storehours.TimeSlot
+	if createSlotsPtr != nil {
+		createSlots = *createSlotsPtr
 	}
 	if body.Mrp != nil && (*body.Mrp < 0 || *body.Mrp > 10_000_000 || *body.Mrp < body.Price) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "mrp must be greater than or equal to the selling price")
@@ -864,6 +885,7 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		ImageURL: imageURL, ImageKey: imageKey, ImageAssetID: imageAssetID,
 		IsVeg: body.IsVeg, IsPrescription: body.IsPrescription, Attributes: body.Attributes,
 		InStock: body.InStock, Options: options, VariantOf: strings.TrimSpace(body.VariantOf),
+		AvailabilitySlots: createSlots,
 	})
 	if err != nil {
 		if failCatalogCategory(w, err) {
@@ -1284,4 +1306,10 @@ func failCatalogCategory(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// NormalizeSlots validates the seller's IST selling windows (migration 0195). A nil input means
+// "leave the stored windows alone" on an edit; an empty slice clears them back to store hours.
+func NormalizeSlots(in *[]storehours.TimeSlot) (*[]storehours.TimeSlot, error) {
+	return storehours.NormalizeSlots(in)
 }

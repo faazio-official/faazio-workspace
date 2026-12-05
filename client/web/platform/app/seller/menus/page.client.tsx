@@ -32,6 +32,7 @@ import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
 import { SquareImageCropModal } from "@/components/media/SquareImageCropModal";
+import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
 import { assertUploadableImage } from "@/lib/media/imageCompression";
 import { tamilFieldError } from "@/lib/tamil";
 import {
@@ -104,6 +105,8 @@ interface FormState {
   imageFile: File | null;
   /** Pixel size of the cropped square (`imageFile`), declared to the media registry. */
   imageSize: { width: number; height: number } | null;
+  /** Dish's own IST selling windows (0195); empty = inherit the shop's open/close hours. */
+  availabilitySlots: TimeSlot[];
 }
 
 function emptyForm(): FormState {
@@ -122,6 +125,7 @@ function emptyForm(): FormState {
     imagePreview: "",
     imageFile: null,
     imageSize: null,
+    availabilitySlots: [],
   };
 }
 
@@ -141,6 +145,7 @@ function toForm(m: MenuItemRecord): FormState {
     imagePreview: m.imageKey ? (resolveImage(m.imageKey) ?? "") : "",
     imageFile: null,
     imageSize: null,
+    availabilitySlots: m.availabilitySlots ?? [],
   };
 }
 
@@ -490,6 +495,7 @@ function SellerMenus() {
       ...(form.imageFile ? { imageFile: form.imageFile } : {}),
       ...(form.imageFile && form.imageSize ? { imageSize: form.imageSize } : {}),
       attributeOptionIds: attrSelected,
+      availabilitySlots: form.availabilitySlots,
       sellerId,
     };
 
@@ -1136,6 +1142,15 @@ function SellerMenus() {
               </p>
             </div>
           ) : null}
+
+          {/* Selling windows (0195) — instant, never resets the dish's review status */}
+          <div className="mt-3 rounded-xl border border-border px-3 py-2.5">
+            <AvailabilitySlotsEditor
+              slots={form.availabilitySlots}
+              onChange={(next) => setForm({ ...form, availabilitySlots: next })}
+              showErrors={false}
+            />
+          </div>
 
           {/* Inline add-ons */}
           <button

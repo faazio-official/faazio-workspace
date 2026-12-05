@@ -248,8 +248,10 @@ export default function CommonProductDetailView({
   // Active hours (0155): a product whose selling shop is outside its window greys its photo and
   // reads black + disabled on the footer Add, matching the card surfaces.
   const storeClosed = useStoreClosed(product?.storeId);
+  // Per-item selling windows (0195) arrive precomputed on the product; absent = inherit the shop.
+  const itemOutsideWindow = product?.isAvailableNow === false;
   // Stock is one boolean toggle, so there is no per-line quantity ceiling any more.
-  const canAddMore = !outOfStock && !storeClosed;
+  const canAddMore = !outOfStock && !storeClosed && !itemOutsideWindow;
 
   const handleToggleFavorite = () => {
     if (toggleFavorite && product) toggleFavorite(product.id);
@@ -930,6 +932,12 @@ export default function CommonProductDetailView({
           ) : storeClosed ? (
             <View style={[styles.footerBtn, styles.ctaClosed]} accessibilityRole="button" accessibilityState={{ disabled: true }} accessibilityLabel={`${displayName} is unavailable, the shop is closed`}>
               <AppText style={[styles.ctaText, { color: neutral.card }]}>Shop closed</AppText>
+            </View>
+          ) : itemOutsideWindow ? (
+            <View style={[styles.footerBtn, styles.ctaDisabled]} accessibilityRole="button" accessibilityState={{ disabled: true }} accessibilityLabel={`${displayName} is unavailable${product?.nextAvailableAt ? `, available ${product.nextAvailableAt}` : ''}`}>
+              <AppText style={[styles.ctaText, styles.ctaTextDisabled]}>
+                {product?.nextAvailableAt ? `Available ${product.nextAvailableAt}` : 'Not available now'}
+              </AppText>
             </View>
           ) : (
             <TouchableOpacity onPress={handleAddToCart} style={[styles.footerBtn, { backgroundColor: tokens.btnBg }]} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={`Add ${displayName} to cart`}>

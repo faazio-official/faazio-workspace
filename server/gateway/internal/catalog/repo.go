@@ -16,6 +16,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
 )
@@ -49,7 +50,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
         p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
-        coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+        coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -77,7 +78,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
-       coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -150,7 +151,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
 		       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
 		       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
-       coalesce(d.open_time, ''), coalesce(d.close_time, ''),
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -294,6 +295,7 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		  and ($2 = '' or d.district_code = $2)
 		  and (not $3::bool or p.mrp_paisa > coalesce(s.price_paisa, p.price_paisa))
 		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[]))
+		  and public.is_item_available_ist(d.open_time, d.close_time, p.availability_slots)
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
 	if err != nil {
@@ -495,6 +497,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			variantGroupID         string
 			hasVariants            bool
 			openTime, closeTime    string
+			slotsRaw               []byte
 			imageKey               *string
 			sAvail                 *bool
 			sInStock               bool
@@ -511,7 +514,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&sAvail, &sInStock, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &packType, &netQty, &netUnit,
-			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &hasVariants,
+			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &slotsRaw, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 		); err != nil {
 			return nil, err
@@ -538,6 +541,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		p.HasVariants = hasVariants
 		p.OpenTime = openTime
 		p.CloseTime = closeTime
+		applyAvailability(&p, slotsRaw)
 		p.Gallery = resolveGallery(galleryKeys, cdnBase)
 		p.DistanceKm = distance
 		if len(attrsRaw) > 0 {
@@ -563,6 +567,33 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// applyAvailability decodes an item's JSON selling windows and stamps the read-time flags every
+// customer surface renders (0195). A malformed payload reads as "inherit the store window".
+func applyAvailability(p *contracts.Product, raw []byte) {
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &p.AvailabilitySlots)
+	}
+	p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(p.OpenTime, p.CloseTime, p.AvailabilitySlots, time.Now())
+}
+
+// encodeSlots renders selling windows as the JSONB literal the database stores.
+func encodeSlots(slots []storehours.TimeSlot) ([]byte, error) {
+	if slots == nil {
+		slots = []storehours.TimeSlot{}
+	}
+	return json.Marshal(slots)
+}
+
+// slotsJSON is encodeSlots for a write that cannot fail on the seller's behalf: a marshal error
+// degrades to the empty list, which reads as "inherit the store window" rather than blocking.
+func slotsJSON(slots []storehours.TimeSlot) []byte {
+	raw, err := encodeSlots(slots)
+	if err != nil {
+		return []byte("[]")
+	}
+	return raw
 }
 
 func toRupees(paisa *int64) int64 {
@@ -832,6 +863,8 @@ type SellerProduct struct {
 	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock). The
 	// numeric stock counts it replaced are gone (0187).
 	InStock   bool   `json:"inStock"`
+	// AvailabilitySlots are the item's IST selling windows (0195); empty inherits the store window.
+	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
 	Available bool   `json:"available"`
 	Eta       string `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
 	// BatchNo/ExpiryDate are the regulated/perishable lot (0123). Empty when the SKU carries none;
@@ -875,7 +908,8 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce(t.parent_id,''), coalesce(t.parent_name,''),
        coalesce((select g.gst_rate_pct from tax.category_gst_rates g where g.category_id = p.taxonomy_category_id), 0),
        coalesce((select s.allowed_units from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
-       coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[])
+       coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
+       coalesce(p.availability_slots, '[]'::jsonb)
 from catalog.products p
 left join inventory.stock s on s.product_id = p.id
 left join directory.stores st on st.id = p.store_id
@@ -985,6 +1019,8 @@ type ProductCreateInput struct {
 	// no variant_group_id it is adopted into the new group in the same transaction, so the mobile
 	// "Add → Choose an option" sheet always links the first size with its siblings.
 	VariantOf string
+	// AvailabilitySlots are the item's IST selling windows (0195); empty inherits the store window.
+	AvailabilitySlots []storehours.TimeSlot
 }
 
 // ProductOption is one pack/option row of the seller's inline builder. Price/Mrp are rupees;
@@ -1274,11 +1310,11 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 			   mrp_paisa, pack_type, net_qty, net_unit, gallery_keys,
-			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, submitted_at)
+			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, availability_slots, submitted_at)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, now())`,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb, now())`,
 			rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
 			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
@@ -1287,7 +1323,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			mrpRupees*100, nullIfEmpty(packType), opt.NetQty,
 			nullIfEmpty(netUnit), galleryKeys,
 			nullIfEmpty(groupID), nullIfEmpty(label), order,
-			translit.Aliases(name, nameTA), inStock); err != nil {
+			translit.Aliases(name, nameTA), inStock, slotsJSON(e.AvailabilitySlots)); err != nil {
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -1382,6 +1418,9 @@ type ProductEdit struct {
 	// rows without an ID are inserted under the same variant_group_id, and live siblings missing from
 	// the list are soft deleted. nil leaves the group untouched (price/stock-only edits).
 	Options *[]ProductOption
+	// AvailabilitySlots replaces the item's IST selling windows (0195) when non-nil. Like InStock it
+	// writes straight through, so an ACTIVE listing starts or stops selling at once without a review.
+	AvailabilitySlots *[]storehours.TimeSlot
 	// Resubmit moves a CHANGES_REQUESTED/REJECTED listing back into PENDING_REVIEW (and stamps
 	// submitted_at) inside the edit transaction. Only the seller path sets it — an admin editing a
 	// listing keeps its review status so the approve / request-changes decision stays theirs.
@@ -1609,6 +1648,18 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 	}
+	if e.AvailabilitySlots != nil {
+		slots, err := encodeSlots(*e.AvailabilitySlots)
+		if err != nil {
+			return SellerProduct{}, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set availability_slots = $2::jsonb
+			 where id = $1`, id, slots); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
 	resubmitted := false
 	if e.Resubmit && (curStatus == "CHANGES_REQUESTED" || curStatus == "REJECTED" || curStatus == "DRAFT") {
 		// The seller resubmits the exact same row: status flips back into the review queue and
@@ -1759,12 +1810,12 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			   image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta, mrp_paisa,
 			   pack_type, net_qty, net_unit, gallery_keys, variant_group_id, variant_label,
-			   variant_order, phonetic_aliases, in_stock, submitted_at)
+			   variant_order, phonetic_aliases, in_stock, availability_slots, submitted_at)
 			select $2, b.app, b.category, b.name, b.search_tokens, $3, b.rating, b.reviews_count,
 			       b.emoji, b.image_url, b.image_key, b.image_asset_id, b.desc_text, $4, b.store_id,
 			       b.is_prescription, b.is_veg, b.attributes, b.taxonomy_category_id, b.status,
 			       b.name_ta, b.desc_text_ta, $5, nullif($6,''), $7, nullif($8,''), b.gallery_keys,
-			       $9, nullif($10,''), $11, b.phonetic_aliases, $12, b.submitted_at
+			       $9, nullif($10,''), $11, b.phonetic_aliases, $12, b.availability_slots, b.submitted_at
 			  from catalog.products b
 			 where b.id = $1`, baseID, newID, pricePaisa, unit, mrp*100, packType, opt.NetQty,
 			netUnit, group, label, i, inStock); err != nil {
@@ -2071,6 +2122,7 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		expiry    *time.Time
 		mrpPaisa  *int64
 		attrsRaw  []byte
+		slotsRaw  []byte
 		submitted *time.Time
 	)
 	if err := row.Scan(&p.ID, &p.Name, &p.App, &p.Category, &p.Status, &p.SellerID, &p.StoreID,
@@ -2081,8 +2133,11 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 		&mrpPaisa, &p.PackType, &p.NetQty, &p.NetUnit,
 		&submitted,
 		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
-		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs); err != nil {
+		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs, &slotsRaw); err != nil {
 		return SellerProduct{}, err
+	}
+	if len(slotsRaw) > 0 {
+		_ = json.Unmarshal(slotsRaw, &p.AvailabilitySlots)
 	}
 	if submitted != nil {
 		p.SubmittedAt = submitted.UTC().Format(time.RFC3339)

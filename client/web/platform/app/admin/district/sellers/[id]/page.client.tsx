@@ -12,7 +12,8 @@ import { StatusPill } from "@/components/patterns/Pills";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
 import { maskPan } from "@/components/patterns/SellerIdentityCard";
-import { SellerShopCard } from "@/components/patterns/SellerShopCard";
+import { SellerDocumentsOnFile } from "@/components/patterns/SellerDocumentsOnFile";
+import { SellerShopList } from "@/components/patterns/SellerShopList";
 import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { formatDate, formatINR, formatNumber } from "@/lib/format";
 import { sumGmv, sumOrders } from "@/lib/analytics/derive";
+import { licenceDocType, licenceLabel } from "@/lib/sellerLicence";
 import {
   fetchPrivateDocumentUrl,
   fetchSellerDetail,
@@ -57,7 +59,15 @@ import type {
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const DOC_TYPES: KycDocument["docType"][] = ["GSTIN", "PAN", "BANK_PROOF", "SHOP_LICENSE", "PASSBOOK", "FSSAI"];
+const DOC_TYPES: KycDocument["docType"][] = [
+  "GSTIN",
+  "PAN",
+  "BANK_PROOF",
+  "SHOP_LICENSE",
+  "PASSBOOK",
+  "FSSAI",
+  "DRUG_LICENSE",
+];
 
 /** Mirrors the gateway's GSTIN mod-36 checksum so the portal accepts exactly what the server does. */
 function gstinChecksumValid(gstin: string): boolean {
@@ -320,7 +330,6 @@ function SellerReview() {
         busy={busy}
         onSave={saveProfile}
         isInquiry={isInquiry}
-        pendingDocRequests={pendingDocRequests}
         onRequestDoc={requestDoc}
         onSaveFee={async (storeId, pct) => {
           setBusy(true);
@@ -342,7 +351,7 @@ function SellerReview() {
         busy={busy}
         onSave={saveProfile}
         documents={
-          <DocumentsOnFile
+          <SellerDocumentsOnFile
             seller={seller}
             docs={docs}
             isInquiry={isInquiry}
@@ -441,7 +450,6 @@ function BusinessAccountForm({
   onSave,
   onSaveFee,
   isInquiry,
-  pendingDocRequests,
   onRequestDoc,
 }: {
   seller: SellerDetail;
@@ -450,7 +458,6 @@ function BusinessAccountForm({
   onSave: (patch: SellerProfilePatch) => Promise<void>;
   onSaveFee: (storeId: string, pct: number) => Promise<void>;
   isInquiry: boolean;
-  pendingDocRequests: Set<KycDocument["docType"]>;
   onRequestDoc: (docType: KycDocument["docType"], storeId?: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -558,35 +565,14 @@ function BusinessAccountForm({
         <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           The one shop on this account
         </p>
-        {(seller.vendors ?? []).length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">No shop attached to this account yet.</p>
-        ) : (
-          (seller.vendors ?? []).map((vendor) => (
-            <SellerShopCard
-              key={vendor.storeId}
-              vendor={vendor}
-              busy={busy}
-              isInquiry={isInquiry}
-              pendingLicenceRequest={
-                pendingDocRequests.has(vendor.app === "FOOD" ? "FSSAI" : "SHOP_LICENSE")
-              }
-              pendingPhotoRequest={
-                pendingDocRequests.has("SHOP_PHOTO") &&
-                (seller.documentRequests ?? []).some(
-                  (r) =>
-                    r.docType === "SHOP_PHOTO" &&
-                    r.status === "PENDING" &&
-                    (!r.storeId || r.storeId === vendor.storeId),
-                )
-              }
-              onRequestLicence={() =>
-                onRequestDoc(vendor.app === "FOOD" ? "FSSAI" : "SHOP_LICENSE")
-              }
-              onRequestPhotos={() => onRequestDoc("SHOP_PHOTO", vendor.storeId)}
-              onSave={(pct) => onSaveFee(vendor.storeId, pct)}
-            />
-          ))
-        )}
+        <SellerShopList
+          vendors={seller.vendors ?? []}
+          requests={seller.documentRequests ?? []}
+          busy={busy}
+          isInquiry={isInquiry}
+          onRequestDoc={onRequestDoc}
+          onSaveFee={onSaveFee}
+        />
       </div>
     </SectionCard>
   );
@@ -616,12 +602,9 @@ function OwnerPanLicenceForm({
   }, [seller]);
 
   const vendor = seller.vendors?.[0];
-  const licence =
-    vendor?.app === "PHARMA"
-      ? { label: "Drug licence", number: vendor.drugLicenseNumber }
-      : vendor?.app === "FOOD"
-        ? { label: "FSSAI licence", number: vendor.fssaiNumber }
-        : { label: "Shop registration certificate", number: vendor?.fssaiNumber };
+  const licence = licenceLabel(licenceDocType(vendor?.app ?? "FOOD"));
+  const licenceNumber =
+    licenceDocType(vendor?.app ?? "FOOD") === "DRUG_LICENSE" ? vendor?.drugLicenseNumber : vendor?.fssaiNumber;
   const gstinOk = gstinValid(draft.gstin);
 
   const save = async () => {
@@ -684,7 +667,7 @@ function OwnerPanLicenceForm({
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
           <Fact label="Owner PAN number" value={maskPan(seller.pan, revealed)} mono />
           <Fact label="GSTIN" value={seller.gstin} mono />
-          <Fact label={licence.label} value={licence.number} mono />
+          <Fact label={licence} value={licenceNumber} mono />
           <Fact label="Contract tier" value={seller.contractTier} />
         </dl>
       )}
@@ -820,137 +803,6 @@ function PayoutAccountForm({
         </dl>
       )}
     </div>
-  );
-}
-
-/** The KYC files that sit beside the PAN, licence and passbook in the app's second form. */
-function DocumentsOnFile({
-  seller,
-  docs,
-  isInquiry,
-  revealed,
-  busy,
-  pendingDocRequests,
-  missingDocTypes,
-  onVerify,
-  onOpen,
-  onRequest,
-}: {
-  seller: SellerDetail;
-  docs: KycDocument[];
-  isInquiry: boolean;
-  revealed: boolean;
-  busy: boolean;
-  pendingDocRequests: Set<KycDocument["docType"]>;
-  missingDocTypes: KycDocument["docType"][];
-  onVerify: (doc: KycDocument) => void;
-  onOpen: (doc: KycDocument) => void;
-  onRequest: (docType: KycDocument["docType"]) => void;
-}) {
-  if (isInquiry) {
-    return (
-      <p className="text-[13px] text-muted-foreground">
-        An enquiry has no KYC documents. They are uploaded by the merchant in the app.
-      </p>
-    );
-  }
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-1.5">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          Documents on file
-        </p>
-        <ComponentHelp id="doc-row" label="About KYC documents" />
-      </div>
-      <p className="text-[12px] text-muted-foreground">
-        Passbook is mandatory; FSSAI and drug licences are optional and verified during review.
-      </p>
-      {docs.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">No documents uploaded yet.</p>
-      ) : (
-        <ul className="space-y-2">
-          {docs.map((doc) => (
-            <li
-              key={doc.kycId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-            >
-              <div>
-                <p className="text-[13px] font-medium">{doc.docType.replace(/_/g, " ")}</p>
-                <p className="num text-[11px] text-muted-foreground">
-                  {revealed
-                    ? (doc.assetId ?? doc.fileKey ?? doc.fileUrl ?? "No file reference")
-                    : doc.assetId
-                      ? `…${doc.assetId.slice(-6)}`
-                      : "file on record"}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <StatusPill status={doc.verified ? "VERIFIED" : "PENDING"} />
-                <Button size="sm" variant="outline" onClick={() => onOpen(doc)}>
-                  View
-                </Button>
-                {!doc.verified ? (
-                  <Button size="sm" disabled={busy} onClick={() => onVerify(doc)}>
-                    Verify
-                  </Button>
-                ) : null}
-                <RequestDocButton
-                  busy={busy}
-                  requested={pendingDocRequests.has(doc.docType)}
-                  onRequest={() => onRequest(doc.docType)}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {missingDocTypes.length > 0 ? (
-        <div>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Request a missing document
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {missingDocTypes.map((docType) => (
-              <div
-                key={docType}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-              >
-                <span className="text-[13px] font-medium">{docType.replace(/_/g, " ")}</span>
-                <RequestDocButton
-                  busy={busy}
-                  requested={pendingDocRequests.has(docType)}
-                  onRequest={() => onRequest(docType)}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {seller.inquiryAssignedTo ? (
-        <p className="text-[12px] text-muted-foreground">
-          Enquiry owner: <span className="font-medium text-foreground">{seller.inquiryAssignedTo}</span>
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function RequestDocButton({
-  busy,
-  requested,
-  onRequest,
-}: {
-  busy: boolean;
-  requested: boolean;
-  onRequest: () => void;
-}) {
-  if (requested) {
-    return <span className="text-[11px] font-medium text-muted-foreground">Requested</span>;
-  }
-  return (
-    <Button size="sm" variant="outline" disabled={busy} onClick={onRequest}>
-      Request
-    </Button>
   );
 }
 

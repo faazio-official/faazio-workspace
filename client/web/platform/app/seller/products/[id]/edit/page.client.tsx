@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import { fetchProductDetail, saveProductDetail, type SellerProductRow } from "@/lib/api";
+import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
 import { useCategoryTree, useSellerScope } from "@/lib/api/hooks";
 import { packTypeForNetUnit } from "@/lib/productOptions";
 import { tamilFieldError } from "@/lib/tamil";
@@ -57,6 +58,8 @@ export default function EditProduct() {
   const [isPrescription, setIsPrescription] = useState(false);
   const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
+  // Selling windows (0195): loaded from the listing; empty = inherit the store's open/close hours.
+  const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [saving, setSaving] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
 
@@ -82,6 +85,7 @@ export default function EditProduct() {
         setIsVeg(base.isVeg !== false);
         setIsPrescription(Boolean(base.isPrescription));
         setTaxonomyCategoryId(base.taxonomyCategoryId ?? "");
+        setSlots(base.availabilitySlots ?? []);
         const rows = rowsFrom(group);
         setPackRows(rows);
         packIds.current = group.map((p) => p.id);
@@ -192,6 +196,7 @@ export default function EditProduct() {
             }
           : {}),
         options,
+        availabilitySlots: slots,
         resubmit,
       });
       if (resubmit) {
@@ -369,6 +374,22 @@ export default function EditProduct() {
           unitOptions={(product.allowedUnits as NetUnit[] | undefined) ?? ["piece", "g", "ml"]}
           sizeChips={(product.packSizeSpecs as string[] | undefined) ?? []}
           removable={packRows.length > 1}
+          showErrors={showErrors}
+        />
+      </SectionCard>
+
+      <SectionCard
+        title="Selling hours"
+        description="Saves instantly — changing the window never sends the listing back for review."
+      >
+        <AvailabilitySlotsEditor
+          slots={slots}
+          onChange={setSlots}
+          storeWindow={
+            activeStore
+              ? { openTime: activeStore.openTime, closeTime: activeStore.closeTime }
+              : undefined
+          }
           showErrors={showErrors}
         />
       </SectionCard>

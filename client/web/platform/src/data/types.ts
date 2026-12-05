@@ -148,7 +148,15 @@ export type InquiryStage = "NEW" | "CONTACTED" | "APPROVED" | "REJECTED";
 export interface KycDocument {
   kycId: string;
   sellerId: string;
-  docType: "GSTIN" | "PAN" | "BANK_PROOF" | "SHOP_LICENSE" | "PASSBOOK" | "FSSAI" | "SHOP_PHOTO";
+  docType:
+    | "GSTIN"
+    | "PAN"
+    | "BANK_PROOF"
+    | "SHOP_LICENSE"
+    | "PASSBOOK"
+    | "FSSAI"
+    | "DRUG_LICENSE"
+    | "SHOP_PHOTO";
   /** Fixture URL (seed mode). Live rows carry the private R2 key + media asset id instead. */
   fileUrl?: string | undefined;
   fileKey?: string | undefined;
@@ -348,6 +356,8 @@ export interface ProductRecord {
   category: string;
   /** Active taxonomy leaf the listing is filed under (0137 seller projection). */
   taxonomyCategoryId?: string;
+  /** Item's own IST selling windows (0195); `[]`/absent inherits the store's open/close hours. */
+  availabilitySlots?: { start: string; end: string }[];
   emoji: string;
   /** Primary photo: seeded placeholder, remote URL, or seller-uploaded data URL. */
   imageUrl: string;
@@ -875,6 +885,8 @@ export interface MenuItemRecord {
   dietaryType?: "VEG" | "NON_VEG" | "EGG" | undefined;
   /** Optional facet tags applied to the dish (superadmin-defined attribute options). */
   attributeOptionIds?: string[] | undefined;
+  /** Dish's own IST selling windows (0195); empty/absent means it inherits the shop's hours. */
+  availabilitySlots?: { start: string; end: string }[] | undefined;
   /** The seller's In stock / Out of stock toggle for this dish. */
   inStock?: boolean | undefined;
   sellerId?: string | undefined;

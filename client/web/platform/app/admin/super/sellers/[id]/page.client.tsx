@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useLiveJson } from "@/lib/api/live";
 import { PageHeader } from "@/components/patterns/PageHeader";
@@ -34,9 +34,17 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime, formatINR, formatNumber, formatPercent } from "@/lib/format";
 import { Switch } from "@/components/ui/switch";
+import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
+import { SellerDocumentsOnFile } from "@/components/patterns/SellerDocumentsOnFile";
+import { SellerShopList } from "@/components/patterns/SellerShopList";
+import type { KycDocument, SellerDetail } from "@/data/types";
 import {
+  fetchPrivateDocumentUrl,
+  fetchSellerDetail,
+  requestSellerDocument,
   updateStoreCustomerVisibility,
   updateVendorPlatformFee,
+  verifySellerDocument,
   type SellerDevices,
   type SellerLedger,
   type SellerLedgerStore,
@@ -82,6 +90,93 @@ export default function SellerLedgerPage() {
   const [feeInput, setFeeInput] = useState("");
   const [savingFee, setSavingFee] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState<string | null>(null);
+
+  // The document half of the review (shop photos, licences, KYC files) is the same surface the district
+  // console renders: read it from the seller detail endpoint and write through the same gateway actions,
+  // so a Super Admin can inspect and chase a licence without bouncing to another console.
+  const [detail, setDetail] = useState<SellerDetail | null>(null);
+  const [docsBusy, setDocsBusy] = useState(false);
+  const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
+
+  const loadDetail = useCallback(async () => {
+    try {
+      const next = await fetchSellerDetail(id);
+      if (next) setDetail(next);
+    } catch {
+      // The ledger below still renders; the document card simply keeps its last known state.
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  const requestDoc = useCallback(
+    async (docType: KycDocument["docType"], storeId?: string) => {
+      setDocsBusy(true);
+      try {
+        const next = await requestSellerDocument(id, docType, "", storeId);
+        if (next) setDetail(next);
+        toast.success(`Asked the seller to re-upload the ${docType.replace(/_/g, " ").toLowerCase()}`);
+      } catch (err) {
+        toast.error("Could not send the document request", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setDocsBusy(false);
+      }
+    },
+    [id],
+  );
+
+  const verifyDoc = useCallback(
+    async (doc: KycDocument) => {
+      setDocsBusy(true);
+      try {
+        const next = await verifySellerDocument(id, doc.docType);
+        if (next) setDetail(next);
+        toast.success(`${doc.docType.replace(/_/g, " ")} verified`);
+      } catch {
+        toast.error("Could not verify this document");
+      } finally {
+        setDocsBusy(false);
+      }
+    },
+    [id],
+  );
+
+  const openDoc = useCallback(async (doc: KycDocument) => {
+    if (!doc.assetId) {
+      toast.error("This document has no downloadable file");
+      return;
+    }
+    try {
+      const url = await fetchPrivateDocumentUrl(doc.assetId);
+      if (!url) {
+        toast.error("This document has no downloadable file");
+        return;
+      }
+      setPreview({ items: [{ url, label: doc.docType.replace(/_/g, " ") }], index: 0 });
+    } catch {
+      toast.error("Could not open this document");
+    }
+  }, []);
+
+  const saveShopFee = useCallback(
+    async (storeId: string, pct: number) => {
+      try {
+        await updateVendorPlatformFee(id, storeId, pct);
+        toast.success(`Platform fee set to ${pct}%`);
+        refresh();
+        void loadDetail();
+      } catch (err) {
+        toast.error("Could not update the platform fee", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      }
+    },
+    [id, loadDetail, refresh],
+  );
 
   const products = useMemo(() => {
     if (!ledger) return [];
@@ -231,6 +326,56 @@ export default function SellerLedgerPage() {
         loading={loading}
         error={error}
         onSaved={refresh}
+      />
+
+      <SectionCard
+        title="Shop photos and licences"
+        description="Every shop with its gallery and its one licence — FSSAI for food, the registration certificate for Mart, the drug licence for pharmacy. Preview a file, verify it, or ask the seller to re-upload it; the request lands in their seller app and the new file replaces the one shown here."
+      >
+        {detail ? (
+          <div className="space-y-4">
+            <SellerShopList
+              vendors={detail.vendors ?? []}
+              requests={detail.documentRequests ?? []}
+              busy={docsBusy}
+              isInquiry={detail.status === "INQUIRY"}
+              onRequestDoc={requestDoc}
+              onSaveFee={saveShopFee}
+            />
+            <div className="border-t border-border pt-4">
+              <SellerDocumentsOnFile
+                seller={detail}
+                docs={detail.kycDocuments ?? []}
+                isInquiry={detail.status === "INQUIRY"}
+                revealed
+                busy={docsBusy}
+                pendingDocRequests={
+                  new Set(
+                    (detail.documentRequests ?? [])
+                      .filter((r) => r.status === "PENDING")
+                      .map((r) => r.docType),
+                  )
+                }
+                missingDocTypes={[]}
+                onVerify={(doc) => void verifyDoc(doc)}
+                onOpen={(doc) => void openDoc(doc)}
+                onRequest={(docType) => void requestDoc(docType)}
+              />
+            </div>
+          </div>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">Loading the seller's documents…</p>
+        )}
+      </SectionCard>
+
+      <ImagePreviewDialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null);
+        }}
+        items={preview?.items ?? []}
+        index={preview?.index ?? 0}
+        title="Document preview"
       />
 
       <SectionCard

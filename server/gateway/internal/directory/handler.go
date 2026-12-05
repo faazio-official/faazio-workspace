@@ -17,6 +17,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/faazio/server/gateway/internal/platform/locale"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -998,8 +999,18 @@ type menuRequest struct {
 	// AttributeOptionIDs are the optional facet tags applied to the dish. Nil leaves an existing
 	// dish's tags unchanged; an explicit list (including []) replaces them.
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
-	// InStock toggles the dish between In stock (true) and Out of stock (false). Nil leaves it unchanged.
 	InStock *bool `json:"inStock"`
+	// AvailabilitySlots are the dish's IST selling windows (0195). Nil leaves them unchanged; an
+	// empty list inherits the venue's open/close window. Never resets the dish's review status.
+	AvailabilitySlots *[]storehours.TimeSlot `json:"availabilitySlots"`
+}
+
+// slotsValue flattens a validated optional slot list for the repo: nil keeps the stored windows.
+func slotsValue(slots *[]storehours.TimeSlot) []storehours.TimeSlot {
+	if slots == nil {
+		return nil
+	}
+	return *slots
 }
 
 func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
@@ -1055,6 +1066,11 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "subCategoryId must be a leaf sub-category (a parent category is a section header, not selectable)")
 		return
 	}
+	slots, slotsErr := storehours.NormalizeSlots(req.AvailabilitySlots)
+	if slotsErr != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "availabilitySlots: "+slotsErr.Error())
+		return
+	}
 	// The seller never types a venue id: it is the shop they are currently scoped to. Admins may
 	// still pass one explicitly (moderation of another seller's menu).
 	if auth.Role(r.Context()) == auth.RoleSeller {
@@ -1105,6 +1121,7 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		IsVeg: req.IsVeg, Cuisine: req.Cuisine, Rating: req.Rating, Image: req.Image,
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
 		AttributeOptionIDs: req.AttributeOptionIDs,
+		AvailabilitySlots:  slotsValue(slots),
 	}, sellerID, all, req.InStock)
 	if err != nil {
 		if errors.Is(err, ErrInvalidMenuAttribute) {

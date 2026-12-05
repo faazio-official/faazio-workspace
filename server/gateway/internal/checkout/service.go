@@ -34,6 +34,11 @@ var ErrInsufficientStock = errors.New("insufficient stock")
 // app greys the store out, but the window is enforced here so a stale client cannot order anyway.
 var ErrStoreClosed = errors.New("store is outside its active hours")
 
+// ErrItemUnavailable is returned when an item carries its own IST selling windows (0195) and the
+// order is placed outside all of them. The customer app hides/greys the card; this gate stops a
+// stale cart from buying it anyway.
+var ErrItemUnavailable = errors.New("item is outside its selling windows")
+
 // ErrUnserviceableDistrict is returned when the delivery address sits in a different district from
 // one or more of the cart's stores — the cart cannot be delivered as-is.
 var ErrUnserviceableDistrict = errors.New("store is outside the delivery district")
@@ -456,6 +461,14 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	if err != nil {
 		return Order{}, err
 	}
+	itemIDs := make([]string, 0, len(priced))
+	for _, p := range priced {
+		itemIDs = append(itemIDs, p.productID)
+	}
+	itemSlots, err := s.repo.ItemSlots(ctx, itemIDs, storeIDs)
+	if err != nil {
+		return Order{}, err
+	}
 	taxLines := make([]taxmath.Line, 0, len(priced))
 	for _, p := range priced {
 		if p.storeID == "" {
@@ -469,6 +482,17 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
 		if !storehours.OpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
+		}
+		// Per-item windows (0195): a dish with its own slots is refused outside them even while the
+		// store is open. Items without slots fall through to the store window checked above.
+		if slots, ok := itemSlots[p.storeID+"/"+p.productID]; ok {
+			if available, _ := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+				return Order{}, fmt.Errorf("%w: %s", ErrItemUnavailable, p.productID)
+			}
+		} else if slots, ok := itemSlots[p.productID]; ok {
+			if available, _ := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+				return Order{}, fmt.Errorf("%w: %s", ErrItemUnavailable, p.productID)
+			}
 		}
 		taxLines = append(taxLines, taxmath.Line{
 			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: sf.PlatformFeePct,

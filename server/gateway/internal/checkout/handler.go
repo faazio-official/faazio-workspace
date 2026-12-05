@@ -558,6 +558,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_discount_card", "discount card is not valid for this order")
 	case errors.Is(err, ErrStoreClosed):
 		httpx.Fail(w, http.StatusConflict, "store_closed", "this store is closed right now")
+	case errors.Is(err, ErrItemUnavailable):
+		httpx.Fail(w, http.StatusConflict, "item_unavailable", "an item in this cart is not available right now")
 	case errors.Is(err, ErrUnserviceableDistrict):
 		httpx.Fail(w, http.StatusConflict, "unserviceable_district", "this address is outside the delivery area for these stores")
 	case errors.Is(err, contracts.ErrSellerDeleting):

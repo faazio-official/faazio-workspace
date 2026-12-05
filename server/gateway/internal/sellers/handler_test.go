@@ -74,7 +74,7 @@ func TestSellerRoleGating(t *testing.T) {
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Gate Test","passbookFileKey":"kyc/gate/passbook.jpg",`+
 			`"vendors":[{"name":"Gate Store","app":"FOOD","platformFeePct":10,`+
-			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg",`+
+			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876543210"})
 	if create.Code != http.StatusCreated {
@@ -251,13 +251,15 @@ func TestSellerCreateDuplicateEmailConflict(t *testing.T) {
 			`"vendors":[{"name":"` + name + ` Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_dupe1"]}]}`
 	}
 
+	// Two distinct accounts (X-Dev-User) sharing one contact email: the same account would instead be
+	// adding a shop under 0192 and never reach the uniqueness constraint.
 	first := do(t, h, http.MethodPost, "/sellers", body("9876500002", "Dupe One"),
-		map[string]string{"X-Dev-Phone": "9876500002"})
+		map[string]string{"X-Dev-Phone": "9876500002", "X-Dev-User": "user-dupe-one"})
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first create status = %d body=%s", first.Code, first.Body.String())
 	}
 	second := do(t, h, http.MethodPost, "/sellers", body("9876500003", "Dupe Two"),
-		map[string]string{"X-Dev-Phone": "9876500003"})
+		map[string]string{"X-Dev-Phone": "9876500003", "X-Dev-User": "user-dupe-two"})
 	if second.Code != http.StatusConflict {
 		t.Fatalf("duplicate email status = %d body=%s, want 409", second.Code, second.Body.String())
 	}
@@ -272,7 +274,7 @@ func createTestSeller(t *testing.T, pool *pgxpool.Pool, h http.Handler, name str
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"`+name+`","passbookFileKey":"kyc/gate/passbook.jpg",`+
 			`"vendors":[{"name":"`+name+` Store","app":"FOOD","platformFeePct":10,`+
-			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg",`+
+			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876543210"})
 	if create.Code != http.StatusCreated {

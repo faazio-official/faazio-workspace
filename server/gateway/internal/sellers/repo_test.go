@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestSellerLifecycle(t *testing.T) {
@@ -361,6 +362,126 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 // TestVendorsProjectShopLocation guards the admin detail read: a shop's own address and map pin are
 // written to directory.stores at onboarding and must come back from DetailByID (the review page
 // previously showed only the fee, so an operator could not verify where a shop actually is).
+func TestFulfilLicenceSyncsStoreColumns(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	s, err := repo.CreateExtended(ctx, "user-licence-sync-1", Seller{
+		OwnerName: "C. Menon",
+		GSTIN:     "32ABCDE1234F1Z9", PAN: "ABCDE1234F", BusinessAddress: "4 Licence St",
+		ContactPhone: "+91 9000000077", ContactEmail: "licence-sync@example.com", StateCode: "KL",
+	}, nil, nil, []VendorSeed{
+		{Name: "Food Shop", App: "FOOD", StateCode: "KL", Address: "1 Food St", Phone: "+91 9000000001", Hours: "9-9", PlatformFeePct: 10},
+		{Name: "Mart Shop", App: "MART", StateCode: "KL", Address: "2 Mart St", Phone: "+91 9000000002", Hours: "9-9", PlatformFeePct: 10},
+		{Name: "Pharma Shop", App: "PHARMA", StateCode: "KL", Address: "3 Pill St", Phone: "+91 9000000003", Hours: "9-9", PlatformFeePct: 10},
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("create with vendors: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from sellers.document_requests where seller_id = $1`, s.SellerID)
+		_, _ = pool.Exec(ctx, `delete from sellers.kyc_documents where seller_id = $1`, s.SellerID)
+		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id = $1`, s.SellerID)
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
+	})
+
+	d, ok, err := repo.DetailByID(ctx, s.SellerID)
+	if err != nil || !ok || len(d.Vendors) != 3 {
+		t.Fatalf("detail: ok=%v err=%v vendors=%d", ok, err, len(d.Vendors))
+	}
+	storeByApp := map[string]string{}
+	for _, v := range d.Vendors {
+		storeByApp[v.App] = v.StoreID
+	}
+
+	// Each licence class must reach the shop row the admin card renders (fssai_* for FOOD/MART,
+	// drug_license_* for PHARMA) in the same transaction as the KYC history row.
+	cases := []struct {
+		docType, app, wantKey, wantAsset string
+		wantDrugKey, wantDrugAsset       string
+	}{
+		{"FSSAI", "FOOD", "kyc/fssai.pdf", "asset-fssai", "", ""},
+		{"SHOP_LICENSE", "MART", "kyc/shop-registration.pdf", "asset-shop", "", ""},
+		{"DRUG_LICENSE", "PHARMA", "", "", "kyc/drug-licence.pdf", "asset-drug"},
+	}
+	for _, c := range cases {
+		req, err := repo.CreateDocumentRequest(ctx, s.SellerID, c.docType, "", "admin-test", storeByApp[c.app])
+		if err != nil {
+			t.Fatalf("%s: create request: %v", c.docType, err)
+		}
+		if req.StoreID != storeByApp[c.app] {
+			t.Fatalf("%s: request did not keep store_id: %+v", c.docType, req)
+		}
+		fileKey, assetID := c.wantKey, c.wantAsset
+		if c.docType == "DRUG_LICENSE" {
+			fileKey, assetID = c.wantDrugKey, c.wantDrugAsset
+		}
+		fulfilled, err := repo.FulfillDocumentRequest(ctx, req.RequestID, s.SellerID, fileKey, assetID)
+		if err != nil {
+			t.Fatalf("%s: fulfil: %v", c.docType, err)
+		}
+		if fulfilled.Status != "FULFILLED" {
+			t.Fatalf("%s: request not fulfilled: %+v", c.docType, fulfilled)
+		}
+
+		var kycKey, kycAsset string
+		if err := pool.QueryRow(ctx, `
+			select file_key, coalesce(asset_id, '') from sellers.kyc_documents
+			 where seller_id = $1 and doc_type = $2::kyc_doc_type
+			 order by uploaded_at desc limit 1`, s.SellerID, c.docType).Scan(&kycKey, &kycAsset); err != nil {
+			t.Fatalf("%s: kyc row missing: %v", c.docType, err)
+		}
+		if kycKey != fileKey || kycAsset != assetID {
+			t.Fatalf("%s: kyc row = (%q,%q), want (%q,%q)", c.docType, kycKey, kycAsset, fileKey, assetID)
+		}
+
+		var gotKey, gotAsset, drugKey, drugAsset string
+		if err := pool.QueryRow(ctx, `
+			select coalesce(fssai_cert_key, ''), coalesce(fssai_cert_asset_id, ''),
+			       coalesce(drug_license_cert_key, ''), coalesce(drug_license_cert_asset_id, '')
+			  from directory.stores where id = $1`, storeByApp[c.app]).Scan(&gotKey, &gotAsset, &drugKey, &drugAsset); err != nil {
+			t.Fatalf("%s: store row missing: %v", c.docType, err)
+		}
+		wantKey, wantAsset := c.wantKey, c.wantAsset
+		if c.docType == "DRUG_LICENSE" {
+			wantKey, wantAsset = c.wantDrugKey, c.wantDrugAsset
+			// The fssai_* pair of a pharmacy shop must stay untouched by a drug-licence fulfilment.
+			if gotKey != "" || gotAsset != "" {
+				t.Fatalf("%s: pharmacy fssai_* pair was written: (%q,%q)", c.docType, gotKey, gotAsset)
+			}
+			gotKey, gotAsset = drugKey, drugAsset
+		} else if drugKey != "" || drugAsset != "" {
+			t.Fatalf("%s: drug_license_* pair was written by a non-pharmacy document: (%q,%q)", c.docType, drugKey, drugAsset)
+		}
+		if gotKey != wantKey || gotAsset != wantAsset {
+			t.Fatalf("%s: shop %s = (%q,%q), want (%q,%q)", c.docType, c.app, gotKey, gotAsset, wantKey, wantAsset)
+		}
+	}
+
+	// An account-level licence request (no shop named, as older admin asks were) still has to reach a
+	// shop of the document's own brand rather than failing silently.
+	req, err := repo.CreateDocumentRequest(ctx, s.SellerID, "DRUG_LICENSE", "", "admin-test", "")
+	if err != nil {
+		t.Fatalf("legacy request: %v", err)
+	}
+	if _, err := repo.FulfillDocumentRequest(ctx, req.RequestID, s.SellerID, "kyc/drug-licence-2.pdf", "asset-drug-2"); err != nil {
+		t.Fatalf("legacy fulfil: %v", err)
+	}
+	var drugKey, drugAsset string
+	if err := pool.QueryRow(ctx, `
+		select coalesce(drug_license_cert_key, ''), coalesce(drug_license_cert_asset_id, '')
+		  from directory.stores where id = $1`, storeByApp["PHARMA"]).Scan(&drugKey, &drugAsset); err != nil {
+		t.Fatalf("legacy store read: %v", err)
+	}
+	if drugKey != "kyc/drug-licence-2.pdf" || drugAsset != "asset-drug-2" {
+		t.Fatalf("legacy request did not sync the pharmacy row: (%q,%q)", drugKey, drugAsset)
+	}
+	if _, err := repo.FulfillDocumentRequest(ctx, req.RequestID, s.SellerID, "kyc/again.pdf", "asset-again"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second fulfil must be rejected, got %v", err)
+	}
+}
+
 func TestVendorsProjectShopLocation(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)

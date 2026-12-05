@@ -12,6 +12,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -134,6 +135,12 @@ type Product struct {
 	// read. Empty means the store has no window → the card never guesses a closure.
 	OpenTime  string `json:"openTime,omitempty"`
 	CloseTime string `json:"closeTime,omitempty"`
+	// AvailabilitySlots are the item's IST selling windows (0195), e.g.
+	// [{"start":"07:00","end":"10:30"}]. Empty means "inherit the store window". IsAvailableNow and
+	// NextAvailableAt are evaluated at read time so a card never computes a window itself.
+	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
+	IsAvailableNow    bool                  `json:"isAvailableNow"`
+	NextAvailableAt   string                `json:"nextAvailableAt,omitempty"`
 	// Structured pack size (0137). Unit is the derived display string kept for legacy readers.
 	PackType     string         `json:"packType,omitempty"`
 	NetQty       *float64       `json:"netQty,omitempty"`
@@ -291,6 +298,10 @@ type MenuDish struct {
 	// Tamil display copy (0108). Empty means "not translated" → the app falls back to English.
 	NameTA        string `json:"nameTa,omitempty"`
 	DescriptionTA string `json:"descTa,omitempty"`
+	// Selling window (0195), evaluated at read time from the venue hours + the dish's own slots.
+	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
+	IsAvailableNow    bool                  `json:"isAvailableNow"`
+	NextAvailableAt   string                `json:"nextAvailableAt,omitempty"`
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied (0138): Patty,
 	// Cheese Type, Bun, Dosa Style, etc. The customer filter drawer reads these; optional on a dish.
 	AttributeOptionIDs []string `json:"attributeOptionIds,omitempty"`
@@ -518,6 +529,10 @@ type DishCard struct {
 	IsVeg    *bool    `json:"isVeg,omitempty"`
 	Rating   *float64 `json:"rating,omitempty"`
 	InStock  bool     `json:"inStock"`
+	// Selling window (0195), evaluated at read time from the venue hours + the dish's own slots.
+	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
+	IsAvailableNow    bool                  `json:"isAvailableNow"`
+	NextAvailableAt   string                `json:"nextAvailableAt,omitempty"`
 }
 
 // CuisinePill is one Food cuisine/category pill: the label a shopper taps and the id the drill-in

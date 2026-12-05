@@ -16,6 +16,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/platform/taxmath"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1437,6 +1438,69 @@ type StoreFeeProfile struct {
 	// authority, not the UI that greyed the cards out.
 	OpenTime  string
 	CloseTime string
+}
+
+// ItemSlots returns the per-item IST selling windows (0195) keyed by "venueID/productID" for menu
+// dishes and by productID for catalog products. An item absent from the map inherits its store
+// window. The item's own windows are the authority, so checkout refuses an out-of-window item even
+// when its store is open.
+func (r *Repo) ItemSlots(ctx context.Context, productIDs, venueIDs []string) (map[string][]storehours.TimeSlot, error) {
+	out := map[string][]storehours.TimeSlot{}
+	if r.pool == nil {
+		return nil, fmt.Errorf("checkout: database not configured")
+	}
+	if len(productIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx,
+		`select id, availability_slots from catalog.products where id = any($1)`, productIDs)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var slots []storehours.TimeSlot
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &slots)
+		}
+		if len(slots) > 0 {
+			out[id] = slots
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	dishRows, err := r.pool.Query(ctx,
+		`select venue_id, dish_id, availability_slots
+		   from directory.menus
+		  where dish_id = any($1) and ($2::text[] is null or venue_id = any($2))`,
+		productIDs, venueIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer dishRows.Close()
+	for dishRows.Next() {
+		var venueID, dishID string
+		var raw []byte
+		if err := dishRows.Scan(&venueID, &dishID, &raw); err != nil {
+			return nil, err
+		}
+		var slots []storehours.TimeSlot
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &slots)
+		}
+		if len(slots) > 0 {
+			out[venueID+"/"+dishID] = slots
+		}
+	}
+	return out, dishRows.Err()
 }
 
 // StoreFeeProfiles returns the platform fee for each vendor store, keyed by store id. A store with no

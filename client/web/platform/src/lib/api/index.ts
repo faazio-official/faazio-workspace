@@ -1211,6 +1211,11 @@ export interface SellerProductRow {
   isPrescription?: boolean;
   inStock?: boolean;
   available?: boolean;
+  /** Item's own IST selling windows (0195). Empty/absent → inherits the store's open/close hours. */
+  availabilitySlots?: { start: string; end: string }[];
+  isAvailableNow?: boolean;
+  /** Human label for the next window opening, e.g. "Today, 4:00 PM" (0195). */
+  nextAvailableAt?: string;
   reviewReason?: string;
   packType?: string;
   netQty?: number;
@@ -1252,6 +1257,8 @@ export interface SaveProductDetailInput {
   galleryKeys?: string[];
   /** Full pack group: id present = update that sibling, absent = insert a new pack. */
   options?: Array<ProductOptionInput & { id?: string }>;
+  /** Item's own IST selling windows (0195); `[]` inherits the store window. Omitted = unchanged. */
+  availabilitySlots?: { start: string; end: string }[];
   /** Ask the gateway to move a returned listing back into PENDING_REVIEW in the same transaction. */
   resubmit?: boolean;
 }
@@ -1281,6 +1288,10 @@ export async function saveProductDetail(
     ...(input.netUnit !== undefined ? { netUnit: input.netUnit } : {}),
     ...(input.mrpPaisa !== undefined ? { mrp: toRupees(input.mrpPaisa) } : {}),
     ...(input.galleryKeys !== undefined ? { galleryKeys: input.galleryKeys } : {}),
+    // Selling windows save instantly and never reset the listing's review status (0195).
+    ...(input.availabilitySlots !== undefined
+      ? { availabilitySlots: input.availabilitySlots }
+      : {}),
     ...(input.options !== undefined
       ? {
           options: input.options.map((o) => ({
@@ -4376,6 +4387,8 @@ export interface MenuDto {
   rating?: number | undefined;
   /** An already-uploaded `r2:<key>` image reference (kept when editing without re-picking a photo). */
   imageKey?: string | undefined;
+  /** Item's own IST selling windows (0195); `[]` inherits the shop window. Omitted = unchanged. */
+  availabilitySlots?: { start: string; end: string }[] | undefined;
   /** A freshly picked photo; already cropped to 1:1 and encoded as WebP by the picker. */
   imageFile?: File | undefined;
   /** Pixel size of that cropped square (the locked 1:1 contract sent to the media registry). */
@@ -4430,6 +4443,9 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(imageKey ? { imageKey } : {}),
     ...(dto.attributeOptionIds !== undefined
       ? { attributeOptionIds: dto.attributeOptionIds }
+      : {}),
+    ...(dto.availabilitySlots !== undefined
+      ? { availabilitySlots: dto.availabilitySlots }
       : {}),
   };
 

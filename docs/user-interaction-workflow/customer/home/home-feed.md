@@ -184,6 +184,13 @@
   every **Add** renders as a black, disabled pill (never hidden). Applies to Home, Mart, Food, Pharma,
   search, favourites and the product-detail footer. `CreateOrder` still enforces the window
   server-side (`409 store_closed`).
+- **Item selling windows (0195):** a listing with its own IST windows carries
+  `availabilitySlots`/`isAvailableNow`/`nextAvailableAt` from the gateway (dishes inherit the shop's
+  window when the list is empty). When `isAvailableNow` is `false` the product-detail footer reads
+  `Available Today, 4:00 PM` (or **Not available now**) with Add disabled, and the hero greys.
+  `CreateOrder` refuses an out-of-window item with `409 item_unavailable`. The product card pill
+  still keys on the shop window — the item flag is only wired on the PDP so far (see
+  [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md)).
 
 ## Known gaps
 

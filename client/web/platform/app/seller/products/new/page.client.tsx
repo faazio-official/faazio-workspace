@@ -8,6 +8,7 @@ import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, Fixed
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
+import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
 import { useCategoryTree, useProduct, useSellerScope } from "@/lib/api/hooks";
 import { resolveLiveProductStoreId } from "@/lib/productStoreScope";
 import { sectorLabel } from "@/lib/sector";
@@ -185,6 +186,8 @@ export function ProductFormView({
   const [isPrescription, setIsPrescription] = useState(false);
   // Compact pack rows: row 1 is the listing's own pack; rows 2+ become variant-group options.
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
+  // Selling windows (0195): empty = inherit the picked store's open/close hours.
+  const [slots, setSlots] = useState<TimeSlot[]>([]);
 
   const [storage, setStorage] = useState("");
   const [ingredients, setIngredients] = useState("");
@@ -265,6 +268,9 @@ export function ProductFormView({
   // gateway rule, so the seller is never offered a leaf the API would refuse with 403.
   const boundCategoryId = sector === "MART" ? activeStore?.sellerCategoryId ?? "" : "";
   const boundCategoryName = activeStore?.sellerCategoryName ?? "";
+  // One live store is unambiguous and already picked for the seller, so the store card stays hidden;
+  // it only appears when a real choice exists (or none does, so the gap is visible instead of silent).
+  const needsStoreChoice = liveStores.length !== 1;
   const boundLeaves = useMemo(
     () => (boundCategoryId ? leaves.filter((c) => c.parentId === boundCategoryId) : leaves),
     [leaves, boundCategoryId],
@@ -403,6 +409,7 @@ export function ProductFormView({
         },
         isVeg: sector === "PHARMA" ? false : isVeg,
         isPrescription: sector === "PHARMA" ? isPrescription : false,
+        ...(slots.length > 0 ? { availabilitySlots: slots } : {}),
         status: "PENDING_REVIEW",
       });
       updateStock(created.productId, mainRow.inStock, 30);
@@ -462,60 +469,32 @@ export function ProductFormView({
           missing={sections[0]!.missing}
           showErrors={showErrors}
         >
-          <Card>
-            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Sector</p>
-            <p className="mt-1 text-sm">
-              {sectorLabel(sector)}
-              <span className="ml-2 text-[11px] text-muted-foreground">Fixed by your registration.</span>
-            </p>
-          </Card>
-          {boundCategoryId ? (
-            <Card className="border-brand/30 bg-brand/5">
-              <p className="text-xs font-bold uppercase tracking-wide text-brand">Registered Category</p>
-              <p className="mt-1 text-sm font-semibold">{boundCategoryName || "Your Mart category"}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                To list items in another Mart category, submit a new Sell with us registration.
-              </p>
-            </Card>
-          ) : null}
-          <Card onClick={() => setStorePicker(true)} className="cursor-pointer">
-            <p className="text-xs font-medium text-muted-foreground">
-              Store<span className="ml-0.5 text-brand">*</span>
-            </p>
-            <p className="mt-1 text-sm font-semibold">
-              {pickedStore?.name ?? "Pick a live store that stocks this listing"}
-            </p>
-            {pickedStore ? (
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                {pickedStore.isLive ? "Live" : "Offline"} · platform fee {feePct}%
-              </p>
-            ) : null}
-          </Card>
-          {boundCategoryId && boundLeaves.length <= 1 ? (
-            <Card>
+          {needsStoreChoice ? (
+            <Card onClick={() => setStorePicker(true)} className="cursor-pointer">
               <p className="text-xs font-medium text-muted-foreground">
-                Sub-category<span className="ml-0.5 text-brand">*</span>
+                Store<span className="ml-0.5 text-brand">*</span>
               </p>
               <p className="mt-1 text-sm font-semibold">
-                {taxonomyName || boundLeaves[0]?.name || boundCategoryName}
+                {pickedStore?.name ?? "Pick a live store that stocks this listing"}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Locked to your registered category · GST {taxRatePct}%
-              </p>
+              {pickedStore ? (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {pickedStore.isLive ? "Live" : "Offline"} · platform fee {feePct}%
+                </p>
+              ) : null}
             </Card>
-          ) : (
-            <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
-              <p className="text-xs font-medium text-muted-foreground">
-                Sub-category<span className="ml-0.5 text-brand">*</span>
-              </p>
-              <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick a sub-category"}</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                {boundCategoryId
-                  ? `Only ${boundCategoryName || "your registered category"} sub-categories · GST ${taxRatePct}%`
-                  : `Leaf only — sets the home rail / drill-in and its mandatory GST (${taxRatePct}%).`}
-              </p>
-            </Card>
-          )}
+          ) : null}
+          <Card onClick={() => setTaxPicker(true)} className="cursor-pointer">
+            <p className="text-xs font-medium text-muted-foreground">
+              Sub-category<span className="ml-0.5 text-brand">*</span>
+            </p>
+            <p className="mt-1 text-sm font-semibold">{taxonomyName || "Pick a sub-category"}</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {boundCategoryId
+                ? `${boundCategoryName || "Your registered category"} · GST ${taxRatePct}%`
+                : `Leaf only — sets the home rail / drill-in and its mandatory GST (${taxRatePct}%).`}
+            </p>
+          </Card>
         </Section>
 
         <Section
@@ -666,6 +645,17 @@ export function ProductFormView({
                 feePct={feePct}
               />
             )}
+          </Card>
+
+          <Card>
+            <AvailabilitySlotsEditor
+              slots={slots}
+              onChange={setSlots}
+              storeWindow={
+                pickedStore ? { openTime: pickedStore.openTime, closeTime: pickedStore.closeTime } : undefined
+              }
+              showErrors={false}
+            />
           </Card>
 
           <Card>

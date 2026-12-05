@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -295,8 +296,11 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		       coalesce((select array_agg(a.option_id order by a.option_id)
 		                   from directory.menu_item_attributes a
 		                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[]),
-		       coalesce(m.in_stock, true)
+		       coalesce(m.in_stock, true),
+		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(m.availability_slots, '[]'::jsonb)
 		  from directory.menus m
+		  left join directory.stores st on st.id = m.venue_id
 		  left join taxonomy.categories sub on sub.id = m.sub_category_id
 		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
 		 where m.venue_id = $1 and m.status = 'ACTIVE'::product_status
@@ -320,13 +324,17 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 			emoji    *string
 			delivery *string
 			imageKey *string
+			openTime string
+			closeTime string
+			slotsRaw []byte
 		)
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
 			&d.SectionID, &d.SubCategoryID, &d.SectionName, &d.SubCategoryName, &d.DietaryType,
-			&d.AttributeOptionIDs, &d.InStock); err != nil {
+			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
 			return nil, err
 		}
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
 		if imageKey != nil && *imageKey != "" && r.cdnBase != "" {
 			d.Image = r.cdnBase + "/" + *imageKey
 		}
@@ -365,7 +373,9 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 	rows, err := r.pool.Query(ctx, `
 		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
 		       m.price_paisa, m.mrp_paisa, coalesce(m.image_key, m.image, ''),
-		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true)
+		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true),
+		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(m.availability_slots, '[]'::jsonb)
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
 		 where m.status = 'ACTIVE'::product_status
@@ -373,6 +383,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		   and coalesce(m.in_stock, true)
 		   and ($1 = '' or st.district_code = $1)
 		   and ($2::text[] is null or m.sub_category_id = any($2::text[]))
+		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
 		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.created_at desc, m.dish_id asc
 		 limit $3`, district, subCategoryIDs, limit)
 	if err != nil {
@@ -388,11 +399,15 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			imageKey string
 			isVeg    *bool
 			rating   *float64
+			openTime string
+			closeTime string
+			slotsRaw []byte
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
-			&price, &mrp, &imageKey, &d.Cuisine, &isVeg, &rating, &d.InStock); err != nil {
+			&price, &mrp, &imageKey, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
 			return nil, err
 		}
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
 		d.Price = price / 100
 		if mrp != nil && *mrp > price {
 			orig := *mrp / 100
@@ -1247,6 +1262,9 @@ type SellerMenu struct {
 	Status          string   `json:"status"`
 	// InStock is the seller's In stock / Out of stock toggle for this dish.
 	InStock bool `json:"inStock"`
+	// AvailabilitySlots are the dish's IST selling windows (0195). nil on a write means "leave
+	// unchanged"; an empty slice falls back to the venue's open/close window.
+	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied to this dish
 	// (Patty: Chicken, Bun: Brioche, …). Optional; nil on a write means "leave unchanged".
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
@@ -1399,7 +1417,9 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 		cuisine  *string
 		rating   *float64
 		imageKey *string
+		slotsRaw []byte
 	)
+	slotsParam := slotParam(m.AvailabilitySlots)
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return SellerMenu{}, false, err
@@ -1418,12 +1438,12 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			with leaf as (
 				select c.id from taxonomy.categories c
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
-			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock)
+			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots)
 			select $1,$2,$3,$14,$15,$16,
 			       nullif($17,''),
 			       (select id from leaf),
 			       nullif($19,''),
-			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true)
+			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb)
 
 		 where (select count(*) from leaf) = 1
 		   and ($12 or exists (
@@ -1435,7 +1455,8 @@ on conflict (venue_id, dish_id) do update
        dietary_type = excluded.dietary_type, price_paisa = excluded.price_paisa, mrp_paisa = excluded.mrp_paisa,
        is_veg = excluded.is_veg, cuisine = excluded.cuisine, rating = excluded.rating,
        image = excluded.image, image_key = excluded.image_key, image_asset_id = excluded.image_asset_id,
-       phonetic_aliases = excluded.phonetic_aliases, in_stock = coalesce($21, directory.menus.in_stock)
+       phonetic_aliases = excluded.phonetic_aliases, in_stock = coalesce($21, directory.menus.in_stock),
+		   availability_slots = coalesce($22, directory.menus.availability_slots)
 		 where $12 or exists (
 		         select 1 from directory.stores st
 		          where st.id = directory.menus.venue_id and st.seller_id = $13
@@ -1444,16 +1465,17 @@ on conflict (venue_id, dish_id) do update
 		          coalesce(sub_category_id, ''), coalesce(dietary_type, ''),
 		          price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key,
 		          coalesce((select st.seller_id from directory.stores st where st.id = directory.menus.venue_id), ''),
-		          status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true)`,
+		          status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true),
+		          coalesce(availability_slots, '[]'::jsonb)`,
 		m.VenueID, m.DishID, m.Name, m.Price*100, paisaPtr(m.MRP), m.IsVeg, nullIfEmpty(m.Cuisine), m.Rating, m.Image,
 		nullIfEmpty(m.ImageKey), nullIfEmpty(m.ImageAssetID), all, sellerID,
 		nameTA, strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
 		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
-		translit.Aliases(m.Name, nameTA), inStock).
+		translit.Aliases(m.Name, nameTA), inStock, slotsParam).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
-			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA, &out.InStock)
+			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA, &out.InStock, &slotsRaw)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerMenu{}, false, nil
@@ -1483,6 +1505,9 @@ on conflict (venue_id, dish_id) do update
 	out.Rating = rating
 	if cuisine != nil {
 		out.Cuisine = *cuisine
+	}
+	if len(slotsRaw) > 0 {
+		_ = json.Unmarshal(slotsRaw, &out.AvailabilitySlots)
 	}
 	return out, true, nil
 }
@@ -1627,6 +1652,30 @@ func nullIfEmpty(v string) any {
 		return nil
 	}
 	return v
+}
+
+// slotParam renders selling windows for a write. nil (no body field) keeps the stored windows on
+// update; a provided list is written through, an empty list falls back to venue hours.
+func slotParam(slots []storehours.TimeSlot) []byte {
+	if slots == nil {
+		return nil
+	}
+	raw, err := json.Marshal(slots)
+	if err != nil {
+		return []byte("[]")
+	}
+	return raw
+}
+
+// dishAvailability stamps the read-time flags every customer surface renders (0195). A malformed
+// payload reads as "inherit the venue window".
+func dishAvailability(open, close string, raw []byte) ([]storehours.TimeSlot, bool, string) {
+	var slots []storehours.TimeSlot
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &slots)
+	}
+	ok, next := storehours.IsItemAvailable(open, close, slots, time.Now())
+	return slots, ok, next
 }
 
 // paisaPtr converts an optional rupees value (portal/text contract) to INT8 paisa for the DB.

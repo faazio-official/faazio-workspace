@@ -23,7 +23,16 @@ function OutletInfo() {
   }
 
   const rows = [
-    { label: "Opening hours", value: activeStore.hours || "Not set", icon: Clock },
+    // The structured window (0155) is what the apps enforce; the legacy free-text `hours` is only a
+    // fallback for stores that never saved one.
+    {
+      label: "Opening hours",
+      value:
+        activeStore.openTime && activeStore.closeTime
+          ? `${activeStore.openTime} – ${activeStore.closeTime} IST`
+          : activeStore.hours || "Not set",
+      icon: Clock,
+    },
     { label: "Delivery time", value: activeStore.deliveryTime || "Not set", icon: Bike },
     { label: "Phone", value: activeStore.phone || "Not set", icon: Phone },
   ];

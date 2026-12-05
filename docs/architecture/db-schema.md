@@ -705,6 +705,19 @@ projections carry `openTime`/`closeTime`; the customer app greys closed shops' s
 windows in `state/storeHoursStore.ts`. `0155` also drops the unused restock columns
 (`restock_units`, `restock_eta_minutes`).
 
+**Per-item selling windows (`0195`):** `availability_slots JSONB NOT NULL DEFAULT '[]'` on
+`catalog.products` and `directory.menus` — a list of IST `HH:MM` windows
+(`[{"start":"07:00","end":"10:30"}]`); `[]` means "inherit `stores.open_time`–`close_time`". The
+evaluator is the database function `public.is_item_available_ist(store_open, store_close, slots, ts)`
+(overnight wrap when close < open, equal clocks = 24 h, malformed clocks/entries ignored), and the Go
+mirror is `internal/platform/storehours.IsItemAvailable`. The seller portal saves them on the product
+form (`/seller/products/new`, `/seller/products/[id]/edit`) and in the menus drawer
+(`/seller/menus`) — instant, no `PENDING_REVIEW` reset and no admin approval. Reads stamp
+`availabilitySlots`/`isAvailableNow`/`nextAvailableAt` (e.g. `Today, 4:00 PM`) on the product, dish
+and menu DTOs; `newestActive` filters on the function, `CreateOrder` refuses an out-of-window item
+with `409 item_unavailable`, and the customer product page shows `Available <label>` with Add
+disabled.
+
 **Order availability (`0142`):** `instant_delivery BOOLEAN NOT NULL DEFAULT true`,
 `accepts_scheduled_orders BOOLEAN NOT NULL DEFAULT false`,
 `schedule_lead_time_minutes SMALLINT NOT NULL DEFAULT 60 CHECK (0..1440)` and
@@ -3795,13 +3808,23 @@ create unique index seller_document_requests_one_pending_idx
 - **Applicant fulfilment:** `GET /sellers/me/document-requests` lists the caller's `PENDING` rows;
   `POST /sellers/me/document-requests/{id}/fulfill` (body `{fileKey, assetId}`) writes a new
   `sellers.kyc_documents` row of that type (delete-then-insert, unverified so it re-enters review) and
-  flips the request to `FULFILLED` in one transaction.
+  flips the request to `FULFILLED` in one transaction. For a licence type (`FSSAI`, `SHOP_LICENSE`,
+  `DRUG_LICENSE`) the same transaction also writes the shop row the review card renders —
+  `directory.stores.fssai_cert_key` / `fssai_cert_asset_id` (FOOD and MART; the Mart registration
+  certificate shares the fssai pair) or `drug_license_cert_key` / `drug_license_cert_asset_id` (PHARMA).
+  Without that second write a fulfilled re-upload stayed invisible on the card.
 - **Shop photos (`0158`):** `SHOP_PHOTO` joins `kyc_doc_type` and `store_id` (nullable,
   `directory.stores.id`) says which shop the ask targets. The buyer-side screen is the same Sell with
   us capture; fulfilment **appends** `{fileKey, assetId}` to that shop's
   `directory.stores.photo_keys` / `photo_asset_ids` instead of touching `kyc_documents`, then marks the
-  request `FULFILLED` with `fulfilled_kyc_id` null. Shop licence re-uploads reuse the existing
-  `FSSAI` (FOOD) / `SHOP_LICENSE` types, so they still land in the KYC set.
+  request `FULFILLED` with `fulfilled_kyc_id` null.
+- **Licence requests (`0194`):** `DRUG_LICENSE` joins `kyc_doc_type` (PHARMA). A licence request may
+  carry `store_id`; when it does, the gateway checks the shop belongs to the seller and that its brand
+  matches the class (FOOD → `FSSAI`, MART → `SHOP_LICENSE`, PHARMA → `DRUG_LICENSE`). A fulfilment with
+  no shop falls back to the seller's first shop of that brand. On submit, `fssaiNumber` /
+  `fssaiFileKey` / `fssaiAssetId` (and the drug-licence trio) are all-or-none, so a licence can never be
+  saved without a previewable asset id. `0194` also backfills the newest fulfilled licence of each class
+  onto shops whose `*_cert_asset_id` was still empty.
 - **Admin read:** `GET /sellers/{id}` now carries `documentRequests` so the review page shows which
   asks are open and hides the **Request** action once one is pending.
 

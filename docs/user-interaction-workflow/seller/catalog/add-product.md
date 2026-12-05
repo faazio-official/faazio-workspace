@@ -6,11 +6,17 @@
 
 ## Steps
 
-1. Seller picks one of their **live stores** (`GET /seller/stores`); an offline store cannot accept
-   product submissions. A stale persisted store selection is replaced with the selected live store or
-   the first live store, and the picker links to **Stores** when none are live. Then the seller picks a
-   **Category** — the active taxonomy **leaf** for that store's app (`GET /categories?app=`,
-   `taxonomy.categories`). The category sheet has a **search box** that
+1. Section 1 opens straight on the **Sub-category** card — the only control there. The page no longer
+   shows the **Sector**, **Registered Category** or (with a single live shop) **Store** cards: those are
+   values the seller already fixed at registration, so the page states none of them. The store is
+   resolved silently from the seller's **live stores** (`GET /seller/stores`; a stale persisted pick is
+   replaced by the selected live store or the first live store), and an offline store can never accept a
+   product submission. The **Store** card appears only when the seller has two or more live stores
+   (a real choice) or none live (so the missing requirement stays visible and links to **Stores**).
+   The seller then picks the taxonomy **leaf** for that store's app (`GET /categories?app=`,
+   `taxonomy.categories`). The card always opens the sheet, including for a shop pinned to one root
+   category — that root filters the leaf list and its name plus `GST` rate sit under the card. The
+   category sheet has a **search box** that
    filters leaves by name or parent name as the seller types. The charged GST is not picked separately: the
    leaf's own mandatory rate (`tax.category_gst_rates`, `0119`) applies, and the product picker shows
    that same rate from `GET /tax/categories`. Checkout resolves the rate from

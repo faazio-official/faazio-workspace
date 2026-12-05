@@ -31,8 +31,9 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
    enforced by a database trigger and re-checked on every seller product write. An account keeps
    **one shop per category**: an `ACTIVE` or `PENDING_REVIEW` seller who submits again gets a new
    shop parked at `PENDING_REVIEW` (not a second account), the form skips owner, KYC and bank
-   because they are already on file, and the under-review / approved card lists every shop as
-   `category › sub-category — Live / Under review` with **Register another category / shop**. A new
+   because they are already on file, and the under-review / approved card shows the shops in two
+   labeled sections — **Active shops** (Live, with **Request change** per shop) and **Under review**
+   (`category › sub-category`) — above the **Register another shop** button. A new
    shop never un-publishes the live ones; Super Admin approves it from the seller ledger
    (`PATCH /sellers/{id}/stores/{storeId}`).
    The pinned shop location is stored as the **full reverse-geocoded address** the pin resolves to,
@@ -123,8 +124,11 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
     screen — "Faazio has requested you to upload your <document>" — with **Capture & upload**. Tapping
     the `SELLER_DOC_REQUEST` push notification (or the in-app notification) deep-links straight to
     this `SellWithUs` screen. The captured file uploads and fulfils the request
-    (`POST /sellers/me/document-requests/{id}/fulfill`), which writes a fresh unverified KYC document
-    and removes the card. See [`kyc-documents.md`](./kyc-documents.md).
+    (`POST /sellers/me/document-requests/{id}/fulfill`), which writes a fresh unverified KYC document,
+    copies a licence onto the shop row the admin card renders (`fssai_cert_*` for Food/Mart,
+    `drug_license_cert_*` for Pharma, `store_id` coming from the request), and removes the card. Both
+    payloads always carry the private `fileKey` and the media `assetId` of the upload. See
+    [`kyc-documents.md`](./kyc-documents.md).
 11. **Under-review card** lists the application exactly as the gateway stored it, so a reload shows
     the submitted values instead of an empty form (`features/seller-onboarding/sellerSubmission.ts`):
     **Shop**, **Category** (Mart / Food / Pharma), **Licence** (`FSSAI licence` / `Drug licence` /
@@ -132,6 +136,14 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
     **Phone**, **Submitted** date, then **Application ID**, **Contract** and **Compliance**.
     The licence row reads the vendor's `fssaiNumber`/`fssaiCertKey` or, for Pharma,
     `drugLicenseNumber`/`drugLicenseCertKey` from `GET /sellers/me`.
+    The card opens with the **Seller workspace** eyebrow. **Register another shop** opens the same
+    form on the same account (the `addingShop` branch always wins over the status card, so an
+    under-review or approved seller can reach the form) with a cancel bar back to this card. Each
+    account's shops render in two labeled sections — **Active shops** (each row: name, category ›
+    sub-category, **Live**, and **Request change**, which opens `SellerPlatformFeeRequest` for that
+    one store) and **Under review** (name, category, **Under review**; no change action until it is
+    live). Submitting the second form returns here with the new shop under **Under review** while
+    the live ones stay in **Active shops**.
 12. **Rejected card** shows the moderator's `rejectionReason` and, when `complianceStatus` is
     `FAILED`, the compliance note. Below it, **What to fix** names each submitted field that is
     actually blank — licence number, licence document, shop address, shop photo, owner PAN — with the

@@ -49,6 +49,12 @@ export interface CatalogEntry {
   closeTime?: string;
   /** The entry has another ACTIVE sibling SKU, so its product page offers size/option chips. */
   hasVariants?: boolean;
+  /** Item's own IST selling windows (0195); absent/empty means "inherit the store window". */
+  availabilitySlots?: import('../types').AvailabilitySlot[];
+  /** Server-computed: false when the item is outside every one of its own windows (0195). */
+  isAvailableNow?: boolean;
+  /** Label for the next opening, e.g. "Today, 4:00 PM" (0195). */
+  nextAvailableAt?: string;
 }
 
 export interface CatalogFacetCategory {

@@ -19,6 +19,7 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrNotEditable is returned when a seller tries to edit an application that is not REJECTED.
@@ -139,6 +140,8 @@ type VendorSeed struct {
 	Address                string
 	Phone                  string
 	Hours                  string
+	OpenTime               string
+	CloseTime              string
 	Latitude               *float64
 	Longitude              *float64
 	PlatformFeePct         int
@@ -971,15 +974,16 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		stage = "write_store"
 		if _, err := tx.Exec(ctx, `
 			insert into directory.stores
-			  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
+			  (id, app, name, seller_id, state_code, address, phone, hours, open_time, close_time, latitude, longitude,
 			   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 			   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
 			   photo_keys, photo_asset_ids)
-			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-			        $9, $10, $11, nullif($12,''), nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false,
-			        $24, $25)`,
+			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10,
+			        $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false,
+			        $26, $27)`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
+			defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
@@ -999,6 +1003,15 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		return Seller{}, err
 	}
 	return created, nil
+}
+
+// defaultClock keeps a collected shop clock, falling back to the schema default when the caller
+// sent none (older app builds do not collect hours).
+func defaultClock(clock, fallback string) string {
+	if clock == "" {
+		return fallback
+	}
+	return clock
 }
 
 // AddVendor registers one more shop on an existing seller account (0192). The account itself is left
@@ -1045,15 +1058,14 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 	}
 	if _, err := tx.Exec(ctx, `
 		insert into directory.stores
-		  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
+		  (id, app, name, seller_id, state_code, address, phone, hours, open_time, close_time, latitude, longitude,
 		   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
 		   photo_keys, photo_asset_ids, approval_status)
-		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-		        $9, $10, $11, nullif($12,''), nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false,
-		        $24, $25, 'PENDING_REVIEW'::seller_status)`,
+		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status)`,
 		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
+		defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
@@ -1693,6 +1705,13 @@ func (r *Repo) FulfillDocumentRequest(ctx context.Context, requestID, sellerID, 
 			return DocumentRequest{}, err
 		}
 		fulfilledKycID = doc.KycID
+		// A licence lives on two rows: sellers.kyc_documents is the audit/KYC history, while the admin
+		// review card renders the file from the shop row (directory.stores.*_cert_*). Writing only the
+		// KYC row made a fulfilled re-upload invisible — the card kept saying no certificate was
+		// uploaded. Both writes share this transaction so they can never diverge.
+		if err := syncLicenceStore(ctx, tx, sellerID, d.StoreID, d.DocType, fileKey, assetID); err != nil {
+			return DocumentRequest{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		update sellers.document_requests
@@ -1706,6 +1725,60 @@ func (r *Repo) FulfillDocumentRequest(ctx context.Context, requestID, sellerID, 
 	d.Status = "FULFILLED"
 	d.FulfilledAt = time.Now().UTC().Format(time.RFC3339)
 	return d, nil
+}
+
+// licenceDocApp is the shop brand a per-shop licence document class belongs to. MART's registration
+// certificate is stored in the fssai_* pair (0068 keeps its number in fssai_number), so SHOP_LICENSE
+// targets a MART shop; the empty result means the document is not a shop licence.
+func licenceDocApp(docType string) string {
+	switch docType {
+	case "FSSAI":
+		return "FOOD"
+	case "SHOP_LICENSE":
+		return "MART"
+	case "DRUG_LICENSE":
+		return "PHARMA"
+	}
+	return ""
+}
+
+// syncLicenceStore copies a fulfilled licence onto the shop row the review card reads. When the request
+// named no shop (an account-level KYC ask), it falls back to the seller's first shop of the document's
+// brand; a shop id that belongs to another seller matches no row and returns pgx.ErrNoRows so the whole
+// fulfilment rolls back instead of leaving KYC history that the reviewer cannot see.
+func syncLicenceStore(ctx context.Context, tx pgx.Tx, sellerID, storeID, docType, fileKey, assetID string) error {
+	app := licenceDocApp(docType)
+	if app == "" {
+		return nil
+	}
+	if storeID == "" {
+		if err := tx.QueryRow(ctx, `
+			select id from directory.stores
+			 where seller_id = $1 and app = $2
+			 order by created_at limit 1`, sellerID, app).Scan(&storeID); err != nil {
+			return err
+		}
+	}
+	var tag pgconn.CommandTag
+	var err error
+	if docType == "DRUG_LICENSE" {
+		tag, err = tx.Exec(ctx, `
+			update directory.stores
+			   set drug_license_cert_key = $2, drug_license_cert_asset_id = $3
+			 where id = $1 and seller_id = $4`, storeID, fileKey, assetID, sellerID)
+	} else {
+		tag, err = tx.Exec(ctx, `
+			update directory.stores
+			   set fssai_cert_key = $2, fssai_cert_asset_id = $3
+			 where id = $1 and seller_id = $4`, storeID, fileKey, assetID, sellerID)
+	}
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 // SellerActivity returns recent seller-onboarding events (new applications, uploaded KYC documents,

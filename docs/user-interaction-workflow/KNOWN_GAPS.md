@@ -37,6 +37,8 @@ Recorded here so a future contributor does not "fix" something that is not broke
 | Discover chips with no taxonomy leaf | `server/gateway/internal/sdui/service.go` `discoverChipLeaves`: `trendy`, `fashion`, `homeAppliances`, `fastFood`, `hotMeals` map to `nil`, so those chips fill from district-wide newest instead of a subcategory. `taxonomy.categories` (0166) has no fashion/home-appliance leaves, and Fast Food / Hot Meals are `directory.menus` dishes the mart product grid cannot render | The chip rows are real district products but not subcategory-scoped, so two of these chips can show overlapping items. Correct scoping needs new taxonomy leaves (and, for the two FOOD chips, a dish-rail renderer). Subcategory-scoped today: `snacks`, `skincare`, `freshVeggies`, `coughSyrup` |
 | Pull-to-refresh can return the same cached doc for ~300 s | Gateway reads are Valkey-cached (e.g. `GET /sdui/*` at 300 s; see `docs/architecture/caching-cloudflare-valkey.md`). `useHomeFeed`/`useRestaurantFeed`/`usePharmaFeed`/`useCategoryVendors`/`useCategoryTree`/`usePagedRail` re-read the cache, not a bypass | A pull may show identical content until the key lapses. A true "live" pull needs a gateway cache bypass (`Cache-Control: no-cache` or `?fresh=1`) — a server-side decision, out of client scope; the client still refreshes correctly and never fabricates |
 
+| Item selling windows are only gated on the PDP | `client/mobile/src/features/product/CommonProductDetailView.tsx` reads `product.isAvailableNow`/`nextAvailableAt` (0195); the shared `ProductCardBase` pill still keys on the shop window via `state/storeHoursStore` | A dish outside its own window looks addable on the grid until the PDP, which then shows **Available Today, 4:00 PM** with Add disabled. The server still refuses it (`409 item_unavailable`). Wiring the card pill is pending |
+
 ## Seller (portal + partner app)
 
 | Gap | Evidence | Impact |
@@ -111,6 +113,7 @@ These are code-misleading items, not partial user flows; they do not downgrade a
 
 | Gap | Evidence | Impact |
 |---|---|---|
+| Migration `0195` must be applied by hand | `server/supabase/migrations/0195_item_availability_slots.sql`; apply from a dev terminal with `bash server/supabase/apply-migration.sh` (see `docs/RUNBOOKS/DATABASE_MIGRATIONS.md`) | Until it runs, the slot reads/writes and `is_item_available_ist` are missing on the database and product/menu writes fail on the unknown column |
 | `inventory.stock_reservations` has no Go reader/writer | Created in `server/supabase/migrations/0001:119`; only the SQL expiry sweep in `0003:24-40`; no non-test Go reference | Reservation rows are swept, not used by checkout |
 | PDF invoice generation is absent | See customer invoice row above | No downloadable GST invoice |
 | Legacy tables kept read-only | `checkout.coupons` (superseded by `promo.coupons`), `payments.settlement_ledger` (live payouts compute from orders), `sellers.seller_vendor_counts` (no Go reference), `/state-admins` aliases | Not user-flow breakage; do not add new writes |

@@ -145,6 +145,16 @@ the gateway validates the clock pair and mirrors the values to the matching `dir
 row so the customer Food **Pre-order** filter sees the change immediately. The retired **Restock
 defaults** and **Compliance defaults** blocks are removed (`0155`/`0156`).
 
+**Per-item selling windows (`0195`).** The product form (`/seller/products/new`,
+`/seller/products/[id]/edit`) and the dish drawer on `/seller/menus` each carry a **Selling hours**
+block: up to 8 `HH:MM` IST windows, empty = inherit the shop's open/close hours, with an
+**Add window** row and inline validation (`HH:MM`, start ≠ end, no duplicates). The block is
+optional — a listing with no window is sellable whenever the shop is open. Saving go through
+`PUT /seller/products/{id}` (`availabilitySlots`) and `POST`/`PUT /seller/menus` and is **instant**:
+the write never resets `ACTIVE` back to `PENDING_REVIEW` and needs no Super Admin approval. The
+listing's review card says so ("Saves instantly — changing the window never sends the listing back
+for review"). The outlet-info page shows the enforced window as `HH:MM – HH:MM IST`.
+
 ## Known gaps
 
 - Local-only seller surfaces: `support` (local tickets), `hub` checklist, `restaurant-status`,

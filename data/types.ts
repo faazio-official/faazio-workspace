@@ -61,6 +61,19 @@ export interface Product {
    * Server-computed (`internal/catalog`); absent on authored copy.
    */
   hasVariants?: boolean;
+  /**
+   * Server-computed availability for an item with its own IST selling windows (0195). `false` means
+   * the item is outside every window right now; `nextAvailableAt` is the label for the next opening
+   * ("Today, 4:00 PM"). Absent = the item inherits the shop's open/close window.
+   */
+  isAvailableNow?: boolean;
+  nextAvailableAt?: string;
+}
+
+/** One IST selling window on a product or dish (migration 0195). */
+export interface AvailabilitySlot {
+  start: string;
+  end: string;
 }
 
 /** One sibling SKU in a variant group (catalog.products.variant_group_id, 0137). */

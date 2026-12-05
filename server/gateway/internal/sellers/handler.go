@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -406,6 +407,10 @@ type vendorApplication struct {
 	Address           string   `json:"address"`
 	Phone             string   `json:"phone"`
 	Hours             string   `json:"hours"`
+	// OpenTime / CloseTime are the shop's IST selling window (migration 0155), collected at
+	// registration. Omitted clocks fall back to the 09:00–21:00 defaults.
+	OpenTime  string `json:"openTime"`
+	CloseTime string `json:"closeTime"`
 	Latitude          *float64 `json:"latitude"`
 	Longitude         *float64 `json:"longitude"`
 	// ShopPhotoIDs are the media ids returned by POST /media/avif. At least one is required: a shop
@@ -510,6 +515,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		v.BankAccountNumber = strings.TrimSpace(v.BankAccountNumber)
 		v.BankIFSC = strings.ToUpper(strings.TrimSpace(v.BankIFSC))
 		v.BankBeneficiary = strings.TrimSpace(v.BankBeneficiary)
+		v.OpenTime = strings.TrimSpace(v.OpenTime)
+		v.CloseTime = strings.TrimSpace(v.CloseTime)
+		if v.OpenTime == "" {
+			v.OpenTime = "09:00"
+		}
+		if v.CloseTime == "" {
+			v.CloseTime = "21:00"
+		}
+		if !validClock(v.OpenTime) || !validClock(v.CloseTime) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "shop hours must be HH:MM (24-hour)")
+			return
+		}
+		if v.OpenTime == v.CloseTime {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "shop open and close time must differ")
+			return
+		}
 		if v.Name == "" || !validCategory(v.App) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "each vendor needs a name and a valid app")
 			return
@@ -587,18 +608,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// Licences are optional at submission: an admin verifies them during review, and a vendor may
-		// attach them later. If one half is supplied, require the number + certificate together.
+		// attach them later. If one part is supplied, require the number + certificate key + media asset
+		// together — the review card previews the file by asset id, so a licence saved without one is a
+		// licence the reviewer can never open.
 		if v.FSSAINumber != "" || v.FSSAIFileKey != "" || v.FSSAIAssetID != "" {
-			if v.FSSAINumber == "" || !isStorageKey(v.FSSAIFileKey) {
-				httpx.Fail(w, http.StatusBadRequest, "bad_request", "fssai number and certificate key are required together")
+			if v.FSSAINumber == "" || !isStorageKey(v.FSSAIFileKey) || !isStorageKey(v.FSSAIAssetID) {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request",
+					"fssai number, certificate key and asset id are required together")
 				return
 			}
 		}
-		// PHARMA drug licence follows the same both-or-neither rule (accept for any app, but it is
+		// PHARMA drug licence follows the same all-or-none rule (accepted for any app, but it is
 		// semantically a pharmacy licence).
 		if v.DrugLicenseNumber != "" || v.DrugLicenseFileKey != "" || v.DrugLicenseAssetID != "" {
-			if v.DrugLicenseNumber == "" || !isStorageKey(v.DrugLicenseFileKey) {
-				httpx.Fail(w, http.StatusBadRequest, "bad_request", "drug licence number and certificate key are required together")
+			if v.DrugLicenseNumber == "" || !isStorageKey(v.DrugLicenseFileKey) || !isStorageKey(v.DrugLicenseAssetID) {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request",
+					"drug licence number, certificate key and asset id are required together")
 				return
 			}
 		}
@@ -696,7 +721,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		}
 		vendors = append(vendors, VendorSeed{
 			Name: v.Name, App: v.App, StateCode: req.StateCode, Address: v.Address, Phone: v.Phone,
-			Hours: v.Hours, Latitude: v.Latitude, Longitude: v.Longitude, PlatformFeePct: v.PlatformFeePct,
+			Hours: v.Hours, OpenTime: v.OpenTime, CloseTime: v.CloseTime,
+			Latitude: v.Latitude, Longitude: v.Longitude, PlatformFeePct: v.PlatformFeePct,
 			SellerCategoryID: v.CategoryID, SellerSubCategoryID: v.SubCategoryID, FSSAINumber: v.FSSAINumber,
 			FSSAICertKey: strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),
 			DrugLicenseNumber: v.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(v.DrugLicenseFileKey),
@@ -2135,27 +2161,38 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid document type")
 		return
 	}
-	storeID := ""
+	// A shop document is asked for against one shop: shop photos are appended to that shop's gallery and
+	// a licence lands in that shop's *_cert_* columns, so the request has to name the shop it repairs.
+	// Licence requests keep `storeId` optional for backwards compatibility with account-level KYC asks
+	// (the fulfil path then falls back to the first shop of the matching brand), but a supplied shop must
+	// belong to this seller and carry the brand the document class belongs to.
+	storeID := strings.TrimSpace(req.StoreID)
 	if docType == "SHOP_PHOTO" {
-		storeID = strings.TrimSpace(req.StoreID)
 		if storeID == "" {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId is required for a shop-photo request")
 			return
 		}
+	}
+	if storeID != "" {
 		vendors, err := h.repo.Vendors(r.Context(), s.SellerID)
 		if err != nil {
 			httpx.Fail(w, http.StatusInternalServerError, "document_request_failed", "could not request document")
 			return
 		}
-		owned := false
-		for _, v := range vendors {
-			if v.StoreID == storeID {
-				owned = true
+		var shop *Vendor
+		for i := range vendors {
+			if vendors[i].StoreID == storeID {
+				shop = &vendors[i]
 				break
 			}
 		}
-		if !owned {
+		if shop == nil {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId does not belong to this seller")
+			return
+		}
+		if app := licenceDocApp(docType); app != "" && shop.App != app {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"this shop is not a "+app+" shop, so it has no "+documentLabel(docType))
 			return
 		}
 	}
@@ -2439,6 +2476,16 @@ func redactHistory(in []RequestHistoryEntry) []RequestHistoryEntry {
 	return out
 }
 
+// validClock accepts a 24-hour HH:MM clock (the IST selling-window format of 0155/0195).
+func validClock(clock string) bool {
+	if len(clock) != 5 || clock[2] != ':' {
+		return false
+	}
+	h, errH := strconv.Atoi(clock[:2])
+	m, errM := strconv.Atoi(clock[3:])
+	return errH == nil && errM == nil && h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
 // validLatLng accepts absent coordinates or a complete in-range pair.
 func validLatLng(lat, lng *float64) bool {
 	if lat == nil && lng == nil {
@@ -2474,7 +2521,7 @@ func validSellerStatus(s string) bool {
 
 func validDocType(d string) bool {
 	switch d {
-	case "GSTIN", "PAN", "BANK_PROOF", "SHOP_LICENSE", "PASSBOOK", "FSSAI", "SHOP_PHOTO":
+	case "GSTIN", "PAN", "BANK_PROOF", "SHOP_LICENSE", "PASSBOOK", "FSSAI", "SHOP_PHOTO", "DRUG_LICENSE":
 		return true
 	default:
 		return false
