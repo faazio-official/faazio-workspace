@@ -1,7 +1,17 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, Loader2, Package, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import {
+  ChevronRight,
+  ImageOff,
+  Loader2,
+  Package,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Card, EmptyState, Sheet } from "@/components/sellers/kit";
 import { formatINR } from "@/lib/format";
@@ -9,6 +19,7 @@ import { remoteConfigured } from "@/lib/config";
 import { refreshSellerProducts } from "@/lib/api/sync";
 import { usePortalLoading, useProducts, useSellerScope } from "@/lib/api/hooks";
 import { sectorLabel } from "@/lib/sector";
+import { productImage } from "@/lib/media/productImages";
 import { cn } from "@/lib/utils";
 import type { ProductRecord, ProductStatus, Sector } from "@/data/types";
 
@@ -42,13 +53,10 @@ function SellerProducts() {
   const products = useProducts({ sellerId, storeId, query, sector, status });
   const rows = products.slice(0, limit);
   // The active store's own sector is the default, not a user-applied filter.
-  const filtersActive =
-    (sector !== "ALL" && sector !== activeStore?.sector) || status !== "ALL";
+  const filtersActive = (sector !== "ALL" && sector !== activeStore?.sector) || status !== "ALL";
   // A single shop has exactly one sector, so the pills only offer that sector (plus "All" for the
   // org-level view) instead of tempting a Mart owner to filter for Food rows that can never exist.
-  const sectorOptions: (Sector | "ALL")[] = activeStore
-    ? ["ALL", activeStore.sector]
-    : SECTORS;
+  const sectorOptions: (Sector | "ALL")[] = activeStore ? ["ALL", activeStore.sector] : SECTORS;
 
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -127,7 +135,9 @@ function SellerProducts() {
             onClick={() => setFiltersOpen(true)}
             className={cn(
               "relative rounded-xl border p-2",
-              filtersActive ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+              filtersActive
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-card",
             )}
           >
             <SlidersHorizontal className="h-4 w-4" />
@@ -144,7 +154,9 @@ function SellerProducts() {
               onClick={() => setSector(sector === option ? "ALL" : option)}
               className={cn(
                 "flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium",
-                sector === option ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+                sector === option
+                  ? "border-foreground bg-foreground text-background"
+                  : "border-border bg-card",
               )}
             >
               {option === "ALL" ? "All" : sectorLabel(option)}
@@ -229,19 +241,25 @@ function SellerProducts() {
 }
 
 function ProductRow({ product }: { product: ProductRecord }) {
+  const image = productImage(product);
   const discount =
     product.mrpPaisa && product.mrpPaisa > product.pricePaisa
       ? Math.round(((product.mrpPaisa - product.pricePaisa) / product.mrpPaisa) * 100)
       : 0;
   return (
     <div className="min-w-0 max-w-full">
-      <Link href={`/seller/products/${product.productId}/edit`} className="block min-w-0 max-w-full">
+      <Link
+        href={`/seller/products/${product.productId}/edit`}
+        className="block min-w-0 max-w-full"
+      >
         <Card className="flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden p-3 sm:gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-xl sm:h-14 sm:w-14 sm:text-2xl">
-            {product.imageUrl ? (
-              <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
-            ) : (
+            {image ? (
+              <img src={image} alt={product.name} className="h-full w-full object-cover" />
+            ) : product.emoji ? (
               product.emoji
+            ) : (
+              <ImageOff className="h-4 w-4 text-muted-foreground" />
             )}
           </div>
           <div className="min-w-0 flex-1">
@@ -275,7 +293,8 @@ function ProductRow({ product }: { product: ProductRecord }) {
                 {product.status.replace(/_/g, " ")}
               </span>
             </div>
-            {(product.status === "REJECTED" || product.status === "CHANGES_REQUESTED") && product.reviewReason ? (
+            {(product.status === "REJECTED" || product.status === "CHANGES_REQUESTED") &&
+            product.reviewReason ? (
               <p className="mt-1 rounded bg-brand-soft px-2 py-1 text-[11px] break-words text-brand">
                 {product.reviewReason}
               </p>

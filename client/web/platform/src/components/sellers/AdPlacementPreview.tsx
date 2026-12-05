@@ -5,6 +5,7 @@
 import { Check, ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatINR } from "@/lib/format";
+import { resolveImage } from "@/lib/media/productImages";
 
 export type AdPreviewProduct = {
   name: string;
@@ -38,11 +39,12 @@ export const AD_PLACEMENTS: AdPlacement[] = [
 ];
 
 function ProductCard({ product }: { product?: AdPreviewProduct | undefined }) {
+  const image = resolveImage(product?.imageUrl);
   return (
     <div className="w-[74px] shrink-0 rounded-lg border border-border bg-card p-1.5">
       <div className="flex h-12 items-center justify-center overflow-hidden rounded-md bg-muted">
-        {product?.imageUrl ? (
-          <img src={product.imageUrl} alt="" className="h-full w-full object-cover" />
+        {image ? (
+          <img src={image} alt="" className="h-full w-full object-cover" />
         ) : product?.emoji ? (
           <span className="text-xl">{product.emoji}</span>
         ) : (

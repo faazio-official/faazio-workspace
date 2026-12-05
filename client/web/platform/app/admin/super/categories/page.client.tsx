@@ -1,7 +1,16 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Pencil, Plus, RotateCcw, Tags, Trash2 } from "lucide-react";
+import {
+  ChevronRight,
+  LayoutGrid,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Tags,
+  Trash2,
+} from "lucide-react";
 import { CategoryRailImageField } from "@/components/categories/CategoryRailImageField";
 import { CategoryRailLayoutCard } from "@/components/categories/CategoryRailLayoutCard";
 import { PageHeader } from "@/components/patterns/PageHeader";
@@ -48,11 +57,9 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
 import {
-  CATEGORY_APPS,
   createCategory,
   deleteCategory,
   listCategories,
-  listCategoriesByHeader,
   listDeletedCategories,
   purgeCategory,
   restoreCategory,
@@ -74,8 +81,10 @@ import { cn } from "@/lib/utils";
 import { AttributeManagerSheet } from "./attribute-manager";
 
 const FOOD_GST_PCT = 5;
+const PAGE_SIZE = 25;
+const NO_PARENT = "__none__";
 
-const TABS = ["ALL", ...CATEGORY_APPS] as const;
+const TABS = ["MART", "FOOD", "PHARMA"] as const;
 type Tab = (typeof TABS)[number];
 
 const APP_LABEL: Record<CategoryApp, string> = {
@@ -85,50 +94,23 @@ const APP_LABEL: Record<CategoryApp, string> = {
   MAIN_APP_HEADER: "Main app header",
 };
 
-const TAB_LABEL: Record<Tab, string> = { ALL: "All", ...APP_LABEL };
-
-const HEADER_LABEL: Record<CategoryHeader, string> = {
-  MAIN_APP_HEADER: "Main app header",
-  MART: "Mart",
-  FOOD: "Food",
-  PHARMA: "Pharma",
-};
+type ViewMode = "tree" | "flat";
+type StatusFilter = "ALL" | "ACTIVE" | "INACTIVE";
 
 function isCategoryApp(value: string): value is CategoryApp {
-  return (CATEGORY_APPS as string[]).includes(value);
-}
-
-/** Quiet header-label chip — meta stays text, never a glowing pill. */
-function HeaderTag({ header }: { header: CategoryHeader }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium",
-        header === "MAIN_APP_HEADER"
-          ? "bg-brand-soft text-brand"
-          : "bg-muted text-muted-foreground",
-      )}
-    >
-      {HEADER_LABEL[header]}
-    </span>
-  );
-}
-
-function HeaderTags({ labels }: { labels?: CategoryHeader[] }) {
-  if (!labels || labels.length === 0) {
-    return <span className="text-[12px] text-muted-foreground">—</span>;
-  }
-  return (
-    <div className="flex flex-wrap gap-1">
-      {labels.map((h) => (
-        <HeaderTag key={h} header={h} />
-      ))}
-    </div>
-  );
+  return value === "MART" || value === "FOOD" || value === "PHARMA" || value === "MAIN_APP_HEADER";
 }
 
 /** GST cell: the percentage plus the slab name, so a rate is never shown without its basis. */
 function GstCell({ row }: { row: CategoryRow }) {
+  if (row.app === "FOOD") {
+    return (
+      <span className="text-[12px]">
+        <span className="num font-medium">{FOOD_GST_PCT}%</span>
+        <span className="block text-[11px] text-muted-foreground">Fixed</span>
+      </span>
+    );
+  }
   if (row.gstRatePct === undefined) {
     return <span className="text-[12px] text-muted-foreground">—</span>;
   }
@@ -138,6 +120,26 @@ function GstCell({ row }: { row: CategoryRow }) {
       {row.gstRateCategoryName ? (
         <span className="block text-[11px] text-muted-foreground">{row.gstRateCategoryName}</span>
       ) : null}
+    </span>
+  );
+}
+
+/**
+ * Pack vocabulary chips for a leaf. Only what the admin actually configured is shown — an empty
+ * list renders a dash instead of a seed-shaped placeholder.
+ */
+function SpecsCell({ row }: { row: CategoryRow }) {
+  const units = row.allowedUnits?.length ?? 0;
+  const sizes = row.packSizeSpecs?.length ?? 0;
+  if (units === 0 && sizes === 0) {
+    return <span className="text-[12px] text-muted-foreground">—</span>;
+  }
+  const parts: string[] = [];
+  if (units > 0) parts.push(`${units} unit${units === 1 ? "" : "s"}`);
+  if (sizes > 0) parts.push(`${sizes} size${sizes === 1 ? "" : "s"}`);
+  return (
+    <span className="inline-flex items-center rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
+      {parts.join(" · ")}
     </span>
   );
 }
@@ -155,12 +157,22 @@ interface SubRow {
   units: string;
   /** Comma-separated quick-pick size chips (`0186`), e.g. "500g, 1 kg, 6 Pcs". */
   sizes: string;
+  /** The child's own stored visibility. Never re-derived: a parent save must not re-activate it. */
+  isActive: boolean;
 }
 
 let subRowSeq = 0;
 function newSubRow(name = "", gstRateCategoryId = ""): SubRow {
   subRowSeq += 1;
-  return { key: `sub-${subRowSeq}`, name, nameTa: "", gstRateCategoryId, units: "", sizes: "" };
+  return {
+    key: `sub-${subRowSeq}`,
+    name,
+    nameTa: "",
+    gstRateCategoryId,
+    units: "",
+    sizes: "",
+    isActive: true,
+  };
 }
 
 /** Split a comma/newline-separated pack list into trimmed, non-empty entries. */
@@ -178,24 +190,28 @@ function requiredTamilError(value: string, maxLength: number, label: string): st
 }
 
 export function CategoriesPage() {
-  const [tab, setTab] = useState<Tab>("ALL");
+  const [tab, setTab] = useState<Tab>("MART");
+  const [view, setView] = useState<ViewMode>("tree");
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("ALL");
+  const [flatPage, setFlatPage] = useState(1);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
   const [rows, setRows] = useState<CategoryRow[]>([]);
-  const [mainRows, setMainRows] = useState<CategoryRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [mainLoading, setMainLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [mainError, setMainError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Trash (0136): soft-deleted rows, restorable for 7 days. `showTrash` swaps the tree table for
-  // the Deleted list; row selection there drives the bulk "delete forever".
+  // Trash (0136): soft-deleted rows, restorable for 7 days. The trash tab replaces the taxonomy
+  // workspace; row selection there drives the bulk "delete forever".
   const [showTrash, setShowTrash] = useState(false);
   const [trashed, setTrashed] = useState<CategoryRow[]>([]);
-  const [trashLoading, setTrashLoading] = useState(false);
+  const [trashLoading, setTrashLoading] = useState(true);
   const [trashError, setTrashError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmPurge, setConfirmPurge] = useState(false);
 
+  const [railSettingsOpen, setRailSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<CategoryRow | null>(null);
   const [deleting, setDeleting] = useState<CategoryRow | null>(null);
@@ -211,6 +227,7 @@ export function CategoriesPage() {
   const { items: gstRates, loading: gstLoading, error: gstError } = useGSTRateCategories();
 
   const [formApp, setFormApp] = useState<CategoryApp>("MART");
+  const [formParentId, setFormParentId] = useState("");
   const [formName, setFormName] = useState("");
   // Optional Tamil name (0107). Tamil letters only; blank = not translated.
   const [formNameTa, setFormNameTa] = useState("");
@@ -221,8 +238,11 @@ export function CategoriesPage() {
   const [formSearchQuery, setFormSearchQuery] = useState("");
   const [formSortOrder, setFormSortOrder] = useState("0");
   const [formActive, setFormActive] = useState(true);
-  // MAIN_APP_HEADER label — the shared main app header list (0115). FOOD is not eligible.
-  const [formMainHeader, setFormMainHeader] = useState(false);
+  // Curated onto the shared main app header (0115). FOOD is not eligible.
+  const [formHomeRail, setFormHomeRail] = useState(false);
+  // Pack vocabulary of this node itself (0186) — comma-separated in the form.
+  const [formUnits, setFormUnits] = useState("");
+  const [formSizes, setFormSizes] = useState("");
   // Mandatory GST pick (0118). FOOD is pinned to 5% and the picker is disabled.
   const [formGstId, setFormGstId] = useState("");
   // Inline sub-categories, each with its own mandatory GST pick (Option B).
@@ -248,29 +268,16 @@ export function CategoriesPage() {
     [gstRates],
   );
 
+  // One read for the whole taxonomy: app-tab counts and the parent picker need every pool at once.
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setRows(await listCategories(tab));
+      setRows(await listCategories("ALL"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the category taxonomy.");
     } finally {
       setLoading(false);
-    }
-  }, [tab]);
-
-  const loadMain = useCallback(async () => {
-    setMainLoading(true);
-    setMainError(null);
-    try {
-      setMainRows(await listCategoriesByHeader("MAIN_APP_HEADER"));
-    } catch (err) {
-      setMainError(
-        err instanceof Error ? err.message : "Could not load the main app header list.",
-      );
-    } finally {
-      setMainLoading(false);
     }
   }, []);
 
@@ -298,12 +305,17 @@ export function CategoriesPage() {
   }, [load]);
 
   useEffect(() => {
-    void loadMain();
-  }, [loadMain]);
+    void loadTrash();
+  }, [loadTrash]);
+
+  // Filters reset the flat list to its first page and close every expander on a new app.
+  useEffect(() => {
+    setFlatPage(1);
+  }, [tab, view, query, status]);
 
   useEffect(() => {
-    if (showTrash) void loadTrash();
-  }, [showTrash, loadTrash]);
+    setExpanded(new Set());
+  }, [tab]);
 
   /** Keep the GST pick valid for the chosen app (a slab from another sector is never submittable). */
   const gstFor = useCallback(
@@ -318,6 +330,7 @@ export function CategoriesPage() {
 
   function resetForm() {
     setFormApp("MART");
+    setFormParentId("");
     setFormName("");
     setFormNameTa("");
     setFormIconUrl("");
@@ -325,7 +338,9 @@ export function CategoriesPage() {
     setFormSearchQuery("");
     setFormSortOrder("0");
     setFormActive(true);
-    setFormMainHeader(false);
+    setFormHomeRail(false);
+    setFormUnits("");
+    setFormSizes("");
     setFormGstId("");
     setFormSubs([]);
   }
@@ -339,6 +354,7 @@ export function CategoriesPage() {
   function openEdit(row: CategoryRow) {
     const app: CategoryApp = isCategoryApp(row.app) ? row.app : "MART";
     setFormApp(app);
+    setFormParentId(row.parentId ?? "");
     setFormName(row.name);
     setFormNameTa(row.nameTa ?? "");
     setFormIconUrl(row.iconUrl ?? "");
@@ -348,12 +364,15 @@ export function CategoriesPage() {
     setFormActive(row.isActive);
     // FOOD rows cannot carry the shared header (the server rejects them); never prefill a disabled
     // switch as checked, which would post a value the gateway would 400.
-    setFormMainHeader(
+    setFormHomeRail(
       row.app !== "FOOD" &&
         row.app !== "MAIN_APP_HEADER" &&
         (row.headerLabels?.includes("MAIN_APP_HEADER") ?? row.showOnHomeRail),
     );
+    setFormUnits((row.allowedUnits ?? []).join(", "));
+    setFormSizes((row.packSizeSpecs ?? []).join(", "));
     setFormGstId(row.gstRateCategoryId ?? "");
+    // Children keep their stored visibility; saving the parent must not silently re-activate any.
     setFormSubs(
       rows
         .filter((r) => r.parentId === row.id)
@@ -365,10 +384,19 @@ export function CategoriesPage() {
           gstRateCategoryId: r.gstRateCategoryId ?? "",
           units: (r.allowedUnits ?? []).join(", "),
           sizes: (r.packSizeSpecs ?? []).join(", "),
+          isActive: r.isActive,
         })),
     );
     setEditing(row);
     setCreating(false);
+  }
+
+  /** Quick "+ Sub" from a parent row: open it for editing with one blank child already appended. */
+  function openAddSub(parent: CategoryRow) {
+    openEdit(parent);
+    const app: CategoryApp = isCategoryApp(parent.app) ? parent.app : "MART";
+    setFormSubs((subs) => [...subs, newSubRow("", gstFor(app, ""))]);
+    setExpanded((prev) => new Set(prev).add(parent.id));
   }
 
   function closeSheet() {
@@ -378,11 +406,13 @@ export function CategoriesPage() {
 
   function changeApp(next: CategoryApp) {
     setFormApp(next);
-    if (next === "FOOD") setFormMainHeader(false);
-    if (next === "MAIN_APP_HEADER") setFormMainHeader(false);
+    // Children belong to their parent's pool; a parent picked from another app would be invalid.
+    setFormParentId("");
+    if (next === "FOOD" || next === "MAIN_APP_HEADER") setFormHomeRail(false);
     setFormGstId((current) => gstFor(next, current));
-    // Every child follows the parent's pool so a header-only parent cannot carry a Mart child.
-    setFormSubs((subs) => subs.map((s) => ({ ...s, gstRateCategoryId: gstFor(next, s.gstRateCategoryId) })));
+    setFormSubs((subs) =>
+      subs.map((s) => ({ ...s, gstRateCategoryId: gstFor(next, s.gstRateCategoryId) })),
+    );
   }
 
   function addSub() {
@@ -407,8 +437,8 @@ export function CategoriesPage() {
       toast.error("Check the Tamil name", { description: nameTaError });
       return;
     }
-    if (formMainHeader && formApp === "FOOD") {
-      toast.error("Food categories cannot be in the main app header.");
+    if (formHomeRail && formApp === "FOOD") {
+      toast.error("Food categories cannot be on the home rail.");
       return;
     }
     if (formApp !== "FOOD" && !formGstId) {
@@ -435,7 +465,7 @@ export function CategoriesPage() {
     const headerLabels: CategoryHeader[] =
       formApp === "MAIN_APP_HEADER"
         ? ["MAIN_APP_HEADER"]
-        : formMainHeader
+        : formHomeRail
           ? [formApp, "MAIN_APP_HEADER"]
           : [formApp];
     const subCategories: SubCategoryInput[] = formSubs.map((s, index) => ({
@@ -445,7 +475,8 @@ export function CategoriesPage() {
       nameTa: s.nameTa.trim(),
       gstRateCategoryId: s.gstRateCategoryId,
       sortOrder: index,
-      isActive: true,
+      // Echo each child's stored visibility: an untouched toggle is a no-op server-side.
+      isActive: s.isActive,
       // Sent on every save: the row was seeded from the stored lists, so echoing it back is a no-op
       // unless the admin changed the text (0186).
       allowedUnits: splitPackList(s.units),
@@ -458,7 +489,11 @@ export function CategoriesPage() {
       sortOrder: Number.isFinite(Number(formSortOrder)) ? Number(formSortOrder) : 0,
       isActive: formActive,
       headerLabels,
-      showOnHomeRail: formApp === "MAIN_APP_HEADER" || formMainHeader,
+      showOnHomeRail: formApp === "MAIN_APP_HEADER" || formHomeRail,
+      // Always sent: "" is the explicit "top-level category" pick, a real move when set.
+      parentId: formParentId || "",
+      allowedUnits: splitPackList(formUnits),
+      packSizeSpecs: splitPackList(formSizes),
       ...(formApp !== "FOOD" ? { gstRateCategoryId: formGstId } : {}),
       subCategories,
       ...(formIconUrl.trim() ? { iconUrl: formIconUrl.trim() } : {}),
@@ -477,7 +512,6 @@ export function CategoriesPage() {
       }
       closeSheet();
       void load();
-      void loadMain();
     } catch (err) {
       toast.error("Could not save the category", {
         description: err instanceof Error ? err.message : undefined,
@@ -511,8 +545,7 @@ export function CategoriesPage() {
       setDeleteTarget("");
       setDeleteReason("");
       void load();
-      void loadMain();
-      if (showTrash) void loadTrash();
+      void loadTrash();
     } catch (err) {
       const code = err instanceof ApiError ? err.code : "";
       if (code === "move_required") {
@@ -539,8 +572,12 @@ export function CategoriesPage() {
     try {
       const saved = await setCategoryActive(row.id, next);
       setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, ...saved } : r)));
-      setMainRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, ...saved } : r)));
-      toast.success(next ? `${row.name} activated` : `${row.name} deactivated`);
+      toast.success(next ? `${row.name} activated` : `${row.name} deactivated`, {
+        description:
+          !next && rows.some((r) => r.parentId === row.id)
+            ? "Its sub-categories are hidden with it; each keeps its own Active setting."
+            : undefined,
+      });
     } catch (err) {
       toast.error("Could not update the category", {
         description: err instanceof Error ? err.message : undefined,
@@ -561,7 +598,6 @@ export function CategoriesPage() {
         description: "It is deactivated — activate it when it should appear in the apps.",
       });
       void load();
-      void loadMain();
     } catch (err) {
       if (err instanceof ApiError && err.code === "trash_expired") {
         setTrashed((prev) => prev.filter((r) => r.id !== row.id));
@@ -597,11 +633,7 @@ export function CategoriesPage() {
   }
 
   const parentName = (id: string | null) =>
-    id
-      ? mainRows.find((r) => r.id === id)?.name ??
-        rows.find((r) => r.id === id)?.name ??
-        id
-      : "—";
+    id ? (rows.find((r) => r.id === id)?.name ?? id) : "—";
   const sheetOpen = creating || Boolean(editing);
 
   /** Every node under `rootId`, inclusive — the same subtree the gateway hides on delete. */
@@ -668,22 +700,127 @@ export function CategoriesPage() {
     setDeleteReason("");
   }
 
-  function rowActions(row: CategoryRow) {
+  const appCounts = useMemo(() => {
+    const counts: Record<Tab, number> = { MART: 0, FOOD: 0, PHARMA: 0 };
+    for (const r of rows) {
+      // Legacy header-pool rows (no longer creatable) stay reachable under Mart, the default pool.
+      if (r.app === "MAIN_APP_HEADER") counts.MART += 1;
+      else if (r.app === "MART" || r.app === "FOOD" || r.app === "PHARMA") counts[r.app] += 1;
+    }
+    return counts;
+  }, [rows]);
+
+  const appRows = useMemo(
+    () =>
+      rows.filter(
+        (r) => r.app === tab || (tab === "MART" && r.app === "MAIN_APP_HEADER"),
+      ),
+    [rows, tab],
+  );
+
+  const childrenOf = useCallback(
+    (id: string) => appRows.filter((r) => r.parentId === id),
+    [appRows],
+  );
+
+  const matchesQuery = useCallback(
+    (row: CategoryRow) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      return [row.name, row.nameTa ?? "", row.slug].some((v) => v.toLowerCase().includes(q));
+    },
+    [query],
+  );
+
+  const matchesStatus = useCallback(
+    (row: CategoryRow) =>
+      status === "ALL" || (status === "ACTIVE" ? row.isActive : !row.isActive),
+    [status],
+  );
+
+  /** Parent rows plus the children that survive search + status; a parent shows when either does. */
+  const treeRows = useMemo(() => {
+    const parents = appRows.filter((r) => r.parentId === null);
+    return parents
+      .map((parent) => {
+        const kids = childrenOf(parent.id).filter(
+          (k) => matchesQuery(k) && matchesStatus(k),
+        );
+        const self = matchesQuery(parent) && matchesStatus(parent);
+        return { parent, kids, show: self || kids.length > 0 };
+      })
+      .filter((v) => v.show);
+  }, [appRows, childrenOf, matchesQuery, matchesStatus]);
+
+  const flatRows = useMemo(
+    () =>
+      appRows
+        .filter((r) => r.parentId !== null && matchesQuery(r) && matchesStatus(r))
+        .sort((a, b) =>
+          (a.parentId ?? "").localeCompare(b.parentId ?? "") ||
+          a.sortOrder - b.sortOrder ||
+          a.name.localeCompare(b.name),
+        ),
+    [appRows, matchesQuery, matchesStatus],
+  );
+
+  const pageCount = Math.max(1, Math.ceil(flatRows.length / PAGE_SIZE));
+  const currentPage = Math.min(flatPage, pageCount);
+  const pagedRows = flatRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  // Parent targets: any category in the app except itself and its own subtree (cycle guard).
+  const parentOptions = useMemo(() => {
+    const excluded = editing ? new Set(subtreeOf(editing.id).map((r) => r.id)) : new Set<string>();
+    return rows
+      .filter(
+        (r) =>
+          r.app === formApp &&
+          !excluded.has(r.id) &&
+          (editing === null || r.id !== editing.id),
+      )
+      .sort((a, b) => {
+        const aTop = a.parentId === null ? 0 : 1;
+        const bTop = b.parentId === null ? 0 : 1;
+        return aTop - bTop || a.name.localeCompare(b.name);
+      });
+  }, [rows, formApp, editing, subtreeOf]);
+
+  const appSelectOptions = useMemo(() => {
+    const options: CategoryApp[] = ["MART", "FOOD", "PHARMA"];
+    // Keep a legacy header-pool row editable without offering the pool for new rows.
+    if (formApp === "MAIN_APP_HEADER") options.push("MAIN_APP_HEADER");
+    return options;
+  }, [formApp]);
+
+  function rowActions(row: CategoryRow, withTags: boolean) {
     return (
-      <div className="flex justify-end gap-2">
-        {row.parentId ? (
-          <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setTagging(row)}>
+      <div className="flex justify-end gap-1.5">
+        {withTags ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setTagging(row)}
+            aria-label={`Edit facet tags for ${row.name}`}
+          >
             <Tags className="size-3.5" /> Tags
           </Button>
         ) : null}
-        <Button size="sm" variant="outline" onClick={() => openEdit(row)}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          onClick={() => openEdit(row)}
+          aria-label={`Edit ${row.name}`}
+        >
           <Pencil className="size-3.5" /> Edit
         </Button>
         <Button
           size="sm"
           variant="outline"
-          className="text-destructive"
+          className="text-destructive hover:text-destructive"
           onClick={() => askDelete(row)}
+          aria-label={`Delete ${row.name}`}
         >
           <Trash2 className="size-3.5" />
         </Button>
@@ -691,115 +828,130 @@ export function CategoriesPage() {
     );
   }
 
+  function toggleExpanded(id: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="Categories"
-        description="Category tree shared by Mart, Food, Pharma and the main app header. Every row carries a GST rate; deletes are restorable for 7 days."
+        description="One taxonomy for Mart, Food, Pharma and the home rail. Deactivating a category hides its whole branch; deletes are restorable for 7 days."
         actions={
-          <Button size="sm" className="gap-2" onClick={openCreate}>
-            <Plus className="size-4" /> New category
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-2"
+              onClick={() => setRailSettingsOpen(true)}
+            >
+              <LayoutGrid className="size-4" /> Rail layout settings
+            </Button>
+            <Button size="sm" className="gap-2" onClick={openCreate}>
+              <Plus className="size-4" /> New category
+            </Button>
+          </div>
         }
       />
 
       {gstError ? (
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-[12px] text-muted-foreground">
-          GST rates could not be loaded ({gstError}). Saving a category will be blocked until they load.
+          GST rates could not be loaded ({gstError}). Saving a category will be blocked until they
+          load.
         </p>
       ) : null}
 
-      <CategoryRailLayoutCard />
-
-      <SectionCard title="Main app header" bodyClassName="p-0">
-        <p className="border-b border-border px-3 py-2 text-[12px] text-muted-foreground">
-          Header chips shown in the app. Food is not eligible; each chip opens its sub-category drill-in.
-        </p>
-        <DataShell
-          loading={mainLoading}
-          error={mainError ?? undefined}
-          isEmpty={mainRows.length === 0}
-          empty={
-            <EmptyState
-              title="Nothing in the main header yet"
-              description="Create a Main app header category, or share a Mart / Pharma category into the header."
-            />
-          }
-        >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>App</TableHead>
-                <TableHead>GST</TableHead>
-                <TableHead>Parent</TableHead>
-                <TableHead>Active</TableHead>
-                <TableHead>Sort</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mainRows.map((row) => (
-                <TableRow key={row.id} className="h-12">
-                  <TableCell className="text-[13px] font-medium">
-                    {row.name}
-                    {row.nameTa ? (
-                      <span className="block text-[12px] text-muted-foreground">{row.nameTa}</span>
-                    ) : null}
-                    <span className="num block text-[11px] text-muted-foreground">{row.id}</span>
-                  </TableCell>
-                  <TableCell className="text-[12px] text-muted-foreground">{row.app}</TableCell>
-                  <TableCell>
-                    <GstCell row={row} />
-                  </TableCell>
-                  <TableCell className="text-[12px] text-muted-foreground">
-                    {parentName(row.parentId)}
-                  </TableCell>
-                  <TableCell>
-                    <Switch
-                      checked={row.isActive}
-                      onCheckedChange={() => void toggleActive(row)}
-                      aria-label={`${row.isActive ? "Deactivate" : "Activate"} ${row.name}`}
-                    />
-                  </TableCell>
-                  <TableCell className="num text-[12px] text-muted-foreground">
-                    {row.sortOrder}
-                  </TableCell>
-                  <TableCell className="text-right">{rowActions(row)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </DataShell>
-      </SectionCard>
-
-      <SectionCard title={showTrash ? "Deleted categories" : "Category tree"} bodyClassName="p-0">
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
-          {TABS.map((t) => (
+      <SectionCard bodyClassName="p-0">
+        <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5 xl:flex-row xl:items-center">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TABS.map((t) => (
+              <FilterChip
+                key={t}
+                label={`${APP_LABEL[t]} (${appCounts[t]})`}
+                active={!showTrash && tab === t}
+                onClick={() => {
+                  setTab(t);
+                  setShowTrash(false);
+                  setSelected(new Set());
+                }}
+              />
+            ))}
+            <span aria-hidden className="mx-1 h-4 w-px bg-border" />
             <FilterChip
-              key={t}
-              label={TAB_LABEL[t]}
-              active={tab === t}
+              label={`Trash (${trashed.length})`}
+              active={showTrash}
               onClick={() => {
-                setTab(t);
+                setShowTrash((v) => !v);
                 setSelected(new Set());
               }}
             />
-          ))}
-          <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-          <FilterChip
-            label="Deleted"
-            active={showTrash}
-            onClick={() => {
-              setShowTrash((v) => !v);
-              setSelected(new Set());
-            }}
-          />
-          <span className="ml-auto text-[11px] text-muted-foreground">
-            {showTrash
-              ? "Deleted categories are restorable for 7 days, then removed permanently."
-              : "Deleting a category moves it and its sub-categories to Deleted for 7 days."}
-          </span>
+          </div>
+
+          {!showTrash ? (
+            <div className="flex flex-1 flex-wrap items-center gap-2 xl:justify-end">
+              <div
+                role="group"
+                aria-label="Category view"
+                className="inline-flex shrink-0 items-center rounded-md border border-border p-0.5"
+              >
+                {(
+                  [
+                    { value: "tree", label: "Categories → Sub-categories" },
+                    { value: "flat", label: "All sub-categories" },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={view === option.value}
+                    onClick={() => setView(option.value)}
+                    className={cn(
+                      "focus-ringed rounded px-2.5 py-1 text-[12px] transition-colors",
+                      view === option.value
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative min-w-48 flex-1 xl:max-w-72">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  aria-label="Search categories"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search name, Tamil name or slug"
+                  className="h-8 pl-8 text-[12px]"
+                />
+              </div>
+
+              <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
+                <SelectTrigger aria-label="Filter by status" className="h-8 w-32 text-[12px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All</SelectItem>
+                  <SelectItem value="ACTIVE">Active</SelectItem>
+                  <SelectItem value="INACTIVE">Inactive</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground xl:ml-auto">
+              Deleted categories are restorable for 7 days, then removed permanently.
+            </p>
+          )}
         </div>
 
         {showTrash ? (
@@ -854,7 +1006,6 @@ export function CategoriesPage() {
                       />
                     </TableHead>
                     <TableHead>Name</TableHead>
-                    <TableHead>App</TableHead>
                     <TableHead>Parent</TableHead>
                     <TableHead>Deleted</TableHead>
                     <TableHead>Reason</TableHead>
@@ -882,7 +1033,6 @@ export function CategoriesPage() {
                         {row.name}
                         <span className="num block text-[11px] text-muted-foreground">{row.id}</span>
                       </TableCell>
-                      <TableCell className="text-[12px] text-muted-foreground">{row.app}</TableCell>
                       <TableCell className="text-[12px] text-muted-foreground">
                         {parentName(row.parentId)}
                       </TableCell>
@@ -916,73 +1066,311 @@ export function CategoriesPage() {
               </Table>
             </DataShell>
           </>
-        ) : (
+        ) : view === "tree" ? (
           <DataShell
             loading={loading}
             error={error ?? undefined}
-            isEmpty={rows.length === 0}
+            isEmpty={treeRows.length === 0}
             empty={
               <EmptyState
-                title="No categories yet"
-                description="Create a top-level category, then add its sub-categories."
+                title={query || status !== "ALL" ? "No matches" : "No categories yet"}
+                description={
+                  query || status !== "ALL"
+                    ? "Clear the search or status filter to see the whole tree."
+                    : "Create a top-level category, then add its sub-categories."
+                }
               />
             }
           >
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>App</TableHead>
+                  <TableHead>Category</TableHead>
+                  <TableHead>Sub-categories</TableHead>
                   <TableHead>GST</TableHead>
-                  <TableHead>Header labels</TableHead>
-                  <TableHead>Parent</TableHead>
+                  <TableHead className="text-right">Products</TableHead>
                   <TableHead>Active</TableHead>
-                  <TableHead>Sort</TableHead>
-                  <TableHead>Updated</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.id} className="h-12">
-                    <TableCell className="text-[13px] font-medium">
-                      {row.name}
-                      {row.nameTa ? (
-                        <span className="block text-[12px] text-muted-foreground">{row.nameTa}</span>
+                {treeRows.map(({ parent, kids }) => {
+                  const childCount = childrenOf(parent.id).length;
+                  const open = expanded.has(parent.id) || query.trim() !== "";
+                  return (
+                    <Fragment key={parent.id}>
+                      <TableRow className="h-14">
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleExpanded(parent.id)}
+                              aria-expanded={open}
+                              aria-label={`${open ? "Collapse" : "Expand"} ${parent.name}`}
+                              className="focus-ringed rounded p-0.5 text-muted-foreground hover:text-foreground"
+                            >
+                              <ChevronRight
+                                className={cn(
+                                  "size-4 transition-transform duration-200 motion-reduce:transition-none",
+                                  open && "rotate-90",
+                                )}
+                              />
+                            </button>
+                            {parent.iconUrl ? (
+                              <img
+                                src={parent.iconUrl}
+                                alt=""
+                                width={24}
+                                height={24}
+                                className="size-6 rounded object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span
+                                aria-hidden
+                                className="flex size-6 items-center justify-center rounded bg-muted text-[10px] font-medium text-muted-foreground"
+                              >
+                                {parent.name.slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpanded(parent.id)}
+                                className="focus-ringed block max-w-60 truncate rounded text-left text-[13px] font-medium hover:underline"
+                              >
+                                {parent.name}
+                              </button>
+                              {parent.nameTa ? (
+                                <span className="block max-w-60 truncate text-[12px] text-muted-foreground">
+                                  {parent.nameTa}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                              {childCount} sub-categor{childCount === 1 ? "y" : "ies"}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 gap-1 px-1.5 text-[11px]"
+                              onClick={() => openAddSub(parent)}
+                              aria-label={`Add a sub-category to ${parent.name}`}
+                            >
+                              <Plus className="size-3" /> Sub
+                            </Button>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <GstCell row={parent} />
+                        </TableCell>
+                        <TableCell className="num text-right text-[12px] text-muted-foreground">
+                          {parent.productCount ?? 0}
+                        </TableCell>
+                        <TableCell>
+                          <Switch
+                            checked={parent.isActive}
+                            onCheckedChange={() => void toggleActive(parent)}
+                            aria-label={`${parent.isActive ? "Deactivate" : "Activate"} ${parent.name}`}
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">{rowActions(parent, false)}</TableCell>
+                      </TableRow>
+
+                      {open ? (
+                        <TableRow className="hover:bg-transparent">
+                          <TableCell colSpan={6} className="p-0">
+                            <div className="border-l-2 border-border bg-muted/20 pl-4">
+                              {kids.length === 0 ? (
+                                <p className="px-3 py-3 text-[12px] text-muted-foreground">
+                                  {childCount > 0
+                                    ? "No sub-categories match the current search or status."
+                                    : "No sub-categories yet — add the first one with + Sub."}
+                                </p>
+                              ) : (
+                                <table className="w-full">
+                                  <thead>
+                                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                                      <th className="px-3 py-1.5 text-left font-medium">
+                                        Sub-category
+                                      </th>
+                                      <th className="px-3 py-1.5 text-left font-medium">GST</th>
+                                      <th className="px-3 py-1.5 text-left font-medium">
+                                        Specs / Tags
+                                      </th>
+                                      <th className="px-3 py-1.5 text-right font-medium">
+                                        Products
+                                      </th>
+                                      <th className="px-3 py-1.5 text-left font-medium">Active</th>
+                                      <th className="px-3 py-1.5 text-right font-medium">
+                                        Actions
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {kids.map((kid) => (
+                                      <tr
+                                        key={kid.id}
+                                        className="border-b border-border/60 last:border-b-0"
+                                      >
+                                        <td className="px-3 py-2">
+                                          <span className="block max-w-56 truncate text-[13px] font-medium">
+                                            {kid.name}
+                                          </span>
+                                          {kid.nameTa ? (
+                                            <span className="block max-w-56 truncate text-[11px] text-muted-foreground">
+                                              {kid.nameTa}
+                                            </span>
+                                          ) : null}
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <GstCell row={kid} />
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <SpecsCell row={kid} />
+                                        </td>
+                                        <td className="num px-3 py-2 text-right text-[12px] text-muted-foreground">
+                                          {kid.productCount ?? 0}
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <Switch
+                                            checked={kid.isActive}
+                                            onCheckedChange={() => void toggleActive(kid)}
+                                            aria-label={`${kid.isActive ? "Deactivate" : "Activate"} ${kid.name}`}
+                                          />
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          {rowActions(kid, true)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
                       ) : null}
-                      <span className="num block text-[11px] text-muted-foreground">{row.id}</span>
-                    </TableCell>
-                    <TableCell className="text-[12px] text-muted-foreground">{row.app}</TableCell>
-                    <TableCell>
-                      <GstCell row={row} />
-                    </TableCell>
-                    <TableCell>
-                      <HeaderTags labels={row.headerLabels} />
-                    </TableCell>
-                    <TableCell className="text-[12px] text-muted-foreground">
-                      {parentName(row.parentId)}
-                    </TableCell>
-                    <TableCell>
-                      <Switch
-                        checked={row.isActive}
-                        onCheckedChange={() => void toggleActive(row)}
-                        aria-label={`${row.isActive ? "Deactivate" : "Activate"} ${row.name}`}
-                      />
-                    </TableCell>
-                    <TableCell className="num text-[12px] text-muted-foreground">
-                      {row.sortOrder}
-                    </TableCell>
-                    <TableCell className="num text-[12px] text-muted-foreground">
-                      {row.updatedAt ? formatDateTime(row.updatedAt) : "—"}
-                    </TableCell>
-                    <TableCell className="text-right">{rowActions(row)}</TableCell>
-                  </TableRow>
-                ))}
+                    </Fragment>
+                  );
+                })}
               </TableBody>
             </Table>
           </DataShell>
+        ) : (
+          <>
+            <DataShell
+              loading={loading}
+              error={error ?? undefined}
+              isEmpty={flatRows.length === 0}
+              empty={
+                <EmptyState
+                  title="No sub-categories match"
+                  description="Clear the search or status filter, or add a sub-category from its parent row."
+                />
+              }
+            >
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Sub-category</TableHead>
+                    <TableHead>Parent category</TableHead>
+                    <TableHead>GST</TableHead>
+                    <TableHead>Specs / Tags</TableHead>
+                    <TableHead className="text-right">Products</TableHead>
+                    <TableHead>Active</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pagedRows.map((row) => (
+                    <TableRow key={row.id} className="h-14">
+                      <TableCell>
+                        <span className="block max-w-56 truncate text-[13px] font-medium">
+                          {row.name}
+                        </span>
+                        {row.nameTa ? (
+                          <span className="block max-w-56 truncate text-[12px] text-muted-foreground">
+                            {row.nameTa}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="max-w-48 truncate text-[12px] text-muted-foreground">
+                        {parentName(row.parentId)}
+                      </TableCell>
+                      <TableCell>
+                        <GstCell row={row} />
+                      </TableCell>
+                      <TableCell>
+                        <SpecsCell row={row} />
+                      </TableCell>
+                      <TableCell className="num text-right text-[12px] text-muted-foreground">
+                        {row.productCount ?? 0}
+                      </TableCell>
+                      <TableCell>
+                        <Switch
+                          checked={row.isActive}
+                          onCheckedChange={() => void toggleActive(row)}
+                          aria-label={`${row.isActive ? "Deactivate" : "Activate"} ${row.name}`}
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">{rowActions(row, true)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </DataShell>
+            {flatRows.length > PAGE_SIZE ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
+                <span className="num text-[11px] text-muted-foreground">
+                  {(currentPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(currentPage * PAGE_SIZE, flatRows.length)} of {flatRows.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={currentPage <= 1}
+                    onClick={() => setFlatPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="num text-[11px] text-muted-foreground">
+                    Page {currentPage} of {pageCount}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={currentPage >= pageCount}
+                    onClick={() => setFlatPage((p) => Math.min(pageCount, p + 1))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </SectionCard>
+
+      <Sheet open={railSettingsOpen} onOpenChange={setRailSettingsOpen}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Rail layout settings</SheetTitle>
+            <SheetDescription>
+              App-wide appearance of the home category rail: row count, tile size and the maximum
+              number of visible tiles.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="px-4 pb-6">
+            <CategoryRailLayoutCard />
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <Sheet
         open={sheetOpen}
@@ -994,180 +1382,252 @@ export function CategoriesPage() {
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.name}` : "New category"}</SheetTitle>
             <SheetDescription>
-              One primary pool, one GST rate, and optional sub-categories (each with its own GST, plus a
-              mandatory Tamil name). New categories are top-level — add children inline below.
+              One app pool, one GST rate, and optional sub-categories (each with its own GST and a
+              mandatory Tamil name).
             </SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 px-4 pb-6">
-            <div className="space-y-1.5">
-              <Label>App</Label>
-              <Select value={formApp} onValueChange={(v) => changeApp(v as CategoryApp)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CATEGORY_APPS.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {APP_LABEL[s]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] text-muted-foreground">
-                Main app header is its own pool — a header-only category appears in the app header and
-                drills into the sub-categories below.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Header labels</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {(["MAIN_APP_HEADER", "MART", "FOOD", "PHARMA"] as CategoryHeader[]).map((h) => {
-                  const isPrimary = h === formApp;
-                  const isShared = h === "MAIN_APP_HEADER";
-                  const active =
-                    isPrimary ||
-                    (isShared && formMainHeader) ||
-                    (formApp === "MAIN_APP_HEADER" && isShared);
-                  const disabled =
-                    isPrimary ||
-                    !isShared ||
-                    formApp === "FOOD" ||
-                    formApp === "MAIN_APP_HEADER";
-                  return (
-                    <button
-                      key={h}
-                      type="button"
-                      aria-pressed={active}
-                      disabled={disabled}
-                      onClick={() => isShared && setFormMainHeader((v) => !v)}
-                      className={cn(
-                        "focus-ringed rounded-md border px-2.5 py-1 text-[12px] transition-colors",
-                        active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
-                        disabled && "cursor-default opacity-70 hover:border-border",
-                      )}
-                    >
-                      {HEADER_LABEL[h]}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                The app label is always present. Main app header shares a Mart or Pharma category into
-                the mobile header; a header-only category is in the header by definition.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>GST rate</Label>
-              {formApp === "FOOD" ? (
-                <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12px]">
-                  <span className="num font-medium">{FOOD_GST_PCT}%</span> — every food category is
-                  5% (fixed).
-                </div>
-              ) : (
-                <>
-                  <Select
-                    value={formGstId}
-                    onValueChange={setFormGstId}
-                    disabled={gstLoading || gstRates.length === 0}
-                  >
-                    <SelectTrigger>
-                      <SelectValue
-                        placeholder={gstLoading ? "Loading GST rates…" : "Pick a GST rate"}
-                      />
+          <div className="space-y-5 px-4 pb-6">
+            {/* 1 — App & level */}
+            <section aria-labelledby="cat-section-level" className="space-y-3">
+              <h3
+                id="cat-section-level"
+                className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                App &amp; level
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>App</Label>
+                  <Select value={formApp} onValueChange={(v) => changeApp(v as CategoryApp)}>
+                    <SelectTrigger aria-label="App">
+                      <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {gstForApp(formApp).map((g) => (
-                        <SelectItem key={g.id} value={g.id}>
-                          {g.name} — {g.gstRatePct}%
+                      {appSelectOptions.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {APP_LABEL[s]}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="num text-[11px] text-muted-foreground">
-                    {formGstId && gstById.get(formGstId)
-                      ? `GST ${gstById.get(formGstId)?.gstRatePct}%`
-                      : "Mandatory — pick the slab that applies."}
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Parent category</Label>
+                  <Select
+                    value={formParentId || NO_PARENT}
+                    onValueChange={(v) => setFormParentId(v === NO_PARENT ? "" : v)}
+                  >
+                    <SelectTrigger aria-label="Parent category">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_PARENT}>None — top-level category</SelectItem>
+                      {parentOptions.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.name}
+                          {r.parentId === null ? "" : " · sub-category"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    Pick a parent to make this a sub-category of it.
                   </p>
-                  {formApp === "MAIN_APP_HEADER" ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      Main app header combines Mart + Pharma GST slabs.
+                </div>
+              </div>
+            </section>
+
+            {/* 2 — Identity */}
+            <section aria-labelledby="cat-section-identity" className="space-y-3">
+              <h3
+                id="cat-section-identity"
+                className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                Identity
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-name">Name (English)</Label>
+                  <Input
+                    id="category-name"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="e.g. Electronics"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-name-ta">Name (Tamil)</Label>
+                  <Input
+                    id="category-name-ta"
+                    lang="ta"
+                    value={formNameTa}
+                    onChange={(e) => setFormNameTa(e.target.value)}
+                    placeholder="தமிழில் மட்டும்"
+                  />
+                  {tamilFieldError(formNameTa, 120) ? (
+                    <p className="text-[11px] text-destructive">
+                      {tamilFieldError(formNameTa, 120)}
                     </p>
                   ) : null}
-                </>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="category-name">Name</Label>
-              <Input
-                id="category-name"
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="e.g. Electronics"
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-icon">Icon URL</Label>
+                  <Input
+                    id="category-icon"
+                    value={formIconUrl}
+                    onChange={(e) => setFormIconUrl(e.target.value)}
+                    placeholder="https://…"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-sort">Sort order</Label>
+                  <Input
+                    id="category-sort"
+                    value={formSortOrder}
+                    onChange={(e) => setFormSortOrder(e.target.value)}
+                    inputMode="numeric"
+                  />
+                </div>
+              </div>
+              <CategoryRailImageField
+                value={formRailImageUrl}
+                onChange={setFormRailImageUrl}
+                onBusyChange={setRailImageBusy}
               />
-            </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="category-search">Vendor search query</Label>
+                <Input
+                  id="category-search"
+                  value={formSearchQuery}
+                  onChange={(e) => setFormSearchQuery(e.target.value)}
+                  placeholder="leaf only — routes the drill-in to vendors"
+                />
+              </div>
+            </section>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="category-name-ta">Name (Tamil)</Label>
-              <Input
-                id="category-name-ta"
-                lang="ta"
-                value={formNameTa}
-                onChange={(e) => setFormNameTa(e.target.value)}
-                placeholder="தமிழில் மட்டும்"
-              />
-              {tamilFieldError(formNameTa, 120) ? (
-                <p className="text-[11px] text-destructive">{tamilFieldError(formNameTa, 120)}</p>
-              ) : null}
-            </div>
+            {/* 3 — Tax & specs */}
+            <section aria-labelledby="cat-section-tax" className="space-y-3">
+              <h3
+                id="cat-section-tax"
+                className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                Tax &amp; specs
+              </h3>
+              <div className="space-y-1.5">
+                <Label>GST rate</Label>
+                {formApp === "FOOD" ? (
+                  <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12px]">
+                    <span className="num font-medium">{FOOD_GST_PCT}%</span> — every food category
+                    is 5% (fixed).
+                  </div>
+                ) : (
+                  <>
+                    <Select
+                      value={formGstId}
+                      onValueChange={setFormGstId}
+                      disabled={gstLoading || gstRates.length === 0}
+                    >
+                      <SelectTrigger aria-label="GST rate">
+                        <SelectValue
+                          placeholder={gstLoading ? "Loading GST rates…" : "Pick a GST rate"}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {gstForApp(formApp).map((g) => (
+                          <SelectItem key={g.id} value={g.id}>
+                            {g.name} — {g.gstRatePct}%
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="num text-[11px] text-muted-foreground">
+                      {formGstId && gstById.get(formGstId)
+                        ? `GST ${gstById.get(formGstId)?.gstRatePct}%`
+                        : "Mandatory — pick the slab that applies."}
+                    </p>
+                  </>
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-units">Allowed units</Label>
+                  <Input
+                    id="category-units"
+                    value={formUnits}
+                    onChange={(e) => setFormUnits(e.target.value)}
+                    placeholder="g, kg, ml, L, Pcs, Pack"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Comma-separated. The seller&apos;s product form offers only these units.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-sizes">Pack size specs</Label>
+                  <Input
+                    id="category-sizes"
+                    value={formSizes}
+                    onChange={(e) => setFormSizes(e.target.value)}
+                    placeholder="500g, 1 kg, 6 Pcs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Comma-separated quick-pick chips. Empty lets the seller type the size.
+                  </p>
+                </div>
+              </div>
+            </section>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="category-icon">Icon URL</Label>
-              <Input
-                id="category-icon"
-                value={formIconUrl}
-                onChange={(e) => setFormIconUrl(e.target.value)}
-                placeholder="https://…"
-              />
-            </div>
+            {/* 4 — Visibility */}
+            <section aria-labelledby="cat-section-visibility" className="space-y-2">
+              <h3
+                id="cat-section-visibility"
+                className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                Visibility
+              </h3>
+              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+                <label htmlFor="category-active" className="text-[13px]">
+                  Active
+                  <span className="block text-[11px] text-muted-foreground">
+                    Hidden with its whole branch when off, without deleting anything.
+                  </span>
+                </label>
+                <Switch
+                  id="category-active"
+                  checked={formActive}
+                  onCheckedChange={setFormActive}
+                />
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+                <label htmlFor="category-home-rail" className="text-[13px]">
+                  Show on Home Rail
+                  <span className="block text-[11px] text-muted-foreground">
+                    {formApp === "FOOD"
+                      ? "Food categories never appear on the shared home rail."
+                      : "Adds this category to the shared main app header chips."}
+                  </span>
+                </label>
+                <Switch
+                  id="category-home-rail"
+                  checked={formApp === "MAIN_APP_HEADER" || formHomeRail}
+                  disabled={formApp === "FOOD" || formApp === "MAIN_APP_HEADER"}
+                  onCheckedChange={setFormHomeRail}
+                />
+              </div>
+            </section>
 
-            <CategoryRailImageField
-              value={formRailImageUrl}
-              onChange={setFormRailImageUrl}
-              onBusyChange={setRailImageBusy}
-            />
-
-            <div className="space-y-1.5">
-              <Label htmlFor="category-search">Vendor search query</Label>
-              <Input
-                id="category-search"
-                value={formSearchQuery}
-                onChange={(e) => setFormSearchQuery(e.target.value)}
-                placeholder="leaf only — routes the drill-in to vendors"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="category-sort">Sort order</Label>
-              <Input
-                id="category-sort"
-                value={formSortOrder}
-                onChange={(e) => setFormSortOrder(e.target.value)}
-                inputMode="numeric"
-              />
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-border p-3">
+            {/* 5 — Inline sub-categories */}
+            <section aria-labelledby="cat-section-children" className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-[13px] font-medium">Sub-categories</p>
+                  <h3
+                    id="cat-section-children"
+                    className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    Sub-categories
+                  </h3>
                   <p className="text-[11px] text-muted-foreground">
-                    Each one appears inside this category&apos;s drill-in. Name, Tamil name and GST
-                    rate are all mandatory.
+                    Each appears inside this category&apos;s drill-in. Name, Tamil name and GST
+                    rate are mandatory.
                     {formApp === "MAIN_APP_HEADER"
                       ? " Main app header combines Mart + Pharma GST slabs."
                       : ""}
@@ -1178,7 +1638,9 @@ export function CategoriesPage() {
                 </Button>
               </div>
               {formSubs.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No sub-categories yet.</p>
+                <p className="rounded-lg border border-dashed border-border px-3 py-3 text-[12px] text-muted-foreground">
+                  No sub-categories yet.
+                </p>
               ) : (
                 <div className="space-y-3">
                   {formSubs.map((sub) => {
@@ -1198,100 +1660,100 @@ export function CategoriesPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="text-destructive"
+                            className="text-destructive hover:text-destructive"
                             onClick={() => removeSub(sub.key)}
                             aria-label={`Remove ${sub.name || "sub-category"}`}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
                         </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor={`${sub.key}-name-ta`}>Name (Tamil)</Label>
-                          <Input
-                            id={`${sub.key}-name-ta`}
-                            lang="ta"
-                            value={sub.nameTa}
-                            onChange={(e) => updateSub(sub.key, { nameTa: e.target.value })}
-                            placeholder="தமிழில் மட்டும்"
-                          />
-                          {nameTaError ? (
-                            <p className="text-[11px] text-destructive">{nameTaError}</p>
-                          ) : null}
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`${sub.key}-name-ta`}>Name (Tamil)</Label>
+                            <Input
+                              id={`${sub.key}-name-ta`}
+                              lang="ta"
+                              value={sub.nameTa}
+                              onChange={(e) => updateSub(sub.key, { nameTa: e.target.value })}
+                              placeholder="தமிழில் மட்டும்"
+                            />
+                            {nameTaError ? (
+                              <p className="text-[11px] text-destructive">{nameTaError}</p>
+                            ) : null}
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor={formApp === "FOOD" ? undefined : `${sub.key}-gst`}>
+                              GST rate
+                            </Label>
+                            {formApp === "FOOD" ? (
+                              <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-[12px]">
+                                <span className="num font-medium">{FOOD_GST_PCT}%</span> (fixed)
+                              </div>
+                            ) : (
+                              <Select
+                                value={sub.gstRateCategoryId}
+                                onValueChange={(v) =>
+                                  updateSub(sub.key, { gstRateCategoryId: v })
+                                }
+                              >
+                                <SelectTrigger id={`${sub.key}-gst`} aria-label="GST rate">
+                                  <SelectValue placeholder="GST rate" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {gstForApp(formApp).map((g) => (
+                                    <SelectItem key={g.id} value={g.id}>
+                                      {g.name} — {g.gstRatePct}%
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`${sub.key}-units`}>Allowed units</Label>
+                            <Input
+                              id={`${sub.key}-units`}
+                              value={sub.units}
+                              onChange={(e) => updateSub(sub.key, { units: e.target.value })}
+                              placeholder="g, kg, ml, L, Pcs, Pack"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor={`${sub.key}-sizes`}>Pack size specs</Label>
+                            <Input
+                              id={`${sub.key}-sizes`}
+                              value={sub.sizes}
+                              onChange={(e) => updateSub(sub.key, { sizes: e.target.value })}
+                              placeholder="500g, 1 kg, 6 Pcs"
+                            />
+                          </div>
                         </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor={`${sub.key}-units`}>Allowed units</Label>
-                          <Input
-                            id={`${sub.key}-units`}
-                            value={sub.units}
-                            onChange={(e) => updateSub(sub.key, { units: e.target.value })}
-                            placeholder="g, kg, ml, L, Pcs, Pack"
+                        <div className="flex items-center justify-between rounded-md bg-muted/40 px-2.5 py-1.5">
+                          <label
+                            htmlFor={`${sub.key}-active`}
+                            className="text-[12px] text-muted-foreground"
+                          >
+                            Active
+                          </label>
+                          <Switch
+                            id={`${sub.key}-active`}
+                            checked={sub.isActive}
+                            onCheckedChange={(v) => updateSub(sub.key, { isActive: v })}
+                            aria-label={`${sub.isActive ? "Deactivate" : "Activate"} ${sub.name || "sub-category"}`}
                           />
-                          <p className="text-[11px] text-muted-foreground">
-                            Comma-separated. The seller&apos;s product form offers only these units
-                            for this sub-category.
-                          </p>
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor={`${sub.key}-sizes`}>Quick-pick pack sizes</Label>
-                          <Input
-                            id={`${sub.key}-sizes`}
-                            value={sub.sizes}
-                            onChange={(e) => updateSub(sub.key, { sizes: e.target.value })}
-                            placeholder="500g, 1 kg, 6 Pcs"
-                          />
-                          <p className="text-[11px] text-muted-foreground">
-                            Comma-separated chips shown beside the quantity box. Leave empty to let
-                            the seller type the size.
-                          </p>
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor={formApp === "FOOD" ? undefined : `${sub.key}-gst`}>
-                            GST rate
-                          </Label>
-                          {formApp === "FOOD" ? (
-                            <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-[12px]">
-                              <span className="num font-medium">{FOOD_GST_PCT}%</span> (fixed)
-                            </div>
-                          ) : (
-                            <Select
-                              value={sub.gstRateCategoryId}
-                              onValueChange={(v) => updateSub(sub.key, { gstRateCategoryId: v })}
-                            >
-                              <SelectTrigger id={`${sub.key}-gst`}>
-                                <SelectValue placeholder="GST rate" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {gstForApp(formApp).map((g) => (
-                                  <SelectItem key={g.id} value={g.id}>
-                                    {g.name} — {g.gstRatePct}%
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
               )}
-            </div>
+            </section>
 
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-              <label htmlFor="category-active" className="text-[13px]">
-                Active
-                <span className="block text-[11px] text-muted-foreground">
-                  Hidden when off, without deleting it.
-                </span>
-              </label>
-              <Switch id="category-active" checked={formActive} onCheckedChange={setFormActive} />
-            </div>
-
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 border-t border-border pt-4">
               <Button variant="outline" onClick={closeSheet}>
                 Cancel
               </Button>
-              <Button disabled={busy} onClick={() => void save()}>
+              <Button disabled={busy || railImageBusy} onClick={() => void save()}>
                 {busy ? "Saving..." : editing ? "Save changes" : "Create category"}
               </Button>
             </div>

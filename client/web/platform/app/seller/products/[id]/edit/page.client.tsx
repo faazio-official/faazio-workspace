@@ -23,10 +23,21 @@ import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/Ava
 import { useCategoryTree, useSellerScope } from "@/lib/api/hooks";
 import { packTypeForNetUnit } from "@/lib/productOptions";
 import { tamilFieldError } from "@/lib/tamil";
+import { cn } from "@/lib/utils";
 import { formatDate, parseRupeesToPaisa } from "@/lib/format";
 import type { NetUnit, Sector } from "@/data/types";
 
 const RETURNED = new Set<SellerProductRow["status"]>(["CHANGES_REQUESTED", "REJECTED", "DRAFT"]);
+
+/** Review state shown next to the title, so a seller knows where the listing stands at a glance. */
+const STATUS_CHIP: Record<SellerProductRow["status"], { label: string; className: string }> = {
+  DRAFT: { label: "Draft", className: "bg-muted text-muted-foreground" },
+  PENDING_REVIEW: { label: "Under review", className: "bg-info-soft text-info" },
+  CHANGES_REQUESTED: { label: "Changes requested", className: "bg-warning-soft text-warning" },
+  ACTIVE: { label: "Live", className: "bg-success-soft text-success" },
+  REJECTED: { label: "Rejected", className: "bg-warning-soft text-warning" },
+  DELISTED: { label: "Delisted", className: "bg-muted text-muted-foreground" },
+};
 
 function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
   return packs.map((p) => ({
@@ -257,19 +268,36 @@ export default function EditProduct() {
       <PageHeader
         title="Edit product"
         description={[product.name, `${packs.length} pack${packs.length === 1 ? "" : "s"}`].join(" · ")}
+        actions={
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold",
+              STATUS_CHIP[product.status].className,
+            )}
+          >
+            {STATUS_CHIP[product.status].label}
+          </span>
+        }
       />
 
-      {returned && product.reviewReason?.trim() ? (
-        <div className="rounded-xl border border-brand/30 bg-brand-soft p-4">
-          <p className="flex items-center gap-1.5 text-sm font-bold text-brand">
-            <AlertTriangle className="size-4" />
-            {product.status === "REJECTED" ? "This listing was rejected" : "Changes requested"}
-          </p>
-          <p className="mt-1 text-sm text-brand">{product.reviewReason}</p>
-          <p className="mt-2 text-[11px] text-brand/80">
-            Fix the points above, then use “Save &amp; resubmit for review”.
-          </p>
-        </div>
+      {product.reviewReason?.trim() ? (
+        <section
+          aria-label="Review feedback"
+          className="flex gap-3 rounded-xl border border-warning/30 bg-warning-soft p-4"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-foreground">
+              {product.status === "REJECTED" ? "This listing was rejected" : "Changes requested by review"}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+              {product.reviewReason}
+            </p>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Fix the points above, then use “Save &amp; resubmit for review”.
+            </p>
+          </div>
+        </section>
       ) : null}
 
       <SectionCard title="Product details">

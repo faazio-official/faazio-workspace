@@ -703,6 +703,10 @@ the real customer name/phone. Either way the board reflects real gateway rows.
 - **Media** — `src/lib/media/productImages.ts` uploads through the gateway media registry to
   Cloudflare R2 and stores an `r2:<key>` reference, resolving it to the CDN origin at render.
   Without a configured gateway it falls back to a data URL for local development.
+  An `r2:<key>` value is never a browser-loadable URL: every render site goes through
+  `resolveImage`/`productImage` (falling back to the product emoji or an `ImageOff` icon), and the
+  seller console reads (`/seller/products`, `/seller/pricing`, `/seller/inventory`) receive an
+  already-resolved `imageUrl` with the raw `imageKey` kept for the edit round-trip.
 - **Seller photos are locked to 1:1 and WebP** — a pick or drop in `ImageUploader`
   (`seller/products/new`, `seller/products/[id]/edit`) or the inline dish uploader
   (`app/seller/menus/page.client.tsx`) opens `src/components/media/SquareImageCropModal.tsx`

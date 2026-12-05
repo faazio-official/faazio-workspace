@@ -244,35 +244,42 @@ func (r *Repo) List(ctx context.Context, opts ListOptions) ([]Category, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("categories: database not configured")
 	}
+	// A deactivated parent hides its whole subtree from every active-only read (customer app, rail,
+	// seller dropdowns) without touching the children's own is_active flag, so re-enabling the parent
+	// brings back exactly the children that were individually active.
 	rows, err := r.pool.Query(ctx, rowSelect+`
 		  from taxonomy.categories
-		 where ($1 = '' or app::text = $1)
-		   and ($2::text is null or parent_id = $2)
-		   and (not $3 or (parent_id is null))
-		   and (not $4 or is_active)
+		  left join taxonomy.categories parent on parent.id = taxonomy.categories.parent_id
+		 where ($1 = '' or taxonomy.categories.app::text = $1)
+		   and ($2::text is null or taxonomy.categories.parent_id = $2)
+		   and (not $3 or (taxonomy.categories.parent_id is null))
+		   and (not $4 or (taxonomy.categories.is_active
+		                   and (taxonomy.categories.parent_id is null or parent.is_active)))
 		   and ($5::text = '' or exists (
 		         select 1 from taxonomy.category_headers h
 		          where h.category_id = taxonomy.categories.id and h.header = $5))
-		   and (not $6 or (((show_on_home_rail or exists (
+		   and (not $6 or (((taxonomy.categories.show_on_home_rail or exists (
 		         select 1 from taxonomy.category_headers h
 		          where h.category_id = taxonomy.categories.id
 		            and h.header = 'MAIN_APP_HEADER'))
 		         -- The 0166 MART roots are the mart home grid itself: a portal edit that clears their
 		         -- rail flag must not silently empty the customer Mart category grid.
-		         or (app::text = 'MART' and parent_id is null))
-		         and app::text <> 'FOOD'
+		         or (taxonomy.categories.app::text = 'MART' and taxonomy.categories.parent_id is null))
+		         and taxonomy.categories.app::text <> 'FOOD'
 		         -- A header-only sub-category is reached through its parent's drill-in, never as a
 		         -- sibling chip on the rail.
-		         and not (app::text = 'MAIN_APP_HEADER' and parent_id is not null)))
+		         and not (taxonomy.categories.app::text = 'MAIN_APP_HEADER'
+		                  and taxonomy.categories.parent_id is not null)))
 		   and (case when $7 then
-		         deleted_at is not null
+		         taxonomy.categories.deleted_at is not null
 		         -- Only the root of each trashed subtree is listed (its parent is live or null), so a
 		         -- restore/purge always acts on one coherent subtree and bulk selection never overlaps.
 		         and not exists (
 		               select 1 from taxonomy.categories p
 		                where p.id = taxonomy.categories.parent_id and p.deleted_at is not null)
-		        else deleted_at is null end)
-		 order by app, sort_order, lower(name)`,
+		        else taxonomy.categories.deleted_at is null end)
+		 order by taxonomy.categories.app, taxonomy.categories.sort_order,
+		          lower(taxonomy.categories.name)`,
 		opts.App, opts.ParentID, opts.TopLevel, opts.ActiveOnly, opts.Header, opts.HomeRailOnly,
 		opts.Trash)
 	if err != nil {
@@ -324,6 +331,11 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 	if id == "" {
 		id = "cat-" + shortID()
 	}
+	// The portal always sends parentId; "" is its explicit "top-level category" pick.
+	parentID := in.ParentID
+	if parentID != nil && strings.TrimSpace(*parentID) == "" {
+		parentID = nil
+	}
 	active := true
 	if in.IsActive != nil {
 		active = *in.IsActive
@@ -346,7 +358,7 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 		   show_on_home_rail, sort_order, created_by, updated_by, name_ta)
 		values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)`,
 		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
-		in.ParentID, nullStr(in.SearchQuery), active, showOnRail, in.SortOrder, actor,
+		parentID, nullStr(in.SearchQuery), active, showOnRail, in.SortOrder, actor,
 		strings.TrimSpace(in.NameTA)); err != nil {
 		if isUniqueViolation(err) {
 			return Category{}, ErrDuplicate
@@ -398,8 +410,11 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 	// A nil ParentID on update means "unchanged" — the portal no longer edits the parent, so a plain
 	// name/GST edit must never detach an existing child into a top-level row.
 	parentID := in.ParentID
-	if parentID == nil {
+	switch {
+	case parentID == nil:
 		parentID = existing.ParentID
+	case strings.TrimSpace(*parentID) == "":
+		parentID = nil
 	}
 	// An explicit HeaderLabels list wins; the legacy rail flag only participates when the caller set
 	// it explicitly, or when neither field was sent ("unchanged").
@@ -538,9 +553,12 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			id = "cat-" + shortID()
 		}
 		slug := slugify(name)
-		active := true
+		// is_active: an explicit pick wins. Nil means "unchanged" for a child that already exists, so
+		// re-saving a parent (whose payload may omit the flag) never re-activates a child the admin
+		// switched off. A brand-new child starts active.
+		var active *bool
 		if sub.IsActive != nil {
-			active = *sub.IsActive
+			active = sub.IsActive
 		}
 		// An inline child is reached through its parent's drill-in, not as its own rail chip, so it
 		// carries only its primary app label and never mirrors onto show_on_home_rail.
@@ -549,7 +567,7 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			insert into taxonomy.categories
 			  (id, app, name, slug, icon_url, parent_id, search_query, is_active,
 			   show_on_home_rail, sort_order, created_by, updated_by, name_ta)
-			values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8,
+			values ($1, $2::app_brand, $3, $4, $5, $6, $7, coalesce($8::boolean, true),
 			        false, $9, $10, $10, $11)
 			on conflict (id) do update
 			  set app = excluded.app,
@@ -558,7 +576,9 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			      icon_url = excluded.icon_url,
 			      parent_id = excluded.parent_id,
 			      search_query = excluded.search_query,
-			      is_active = excluded.is_active,
+			      is_active = case when $8::boolean is null
+			                       then taxonomy.categories.is_active
+			                       else excluded.is_active end,
 			      sort_order = excluded.sort_order,
 			      updated_by = excluded.updated_by,
 			      name_ta = excluded.name_ta,

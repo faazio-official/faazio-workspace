@@ -1,11 +1,13 @@
 "use client";
 import { useMemo, useState } from "react";
+import { ImageOff } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Card, EmptyState } from "@/components/sellers/kit";
 import { formatINR, formatDateTime, parseRupeesToPaisa } from "@/lib/format";
 import { upsertPrice } from "@/lib/api";
 import { useAuditLogs, usePortalLoading, useProducts, useSellerScope } from "@/lib/api/hooks";
 import { cn } from "@/lib/utils";
+import { productImage } from "@/lib/media/productImages";
 
 function SellerPricing() {
   const { sellerId, storeId } = useSellerScope();
@@ -77,18 +79,17 @@ function SellerPricing() {
             const pricePaisa = parseRupeesToPaisa(draft.price);
             const validPrice = Number.isInteger(pricePaisa) && pricePaisa > 0;
             const ratio = median ? (pricePaisa / median) * 100 : 100;
+            const image = productImage(product);
             return (
               <Card key={product.productId}>
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-lg">
-                    {product.imageUrl ? (
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
+                    {image ? (
+                      <img src={image} alt={product.name} className="h-full w-full object-cover" />
+                    ) : product.emoji ? (
                       product.emoji
+                    ) : (
+                      <ImageOff className="h-4 w-4 text-muted-foreground" />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -150,7 +151,9 @@ function SellerPricing() {
 
         <div className="rounded-2xl border border-border bg-card p-4">
           <p className="text-sm font-bold">Price change history</p>
-          <p className="mb-2 text-[10px] text-muted-foreground">Written to the audit log on every save.</p>
+          <p className="mb-2 text-[10px] text-muted-foreground">
+            Written to the audit log on every save.
+          </p>
           {logs.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">
               No price changes yet — saved edits appear here with before and after values.

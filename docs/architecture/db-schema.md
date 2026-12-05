@@ -1875,7 +1875,9 @@ asset via `imageKey` or `imageAssetId` — `PUT /seller/products/{id}` (catalog)
 `nullif(image_key,'')` and decorate to the configured media base (`${R2_CDN_BASE}/{key}`, or
 `${PUBLIC_BASE_URL}/assets/{key}` when no CDN), so `image`/`coverImage`/menu `image` are always
 displayable (legacy text URL is the fallback; with neither base set the key is ignored and the legacy
-URL is used). Rx images prefer the R2 private bucket,
+URL is used). The seller console projection (`scanSellerProduct`/`scanSellerProducts`) does the same
+for `imageUrl` when the stored `image_url` is empty, while `imageKey` stays the raw key so the edit
+form can send it back on update. Rx images prefer the R2 private bucket,
 falling back to Supabase Storage when R2 is unset (`internal/pharma/storage.go`). Cache:
 `media:asset:{id}` 24 h (caching doc §5/§8).
 

@@ -862,11 +862,11 @@ type SellerProduct struct {
 	IsPrescription bool     `json:"isPrescription"`
 	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock). The
 	// numeric stock counts it replaced are gone (0187).
-	InStock   bool   `json:"inStock"`
+	InStock bool `json:"inStock"`
 	// AvailabilitySlots are the item's IST selling windows (0195); empty inherits the store window.
 	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
-	Available bool   `json:"available"`
-	Eta       string `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
+	Available         bool                  `json:"available"`
+	Eta               string                `json:"eta,omitempty"` // free-text ETA carried from inventory.stock
 	// BatchNo/ExpiryDate are the regulated/perishable lot (0123). Empty when the SKU carries none;
 	// a past expiry makes Available false on every read.
 	BatchNo    string `json:"batchNo,omitempty"`
@@ -940,7 +940,7 @@ func (r *Repo) SellerProducts(ctx context.Context, sellerID, district, status st
 		return nil, err
 	}
 	defer rows.Close()
-	return scanSellerProducts(rows)
+	return scanSellerProducts(rows, r.cdnBase)
 }
 
 // SetProductStatus transitions a product's status. The write is scoped to the caller's seller_id or
@@ -1931,7 +1931,7 @@ func (r *Repo) DeletedProducts(ctx context.Context, sellerID, district string) (
 	defer rows.Close()
 	out := []SellerProduct{}
 	for rows.Next() {
-		p, err := scanSellerProduct(rows)
+		p, err := scanSellerProduct(rows, r.cdnBase)
 		if err != nil {
 			return nil, err
 		}
@@ -2055,7 +2055,7 @@ func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district s
 		       ($3 <> '' and exists (
 		          select 1 from sellers.sellers se
 		           where se.seller_id = st.seller_id and se.district_code = $3)) or
-		       ($2 = '' and $3 = ''))`, id, sellerID, district))
+		       ($2 = '' and $3 = ''))`, id, sellerID, district), r.cdnBase)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, nil
@@ -2072,7 +2072,7 @@ func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district s
 	if err != nil {
 		return nil, false, err
 	}
-	siblings, err := scanSellerProducts(rows)
+	siblings, err := scanSellerProducts(rows, r.cdnBase)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2085,7 +2085,7 @@ func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district s
 }
 
 func (r *Repo) sellerProductByID(ctx context.Context, id string) (SellerProduct, bool, error) {
-	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id))
+	p, err := scanSellerProduct(r.pool.QueryRow(ctx, sellerProductSelect+` where p.id = $1`, id), r.cdnBase)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerProduct{}, false, nil
@@ -2114,7 +2114,7 @@ func trimPtr(v *string) *string {
 
 type sellerProductScanner interface{ Scan(dest ...any) error }
 
-func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
+func scanSellerProduct(row sellerProductScanner, cdnBase string) (SellerProduct, error) {
 	var (
 		p         SellerProduct
 		updatedAt time.Time
@@ -2157,6 +2157,12 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 	if mrpPaisa != nil {
 		p.Mrp = *mrpPaisa / 100
 	}
+	// The stored row keeps image_key as the source of truth; only the response projection becomes a
+	// displayable URL, so <img src> never receives a bare `r2:`/storage key. ImageKey stays intact for
+	// the edit round-trip (the portal sends it back on update).
+	if p.ImageURL == "" && p.ImageKey != "" && cdnBase != "" {
+		p.ImageURL = cdnBase + "/" + p.ImageKey
+	}
 	p.Price /= 100
 	p.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	if deletedAt != nil {
@@ -2169,10 +2175,10 @@ func scanSellerProduct(row sellerProductScanner) (SellerProduct, error) {
 // productTrashWindow is how long a soft-deleted listing stays restorable before it is purged.
 const productTrashWindow = 7 * 24 * time.Hour
 
-func scanSellerProducts(rows pgx.Rows) ([]SellerProduct, error) {
+func scanSellerProducts(rows pgx.Rows, cdnBase string) ([]SellerProduct, error) {
 	out := []SellerProduct{}
 	for rows.Next() {
-		p, err := scanSellerProduct(rows)
+		p, err := scanSellerProduct(rows, cdnBase)
 		if err != nil {
 			return nil, err
 		}

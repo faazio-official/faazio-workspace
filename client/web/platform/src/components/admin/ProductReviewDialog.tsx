@@ -24,7 +24,7 @@ import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/
 import {
   fetchProductDetail,
   saveProductDetail,
-  setProductStatus,
+  setProductStatusNow,
   type SellerProductRow,
 } from "@/lib/api";
 import { useCategoryTree } from "@/lib/api/hooks";
@@ -207,7 +207,9 @@ export function ProductReviewDialog({
           : {}),
         options,
       });
-      setProductStatus(saved.id, decision, decision === "ACTIVE" ? undefined : reason.trim());
+      // The decision is what notifies the seller, so it is awaited: only a persisted status change
+      // may report success, otherwise the seller never hears about the request.
+      await setProductStatusNow(saved.id, decision, decision === "ACTIVE" ? undefined : reason.trim());
       toast.success(
         decision === "ACTIVE"
           ? "Listing approved"

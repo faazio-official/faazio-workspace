@@ -709,6 +709,10 @@ export interface CategoryInput {
   showOnHomeRail?: boolean;
   /** Replaces the curated header lists; the primary `app` label is always added server-side. */
   headerLabels?: CategoryHeader[];
+  /** Net units this node may be sold in (0186). An empty list clears the stored vocabulary. */
+  allowedUnits?: string[];
+  /** Quick-pick size chips for this node (0186). An empty list clears them. */
+  packSizeSpecs?: string[];
   /** Mandatory GST slab pick (except FOOD, which the gateway pins to 5%). */
   gstRateCategoryId?: string;
   /** Display-only; the gateway always copies the slab's own percentage. */
@@ -1484,25 +1488,45 @@ export async function purgeDeletedProduct(productId: string): Promise<void> {
   await remote.delete(`/seller/products/${encodeURIComponent(productId)}/permanent`);
 }
 
-export function setProductStatus(productId: string, status: ProductStatus, reason?: string): void {
+/**
+ * Applies a moderation decision and resolves only once the gateway has persisted it. A review
+ * decision is the moment the seller is notified (`PRODUCT_CHANGES_REQUESTED` etc.), so callers must
+ * not report success before this settles — a rejected write has to surface as a failure.
+ */
+export async function setProductStatusNow(
+  productId: string,
+  status: ProductStatus,
+  reason?: string,
+): Promise<void> {
   const before = getProduct(productId);
   const note = (reason ?? "").trim();
   // REJECTED and CHANGES_REQUESTED both carry the reviewer's note back to the seller.
   const reviewReason = status === "REJECTED" || status === "CHANGES_REQUESTED" ? note : "";
   patchProductLocal(productId, { status, reviewReason });
-  pushWrite(
-    `Product ${status}`,
-    "put",
-    `/seller/products/${encodeURIComponent(productId)}/status`,
-    reviewReason ? { status, reason: reviewReason } : { status },
-    () => restoreProductSnapshot(before),
-  );
+  try {
+    await writeAwaited(
+      "put",
+      `/seller/products/${encodeURIComponent(productId)}/status`,
+      reviewReason ? { status, reason: reviewReason } : { status },
+    );
+  } catch (err) {
+    restoreProductSnapshot(before);
+    throw err;
+  }
   audit({
     action: `PRODUCT_${status}`,
     entity: "catalog.products",
     entityId: productId,
     before: before && { status: before.status },
     after: { status, reason: note },
+  });
+}
+
+export function setProductStatus(productId: string, status: ProductStatus, reason?: string): void {
+  void setProductStatusNow(productId, status, reason).catch((err: unknown) => {
+    const description =
+      err instanceof Error && err.message ? err.message : "The server rejected the change.";
+    toast.error(`Product ${status} failed`, { description });
   });
 }
 

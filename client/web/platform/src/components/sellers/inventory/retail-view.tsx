@@ -5,13 +5,14 @@
 // sectors share no state or payloads.
 import Link from "next/link";
 import { useState } from "react";
-import { BookOpen, Search, SlidersHorizontal } from "lucide-react";
+import { BookOpen, ImageOff, Search, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { OrdersTopBar } from "@/components/sellers/shells";
 import { EmptyState, RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
 import { updateStock } from "@/lib/api";
 import { useStock } from "@/lib/api/hooks";
 import { formatINR } from "@/lib/format";
+import { productImage } from "@/lib/media/productImages";
 import { cn } from "@/lib/utils";
 import type { Sector } from "@/data/types";
 
@@ -264,7 +265,10 @@ export function RetailStockInventoryView({
       <div className="bg-info-gradient px-4 pb-2 pt-3">
         <div className="flex items-center justify-between rounded-xl bg-info-soft px-3 py-2.5 text-xs">
           <span>Want to edit your catalog or items?</span>
-          <Link href="/seller/products" className="rounded-lg bg-card px-3 py-1 font-semibold text-info">
+          <Link
+            href="/seller/products"
+            className="rounded-lg bg-card px-3 py-1 font-semibold text-info"
+          >
             Edit now
           </Link>
         </div>
@@ -304,90 +308,115 @@ export function RetailStockInventoryView({
 
       <div className="px-4 pb-16">
         {grouped.map((g) => (
-          <section key={g.category} id={`inv-${g.category}`} className="border-b border-border py-3">
+          <section
+            key={g.category}
+            id={`inv-${g.category}`}
+            className="border-b border-border py-3"
+          >
             <div className="flex items-center justify-between">
               <div>
                 <p className="font-bold">
-                  {g.category} <span className="ml-1 rounded bg-muted px-1.5 text-[10px]">{g.items.length}</span>
+                  {g.category}{" "}
+                  <span className="ml-1 rounded bg-muted px-1.5 text-[10px]">{g.items.length}</span>
                 </p>
                 <p className="text-[10px] text-muted-foreground">
-                  {g.out > 0 ? `${g.out} of ${g.items.length} items are out of stock` : "All items in stock"}
+                  {g.out > 0
+                    ? `${g.out} of ${g.items.length} items are out of stock`
+                    : "All items in stock"}
                 </p>
               </div>
             </div>
             <div className="mt-2">
-              {g.items.map((r) => (
-                <div key={r.productId} className="flex items-center gap-3 py-2.5">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg">
-                    {r.product.imageUrl ? (
-                      <img
-                        src={r.product.imageUrl}
-                        alt={r.product.name}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      r.product.emoji
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <p className="min-w-0 truncate text-sm">{r.product.name}</p>
-                      <StockPill inStock={usable(r)} />
-                      {sector === "PHARMA" && r.product.isPrescription && (
-                        <span className="shrink-0 rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-info">
-                          Rx
-                        </span>
+              {g.items.map((r) => {
+                const image = productImage(r.product);
+                return (
+                  <div key={r.productId} className="flex items-center gap-3 py-2.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg">
+                      {image ? (
+                        <img
+                          src={image}
+                          alt={r.product.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : r.product.emoji ? (
+                        r.product.emoji
+                      ) : (
+                        <ImageOff className="h-4 w-4 text-muted-foreground" />
                       )}
                     </div>
-                    <p className={cn("text-[10px]", usable(r) ? "text-muted-foreground" : "text-brand")}>
-                      {stockLabel(usable(r), r.etaMinutes)} · {formatINR(r.product.pricePaisa)}
-                    </p>
-                    {(r.batchNo || r.expiryDate) && (
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <p className="min-w-0 truncate text-sm">{r.product.name}</p>
+                        <StockPill inStock={usable(r)} />
+                        {sector === "PHARMA" && r.product.isPrescription && (
+                          <span className="shrink-0 rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-info">
+                            Rx
+                          </span>
+                        )}
+                      </div>
                       <p
                         className={cn(
                           "text-[10px]",
-                          isExpired(r.expiryDate) ? "font-semibold text-brand" : "text-muted-foreground",
+                          usable(r) ? "text-muted-foreground" : "text-brand",
                         )}
                       >
-                        {r.batchNo ? `Batch ${r.batchNo}` : "No batch"}
-                        {r.expiryDate ? ` · Exp ${r.expiryDate}` : ""}
-                        {isExpired(r.expiryDate) ? " · expired" : ""}
+                        {stockLabel(usable(r), r.etaMinutes)} · {formatINR(r.product.pricePaisa)}
                       </p>
-                    )}
-                  </div>
-                  <button
-                    aria-label={`Batch and expiry for ${r.product.name}`}
-                    onClick={() =>
-                      setLot({
-                        productId: r.productId,
-                        name: r.product.name,
-                        batchNo: r.batchNo ?? "",
-                        expiryDate: r.expiryDate ?? "",
-                      })
-                    }
-                    className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
-                  >
-                    Lot
-                  </button>
-                  <Toggle
-                    label={r.product.name}
-                    checked={usable(r)}
-                    onChange={(v) => {
-                      if (v) {
-                        updateStock(r.productId, true, restockEtaValue);
-                        toast.success(`${r.product.name} is back in stock`);
-                      } else {
-                        setOos({ productId: r.productId, name: r.product.name });
+                      {(r.batchNo || r.expiryDate) && (
+                        <p
+                          className={cn(
+                            "text-[10px]",
+                            isExpired(r.expiryDate)
+                              ? "font-semibold text-brand"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {r.batchNo ? `Batch ${r.batchNo}` : "No batch"}
+                          {r.expiryDate ? ` · Exp ${r.expiryDate}` : ""}
+                          {isExpired(r.expiryDate) ? " · expired" : ""}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      aria-label={`Batch and expiry for ${r.product.name}`}
+                      onClick={() =>
+                        setLot({
+                          productId: r.productId,
+                          name: r.product.name,
+                          batchNo: r.batchNo ?? "",
+                          expiryDate: r.expiryDate ?? "",
+                        })
                       }
-                    }}
-                  />
-                </div>
-              ))}
+                      className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
+                    >
+                      Lot
+                    </button>
+                    <Toggle
+                      label={r.product.name}
+                      checked={usable(r)}
+                      onChange={(v) => {
+                        if (v) {
+                          updateStock(r.productId, true, restockEtaValue);
+                          toast.success(`${r.product.name} is back in stock`);
+                        } else {
+                          setOos({ productId: r.productId, name: r.product.name });
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </section>
         ))}
         {grouped.length === 0 && (
-          <EmptyState text={rows.length === 0 ? "No stock rows yet — add a product first" : "No items match your search"} />
+          <EmptyState
+            text={
+              rows.length === 0
+                ? "No stock rows yet — add a product first"
+                : "No items match your search"
+            }
+          />
         )}
       </div>
 
@@ -396,7 +425,8 @@ export function RetailStockInventoryView({
           onClick={() => setJump(true)}
           className="fixed bottom-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+1.5rem+env(safe-area-inset-bottom))] right-4 z-30 flex items-center gap-1 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-semibold shadow-md md:right-6"
         >
-          <BookOpen className="h-3.5 w-3.5" />Jump
+          <BookOpen className="h-3.5 w-3.5" />
+          Jump
         </button>
       )}
 

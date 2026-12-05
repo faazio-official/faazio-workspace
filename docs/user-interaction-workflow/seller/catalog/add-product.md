@@ -116,17 +116,23 @@
 - **Steps:** district admin opens `Listing queue` → Approve (one tap), Request changes, or Reject
   (dialog + required reason, ≤ 500 chars). Reject is terminal for that draft; Request changes keeps
   the listing the seller's to edit.
-- **State:** the portal optimistically updates the product row; a failed write rolls back the row
-  and shows a toast.
+- **State:** the review dialog applies the decision through the awaited `setProductStatusNow`, so the
+  success toast (`Changes requested` / `Rejected`) only appears once the gateway persisted the status
+  change and enqueued the seller notification; a failed write rolls the row back and surfaces the
+  error instead of a false success.
 - **Data path:** `PUT /seller/products/{id}/status` with `{ status, reason }` → `catalog.products`
   (`status`, `review_reason`; `review_reason` is set for `REJECTED` and `CHANGES_REQUESTED` and
   cleared on `ACTIVE`/`DELISTED`). Admin scope is seller/district-strict (`0057`, no state fallback).
 - **Seller feedback:** a `REJECTED` or `CHANGES_REQUESTED` product shows the admin's note on the
-  seller product list and the edit screen. Saving a `CHANGES_REQUESTED` listing resubmits it to
-  `PENDING_REVIEW` in the same save, so the corrected draft never sits invisible. Approve/reject
-  also enqueues a `PRODUCT_APPROVED` / `PRODUCT_REJECTED` notification for the owning seller portal
-  via `contracts.Notifier.EnqueueSeller`, surfaced at `/seller/notifications` and deep-linked to the
-  edit screen (see [`../web-portal/notifications.md`](../web-portal/notifications.md)).
+  seller product list and the edit screen — the edit header carries a status chip
+  (Under review / Changes requested / Live / Rejected) and the note renders as a warning callout
+  whenever `review_reason` is present. Saving a `CHANGES_REQUESTED` listing resubmits it to
+  `PENDING_REVIEW` in the same save, so the corrected draft never sits invisible. Approve/reject/
+  request-changes also enqueues a `PRODUCT_APPROVED` / `PRODUCT_CHANGES_REQUESTED` /
+  `PRODUCT_REJECTED` notification for the owning seller portal via `contracts.Notifier.EnqueueSeller`,
+  surfaced at `/seller/notifications` and deep-linked to the edit screen
+  (see [`../web-portal/notifications.md`](../web-portal/notifications.md)); an enqueue failure is
+  logged with the product and store ids so a lost seller notification is visible to ops.
 - **Success / error:** status + reason persist and the cache keys are purged; a missing reason on
   `REJECTED` or `CHANGES_REQUESTED`, or one over 500 bytes, is rejected with `400`. **Empty:** the
   queue shows the "Queue is clear" state.

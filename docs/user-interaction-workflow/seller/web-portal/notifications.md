@@ -13,10 +13,15 @@
    unread count.
 3. Tapping a row calls `POST /notifications/{id}/read` and deep-links to the described surface.
    The row payload's `data.deepLink` is used when present (internal paths only), otherwise a
-   `kind` map links the row (`PRODUCT_APPROVED`/`PRODUCT_REJECTED`/`PRODUCT_CHANGES_REQUESTED` →
-   `/seller/products`,
-   `SELLER_ORDER_NEW` → `/seller/orders`, `RX_READY` → `/seller/prescriptions`).
-4. "Mark all read" calls `POST /notifications/read-all` and is disabled when nothing is unread.
+   `kind` map links the row (`SELLER_ORDER_NEW` → `/seller/orders`, `RX_READY` →
+   `/seller/prescriptions`). Product kinds (`PRODUCT_APPROVED` / `PRODUCT_CHANGES_REQUESTED` /
+   `PRODUCT_REJECTED` / `PRODUCT_SUBMITTED`) resolve `data.productId` to
+   `/seller/products/{id}/edit`, so a change request always opens the form to fix — including rows
+   written before the payload carried `deepLink`.
+4. Each row gets a kind icon (warning tint for changes requested / rejected, success for approved),
+   a relative timestamp, and a soft info tint while unread; the list re-reads the inbox on
+   `visibilitychange` so a decision that landed while the tab was hidden is already shown.
+5. "Mark all read" calls `POST /notifications/read-all` and is disabled when nothing is unread.
 
 ## Product moderation notifications
 

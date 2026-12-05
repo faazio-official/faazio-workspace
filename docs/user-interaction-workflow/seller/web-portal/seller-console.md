@@ -147,8 +147,15 @@ defaults** and **Compliance defaults** blocks are removed (`0155`/`0156`).
 
 **Per-item selling windows (`0195`).** The product form (`/seller/products/new`,
 `/seller/products/[id]/edit`) and the dish drawer on `/seller/menus` each carry a **Selling hours**
-block: up to 8 `HH:MM` IST windows, empty = inherit the shop's open/close hours, with an
-**Add window** row and inline validation (`HH:MM`, start ≠ end, no duplicates). The block is
+block: up to 8 IST windows, empty = inherit the shop's open/close hours (the inherit line spells
+that window out in 12-hour form), with an **Add window** button and inline validation (start ≠ end,
+no duplicates). Each window is a card labelled **Window N** with a **From** row and a **To** row;
+every row asks for the time in 12-hour form — hour `1`–`12`, minutes in 5-minute steps, and an
+explicit **AM / PM** segmented control (the chosen half of the day is filled in brand blue and
+carries `aria-pressed`) — plus a live summary line, e.g. `7:00 AM – 10:30 AM IST`, that adds
+*(ends the next day)* when the To clock is earlier than From. The pickers only ever write the
+stored 24-hour `HH:MM` pair, so `07:00`–`22:00` and an overnight `22:00`–`02:00` keep their exact
+meaning. The block is
 optional — a listing with no window is sellable whenever the shop is open. Saving go through
 `PUT /seller/products/{id}` (`availabilitySlots`) and `POST`/`PUT /seller/menus` and is **instant**:
 the write never resets `ACTIVE` back to `PENDING_REVIEW` and needs no Super Admin approval. The

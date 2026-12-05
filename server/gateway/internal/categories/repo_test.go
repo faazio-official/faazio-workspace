@@ -516,3 +516,183 @@ func containsID(rows []Category, id string) bool {
 	}
 	return false
 }
+
+// TestParentDeactivationHidesSubtree pins the visibility cascade: an inactive parent removes its
+// whole branch from every active-only read (list, seller dropdowns, home rail) while each child keeps
+// its own is_active flag, so re-enabling the parent brings back exactly the children that were live.
+func TestParentDeactivationHidesSubtree(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := NewRepo(pool)
+	ctx := context.Background()
+	yes := true
+
+	parent, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Cascade Parent", SortOrder: 9101,
+		GSTRateCategoryID: "gst-mart-packaged", ShowOnHomeRail: &yes,
+	}, "test")
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where parent_id = $1`, parent.ID)
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, parent.ID)
+	})
+
+	child, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Cascade Child", ParentID: &parent.ID, SortOrder: 9102,
+		GSTRateCategoryID: "gst-mart-packaged", ShowOnHomeRail: &yes,
+	}, "test")
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+
+	if ok, err := repo.SetActive(ctx, parent.ID, false, "test"); err != nil || ok.IsActive {
+		t.Fatalf("deactivate parent: isActive=%v err=%v", ok.IsActive, err)
+	}
+
+	// The child row itself is untouched: it is hidden by its parent, not deactivated.
+	got, err := repo.Get(ctx, child.ID)
+	if err != nil {
+		t.Fatalf("get child: %v", err)
+	}
+	if !got.IsActive {
+		t.Fatal("deactivating the parent must not change the child's own is_active flag")
+	}
+
+	children, err := repo.List(ctx, ListOptions{App: "MART", ParentID: &parent.ID, ActiveOnly: true})
+	if err != nil {
+		t.Fatalf("list children: %v", err)
+	}
+	if containsID(children, child.ID) {
+		t.Fatal("an active-only list returned a child of an inactive parent")
+	}
+
+	all, err := repo.List(ctx, ListOptions{App: "MART", ActiveOnly: true})
+	if err != nil {
+		t.Fatalf("list mart: %v", err)
+	}
+	if containsID(all, child.ID) || containsID(all, parent.ID) {
+		t.Fatal("an active-only app list returned a row from the inactive branch")
+	}
+
+	rail, err := repo.List(ctx, ListOptions{ActiveOnly: true, HomeRailOnly: true})
+	if err != nil {
+		t.Fatalf("list rail: %v", err)
+	}
+	if containsID(rail, child.ID) || containsID(rail, parent.ID) {
+		t.Fatal("the home rail returned a row from the inactive branch")
+	}
+
+	// Re-enabling restores the branch with the child's own flag intact.
+	if _, err := repo.SetActive(ctx, parent.ID, true, "test"); err != nil {
+		t.Fatalf("reactivate parent: %v", err)
+	}
+	children, err = repo.List(ctx, ListOptions{App: "MART", ParentID: &parent.ID, ActiveOnly: true})
+	if err != nil {
+		t.Fatalf("list children after reactivate: %v", err)
+	}
+	if !containsID(children, child.ID) {
+		t.Fatal("re-enabling the parent must bring back a child whose own flag is still active")
+	}
+	if got, err := repo.Get(ctx, child.ID); err != nil || !got.IsActive {
+		t.Fatalf("child flag after reactivate = %+v err=%v, want active", got, err)
+	}
+
+	// And a child deactivated on its own stays hidden even when the parent is live.
+	if _, err := repo.SetActive(ctx, child.ID, false, "test"); err != nil {
+		t.Fatalf("deactivate child: %v", err)
+	}
+	children, err = repo.List(ctx, ListOptions{App: "MART", ParentID: &parent.ID, ActiveOnly: true})
+	if err != nil {
+		t.Fatalf("list children: %v", err)
+	}
+	if containsID(children, child.ID) {
+		t.Fatal("an individually inactive child leaked into an active-only list")
+	}
+}
+
+// TestParentUpdatePreservesChildActiveFlag pins the parent-save path: an inline child payload that
+// omits isActive leaves the stored flag alone, so re-saving a parent never re-activates a child the
+// admin switched off. An explicit pick still wins in both directions.
+func TestParentUpdatePreservesChildActiveFlag(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := NewRepo(pool)
+	ctx := context.Background()
+	no := false
+	yes := true
+
+	parent, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Parent Save Parent", SortOrder: 9201,
+		GSTRateCategoryID: "gst-mart-packaged",
+	}, "test")
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where parent_id = $1`, parent.ID)
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, parent.ID)
+	})
+
+	off, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Parent Save Off", ParentID: &parent.ID, SortOrder: 9202,
+		GSTRateCategoryID: "gst-mart-packaged",
+	}, "test")
+	if err != nil {
+		t.Fatalf("create off child: %v", err)
+	}
+	on, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Parent Save On", ParentID: &parent.ID, SortOrder: 9203,
+		GSTRateCategoryID: "gst-mart-packaged",
+	}, "test")
+	if err != nil {
+		t.Fatalf("create on child: %v", err)
+	}
+	if _, err := repo.SetActive(ctx, off.ID, false, "test"); err != nil {
+		t.Fatalf("deactivate child: %v", err)
+	}
+
+	subs := []SubCategoryInput{
+		// A payload from a client that does not track the flag: nil must mean "unchanged".
+		{ID: off.ID, App: "MART", Name: "ZZ Parent Save Off", SortOrder: 9202, GSTRateCategoryID: "gst-mart-packaged"},
+		{ID: on.ID, App: "MART", Name: "ZZ Parent Save On", SortOrder: 9203, GSTRateCategoryID: "gst-mart-packaged"},
+	}
+	if _, err := repo.Update(ctx, parent.ID, Input{
+		App: "MART", Name: "ZZ Parent Save Parent 2", SortOrder: 9201,
+		GSTRateCategoryID: "gst-mart-packaged", SubCategories: &subs,
+	}, "test"); err != nil {
+		t.Fatalf("update parent: %v", err)
+	}
+
+	got, err := repo.Get(ctx, off.ID)
+	if err != nil {
+		t.Fatalf("get off child: %v", err)
+	}
+	if got.IsActive {
+		t.Fatal("re-saving the parent re-activated a disabled child")
+	}
+	got, err = repo.Get(ctx, on.ID)
+	if err != nil {
+		t.Fatalf("get on child: %v", err)
+	}
+	if !got.IsActive {
+		t.Fatal("re-saving the parent deactivated an active child")
+	}
+
+	// An explicit pick is authoritative: one child off, the other back on.
+	subs = []SubCategoryInput{
+		{ID: off.ID, App: "MART", Name: "ZZ Parent Save Off", SortOrder: 9202, GSTRateCategoryID: "gst-mart-packaged", IsActive: &yes},
+		{ID: on.ID, App: "MART", Name: "ZZ Parent Save On", SortOrder: 9203, GSTRateCategoryID: "gst-mart-packaged", IsActive: &no},
+	}
+	if _, err := repo.Update(ctx, parent.ID, Input{
+		App: "MART", Name: "ZZ Parent Save Parent 3", SortOrder: 9201,
+		GSTRateCategoryID: "gst-mart-packaged", SubCategories: &subs,
+	}, "test"); err != nil {
+		t.Fatalf("update parent with explicit flags: %v", err)
+	}
+	if got, err := repo.Get(ctx, off.ID); err != nil || !got.IsActive {
+		t.Fatalf("explicit isActive=true was ignored: %+v err=%v", got, err)
+	}
+	if got, err := repo.Get(ctx, on.ID); err != nil || got.IsActive {
+		t.Fatalf("explicit isActive=false was ignored: %+v err=%v", got, err)
+	}
+}

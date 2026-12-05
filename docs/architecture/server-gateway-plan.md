@@ -383,8 +383,9 @@ caller) and are event-purged on store live toggle and product edit/status change
   `GATEWAY_URL`/`APP_VARIANT`/`TRANSPORT` stay build-time baked.
 - **Central category taxonomy (`internal/categories`, `0067` + `0096` + `0109` + `0115`):**
   `GET /categories?app=&parent_id=&top_level=&header=` (any signed-in account) and
-  `GET /categories/rail` (the shared main app header list — active rows tagged `MAIN_APP_HEADER`,
-  unbounded, Mart + Pharma combined, any tree level) serve the superadmin-owned
+  `GET /categories/rail` (the shared main app header list — active rows tagged `MAIN_APP_HEADER`
+  that themselves and their parent are active, unbounded, Mart + Pharma combined, any tree level)
+  serve the superadmin-owned
   `taxonomy.categories` tree — the Home header rail and the Mart/Pharma drill-in read it (no category
   fixture). `?header=` filters one curated header list (`MAIN_APP_HEADER | MART | FOOD | PHARMA`) from
   `taxonomy.category_headers` (`0115`), so the portal can render separate tables per label while there
@@ -396,6 +397,9 @@ caller) and are event-purged on store live toggle and product edit/status change
   every affected listing is re-linked to that destination's active leaf in one transaction; a delete
   that would orphan listings with no target is `409 move_required`, a bad target `400
   invalid_move_target`; SUPER_ADMIN). `GET /admin/categories` rows carry `productCount`.
+  Every `ActiveOnly` read (public list, rail, seller pickers) requires the row *and its parent* to be
+  active, so deactivating a parent hides its whole branch while each child keeps its own flag;
+  `PUT /categories/{id}` treats an omitted child `isActive` as unchanged rather than re-activating it.
   `headerLabels` and the legacy
   `showOnHomeRail` alias are accepted on create/update for any tree level; the primary app label is
   always kept, a row may only carry its own app's label, and FOOD can never be tagged

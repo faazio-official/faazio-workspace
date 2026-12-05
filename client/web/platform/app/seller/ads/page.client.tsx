@@ -11,13 +11,9 @@ import {
   type AdPreviewProduct,
 } from "@/components/sellers/AdPlacementPreview";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
+import { productImage } from "@/lib/media/productImages";
 import { cn } from "@/lib/utils";
-import {
-  createAdOrder,
-  setAdOrderStatus,
-  topupAdWallet,
-  type AdOrder,
-} from "@/lib/api";
+import { createAdOrder, setAdOrderStatus, topupAdWallet, type AdOrder } from "@/lib/api";
 import { usePortalStore } from "@/lib/api/store";
 import {
   useAdOrders,
@@ -301,6 +297,7 @@ function SellerAds() {
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
                 {visibleProducts.map((p) => {
                   const selected = Boolean(picked[p.productId]);
+                  const image = productImage(p);
                   return (
                     <button
                       key={p.productId}
@@ -312,8 +309,8 @@ function SellerAds() {
                       )}
                     >
                       <div className="relative flex h-20 items-center justify-center overflow-hidden rounded-xl bg-muted">
-                        {p.imageUrl ? (
-                          <img src={p.imageUrl} alt="" className="h-full w-full object-cover" />
+                        {image ? (
+                          <img src={image} alt="" className="h-full w-full object-cover" />
                         ) : p.emoji ? (
                           <span className="text-2xl">{p.emoji}</span>
                         ) : (
@@ -362,7 +359,9 @@ function SellerAds() {
                   onClick={() => setDistrictOnly(false)}
                   className={cn(
                     "rounded-xl border px-2 py-2 text-[11px] font-semibold",
-                    !districtOnly ? "border-brand bg-brand-soft text-brand" : "border-border bg-card",
+                    !districtOnly
+                      ? "border-brand bg-brand-soft text-brand"
+                      : "border-border bg-card",
                   )}
                 >
                   All districts
@@ -467,7 +466,8 @@ function SellerAds() {
             </PrimaryButton>
             {!canCover && budgetPaisa > 0 ? (
               <p className="text-center text-[11px] text-brand">
-                Top up {formatINR(Math.max(0, budgetPaisa - balancePaisa))} more to cover this budget.
+                Top up {formatINR(Math.max(0, budgetPaisa - balancePaisa))} more to cover this
+                budget.
               </p>
             ) : null}
           </section>
@@ -489,7 +489,9 @@ function SellerAds() {
                       {order.items[0]?.name || "Campaign"}{" "}
                       {order.items.length > 1 ? `+${order.items.length - 1}` : ""}
                     </p>
-                    <p className="num truncate text-[10px] text-muted-foreground">{order.orderId}</p>
+                    <p className="num truncate text-[10px] text-muted-foreground">
+                      {order.orderId}
+                    </p>
                   </div>
                   <span
                     className={cn(
@@ -533,7 +535,9 @@ function SellerAds() {
                         type="button"
                         className="font-semibold text-warning"
                         onClick={() =>
-                          void setAdOrderStatus(order.orderId, "PAUSED").then(() => ordersRead.refresh())
+                          void setAdOrderStatus(order.orderId, "PAUSED").then(() =>
+                            ordersRead.refresh(),
+                          )
                         }
                       >
                         Pause
@@ -544,7 +548,9 @@ function SellerAds() {
                         type="button"
                         className="font-semibold text-success"
                         onClick={() =>
-                          void setAdOrderStatus(order.orderId, "ACTIVE").then(() => ordersRead.refresh())
+                          void setAdOrderStatus(order.orderId, "ACTIVE").then(() =>
+                            ordersRead.refresh(),
+                          )
                         }
                       >
                         Resume
@@ -555,7 +561,9 @@ function SellerAds() {
                         type="button"
                         className="font-semibold text-brand"
                         onClick={() =>
-                          void setAdOrderStatus(order.orderId, "ENDED").then(() => ordersRead.refresh())
+                          void setAdOrderStatus(order.orderId, "ENDED").then(() =>
+                            ordersRead.refresh(),
+                          )
                         }
                       >
                         End

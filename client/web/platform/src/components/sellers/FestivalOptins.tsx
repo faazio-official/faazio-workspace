@@ -3,10 +3,11 @@
 // Offers is product-first (browse products, then join the live campaign). Both use the same
 // validation so a seller can never submit a discount the gateway would reject or silently cap.
 import { useState } from "react";
-import { BadgePercent, ChevronDown, Search, X } from "lucide-react";
+import { BadgePercent, ChevronDown, ImageOff, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Card, EmptyState, PageHeader, RadioRow, Sheet } from "@/components/sellers/kit";
 import { formatDate, formatINR } from "@/lib/format";
+import { productImage } from "@/lib/media/productImages";
 import { optinCap, validateOptin } from "@/lib/pricing/rules";
 import { upsertOptin } from "@/lib/api";
 import {
@@ -70,8 +71,7 @@ export function FestivalOptins({
       })
     : scoped;
   const campaignState = campaign?.scope === "STATE" ? campaign.stateCode : undefined;
-  const capSectors: Sector[] =
-    sectorScoped && sector ? [sector] : ["MART", "FOOD", "PHARMA"];
+  const capSectors: Sector[] = sectorScoped && sector ? [sector] : ["MART", "FOOD", "PHARMA"];
 
   return (
     <>
@@ -164,8 +164,7 @@ export function FestivalOptins({
               visible.map((product) => {
                 const cap = optinCap(caps, product.sector, campaignState);
                 const existing = optins.find(
-                  (o) =>
-                    o.productId === product.productId && o.campaignId === campaign.campaignId,
+                  (o) => o.productId === product.productId && o.campaignId === campaign.campaignId,
                 );
                 const draftKey = `${campaign.campaignId}:${product.productId}`;
                 const draft =
@@ -177,26 +176,28 @@ export function FestivalOptins({
                   pct > 0
                     ? Math.round((product.pricePaisa * (100 - pct)) / 100)
                     : product.pricePaisa;
+                const image = productImage(product);
                 return (
                   <Card key={product.productId}>
                     <div className="flex items-center gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-xl">
-                        {product.imageUrl ? (
+                        {image ? (
                           <img
-                            src={product.imageUrl}
+                            src={image}
                             alt={product.name}
                             className="h-full w-full object-cover"
                           />
-                        ) : (
+                        ) : product.emoji ? (
                           product.emoji
+                        ) : (
+                          <ImageOff className="h-4 w-4 text-muted-foreground" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{product.name}</p>
                         <p className="text-[10px] text-muted-foreground">
-                          {product.sector} ·{" "}
-                          {cap.configured ? `cap ${cap.percent}%` : "no cap set"} ·{" "}
-                          {formatINR(product.pricePaisa)}
+                          {product.sector} · {cap.configured ? `cap ${cap.percent}%` : "no cap set"}{" "}
+                          · {formatINR(product.pricePaisa)}
                         </p>
                       </div>
                       {existing ? (

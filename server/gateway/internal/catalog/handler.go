@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -1162,12 +1163,17 @@ func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, rea
 	default:
 		return
 	}
-	_ = h.notifier.EnqueueSeller(r.Context(), []string{p.StoreID}, kind, title, body, map[string]any{
+	if err := h.notifier.EnqueueSeller(r.Context(), []string{p.StoreID}, kind, title, body, map[string]any{
 		"productId": p.ID,
 		"storeId":   p.StoreID,
 		"status":    status,
 		"deepLink":  "/seller/products/" + p.ID + "/edit",
-	})
+	}); err != nil {
+		// The status write already persisted, so this stays a warning — but a silent failure here
+		// means the seller never learns about the review decision, so it must be visible in logs.
+		slog.WarnContext(r.Context(), "catalog: seller moderation notification failed",
+			"productId", p.ID, "storeId", p.StoreID, "kind", kind, "error", err)
+	}
 }
 
 // adminAudience is the slice of the notifications repo the catalog handler needs to fan a review
