@@ -406,3 +406,52 @@ func TestStockExpiryHidesProduct(t *testing.T) {
 		t.Fatalf("cleared expiry must restore availability: %+v", cleared)
 	}
 }
+
+// TestUpdateExistingPackOption pins the inline multi-pack edit path: an Options row that carries the
+// existing product id updates that row in place. The update statement must reference every bound
+// parameter — a leftover unused $1 made Postgres reject the whole PUT with 42P18 "could not determine
+// data type of parameter $1".
+func TestUpdateExistingPackOption(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	sellerID := "sel-opt-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into sellers.sellers (seller_id, owner_name, state_code, district_code)
+		values ($1,'O','TN','TCH')`, sellerID); err != nil {
+		t.Fatalf("seed seller: %v", err)
+	}
+	storeID := "store-opt-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code)
+		values ($1,'MART','Option Store',$2,'TN')`, storeID, sellerID); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	productID := "ma-opt-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into catalog.products (id, app, category, name, price_paisa, store_id, status)
+		values ($1,'MART','Dairy','Option SKU',10000,$2,'DRAFT')`, productID, storeID); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		insert into inventory.stock (product_id, available, price_paisa)
+		values ($1, true, 10000)`, productID); err != nil {
+		t.Fatalf("seed stock: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from inventory.stock where product_id=$1`, productID)
+		_, _ = pool.Exec(ctx, `delete from catalog.products where id=$1`, productID)
+		_, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, storeID)
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id=$1`, sellerID)
+	})
+
+	options := []ProductOption{{ID: productID, Price: 250}}
+	got, ok, err := repo.UpdateProduct(ctx, productID, sellerID, "", ProductEdit{Options: &options})
+	if err != nil || !ok {
+		t.Fatalf("update existing pack option: ok=%v err=%v", ok, err)
+	}
+	if got.Price != 250 {
+		t.Fatalf("option price = %d, want 250", got.Price)
+	}
+}

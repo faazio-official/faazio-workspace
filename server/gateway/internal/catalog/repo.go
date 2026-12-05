@@ -1783,10 +1783,10 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 				       variant_label = nullif($8,''),
 				       variant_order = $9,
 				       in_stock      = $10
-				 where id = $11 and deleted_at is null
-				   and (id = $12 or variant_group_id = $13)`,
+				 where id = $1 and deleted_at is null
+				   and (id = $11 or variant_group_id = $12)`,
 				rowID, pricePaisa, mrp*100, packType, opt.NetQty, netUnit, unit, label, i, inStock,
-				rowID, baseID, group)
+				baseID, group)
 			if err != nil {
 				return err
 			}
