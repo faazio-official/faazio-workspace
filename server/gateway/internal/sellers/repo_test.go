@@ -90,6 +90,17 @@ func TestSellerLifecycle(t *testing.T) {
 	}
 }
 
+func TestSellerPersistenceErrorWrapsStage(t *testing.T) {
+	wrapped := &sellerPersistenceError{stage: "write_store", err: errors.New("write failed")}
+	var staged interface{ PersistenceStage() string }
+	if !errors.As(wrapped, &staged) || staged.PersistenceStage() != "write_store" {
+		t.Fatalf("stage not preserved: %v", wrapped)
+	}
+	if !errors.Is(wrapped, wrapped.err) {
+		t.Fatal("underlying error not preserved")
+	}
+}
+
 func strPtr(s string) *string { return &s }
 
 func TestProfilePatchMergeAndKYCChange(t *testing.T) {

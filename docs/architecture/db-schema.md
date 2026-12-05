@@ -612,8 +612,9 @@ instead of `status_date`, which every transition rewrites. Indexes:
 
 **Stale-order alerts (0177):** `admins.order_alerts` is the Super Admin alert ledger — one open row
 per `(customer_order_id, kind)` while unresolved, `kind` in `STALE_NO_RIDER` (accepted/packed ≥ 5 min
-with no live delivery job), `STALE_SELLER_ACCEPT` (NEW ≥ 3 min), `STALE_PICKUP` and
-`RIDER_UNREACHABLE`; columns `district`, `detail`, `first_seen`, `last_seen`, `acked_at`, `acked_by`,
+with no live delivery job), `STALE_SELLER_ACCEPT` (NEW ≥ 3 min), `STALE_PICKUP` (pending pickup age
+uses `coalesce(delivery_stops.arrived_at, delivery_orders.accepted_at, delivery_orders.assigned_at)`;
+`delivery_stops` has no `created_at`) and `RIDER_UNREACHABLE`; columns `district`, `detail`, `first_seen`, `last_seen`, `acked_at`, `acked_by`,
 `resolved_at`. Written and auto-resolved by the 30 s scanner in `internal/alerts`; unique partial
 index on `(customer_order_id, kind) where resolved_at is null`, and `(district, first_seen desc)`
 for the open feed. RLS enabled.

@@ -613,7 +613,7 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
 - **Stale-order alerting (`internal/alerts`, `0177`):** a 30 s worker (`alerts.Worker`, started from
   the router's `WorkersCtx`) scans `checkout.orders` + `delivery` state and keeps one open row per
   `(customer_order_id, kind)` in `admins.order_alerts` — `STALE_SELLER_ACCEPT` (NEW ≥ 3 min),
-  `STALE_NO_RIDER` (ACCEPTED/PACKED ≥ 5 min with no live delivery job), `STALE_PICKUP`,
+  `STALE_NO_RIDER` (ACCEPTED/PACKED ≥ 5 min with no live delivery job), `STALE_PICKUP` (age from `coalesce(arrived_at, accepted_at, assigned_at)`; stops have no `created_at`),
   `RIDER_UNREACHABLE` — and auto-resolves rows whose condition cleared. Portal surface:
   `GET /admin/alerts` (district-scoped for `DISTRICT_ADMIN`) and
   `POST /admin/alerts/{alertId}/ack`, projected by `Repo.ActiveNotifications` for the bell feed.

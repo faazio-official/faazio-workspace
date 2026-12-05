@@ -88,7 +88,7 @@ func scanRules() []scanRule {
 			      where d.customer_order_id = o.order_id
 			        and d.status in ('ASSIGNED', 'ACCEPTED', 'ROUTE_COMPLETE'))`},
 		{kind: "STALE_PICKUP", after: PickupAfter, staleSQL: `
-			select d.customer_order_id, coalesce(sl.district_code, ''), 'rider is waiting too long at the store'
+			select d.customer_order_id, coalesce(sl.district_code, ''), 'pickup stop has remained pending too long'
 			  from delivery.delivery_stops s
 			  join delivery.delivery_orders d on d.order_id = s.delivery_order_id
 			  join directory.stores st on st.id = d.store_id
@@ -96,7 +96,7 @@ func scanRules() []scanRule {
 			 where s.stop_type = 'PICKUP'
 			   and s.status = 'PENDING'
 			   and d.status = 'ACCEPTED'
-			   and s.created_at <= now() - $1::interval`},
+			   and coalesce(s.arrived_at, d.accepted_at, d.assigned_at) <= now() - $1::interval`},
 		{kind: "RIDER_UNREACHABLE", after: RiderStaleAfter, staleSQL: `
 			select d.customer_order_id, coalesce(sl.district_code, ''), 'assigned rider has gone offline'
 			  from delivery.delivery_orders d

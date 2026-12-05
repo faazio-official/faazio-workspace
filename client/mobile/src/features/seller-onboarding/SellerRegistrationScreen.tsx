@@ -26,6 +26,7 @@ import {
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import Checkbox from '@/components/shared/Checkbox';
+import SelectDropdown, { type SelectOption } from '@/components/shared/SelectDropdown';
 import { CountryCodePicker } from '@/components/CountryCodePicker';
 import { DEFAULT_COUNTRY, isValidPhone, toE164 } from '@/lib/phone';
 import { hs, vs, ms } from '@/utils/responsive';
@@ -299,6 +300,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const [categoryChosen, setCategoryChosen] = useState(false);
   // taxonomy.categories trees per app brand, fetched once per brand (shared by its shops).
   const [categoryTree, setCategoryTree] = useState<Partial<Record<string, Category[]>>>({});
+  // True while a brand's tree is in flight, so the picker reads "Loading categories" instead of
+  // claiming the taxonomy is empty.
+  const [categoryLoading, setCategoryLoading] = useState<Partial<Record<string, boolean>>>({});
   const [passbookUri, setPassbookUri] = useState<string | null>(null);
   const [capture, setCapture] = useState<'passbook' | 'fssai' | 'drug' | 'shop' | null>(null);
   const [captureVendorKey, setCaptureVendorKey] = useState<string | null>(null);
@@ -392,13 +396,20 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     let cancelled = false;
     for (const app of Array.from(new Set(vendors.map((v) => v.app)))) {
       if (categoryTree[app]) continue;
+      setCategoryLoading((prev) => ({ ...prev, [app]: true }));
       gateway
         .fetchCategories(app)
         .then((rows) => {
-          if (!cancelled) setCategoryTree((prev) => ({ ...prev, [app]: rows }));
+          if (!cancelled) {
+            setCategoryTree((prev) => ({ ...prev, [app]: rows }));
+            setCategoryLoading((prev) => ({ ...prev, [app]: false }));
+          }
         })
         .catch(() => {
-          if (!cancelled) setCategoryTree((prev) => ({ ...prev, [app]: [] }));
+          if (!cancelled) {
+            setCategoryTree((prev) => ({ ...prev, [app]: [] }));
+            setCategoryLoading((prev) => ({ ...prev, [app]: false }));
+          }
         });
     }
     return () => {
@@ -710,6 +721,27 @@ export function SellerRegistrationScreen({ navigation }: Props) {
 
   const shop = vendors[0];
 
+  // The category + sub-category pickers read the same server-owned tree the admin console writes.
+  // `category` lists only root rows; `subCategory` lists the picked root's active direct children —
+  // the 0192 store binding requires a root plus one of its children, not a deeper descendant.
+  const categoryOptions = useMemo<SelectOption<string>[]>(
+    () =>
+      (categoryTree[shop.app] ?? [])
+        .filter((category) => !category.parentId && category.isActive)
+        .map((category) => ({ value: category.id, label: category.name })),
+    [categoryTree, shop.app],
+  );
+  const subCategoryOptions = useMemo<SelectOption<string>[]>(
+    () =>
+      !shop.categoryId
+        ? []
+        : (categoryTree[shop.app] ?? [])
+            .filter((category) => category.isActive && category.parentId === shop.categoryId)
+            .map((category) => ({ value: category.id, label: category.name })),
+    [categoryTree, shop.app, shop.categoryId],
+  );
+  const categoriesLoading = categoryLoading[shop.app] === true;
+
   // Step 1 — who they are and the one shop. Stops the wizard at the business-account sheet.
   const validateBusiness = (): string | null => {
     const required: [string, string][] = [
@@ -722,7 +754,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     ];
     const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
     if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
-    if (!categoryChosen) return 'Choose a category — Mart, Food or Pharma.';
+    if (!categoryChosen) return 'Choose where to sell — Mart, Food or Pharma.';
     if (!shop.categoryId) return 'Pick the shop’s category.';
     if (!shop.subCategoryId) return 'Pick the shop’s sub-category.';
     if (!phoneValid) return 'Enter a valid owner number for the selected country.';
@@ -1371,6 +1403,46 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 </View>
               </View>
 
+              <SelectDropdown
+                label={shop.app === 'FOOD' ? 'Restaurant type' : 'Shop category'}
+                required
+                searchable
+                options={categoryOptions}
+                value={shop.categoryId}
+                onChange={(categoryId) => {
+                  setCategoryChosen(true);
+                  // A sub-category belongs to one root: changing the root clears any stale pick.
+                  updateVendor(shop.key, { categoryId, subCategoryId: null });
+                }}
+                placeholder={
+                  categoriesLoading
+                    ? 'Loading categories…'
+                    : categoryOptions.length === 0
+                      ? `Categories unavailable for ${shop.app}`
+                      : 'Search and select a category'
+                }
+                disabled={categoriesLoading || categoryOptions.length === 0}
+              />
+
+              <SelectDropdown
+                label="Sub-category"
+                required
+                searchable
+                options={subCategoryOptions}
+                value={shop.subCategoryId}
+                onChange={(subCategoryId) => updateVendor(shop.key, { subCategoryId })}
+                placeholder={
+                  !shop.categoryId
+                    ? 'Pick a category first'
+                    : categoriesLoading
+                      ? 'Loading sub-categories…'
+                      : subCategoryOptions.length === 0
+                        ? `No sub-categories under this ${shop.app === 'FOOD' ? 'restaurant type' : 'category'}`
+                        : 'Search and select a sub-category'
+                }
+                disabled={!shop.categoryId || categoriesLoading || subCategoryOptions.length === 0}
+              />
+
               <View style={styles.paperBlock}>
                 <AppText style={styles.paperBlockLabel}>
                   Shop photo<AppText style={styles.paperRequired}> *</AppText>
@@ -1698,7 +1770,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.6,
   },
-  paperRequired: { color: neutral.inkMuted },  categoryRow: { flexDirection: 'row', gap: hs(8), marginTop: vs(10) },
+  paperRequired: { color: neutral.inkMuted },
+  categoryRow: { flexDirection: 'row', gap: hs(8), marginTop: vs(10) },
   samePhoneRow: {
     flexDirection: 'row',
     alignItems: 'center',

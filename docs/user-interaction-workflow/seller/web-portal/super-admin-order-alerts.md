@@ -17,7 +17,7 @@ when the condition clears it auto-resolves the row. Admins see the result withou
 |---|---|---|
 | `STALE_SELLER_ACCEPT` | order is `NEW` for more than 3 min | the store accepts (→ `ACCEPTED`) or rejects |
 | `STALE_NO_RIDER` | order is `ACCEPTED`/`PACKED` for more than 5 min with no live delivery job | a rider job is allocated |
-| `STALE_PICKUP` | an assigned pickup stop sits `PENDING` more than 10 min | the rider scans the pickup QR |
+| `STALE_PICKUP` | an assigned pickup stop sits `PENDING` more than 10 min; age is measured from `arrived_at` when present, otherwise the delivery's accepted/assigned time (stops have no `created_at`) | the rider scans the pickup QR |
 | `RIDER_UNREACHABLE` | an active rider's heartbeat is older than 5 min | the rider heartbeats again or the job ends |
 
 A `NEW` order does not raise rider-allocation alarms: no store has taken it yet, so the seller

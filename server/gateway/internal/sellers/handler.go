@@ -767,9 +767,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	seller.ComplianceNote = report.Note
 	s, err := h.repo.CreateExtended(r.Context(), accountID, seller, bank, docs, vendors, report.Checks, h.photos)
 	if err != nil {
-		if !errors.Is(err, ErrEmailTaken) {
-			logSellerPersistenceError(r, "create", err)
-		}
+		logSellerPersistenceError(r, "create", err)
 		if errors.Is(err, ErrEmailTaken) {
 			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			return
@@ -2343,9 +2341,14 @@ func logSellerPersistenceError(r *http.Request, operation string, err error) {
 }
 
 func sellerPersistenceErrorFields(err error) []any {
+	var fields []any
+	var staged interface{ PersistenceStage() string }
+	if errors.As(err, &staged) {
+		fields = append(fields, "stage", staged.PersistenceStage())
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		fields := []any{"sqlstate", pgErr.Code}
+		fields = append(fields, "sqlstate", pgErr.Code)
 		if pgErr.SchemaName != "" {
 			fields = append(fields, "schema", pgErr.SchemaName)
 		}
@@ -2361,12 +2364,12 @@ func sellerPersistenceErrorFields(err error) []any {
 		return fields
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return []any{"error_type", "deadline_exceeded"}
+		return append(fields, "error_type", "deadline_exceeded")
 	}
 	if errors.Is(err, context.Canceled) {
-		return []any{"error_type", "canceled"}
+		return append(fields, "error_type", "canceled")
 	}
-	return []any{"error_type", fmt.Sprintf("%T", err)}
+	return append(fields, "error_type", fmt.Sprintf("%T", err))
 }
 
 // log writes one audit row; never fails the request (best-effort, but recorded).

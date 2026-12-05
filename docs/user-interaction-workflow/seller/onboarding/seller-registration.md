@@ -19,12 +19,14 @@ email **promotes** that same row to `PENDING_REVIEW` instead of creating a secon
 1. Applicant enters account fields (owner name, PAN, optional GSTIN) and one shop entry
    (app, category, per-store fee, FSSAI or drug licence, own pin, optional masked
    bank override, and **at least one shop-front photo**, up to five).
-   The **category** (Mart / Food / Pharma) is a required searchable dropdown — the app brand, then
-   its tree — and a required **Sub-category** dropdown sitting directly below it lists only that
-   category's active children (one real `/categories` read per app; it stays disabled with an honest
-   placeholder while the tree cannot be read). **Next** refuses with *"Choose a category — Mart,
-   Food or Pharma."* / *"Pick the shop's sub-category."* until both are picked, and changing the app or the
-   category clears the sub-category pick (a restored draft keeps its saved choices).
+    The applicant first chooses the app brand (Mart / Food / Pharma), then a required searchable
+    **Shop category** dropdown opens the active root categories from that brand's server taxonomy. A
+    required searchable **Sub-category** dropdown directly below it lists only the picked root's active
+    children (one real `/categories` read per app); both remain disabled with honest loading/unavailable
+    placeholders while the tree is loading or cannot be read. **Next** refuses with *"Choose where to
+    sell — Mart, Food or Pharma."*, *"Pick the shop’s category."* or *"Pick the shop’s sub-category."*
+    until the required choices are made. Changing the app or root category clears the sub-category pick;
+    a restored draft keeps its saved choices.
    That pair is the shop's **Mart binding** (`0192`): one active root category and one of its leaves,
    enforced by a database trigger and re-checked on every seller product write. An account keeps
    **one shop per category**: an `ACTIVE` or `PENDING_REVIEW` seller who submits again gets a new

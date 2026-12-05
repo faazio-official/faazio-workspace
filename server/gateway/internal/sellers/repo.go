@@ -33,6 +33,15 @@ var ErrEmailTaken = errors.New("sellers: contact email already registered")
 // another shop under a different root; the same root twice is a duplicate.
 var ErrShopCategoryExists = errors.New("sellers: shop already registered for this category")
 
+type sellerPersistenceError struct {
+	stage string
+	err   error
+}
+
+func (e *sellerPersistenceError) Error() string            { return e.err.Error() }
+func (e *sellerPersistenceError) Unwrap() error            { return e.err }
+func (e *sellerPersistenceError) PersistenceStage() string { return e.stage }
+
 // Seller is one sellers.sellers row (contact_phone is PII — auth/role-scoped only).
 // Seller is one sellers.sellers row: the ACCOUNT (brand-agnostic business identity). App brand,
 // platform fee, taxonomy category and FSSAI are properties of each vendor (directory.stores), not
@@ -753,10 +762,17 @@ func (r *Repo) Create(ctx context.Context, userID string, s Seller) (Seller, err
 //
 // photos claims the DRAFT shop-photo assets inside this transaction (nil disables claiming, e.g. in
 // tests that pass no photos).
-func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank *BankAccount, docs []KycDocument, vendors []VendorSeed, checks []ComplianceCheck, photos contracts.PhotoClaimer) (Seller, error) {
+func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank *BankAccount, docs []KycDocument, vendors []VendorSeed, checks []ComplianceCheck, photos contracts.PhotoClaimer) (result Seller, err error) {
+	stage := "begin"
+	defer func() {
+		if err != nil {
+			err = &sellerPersistenceError{stage: stage, err: err}
+		}
+	}()
 	if r.pool == nil {
 		return Seller{}, fmt.Errorf("sellers: database not configured")
 	}
+	stage = "begin"
 	var otpAt any
 	if s.OTPVerified != nil && *s.OTPVerified {
 		if s.OTPVerifiedAt == "" {
@@ -773,6 +789,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		return Seller{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	stage = "match_inquiry"
 
 	// Is this merchant already an open web enquiry, or an application this account is resubmitting
 	// after a rejection? Match on the owner account first, then the normalised phone / lower-cased
@@ -792,6 +809,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	s.Source = "app"
 	s.Status = "PENDING_REVIEW"
 
+	stage = "write_seller"
 	var created Seller
 	if resuming {
 		// The corrected application replaces the shops and documents that were under review before,
@@ -901,6 +919,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		}
 		return Seller{}, err
 	}
+	stage = "write_compliance"
 	for _, c := range checks {
 		if _, err := tx.Exec(ctx, `
 			insert into sellers.compliance_validations
@@ -911,11 +930,13 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		}
 	}
 	if bank != nil {
+		stage = "write_bank"
 		bank.SellerID = created.SellerID
 		if _, err := upsertBank(ctx, tx, *bank); err != nil {
 			return Seller{}, err
 		}
 	}
+	stage = "write_kyc"
 	for i := range docs {
 		docs[i].SellerID = created.SellerID
 		if _, err := insertKYC(ctx, tx, docs[i]); err != nil {
@@ -923,6 +944,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		}
 	}
 	for _, v := range vendors {
+		stage = "claim_shop_photos"
 		fee := v.PlatformFeePct
 		if fee == 0 {
 			fee = 10
@@ -946,6 +968,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 				photoKeys = append(photoKeys, p.Key)
 			}
 		}
+		stage = "write_store"
 		if _, err := tx.Exec(ctx, `
 			insert into directory.stores
 			  (id, app, name, seller_id, state_code, address, phone, hours, latitude, longitude,
@@ -954,8 +977,8 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
 			   photo_keys, photo_asset_ids)
 			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-			        $9, $10, $11, nullif($12,''), nullif($25,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, false,
-			        $23, $24)`,
+			        $9, $10, $11, nullif($12,''), nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false,
+			        $24, $25)`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
@@ -971,6 +994,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	if enriched, rerr := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, created.SellerID)); rerr == nil {
 		created = enriched
 	}
+	stage = "commit"
 	if err := tx.Commit(ctx); err != nil {
 		return Seller{}, err
 	}
@@ -1027,8 +1051,8 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
 		   photo_keys, photo_asset_ids, approval_status)
 		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''),
-		        $9, $10, $11, nullif($12,''), nullif($25,''), $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, false,
-		        $23, $24, 'PENDING_REVIEW'::seller_status)`,
+		        $9, $10, $11, nullif($12,''), nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false,
+		        $24, $25, 'PENDING_REVIEW'::seller_status)`,
 		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
