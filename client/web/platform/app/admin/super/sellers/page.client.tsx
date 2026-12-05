@@ -26,15 +26,23 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
+import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
 import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
-import { setSellerStatus, updateStoreCustomerVisibility } from "@/lib/api";
+import { cancelSellerDeletion, setSellerStatus, updateStoreCustomerVisibility } from "@/lib/api";
 import { usePortalLoading, useSellers } from "@/lib/api/hooks";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
 
-const STATUSES: (SellerStatus | "ALL")[] = ["ALL", "PENDING_REVIEW", "ACTIVE", "SUSPENDED", "REJECTED"];
+const STATUSES: (SellerStatus | "ALL")[] = [
+  "ALL",
+  "PENDING_REVIEW",
+  "ACTIVE",
+  "SUSPENDED",
+  "REJECTED",
+  "PENDING_DELETION",
+];
 
 function SuperSellers() {
   const loading = usePortalLoading();
@@ -42,6 +50,10 @@ function SuperSellers() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [visibilityBusy, setVisibilityBusy] = useState<string | null>(null);
+  // A seller whose removal is being started from the list: the sheet reuses the detail page's
+  // preview-backed confirmation.
+  const [removing, setRemoving] = useState<SellerRecord | null>(null);
+  const [cancelBusy, setCancelBusy] = useState<string | null>(null);
   // The one-time login minted by an activation. It exists only in this response, so it is held here
   // until the admin dismisses the sheet — closing it really does end the chance to share it.
   const [issued, setIssued] = useState<{
@@ -125,6 +137,20 @@ function SuperSellers() {
       });
     } finally {
       setVisibilityBusy(null);
+    }
+  };
+
+  const cancelRemoval = async (seller: SellerRecord) => {
+    setCancelBusy(seller.sellerId);
+    try {
+      await cancelSellerDeletion(seller.sellerId);
+      toast.success(`${seller.shopName} restored — removal cancelled`);
+    } catch (err) {
+      toast.error("Could not cancel the removal", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCancelBusy(null);
     }
   };
 
@@ -230,6 +256,12 @@ function SuperSellers() {
                   <TableCell className="num text-right">{seller.rating.toFixed(1)}</TableCell>
                   <TableCell>
                     <StatusPill status={seller.status} />
+                    {seller.status === "PENDING_DELETION" ? (
+                      <span className="mt-1 block text-[11px] font-medium text-destructive">
+                        Scheduled for deletion ({seller.activeOrderCount ?? 0} active order
+                        {(seller.activeOrderCount ?? 0) === 1 ? "" : "s"} left)
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-right">
                     {seller.status === "ACTIVE" && seller.storeId ? (
@@ -253,7 +285,11 @@ function SuperSellers() {
                       </Link>
                       <Button
                         size="sm"
-                        disabled={seller.status === "ACTIVE" || busy === seller.sellerId}
+                        disabled={
+                          seller.status === "ACTIVE" ||
+                          seller.status === "PENDING_DELETION" ||
+                          busy === seller.sellerId
+                        }
                         onClick={() => void activate(seller)}
                       >
                         {busy === seller.sellerId ? "Activating…" : "Activate"}
@@ -261,11 +297,34 @@ function SuperSellers() {
                       <Button
                         size="sm"
                         variant="destructive"
-                        disabled={seller.status === "SUSPENDED" || busy === seller.sellerId}
+                        disabled={
+                          seller.status === "SUSPENDED" ||
+                          seller.status === "PENDING_DELETION" ||
+                          busy === seller.sellerId
+                        }
                         onClick={() => void suspend(seller)}
                       >
                         Suspend
                       </Button>
+                      {seller.status === "PENDING_DELETION" ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={cancelBusy === seller.sellerId}
+                          onClick={() => void cancelRemoval(seller)}
+                        >
+                          {cancelBusy === seller.sellerId ? "Restoring…" : "Cancel deletion"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-destructive/50 text-destructive hover:bg-destructive/10"
+                          onClick={() => setRemoving(seller)}
+                        >
+                          Delete seller
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -274,6 +333,26 @@ function SuperSellers() {
           </Table>
         </DataShell>
       </SectionCard>
+
+      <Sheet open={Boolean(removing)} onOpenChange={(next) => !next && setRemoving(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Delete {removing?.shopName ?? "seller"}</SheetTitle>
+            <SheetDescription>
+              Check the live orders and data attached to this seller before confirming.
+            </SheetDescription>
+          </SheetHeader>
+          {removing ? (
+            <div className="px-4 pb-6">
+              <SellerDeletionCard
+                sellerId={removing.sellerId}
+                initialOpen
+                onChanged={() => setRemoving(null)}
+              />
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
 
       <Sheet open={Boolean(issued)} onOpenChange={(next) => !next && setIssued(null)}>
         <SheetContent className="w-full sm:max-w-md">

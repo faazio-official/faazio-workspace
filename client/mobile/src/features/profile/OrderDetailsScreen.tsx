@@ -154,6 +154,9 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
 
   const canRate = useCanRateVendor(order?.vendorId);
   const vendorName = order?.vendorId ? getVendorById(order.vendorId)?.name : undefined;
+  // The seller purge detached this line's product (0193): the receipt keeps the money, but the
+  // line reads as removed and offers no path back to a product that no longer exists.
+  const firstItemRemoved = placedOrder?.items?.[0]?.removed === true;
 
   const product = useMemo(
     () => (order?.productId ? getProductById(order.productId) : undefined),
@@ -279,7 +282,9 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           <AppText style={styles.sectionTitle}>Item</AppText>
           <View style={styles.itemRow}>
             <View style={styles.productImagePlaceholder}>
-              {placedOrder?.kind === 'prescription' ? (
+              {firstItemRemoved ? (
+                <PackageOpen size={ms(22)} color={neutral.inkSubtle} strokeWidth={1.5} />
+              ) : placedOrder?.kind === 'prescription' ? (
                 <FileText size={ms(22)} color={semantic.info} strokeWidth={1.5} />
               ) : order.app === 'PHARMA' ? (
                 <Pill size={ms(22)} color={semantic.info} strokeWidth={1.5} />
@@ -290,8 +295,12 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
               )}
             </View>
             <View style={styles.itemInfo}>
-              <AppText style={styles.productName}>{order.productName}</AppText>
-              <AppText style={styles.productVariant}>{order.variant}</AppText>
+              <AppText style={firstItemRemoved ? styles.removedNote : styles.productName}>
+                {firstItemRemoved ? 'This item was removed' : order.productName}
+              </AppText>
+              {firstItemRemoved ? null : (
+                <AppText style={styles.productVariant}>{order.variant}</AppText>
+              )}
               <AppText style={styles.lineMeta}>
                 {placedOrder?.kind === 'prescription'
                   ? `${placedOrder.pages ?? 0} page${(placedOrder.pages ?? 0) === 1 ? '' : 's'}`
@@ -693,6 +702,10 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     color: neutral.inkMuted,
     marginBottom: vs(3),
+  },
+  removedNote: {
+    color: neutral.inkSubtle,
+    fontStyle: 'italic',
   },
   lineMeta: {
     fontSize: ms(12),

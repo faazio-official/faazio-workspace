@@ -384,8 +384,11 @@ export function MyOrdersScreen({ navigation, route }: Props) {
             </View>
             <View style={styles.productInfo}>
               <AppText style={styles.productName} numberOfLines={1}>{po.vendorName}</AppText>
-              <AppText style={styles.productMeta} numberOfLines={1}>
-                {first?.name ?? 'Order'} • Qty {qtyTotal}
+              <AppText
+                style={[styles.productMeta, first?.removed && styles.removedNote]}
+                numberOfLines={1}
+              >
+                {first?.removed ? 'This item was removed' : first?.name ?? 'Order'} • Qty {qtyTotal}
               </AppText>
             </View>
             <AppText style={styles.priceText}>₹{po.total}</AppText>
@@ -804,6 +807,10 @@ const styles = StyleSheet.create({
   productMeta: {
     fontSize: ms(12),
     color: neutral.inkMuted,
+  },
+  removedNote: {
+    color: neutral.inkSubtle,
+    fontStyle: 'italic',
   },
   priceText: {
     fontSize: ms(15),

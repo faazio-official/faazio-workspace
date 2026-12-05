@@ -41,6 +41,8 @@ export function orderRowToPlaced(row: OrderRow): PlacedOrder {
     quantity: li.qty,
     emoji: li.emoji ?? 'mart',
     addons: li.addons,
+    imageUrl: li.imageUrl,
+    removed: li.itemRemoved === true,
   }));
   const lineTotal = items.reduce(
     (sum, i) =>

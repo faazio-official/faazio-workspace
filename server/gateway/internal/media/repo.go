@@ -217,6 +217,50 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, actorID string, admin 
 	return assets[0], true, nil
 }
 
+// PurgeObject is one queued R2 object for deletion.
+type PurgeObject struct {
+	Bucket string
+	Key    string
+}
+
+// QueuedPurges returns the oldest queued R2 objects (a seller purge queues asset keys there).
+func (r *Repo) QueuedPurges(ctx context.Context, limit int) ([]PurgeObject, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("media: database not configured")
+	}
+	if limit <= 0 {
+		return []PurgeObject{}, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select coalesce(bucket,''), object_key
+		  from media.purge_queue
+		 order by id
+		 limit $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PurgeObject{}
+	for rows.Next() {
+		var p PurgeObject
+		if err := rows.Scan(&p.Bucket, &p.Key); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// DeleteQueuedPurge removes a queue row after its R2 object was confirmed deleted.
+func (r *Repo) DeleteQueuedPurge(ctx context.Context, bucket, key string) error {
+	if r.pool == nil {
+		return fmt.Errorf("media: database not configured")
+	}
+	_, err := r.pool.Exec(ctx,
+		`delete from media.purge_queue where bucket = $1 and object_key = $2`, bucket, key)
+	return err
+}
+
 // Delete removes an asset row (GC), scoped to the creator unless admin. The R2 object is deleted by the
 // caller/ops by key; this only drops the identity row.
 func (r *Repo) Delete(ctx context.Context, id, actorID string, admin bool) (bool, error) {

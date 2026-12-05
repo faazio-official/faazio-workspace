@@ -28,6 +28,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/mongo"
 	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/faazio/server/gateway/internal/portal"
+	"github.com/faazio/server/gateway/internal/sellers"
 	"github.com/faazio/server/gateway/internal/server"
 )
 
@@ -128,9 +129,14 @@ func main() {
 		CDNBase:       cfg.R2CDNBase,
 		PublicBase:    cfg.PublicBaseURL,
 	})
-	mediaGC := media.NewSweeper(media.New(pool), r2Signer, nil)
+	mediaRepo := media.New(pool)
+	mediaGC := media.NewSweeper(mediaRepo, r2Signer, nil)
 	if mediaGC.Enabled() && pool != nil {
 		go mediaGC.Run(workerCtx)
+	}
+	mediaPurgeQueue := media.NewPurgeQueueDrainer(mediaRepo, r2Signer, nil)
+	if mediaPurgeQueue.Enabled() && pool != nil {
+		go mediaPurgeQueue.Run(workerCtx)
 	}
 	mediaPurge := media.NewPurgeWorker(pool, r2Signer, cloudflare.New(cloudflare.Config{
 		ZoneID: cfg.CFZoneID, APIToken: cfg.CFAPIToken,
@@ -175,6 +181,12 @@ func main() {
 	// read, so this is the durable half. Hourly, one indexed delete per pass.
 	if pool != nil {
 		go blood.NewSweeper(blood.New(pool), nil).Run(workerCtx)
+	}
+
+	// Seller deletion drainer: a terminal order drains its PENDING_DELETION seller inline, and this
+	// sweep retries anything a missed event left behind (0193).
+	if pool != nil {
+		go sellers.NewDrainer(sellers.New(pool), 0, nil).Run(workerCtx)
 	}
 
 	handler := server.NewRouter(server.Deps{

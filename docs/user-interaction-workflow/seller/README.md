@@ -67,6 +67,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Web portal | Super admin GST rate slab master | `/admin/super/gst-rates` | [web-portal/super-admin-gst-rates.md](./web-portal/super-admin-gst-rates.md) |
 | Web portal | Super admin global catalog + seller product requests | `/admin/super/products` | [web-portal/super-admin-products.md](./web-portal/super-admin-products.md) |
 | Web portal | Super admin seller credential hand-over (approve → share login) | `/admin/super/sellers`, `/admin/super/credentials` | [web-portal/credential-handover.md](./web-portal/credential-handover.md) |
+| Web portal | Super admin delete a seller — "Drain & Purge" (hide now, hard-delete after the last live order) | `/admin/super/sellers`, `/admin/super/sellers/[id]` | [web-portal/super-admin-seller-deletion.md](./web-portal/super-admin-seller-deletion.md) |
 | Help centre | Full seller-journey walkthrough (22 chapters, every seller action) | landing page `/help-centre` | [help-centre.md](./help-centre.md) |
 
 > The landing page `/help-centre` covers the full journey, not just onboarding: chapter 1 is the

@@ -19,6 +19,7 @@ import { WEB_PORTAL_URL } from '@/lib/config';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import { OfflinePage } from '@/components/shared/OfflinePage';
 import { getSellerPushToken, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
+import { SELLER_LAST_VENDOR_KEY } from '@/features/seller-onboarding/sellerDraft';
 import { ms, vs } from '@/utils/responsive';
 import { parentRamp } from '@/theme/brandTokens';
 
@@ -105,8 +106,9 @@ async function requestNativePermission(
 }
 
 // Last vendor the seller shell was on (persisted natively) so a cold start can re-open the portal
-// scoped to the same shop via window.__faazio.vendorId before the console hydrates.
-const LAST_VENDOR_KEY = 'faazio.seller.lastVendorId';
+// scoped to the same shop via window.__faazio.vendorId before the console hydrates. The key lives
+// with the rest of the seller cache so a `GET /sellers/me` 404 can clear it too.
+const LAST_VENDOR_KEY = SELLER_LAST_VENDOR_KEY;
 
 // Portal → native announcement when the seller switches the active shop inside the console. We
 // mirror it into LAST_VENDOR_KEY so a cold start re-opens the portal on the newly chosen shop.

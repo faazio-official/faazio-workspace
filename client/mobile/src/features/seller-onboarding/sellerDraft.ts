@@ -228,3 +228,23 @@ export async function clearSellerDraft(userKey: string): Promise<void> {
     // ignore
   }
 }
+
+/**
+ * The shop the seller shell last had open. The seller-shell WebView reopens the portal scoped to it
+ * on a cold start, so it is seller state too and must be dropped with the rest.
+ */
+export const SELLER_LAST_VENDOR_KEY = 'faazio.seller.lastVendorId';
+
+/**
+ * Drop every local trace of a seller identity. Used when the server says this account has no seller
+ * any more (`GET /sellers/me` → 404), e.g. after an admin purge: the seller shell would otherwise
+ * keep reopening a shop that no longer exists.
+ */
+export async function clearSellerCaches(userKey: string): Promise<void> {
+  await clearSellerDraft(userKey);
+  try {
+    await AsyncStorage.removeItem(SELLER_LAST_VENDOR_KEY);
+  } catch {
+    // ignore
+  }
+}

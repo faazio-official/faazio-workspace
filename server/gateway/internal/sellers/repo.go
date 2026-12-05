@@ -50,6 +50,9 @@ type Seller struct {
 	DistrictCode    string  `json:"districtCode,omitempty"`
 	Status          string  `json:"status"`
 	Rating          float64 `json:"rating"`
+	// ActiveOrderCount is set on list reads for a PENDING_DELETION seller: live orders still holding
+	// the purge back (0193 drain phase). Zero elsewhere.
+	ActiveOrderCount int `json:"activeOrderCount,omitempty"`
 	// Shop pin captured during onboarding (public business location, not customer PII).
 	Latitude  *float64 `json:"latitude,omitempty"`
 	Longitude *float64 `json:"longitude,omitempty"`
@@ -418,6 +421,25 @@ const sellerColumns = `seller_id, owner_name, gstin, pan, address,
 
 const sellerSelect = `select ` + sellerColumns + ` from sellers.sellers`
 
+// sellerColumnsOnS is sellerColumns qualified with the `s` alias. The rollup read joins
+// directory.stores and taxonomy.categories, which also carry seller_id / created_at, so an
+// unqualified column list there is ambiguous ("column reference seller_id is ambiguous").
+// Keep this byte-identical to sellerColumns apart from the `s.` qualifiers.
+const sellerColumnsOnS = `s.seller_id, s.owner_name, s.gstin, s.pan, s.address,
+	coalesce(s.phone,''), coalesce(s.contact_email,''), s.state_code, coalesce(s.district_code,''), s.status::text, s.rating,
+	s.otp_verified, s.otp_verified_at, coalesce(s.rejection_reason,''), s.rejection_history, s.created_at,
+	s.latitude, s.longitude,
+	s.terms_accepted_at, coalesce(s.terms_accepted_ip,''), coalesce(s.terms_accepted_account_id,''),
+	s.partner_agreement_accepted_at, coalesce(s.partner_agreement_accepted_ip,''),
+	coalesce(s.partner_agreement_accepted_account_id,''),
+	s.ip_license_granted_at, coalesce(s.ip_license_granted_ip,''), coalesce(s.ip_license_granted_account_id,''),
+	coalesce(s.contract_tier,''), coalesce(s.rate_card_version,''), coalesce(s.commission_pct,0),
+	coalesce(s.settlement_terms,''), coalesce(s.compliance_status,'PENDING'), coalesce(s.compliance_note,''),
+	s.validated_at, coalesce(s.validated_by,''),
+	coalesce(s.source,'app'), coalesce(s.inquiry_category::text,''), s.inquiry_platform_fee_pct,
+	coalesce(s.inquiry_notes,''), s.shop_photos,
+	coalesce(s.inquiry_stage,'NEW'), coalesce(s.inquiry_assigned_to,''), s.inquiry_assigned_at`
+
 // vendorRollup aggregates each account's shops (directory.stores) so a seller read can carry the
 // vendor count and the distinct app brands it operates — one account may own shops in several apps.
 // directory.stores.seller_id is indexed (0015 stores_seller_idx, 0070 stores_seller_live_idx).
@@ -450,7 +472,7 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
 // and the admin detail so every seller read exposes vendorCount/vendorApps consistently. The base
 // sellerSelect stays rollup-free for the INSERT/UPDATE ... RETURNING write paths, which cannot join.
-const sellerSelectWithVendors = `select ` + sellerColumns + vendorRollupColumns + ` from sellers.sellers s` + vendorRollup
+const sellerSelectWithVendors = `select ` + sellerColumnsOnS + vendorRollupColumns + ` from sellers.sellers s` + vendorRollup
 
 const bankColumns = `bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name`
 
@@ -477,7 +499,55 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Seller, error) {
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.attachActiveOrderCounts(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// attachActiveOrderCounts fills ActiveOrderCount for sellers parked in PENDING_DELETION, so the Super
+// Admin list can say how many live orders still hold each purge back. One grouped read for the page.
+func (r *Repo) attachActiveOrderCounts(ctx context.Context, sellers []Seller) error {
+	ids := make([]string, 0, len(sellers))
+	for i := range sellers {
+		if sellers[i].Status == "PENDING_DELETION" {
+			ids = append(ids, sellers[i].SellerID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select st.seller_id, count(distinct o.order_id)
+		  from directory.stores st
+		  join checkout.order_items oi on oi.store_id = st.id
+		  join checkout.orders o on o.order_id = oi.order_id
+		 where st.seller_id = any($1)
+		   and o.status::text = any($2)
+		 group by 1`, ids, activeOrderStatuses)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return err
+		}
+		counts[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range sellers {
+		sellers[i].ActiveOrderCount = counts[sellers[i].SellerID]
+	}
+	return nil
 }
 
 // GetByUserID returns the latest seller application linked to an authenticated shopper.

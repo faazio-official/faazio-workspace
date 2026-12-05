@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -48,6 +49,9 @@ type Handler struct {
 	// pickup mints the seller pickup QR for an active delivery job. nil disables
 	// GET /seller/orders/{orderID}/pickup-qr.
 	pickup contracts.PickupHandoverIssuer
+	// sellerPurge completes a queued seller deletion the moment its last live order reaches a
+	// terminal state. nil leaves completion to the background drainer.
+	sellerPurge contracts.SellerDeletionDrainer
 }
 
 // NewHandler builds the checkout handler. notifier/coupons/stores/delivery/signer may be nil
@@ -78,6 +82,13 @@ func (h *Handler) WithRxQuotes(reader contracts.PrescriptionQuoteReader) *Handle
 // WithPickupHandover enables the seller pickup QR endpoint (0088). nil leaves it returning 503.
 func (h *Handler) WithPickupHandover(issuer contracts.PickupHandoverIssuer) *Handler {
 	h.pickup = issuer
+	return h
+}
+
+// WithSellerDeletionDrainer completes a queued seller purge after a terminal status transition
+// (0193). nil leaves completion to the background drainer.
+func (h *Handler) WithSellerDeletionDrainer(drainer contracts.SellerDeletionDrainer) *Handler {
+	h.sellerPurge = drainer
 	return h
 }
 
@@ -549,6 +560,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "store_closed", "this store is closed right now")
 	case errors.Is(err, ErrUnserviceableDistrict):
 		httpx.Fail(w, http.StatusConflict, "unserviceable_district", "this address is outside the delivery area for these stores")
+	case errors.Is(err, contracts.ErrSellerDeleting):
+		httpx.Fail(w, http.StatusConflict, "seller_removed", "a store in this order is being removed; remove its items to continue")
 	case err != nil:
 		httpx.Fail(w, http.StatusInternalServerError, "order_failed", "could not place order")
 	default:
@@ -1492,7 +1505,31 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if status == "PACKED" {
 		h.autoDispatch(r.Context(), orderID)
 	}
+	h.drainSellerDeletions(r.Context(), status)
 	httpx.JSON(w, http.StatusOK, order)
+}
+
+// drainSellerDeletions runs the queued seller purge right after a terminal transition. The database
+// trigger only queues a PENDING_DELETION seller once their last live order is terminal, so a drain
+// here is a no-op unless this order was the final one. Runs in the background so the seller's status
+// action returns immediately.
+func (h *Handler) drainSellerDeletions(ctx context.Context, status string) {
+	if h.sellerPurge == nil {
+		return
+	}
+	switch canonicalOrderStatus(status) {
+	case "Delivered", "Cancelled", "RETURNED", "REJECTED":
+	default:
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	go func() {
+		ctx, cancel := context.WithTimeout(base, 30*time.Second)
+		defer cancel()
+		if _, err := h.sellerPurge.DrainPurgeQueue(ctx); err != nil {
+			slog.Warn("seller purge drain failed", "err", err)
+		}
+	}()
 }
 
 // autoDispatch queues the ready order for rider assignment. Best-effort: the order is already

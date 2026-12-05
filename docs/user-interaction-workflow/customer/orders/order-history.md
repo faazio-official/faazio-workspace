@@ -16,10 +16,17 @@
    honest "not available yet" message. The post-payment confirmation entry never shows this card.
 6. Cancelling an order opens a `mailto:` support hand-off; there is no in-app cancel endpoint.
 7. Tracking is not read by this flow (`gateway.getOrderTracking` has no screen caller).
+8. **Removed items (seller purge).** When an admin deletes a seller, the order lines it sold keep
+   their frozen name/variant/price/image but come back with `itemRemoved: true`. The app projects
+   that to `removed` on the placed-order line, so the My Orders card and Order Details read
+   "This item was removed" (muted italic) instead of a product name. The line is not a link to any
+   product: the catalogue row is gone, there is no reorder/add-to-cart action on it (the app has no
+   reorder button at all), and the money row stays visible so the receipt and tax totals still add up.
 
 ## State
 
-- `useOrdersStore` — `serverOrders`, `refresh()`, `recordServerOrder()`, `getOrderById()`.
+- `useOrdersStore` — `serverOrders`, `refresh()`, `recordServerOrder()`, `getOrderById()`; each
+  `PlacedOrderItem` carries the server's `imageUrl` and `removed` flags.
 - `useAuthStore` — owner scope.
 
 ## Data path

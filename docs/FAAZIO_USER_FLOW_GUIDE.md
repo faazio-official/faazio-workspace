@@ -737,6 +737,7 @@ flowchart TD
 | **Invoice** (delivered) | Download the invoice |
 | **Rate vendor** | Open the vendor rating form |
 | Bell icon | Open Notifications |
+| Removed line | When a seller was deleted, a line whose product was purged reads **This item was removed** (muted) instead of its product name; the amount stays in the total and the line opens nothing |
 
 ### Order details
 
@@ -1382,7 +1383,7 @@ flowchart TD
 | Governance | **App config** | Global app configuration |
 | Governance | **Users** | Find any customer |
 | Governance | **District coverage** | Create/edit districts (`/districts/[code]`) |
-| Supply | **Sellers** | Global seller directory; the search box matches business name, **contact phone** (any formatting — `+91`, spaces or dashes are ignored) and **email** as well as district/state; each row shows the contact line under the name and its **View** opens the seller ledger (`/admin/super/sellers/[id]`) |
+| Supply | **Sellers** | Global seller directory; the search box matches business name, **contact phone** (any formatting — `+91`, spaces or dashes are ignored) and **email** as well as district/state; each row shows the contact line under the name and its **View** opens the seller ledger (`/admin/super/sellers/[id]`); a seller awaiting purge shows a **Scheduled for deletion** badge with its remaining live orders |
 | Supply | **Seller enquiries** | Global enquiries |
 | Supply | **Fee change requests** | Global fee approvals |
 | Supply | **Delivery partners** | Global rider directory |
@@ -1437,6 +1438,8 @@ flowchart TD
 | Payout board | Live: re-polls itself while the tab is visible (304s while unchanged), so it needs no refresh button | `GET /admin/seller/payouts` |
 | Mark as paid | Records a manual payout against the seller's balance; the board revalidates at once | payouts ledger |
 | Payout cycle line | Read-only; the seller sets it in their portal | `GET /seller/payout-cycle` |
+| Delete seller | Confirmation sheet fed by the deletion preview (catalogue counts, live orders in flight, unsettled payout / ad wallet). No live order → the seller is erased at once; live orders → the account is parked as **Scheduled for deletion** (stores hidden, catalogue blocked) and purged when the last order ends. Receipts and tax/payout rows are detached, never erased | `GET /sellers/{id}/deletion-preview`, `DELETE /sellers/{id}` |
+| Cancel deletion | Returns a parked seller to its previous live state and publishes its stores again | `POST /sellers/{id}/cancel-deletion` |
 
 **Product visits** (`/admin/super/product-views`) shows the marketplace daily visit count with the
 same Today / 7 days / 30 days chips, plus each store's views, orders and views → orders. The customer
@@ -1657,6 +1660,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.138 | 5 Dec 2026 | **Deleting a seller is now a two-phase "Drain & Purge", and its old orders no longer lose their content.** Migration `0193` adds `PENDING_DELETION` to `seller_status`, `sellers.sellers.deletion_requested_at`/`deletion_requested_by`, the queues `sellers.purge_queue` + `media.purge_queue` (R2 keys), the trigger `orders_queue_seller_purge` (queues the purge when a parked seller's last live order turns terminal) and, on `checkout.order_items`, `image_url` + `item_removed` with `store_id`/`product_id` detaching instead of blocking the delete; `payments.payouts`, `payments.settlement_ledger` and `ads.wallet_ledger` keep their rows with `seller_id = NULL`. Super admin `/admin/super/sellers` and the seller ledger gain **Delete seller** (preview sheet with catalogue counts, orders in flight and unsettled money, then immediate purge or a **Scheduled for deletion** badge with the orders left) and **Cancel deletion**; the gateway's `sellers.Drainer` purges drained accounts in one transaction and cart/checkout writes are refused while draining. In the customer app a receipt line whose product was purged reads **This item was removed** and opens nothing, while the amount stays in the totals. Adds `GET /sellers/{id}/deletion-preview`, `DELETE /sellers/{id}` and `POST /sellers/{id}/cancel-deletion`. |
 | 1.137 | 5 Dec 2026 | **Each shop is bound to exactly one Mart category, and a second category means a second shop.** Migration `0192` adds `directory.stores.approval_status` (default `PENDING_REVIEW`, `ACTIVE` backfilled from the account's status), a trigger requiring an active MART root (`parent_id IS NULL`) plus one of its leaves, the indexes `stores_seller_category_idx`/`stores_approval_status_idx`, and drops `0149`'s one-vendor-per-account unique index. `POST /sellers` now requires root + sub-category for a MART shop and, for an `ACTIVE`/`PENDING_REVIEW` account, adds a new `PENDING_REVIEW` shop instead of a second account; `PATCH /sellers/{id}/stores/{storeId}` corrects a shop's binding and/or verdict, and an `ACTIVE` verdict publishes that shop alone. Seller product writes refuse a leaf outside the shop's root. The customer app's under-review and approved cards list every shop with its `category › sub-category` and state, plus **Register another category / shop**. On the portal, `/admin/super/sellers` gains a **Mart category** column and the seller ledger a **Shops and Mart category** table with **Adjust category**, **Approve** and **Reopen**; the Categories sheet saves each sub-category's allowed units and quick-pick pack sizes into `taxonomy.category_pack_specs`. No route was added or removed. |
 | 1.136 | 4 Dec 2026 | Product creation only allows live seller stores, matching the gateway's create scope. Stale offline store selections fall back to a live store, the picker explains when no live store is available and links to Stores, and the submit gate requires a live store. The server-side proxy now accepts only a bare gateway origin; the env guard blocks path-prefixed URLs that would make API requests 404. No API route changed. |
 | 1.135 | 4 Dec 2026 | The seller portal normalizes persisted `img.faazio.in` media URLs to the active `img.faazio.com` host when reading gateway responses, resolving product images and loading/editing SDUI banners. It also normalizes that host in legacy CDN build configuration; Vercel still needs `NEXT_PUBLIC_MEDIA_CDN_BASE=https://img.faazio.com` and a redeploy for the permanent configuration. No route or control changed. |

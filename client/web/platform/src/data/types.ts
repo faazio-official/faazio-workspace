@@ -20,7 +20,9 @@ export type SellerStatus =
   | "PENDING_REVIEW"
   | "ACTIVE"
   | "SUSPENDED"
-  | "REJECTED";
+  | "REJECTED"
+  /** Super Admin removal in flight: hidden and unable to sell, purged once live orders finish (0193). */
+  | "PENDING_DELETION";
 
 /** Public shop-front picture: media.assets id + its immutable R2 key. Bytes are always AVIF. */
 export interface ShopPhoto {
@@ -123,6 +125,8 @@ export interface SellerRecord {
   vendorSubCategoryName?: string | undefined;
   /** The account's (single) shop id + customer-visibility flags (0169), for the superadmin toggle. */
   storeId?: string | undefined;
+  /** Live orders still holding a PENDING_DELETION purge back (0193). Set on list reads only. */
+  activeOrderCount?: number | undefined;
   showSellerName?: boolean | undefined;
   showAddress?: boolean | undefined;
   /** Where the row originated: a public landing-page enquiry ('web') or the app ('app'). */

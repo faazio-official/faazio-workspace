@@ -263,7 +263,7 @@ func (h *Handler) createInquiry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, keys, err := h.repo.CreateInquiry(r.Context(), Seller{
-		OwnerName: req.OwnerName,
+		OwnerName:    req.OwnerName,
 		ContactPhone: req.ContactPhone, ContactEmail: req.ContactEmail,
 		BusinessAddress: req.BusinessAddress, StateCode: stateCode, DistrictCode: districtCode,
 		Latitude: req.Latitude, Longitude: req.Longitude,

@@ -15,7 +15,7 @@ func TestSellerLifecycle(t *testing.T) {
 
 	s, err := repo.Create(ctx, "user-test-1", Seller{
 		OwnerName: "A. Kaur",
-		GSTIN: "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
+		GSTIN:     "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
 		ContactPhone: "+91 9000000000", ContactEmail: "test@example.com", StateCode: "KA",
 	})
 	if err != nil {
@@ -122,7 +122,7 @@ func TestUpdateProfileRequeueSemantics(t *testing.T) {
 
 	s, err := repo.Create(ctx, "user-profile-test", Seller{
 		OwnerName: "P. Test",
-		GSTIN: "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
+		GSTIN:     "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
 		ContactPhone: "+91 9000000000", ContactEmail: "profile-test@example.com", StateCode: "KA",
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 
 	s, err := repo.Create(ctx, "user-fee-test", Seller{
 		OwnerName: "F. Test",
-		GSTIN: "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
+		GSTIN:     "29ABCDE1234F1ZW", PAN: "ABCDE1234F", BusinessAddress: "1 Test St",
 		ContactPhone: "+91 9000000000", ContactEmail: "fee-test@example.com",
 		StateCode: "PY", DistrictCode: "PY0",
 	})
@@ -358,7 +358,7 @@ func TestVendorsProjectShopLocation(t *testing.T) {
 	lat, lng := 10.7905, 78.7047
 	s, err := repo.CreateExtended(ctx, "user-loc-1", Seller{
 		OwnerName: "B. Kumar",
-		GSTIN: "33ABCDE1234F1Z5", PAN: "ABCDE1234F", BusinessAddress: "9 Test Rd",
+		GSTIN:     "33ABCDE1234F1Z5", PAN: "ABCDE1234F", BusinessAddress: "9 Test Rd",
 		ContactPhone: "+91 9000000099", ContactEmail: "loc-projection@example.com", StateCode: "TN",
 	}, nil, nil, []VendorSeed{{
 		Name: "Pinned Shop", App: "MART", StateCode: "TN",

@@ -870,6 +870,17 @@ type PickupHandoverIssuer interface {
 // ErrPickupHandoverUnavailable marks a disabled/unconfigured pickup-QR signer.
 var ErrPickupHandoverUnavailable = errors.New("pickup handover unavailable")
 
+// ErrSellerDeleting is returned when a customer adds to cart or places an order with a seller whose
+// Super Admin deletion is queued (status PENDING_DELETION). The seller is already hidden; this stops
+// the last race where a cached catalogue still lists their items.
+var ErrSellerDeleting = errors.New("seller is being removed")
+
+// SellerDeletionDrainer completes a seller's queued deletion once their live orders are terminal
+// (implemented by sellers.Repo). Checkout calls it after a terminal status transition.
+type SellerDeletionDrainer interface {
+	DrainPurgeQueue(ctx context.Context) (int, error)
+}
+
 // SurgeRates is the server-owned surcharge card in paisa (delivery.payout_settings). Checkout reads
 // it through SurgeReader so the customer bill and rider payout use one authoritative card without
 // importing the delivery context.

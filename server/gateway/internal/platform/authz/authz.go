@@ -180,6 +180,8 @@ func build() map[string]string {
 		"POST /sellers/{id}/kyc", "PUT /sellers/{id}/kyc/{docType}",
 		"POST /sellers/{id}/document-requests", "PATCH /sellers/{id}/platform-fee",
 		"PATCH /seller/fee-change-requests/{id}/approve", "PATCH /seller/fee-change-requests/{id}/reject")
+	add("sellers.delete",
+		"GET /sellers/{id}/deletion-preview", "DELETE /sellers/{id}", "POST /sellers/{id}/cancel-deletion")
 
 	add("support.manage", "PUT /support/tickets/{id}", "PUT /returns/{id}")
 	add("blood.manage", "DELETE /blood-requests/{id}")

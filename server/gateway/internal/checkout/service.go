@@ -307,6 +307,18 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	if err != nil {
 		return Order{}, err
 	}
+	// A seller the Super Admin is removing still shows on old carts, but can never take a new order.
+	drainIDs := make([]string, 0, len(snapshots))
+	for _, snap := range snapshots {
+		if snap.SellerID != "" {
+			drainIDs = append(drainIDs, snap.SellerID)
+		}
+	}
+	if deleting, derr := s.repo.DeletingSellerAmong(ctx, drainIDs); derr != nil {
+		return Order{}, derr
+	} else if deleting {
+		return Order{}, contracts.ErrSellerDeleting
+	}
 
 	// District red line: a store outside the delivery address's district cannot serve this cart.
 	if req.AddressID != "" {

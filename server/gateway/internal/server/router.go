@@ -234,7 +234,7 @@ func NewRouter(d Deps) http.Handler {
 	blood.NewHandler(bloodRepo, d.Cache, adminsRepo, notificationsRepo).Register(r)
 	checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
-		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).Register(r)
+		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithSellerDeletionDrainer(sellersRepo).Register(r)
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	sdui.NewHandler(sduiService, adminsRepo).Register(r)

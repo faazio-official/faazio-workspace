@@ -3940,3 +3940,44 @@ portal [district-admin-roster.md](../user-interaction-workflow/seller/web-portal
   boundary. Same access model as `users_state_idx`/`users_district_idx`: service_role only, no grant
   changes; the view `checkout.users_admin` is unchanged.
 - Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.
+
+### 12.57 Seller "Drain & Purge" — two-phase seller deletion (migration `0193`)
+
+**Authority:** `monolith-breakdown.md` §1 (sellers row),
+`user-interaction-workflow/seller/web-portal/super-admin-seller-deletion.md`.
+
+Deleting a seller must hide them instantly but must never break a paid, still-moving order or a
+receipt/tax audit. `0193_seller_drain_and_purge.sql` does that in two phases:
+
+- **Status + audit columns.** `seller_status` gains `PENDING_DELETION`;
+  `sellers.sellers.deletion_requested_at timestamptz` + `deletion_requested_by text` record who
+  parked the account and when, and `sellers_pending_deletion_idx` (partial, on
+  `deletion_requested_at where status = 'PENDING_DELETION'`) keeps the queue lookup cheap.
+  `POST /sellers/{id}/cancel-deletion` restores the account to `ACTIVE` (or `SUSPENDED`) and sets its
+  stores live again.
+- **Queues.** `sellers.purge_queue (seller_id pk → sellers.sellers on delete cascade, queued_at)`
+  holds drained sellers waiting for the transactional purge, and
+  `media.purge_queue (id, bucket, object_key, reason, queued_at, unique(bucket, object_key))` holds
+  R2 objects to delete once their `media.assets` rows are gone. `media.PurgeQueueDrainer` deletes a
+  batch every minute through the configured R2 signer and removes a queue row only after a successful
+  object delete; R2 failures leave the row for retry.
+- **Trigger.** `orders_queue_seller_purge` / `checkout.queue_drained_seller_purges()` (after update of
+  status on `checkout.orders`) inserts a `PENDING_DELETION` seller into `sellers.purge_queue` the
+  moment their last live order leaves the live set (`Processing`, `Shipped`, `PACKED`, `ACCEPTED`,
+  `OUT_FOR_DELIVERY`, `NEW`) — whichever surface ended it. `sellers.Drainer` scans parked
+  `PENDING_DELETION` sellers every 5 minutes as the safety net.
+- **Historical orders stay intact.** `checkout.order_items` gains
+  `image_url text not null default ''` (one-time backfill from `catalog.products`) and
+  `item_removed boolean not null default false`; `store_id` is `ON DELETE SET NULL` and the legacy
+  `product_id`/`store_id` constraints are dropped, so a purge never raises `23503` and never edits a
+  receipt. The frozen `name`, `variant`, `unit_price_paisa`, `qty`, `image_url` are the receipt.
+  `product_id` stays **unfk'd** on purpose: it holds Food dish ids as well as Mart/Pharmacy product
+  ids.
+- **Money rows detach.** `payments.payouts.seller_id`, `payments.settlement_ledger.seller_id` and
+  `ads.wallet_ledger.seller_id` become nullable with `ON DELETE SET NULL`, so GST/TCS/TDS totals,
+  payouts and the ad wallet ledger stay auditable after the seller row is gone.
+- Everything else the purge touches is hard-deleted inside one transaction in
+  `sellers.PurgeCompletely` (`internal/sellers/purge.go`): catalogue rows, inventory, stores, menus,
+  ads, media rows, KYC document requests, portal users/sessions, the seller row itself, then the
+  owner's `checkout.users` row is reset to a plain customer.
+- Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.

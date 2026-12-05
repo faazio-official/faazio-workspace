@@ -67,7 +67,13 @@ type OrderLineItem struct {
 	Qty       int64            `json:"qty"`
 	UnitPrice int64            `json:"unitPrice"` // rupees
 	StoreID   string           `json:"storeId,omitempty"`
-	Addons    []OrderLineAddon `json:"addons,omitempty"`
+	// ImageURL is the picture frozen on the line at checkout, so a receipt still renders after the
+	// seller (and their catalogue) is purged (0193).
+	ImageURL string `json:"imageUrl,omitempty"`
+	// ItemRemoved marks a historical line whose product was purged with its seller: it stays on the
+	// receipt for money/tax accuracy, but is shown as "This item was removed".
+	ItemRemoved bool             `json:"itemRemoved,omitempty"`
+	Addons      []OrderLineAddon `json:"addons,omitempty"`
 }
 
 // Order is a checkout.orders row with its line items, JSON shaped for OrderRow.
@@ -441,6 +447,26 @@ func (r *Repo) StoreOutOfDistrict(ctx context.Context, storeID, district string)
 	return out, nil
 }
 
+// DeletingSellerAmong reports whether any of ids is queued for deletion (0193). A cart line from a
+// seller in PENDING_DELETION must fail the order instead of selling stock that is about to vanish.
+func (r *Repo) DeletingSellerAmong(ctx context.Context, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	if r.pool == nil {
+		return false, fmt.Errorf("checkout: database not configured")
+	}
+	var found bool
+	err := r.pool.QueryRow(ctx, `
+		select exists (
+		  select 1 from sellers.sellers
+		   where seller_id = any($1) and status = 'PENDING_DELETION')`, ids).Scan(&found)
+	if err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
 // OwnsAddress reports whether addressID belongs to userID.
 func (r *Repo) OwnsAddress(ctx context.Context, userID, addressID string) (bool, error) {
 	if r.pool == nil {
@@ -575,7 +601,7 @@ func (r *Repo) attachOrderItems(ctx context.Context, orders []Order) ([]Order, e
 	}
 	itemRows, err := r.pool.Query(ctx, `
 		select line_id, order_id, coalesce(product_id,''), name, coalesce(variant,''), qty, unit_price_paisa,
-		       coalesce(store_id,'')
+		       coalesce(store_id,''), coalesce(image_url,''), item_removed
 		  from checkout.order_items where order_id = any($1)`, orderIDs(orders))
 	if err != nil {
 		return nil, err
@@ -586,7 +612,7 @@ func (r *Repo) attachOrderItems(ctx context.Context, orders []Order) ([]Order, e
 			li      OrderLineItem
 			orderID string
 		)
-		if err := itemRows.Scan(&li.LineID, &orderID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID); err != nil {
+		if err := itemRows.Scan(&li.LineID, &orderID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved); err != nil {
 			return nil, err
 		}
 		li.UnitPrice = li.UnitPrice / 100
@@ -828,7 +854,7 @@ func (r *Repo) deliveryForOrder(ctx context.Context, orderID string) (*AdminOrde
 func (r *Repo) lineItemsForOrder(ctx context.Context, orderID string) ([]OrderLineItem, error) {
 	rows, err := r.pool.Query(ctx, `
 		select line_id, coalesce(product_id,''), name, coalesce(variant,''), qty, unit_price_paisa,
-		       coalesce(store_id,'')
+		       coalesce(store_id,''), coalesce(image_url,''), item_removed
 		  from checkout.order_items where order_id = $1`, orderID)
 	if err != nil {
 		return nil, err
@@ -837,7 +863,7 @@ func (r *Repo) lineItemsForOrder(ctx context.Context, orderID string) ([]OrderLi
 	items := []OrderLineItem{}
 	for rows.Next() {
 		var li OrderLineItem
-		if err := rows.Scan(&li.LineID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID); err != nil {
+		if err := rows.Scan(&li.LineID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved); err != nil {
 			return nil, err
 		}
 		li.UnitPrice = li.UnitPrice / 100

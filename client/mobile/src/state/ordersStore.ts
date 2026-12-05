@@ -14,6 +14,10 @@ export interface PlacedOrderItem {
   emoji: string;
   /** Selected extras snapshotted on the order line (server-persisted). */
   addons?: OrderLineAddon[];
+  /** Server-frozen line picture; absent on in-session placements and legacy rows. */
+  imageUrl?: string;
+  /** Line survived its seller's purge: render as "This item was removed", never reorderable. */
+  removed?: boolean;
 }
 
 export interface PlacedOrder {

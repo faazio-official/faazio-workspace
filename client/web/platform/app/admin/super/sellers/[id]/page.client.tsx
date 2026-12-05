@@ -10,6 +10,7 @@ import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { SellerPayoutBoard } from "@/components/payouts/SellerPayoutBoard";
+import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
 import { ShopCategoryReview } from "@/components/patterns/ShopCategoryReview";
 import { GmvTrend, OrdersTrend } from "@/components/patterns/Charts";
 import { Button } from "@/components/ui/button";
@@ -532,6 +533,8 @@ export default function SellerLedgerPage() {
       </SectionCard>
 
       <SellerPayoutBoard scope="SUPER" sellerId={id} embedded />
+
+      <SellerDeletionCard sellerId={id} onChanged={refresh} />
 
       <Dialog open={feeStore !== null} onOpenChange={(open) => (open ? null : setFeeStore(null))}>
         <DialogContent>

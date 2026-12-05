@@ -207,6 +207,12 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if qty > 0 {
+		if err := r.assertSellerLive(ctx, tx, productID); err != nil {
+			return nil, err
+		}
+	}
+
 	var raw []byte
 	err = tx.QueryRow(ctx, `select items from inventory.carts where user_id = $1 for update`, userID).Scan(&raw)
 	items := []CartItem{}
@@ -233,6 +239,28 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 		return nil, err
 	}
 	return r.attachScope(ctx, items)
+}
+
+// assertSellerLive refuses a new cart line while its seller is parked in PENDING_DELETION: the
+// storefront is already hidden, and a cached catalogue must not slip an order past the drain.
+func (r *Repo) assertSellerLive(ctx context.Context, q contracts.Querier, productID string) error {
+	var status string
+	err := q.QueryRow(ctx, `
+		select coalesce(se.status::text, '')
+		  from catalog.products p
+		  join directory.stores st on st.id = p.store_id
+		  left join sellers.sellers se on se.seller_id = st.seller_id
+		 where p.id = $1`, productID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if status == "PENDING_DELETION" {
+		return contracts.ErrSellerDeleting
+	}
+	return nil
 }
 
 // stripScope drops the derived fields so they are never written into the stored line.

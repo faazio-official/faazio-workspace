@@ -96,6 +96,13 @@ export interface OrderLineItem {
   qty: number;
   unitPrice: number;
   emoji?: string;
+  /** Picture frozen on the line at checkout, so a receipt still renders after a seller purge. */
+  imageUrl?: string;
+  /**
+   * True when the product was purged with its seller: the line stays on the receipt for money and
+   * tax accuracy but renders as "This item was removed" and cannot be reordered.
+   */
+  itemRemoved?: boolean;
   addons?: OrderLineAddon[];
 }
 

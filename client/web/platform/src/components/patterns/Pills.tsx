@@ -69,6 +69,8 @@ const STATUS_TONE: Record<string, Tone> = {
   completed: "neutral",
   normal: "neutral",
   SUSPENDED: "danger",
+  // Removal in flight: the shop is gone from customers and the purge is waiting on live orders.
+  PENDING_DELETION: "danger",
   BLACKLISTED: "danger",
   DELETED: "danger",
   REJECTED: "danger",

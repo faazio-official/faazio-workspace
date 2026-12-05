@@ -1,6 +1,7 @@
 package cartstock
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -101,6 +102,10 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request) {
 	items, err := h.repo.SetCartItem(r.Context(), auth.UserID(r.Context()), body.ProductID, body.Qty,
 		body.AddonIDs, body.AddonPrice, body.AddonSummary)
 	if err != nil {
+		if errors.Is(err, contracts.ErrSellerDeleting) {
+			httpx.Fail(w, http.StatusConflict, "seller_deleting", "this seller is no longer available")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "cart_unavailable", "cart unavailable")
 		return
 	}

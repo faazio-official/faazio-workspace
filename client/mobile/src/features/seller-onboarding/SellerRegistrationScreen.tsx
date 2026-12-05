@@ -51,6 +51,7 @@ import { neutral, parentRamp, semantic, semanticTint } from '@/theme/brandTokens
 import { newVendorDraft, type VendorDraft } from './components/ShopCard';
 import {
   buildDraft,
+  clearSellerCaches,
   clearSellerDraft,
   hasDraftContent,
   readSellerDraft,
@@ -552,8 +553,15 @@ export function SellerRegistrationScreen({ navigation }: Props) {
           void clearSellerDraft(user?.id ?? '');
         }
       })
-      .catch(() => {
-        // No application (404), offline, or transient failure: keep the onboarding form.
+      .catch((err) => {
+        // 404 = no seller row for this account. After an admin purge that is the new truth, so drop
+        // the draft and the last-open vendor instead of letting a stale seller shell reopen them.
+        if (err instanceof GatewayHttpError && err.status === 404) {
+          if (alive) setResult(null);
+          void clearSellerCaches(user?.id ?? '');
+          return;
+        }
+        // Offline or a transient failure: keep the onboarding form and its draft.
       })
       .finally(() => {
         if (alive) setLoadingStatus(false);

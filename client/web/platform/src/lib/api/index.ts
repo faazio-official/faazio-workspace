@@ -2330,6 +2330,74 @@ export async function updateVendorPlatformFee(
 }
 
 /**
+ * Super Admin: what the "Drain & Purge" delete of a seller would remove, and which live orders still
+ * block it (0193). Shown in the confirmation dialog so nobody purges blind.
+ */
+export type SellerDeletionPreview = {
+  sellerId: string;
+  shopName?: string;
+  status: string;
+  storeCount: number;
+  itemCounts: { mart: number; food: number; pharma: number; total: number };
+  activeOrderCount: number;
+  activeOrders: {
+    orderId: string;
+    orderNumber: string;
+    status: string;
+    placedAt?: string;
+    items: string[];
+  }[];
+  unsettledPayoutPaisa: number;
+  adWalletPaisa: number;
+  deletionRequestedAt?: string;
+};
+
+/** What a seller delete did: purged outright, or parked until the live orders finish. */
+export type SellerDeleteResult = {
+  queued: boolean;
+  purged: boolean;
+  preview: SellerDeletionPreview;
+};
+
+export async function fetchSellerDeletionPreview(sellerId: string): Promise<SellerDeletionPreview> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  return remote.get<SellerDeletionPreview>(
+    `/sellers/${encodeURIComponent(sellerId)}/deletion-preview`,
+  );
+}
+
+/**
+ * Super Admin: delete a seller. Idle accounts are purged on the spot; accounts with live deliveries
+ * are hidden now, marked PENDING_DELETION, and purged the moment their last order ends.
+ */
+export async function deleteSeller(sellerId: string): Promise<SellerDeleteResult> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const result = await remote.delete<SellerDeleteResult>(`/sellers/${encodeURIComponent(sellerId)}`);
+  audit({
+    action: result.purged ? "SELLER_PURGED" : "SELLER_DELETION_QUEUED",
+    entity: "sellers.sellers",
+    entityId: sellerId,
+    after: result as unknown as Record<string, unknown>,
+  });
+  return result;
+}
+
+/** Super Admin: undo a queued deletion before the drain completes; returns the restored status. */
+export async function cancelSellerDeletion(sellerId: string): Promise<string> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const seller = await remote.post<{ sellerId: string; status: string }>(
+    `/sellers/${encodeURIComponent(sellerId)}/cancel-deletion`,
+  );
+  audit({
+    action: "SELLER_DELETION_CANCELLED",
+    entity: "sellers.sellers",
+    entityId: sellerId,
+    after: { status: seller.status },
+  });
+  return seller.status;
+}
+
+/**
  * Admin: correct a shop's Mart category binding and/or set its approval verdict (0192). The gateway
  * re-checks that the category is an active root of the store's app and that the sub-category is one
  * of its children; approving publishes that one shop and leaves the account's other shops alone.

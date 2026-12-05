@@ -191,6 +191,11 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/sellers/{id}/verify-kyc", h.verifyKYC)
 		g.Post("/sellers/{id}/verify-doc/{docType}", h.verifyDoc)
 		g.Post("/sellers/{id}/reject", h.reject)
+		// Super Admin "Drain & Purge" deletion (0193): what the purge would remove and which live
+		// orders still block it, the two-phase delete itself, and the undo before the drain finishes.
+		g.Get("/sellers/{id}/deletion-preview", h.deletionPreview)
+		g.Delete("/sellers/{id}", h.deleteSeller)
+		g.Post("/sellers/{id}/cancel-deletion", h.cancelDeletion)
 		// Seller resubmission of a rejected application (history preserved until approval).
 		g.Post("/sellers/{id}/edit", h.edit)
 		// Seller self-service business-profile edit (KYC-bearing fields re-enter admin review).
