@@ -1,0 +1,291 @@
+// Visual SDUI Studio vocabulary: the locked native widget presets, the screen each section belongs
+// to, and the pure list operations the editor needs. Everything here is presentation metadata — no
+// product, store or price data ever comes from this module.
+
+import type { SduiSection } from "@/data/types";
+
+export type StudioScreen = "home" | "mart" | "food" | "pharma";
+
+export const STUDIO_SCREENS: { key: StudioScreen; label: string }[] = [
+  { key: "home", label: "Main Home" },
+  { key: "mart", label: "Mart Home" },
+  { key: "food", label: "Food Home" },
+  { key: "pharma", label: "Pharma Home" },
+];
+
+/** The locked section kinds the Go compiler and the React Native renderer both know. */
+export const SECTION_KINDS = [
+  "heroCarousel",
+  "adShelves",
+  "promoPair",
+  "productRail",
+  "adRail",
+  "storeRail",
+  "recentRail",
+  "geoRail",
+  "audienceGrid",
+  "chipGrid",
+] as const;
+
+export type SectionKind = (typeof SECTION_KINDS)[number];
+
+export interface WidgetPreset {
+  key: SectionKind;
+  label: string;
+  hint: string;
+  /** New section id prefix; the editor suffixes a counter so ids stay unique in the document. */
+  idPrefix: string;
+  title: string;
+  preset: Record<string, unknown>;
+}
+
+/** One-click palette entries: the same geometry the phone renders, so a new section already fits. */
+export const WIDGET_PALETTE: WidgetPreset[] = [
+  {
+    key: "heroCarousel",
+    label: "Hero Banner 7:2",
+    hint: "Full-bleed paged hero. Posters publish on the widget plane.",
+    idPrefix: "hero",
+    title: "",
+    preset: { ratio: "7:2", paged: true, fullBleed: true },
+  },
+  {
+    key: "productRail",
+    label: "Product Rail",
+    hint: "Horizontal product cards with a 3.15-card peek.",
+    idPrefix: "rail",
+    title: "New rail",
+    preset: { columns: "rail", peek: true },
+  },
+  {
+    key: "audienceGrid",
+    label: "3-Col Product Grid",
+    hint: "Wrapped 3-up grid of square product cards.",
+    idPrefix: "grid",
+    title: "New grid",
+    preset: { columns: 3, imageAspect: "1:1" },
+  },
+  {
+    key: "chipGrid",
+    label: "Discover Chip Grid",
+    hint: "Chip rail above an infinite 3-col feed.",
+    idPrefix: "discover",
+    title: "Discover",
+    preset: { columns: 3, chipRail: true, batchMount: true },
+  },
+  {
+    key: "storeRail",
+    label: "Store / Restaurant Rail",
+    hint: "Wide 280dp store cards for dining rails.",
+    idPrefix: "stores",
+    title: "Store rail",
+    preset: { cardWidth: 280, imageAspect: "16:9", peek: true },
+  },
+  {
+    key: "adShelves",
+    label: "Sponsored Ad Shelves",
+    hint: "Two shelves of three paid cells, ads context supplies the rows.",
+    idPrefix: "ads",
+    title: "Sponsored",
+    preset: { shelves: 2, perSlide: 3, autoAdvanceMs: 4500, placement: "HOME_TOP" },
+  },
+  {
+    key: "geoRail",
+    label: "Nearby Offers Geo-Rail",
+    hint: "Radius-scoped product rail for the shopper's location.",
+    idPrefix: "nearby",
+    title: "Nearby Offers",
+    preset: { radiusKm: 25, limit: 6, app: "MART", collapseWhenEmpty: true },
+  },
+  {
+    key: "promoPair",
+    label: "Promo Banner Pair",
+    hint: "Two stacked promo cards (navy / gold) above the rails.",
+    idPrefix: "promo",
+    title: "",
+    preset: { variant: "navy-gold", action: "openYou" },
+  },
+];
+
+/** Ids whose screen is not implied by their prefix. */
+const SCREEN_BY_ID: Record<string, StudioScreen> = {
+  mostRatedVenues: "food",
+  foodSpecials: "food",
+  pharmaPopular: "pharma",
+};
+
+/** The renderer's own rule: prefix first, then id, then Main Home. */
+export function screenOf(section: Pick<SduiSection, "id">): StudioScreen {
+  const byId = SCREEN_BY_ID[section.id];
+  if (byId) return byId;
+  if (section.id.startsWith("mart")) return "mart";
+  if (section.id.startsWith("food")) return "food";
+  if (section.id.startsWith("pharma")) return "pharma";
+  return "home";
+}
+
+export function kindOf(section: Pick<SduiSection, "id" | "kind">): SectionKind | null {
+  if (section.kind && (SECTION_KINDS as readonly string[]).includes(section.kind)) {
+    return section.kind as SectionKind;
+  }
+  return null;
+}
+
+export function presetOf(section: SduiSection): Record<string, unknown> {
+  return (section.preset as Record<string, unknown> | undefined) ?? {};
+}
+
+export function numberPreset(section: SduiSection, key: string, fallback: number): number {
+  const value = presetOf(section)[key];
+  return typeof value === "number" ? value : fallback;
+}
+
+export function stringPreset(section: SduiSection, key: string, fallback: string): string {
+  const value = presetOf(section)[key];
+  return typeof value === "string" ? value : fallback;
+}
+
+/** Human geometry line for the canvas: locked, never editable in the inspector. */
+export function geometryLabel(section: SduiSection): string {
+  const kind = kindOf(section);
+  const preset = presetOf(section);
+  if (kind === "heroCarousel") return "7:2 · paged · full bleed";
+  if (kind === "storeRail") {
+    const width = typeof preset["cardWidth"] === "number" ? preset["cardWidth"] : 280;
+    return `${width}dp cards · rail`;
+  }
+  if (kind === "audienceGrid" || kind === "chipGrid") {
+    const columns = typeof preset["columns"] === "number" ? preset["columns"] : 3;
+    return `${columns}-col grid`;
+  }
+  if (kind === "productRail") return "rail · 3.15 peek";
+  if (kind === "adShelves") return "2 shelves × 3 cells";
+  if (kind === "geoRail") {
+    const radius = typeof preset["radiusKm"] === "number" ? preset["radiusKm"] : 25;
+    return `rail · ${radius} km`;
+  }
+  if (kind === "promoPair") return "2 stacked cards";
+  return "locked preset";
+}
+
+/** true when the section's rows come from the compile pass (so an empty district may collapse it). */
+export function isDynamic(section: SduiSection): boolean {
+  if ((section.taxonomyCategoryIds ?? []).length > 0) return true;
+  if (section.fillMode === "auto" || section.fillMode === "pinned_auto") return true;
+  const kind = kindOf(section);
+  return kind === "productRail" || kind === "audienceGrid" || kind === "chipGrid" || kind === "storeRail";
+}
+
+/** The flag the renderer honours; dynamic sections collapse by default. */
+export function collapsesWhenEmpty(section: SduiSection): boolean {
+  return section.hideWhenEmpty ?? false;
+}
+
+export function makeSection(kind: SectionKind, existing: SduiSection[]): SduiSection {
+  const widget =
+    WIDGET_PALETTE.find((entry) => entry.key === kind) ??
+    ({ idPrefix: "section", title: "New section", preset: {} } as unknown as WidgetPreset);
+  let counter = 1;
+  let id = `${widget.idPrefix}${counter}`;
+  while (existing.some((section) => section.id === id)) {
+    counter += 1;
+    id = `${widget.idPrefix}${counter}`;
+  }
+  return {
+    id,
+    title: widget.title,
+    subtitle: "",
+    accent: "#1627E9",
+    kind,
+    fillMode: kind === "heroCarousel" ? undefined : "auto",
+    limit: kind === "heroCarousel" ? undefined : 12,
+    preset: { ...widget.preset },
+    taxonomyCategoryIds: [],
+    hideWhenEmpty: kind === "heroCarousel" ? false : true,
+    productIds: [],
+    storeIds: [],
+    chips: [],
+    banners: [],
+    campaigns: [],
+  };
+}
+
+/** Deep enough copy of one section so undo/duplicate never shares arrays with the draft. */
+export function cloneSection(section: SduiSection): SduiSection {
+  return {
+    ...section,
+    preset: { ...presetOf(section) },
+    taxonomyCategoryIds: [...(section.taxonomyCategoryIds ?? [])],
+    productIds: [...section.productIds],
+    storeIds: [...(section.storeIds ?? [])],
+    chips: (section.chips ?? []).map((chip) => ({ ...chip, productIds: [...chip.productIds] })),
+    banners: (section.banners ?? []).map((banner) => ({ ...banner })),
+    campaigns: (section.campaigns ?? []).map((campaign) => ({
+      ...campaign,
+      productIds: [...campaign.productIds],
+    })),
+  };
+}
+
+/**
+ * Moves one section up or down **within its screen**: the document keeps a single global order, so the
+ * move swaps the section with its nearest neighbour of the same screen and never reorders another
+ * screen's rails.
+ */
+export function moveWithinScreen(
+  sections: SduiSection[],
+  screen: StudioScreen,
+  id: string,
+  direction: -1 | 1,
+): SduiSection[] {
+  const mine = sections.filter((section) => screenOf(section) === screen);
+  const index = mine.findIndex((section) => section.id === id);
+  const target = mine[index + direction];
+  if (index < 0 || !target) return sections;
+  const from = sections.findIndex((section) => section.id === id);
+  const to = sections.findIndex((section) => section.id === target.id);
+  const next = [...sections];
+  next[from] = target;
+  next[to] = mine[index]!;
+  return next;
+}
+
+/** Appends a section so it lands last on its own screen, not after another screen's rails. */
+export function appendForScreen(sections: SduiSection[], section: SduiSection): SduiSection[] {
+  const screen = screenOf(section);
+  let last = -1;
+  sections.forEach((row, index) => {
+    if (screenOf(row) === screen) last = index;
+  });
+  if (last < 0) return [...sections, section];
+  const next = [...sections];
+  next.splice(last + 1, 0, section);
+  return next;
+}
+
+export const DATA_SOURCE_MODES = [
+  { key: "auto", label: "Auto by sub-category", hint: "Live rows from the picked taxonomy leaves." },
+  { key: "discounted", label: "Auto Discounted", hint: "Live rows with an active markdown." },
+  { key: "newest", label: "Auto Newest", hint: "Newest approved rows in the shopper's district." },
+  { key: "pinned", label: "Pinned Products", hint: "Exactly the ids you pin, in this order." },
+] as const;
+
+export type DataSourceMode = (typeof DATA_SOURCE_MODES)[number]["key"];
+
+export function modeOf(section: SduiSection): DataSourceMode {
+  const leaves = section.taxonomyCategoryIds ?? [];
+  if (section.fillMode === "pinned") return "pinned";
+  if (leaves.length > 0) return "auto";
+  if (section.fillMode === "auto") return "newest";
+  return section.fillMode === "pinned_auto" ? "pinned" : "newest";
+}
+
+export function withMode(section: SduiSection, mode: DataSourceMode): Partial<SduiSection> {
+  if (mode === "pinned") {
+    return { fillMode: "pinned", taxonomyCategoryIds: [] };
+  }
+  if (mode === "auto") {
+    return { fillMode: "auto", taxonomyCategoryIds: section.taxonomyCategoryIds ?? [] };
+  }
+  return { fillMode: "auto", taxonomyCategoryIds: [] };
+}

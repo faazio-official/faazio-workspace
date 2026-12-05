@@ -157,9 +157,13 @@
   server list.
 - Offline shell: `@data/home/sections` registry, used only when the gateway is disabled. The
   product rails no longer carry authored fallback arrays — `dealsOfDay` (`MART_DEALS`),
-  `nearbyOffers` (`data/home/nearbyOffers`), Discover (`filterFeedPools`) and the
-  `recentlyViewed*` rails render server rows or nothing. Online rails render server rows or an
-  honest empty/error state.
+  `nearbyOffers` (`data/home/nearbyOffers`), Discover (`filterFeedPools`, and the chip row that used
+  to come from `data/home/filterFeed`) and the `recentlyViewed*` rails render server rows or
+  nothing. Online rails render server rows or an honest empty/error state.
+- Dispatch: `HomeView` renders `feed` in the returned order and picks the widget from
+  `section.kind`, falling back to `section.id` for pre-`kind` documents. Section copy (`title`,
+  `accent`) and the Discover chip row (`chips[]`: id/label/accent/productIds) are server values;
+  a dynamic rail whose join is empty drops out unless the section sets `hideWhenEmpty: false`.
 
 ## Success / error / empty
 

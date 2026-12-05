@@ -1,252 +1,490 @@
 "use client";
-import { Fragment, useEffect, useMemo, useState } from "react";
+
+// Super Admin · App layout — the 3-pane SDUI Studio.
+//
+// Left: the locked native widget palette. Centre: the 375px phone canvas with the header the app
+// pins and the ordered section stack. Right: the locked-preset inspector for the selected section.
+// Publishing writes the section plane (PUT /admin/sdui/home, the document the app's Home feeds are
+// compiled from) and, only when a hero poster was uploaded here, the widget plane
+// (POST /admin/sdui/layouts/publish) so the app's hero changes in the same release.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Plus, RefreshCw, Save, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
-import { ComponentHelp } from "@/components/patterns/ComponentHelp";
-import { DataShell, EmptyState } from "@/components/patterns/DataState";
-import { ProductPicker } from "@/components/patterns/ProductPicker";
+import { PhoneCanvas } from "@/components/sdui/studio/PhoneCanvas";
+import { SectionInspector } from "@/components/sdui/studio/SectionInspector";
+import { VersionDrawer } from "@/components/sdui/studio/VersionDrawer";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { formatDateTime } from "@/lib/format";
-import { useLiveProducts, usePortalLoading, useSduiLayouts } from "@/lib/api/hooks";
-import { saveSduiLayoutHome } from "@/lib/api";
-import type { SduiCampaign, SduiSection } from "@/data/types";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useCategoryTree, useDistricts, useLiveProducts, useSduiLayouts } from "@/lib/api/hooks";
+import {
+  fetchSduiHomeSections,
+  fetchSduiLiveLayout,
+  publishSduiLayout,
+  resetSduiHomeSections,
+  saveSduiHomeSections,
+} from "@/lib/api/sduiLayouts";
+import { type SduiLayoutPayload, validateLayout } from "@/lib/sdui/layoutSchema";
+import {
+  BANNER_SURFACES,
+  type BannerDraft,
+  EMPTY_BANNER_DRAFT,
+  draftFromWidget,
+  withBanner,
+} from "@/lib/sdui/banners";
+import {
+  STUDIO_SCREENS,
+  type StudioScreen,
+  WIDGET_PALETTE,
+  appendForScreen,
+  cloneSection,
+  makeSection,
+  moveWithinScreen,
+  screenOf,
+} from "@/lib/sdui/studio";
+import { cn } from "@/lib/utils";
+import type { SduiSection } from "@/data/types";
 
-/** Comma/newline separated id list -> trimmed, non-empty ids. */
-function parseIds(value: string): string[] {
-  return value
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+const SURFACE_BY_SCREEN: Record<StudioScreen, (typeof BANNER_SURFACES)[number]["key"]> = {
+  home: "HOME",
+  mart: "MART",
+  food: "FOOD",
+  pharma: "PHARMA",
+};
 
-function SuperSdui() {
-  const loading = usePortalLoading();
-  const layouts = useSduiLayouts({ layoutId: "home" });
-  const layout = layouts[0];
-  const [draft, setDraft] = useState<SduiSection[]>([]);
-  const [dirty, setDirty] = useState(false);
-  // One authoritative ACTIVE catalog read for every row's picker (never a per-row fetch).
-  const { data: catalog } = useLiveProducts({ status: "ACTIVE" });
-  const options = useMemo(
+export default function SuperSduiStudio() {
+  const storedLayouts = useSduiLayouts({ layoutId: "home" });
+  const storedSections = useMemo(
+    () => storedLayouts[0]?.sections ?? [],
+    [storedLayouts],
+  );
+  const districts = useDistricts();
+  const leaves = useCategoryTree("MART");
+  const liveProducts = useLiveProducts({});
+  const productOptions = useMemo(
     () =>
-      catalog.map((p) => ({
-        id: p.productId,
-        name: p.name,
-        sector: p.sector,
+      liveProducts.data.map((row) => ({
+        id: row.productId,
+        name: row.name,
+        sector: row.sector,
       })),
-    [catalog],
+    [liveProducts.data],
   );
 
+  const [screen, setScreen] = useState<StudioScreen>("home");
+  const [district, setDistrict] = useState("");
+  const [sections, setSections] = useState<SduiSection[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
+  const [dirty, setDirty] = useState(false);
+  const [heroDirty, setHeroDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const hydrated = useRef(false);
+
+  const load = useCallback(
+    async (scopeDistrict: string | undefined) => {
+      setLoading(true);
+      try {
+        const res = await fetchSduiHomeSections(scopeDistrict || undefined);
+        setSections(res.sections as SduiSection[]);
+        setHiddenIds(new Set());
+        setDirty(false);
+        setHeroDirty(false);
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : "Could not load the layout");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // First paint comes from the portal store (already hydrated by sync); a district pick reads the
+  // override document from the gateway so the editor never shows the global draft as a district's.
   useEffect(() => {
-    setDraft(layout?.sections ?? []);
-    setDirty(false);
-  }, [layout]);
+    if (hydrated.current) return;
+    hydrated.current = true;
+    if (storedSections.length > 0) {
+      setSections(storedSections);
+    } else {
+      void load("");
+    }
+  }, [load, storedSections]);
 
-  const patch = (id: string, next: Partial<SduiSection>) => {
-    setDraft((rows) => rows.map((s) => (s.id === id ? { ...s, ...next } : s)));
-    setDirty(true);
-  };
+  const changeDistrict = useCallback(
+    (value: string) => {
+      const next = value === "__all__" ? "" : value;
+      setDistrict(next);
+      void load(next);
+    },
+    [load],
+  );
 
-  const patchCampaign = (sectionId: string, campaignId: string, next: Partial<SduiCampaign>) => {
-    setDraft((rows) =>
-      rows.map((s) =>
-        s.id === sectionId
-          ? {
-              ...s,
-              campaigns: (s.campaigns ?? []).map((c) =>
-                c.id === campaignId ? { ...c, ...next } : c,
-              ),
-            }
-          : s,
-      ),
-    );
-    setDirty(true);
-  };
+  const screenSections = useMemo(
+    () => sections.filter((section) => screenOf(section) === screen),
+    [sections, screen],
+  );
+  const selected = useMemo(
+    () => sections.find((section) => section.id === selectedId) ?? null,
+    [sections, selectedId],
+  );
 
-  const publish = () => {
-    saveSduiLayoutHome(draft);
-    setDirty(false);
-    toast.success(`Home layout v${(layout?.version ?? 0) + 1} published`);
-  };
+  const markDirty = useCallback(() => setDirty(true), []);
+
+  const patchSection = useCallback(
+    (id: string, patch: Partial<SduiSection>) => {
+      setSections((current) =>
+        current.map((section) => (section.id === id ? { ...section, ...patch } : section)),
+      );
+      if (patch.banners) setHeroDirty(true);
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const addSection = useCallback(
+    (kind: (typeof WIDGET_PALETTE)[number]["key"]) => {
+      setSections((current) => {
+        const created = makeSection(kind, current);
+        const withScreenId =
+          screen === "home"
+            ? created
+            : { ...created, id: `${screen}${created.id.charAt(0).toUpperCase()}${created.id.slice(1)}` };
+        setSelectedId(withScreenId.id);
+        return appendForScreen(current, withScreenId);
+      });
+      markDirty();
+    },
+    [markDirty, screen],
+  );
+
+  const move = useCallback(
+    (id: string, direction: -1 | 1) => {
+      setSections((current) => moveWithinScreen(current, screen, id, direction));
+      markDirty();
+    },
+    [markDirty, screen],
+  );
+
+  const duplicate = useCallback(
+    (id: string) => {
+      setSections((current) => {
+        const index = current.findIndex((section) => section.id === id);
+        if (index < 0) return current;
+        const source = current[index]!;
+        let copy = 1;
+        let newId = `${source.id}-copy`;
+        while (current.some((section) => section.id === newId)) {
+          copy += 1;
+          newId = `${source.id}-copy${copy}`;
+        }
+        const clone: SduiSection = { ...cloneSection(source), id: newId, title: `${source.title} (copy)` };
+        const next = [...current];
+        next.splice(index + 1, 0, clone);
+        setSelectedId(newId);
+        return next;
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const remove = useCallback(
+    (id: string) => {
+      setSections((current) => current.filter((section) => section.id !== id));
+      setHiddenIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+      if (selectedId === id) setSelectedId(null);
+      markDirty();
+    },
+    [markDirty, selectedId],
+  );
+
+  const toggleVisible = useCallback(
+    (id: string) => {
+      setHiddenIds((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [],
+  );
+
+  /** Publishes the hero poster to the widget plane, preserving every other widget and the header theme. */
+  const publishHero = useCallback(
+    async (scopeDistrict: string | undefined) => {
+      const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
+      const hero = screenSections.find((section) => section.kind === "heroCarousel");
+      const imageUrl = hero?.banners?.[0]?.imageUrl;
+      if (!surface || !imageUrl) return;
+      const live = await fetchSduiLiveLayout({
+        vertical: "home",
+        screen: "home",
+        districtId: scopeDistrict ?? "",
+      });
+      const existing = live.widgets.find((widget) => widget.widget_id === surface.widgetId);
+      const draft: BannerDraft = {
+        ...(draftFromWidget(existing) ?? EMPTY_BANNER_DRAFT),
+        imageUrl,
+      };
+      const base: SduiLayoutPayload = {
+        schema_version: "1.2",
+        header_theme: live.headerTheme,
+        widgets: live.widgets,
+      };
+      const payload = withBanner(live.widgets.length > 0 ? base : null, surface, draft);
+      const check = validateLayout(payload);
+      if (!check.data) {
+        throw new Error(check.issues[0]?.message ?? "Hero layout is invalid");
+      }
+      await publishSduiLayout({
+        vertical: "home",
+        screen: "home",
+        districtId: scopeDistrict ?? "",
+        payload: check.data,
+        note: "SDUI Studio: hero poster",
+      });
+    },
+    [screen, screenSections],
+  );
+
+  const publish = useCallback(async () => {
+    if (sections.length === 0) {
+      toast.error("Nothing to publish");
+      return;
+    }
+    setBusy(true);
+    try {
+      const publishable = sections.filter((section) => !hiddenIds.has(section.id));
+      const res = await saveSduiHomeSections(publishable, {
+        district: district || undefined,
+        locale: "en",
+      });
+      if (heroDirty) await publishHero(district || undefined);
+      setDirty(false);
+      setHeroDirty(false);
+      toast.success(
+        `Published ${publishable.length} sections · v${res.version}${district ? ` · ${district}` : ""}`,
+      );
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Publish failed");
+    } finally {
+      setBusy(false);
+    }
+  }, [district, heroDirty, hiddenIds, publishHero, sections]);
+
+  const reset = useCallback(async () => {
+    setBusy(true);
+    try {
+      const res = await resetSduiHomeSections(district || undefined);
+      setSections(res.sections as SduiSection[]);
+      setHiddenIds(new Set());
+      setDirty(false);
+      setHeroDirty(false);
+      toast.success("Restored the shipped Main Home layout");
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Reset failed");
+    } finally {
+      setBusy(false);
+      setResetOpen(false);
+    }
+  }, [district]);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="App layout"
-        description={`Rails and product picks the customer app reads, in display order. Posters live on Banners.${layout ? ` v${layout.version} · ${formatDateTime(layout.updatedAt)}` : ""}`}
+        description="Server-driven studio: order the native widgets, edit their locked presets, publish once."
       />
 
-      <SectionCard
-        title={`${draft.length} sections`}
-        actions={
-          <div className="flex items-center gap-1.5">
-            <ComponentHelp id="publish-button" label="About publishing the layout" />
-            <Button size="sm" onClick={publish} disabled={!dirty}>
-              {dirty ? "Publish changes" : "Published"}
-            </Button>
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2">
+        <div className="flex rounded-md bg-muted p-0.5">
+          {STUDIO_SCREENS.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              onClick={() => setScreen(entry.key)}
+              className={cn(
+                "rounded px-3 py-1.5 text-sm transition",
+                screen === entry.key
+                  ? "bg-background font-medium shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <Select value={district || "__all__"} onValueChange={changeDistrict}>
+          <SelectTrigger className="w-48">
+            <SelectValue placeholder="All districts" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">All districts (global)</SelectItem>
+            {districts.map((row) => (
+              <SelectItem key={row.districtCode} value={row.districtCode}>
+                {row.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Button type="button" variant="outline" size="sm" onClick={() => setDrawerOpen(true)}>
+          Version history
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => void load(district)}>
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Reload
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setResetOpen(true)}>
+          <Undo2 className="mr-2 h-4 w-4" />
+          Reset to shipped
+        </Button>
+
+        <div className="ml-auto flex items-center gap-2">
+          {dirty ? (
+            <span className="text-xs font-medium text-amber-600">Unpublished changes</span>
+          ) : (
+            <span className="text-xs text-muted-foreground">In sync</span>
+          )}
+          <Button type="button" onClick={() => void publish()} disabled={busy || loading}>
+            {busy ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="mr-2 h-4 w-4" />
+            )}
+            Publish Live
+          </Button>
+        </div>
+      </div>
+
+      {/* 3 panes */}
+      <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_340px]">
+        <SectionCard title="Widgets" className="h-fit">
+          <div className="space-y-1.5">
+            {WIDGET_PALETTE.map((widget) => (
+              <button
+                key={widget.key}
+                type="button"
+                onClick={() => addSection(widget.key)}
+                className="flex w-full items-start gap-2 rounded-md border border-dashed px-2 py-1.5 text-left text-xs transition hover:border-primary hover:bg-muted"
+                title={widget.hint}
+              >
+                <Plus className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{widget.label}</span>
+                  <span className="block truncate text-[10px] text-muted-foreground">
+                    {widget.hint}
+                  </span>
+                </span>
+              </button>
+            ))}
           </div>
-        }
-      >
-        <DataShell
-          loading={loading}
-          isEmpty={draft.length === 0}
-          empty={
-            <EmptyState
-              title="No layout"
-              description="The gateway has no Home SDUI layout (or you are offline)."
-            />
-          }
+          <p className="mt-3 text-[11px] text-muted-foreground">
+            Geometry is locked to each native widget — the inspector edits content and data source,
+            never the preset shape.
+          </p>
+        </SectionCard>
+
+        <SectionCard
+          title={STUDIO_SCREENS.find((entry) => entry.key === screen)?.label ?? "Main Home"}
+          description={`${screenSections.length} sections${district ? ` · ${district}` : " · global"}`}
         >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-40">Section</TableHead>
-                <TableHead className="w-56">
-                  <span className="inline-flex items-center gap-1.5">
-                    Title
-                    <ComponentHelp id="section-title" label="About the section title" />
-                  </span>
-                </TableHead>
-                <TableHead>
-                  <span className="inline-flex items-center gap-1.5">
-                    Products &amp; fill
-                    <ComponentHelp id="section-product-ids" label="About pinned products and fill" />
-                  </span>
-                </TableHead>
-                <TableHead className="w-24 text-right">Rows</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {draft.map((s) => (
-                <Fragment key={s.id}>
-                  <TableRow>
-                    <TableCell className="num align-top text-muted-foreground">{s.id}</TableCell>
-                    <TableCell className="align-top">
-                      <Input
-                        value={s.title}
-                        onChange={(e) => patch(s.id, { title: e.target.value })}
-                        aria-label={`${s.id} title`}
-                      />
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <div className="space-y-2">
-                        <ProductPicker
-                          options={options}
-                          value={s.productIds}
-                          onChange={(productIds) => patch(s.id, { productIds })}
-                          ariaLabel={`${s.id} products`}
-                        />
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <ToggleGroup
-                            type="single"
-                            size="sm"
-                            value={s.fillMode ?? "pinned_auto"}
-                            onValueChange={(v) =>
-                              v && patch(s.id, { fillMode: v as SduiSection["fillMode"] })
-                            }
-                            aria-label={`${s.id} fill mode`}
-                          >
-                            <ToggleGroupItem value="pinned" className="text-xs">
-                              Pinned only
-                            </ToggleGroupItem>
-                            <ToggleGroupItem value="pinned_auto" className="text-xs">
-                              Pinned + auto
-                            </ToggleGroupItem>
-                            <ToggleGroupItem value="auto" className="text-xs">
-                              Auto
-                            </ToggleGroupItem>
-                          </ToggleGroup>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={30}
-                            value={s.limit ?? 12}
-                            onChange={(e) =>
-                              patch(s.id, {
-                                limit: Math.min(30, Math.max(1, Number(e.target.value) || 12)),
-                              })
-                            }
-                            aria-label={`${s.id} rail limit`}
-                            className="h-8 w-16 text-xs"
-                          />
-                          <span className="text-xs text-muted-foreground">per rail</span>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="num align-top text-right text-xs text-muted-foreground">
-                      {s.storeIds?.length || s.campaigns?.length || "—"}
-                    </TableCell>
-                  </TableRow>
-                  {s.campaigns?.length ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="bg-muted/30">
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-1.5">
-                            <p className="text-xs font-medium text-muted-foreground">
-                              {s.id} campaigns
-                            </p>
-                            <ComponentHelp id="campaign-editor" label="About the campaign editor" />
-                          </div>
-                          {s.campaigns.map((c) => (
-                            <div
-                              key={c.id}
-                              className="grid grid-cols-1 gap-2 rounded border border-border p-2 md:grid-cols-4"
-                            >
-                              <div className="num self-center text-xs text-muted-foreground">{c.id}</div>
-                              <Input
-                                value={c.storeId}
-                                onChange={(e) => patchCampaign(s.id, c.id, { storeId: e.target.value })}
-                                aria-label={`${c.id} store id`}
-                                placeholder="Store id"
-                              />
-                              <Input
-                                type="number"
-                                min={1}
-                                max={2}
-                                value={c.carousel}
-                                onChange={(e) =>
-                                  patchCampaign(s.id, c.id, {
-                                    carousel: Number(e.target.value) === 2 ? 2 : 1,
-                                  })
-                                }
-                                aria-label={`${c.id} carousel`}
-                                placeholder="Carousel"
-                              />
-                              <Textarea
-                                value={c.productIds.join(", ")}
-                                rows={2}
-                                onChange={(e) =>
-                                  patchCampaign(s.id, c.id, { productIds: parseIds(e.target.value) })
-                                }
-                                aria-label={`${c.id} product ids`}
-                                placeholder="Product ids"
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
-                </Fragment>
-              ))}
-            </TableBody>
-          </Table>
-        </DataShell>
-      </SectionCard>
+          {loading ? (
+            <p className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading layout…
+            </p>
+          ) : (
+            <PhoneCanvas
+              sections={screenSections}
+              selectedId={selectedId}
+              hiddenIds={hiddenIds}
+              onSelect={setSelectedId}
+              onMove={move}
+              onToggleVisible={toggleVisible}
+              onDuplicate={duplicate}
+              onDelete={remove}
+            />
+          )}
+        </SectionCard>
+
+        <SectionCard title="Section" className="min-h-[600px]" bodyClassName="p-0">
+          <SectionInspector
+            section={selected}
+            leaves={leaves}
+            productOptions={productOptions}
+            onPatch={(patch) => {
+              if (!selected) return;
+              patchSection(selected.id, patch);
+            }}
+            onAddLeaf={(leafId) => {
+              if (!selected) return;
+              const current = selected.taxonomyCategoryIds ?? [];
+              if (current.includes(leafId)) return;
+              patchSection(selected.id, { taxonomyCategoryIds: [...current, leafId] });
+            }}
+            onRemoveLeaf={(leafId) => {
+              if (!selected) return;
+              patchSection(selected.id, {
+                taxonomyCategoryIds: (selected.taxonomyCategoryIds ?? []).filter(
+                  (value) => value !== leafId,
+                ),
+              });
+            }}
+          />
+        </SectionCard>
+      </div>
+
+      <VersionDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        districtId={district}
+        onRolledBack={() => toast.success("Hero layout rolled back")}
+      />
+
+      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore the shipped layout?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Replaces every section of this scope ({district || "global"}) with the built-in Main Home
+              layout. District overrides are written as their own document.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void reset()}>Restore</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
-
-export default SuperSdui;

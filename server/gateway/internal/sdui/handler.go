@@ -41,6 +41,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/sdui/home", h.adminGetHome)
 		g.Put("/admin/sdui/home", h.adminPutHome)
+		g.Post("/admin/sdui/home/reset-default", h.adminResetHome)
 	})
 }
 
@@ -154,20 +155,23 @@ func (h *Handler) campaign(w http.ResponseWriter, r *http.Request) {
 
 // layoutResponse is the admin editor projection: the raw ID-only sections plus the layout version.
 type layoutResponse struct {
-	LayoutID string                  `json:"layoutId"`
-	Locale   string                  `json:"locale"`
-	Version  int64                   `json:"version"`
-	Sections []contracts.SduiSection `json:"sections"`
+	LayoutID   string                  `json:"layoutId"`
+	Locale     string                  `json:"locale"`
+	DistrictID string                  `json:"districtId,omitempty"`
+	Version    int64                   `json:"version"`
+	Sections   []contracts.SduiSection `json:"sections"`
 }
 
 // adminGetHome returns the raw (uncompiled) Home layout so the portal editor reads exactly what the
-// gateway will compile — never the product/store joined feed.
+// gateway will compile — never the product/store joined feed. `?district=` (or `X-District-Code`)
+// reads that district's override; without one it reads the global document.
 func (h *Handler) adminGetHome(w http.ResponseWriter, r *http.Request) {
 	locale := strings.TrimSpace(r.URL.Query().Get("locale"))
 	if locale == "" {
 		locale = "en"
 	}
-	sections, version, err := h.service.Layout(r.Context())
+	district := adminDistrict(r, "")
+	sections, version, err := h.service.LayoutFor(r.Context(), district)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home layout unavailable")
 		return
@@ -175,12 +179,27 @@ func (h *Handler) adminGetHome(w http.ResponseWriter, r *http.Request) {
 	if sections == nil {
 		sections = []contracts.SduiSection{}
 	}
-	httpx.JSON(w, http.StatusOK, layoutResponse{LayoutID: "home", Locale: locale, Version: version, Sections: sections})
+	httpx.JSON(w, http.StatusOK, layoutResponse{
+		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
+	})
+}
+
+// adminDistrict resolves the district scope of an admin read/write: the query parameter wins, then the
+// X-District-Code header, then the body value passed in.
+func adminDistrict(r *http.Request, body string) string {
+	if q := strings.TrimSpace(r.URL.Query().Get("district")); q != "" {
+		return strings.ToLower(q)
+	}
+	if h := strings.TrimSpace(r.Header.Get("X-District-Code")); h != "" {
+		return strings.ToLower(h)
+	}
+	return strings.ToLower(strings.TrimSpace(body))
 }
 
 type saveRequest struct {
-	Locale   string                  `json:"locale"`
-	Sections []contracts.SduiSection `json:"sections"`
+	Locale     string                  `json:"locale"`
+	DistrictID string                  `json:"districtId,omitempty"`
+	Sections   []contracts.SduiSection `json:"sections"`
 }
 
 // adminPutHome replaces the Home layout and bumps its version. The app recompiles on the next poll
@@ -199,30 +218,76 @@ func (h *Handler) adminPutHome(w http.ResponseWriter, r *http.Request) {
 	if locale == "" {
 		locale = "en"
 	}
-	version, err := h.service.SaveHome(r.Context(), req.Sections)
+	district := adminDistrict(r, req.DistrictID)
+	version, err := h.service.SaveHomeFor(r.Context(), district, req.Sections)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not publish home layout")
 		return
 	}
-	h.log(r, version)
-	httpx.JSON(w, http.StatusOK, layoutResponse{LayoutID: "home", Locale: locale, Version: version, Sections: req.Sections})
+	h.logFor(r, version, district)
+	httpx.JSON(w, http.StatusOK, layoutResponse{
+		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: req.Sections,
+	})
+}
+
+// adminResetHome restores the built-in MAIN_HOME layout (the shipped 1:1 seed) for one scope. It is the
+// escape hatch after an experiment: the document is replaced, not merged, so the screen returns to the
+// layout the apps ship with.
+func (h *Handler) adminResetHome(w http.ResponseWriter, r *http.Request) {
+	sections, err := defaultHomeSections()
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "bad_request", "default layout unavailable")
+		return
+	}
+	district := adminDistrict(r, "")
+	version, err := h.service.SaveHomeFor(r.Context(), district, sections)
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not reset home layout")
+		return
+	}
+	h.logFor(r, version, district)
+	httpx.JSON(w, http.StatusOK, layoutResponse{
+		LayoutID: "home", Locale: "en", DistrictID: district, Version: version, Sections: sections,
+	})
 }
 
 // Bounds mirror the ID-only Mongo contract (db-schema §8): every leaf is a bounded id reference, so
 // a published layout can never grow the document or the compile pass unbounded.
 const (
-	maxSections     = 40
-	maxSectionIDLen = 32
-	maxTitleLen     = 120
-	maxSubtitleLen  = 200
-	maxAccentLen    = 16
-	maxRefs         = 100
-	maxRefLen       = 64
-	maxChips        = 20
-	maxBanners      = 8
-	maxCampaigns    = 20
-	maxImageURLLen  = 512
+	maxSections        = 40
+	maxSectionIDLen    = 32
+	maxTitleLen        = 120
+	maxSubtitleLen     = 200
+	maxAccentLen       = 16
+	maxRefs            = 100
+	maxRefLen          = 64
+	maxChips           = 20
+	maxBanners         = 8
+	maxCampaigns       = 20
+	maxImageURLLen     = 512
+	maxTaxonomyRefs    = 40
+	maxPresetBytes     = 2048
+	maxPresetKeys      = 16
+	maxPresetKeyLen    = 32
+	maxPresetDepth     = 1
+	maxPresetStringLen = 120
+	maxPresetListLen   = 24
 )
+
+// sectionKinds are the locked native widget presets a section may declare. Empty stays valid so a
+// document published before the kind field existed keeps compiling (the client falls back to the id).
+var sectionKinds = map[string]bool{
+	"heroCarousel": true,
+	"adShelves":    true,
+	"promoPair":    true,
+	"productRail":  true,
+	"adRail":       true,
+	"storeRail":    true,
+	"recentRail":   true,
+	"geoRail":      true,
+	"audienceGrid": true,
+	"chipGrid":     true,
+}
 
 func validSections(sections []contracts.SduiSection) bool {
 	if len(sections) == 0 || len(sections) > maxSections {
@@ -231,6 +296,12 @@ func validSections(sections []contracts.SduiSection) bool {
 	for _, s := range sections {
 		if s.ID == "" || len(s.ID) > maxSectionIDLen || len(s.Title) > maxTitleLen ||
 			len(s.Subtitle) > maxSubtitleLen || len(s.Accent) > maxAccentLen {
+			return false
+		}
+		if s.Kind != "" && !sectionKinds[s.Kind] {
+			return false
+		}
+		if !validPreset(s.Preset) || !validRefs(s.TaxonomyCategoryIDs) || len(s.TaxonomyCategoryIDs) > maxTaxonomyRefs {
 			return false
 		}
 		if !validRefs(s.ProductIDs) || !validRefs(s.StoreIDs) {
@@ -283,7 +354,8 @@ func validRefs(ids []string) bool {
 	return true
 }
 
-func (h *Handler) log(r *http.Request, version int64) {
+// logFor writes the publish audit row for one scope (the district suffix keeps overrides distinguishable).
+func (h *Handler) logFor(r *http.Request, version int64, district string) {
 	if h.audit == nil {
 		return
 	}
@@ -291,10 +363,14 @@ func (h *Handler) log(r *http.Request, version int64) {
 	if actorID == "" {
 		actorID = "anonymous"
 	}
+	entityID := "home"
+	if district != "" {
+		entityID = "home:" + district
+	}
 	raw, _ := json.Marshal(map[string]int64{"version": version})
 	_ = h.audit.Audit(r.Context(), contracts.AuditEntry{
 		ActorID: actorID, ActorRole: auth.Role(r.Context()),
-		Action: "SDUI_PUBLISH", Entity: "sdui_layouts", EntityID: "home", After: raw,
+		Action: "SDUI_PUBLISH", Entity: "sdui_layouts", EntityID: entityID, After: raw,
 	})
 }
 

@@ -17,6 +17,8 @@ interface NearbyOffersSectionProps extends SectionProps {
   products?: Product[];
   /** Optional explicit origin (SDUI/registry use); otherwise the live fix is used. */
   origin?: Coordinates;
+  title?: string;
+  accent?: string;
 }
 
 /** Project a server nearby row onto the card `Product` shape with a real distance label. */
@@ -47,6 +49,8 @@ function toNearbyProduct(p: ProductView): Product {
 function NearbyOffersSection({
   products,
   origin,
+  title = 'Nearby Offers',
+  accent,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -89,7 +93,7 @@ function NearbyOffersSection({
 
   return (
     <>
-      <SectionHeader title="Nearby Offers" />
+      <SectionHeader title={title} accent={accent} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

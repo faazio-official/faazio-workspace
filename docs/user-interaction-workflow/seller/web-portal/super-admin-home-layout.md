@@ -1,9 +1,13 @@
 # Super admin — App layout (Home rails) curation
 
 **App / route:** portal `/admin/super/sdui` (`app/admin/super/sdui/page.client.tsx`)
-**Status:** Shipped — one row per Home/Mart/Food/Pharma rail, a searchable ACTIVE-product picker, a
-per-rail fill mode (`Pinned only` / `Pinned + auto` / `Auto`) and a 1–30 rail limit, plus the
-campaign block. Publishing bumps the layout version and purges the compiled feed caches.
+**Status:** Shipped — the 3-pane SDUI Studio: a section palette (left), a 375 px phone preview canvas
+(centre: reorder ↑↓, hide, duplicate, delete, select) and the locked-preset inspector (right:
+products & fill mode, taxonomy-category auto-fill, rail limit, 7:2 poster, Discover chips, store
+pins, `hideWhenEmpty`). A district selector scopes the document; the drawer links the existing
+`/admin/super/banners` (hero widget) and `/admin/super/layouts` (version history). **Publish Live**
+writes the sections and, when the poster changed, the hero widget, then purges the compiled feed
+caches. **Reset to shipped** restores `default_layout.json`.
 **Trigger:** SUPER_ADMIN opens **Growth → App layout** in the Partner Portal.
 
 ## Steps
@@ -21,9 +25,12 @@ campaign block. Publishing bumps the layout version and purges the compiled feed
      that rail's family; `Auto` = newest approved rows only, pins ignored.
    - **Limit** caps the rail (1–30, default 12).
 3. **Campaigns** keep their own store/product id lists and start/end window.
-4. **Publish** → `PUT /admin/sdui/home`: the gateway validates ids, `$inc`s the layout version,
-   purges every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row.
-5. **Layout history** (`/admin/super/sdui/history`) lists versions for rollback.
+4. **Publish Live** → `PUT /admin/sdui/home?district=<code>` (empty = the global `home` document;
+   a district writes `home:<code>`): the gateway validates kinds/presets/ids, `$inc`s the layout
+   version, purges every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH`
+   audit row. `POST /admin/sdui/home/reset-default` restores the embedded shipped layout.
+5. **Version drawer** links the existing `/admin/super/layouts` history (rollback) and
+   `/admin/super/banners` (the hero widget) so neither route is orphaned.
 
 ## What the customer sees
 

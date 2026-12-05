@@ -14,6 +14,8 @@ import type { SectionProps } from './common';
 interface MostRatedRestaurantsSectionProps extends SectionProps {
   /** SDUI-joined stores (directory.stores); absent → the section has no rows (no bundled fallback). */
   stores?: StoreRecord[];
+  title?: string;
+  accent?: string;
 }
 
 interface RestaurantStore {
@@ -57,7 +59,7 @@ function toRow(store: RestaurantStore, origin: LatLng | null) {
   };
 }
 
-function MostRatedRestaurantsSection({ stores, onLaunchSubApp }: MostRatedRestaurantsSectionProps) {
+function MostRatedRestaurantsSection({ stores, onLaunchSubApp, title = 'Most Rated Restaurants', accent }: MostRatedRestaurantsSectionProps) {
   const origin = useLiveOrigin();
   const source: RestaurantStore[] = stores ?? [];
   const topRated = [...source].sort((a, b) => b.rating - a.rating).slice(0, 3);
@@ -67,7 +69,8 @@ function MostRatedRestaurantsSection({ stores, onLaunchSubApp }: MostRatedRestau
   return (
     <>
       <SectionHeader
-        title="Most Rated Restaurants"
+        title={title}
+        accent={accent}
         actionLabel="View all"
         onAction={() => onLaunchSubApp('FOOD')}
       />

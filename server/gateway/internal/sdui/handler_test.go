@@ -811,3 +811,209 @@ func TestControlRollbackPurgesEdge(t *testing.T) {
 		t.Fatal("rollback did not purge the edge")
 	}
 }
+
+// scopedLayouts is a stateful in-memory layout store with district overrides, so a publish through
+// the admin route can be read back by the shopper feed inside one test.
+type scopedLayouts struct {
+	global    []contracts.SduiSection
+	version   int64
+	overrides map[string][]contracts.SduiSection
+}
+
+func (f *scopedLayouts) Home(context.Context) ([]contracts.SduiSection, int64, error) {
+	return f.global, f.version, nil
+}
+
+func (f *scopedLayouts) SaveHome(_ context.Context, sections []contracts.SduiSection) (int64, error) {
+	return f.SaveHomeFor(context.Background(), "", sections)
+}
+
+func (f *scopedLayouts) HomeFor(_ context.Context, district string) ([]contracts.SduiSection, int64, error) {
+	if d := strings.ToLower(strings.TrimSpace(district)); d != "" {
+		if override, ok := f.overrides[d]; ok {
+			return override, f.version, nil
+		}
+	}
+	return f.global, f.version, nil
+}
+
+func (f *scopedLayouts) SaveHomeFor(_ context.Context, district string, sections []contracts.SduiSection) (int64, error) {
+	f.version++
+	if d := strings.ToLower(strings.TrimSpace(district)); d != "" {
+		if f.overrides == nil {
+			f.overrides = map[string][]contracts.SduiSection{}
+		}
+		f.overrides[d] = sections
+		return f.version, nil
+	}
+	f.global = sections
+	return f.version, nil
+}
+
+func newScopedRouter(t *testing.T, layouts *scopedLayouts) http.Handler {
+	t.Helper()
+	c, err := cache.Connect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewHandler(NewService(layouts, layouts, fakeProducts{}, fakeStores{}, c), nil).Register(r)
+	return r
+}
+
+func doScoped(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func decodeLayout(t *testing.T, rec *httptest.ResponseRecorder) layoutResponse {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var out layoutResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode layout: %v (body %s)", err, rec.Body.String())
+	}
+	return out
+}
+
+func decodeFeed(t *testing.T, rec *httptest.ResponseRecorder) []contracts.HomeSection {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var out []contracts.HomeSection
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode feed: %v (body %s)", err, rec.Body.String())
+	}
+	return out
+}
+
+// TestAdminHomeStudioRoundTrip pins the SDUI Studio contract: every structured field the visual
+// builder writes (kind, preset, taxonomyCategoryIds, hideWhenEmpty) survives PUT -> admin read ->
+// shopper compile, a district override is served by GET /sdui/home for that district only, and
+// reset-default restores the shipped MAIN_HOME layout.
+func TestAdminHomeStudioRoundTrip(t *testing.T) {
+	layouts := &scopedLayouts{}
+	h := newScopedRouter(t, layouts)
+	keepVisible := false
+	studio := []contracts.SduiSection{
+		{
+			ID: "mainHero", Title: "Highlights", Kind: "heroCarousel", Accent: "#111827",
+			ProductIDs: []string{},
+			Banners: []contracts.SduiBanner{{
+				ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF",
+				Accent: "#FFF8D6", ImageURL: "https://img.example/hb1.jpg",
+			}},
+		},
+		{
+			ID: "studioRail", Title: "Fresh picks", Kind: "productRail", Accent: "#1162D3",
+			Preset:              map[string]any{"columns": 3, "imageAspect": "1:1"},
+			TaxonomyCategoryIDs: []string{"sub_v3_fresh"},
+			HideWhenEmpty:       &keepVisible,
+			Limit:               4,
+			ProductIDs:          []string{},
+		},
+	}
+	body, err := json.Marshal(saveRequest{Locale: "en", Sections: studio})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+
+	// Admin read: the editor gets back exactly what it published.
+	admin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home", ""))
+	if len(admin.Sections) != 2 {
+		t.Fatalf("admin sections = %d, want 2", len(admin.Sections))
+	}
+	rail := admin.Sections[1]
+	if rail.Kind != "productRail" {
+		t.Errorf("kind = %q, want productRail", rail.Kind)
+	}
+	if got := rail.Preset["imageAspect"]; got != "1:1" {
+		t.Errorf("preset.imageAspect = %v, want 1:1", got)
+	}
+	if len(rail.TaxonomyCategoryIDs) != 1 || rail.TaxonomyCategoryIDs[0] != "sub_v3_fresh" {
+		t.Errorf("taxonomyCategoryIds = %v, want [sub_v3_fresh]", rail.TaxonomyCategoryIDs)
+	}
+	if rail.HideWhenEmpty == nil || *rail.HideWhenEmpty {
+		t.Errorf("hideWhenEmpty = %v, want explicit false", rail.HideWhenEmpty)
+	}
+
+	// Shopper compile: the same fields reach the phone, and the explicit false is not overwritten.
+	feed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", ""))
+	if len(feed) != 2 {
+		t.Fatalf("feed sections = %d, want 2", len(feed))
+	}
+	if feed[0].ID != "mainHero" || len(feed[0].Banners) != 1 {
+		t.Errorf("hero section = %+v, want mainHero with one banner", feed[0].SduiSection)
+	}
+	if feed[1].Kind != "productRail" || feed[1].Preset["columns"] == nil {
+		t.Errorf("compiled rail lost its kind/preset: %+v", feed[1].SduiSection)
+	}
+	if feed[1].HideWhenEmpty == nil || *feed[1].HideWhenEmpty {
+		t.Errorf("compiled hideWhenEmpty = %v, want explicit false", feed[1].HideWhenEmpty)
+	}
+	if len(feed[1].TaxonomyCategoryIDs) != 1 {
+		t.Errorf("compiled taxonomyCategoryIds = %v, want one leaf", feed[1].TaxonomyCategoryIDs)
+	}
+
+	// District override: a publish scoped to a district is served by that district's feed only.
+	districtBody, err := json.Marshal(saveRequest{
+		Locale:     "en",
+		DistrictID: "trichy",
+		Sections: []contracts.SduiSection{{
+			ID: "studioRail", Title: "Trichy picks", Kind: "productRail", Accent: "#1162D3",
+			TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=trichy", string(districtBody)); rec.Code != http.StatusOK {
+		t.Fatalf("district PUT status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	districtFeed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""))
+	if len(districtFeed) != 1 || districtFeed[0].Title != "Trichy picks" {
+		t.Fatalf("district feed = %+v, want the Trichy override", districtFeed)
+	}
+	if districtFeed[0].HideWhenEmpty == nil || !*districtFeed[0].HideWhenEmpty {
+		t.Errorf("auto-filled rail hideWhenEmpty = %v, want the compile default true", districtFeed[0].HideWhenEmpty)
+	}
+	globalFeed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", ""))
+	if len(globalFeed) != 2 || globalFeed[1].Title != "Fresh picks" {
+		t.Fatalf("global feed = %+v, want the global document", globalFeed)
+	}
+	if globalFeed[1].Title == districtFeed[0].Title {
+		t.Error("district override leaked into the global feed")
+	}
+
+	// Reset-default: the district scope returns to the shipped MAIN_HOME layout.
+	want, err := defaultHomeSections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := doScoped(t, h, http.MethodPost, "/admin/sdui/home/reset-default?district=trichy", ""); rec.Code != http.StatusOK {
+		t.Fatalf("reset status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	resetAdmin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=trichy", ""))
+	if len(resetAdmin.Sections) != len(want) || resetAdmin.Sections[0].ID != want[0].ID {
+		t.Fatalf("reset sections = %d (first %q), want %d (first %q)",
+			len(resetAdmin.Sections), resetAdmin.Sections[0].ID, len(want), want[0].ID)
+	}
+	if rec := doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""); rec.Code != http.StatusOK {
+		t.Fatalf("district feed after reset status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", "")); len(got) != 2 || got[1].Title != "Fresh picks" {
+		t.Fatalf("reset leaked into the global feed: %+v", got)
+	}
+}

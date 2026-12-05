@@ -383,12 +383,24 @@ type SduiSection struct {
 	//   "auto"         — ignore ProductIDs, serve only the newest approved products up to Limit.
 	FillMode string `json:"fillMode,omitempty"`
 	// Limit bounds an auto-filled rail (auto / pinned_auto). Zero means the rail's default limit.
-	Limit      int            `json:"limit,omitempty"`
-	ProductIDs []string       `json:"productIds"`
-	StoreIDs   []string       `json:"storeIds,omitempty"`
-	Chips      []SduiChip     `json:"chips,omitempty"`
-	Banners    []SduiBanner   `json:"banners,omitempty"`
-	Campaigns  []SduiCampaign `json:"campaigns,omitempty"`
+	Limit int `json:"limit,omitempty"`
+	// Kind is the locked native widget preset the section renders as on the phone (heroCarousel,
+	// productRail, chipGrid, …). Empty on legacy documents, where the client uses the id.
+	Kind string `json:"kind,omitempty"`
+	// Preset carries the locked geometry metadata published with the kind ({"columns":3}, {"ratio":"7:2"}).
+	// Display metadata only — never money, never a second data source.
+	Preset map[string]any `json:"preset,omitempty"`
+	// TaxonomyCategoryIDs narrows an auto-filled rail/grid to those taxonomy.categories leaves. A
+	// section that sets it is filled from live catalog rows; its pinned ids are dropped.
+	TaxonomyCategoryIDs []string `json:"taxonomyCategoryIds,omitempty"`
+	// HideWhenEmpty collapses a dynamic section to 0px when the shopper's district resolves no rows.
+	// nil means the compile pass decides (true for every auto-filled section).
+	HideWhenEmpty *bool          `json:"hideWhenEmpty,omitempty"`
+	ProductIDs    []string       `json:"productIds"`
+	StoreIDs      []string       `json:"storeIds,omitempty"`
+	Chips         []SduiChip     `json:"chips,omitempty"`
+	Banners       []SduiBanner   `json:"banners,omitempty"`
+	Campaigns     []SduiCampaign `json:"campaigns,omitempty"`
 }
 
 // SduiCampaign is one editorial vendor campaign carried by a Home section (ID-only refs to a
@@ -562,6 +574,21 @@ type LayoutSource interface {
 type LayoutWriter interface {
 	SaveHome(ctx context.Context, sections []SduiSection) (int64, error)
 }
+
+// DistrictLayoutSource optionally republishes the Home layout per district. A source that also
+// implements it lets the editor read the override document while readers that do not keep the
+// global-only behaviour.
+type DistrictLayoutSource interface {
+	HomeFor(ctx context.Context, district string) ([]SduiSection, int64, error)
+}
+
+// DistrictLayoutWriter optionally writes a district override of the Home layout.
+type DistrictLayoutWriter interface {
+	SaveHomeFor(ctx context.Context, district string, sections []SduiSection) (int64, error)
+}
+
+// ErrLayoutNotFound marks a missing layout document so callers can fall back to the global one.
+var ErrLayoutNotFound = errors.New("sdui: layout not found")
 
 // Querier is the row-returning handle shared by the Postgres pool and a pgx.Tx, so a context can
 // run a write (e.g. a stock decrement) inside the same DB transaction as a second context's insert.

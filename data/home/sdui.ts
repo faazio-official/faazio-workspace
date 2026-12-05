@@ -26,6 +26,15 @@ export interface SduiBanner {
 /** A Home feed section, resolved by ID only. */
 export interface SduiSection {
   id: HomeSectionKind;
+  /** Server widget kind (`heroCarousel`, `productRail`, …). Absent on legacy documents, where the
+   * screen falls back to dispatching on `id`. */
+  kind?: string;
+  /** Locked mobile geometry metadata for the kind (columns, image aspect). */
+  preset?: Record<string, unknown>;
+  /** Taxonomy leaves an `auto` fill expands in the shopper's district. */
+  taxonomyCategoryIds?: string[];
+  /** Dynamic rails drop out of the feed when their server join is empty (default true). */
+  hideWhenEmpty?: boolean;
   title: string;
   subtitle?: string;
   accent: string;

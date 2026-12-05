@@ -11,10 +11,14 @@ import type { SectionProps } from './common';
 interface DealsOfDaySectionProps extends SectionProps {
   /** Server-joined SDUI `dealsOfDay` rows — the only source. Empty renders nothing. */
   products?: Product[];
+  title?: string;
+  accent?: string;
 }
 
 function DealsOfDaySection({
   products,
+  title = 'Daily Essentials',
+  accent,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -26,7 +30,7 @@ function DealsOfDaySection({
 
   return (
     <>
-      <SectionHeader title="Daily Essentials" />
+      <SectionHeader title={title} accent={accent} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {rows.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

@@ -38,7 +38,7 @@ const WebView = NativeWebView as unknown as React.ComponentType<
 const portalBase = WEB_PORTAL_URL.replace(/\/+$/, '');
 
 /** Permission kinds the portal may request through the bridge (`window.__faazioRequestPermission`). */
-type PermissionKind = 'camera' | 'location' | 'notifications' | 'storage';
+type PermissionKind = 'camera' | 'location' | 'notifications' | 'storage' | 'media';
 
 interface PermissionResult {
   requestId: string;
@@ -50,18 +50,28 @@ interface PermissionResult {
 type AndroidPermission =
   (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS];
 
+const CAMERA_PERMISSION = PermissionsAndroid.PERMISSIONS.CAMERA;
+
+/**
+ * react-native-webview only offers "Camera" in its file chooser while CAMERA is granted, so a
+ * photo pick asks for it together with storage. API 33+ picks through SAF/PhotoPicker and needs
+ * no storage grant at all; older releases still need READ_EXTERNAL_STORAGE for the gallery.
+ */
+function mediaPermissions(): AndroidPermission[] {
+  return Number(Platform.Version) >= 33
+    ? [CAMERA_PERMISSION]
+    : [CAMERA_PERMISSION, PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE];
+}
+
 const ANDROID_PERMISSIONS: Record<PermissionKind, AndroidPermission[]> = {
-  camera: [PermissionsAndroid.PERMISSIONS.CAMERA],
+  camera: [CAMERA_PERMISSION],
   location: [
     PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
     PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
   ],
   notifications: [PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS],
-  // The system photo picker (API 33+) needs no storage permission; legacy devices still do.
-  storage:
-    Number(Platform.Version) >= 33
-      ? []
-      : [PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE],
+  storage: mediaPermissions(),
+  media: mediaPermissions(),
 };
 
 function isPermissionKind(value: unknown): value is PermissionKind {
@@ -69,7 +79,8 @@ function isPermissionKind(value: unknown): value is PermissionKind {
     value === 'camera' ||
     value === 'location' ||
     value === 'notifications' ||
-    value === 'storage'
+    value === 'storage' ||
+    value === 'media'
   );
 }
 
@@ -480,6 +491,10 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         originWhitelist={originWhitelist}
         javaScriptEnabled
         domStorageEnabled
+        // The file chooser hands Chromium content:// URIs (photo picker, camera); both flags must be
+        // on or the picked image cannot be read back into the page.
+        allowFileAccess={true}
+        allowContentAccess={true}
         thirdPartyCookiesEnabled
         sharedCookiesEnabled
         cacheEnabled

@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -56,10 +56,15 @@ export function ImageUploader({
     }
   }
 
-  async function pick() {
-    // Inside the native seller shell the WebView file chooser needs the OS storage
-    // grant on legacy Android; the bridge asks natively and resolves on every platform.
-    if (isNativeApp()) await requestNativePermission("storage");
+  // Inside the native seller shell ask for camera + media once, before the first tap: the WebView
+  // only offers "Camera" in its chooser while CAMERA is granted, and awaiting the bridge inside the
+  // tap would burn Chromium's user activation and the picker would never open.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    requestNativePermission("media").catch(() => undefined);
+  }, []);
+
+  function pick() {
     inputRef.current?.click();
   }
 

@@ -1,20 +1,21 @@
 import React, { memo } from 'react';
-import { childrensPicks } from '@data/home/demographics';
 import type { Product } from '@data/types';
 import AudienceGridSection from './AudienceGridSection';
 import type { SectionProps } from './common';
 
 interface ChildrensSectionProps extends SectionProps {
-  /** SDUI feed rows; falls back to the local fixture for first paint / offline. */
-  products?: Product[];
+  /** SDUI feed rows — the only source; an empty rail is hidden by the screen. */
+  products: Product[];
+  title?: string;
+  accent?: string;
 }
 
-function ChildrensSection({ products = childrensPicks, ...props }: ChildrensSectionProps) {
+function ChildrensSection({ title = "Children's Section", accent, ...props }: ChildrensSectionProps) {
   return (
     <AudienceGridSection
       {...props}
-      title="Children's Section"
-      products={products}
+      title={title}
+      accent={accent}
     />
   );
 }

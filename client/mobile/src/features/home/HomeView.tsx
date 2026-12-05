@@ -4,8 +4,7 @@ import { SPACE } from '@/theme/spacing';
 import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { homeSections } from '@data/home/sections';
-import type { HomeSectionKind } from '@data/home/sections';
-import type { SduiBanner, SduiCampaign } from '@data/home/sdui';
+import type { SduiBanner, SduiCampaign, SduiSection } from '@data/home/sdui';
 import type { Product, StoreProfile } from '@data/types';
 import type { StoreRecord } from '@data/directory/stores';
 import type { SubAppId } from '@/state/uiStore';
@@ -17,12 +16,6 @@ import { useQuickAdd, type QuickAddInput } from '@/hooks/useQuickAdd';
 import { useCartStore } from '@/state/cartStore';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
-import {
-  mensPicks,
-  womensPicks,
-  childrensPicks,
-  hairSkinPicks,
-} from '@data/home/demographics';
 
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
@@ -34,6 +27,7 @@ import MostRatedRestaurantsSection from '@/features/home/sections/MostRatedResta
 import RecentlyViewedRailSection from '@/features/home/sections/RecentlyViewedRailSection';
 import NearbyOffersSection from '@/features/home/sections/NearbyOffersSection';
 import MensSection from '@/features/home/sections/MensSection';
+import AudienceGridSection from '@/features/home/sections/AudienceGridSection';
 import WomensSection from '@/features/home/sections/WomensSection';
 import ChildrensSection from '@/features/home/sections/ChildrensSection';
 import HairSkinCareSection from '@/features/home/sections/HairSkinCareSection';
@@ -68,13 +62,49 @@ interface HomeViewProps {
 }
 
 interface HomeRow {
-  id: HomeSectionKind | 'feedLoading';
+  id: string;
+  /** Server widget kind; when absent (legacy layout document) dispatch falls back to `id`. */
+  kind?: string;
+  title?: string;
+  accent?: string;
+  /** Dynamic rails drop out when their server join is empty; defaults to true. */
+  hideWhenEmpty?: boolean;
   products?: Product[];
   stores?: StoreRecord[];
   chipProducts?: Record<string, string[]>;
+  chips?: SduiSection['chips'];
   campaigns?: SduiCampaign[];
   banners?: SduiBanner[];
 }
+
+/**
+ * Legacy section id → widget kind. The compiler always ships `kind`; this map only keeps pre-`kind`
+ * layout documents rendering while they age out of Mongo.
+ */
+const LEGACY_KIND: Record<string, string> = {
+  adBanner: 'heroCarousel',
+  hotBrandDeals: 'adShelves',
+  coinsPromo: 'promoPair',
+  dealsOfDay: 'productRail',
+  sponsoredRail: 'adRail',
+  mostRatedDining: 'storeRail',
+  recentlyViewedMart: 'recentRail',
+  recentlyViewedFood: 'recentRail',
+  recentlyViewedPharma: 'recentRail',
+  nearbyOffers: 'geoRail',
+  mens: 'audienceGrid',
+  womens: 'audienceGrid',
+  childrens: 'audienceGrid',
+  hairSkinCare: 'audienceGrid',
+  filterFeed: 'chipGrid',
+  feedLoading: 'feedLoading',
+};
+
+const RECENT_BRAND: Record<string, { appBrand: 'MART' | 'FOOD' | 'PHARMA'; accent: string }> = {
+  recentlyViewedMart: { appBrand: 'MART', accent: brandRamp.MART.base },
+  recentlyViewedFood: { appBrand: 'FOOD', accent: brandRamp.FOOD.base },
+  recentlyViewedPharma: { appBrand: 'PHARMA', accent: brandRamp.PHARMA.base },
+};
 
 function HomeView({
   onLaunchSubApp,
@@ -138,9 +168,9 @@ function HomeView({
     [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, onCoupon, quantityOf, onAddToCart, onUpdateQuantity, onAddOpenStore],
   );
 
-  // Server-driven SDUI registry: section order and joined product/store rows come from the
-  // gateway doc. The static registry + authored fixtures are used only when the gateway is
-  // disabled (offline shell); while online, an empty/failed read shows an honest state.
+  // Server-driven SDUI: section order, kind and joined rows all come from the gateway document.
+  // The static registry is used only when the gateway is disabled (offline shell), and it carries
+  // shell widgets only — never authored product rows.
   const { feed, loading, error, reload, refreshing, refresh } = useHomeFeed();
   const offline = !gateway.remoteEnabled;
   // The hub pill dock overlays the feed, so the scroll tail must clear it.
@@ -158,10 +188,15 @@ function HomeView({
     }
     return feed.map((s): HomeRow => ({
       id: s.id,
+      kind: s.kind,
+      title: s.title,
+      accent: s.accent,
+      hideWhenEmpty: s.hideWhenEmpty,
       products: s.products as unknown as Product[],
       stores: s.stores,
       campaigns: s.campaigns,
       banners: s.banners,
+      chips: s.chips,
       chipProducts: s.chips?.length
         ? Object.fromEntries(s.chips.map((c) => [c.id, c.productIds]))
         : undefined,
@@ -227,52 +262,89 @@ function HomeView({
   });
 
   const renderSection = useCallback(
-    ({ id, products, stores, chipProducts, campaigns }: HomeRow): React.ReactElement | null => {
-      // Offline: authored fixtures keep the shell usable. Online: only server rows; a section
-      // whose server join is empty is omitted rather than padded with fixtures.
-      const rail = (fallback: Product[]) => (offline ? fallback : products ?? []);
-      const hasRail = (fallback: Product[]) => offline || (products?.length ?? 0) > 0;
-      switch (id) {
-        case 'adBanner': return <AdBannerSection {...sectionProps} />;
+    (row: HomeRow): React.ReactElement | null => {
+      const {
+        id,
+        kind,
+        title,
+        accent,
+        hideWhenEmpty,
+        products,
+        stores,
+        chipProducts,
+        chips,
+        banners,
+      } = row;
+      const widget = kind ?? LEGACY_KIND[id];
+      const rows = products ?? [];
+      // Dynamic rails default to dropping out when the server join returned nothing.
+      const drops = hideWhenEmpty !== false;
+      const emptyRail = rows.length === 0;
+
+      switch (widget) {
         case 'feedLoading':
           return <HomeFeedSkeleton />;
-        case 'hotBrandDeals': return <SponsoredAdsSection {...sectionProps} />;
-        case 'dealsOfDay':
-          return (
-            <>
-              {onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null}
-              <DealsOfDaySection {...sectionProps} products={products} />
-            </>
+        case 'heroCarousel':
+          return <AdBannerSection {...sectionProps} banners={banners} />;
+        case 'adShelves':
+          return <SponsoredAdsSection {...sectionProps} />;
+        case 'promoPair':
+          return onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null;
+        case 'productRail':
+          return drops && emptyRail ? null : (
+            <DealsOfDaySection {...sectionProps} title={title} accent={accent} products={products} />
           );
-        case 'sponsoredRail': return <SponsoredRailSection {...sectionProps} />;
-        case 'mostRatedDining': return <MostRatedRestaurantsSection {...sectionProps} stores={stores} />;
-        case 'recentlyViewedMart':
-          return (products?.length ?? 0) > 0
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Mart" products={products!} accent={brandRamp.MART.base} appBrand="MART" />
-            : null;
-        case 'recentlyViewedFood':
-          return (products?.length ?? 0) > 0
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Food" products={products!} accent={brandRamp.FOOD.base} appBrand="FOOD" />
-            : null;
-        case 'recentlyViewedPharma':
-          return (products?.length ?? 0) > 0
-            ? <RecentlyViewedRailSection {...sectionProps} title="Recently Viewed — Pharma" products={products!} accent={brandRamp.PHARMA.base} appBrand="PHARMA" />
-            : null;
-        case 'nearbyOffers':
-          return <NearbyOffersSection {...sectionProps} products={products} />;
-        case 'mens':
-          return hasRail(mensPicks) ? <MensSection {...sectionProps} products={rail(mensPicks)} /> : null;
-        case 'womens':
-          return hasRail(womensPicks) ? <WomensSection {...sectionProps} products={rail(womensPicks)} /> : null;
-        case 'childrens':
-          return hasRail(childrensPicks) ? <ChildrensSection {...sectionProps} products={rail(childrensPicks)} /> : null;
-        case 'hairSkinCare':
-          return hasRail(hairSkinPicks) ? <HairSkinCareSection {...sectionProps} products={rail(hairSkinPicks)} /> : null;
-        case 'filterFeed': return <FilterFeedSection {...sectionProps} chipProducts={chipProducts} scrollY={scrollY} viewportH={viewportH} />;
-        default: return null;
+        case 'adRail':
+          return <SponsoredRailSection {...sectionProps} />;
+        case 'storeRail':
+          return drops && (stores?.length ?? 0) === 0 ? null : (
+            <MostRatedRestaurantsSection {...sectionProps} title={title} accent={accent} stores={stores} />
+          );
+        case 'recentRail': {
+          const brand = RECENT_BRAND[id];
+          if (!brand || rows.length === 0) return null;
+          return (
+            <RecentlyViewedRailSection
+              {...sectionProps}
+              title={title ?? 'Recently Viewed'}
+              products={rows}
+              accent={accent ?? brand.accent}
+              appBrand={brand.appBrand}
+            />
+          );
+        }
+        case 'geoRail':
+          return drops && emptyRail ? null : (
+            <NearbyOffersSection {...sectionProps} title={title} accent={accent} products={products} />
+          );
+        case 'audienceGrid': {
+          if (emptyRail) return null;
+          const gridProps = { ...sectionProps, products: rows, title: title ?? '', accent };
+          switch (id) {
+            case 'mens': return <MensSection {...gridProps} />;
+            case 'womens': return <WomensSection {...gridProps} />;
+            case 'childrens': return <ChildrensSection {...gridProps} />;
+            case 'hairSkinCare': return <HairSkinCareSection {...gridProps} />;
+            default: return <AudienceGridSection {...gridProps} />;
+          }
+        }
+        case 'chipGrid':
+          return (
+            <FilterFeedSection
+              {...sectionProps}
+              chips={chips}
+              title={title}
+              accent={accent}
+              chipProducts={chipProducts}
+              scrollY={scrollY}
+              viewportH={viewportH}
+            />
+          );
+        default:
+          return null;
       }
     },
-    [sectionProps, scrollY, viewportH, offline, onOpenYou],
+    [sectionProps, scrollY, viewportH, onOpenYou],
   );
 
   const renderItem = useCallback(

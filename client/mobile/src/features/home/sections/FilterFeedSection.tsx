@@ -5,12 +5,11 @@ import { hs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useGridMetrics } from '@/theme/cards';
 import { useDerivedValue, useSharedValue, runOnJS, type SharedValue } from 'react-native-reanimated';
-import { filterChips } from '@data/home/filterFeed';
-import type { FilterChipId } from '@data/home/filterFeed';
 import type { Product } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import FilterChipsRail from '@/features/home/cards/FilterChipsRail';
+import type { FilterChipItem } from '@/features/home/cards/FilterChipsRail';
 import {
   SectionHeader,
   usePricedProducts,
@@ -29,6 +28,10 @@ interface FilterFeedSectionProps extends SectionProps {
    * through the gateway; an absent/empty list is an honest empty, never a local pool.
    */
   chipProducts?: Record<string, string[]>;
+  /** Server-authored chip row (label + accent). Absent/empty renders no chips and no grid. */
+  chips?: FilterChipItem[];
+  title?: string;
+  accent?: string;
   scrollY: SharedValue<number>;
   viewportH: SharedValue<number>;
 }
@@ -45,6 +48,9 @@ interface FilterFeedSectionProps extends SectionProps {
 // loading is edge-triggered in a UI-thread worklet and dispatched via runOnJS.
 function FilterFeedSection({
   chipProducts,
+  chips,
+  title,
+  accent,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -52,14 +58,19 @@ function FilterFeedSection({
   scrollY,
   viewportH,
 }: FilterFeedSectionProps) {
-  const [activeChip, setActiveChip] = useState<FilterChipId>(filterChips[0].id);
+  const [activeChipId, setActiveChipId] = useState<string | null>(null);
+  const chipList = chips ?? [];
+  const activeChip =
+    activeChipId && chipList.some((chip) => chip.id === activeChipId)
+      ? activeChipId
+      : chipList[0]?.id;
   const offline = !gateway.remoteEnabled;
   // SDUI-resolved rows for the active chip. `null` means "not fetched yet"; an empty array is
   // an honest authoritative empty — no authored pool stands in for the server.
   const [feedPool, setFeedPool] = useState<Product[] | null>(null);
   const [fetchState, setFetchState] = useState<'idle' | 'loading' | 'live' | 'error'>('idle');
   const [reloadNonce, setReloadNonce] = useState(0);
-  const feedIds = chipProducts?.[activeChip];
+  const feedIds = activeChip ? chipProducts?.[activeChip] : undefined;
 
   useEffect(() => {
     if (offline) return;
@@ -137,10 +148,13 @@ function FilterFeedSection({
     [onProductClick],
   );
 
+  // No server-authored chips means no Discover rail at all — never a locally invented chip row.
+  if (chipList.length === 0) return null;
+
   return (
     <View onLayout={onSectionLayout}>
-      <SectionHeader title="Discover" />
-      <FilterChipsRail chips={filterChips} activeId={activeChip} onSelect={setActiveChip} />
+      <SectionHeader title={title ?? 'Discover'} accent={accent} />
+      <FilterChipsRail chips={chipList} activeId={activeChip ?? ''} onSelect={setActiveChipId} />
       {!offline && fetchState === 'loading' ? (
         <View style={[styles.grid, gridStyle]}>
           {[0, 1, 2, 3, 4, 5].map((index) => (

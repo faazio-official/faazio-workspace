@@ -51,11 +51,48 @@ func (s *Service) Layout(ctx context.Context) ([]contracts.SduiSection, int64, e
 	return s.layouts.Home(ctx)
 }
 
+// LayoutFor reads one scope: the district override when one is published, otherwise the global
+// document. The source owns the fallback, so an unknown district is never an error.
+func (s *Service) LayoutFor(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
+	return s.layoutSections(ctx, district)
+}
+
+// layoutSections reads the district override when one is published, otherwise the global document.
+// Both the admin editor and the compiled feed go through it, so a district publish reaches
+// GET /sdui/home on the next recompile.
+func (s *Service) layoutSections(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
+	if district == "" {
+		return s.layouts.Home(ctx)
+	}
+	if src, ok := s.layouts.(contracts.DistrictLayoutSource); ok {
+		return src.HomeFor(ctx, district)
+	}
+	return s.layouts.Home(ctx)
+}
+
 // SaveHome persists a new Home layout (admin publish) and purges the compiled-feed caches so the
 // next GET /sdui/home (and /sdui/mart / /sdui/food) recompiles with the new sections and a bumped
 // ETag.
 func (s *Service) SaveHome(ctx context.Context, sections []contracts.SduiSection) (int64, error) {
-	version, err := s.writer.SaveHome(ctx, sections)
+	return s.SaveHomeFor(ctx, "", sections)
+}
+
+// SaveHomeFor publishes one scope (empty district = the global layout) and purges every compiled
+// projection, because each district keeps its own cached feed.
+func (s *Service) SaveHomeFor(ctx context.Context, district string, sections []contracts.SduiSection) (int64, error) {
+	var (
+		version int64
+		err     error
+	)
+	if district != "" {
+		if w, ok := s.writer.(contracts.DistrictLayoutWriter); ok {
+			version, err = w.SaveHomeFor(ctx, district, sections)
+		} else {
+			version, err = s.writer.SaveHome(ctx, sections)
+		}
+	} else {
+		version, err = s.writer.SaveHome(ctx, sections)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -186,6 +223,71 @@ var replacePins = map[string]bool{
 // railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
 // (the admin editor can override it per rail).
 const railFillLimit = 12
+
+// fillableKinds are the locked widget presets that resolve their own rows from the catalog. A section
+// published with one of these kinds is filled even when it has no id-keyed recipe, so a Studio-created
+// rail ("New arrivals", "Fresh picks") behaves exactly like a built-in one.
+var fillableKinds = map[string]bool{
+	"productRail":  true,
+	"audienceGrid": true,
+	"chipGrid":     true,
+	"storeRail":    true,
+}
+
+// sectionApp picks the catalog app a section fills from: the id prefix keeps the legacy rails on their
+// own app, and a Studio-created section falls back to the kind (a store rail is Food, everything else
+// Mart).
+func sectionApp(section contracts.SduiSection) contracts.App {
+	switch {
+	case strings.HasPrefix(section.ID, "food"):
+		return contracts.AppFood
+	case strings.HasPrefix(section.ID, "pharma"):
+		return contracts.AppPharma
+	case section.Kind == "storeRail":
+		return contracts.AppFood
+	default:
+		return contracts.AppMart
+	}
+}
+
+// sectionFill resolves the fill recipe of a published section. The id-keyed recipe wins when one
+// exists; otherwise a section published with a fillable kind, an auto fill mode or an explicit
+// taxonomyCategoryIds list gets the generic recipe for its app. A section that authorises taxonomy
+// leaves always overrides them from live data, so a seed can never leak a demo card into a live rail.
+func sectionFill(section contracts.SduiSection) (railFill, bool) {
+	app := sectionApp(section)
+	rule, known := railFills[section.ID]
+	taxonomyDriven := len(section.TaxonomyCategoryIDs) > 0
+	autoMode := dropPins(section.FillMode) || section.FillMode == "pinned_auto"
+	if !known {
+		if !taxonomyDriven && !autoMode && !fillableKinds[section.Kind] {
+			return railFill{}, false
+		}
+		rule = railFill{app: app}
+		if section.Kind == "storeRail" {
+			rule.stores = true
+		}
+	}
+	if rule.app == "" {
+		rule.app = app
+	}
+	if taxonomyDriven {
+		rule.taxonomy = section.TaxonomyCategoryIDs
+	}
+	if rule.stores && rule.minDishes == 0 {
+		rule.minDishes = 10
+	}
+	return rule, true
+}
+
+// taxonomyPinsDropped reports whether a section ignores its pinned ids: explicit "auto" mode, a live
+// taxonomy list, or an id-keyed recipe that must never fall back to a demo id.
+func taxonomyPinsDropped(section contracts.SduiSection) bool {
+	if dropPins(section.FillMode) || len(section.TaxonomyCategoryIDs) > 0 {
+		return true
+	}
+	return replacePins[section.ID]
+}
 
 // Home returns the compiled Home feed (ID-only sections + joined products) and the layout version.
 // district scopes every auto-filled rail to the shopper's active district; empty means nationwide.
@@ -356,7 +458,7 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	if s.cache.GetJSON(ctx, cacheKey, &cached) {
 		return cached.Sections, cached.Version, nil
 	}
-	sections, version, err := s.layouts.Home(ctx)
+	sections, version, err := s.layoutSections(ctx, district)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -390,10 +492,10 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
 		products := make([]contracts.Product, 0, len(section.ProductIDs))
-		rule, filled := railFills[section.ID]
+		rule, filled := sectionFill(section)
 		// A rail whose contents come from live data only never renders a seeded demo card: its pins
 		// are dropped in both modes, so an empty district shows an empty rail, not a fake one.
-		if !dropPins(section.FillMode) && !(filled && replacePins[section.ID]) {
+		if !taxonomyPinsDropped(section) {
 			for _, id := range section.ProductIDs {
 				if p, ok := byID[id]; ok {
 					products = append(products, p)
@@ -457,6 +559,11 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 			if len(stores) == 0 {
 				stores = make([]contracts.Store, 0)
 			}
+		}
+		if section.HideWhenEmpty == nil && filled {
+			// Dynamic rails collapse by default: a district with no rows renders 0px, never a shell.
+			hide := true
+			rendered.HideWhenEmpty = &hide
 		}
 		rendered.Products = products
 		rendered.Stores = stores
@@ -551,7 +658,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 	foodRail := false
 	hasStores := false
 	for _, section := range sections {
-		rule, ok := railFills[section.ID]
+		rule, ok := sectionFill(section)
 		if !ok {
 			continue
 		}
@@ -614,7 +721,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			return rows, nil
 		}
 		for _, section := range sections {
-			rule, ok := railFills[section.ID]
+			rule, ok := sectionFill(section)
 			if !ok || rule.dishes || rule.stores {
 				continue
 			}
@@ -658,7 +765,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 	}
 	if hasStores && rater != nil {
 		for _, section := range sections {
-			rule, ok := railFills[section.ID]
+			rule, ok := sectionFill(section)
 			if !ok || !rule.stores {
 				continue
 			}

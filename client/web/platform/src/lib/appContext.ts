@@ -24,7 +24,7 @@ export interface FaazioAppContext {
   vendorId?: string;
 }
 
-export type FaazioPermissionKind = "camera" | "location" | "notifications" | "storage";
+export type FaazioPermissionKind = "camera" | "location" | "notifications" | "storage" | "media";
 
 export interface FaazioPermissionResult {
   requestId: string;

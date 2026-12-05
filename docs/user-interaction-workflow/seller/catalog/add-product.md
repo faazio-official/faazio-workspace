@@ -22,12 +22,20 @@
    that same rate from `GET /tax/categories`. Checkout resolves the rate from
    `catalog.products.taxonomy_category_id`, never from the free-text `catalog.products.category` label.
 2. Seller fills name, description and one cover photo. Picking or dropping the cover photo (JPG, PNG,
-   WebP or AVIF, ≤ 8 MB) opens the locked **1:1 `SquareImageCropModal`**
+   WebP, AVIF, HEIC or HEIF — raw pick up to 25 MB, and an empty MIME from an Android SAF provider is
+   read from the filename and leading bytes; the 8 MB cap `MAX_UPLOAD_BYTES` applies to the compressed
+   output) opens the locked **1:1 `SquareImageCropModal`**
    (`src/components/media/SquareImageCropModal.tsx`): fixed square frame, no aspect handles, drag to
    pan plus a 1.0×–3.0× zoom slider clamped so the photo always covers the frame. **Crop & Save**
    renders exactly that frame at ≤1024×1024 (source size when smaller, never upscaled) and encodes
    **WebP at 0.82** (JPEG-on-white fallback only when the browser cannot encode WebP); the cropped
    square is what uploads, so the card, search row and detail hero all show the seller's framing.
+   Inside the Android Seller Partner app (`com.faazio.sellerpartner`, a `react-native-webview`
+   shell) the same control opens the system chooser with both **Camera** and gallery, because the
+   shell grants `CAMERA` through the bridge and enables `allowFileAccess`/`allowContentAccess` on
+   the `WebView`; the picker is opened synchronously inside the tap so Chromium keeps the user
+   activation, and photos over 2 MB are decoded through `createImageBitmap` at a 1600 px bound so a
+   48–108 MP capture cannot exhaust the WebView renderer.
    Two optional Tamil fields — **Name (Tamil)** and
    **Description (Tamil)** — accept the Tamil display copy and validate with `tamilFieldError`
    (`src/lib/tamil.ts`): Tamil letters, digits and light punctuation only; blank means "not translated".

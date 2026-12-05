@@ -810,6 +810,14 @@ export interface SduiSection {
   fillMode?: "pinned" | "pinned_auto" | "auto" | undefined;
   /** Upper bound for an auto-filled rail; 0 means the rail's own default. */
   limit?: number | undefined;
+  /** Locked native widget preset this section renders as (see `lib/sdui/studio.ts`). */
+  kind?: string | undefined;
+  /** Locked geometry metadata published with the kind (columns, ratio, card width …). */
+  preset?: Record<string, unknown> | undefined;
+  /** Live taxonomy leaves an auto-filled rail resolves from; drops the pinned ids. */
+  taxonomyCategoryIds?: string[] | undefined;
+  /** Collapse to 0px when the shopper's district resolves no rows (defaults true for dynamic rails). */
+  hideWhenEmpty?: boolean | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: SduiChip[] | undefined;

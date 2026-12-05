@@ -8,19 +8,20 @@ import type { Product } from '@data/types';
 
 interface AudienceGridSectionProps extends SectionProps {
   title: string;
+  accent?: string;
   products: Product[];
 }
 
 // 3-column product grid for a single-brand curated audience (Men/Women/Children).
 function AudienceGridSection({
-  title, products,
+  title, accent, products,
   onProductClick, quantityOf, onAddToCart, onUpdateQuantity,
 }: AudienceGridSectionProps) {
   const priced = usePricedProducts(products);
   const grid = useGridMetrics();
   return (
     <>
-      <SectionHeader title={title} />
+      <SectionHeader title={title} accent={accent} />
       <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

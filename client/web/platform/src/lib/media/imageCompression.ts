@@ -1,6 +1,14 @@
 // Browser-only image compression shared by product, dish and KYC uploads. Kept separate from the
 // product-image resolver so non-product flows do not pull the bundled product photos as assets.
+/** The gateway's per-upload cap: enforced on the compressed output, never on the raw pick. */
 export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+/** Largest raw pick accepted — a 24-48 MP phone camera photo (JPEG or HEIC) still fits. */
+export const MAX_INPUT_BYTES = 25 * 1024 * 1024;
+/** Downscale edge applied before the crop canvas, so a 48-108 MP capture cannot exhaust the
+ *  Android WebView renderer's memory by allocating its full RGBA bitmap. */
+export const MAX_DECODE_EDGE = 1600;
+// Ordinary browser uploads stay on the plain <img> path; only big phone photos take the bound.
+const DECODE_BOUND_BYTES = 2 * 1024 * 1024;
 
 // 1024px square covers the largest surface any shopper sees (a full-width 3x phone hero is ≈1050px)
 // while staying far under the gateway's 8 MiB cap.
@@ -23,16 +31,39 @@ export function uploadMimeFor(blob: Blob): string | null {
   return UPLOAD_MIMES[blob.type] ?? null;
 }
 
+// Accepted picks: the upload allowlist plus the HEIC/HEIF that Android cameras and the system photo
+// picker hand back. Both are re-encoded to WebP below, so the gateway allowlist still holds.
+const PICKABLE_MIMES = new Set([...Object.keys(UPLOAD_MIMES), "image/heic", "image/heif"]);
+const IMAGE_EXTENSION_MIMES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
+};
+
+function mimeFromName(name: string): string {
+  return IMAGE_EXTENSION_MIMES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "";
+}
+
+/** Some SAF providers hand the WebView a file with an empty `type`; the filename then decides. */
+function pickedMime(file: File): string {
+  return file.type || mimeFromName(file.name);
+}
+
 /** Rejects a picked file before it is decoded, with a message the seller can act on. */
 export function assertUploadableImage(file: File): void {
-  if (!file.type.startsWith("image/")) {
-    throw new Error("That file is not an image. Use a JPG, PNG, WebP or AVIF photo.");
+  const type = pickedMime(file);
+  if (!type.startsWith("image/")) {
+    throw new Error("That file is not an image. Use a JPG, PNG, WebP, AVIF or HEIC photo.");
   }
-  if (!uploadMimeFor(file)) {
-    throw new Error("That image type is not supported. Use a JPG, PNG, WebP or AVIF photo.");
+  if (!PICKABLE_MIMES.has(type)) {
+    throw new Error("That image type is not supported. Use a JPG, PNG, WebP, AVIF or HEIC photo.");
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error("That image is larger than 8 MB. Please pick a smaller photo.");
+  if (file.size > MAX_INPUT_BYTES) {
+    throw new Error("That image is larger than 25 MB. Please pick a smaller photo.");
   }
 }
 
@@ -41,14 +72,15 @@ export function assertUploadableImage(file: File): void {
  * that never go through the square product pipeline. Runs in the browser only.
  */
 export async function fileToProductImage(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
+  const type = pickedMime(file);
+  if (!type.startsWith("image/")) {
     throw new Error("That file is not an image. Use a JPG, PNG or WebP photo.");
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error("That image is larger than 8 MB. Please pick a smaller photo.");
+  if (file.size > MAX_INPUT_BYTES) {
+    throw new Error("That image is larger than 25 MB. Please pick a smaller photo.");
   }
 
-  const dataUrl = await blobToDataUrl(file);
+  const dataUrl = await blobToDataUrl(file.type ? file : new Blob([file], { type }));
 
   try {
     return await compress(dataUrl, 900, 0.82);
@@ -170,6 +202,9 @@ export async function squareCropFile(
   try {
     const canvas = renderSquareCanvas(loaded.image, crop);
     const { blob, mime } = await canvasToWebpBlob(canvas);
+    if (blob.size > MAX_UPLOAD_BYTES) {
+      throw new Error("That photo is still larger than 8 MB after compression. Try another photo.");
+    }
     const baseName = file.name.replace(/\.[^.]+$/, "") || "photo";
     const ext = mime === "image/webp" ? "webp" : "jpg";
     return {
@@ -182,11 +217,65 @@ export async function squareCropFile(
   }
 }
 
+/** Reads the MIME a pick really has from its leading bytes (Android SAF may report none). */
+async function sniffImageType(file: Blob): Promise<string | null> {
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const ascii = (start: number, end: number) =>
+      String.fromCharCode(...Array.from(bytes.slice(start, end)));
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return "image/png";
+    }
+    if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+    if (ascii(4, 8) === "ftyp") {
+      const brand = ascii(8, 12);
+      if (brand === "avif" || brand === "avis") return "image/avif";
+      if (["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)) return "image/heic";
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Large phone photos are decoded through createImageBitmap with a MAX_DECODE_EDGE bound first, so
+ * the renderer never materialises a 48-108 MP RGBA bitmap (hundreds of MB) and crashes. Small
+ * browser uploads pass through untouched.
+ */
+async function prepareForDecode(file: Blob): Promise<Blob> {
+  const typed = file.type ? file : await sniffImageType(file).then((type) => (type ? new Blob([file], { type }) : file));
+  if (typed.size <= DECODE_BOUND_BYTES || typeof createImageBitmap !== "function") return typed;
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(typed, {
+      resizeWidth: MAX_DECODE_EDGE,
+      resizeQuality: "high",
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return typed;
+    ctx.drawImage(bitmap, 0, 0);
+    const bounded = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.95),
+    );
+    return bounded ?? typed;
+  } catch {
+    // Formats createImageBitmap cannot decode (HEIC in some WebView builds) still get the <img> try.
+    return typed;
+  } finally {
+    bitmap?.close();
+  }
+}
+
 /** Decodes a picked file into an <img>; call `release` when the bitmap is no longer needed. */
 export async function loadImageFile(
   file: Blob,
 ): Promise<{ image: HTMLImageElement; release: () => void }> {
-  const url = URL.createObjectURL(file);
+  const url = URL.createObjectURL(await prepareForDecode(file));
   const image = new Image();
   image.decoding = "async";
   try {

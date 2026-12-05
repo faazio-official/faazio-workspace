@@ -109,7 +109,8 @@ func build() map[string]string {
 		"GET /admin/sdui/home", "GET /admin/sdui/layouts", "GET /admin/sdui/versions",
 		"GET /admin/sdui/districts")
 	add("sdui.manage",
-		"PUT /admin/sdui/home", "POST /admin/sdui/layouts/publish", "POST /admin/sdui/layouts/rollback",
+		"PUT /admin/sdui/home", "POST /admin/sdui/home/reset-default",
+		"POST /admin/sdui/layouts/publish", "POST /admin/sdui/layouts/rollback",
 		"POST /admin/sdui/media", "POST /admin/sdui/media/upload-url")
 
 	add("tax.read",

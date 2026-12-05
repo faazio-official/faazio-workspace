@@ -131,8 +131,7 @@ export interface SduiLiveLayout {
 }
 
 /** The exact compiled payload the apps receive right now (server clock included). */
-export async function fetchSduiLiveLayout(scope: Scope): Promise<SduiLiveLayout> {
-  const res = await remote.get<{
+export async function fetchSduiLiveLayout(scope: Scope): Promise<SduiLiveLayout> {  const res = await remote.get<{
     schema_version: string;
     server_timestamp_utc: string;
     ttl_seconds: number;
@@ -154,4 +153,97 @@ export async function fetchSduiLiveLayout(scope: Scope): Promise<SduiLiveLayout>
     headerTheme: res.header_theme,
     widgets: res.widgets,
   };
+}
+
+/* ------------------------------------------ feed plane ------------------------------------------ */
+
+/** ADMIN read/write of the section (feed) plane: Mongo `sdui_layouts`, one document per scope. */
+export interface SduiHomeSections {
+  layoutId: string;
+  locale: string;
+  districtId?: string;
+  version: number;
+  sections: SduiFeedSection[];
+}
+
+/** One section of the feed plane (`contracts.SduiSection`). Ids only — never embedded products. */
+export interface SduiFeedSection {
+  id: string;
+  title: string;
+  subtitle?: string | undefined;
+  accent: string;
+  kind?: string | undefined;
+  fillMode?: string | undefined;
+  limit?: number | undefined;
+  preset?: Record<string, unknown> | undefined;
+  taxonomyCategoryIds?: string[] | undefined;
+  hideWhenEmpty?: boolean | undefined;
+  productIds: string[];
+  storeIds?: string[] | undefined;
+  chips?: {
+    id: string;
+    label: string;
+    accent: string;
+    productIds: string[];
+  }[] | undefined;
+  banners?: {
+    id: string;
+    title: string;
+    subtitle?: string | undefined;
+    accent?: string | undefined;
+    imageUrl?: string | undefined;
+  }[] | undefined;
+  campaigns?: {
+    id: string;
+    storeId: string;
+    productIds: string[];
+    carousel: number;
+  }[] | undefined;
+}
+
+function homeQuery(district?: string | undefined): { district?: string | undefined } {
+  return district ? { district } : {};
+}
+
+/** Raw sections of one scope: the district override when published, else the global document. */
+export async function fetchSduiHomeSections(district?: string | undefined): Promise<SduiHomeSections> {
+  const res = await remote.get<{
+    layoutId: string;
+    locale: string;
+    districtId?: string;
+    version: number;
+    sections: SduiFeedSection[];
+  }>("/admin/sdui/home", { query: homeQuery(district) });
+  return { ...res, sections: res.sections ?? [] };
+}
+
+/** Publishes the section plane for one scope (empty district = global) and returns the new version. */
+export async function saveSduiHomeSections(
+  sections: SduiFeedSection[],
+  opts: { district?: string | undefined; locale?: string | undefined } = {},
+): Promise<SduiHomeSections> {
+  const res = await remote.put<{
+    layoutId: string;
+    locale: string;
+    districtId?: string;
+    version: number;
+    sections: SduiFeedSection[];
+  }>(
+    "/admin/sdui/home",
+    { locale: opts.locale ?? "en", districtId: opts.district ?? "", sections },
+    { query: homeQuery(opts.district) },
+  );
+  return { ...res, sections: res.sections ?? [] };
+}
+
+/** Restores the shipped MAIN_HOME layout for one scope (district override or global). */
+export async function resetSduiHomeSections(district?: string | undefined): Promise<SduiHomeSections> {
+  const res = await remote.post<{
+    layoutId: string;
+    locale: string;
+    districtId?: string;
+    version: number;
+    sections: SduiFeedSection[];
+  }>("/admin/sdui/home/reset-default", undefined, { query: homeQuery(district) });
+  return { ...res, sections: res.sections ?? [] };
 }

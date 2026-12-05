@@ -153,6 +153,16 @@ publishes edits via `PUT /admin/sdui/home` (super-admin, `internal/sdui` → `re
 `$inc version` + compiled-feed cache purge). The app's `GET /sdui/home` then recompiles on its next
 poll — no app release.
 
+**Widget contract (`kind` / `preset` / `taxonomyCategoryIds` / `hideWhenEmpty`).** Each section may
+carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`, `storeRail`,
+`recentRail`, `geoRail`, `audienceGrid`, `chipGrid`), a locked mobile-geometry `preset` (e.g.
+`{"columns":3,"imageAspect":"1:1"}`, `{"ratio":"7:2"}`), the `taxonomyCategoryIds` leaves an auto
+fill expands in the shopper's district, and `hideWhenEmpty` (compiler default `true`) which drops a
+dynamic rail whose server join returned nothing. `HomeView` dispatches on `kind` and falls back to
+the legacy section `id` when an older document has none, so both shapes render. `GET/PUT
+/admin/sdui/home?district=<code>` scope an override document (`home:<code>`, global `home` as the
+fallback); `POST /admin/sdui/home/reset-default` restores the embedded `default_layout.json`.
+
 **Mart merchandising via the same doc.** The Mart feed is server-controlled by three sections in the
 same `sdui_layouts/home` doc, served on their own endpoint `GET /sdui/mart` (so the Mart screen never
 downloads or couples to the full Home payload/ETag): `martHero` (an array of editorial `banners` with

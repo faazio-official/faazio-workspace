@@ -1,21 +1,24 @@
 import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useGridMetrics } from '@/theme/cards';
-import { hairSkinPicks } from '@data/home/demographics';
 import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { SectionHeader, usePricedProducts } from './common';
 import type { SectionProps } from './common';
 
 interface HairSkinCareSectionProps extends SectionProps {
-  /** SDUI feed rows; falls back to the local fixture for first paint / offline. */
-  products?: Product[];
+  /** SDUI feed rows — the only source; an empty grid is hidden by the screen. */
+  products: Product[];
+  title?: string;
+  accent?: string;
 }
 
 // Hair & Skin Care pulls from BOTH the Mart Beauty catalog and Pharma OTC/wellness.
 // Items carry their own `app`, so UniversalFeedCard renders each with its native skin.
 function HairSkinCareSection({
-  products = hairSkinPicks,
+  products,
+  title = 'Hair & Skin Care',
+  accent,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -25,7 +28,7 @@ function HairSkinCareSection({
   const grid = useGridMetrics();
   return (
     <>
-      <SectionHeader title="Hair & Skin Care" />
+      <SectionHeader title={title} accent={accent} />
       <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;
