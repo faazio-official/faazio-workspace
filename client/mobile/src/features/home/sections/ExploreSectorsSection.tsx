@@ -146,8 +146,8 @@ const styles = StyleSheet.create({
     color: parentRamp.onBase,
   },
   badge: {
-    fontSize: ms(9),
-    fontWeight: '800',
+    fontSize: ms(11),
+    fontWeight: '600',
     letterSpacing: 0.3,
     color: parentRamp.onBase,
     opacity: 0.85,
