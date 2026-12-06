@@ -4247,39 +4247,22 @@ export function listSduiLayouts(
 }
 
 /**
- * Publishes the Home SDUI layout: writes ID-only sections to the gateway (Mongo sdui_layouts),
- * which bumps the version, purges the compiled-feed cache and changes the ETag — the app picks up
- * the new content on its next poll with no release. Optimistic with rollback (Phase 3 pattern).
+ * Records the section document the gateway just confirmed (no network call). The Studio calls it
+ * after a successful PUT so the portal store — and therefore the next page load — paints the
+ * published sections instead of the pre-publish snapshot.
  */
-export function saveSduiLayoutHome(sections: SduiSection[], locale = "en"): void {
-  const before = state().sduiLayouts.find((l) => l.layoutId === "home");
-  const prev = before ? { ...before, sections: before.sections } : undefined;
-  const version = (before?.version ?? 0) + 1;
-  const next = {
-    layoutId: "home",
-    locale,
-    version,
-    sections,
-    updatedAt: nowIso(),
-  };
-  state().set((s) => ({
-    sduiLayouts: before
-      ? s.sduiLayouts.map((l) => (l.layoutId === "home" ? next : l))
-      : [next],
+export function recordSduiLayoutHome(layout: {
+  layoutId: string;
+  locale: string;
+  version: number;
+  sections: SduiSection[];
+}): void {
+  state().set((current) => ({
+    sduiLayouts: [
+      { ...layout, updatedAt: new Date().toISOString() },
+      ...current.sduiLayouts.filter((l) => l.layoutId !== layout.layoutId),
+    ],
   }));
-  pushWrite("Publish Home layout", "put", "/admin/sdui/home", { locale, sections }, () => {
-    if (!prev) return;
-    state().set((s) => ({
-      sduiLayouts: s.sduiLayouts.map((l) => (l.layoutId === "home" ? prev : l)),
-    }));
-  });
-  audit({
-    action: "SDUI_PUBLISH",
-    entity: "sdui_layouts",
-    entityId: `home@v${version}`,
-    before: prev && { version: prev.version },
-    after: { version },
-  });
 }
 
 /* ------------------------------- customers ------------------------------- */

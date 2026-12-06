@@ -34,21 +34,28 @@ type layoutDoc struct {
 }
 
 type sectionDoc struct {
-	ID         string         `bson:"id"`
-	Title      string         `bson:"title"`
-	Subtitle   string         `bson:"subtitle"`
-	Accent     string         `bson:"accent"`
-	Kind       string         `bson:"kind,omitempty"`
-	FillMode   string         `bson:"fillMode,omitempty"`
-	Limit      int            `bson:"limit,omitempty"`
-	Preset     map[string]any `bson:"preset,omitempty"`
-	Taxonomy   []string       `bson:"taxonomyCategoryIds,omitempty"`
-	HideEmpty  *bool          `bson:"hideWhenEmpty,omitempty"`
-	ProductIDs []string       `bson:"productIds"`
-	StoreIDs   []string       `bson:"storeIds"`
-	Chips      []chipDoc      `bson:"chips"`
-	Banners    []bannerDoc    `bson:"banners"`
-	Campaigns  []campaignDoc  `bson:"campaigns"`
+	ID          string         `bson:"id"`
+	Title       string         `bson:"title"`
+	Subtitle    string         `bson:"subtitle"`
+	Accent      string         `bson:"accent"`
+	Kind        string         `bson:"kind,omitempty"`
+	FillMode    string         `bson:"fillMode,omitempty"`
+	Limit       int            `bson:"limit,omitempty"`
+	Preset      map[string]any `bson:"preset,omitempty"`
+	Taxonomy    []string       `bson:"taxonomyCategoryIds,omitempty"`
+	HideEmpty   *bool          `bson:"hideWhenEmpty,omitempty"`
+	TitleTa     string         `bson:"titleTa,omitempty"`
+	SeeAllLabel string         `bson:"seeAllLabel,omitempty"`
+	SeeAllRoute string         `bson:"seeAllRoute,omitempty"`
+	Sort        string         `bson:"sort,omitempty"`
+	ActiveFrom  string         `bson:"activeFrom,omitempty"`
+	ActiveTo    string         `bson:"activeTo,omitempty"`
+	DistrictIDs []string       `bson:"districtIds,omitempty"`
+	ProductIDs  []string       `bson:"productIds"`
+	StoreIDs    []string       `bson:"storeIds"`
+	Chips       []chipDoc      `bson:"chips"`
+	Banners     []bannerDoc    `bson:"banners"`
+	Campaigns   []campaignDoc  `bson:"campaigns"`
 }
 
 type chipDoc struct {
@@ -70,11 +77,15 @@ type campaignDoc struct {
 // bannerDoc is one editorial hero banner (image URL + copy) — the only non-ID leaf in the
 // ID-only doc. Never money: prices are always joined from the catalog.
 type bannerDoc struct {
-	ID       string `bson:"id"`
-	Title    string `bson:"title"`
-	Subtitle string `bson:"subtitle"`
-	Accent   string `bson:"accent"`
-	ImageURL string `bson:"imageUrl"`
+	ID         string `bson:"id"`
+	Title      string `bson:"title"`
+	Subtitle   string `bson:"subtitle"`
+	Accent     string `bson:"accent"`
+	ImageURL   string `bson:"imageUrl"`
+	Route      string `bson:"route,omitempty"`
+	CouponCode string `bson:"couponCode,omitempty"`
+	ActiveFrom string `bson:"activeFrom,omitempty"`
+	ActiveTo   string `bson:"activeTo,omitempty"`
 }
 
 // layoutID is the Mongo `_id` for a scope: the global document is "home", a district override is
@@ -127,6 +138,13 @@ func sectionsFromDoc(doc layoutDoc) []contracts.SduiSection {
 			Preset:              s.Preset,
 			TaxonomyCategoryIDs: s.Taxonomy,
 			HideWhenEmpty:       s.HideEmpty,
+			TitleTa:             s.TitleTa,
+			SeeAllLabel:         s.SeeAllLabel,
+			SeeAllRoute:         s.SeeAllRoute,
+			Sort:                s.Sort,
+			ActiveFrom:          s.ActiveFrom,
+			ActiveTo:            s.ActiveTo,
+			DistrictIDs:         s.DistrictIDs,
 			ProductIDs:          emptyIfNil(s.ProductIDs),
 			StoreIDs:            s.StoreIDs,
 		}
@@ -138,6 +156,7 @@ func sectionsFromDoc(doc layoutDoc) []contracts.SduiSection {
 		for _, b := range s.Banners {
 			sec.Banners = append(sec.Banners, contracts.SduiBanner{
 				ID: b.ID, Title: b.Title, Subtitle: b.Subtitle, Accent: b.Accent, ImageURL: b.ImageURL,
+				Route: b.Route, CouponCode: b.CouponCode, ActiveFrom: b.ActiveFrom, ActiveTo: b.ActiveTo,
 			})
 		}
 		for _, c := range s.Campaigns {
@@ -157,6 +176,8 @@ func sectionsToDoc(sections []contracts.SduiSection) []sectionDoc {
 			ID: s.ID, Title: s.Title, Subtitle: s.Subtitle, Accent: s.Accent,
 			Kind: s.Kind, FillMode: s.FillMode, Limit: s.Limit, Preset: s.Preset,
 			Taxonomy: s.TaxonomyCategoryIDs, HideEmpty: s.HideWhenEmpty,
+			TitleTa: s.TitleTa, SeeAllLabel: s.SeeAllLabel, SeeAllRoute: s.SeeAllRoute,
+			Sort: s.Sort, ActiveFrom: s.ActiveFrom, ActiveTo: s.ActiveTo, DistrictIDs: s.DistrictIDs,
 			ProductIDs: emptyIfNil(s.ProductIDs), StoreIDs: emptyIfNil(s.StoreIDs),
 		}
 		for _, c := range s.Chips {
@@ -167,6 +188,7 @@ func sectionsToDoc(sections []contracts.SduiSection) []sectionDoc {
 		for _, b := range s.Banners {
 			sec.Banners = append(sec.Banners, bannerDoc{
 				ID: b.ID, Title: b.Title, Subtitle: b.Subtitle, Accent: b.Accent, ImageURL: b.ImageURL,
+				Route: b.Route, CouponCode: b.CouponCode, ActiveFrom: b.ActiveFrom, ActiveTo: b.ActiveTo,
 			})
 		}
 		for _, c := range s.Campaigns {

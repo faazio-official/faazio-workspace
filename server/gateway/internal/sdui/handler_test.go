@@ -1017,3 +1017,82 @@ func TestAdminHomeStudioRoundTrip(t *testing.T) {
 		t.Fatalf("reset leaked into the global feed: %+v", got)
 	}
 }
+
+// TestAdminHomePosterReloadRoundTrip pins the Studio's Publish Live -> reload contract: a poster
+// change (and every field beside it) written by PUT /admin/sdui/home must replace the previous
+// document for both the admin editor and the shopper feed, never the old poster.
+func TestAdminHomePosterReloadRoundTrip(t *testing.T) {
+	layouts := &scopedLayouts{}
+	h := newScopedRouter(t, layouts)
+
+	publish := func(img, title string) {
+		t.Helper()
+		body, err := json.Marshal(saveRequest{Locale: "en", DistrictID: "trichy", Sections: []contracts.SduiSection{
+			{
+				ID: "mainHero", Title: title, TitleTa: "சிறப்பு", Kind: "heroCarousel",
+				Accent: "#111827", SeeAllLabel: "See all", SeeAllRoute: "/search",
+				Sort: "newest", ActiveFrom: "00:00", ActiveTo: "23:59",
+				DistrictIDs: []string{"trichy"}, ProductIDs: []string{},
+				Banners: []contracts.SduiBanner{{
+					ID: "hb-1", Title: "Big Savings", ImageURL: img,
+					Route: "faazio://mart", CouponCode: "SAVE50",
+				}},
+			},
+			{
+				ID: "studioRail", Title: "Fresh picks", Kind: "productRail", Accent: "#1162D3",
+				TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{},
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=trichy", string(body)); rec.Code != http.StatusOK {
+			t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
+		}
+	}
+
+	publish("https://img.example/old.jpg", "Old headline")
+	publish("https://img.example/new.jpg", "New headline")
+
+	admin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=trichy", ""))
+	if len(admin.Sections) != 2 {
+		t.Fatalf("admin sections = %d, want 2", len(admin.Sections))
+	}
+	hero := admin.Sections[0]
+	if len(hero.Banners) != 1 || hero.Banners[0].ImageURL != "https://img.example/new.jpg" {
+		t.Fatalf("reloaded poster = %+v, want the newly published URL", hero.Banners)
+	}
+	if hero.Title != "New headline" {
+		t.Errorf("reloaded title = %q, want New headline", hero.Title)
+	}
+	if hero.TitleTa != "சிறப்பு" || hero.SeeAllLabel != "See all" || hero.SeeAllRoute != "/search" {
+		t.Errorf("reloaded copy fields = %+v", hero)
+	}
+	if hero.Sort != "newest" || hero.ActiveFrom != "00:00" || hero.ActiveTo != "23:59" {
+		t.Errorf("reloaded schedule = sort %q window %q-%q", hero.Sort, hero.ActiveFrom, hero.ActiveTo)
+	}
+	if len(hero.DistrictIDs) != 1 || hero.DistrictIDs[0] != "trichy" {
+		t.Errorf("reloaded districtIds = %v", hero.DistrictIDs)
+	}
+	b := hero.Banners[0]
+	if b.Route != "faazio://mart" || b.CouponCode != "SAVE50" {
+		t.Errorf("reloaded banner route/coupon = %q/%q", b.Route, b.CouponCode)
+	}
+	if got := admin.Sections[1].TaxonomyCategoryIDs; len(got) != 1 || got[0] != "sub_v3_fresh" {
+		t.Errorf("reloaded taxonomyCategoryIds = %v", got)
+	}
+
+	feed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""))
+	if len(feed) != 2 {
+		t.Fatalf("feed sections = %d, want 2", len(feed))
+	}
+	if len(feed[0].Banners) != 1 || feed[0].Banners[0].ImageURL != "https://img.example/new.jpg" {
+		t.Fatalf("compiled poster = %+v, want the newly published URL", feed[0].Banners)
+	}
+	if feed[0].Title != "New headline" {
+		t.Errorf("compiled title = %q, want New headline", feed[0].Title)
+	}
+	if len(feed[1].TaxonomyCategoryIDs) != 1 || feed[1].TaxonomyCategoryIDs[0] != "sub_v3_fresh" {
+		t.Errorf("compiled taxonomyCategoryIds = %v", feed[1].TaxonomyCategoryIDs)
+	}
+}

@@ -131,7 +131,10 @@ export interface SduiLiveLayout {
 }
 
 /** The exact compiled payload the apps receive right now (server clock included). */
-export async function fetchSduiLiveLayout(scope: Scope): Promise<SduiLiveLayout> {  const res = await remote.get<{
+export async function fetchSduiLiveLayout(
+  scope: Scope,
+  options: { fresh?: boolean } = {},
+): Promise<SduiLiveLayout> {  const res = await remote.get<{
     schema_version: string;
     server_timestamp_utc: string;
     ttl_seconds: number;
@@ -142,6 +145,7 @@ export async function fetchSduiLiveLayout(scope: Scope): Promise<SduiLiveLayout>
     widgets: SduiLayoutPayload["widgets"];
   }>("/sdui/layout", {
     query: { vertical: scope.vertical, screen: scope.screen, district_id: scope.districtId ?? "" },
+    ...(options.fresh ? { cache: "no-store" as const } : {}),
   });
   return {
     schemaVersion: res.schema_version,

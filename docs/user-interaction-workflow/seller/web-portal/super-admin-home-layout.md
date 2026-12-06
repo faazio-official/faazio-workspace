@@ -14,8 +14,11 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
 
 ## Steps
 
-1. The page loads `GET /admin/sdui/home` (raw ID-only `sdui_layouts` sections) and the authoritative
-   ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). One catalog read feeds
+1. Every load (mount, reload, district switch) re-reads the server and never paints a stored
+   snapshot: `GET /admin/sdui/home` (raw ID-only `sdui_layouts` sections), `GET /admin/sdui/layouts`
+   → the live widget plane for the scope (hero poster, slides, `header_theme`, `sector_tiles`), and
+   the authoritative ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). Both
+   SDUI reads are `no-store`, so a published layout is visible immediately. One catalog read feeds
    every row's picker — no per-row fetch. Pinned cards preview their real media/price from that read.
 2. **Copy & CTA** per section: **Title (English)** / **Title (Tamil)** (`titleTa`, preferred by a
    `ta` shopper), a **See all** label + `faazio://` route (empty renders no CTA) and a **Sort**
@@ -39,11 +42,14 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
    widget refuses the save — publish a poster first): surface hex, search-bar hex (ink flips for
    contrast), light/dark status bar, up to 6 rotating search hints, up to 6 sector tiles
    (id/label/subtitle/badge/accent/app/`faazio://` route/enabled).
-7. **Publish Live** → `PUT /admin/sdui/home?district=<code>` (empty = the global `home` document;
-   a district writes `home:<code>`): the gateway validates kinds/presets/ids/CTA/sort/windows/scope,
-   `$inc`s the layout version, purges every `sdui:` cache key and the campaign namespace, and writes
-   a `SDUI_PUBLISH` audit row. `POST /admin/sdui/home/reset-default` restores the embedded shipped
-   layout (Tamil headlines, see-all copy and per-section sort included).
+7. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
+   document; a district writes `home:<code>`), then the hero widget when the poster changed: the
+   gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
+   every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
+   response echo is applied to the Studio state and clears `dirty`; any 4xx/5xx surfaces the gateway
+   message in a toast and leaves `dirty` set, so a failed publish never looks saved.
+   `POST /admin/sdui/home/reset-default` restores the embedded shipped layout (Tamil headlines,
+   see-all copy and per-section sort included).
 8. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
    rollback only touches that plane.
 

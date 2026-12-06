@@ -28,6 +28,8 @@ interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   /** When true, a 404 resolves to null instead of throwing. */
   allow404?: boolean;
+  /** Forwarded to fetch: "no-store" for an admin read that must never be served from the HTTP cache. */
+  cache?: RequestCache;
 }
 
 /**
@@ -79,6 +81,7 @@ async function attempt(path: string, options: RequestOptions): Promise<Response>
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
   const init: RequestInit = { method: options.method ?? "GET", headers };
+  if (options.cache) init.cache = options.cache;
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
 
   try {

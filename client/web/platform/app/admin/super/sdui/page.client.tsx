@@ -47,6 +47,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useCategoryTree, useDistricts, useLiveProducts, useSduiLayouts } from "@/lib/api/hooks";
+import { recordSduiLayoutHome } from "@/lib/api";
 import {
   fetchSduiHomeSections,
   fetchSduiLiveLayout,
@@ -126,13 +127,40 @@ export default function SuperSduiStudio() {
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
+  const themeScope = useRef("");
 
+  /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
+  const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
+    try {
+      const live = await fetchSduiLiveLayout(
+        { vertical: scopeScreen, screen: "home", districtId: scopeDistrict },
+        { fresh: true },
+      );
+      setTheme(live.headerTheme ?? null);
+    } catch {
+      // The empty state is the honest one: the canvas says no header theme is published, and the
+      // editor starts from defaults instead of inventing a theme the app will never render.
+      setTheme(null);
+    }
+  }, []);
+
+  /** Re-reads the published document. Never a store snapshot: a reload must show what the server has. */
   const load = useCallback(
     async (scopeDistrict: string | undefined) => {
       setLoading(true);
       try {
-        const res = await fetchSduiHomeSections(scopeDistrict || undefined);
+        themeScope.current = `${screen}|${scopeDistrict ?? ""}`;
+        const [res] = await Promise.all([
+          fetchSduiHomeSections(scopeDistrict || undefined),
+          loadTheme(screen, scopeDistrict || ""),
+        ]);
         setSections(res.sections as SduiSection[]);
+        recordSduiLayoutHome({
+          layoutId: res.layoutId,
+          locale: res.locale,
+          version: res.version,
+          sections: res.sections as SduiSection[],
+        });
         setHiddenIds(new Set());
         setDirty(false);
         setHeroDirty(false);
@@ -142,19 +170,16 @@ export default function SuperSduiStudio() {
         setLoading(false);
       }
     },
-    [],
+    [loadTheme, screen],
   );
 
-  // First paint comes from the portal store (already hydrated by sync); a district pick reads the
-  // override document from the gateway so the editor never shows the global draft as a district's.
+  // Every page load/reload reads the section plane and the live widget plane, so a publish can never
+  // be undone by a stale portal-store snapshot. The store only supplies the first frame meanwhile.
   useEffect(() => {
     if (hydrated.current) return;
     hydrated.current = true;
-    if (storedSections.length > 0) {
-      setSections(storedSections);
-    } else {
-      void load("");
-    }
+    if (storedSections.length > 0) setSections(storedSections);
+    void load("");
   }, [load, storedSections]);
 
   const changeDistrict = useCallback(
@@ -166,26 +191,14 @@ export default function SuperSduiStudio() {
     [load],
   );
 
-  /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
-  const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
-    try {
-      const live = await fetchSduiLiveLayout({
-        vertical: scopeScreen,
-        screen: "home",
-        districtId: scopeDistrict,
-      });
-      setTheme(live.headerTheme ?? null);
-    } catch {
-      // The empty state is the honest one: the canvas says no header theme is published, and the
-      // editor starts from defaults instead of inventing a theme the app will never render.
-      setTheme(null);
-    }
-  }, []);
-
+  // A screen or district switch reads that scope's widget plane; load() already covers the scope it
+  // fetched, so the duplicate is skipped instead of paying for two identical gateway reads.
   useEffect(() => {
+    const key = `${screen}|${district}`;
+    if (themeScope.current === key) return;
+    themeScope.current = key;
     void loadTheme(screen, district);
   }, [district, loadTheme, screen]);
-
   const screenSections = useMemo(
     () => sections.filter((section) => screenOf(section) === screen),
     [sections, screen],
@@ -318,12 +331,12 @@ export default function SuperSduiStudio() {
       const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
       const hero = screenSections.find((section) => section.kind === "heroCarousel");
       const imageUrl = hero?.banners?.[0]?.imageUrl;
-      if (!surface || !imageUrl) return;
-      const live = await fetchSduiLiveLayout({
-        vertical: screen,
-        screen: "home",
-        districtId: scopeDistrict ?? "",
-      });
+      if (!surface) throw new Error("This screen has no hero banner surface.");
+      if (!imageUrl) throw new Error("Add a hero poster before publishing — the header is stored with it.");
+      const live = await fetchSduiLiveLayout(
+        { vertical: screen, screen: "home", districtId: scopeDistrict ?? "" },
+        { fresh: true },
+      );
       const existing = live.widgets.find((widget) => widget.widget_id === surface.widgetId);
       const draft: BannerDraft = {
         ...(draftFromWidget(existing) ?? EMPTY_BANNER_DRAFT),
@@ -355,11 +368,10 @@ export default function SuperSduiStudio() {
     async (next: SduiHeaderTheme) => {
       setThemeBusy(true);
       try {
-        const live = await fetchSduiLiveLayout({
-          vertical: screen,
-          screen: "home",
-          districtId: district,
-        });
+        const live = await fetchSduiLiveLayout(
+          { vertical: screen, screen: "home", districtId: district },
+          { fresh: true },
+        );
         if (live.widgets.length === 0) {
           throw new Error("Publish a hero poster first — the header is stored with the widgets.");
         }
@@ -404,6 +416,14 @@ export default function SuperSduiStudio() {
         locale: "en",
       });
       if (heroDirty) await publishHero(district || undefined);
+      const saved = res.sections as SduiSection[];
+      setSections(saved);
+      recordSduiLayoutHome({
+        layoutId: res.layoutId,
+        locale: res.locale,
+        version: res.version,
+        sections: saved,
+      });
       setDirty(false);
       setHeroDirty(false);
       toast.success(
@@ -420,7 +440,14 @@ export default function SuperSduiStudio() {
     setBusy(true);
     try {
       const res = await resetSduiHomeSections(district || undefined);
-      setSections(res.sections as SduiSection[]);
+      const restored = res.sections as SduiSection[];
+      setSections(restored);
+      recordSduiLayoutHome({
+        layoutId: res.layoutId,
+        locale: res.locale,
+        version: res.version,
+        sections: restored,
+      });
       setHiddenIds(new Set());
       setDirty(false);
       setHeroDirty(false);
