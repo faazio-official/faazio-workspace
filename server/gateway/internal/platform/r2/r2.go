@@ -43,6 +43,8 @@ type Config struct {
 	SecretKey     string
 	PublicBucket  string
 	PrivateBucket string
+	// Endpoint overrides the R2 origin (an S3-compatible server for tests/local runs). Empty means R2.
+	Endpoint string
 	// CDNBase is the custom domain in front of the public bucket, e.g. https://img.faazio.in. Optional:
 	// when empty, public objects are served through PublicBase + /assets/{key}.
 	CDNBase string
@@ -59,6 +61,7 @@ type Signer struct {
 	secretKey     string
 	publicBucket  string
 	privateBucket string
+	endpoint      string
 	cdnBase       string
 	publicBase    string
 	now           func() time.Time
@@ -88,6 +91,7 @@ func New(cfg Config) *Signer {
 		secretKey:     cfg.SecretKey,
 		publicBucket:  cfg.PublicBucket,
 		privateBucket: cfg.PrivateBucket,
+		endpoint:      strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/"),
 		cdnBase:       strings.TrimRight(strings.TrimSpace(cfg.CDNBase), "/"),
 		publicBase:    strings.TrimRight(strings.TrimSpace(cfg.PublicBase), "/"),
 		now:           time.Now,
@@ -295,6 +299,12 @@ func (s *Signer) presign(method, bucket, key string, expires time.Duration) (str
 		return "", errors.New("r2: bucket and key are required")
 	}
 	host := s.accountID + ".r2.cloudflarestorage.com"
+	scheme := "https"
+	if s.endpoint != "" {
+		if parsed, err := url.Parse(s.endpoint); err == nil && parsed.Host != "" && parsed.Scheme != "" {
+			host, scheme = parsed.Host, parsed.Scheme
+		}
+	}
 	now := s.now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
@@ -332,7 +342,7 @@ func (s *Signer) presign(method, bucket, key string, expires time.Duration) (str
 
 	signature := hex.EncodeToString(hmacSHA256(s.signingKey(dateStamp), []byte(stringToSign)))
 
-	return "https://" + host + canonicalURI + "?" + canonicalQuery + "&X-Amz-Signature=" + signature, nil
+	return scheme + "://" + host + canonicalURI + "?" + canonicalQuery + "&X-Amz-Signature=" + signature, nil
 }
 
 // signingKey derives the SigV4 signing key (HMAC chain) for R2's `auto` region and the S3 service.

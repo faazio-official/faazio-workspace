@@ -329,7 +329,9 @@ export default function SuperSduiStudio() {
   const publishHero = useCallback(
     async (scopeDistrict: string | undefined) => {
       const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
-      const hero = screenSections.find((section) => section.kind === "heroCarousel");
+      const hero = screenSections.find(
+        (section) => section.kind === "heroCarousel" && !hiddenIds.has(section.id),
+      );
       const imageUrl = hero?.banners?.[0]?.imageUrl;
       if (!surface) throw new Error("This screen has no hero banner surface.");
       if (!imageUrl) throw new Error("Add a hero poster before publishing — the header is stored with it.");
@@ -347,7 +349,7 @@ export default function SuperSduiStudio() {
         header_theme: live.headerTheme,
         widgets: live.widgets,
       };
-      const payload = withBanner(live.widgets.length > 0 ? base : null, surface, draft);
+      const payload = withBanner(base, surface, draft);
       const check = validateLayout(payload);
       if (!check.data) {
         throw new Error(check.issues[0]?.message ?? "Hero layout is invalid");
@@ -360,7 +362,7 @@ export default function SuperSduiStudio() {
         note: "SDUI Studio: hero poster",
       });
     },
-    [screen, screenSections],
+    [hiddenIds, screen, screenSections],
   );
 
   /** Publishes the header theme back onto the same widget document the hero lives in. */
@@ -372,9 +374,7 @@ export default function SuperSduiStudio() {
           { vertical: screen, screen: "home", districtId: district },
           { fresh: true },
         );
-        if (live.widgets.length === 0) {
-          throw new Error("Publish a hero poster first — the header is stored with the widgets.");
-        }
+        // An empty widget list is valid: the header theme can ship before any hero poster exists.
         const payload: SduiLayoutPayload = {
           schema_version: SDUI_SCHEMA_VERSION,
           header_theme: next,

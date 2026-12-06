@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Crop, Loader2, Minus, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -198,7 +199,18 @@ export function PosterCropper({
 
   const apply = async () => {
     const image = imgRef.current;
-    if (!image || !natural.width || !frame.width || !source) return;
+    if (!image || !natural.width || !frame.width || !source) {
+      const message = "The crop is not ready — the picture has not finished loading. Try again.";
+      console.error("[sdui] poster crop ignored", {
+        hasImage: Boolean(image),
+        naturalWidth: natural.width,
+        frameWidth: frame.width,
+        hasSource: Boolean(source),
+      });
+      setError(message);
+      toast.error(message);
+      return;
+    }
     setApplying(true);
     setError(null);
     try {
@@ -211,7 +223,10 @@ export function PosterCropper({
       );
       await onApply(cropped);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That crop could not be applied.");
+      const message = err instanceof Error ? err.message : "That crop could not be applied.";
+      console.error("[sdui] poster crop failed", err);
+      setError(message);
+      toast.error(message);
     } finally {
       setApplying(false);
     }

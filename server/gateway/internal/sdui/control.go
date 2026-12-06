@@ -250,9 +250,7 @@ func (p *Payload) Validate() *ValidationError {
 		}
 	}
 
-	if len(p.Widgets) == 0 {
-		add("widgets", "at least one widget is required")
-	}
+	// A layout may ship its header theme before any hero widget exists: an empty widget list is valid.
 	if len(p.Widgets) > 30 {
 		add("widgets", "at most 30 widgets per layout")
 	}

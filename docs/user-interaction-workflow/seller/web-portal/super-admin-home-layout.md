@@ -38,11 +38,19 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
    - **Limit** caps the rail (1–30, default 12).
 5. **Campaigns** keep their own store/product id lists and start/end window.
 6. **Header & tiles** → `GET /sdui/layout?vertical=<screen>&district=<code>` reads the published
-   widget plane; saving writes the theme back onto the same widget document (a scope with no hero
-   widget refuses the save — publish a poster first): surface hex, search-bar hex (ink flips for
+   widget plane; saving writes the theme back onto the same widget document and keeps every live
+   widget untouched, so a scope with no hero banner publishes a header-only layout (`widgets: []` is
+   valid): surface hex, search-bar hex (ink flips for
    contrast), light/dark status bar, up to 6 rotating search hints, up to 6 sector tiles
    (id/label/subtitle/badge/accent/app/`faazio://` route/enabled).
-7. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
+7. **Poster upload** → the cropper's WebP/JPEG/PNG blob goes to `POST /admin/sdui/media` through the
+   same-origin `/api/gateway` proxy, which forwards the raw bytes and `Content-Type` unchanged; the
+   gateway writes them to R2 and returns `{url, key}`. The poster lands on the selected hero slide
+   (`banners[i].imageUrl`) and `heroDirty` marks it for publish. The slide index is clamped to the
+   live array, so a slide removed while the cropper was open can never leave a hole. Any failure —
+   unreadable picture, unsupported type, 4xx/5xx, non-JSON host error — logs the cause and shows the
+   exact reason in a toast; nothing fails silently.
+8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
    document; a district writes `home:<code>`), then the hero widget when the poster changed: the
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
@@ -50,7 +58,7 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
    message in a toast and leaves `dirty` set, so a failed publish never looks saved.
    `POST /admin/sdui/home/reset-default` restores the embedded shipped layout (Tamil headlines,
    see-all copy and per-section sort included).
-8. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
+9. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
    rollback only touches that plane.
 
 ## What the customer sees

@@ -163,7 +163,8 @@ export const sduiLayoutSchema = z
   .object({
     schema_version: z.literal(SDUI_SCHEMA_VERSION),
     header_theme: sduiHeaderThemeSchema,
-    widgets: z.array(sduiWidgetSchema).min(1, "at least one widget is required").max(6),
+    // Empty is valid: a header theme can publish before any hero widget exists.
+    widgets: z.array(sduiWidgetSchema).max(6),
   })
   .strict()
   .superRefine((val, ctx) => {

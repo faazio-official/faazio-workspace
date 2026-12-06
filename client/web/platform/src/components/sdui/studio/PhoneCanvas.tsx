@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { resolveImage } from "@/lib/media/productImages";
 
 /** HeaderPreview is the published header theme, as the app will draw it. */
 export interface HeaderPreview {
@@ -236,9 +237,9 @@ export function PhoneCanvas({
                 <div className="mt-2 flex gap-1 overflow-x-auto">
                   {banners.map((banner, slide) => (
                     <div key={`${banner.id}-${slide}`} className="w-40 shrink-0">
-                      {banner.imageUrl ? (
+                      {banner.imageUrl && resolveImage(banner.imageUrl) ? (
                         <Image
-                          src={banner.imageUrl}
+                          src={resolveImage(banner.imageUrl) as string}
                           alt={banner.title || `Slide ${slide + 1}`}
                           width={1600}
                           height={457}

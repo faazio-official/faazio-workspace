@@ -105,16 +105,39 @@ export async function rollbackSduiLayout(input: {
  * returns the immutable public URL. The bytes never go browser→R2 directly, so no bucket CORS rule is
  * required for the portal origin.
  */
+const POSTER_CONTENT_TYPES = new Set(["image/webp", "image/jpeg", "image/png"]);
+
 export async function uploadSduiPoster(file: File): Promise<string> {
+  // The gateway keys the object by Content-Type, so an empty or guessed type would be rejected
+  // upstream with a message that never reaches the operator. Refuse here, with the reason.
+  const contentType = (file.type || "").trim().toLowerCase();
+  if (!POSTER_CONTENT_TYPES.has(contentType)) {
+    const message = `Poster must be a WebP, JPEG or PNG image — this file is ${file.type || "of unknown type"}.`;
+    console.error("[sdui] poster upload rejected before send", { name: file.name, type: file.type, size: file.size });
+    throw new Error(message);
+  }
   const res = await fetch("/api/gateway/admin/sdui/media", {
     method: "POST",
-    headers: { "Content-Type": file.type, Accept: "application/json" },
+    headers: { "Content-Type": contentType, Accept: "application/json" },
     body: file,
     credentials: "include",
   });
-  const data = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
+  // Read the body as text first: a host-level 413 or a proxy 502 is HTML, not JSON, and swallowing
+  // that parse failure is what hid the real reason behind a bare status code.
+  const text = await res.text();
+  let data: { url?: string; error?: string } | null = null;
+  try {
+    data = text ? (JSON.parse(text) as { url?: string; error?: string }) : null;
+  } catch {
+    data = null;
+  }
   if (!res.ok || !data?.url) {
-    throw new Error(data?.error ?? `Poster upload failed (${res.status})`);
+    const detail = data?.error ?? text.trim().slice(0, 300);
+    const message = detail
+      ? `Poster upload failed (${res.status}): ${detail}`
+      : `Poster upload failed (${res.status} ${res.statusText || "error"})`;
+    console.error("[sdui] poster upload failed", { status: res.status, body: text.slice(0, 1000) });
+    throw new Error(message);
   }
   return normalizeMediaUrls(data.url);
 }

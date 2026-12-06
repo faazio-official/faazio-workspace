@@ -174,7 +174,7 @@ export function withBanner(
   return { ...base, widgets: keepOnlySurfaceHero(base.widgets, surface, widget) };
 }
 
-/** Drop this surface's banner. Null when it is the layout's only widget (the schema forbids empty). */
+/** Drop this surface's banner. Null when it is the layout's only widget, so clearing would leave the layout bare. */
 export function withoutBanner(
   layout: SduiLayoutPayload,
   surface: BannerSurface,

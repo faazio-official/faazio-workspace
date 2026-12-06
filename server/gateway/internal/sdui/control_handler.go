@@ -583,7 +583,7 @@ func (h *ControlHandler) uploadPoster(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("sdui/image/%d-poster%s", time.Now().UTC().UnixNano(), ext)
 	if err := h.signer.PutObject(r.Context(), h.signer.PublicBucket(), key, ct, body); err != nil {
-		httpx.Fail(w, http.StatusBadGateway, "media_disabled", "could not store the poster")
+		httpx.Fail(w, http.StatusBadGateway, "media_store_failed", "could not store the poster")
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{

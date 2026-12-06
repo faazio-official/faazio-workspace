@@ -1,9 +1,11 @@
 package sdui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,8 +21,138 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
+	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
 )
+
+// TestUploadPosterContract pins POST /admin/sdui/media end to end: the cropper's raw bytes and their
+// Content-Type reach object storage unchanged, the response carries the immutable URL and key, and
+// every rejection states the reason the Studio surfaces in its toast (never a silent no-op).
+func TestUploadPosterContract(t *testing.T) {
+	type put struct {
+		path string
+		ct   string
+		body []byte
+	}
+	var (
+		mu   sync.Mutex
+		puts []put
+	)
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading the stored poster body: %v", err)
+		}
+		mu.Lock()
+		puts = append(puts, put{path: r.URL.Path, ct: r.Header.Get("Content-Type"), body: body})
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer storage.Close()
+
+	signer := r2.New(r2.Config{
+		AccountID:   "test-account",
+		AccessKeyID: "test-key",
+		SecretKey:   "test-secret",
+		Endpoint:    storage.URL,
+		PublicBase:  storage.URL,
+	})
+	if signer == nil || !signer.Enabled() {
+		t.Fatal("test signer is disabled")
+	}
+	handler := NewControlHandler(nil, nil, signer, nil, ControlOptions{})
+	router := chi.NewRouter()
+	router.Use(authtest.Middleware())
+	handler.Register(router)
+
+	upload := func(ct string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/sdui/media", bytes.NewReader(body))
+		req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	poster := []byte("RIFF\x24\x00\x00\x00WEBPVP8 ")
+	rec := upload("image/webp", poster)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid poster: got %d, body %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		URL string `json:"url"`
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decoding upload response: %v", err)
+	}
+	if !strings.HasSuffix(out.Key, ".webp") {
+		t.Fatalf("key %q does not carry the webp extension", out.Key)
+	}
+	if !strings.Contains(out.URL, out.Key) {
+		t.Fatalf("url %q does not address key %q", out.URL, out.Key)
+	}
+	mu.Lock()
+	stored := append([]put(nil), puts...)
+	mu.Unlock()
+	if len(stored) != 1 {
+		t.Fatalf("storage received %d writes, want 1", len(stored))
+	}
+	if stored[0].ct != "image/webp" {
+		t.Fatalf("stored content type %q, want image/webp", stored[0].ct)
+	}
+	if !bytes.Equal(stored[0].body, poster) {
+		t.Fatalf("stored %d bytes, want %d unchanged bytes", len(stored[0].body), len(poster))
+	}
+	if !strings.Contains(stored[0].path, out.Key) {
+		t.Fatalf("stored path %q does not address key %q", stored[0].path, out.Key)
+	}
+
+	for _, tc := range []struct {
+		name string
+		ct   string
+		body []byte
+		code int
+		want string
+	}{
+		{"gif is rejected", "image/gif", poster, http.StatusBadRequest, "poster must be a WebP, JPEG or PNG image"},
+		{"missing content type is rejected", "", poster, http.StatusBadRequest, "poster must be a WebP, JPEG or PNG image"},
+		{"empty body is rejected", "image/png", nil, http.StatusBadRequest, "poster is empty"},
+		{"oversize is rejected", "image/png", bytes.Repeat([]byte("a"), maxPosterBytes+1), http.StatusRequestEntityTooLarge, "poster exceeds 8 MiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := upload(tc.ct, tc.body)
+			if rec.Code != tc.code {
+				t.Fatalf("got %d, want %d (body %s)", rec.Code, tc.code, rec.Body.String())
+			}
+			var body struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decoding error response: %v", err)
+			}
+			if body.Error != tc.want {
+				t.Fatalf("error %q, want %q", body.Error, tc.want)
+			}
+		})
+	}
+
+	t.Run("media disabled without a signer", func(t *testing.T) {
+		disabled := chi.NewRouter()
+		disabled.Use(authtest.Middleware())
+		NewControlHandler(nil, nil, nil, nil, ControlOptions{}).Register(disabled)
+		req := httptest.NewRequest(http.MethodPost, "/admin/sdui/media", bytes.NewReader(poster))
+		req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+		req.Header.Set("Content-Type", "image/webp")
+		rec := httptest.NewRecorder()
+		disabled.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("got %d, want 503", rec.Code)
+		}
+	})
+}
 
 func newAdminRouter(t *testing.T, layouts *fakeLayouts) http.Handler {
 	t.Helper()
@@ -1094,5 +1226,29 @@ func TestAdminHomePosterReloadRoundTrip(t *testing.T) {
 	}
 	if len(feed[1].TaxonomyCategoryIDs) != 1 || feed[1].TaxonomyCategoryIDs[0] != "sub_v3_fresh" {
 		t.Errorf("compiled taxonomyCategoryIds = %v", feed[1].TaxonomyCategoryIDs)
+	}
+}
+
+// TestControlPublishHeaderOnlyWithEmptyWidgets pins that a header theme can be published before any
+// hero banner exists: the Studio sends header_theme with widgets: [] and must not be rejected.
+func TestControlPublishHeaderOnlyWithEmptyWidgets(t *testing.T) {
+	store := &fakeControlStore{}
+	body := `{"vertical":"food","screen":"home","district_id":"","note":"header only","payload":{
+	  "schema_version":"1.2",
+	  "header_theme":{"background_hex":"#2B0909","search_bar_bg_hex":"#421414","status_bar_style":"light"},
+	  "widgets":[]
+	}}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", strings.NewReader(body))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	newControlRouter(store).ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("header-only publish status = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if len(store.published) != 1 {
+		t.Fatalf("header-only publish did not reach the store: %+v", store.published)
+	}
+	if len(store.published[0].Payload.Widgets) != 0 {
+		t.Fatalf("stored widgets = %d, want 0", len(store.published[0].Payload.Widgets))
 	}
 }

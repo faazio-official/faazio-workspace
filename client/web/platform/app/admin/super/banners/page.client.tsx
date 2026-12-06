@@ -217,7 +217,7 @@ export default function BannersPage() {
     if (!scope.layout) return;
     const next = withoutBanner(scope.layout, surface);
     if (!next) {
-      toast.error("This is the layout's only widget — a layout cannot be empty. Replace the banner instead.");
+      toast.error("This is the layout's only widget — replace the banner instead of clearing it.");
       return;
     }
     setPublishing(true);

@@ -39,6 +39,7 @@ import {
   withMode,
 } from "@/lib/sdui/studio";
 import { PosterCropper } from "@/components/sdui/PosterCropper";
+import { resolveImage } from "@/lib/media/productImages";
 import { ProductPicker, type ProductPickerOption } from "@/components/patterns/ProductPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,6 +71,9 @@ interface Props {
 }
 
 const ACCENT_SWATCHES = ["#1627E9", "#F25C3D", "#0F766E", "#8B5CF6", "#C2410C", "#111827"];
+
+// The gateway keys the stored object by Content-Type; only these three are accepted end to end.
+const POSTER_IMAGE_TYPES = /^image\/(webp|jpeg|png)$/i;
 
 const AD_PLACEMENTS = [
   { key: "HOME_TOP", label: "Home · top" },
@@ -123,20 +127,38 @@ export function SectionInspector({
 
   const pickFile = useCallback((index: number, file: File | undefined) => {
     if (!file) return;
+    if (!POSTER_IMAGE_TYPES.test(file.type)) {
+      const message = `Poster must be a WebP, JPEG or PNG image — ${file.name} is ${file.type || "of unknown type"}.`;
+      console.error("[sdui] poster file rejected", { name: file.name, type: file.type, size: file.size });
+      toast.error(message);
+      return;
+    }
     setCropSlide(index);
-    setCropSource({ file, url: URL.createObjectURL(file) });
+    setCropSource((previous) => {
+      if (previous) URL.revokeObjectURL(previous.url);
+      return { file, url: URL.createObjectURL(file) };
+    });
     setCropOpen(true);
   }, []);
 
   const applyCrop = useCallback(
     async (cropped: File) => {
-      if (!section) return;
+      if (!section) {
+        const message = "Pick a section before uploading a poster.";
+        console.error("[sdui] poster upload has no section");
+        toast.error(message);
+        return;
+      }
       setUploading(true);
       try {
         const url = await uploadSduiPoster(cropped);
-        const next = [...(section.banners ?? [])];
-        const index = cropSlide ?? 0;
-        const existing = next[index];
+        // Compact first, then clamp, so a slide removed while the cropper was open can never leave a
+        // hole in the array — a hole serialises as `null` and renders as "no poster attached".
+        const current = (section.banners ?? []).filter((banner): banner is SduiBanner => Boolean(banner));
+        const requested = cropSlide ?? 0;
+        const index = Math.min(Math.max(requested, 0), current.length);
+        const existing = current[index];
+        const next = [...current];
         next[index] = {
           id: existing?.id ?? newBannerId(section),
           title: existing?.title ?? section.title ?? "",
@@ -152,7 +174,9 @@ export function SectionInspector({
         setCropOpen(false);
         toast.success(`Poster uploaded to slide ${index + 1}`);
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Poster upload failed");
+        const message = error instanceof Error ? error.message : "Poster upload failed";
+        console.error("[sdui] poster upload failed", error);
+        toast.error(message);
       } finally {
         setUploading(false);
       }
@@ -358,14 +382,20 @@ export function SectionInspector({
                     </div>
                   </div>
                   {banner.imageUrl ? (
-                    <Image
-                      src={banner.imageUrl}
-                      alt={`Slide ${index + 1} poster`}
-                      width={1600}
-                      height={457}
-                      unoptimized
-                      className="aspect-[7/2] w-full rounded-md border object-cover"
-                    />
+                    resolveImage(banner.imageUrl) ? (
+                      <Image
+                        src={resolveImage(banner.imageUrl) as string}
+                        alt={`Slide ${index + 1} poster`}
+                        width={1600}
+                        height={457}
+                        unoptimized
+                        className="aspect-[7/2] w-full rounded-md border object-cover"
+                      />
+                    ) : (
+                      <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed px-2 text-center text-xs text-destructive">
+                        Poster URL cannot be resolved: {banner.imageUrl}
+                      </div>
+                    )
                   ) : (
                     <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
                       No poster attached
