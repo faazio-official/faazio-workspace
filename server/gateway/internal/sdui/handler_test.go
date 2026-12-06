@@ -389,6 +389,44 @@ func TestFeedEdgeCacheBoundedToOriginTTL(t *testing.T) {
 	}
 }
 
+func TestFeedRewritesLegacyBannerAssetsOnRead(t *testing.T) {
+	signer := r2.New(r2.Config{
+		AccountID:     "acct123",
+		AccessKeyID:   "AKIAEXAMPLE",
+		SecretKey:     "secret",
+		PublicBucket:  "faazio-public",
+		PrivateBucket: "faazio-private",
+		CDNBase:       "https://img.faazio.com/",
+	})
+	sections := []contracts.HomeSection{{
+		SduiSection: contracts.SduiSection{ID: "heroCarousel", Banners: []contracts.SduiBanner{
+			{ID: "legacy", ImageURL: "https://api.faazio.com/assets/sdui/image/a-poster.webp"},
+			{ID: "canonical", ImageURL: "https://img.faazio.com/sdui/image/b-poster.webp"},
+			{ID: "external", ImageURL: "https://images.example.com/c.webp"},
+		}},
+	},
+	}
+
+	got := (&Handler{signer: signer}).cdnSections(sections)
+	if got[0].Banners[0].ImageURL != "https://img.faazio.com/sdui/image/a-poster.webp" {
+		t.Fatalf("legacy banner not rewritten: %q", got[0].Banners[0].ImageURL)
+	}
+	if got[0].Banners[1].ImageURL != "https://img.faazio.com/sdui/image/b-poster.webp" {
+		t.Fatalf("canonical banner changed: %q", got[0].Banners[1].ImageURL)
+	}
+	if got[0].Banners[2].ImageURL != "https://images.example.com/c.webp" {
+		t.Fatalf("external banner changed: %q", got[0].Banners[2].ImageURL)
+	}
+
+	// A gateway running without R2 credentials keeps the stored value untouched.
+	raw := []contracts.HomeSection{{SduiSection: contracts.SduiSection{
+		Banners: []contracts.SduiBanner{{ImageURL: "/assets/sdui/image/a-poster.webp"}},
+	}}}
+	if got := (&Handler{}).cdnSections(raw); got[0].Banners[0].ImageURL != "/assets/sdui/image/a-poster.webp" {
+		t.Fatalf("nil signer rewrote the stored value: %q", got[0].Banners[0].ImageURL)
+	}
+}
+
 const seedLayoutJSON = `{
   "schema_version": "1.2",
   "header_theme": {
@@ -1250,5 +1288,38 @@ func TestControlPublishHeaderOnlyWithEmptyWidgets(t *testing.T) {
 	}
 	if len(store.published[0].Payload.Widgets) != 0 {
 		t.Fatalf("stored widgets = %d, want 0", len(store.published[0].Payload.Widgets))
+	}
+}
+
+// TestNormalizeWidgetMediaRewritesLegacyAssetsOnRead pins the read-time healing of the layout plane: a
+// widget published while R2_CDN_BASE was unset carries api.faazio.com/assets/… and must resolve to the
+// CDN custom domain in the response, without mutating the cached compile.
+func TestNormalizeWidgetMediaRewritesLegacyAssetsOnRead(t *testing.T) {
+	signer := r2.New(r2.Config{
+		AccountID:    "acct123",
+		AccessKeyID:  "AKIAEXAMPLE",
+		SecretKey:    "secret",
+		PublicBucket: "faazio-public",
+		CDNBase:      "https://img.faazio.com",
+	})
+	h := &ControlHandler{signer: signer}
+	const legacy = "https://api.faazio.com/assets/sdui/image/1-poster.webp"
+	widgets := []Widget{{
+		WidgetID: "w-1",
+		Media:    &WidgetMedia{Kind: "image", URL: legacy, FallbackImageURL: legacy},
+	}}
+
+	got := h.normalizeWidgetMedia(widgets)
+	const want = "https://img.faazio.com/sdui/image/1-poster.webp"
+	if got[0].Media.URL != want || got[0].Media.FallbackImageURL != want {
+		t.Fatalf("media = %q / %q, want %q", got[0].Media.URL, got[0].Media.FallbackImageURL, want)
+	}
+	if widgets[0].Media.URL != legacy {
+		t.Fatalf("stored widget mutated: %q", widgets[0].Media.URL)
+	}
+
+	noSigner := &ControlHandler{}
+	if passed := noSigner.normalizeWidgetMedia(widgets); passed[0].Media.URL != legacy {
+		t.Fatalf("no signer rewrote: %q", passed[0].Media.URL)
 	}
 }

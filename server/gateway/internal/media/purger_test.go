@@ -26,7 +26,7 @@ func TestPurgeWorkerHandlePublicPurgesURL(t *testing.T) {
 	if len(p.urlCalls) != 1 || len(p.urlCalls[0]) != 1 {
 		t.Fatalf("expected one purge call, got %v", p.urlCalls)
 	}
-	if got := p.urlCalls[0][0]; got != "https://img.faazio.in/media/ab/abcd.jpg" {
+	if got := p.urlCalls[0][0]; got != "https://img.faazio.com/media/ab/abcd.jpg" {
 		t.Fatalf("purged URL = %q", got)
 	}
 }

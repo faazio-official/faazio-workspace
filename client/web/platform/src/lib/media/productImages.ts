@@ -55,7 +55,7 @@ export function resolveImage(value: string | undefined): string | null {
   if (!value) return null;
   if (value.startsWith("mock://")) return null;
   if (value.startsWith("data:") || value.startsWith("blob:")) return value;
-  if (/^https?:\/\//.test(value)) return normalizeMediaUrl(value);
+  if (/^https?:\/\//.test(value)) return normalizeMediaUrl(value, config.mediaCdnBase);
   if (value.startsWith(R2_PREFIX)) {
     const key = value.slice(R2_PREFIX.length).replace(/^\/+/, "");
     return config.mediaCdnBase ? `${config.mediaCdnBase}/${key}` : null;

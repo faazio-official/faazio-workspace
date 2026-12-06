@@ -20,7 +20,7 @@ func TestNewDisabledWithoutCredentials(t *testing.T) {
 	if nilPurger.Enabled() {
 		t.Fatal("nil purger must be disabled")
 	}
-	if err := nilPurger.PurgeURLs(context.Background(), []string{"https://img.faazio.in/x.jpg"}); err != nil {
+	if err := nilPurger.PurgeURLs(context.Background(), []string{"https://img.faazio.com/x.jpg"}); err != nil {
 		t.Fatalf("disabled PurgeURLs err = %v, want nil", err)
 	}
 }
@@ -41,7 +41,7 @@ func TestPurgeURLsSendsFiles(t *testing.T) {
 
 	p := New(Config{ZoneID: "zone1", APIToken: "tok"})
 	p.baseURL = srv.URL
-	if err := p.PurgeURLs(context.Background(), []string{"https://img.faazio.in/a.jpg", " ", "https://img.faazio.in/a.jpg", "https://img.faazio.in/b.jpg"}); err != nil {
+	if err := p.PurgeURLs(context.Background(), []string{"https://img.faazio.com/a.jpg", " ", "https://img.faazio.com/a.jpg", "https://img.faazio.com/b.jpg"}); err != nil {
 		t.Fatalf("PurgeURLs: %v", err)
 	}
 	if gotAuth != "Bearer tok" {
@@ -64,7 +64,7 @@ func TestPurgeURLsFailure(t *testing.T) {
 
 	p := New(Config{ZoneID: "zone1", APIToken: "tok"})
 	p.baseURL = srv.URL
-	if err := p.PurgeURLs(context.Background(), []string{"https://img.faazio.in/a.jpg"}); err == nil {
+	if err := p.PurgeURLs(context.Background(), []string{"https://img.faazio.com/a.jpg"}); err == nil {
 		t.Fatal("expected error on non-2xx")
 	}
 }
@@ -87,7 +87,7 @@ func TestPurgeURLsContinuesAfterChunkFailure(t *testing.T) {
 	p.baseURL = srv.URL
 	urls := make([]string, 0, maxFilesPerPurge+1)
 	for i := 0; i < maxFilesPerPurge+1; i++ {
-		urls = append(urls, fmt.Sprintf("https://img.faazio.in/%d.jpg", i))
+		urls = append(urls, fmt.Sprintf("https://img.faazio.com/%d.jpg", i))
 	}
 	if err := p.PurgeURLs(context.Background(), urls); err == nil {
 		t.Fatal("expected aggregated error from the failed first chunk")

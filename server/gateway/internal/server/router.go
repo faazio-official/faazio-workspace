@@ -237,7 +237,7 @@ func NewRouter(d Deps) http.Handler {
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithSellerDeletionDrainer(sellersRepo).Register(r)
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
-	sdui.NewHandler(sduiService, adminsRepo).Register(r)
+	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.
 	// A publish flushes Valkey and purges the matching Cloudflare URLs (purge disabled when the CF
 	// zone credentials are unset), so the edge copy can never outlive a publish.
@@ -317,7 +317,11 @@ func publicAssetRedirect(signer *r2.Signer) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=300")
+		// The Location is a presigned URL that expires in five minutes, so the redirect itself must
+		// never be stored: a cached 302 replays a dead signature and reloads get a 403 from R2.
+		w.Header().Set("Cache-Control", "private, no-store, max-age=0")
+		w.Header().Set("CDN-Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
 		http.Redirect(w, r, url, http.StatusFound)
 	}
 }

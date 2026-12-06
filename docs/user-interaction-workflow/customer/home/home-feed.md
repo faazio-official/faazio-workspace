@@ -82,6 +82,11 @@
     sections (and hero slides) outside their IST `activeFrom`/`activeTo` window or outside the
     shopper's district scope, orders resolved rows by the section `sort`, prefers the Tamil `titleTa`
     on a `ta` locale and renders the authored **See all** CTA when present.
+12. The **hero band** (`AdBannerSection`) prefers real authored slides: when the feed's `heroCarousel`
+    section holds at least one `https://` poster that is not `images.unsplash.com` seed art, those
+    slides render as the paged carousel; otherwise the band falls back to the published layout-plane
+    `HERO_PROMO_BANNER` widget (`GET /sdui/layout`). A stale seed banner therefore never masks the
+    studio's published hero, and no fixture or editorial art is ever drawn.
 
 ## State
 

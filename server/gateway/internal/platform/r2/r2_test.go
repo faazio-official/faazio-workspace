@@ -27,7 +27,7 @@ func testSigner() *Signer {
 		SecretKey:     "secret",
 		PublicBucket:  "faazio-public",
 		PrivateBucket: "faazio-private",
-		CDNBase:       "https://img.faazio.in/",
+		CDNBase:       "https://img.faazio.com/",
 	})
 	s.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	return s
@@ -48,16 +48,16 @@ func TestNewDisabledWithoutCredentials(t *testing.T) {
 
 func TestPublicURL(t *testing.T) {
 	s := testSigner()
-	if got := s.PublicURL("/media/ab/abcd.jpg"); got != "https://img.faazio.in/media/ab/abcd.jpg" {
+	if got := s.PublicURL("/media/ab/abcd.jpg"); got != "https://img.faazio.com/media/ab/abcd.jpg" {
 		t.Fatalf("PublicURL = %q", got)
 	}
 	if got := s.PublicURL(""); got != "" {
 		t.Fatalf("empty key PublicURL = %q, want empty", got)
 	}
-	if got := s.MediaBase(); got != "https://img.faazio.in" {
+	if got := s.MediaBase(); got != "https://img.faazio.com" {
 		t.Fatalf("MediaBase = %q", got)
 	}
-	if got := s.PublicOrigin(); got != "https://img.faazio.in" {
+	if got := s.PublicOrigin(); got != "https://img.faazio.com" {
 		t.Fatalf("PublicOrigin = %q", got)
 	}
 }
@@ -182,5 +182,67 @@ func TestDeleteObjectDisabledSigner(t *testing.T) {
 	var nilSigner *Signer
 	if err := nilSigner.DeleteObject(context.Background(), "b", "k"); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("nil DeleteObject err = %v, want ErrDisabled", err)
+	}
+}
+
+// TestRewriteLegacyAssetURL covers moving a stored gateway /assets reference onto the CDN origin: the
+// rewrite that heals records written before the custom domain existed without a republish.
+func TestRewriteLegacyAssetURL(t *testing.T) {
+	const cdn = "https://img.faazio.com"
+	cases := []struct {
+		name       string
+		publicBase string
+		value      string
+		want       string
+	}{
+		{"relative", "", "/assets/media/ab/x.webp", "https://img.faazio.com/media/ab/x.webp"},
+		{"legacy production host", "", "https://api.faazio.com/assets/media/ab/x.webp", "https://img.faazio.com/media/ab/x.webp"},
+		{"configured public base", "https://gateway.faazio.com", "https://gateway.faazio.com/assets/media/ab/x.webp", "https://img.faazio.com/media/ab/x.webp"},
+		{"already on the cdn", "", "https://img.faazio.com/media/ab/x.webp", "https://img.faazio.com/media/ab/x.webp"},
+		{"foreign host", "", "https://images.example.com/assets/x.webp", "https://images.example.com/assets/x.webp"},
+		{"asset path without a key", "", "/assets/", "/assets/"},
+		{"empty", "", "", ""},
+	}
+	for _, tc := range cases {
+		if got := RewriteLegacyAssetURL(cdn, tc.publicBase, tc.value); got != tc.want {
+			t.Fatalf("%s: RewriteLegacyAssetURL = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// No CDN origin, or one that is itself an /assets route: the stored value is the only working URL.
+	if got := RewriteLegacyAssetURL("", "", "/assets/media/ab/x.webp"); got != "/assets/media/ab/x.webp" {
+		t.Fatalf("no cdn: got %q, want the value unchanged", got)
+	}
+	if got := RewriteLegacyAssetURL("https://api.faazio.com/assets", "", "/assets/media/ab/x.webp"); got != "/assets/media/ab/x.webp" {
+		t.Fatalf("assets cdn: got %q, want the value unchanged", got)
+	}
+}
+
+// TestNormalizePublicURL pins the read-time rewrite on the signer: a legacy /assets record resolves to
+// the CDN custom domain, and every other value (or a disabled signer) passes through untouched.
+func TestNormalizePublicURL(t *testing.T) {
+	s := testSigner()
+	for _, value := range []string{
+		"/assets/media/ab/x.webp",
+		"https://api.faazio.com/assets/media/ab/x.webp",
+	} {
+		if got := s.NormalizePublicURL(value); got != "https://img.faazio.com/media/ab/x.webp" {
+			t.Fatalf("NormalizePublicURL(%q) = %q", value, got)
+		}
+	}
+	if got := s.NormalizePublicURL("https://images.example.com/x.webp"); got != "https://images.example.com/x.webp" {
+		t.Fatalf("foreign url rewritten: %q", got)
+	}
+	var nilSigner *Signer
+	if got := nilSigner.NormalizePublicURL("/assets/media/ab/x.webp"); got != "/assets/media/ab/x.webp" {
+		t.Fatalf("nil signer rewrite = %q", got)
+	}
+	gatewayOnly := New(Config{
+		AccountID:   "acct123",
+		AccessKeyID: "AKIAEXAMPLE",
+		SecretKey:   "secret",
+		PublicBase:  "https://api.faazio.com",
+	})
+	if got := gatewayOnly.NormalizePublicURL("/assets/media/ab/x.webp"); got != "/assets/media/ab/x.webp" {
+		t.Fatalf("gateway-only rewrite = %q, want the value unchanged", got)
 	}
 }

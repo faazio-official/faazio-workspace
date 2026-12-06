@@ -37,8 +37,12 @@
 - **Media images (R2 public bucket):** with the live custom domain (`img.faazio.com`), the object Cache Rule is
   `public, max-age=31536000, immutable` — keys are content-addressed (sha256), so the bytes at a URL never
   change; versioning is a new key. Without a custom domain, public objects use the gateway's stable
-  `/assets/{key}` path, which 302-redirects to a 300 s presigned GET (`Cache-Control: public, max-age=300`
-  on the redirect); cached JSON still holds a non-expiring URL. Cloudflare does compression/Polish at the
+  `/assets/{key}` path, which 302-redirects to a 300 s presigned GET. The redirect is never cacheable
+  (`Cache-Control: private, no-store, max-age=0` + `CDN-Cache-Control: no-store`): a cached 302 would
+  replay an expired signature and render a broken image, so the edge always re-presigns. Records written
+  in that era (`api.faazio.com/assets/{key}`) are rewritten on read onto `img.faazio.com/{key}` once the
+  custom domain resolves, on both `/sdui/layout` and the `/sdui/home` feed's hero-carousel banners; cached
+  JSON keeps the stored value. Cloudflare does compression/Polish at the
   edge (zero origin CPU); purge is by exact R2 key on `confirm`/status change/delete (§5 media row,
   migration `0025`).
 - **Edge Cache TTL rules:** match on path/content-type; keep the negotiated format (JPEG `fm=jpg`,
@@ -152,7 +156,7 @@ unreachable (the shape changed), which is intended: they were unscoped results.
 | Nearby stores (`GET /stores/nearby`, anon public projection) | 120 s fresh (+ 300 s stale-while-revalidate) | key includes `lat`/`lng` rounded to 3 dp (~110 m), `radiusKm`, `app` | SWR (§7a): a lapsed TTL serves the previous list and refreshes once in the background (single-flight); the cached value is the **canonical max** (`limit` 200 for stores, 100 for products) and is sliced per request, so one tile key is shared across every `limit` variant (the first requester's `limit` never poisons the shared list); store live toggle purges the store's 3×3 tile prefixes (~330 m block) for `geo:nearby:stores:...` + `geo:nearby:products:...` + `directory:store:{id}` + `catalog:store-products:{id}` — readers beyond the tile block stay bounded by the 120 s fresh TTL |
 | Nearby products (`GET /products/nearby`, anon ACTIVE rows) | 120 s fresh (+ 300 s stale-while-revalidate) | same key shape | same SWR + canonical-max limit + live-toggle tile purge (above); a product edit/status change (`catalog.updated`) also purges the store's 3×3 `geo:nearby:products:{lat3}:{lng3}:*` tile prefixes so a delist/re-price lands in nearby reads immediately |
 | Single restaurant venue (anon `GET /venues/{id}`, PII-redacted) | 86400 s (24 h) | — | venue edit / store live toggle (authed reads bypass the cache) |
-| Media asset (public `GET /media/resolve?ids=`, per asset identity) | 86400 s (24 h) | `public, max-age=31536000, immutable` via `img.faazio.com`; no CDN → stable `/assets/{key}` 302 with `max-age=300` | confirm / status change / delete (purges `faazio:v1:media:asset:{id}` + the exact CDN key) |
+| Media asset (public `GET /media/resolve?ids=`, per asset identity) | 86400 s (24 h) | `public, max-age=31536000, immutable` via `img.faazio.com`; no CDN → stable `/assets/{key}` 302 with `private, no-store` | confirm / status change / delete (purges `faazio:v1:media:asset:{id}` + the exact CDN key) |
 | Promo campaigns / coupons (partner) | 300 s | **never** | campaign/coupon write |
 | Public coupons (anon `GET /coupons?app=&state=`) | 600 s | — | coupon write (TTL-bounded) |
 | Active festival discounts (anon `GET /promo/active-discounts?ids=`, per product) | 300 s | — | opt-in approve/reject or campaign status change (invalidated per product; `none` sentinel cached) |

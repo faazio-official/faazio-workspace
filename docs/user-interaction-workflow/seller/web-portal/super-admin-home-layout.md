@@ -52,7 +52,11 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    exact reason in a toast; nothing fails silently.
 8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
    document; a district writes `home:<code>`), then **always** `POST /admin/sdui/layouts/publish`:
-   every poster of this screen's `heroCarousel` section is resolved (`r2:` keys via `resolveImage`,
+   the hero carousel is canonicalised **before** either call — every slide goes through
+   `resolveImage`, which moves a legacy `api.faazio.com/assets/…` (or `img.faazio.in`) poster onto
+   `https://img.faazio.com/…`, and `images.unsplash.com` seed slides are dropped — so the section
+   plane and the widget plane agree on the same canonical slides.
+   Every poster of this screen's `heroCarousel` section is resolved (`r2:` keys via `resolveImage`,
    accepted only as an `https://` URL) and mapped to one `HERO_PROMO_BANNER` widget each — slide 1
    keeps the surface's fixed widget id, later slides get `<id>_2`…, capped at the schema's six
    widgets — shipped alongside the studio's `header_theme` (which carries `sector_tiles`). A hero

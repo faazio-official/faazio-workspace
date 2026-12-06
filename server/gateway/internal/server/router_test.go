@@ -17,6 +17,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/geo"
 	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/faazio/server/gateway/internal/platform/testenv"
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -447,5 +448,38 @@ func TestDistrictWriteAPI(t *testing.T) {
 	}
 	if geo.IsValid(code) {
 		t.Fatal("geo mirror was not reloaded after delete")
+	}
+}
+
+// TestPublicAssetRedirectNeverCaches pins the /assets/* redirect headers: the Location is a presigned
+// URL that dies in five minutes, so an edge-cached 302 would replay a dead signature and every reload
+// after the TTL would render a broken image.
+func TestPublicAssetRedirectNeverCaches(t *testing.T) {
+	signer := r2.New(r2.Config{
+		AccountID:    "acct123",
+		AccessKeyID:  "AKIAEXAMPLE",
+		SecretKey:    "secret",
+		PublicBucket: "faazio-public",
+		CDNBase:      "https://img.faazio.com",
+	})
+	r := chi.NewRouter()
+	r.Get("/assets/*", publicAssetRedirect(signer))
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/sdui/image/1-poster.webp", nil))
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("redirect status = %d, want 302 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "X-Amz-Signature=") {
+		t.Fatalf("Location is not a presigned GET: %q", loc)
+	}
+	for header, want := range map[string]string{
+		"Cache-Control":     "private, no-store, max-age=0",
+		"CDN-Cache-Control": "no-store",
+	} {
+		if got := rec.Header().Get(header); got != want {
+			t.Fatalf("%s = %q, want %q", header, got, want)
+		}
 	}
 }

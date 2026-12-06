@@ -45,7 +45,7 @@ type Config struct {
 	PrivateBucket string
 	// Endpoint overrides the R2 origin (an S3-compatible server for tests/local runs). Empty means R2.
 	Endpoint string
-	// CDNBase is the custom domain in front of the public bucket, e.g. https://img.faazio.in. Optional:
+	// CDNBase is the custom domain in front of the public bucket, e.g. https://img.faazio.com. Optional:
 	// when empty, public objects are served through PublicBase + /assets/{key}.
 	CDNBase string
 	// PublicBase is the gateway's own public origin (e.g. https://gateway.faazio.com). When CDNBase is
@@ -169,6 +169,60 @@ func (s *Signer) PublicURL(key string) string {
 	default:
 		return ""
 	}
+}
+
+// legacyAssetHost is the production gateway origin: records written before the CDN custom domain was
+// configured hold absolute https://api.faazio.com/assets/{key} URLs.
+const legacyAssetHost = "api.faazio.com"
+
+// RewriteLegacyAssetURL moves a stored gateway /assets/{key} reference onto the CDN origin. It accepts
+// a relative "/assets/{key}", or an absolute URL on legacyAssetHost or the given publicBase host; any
+// other value is returned unchanged. When cdnBase is empty (or itself an /assets path) the value is
+// returned unchanged, because /assets is then the only origin that can serve it.
+func RewriteLegacyAssetURL(cdnBase, publicBase, value string) string {
+	cdn := strings.TrimRight(strings.TrimSpace(cdnBase), "/")
+	value = strings.TrimSpace(value)
+	if cdn == "" || value == "" || strings.HasSuffix(cdn, "/assets") {
+		return value
+	}
+	key, ok := legacyAssetKey(publicBase, value)
+	if !ok {
+		return value
+	}
+	return cdn + "/" + strings.TrimLeft(key, "/")
+}
+
+// legacyAssetKey extracts "{key}" when value is a gateway /assets/{key} reference, and reports
+// whether it is one.
+func legacyAssetKey(publicBase, value string) (string, bool) {
+	if rest, ok := strings.CutPrefix(value, "/assets/"); ok {
+		return rest, rest != ""
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(u.Path, "/assets/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	if u.Hostname() != legacyAssetHost {
+		base, err := url.Parse(strings.TrimSpace(publicBase))
+		if err != nil || base.Hostname() == "" || base.Hostname() != u.Hostname() {
+			return "", false
+		}
+	}
+	return rest, true
+}
+
+// NormalizePublicURL rewrites a stored legacy gateway /assets URL onto the resolvable CDN origin and
+// leaves every other value untouched. Callers apply it on read, so old records heal without a
+// republish and the cache keeps the value that was stored.
+func (s *Signer) NormalizePublicURL(value string) string {
+	if s == nil || !s.cdnUsable() {
+		return value
+	}
+	return RewriteLegacyAssetURL(s.cdnBase, s.publicBase, value)
 }
 
 // MediaBase returns the prefix that readers append "/"+key to for public object URLs: the CDN custom

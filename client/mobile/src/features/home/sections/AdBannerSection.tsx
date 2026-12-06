@@ -6,13 +6,15 @@ import { SduiHeroBand, SduiHeroCard } from '@/components/sdui';
 import type { SduiWidget } from '@/services/api/sduiLayout';
 import { AppGradient } from '@/components/shared/AppGradient';
 import { SECTOR_ART_H } from '@/features/home/hubHeader';
+import { isRenderableBanner } from '@/features/home/bannerGate';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import type { SectionProps } from './common';
 
 interface AdBannerSectionProps extends SectionProps {
   /**
-   * Server-authored `heroCarousel` banners. Present → they render as the hero carousel; absent →
-   * the layout-plane hero widget (`GET /sdui/layout`) is the only source. No editorial stand-in.
+   * Server-authored `heroCarousel` banners. When at least one holds a real https, non-seed poster the
+   * section renders them as a paged carousel; otherwise the layout-plane hero widget
+   * (`GET /sdui/layout`) is the only source. No editorial stand-in.
    */
   banners?: SduiBanner[];
 }
@@ -43,9 +45,10 @@ function bannerWidget(banner: SduiBanner, index: number): SduiWidget {
 }
 
 /**
- * Home hub top hero. A server-authored `heroCarousel` list renders as a paged carousel; otherwise
- * only the published `home`/`home` layout promo renders. With neither the band is absent rather
- * than an empty box or an editorial stand-in.
+ * Home hub top hero. A server-authored `heroCarousel` list with at least one real (https, non-seed)
+ * poster renders as a paged carousel; otherwise only the published `home`/`home` layout promo
+ * (`GET /sdui/layout`) renders, so a stale seed banner can never mask the studio's hero. With
+ * neither the band is absent rather than an empty box or an editorial stand-in.
  *
  * When a hero is present it sits on the header's Faazio blue, fading to the white feed at its bottom.
  * The backdrop is padded up by `SECTOR_ART_H` and pulled back with a negative margin: that tucked
@@ -63,8 +66,10 @@ function AdBannerSection({ banners, onProductClick, onStoreClick, onCoupon }: Ad
   const openProduct = useCallback((product: unknown) => onProductClick?.(product), [onProductClick]);
   const openStore = useCallback((store: StoreProfile) => onStoreClick?.(store), [onStoreClick]);
   const { width } = useWindowDimensions();
+  // Only real authored slides beat the published layout hero; seed/legacy entries fall through to it.
+  const slides = banners?.filter(isRenderableBanner) ?? [];
 
-  if (banners && banners.length > 0) {
+  if (slides.length > 0) {
     return (
       <ScrollView
         horizontal
@@ -73,7 +78,7 @@ function AdBannerSection({ banners, onProductClick, onStoreClick, onCoupon }: Ad
         style={{ width }}
         contentContainerStyle={styles.carousel}
       >
-        {banners.map((banner, index) => (
+        {slides.map((banner, index) => (
           <View key={banner.id || `banner-${index}`} style={{ width }}>
             <SduiHeroCard
               widget={bannerWidget(banner, index)}

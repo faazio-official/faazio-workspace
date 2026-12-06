@@ -24,7 +24,7 @@ import (
 // Repo reads catalog.products joined with inventory.stock.
 type Repo struct {
 	pool *db.Pool
-	// cdnBase is the media CDN origin (e.g. https://img.faazio.in). When set, a product's image_key is
+	// cdnBase is the media CDN origin (e.g. https://img.faazio.com). When set, a product's image_key is
 	// resolved to its CDN URL on read; empty means media is disabled and image_url is the source.
 	cdnBase string
 }

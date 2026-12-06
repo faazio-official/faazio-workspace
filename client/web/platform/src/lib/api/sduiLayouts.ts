@@ -1,6 +1,7 @@
 "use client";
 // SDUI control-plane endpoints (gateway internal/sdui/control_handler.go). SUPER_ADMIN only.
 import { remote } from "@/lib/api/http";
+import { config } from "@/lib/config";
 import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
 import type { SduiLayoutPayload, SduiScreen, SduiVertical } from "@/lib/sdui/layoutSchema";
 
@@ -53,7 +54,7 @@ export async function listSduiVersions(scope: Scope): Promise<SduiLayoutVersion[
   return (res.versions ?? []).map((version) => ({
     ...version,
     ...(version.payload
-      ? { payload: normalizeMediaUrls(version.payload) as SduiLayoutPayload }
+      ? { payload: normalizeMediaUrls(version.payload, config.mediaCdnBase) as SduiLayoutPayload }
       : {}),
   }));
 }
@@ -139,7 +140,7 @@ export async function uploadSduiPoster(file: File): Promise<string> {
     console.error("[sdui] poster upload failed", { status: res.status, body: text.slice(0, 1000) });
     throw new Error(message);
   }
-  return normalizeMediaUrls(data.url);
+  return normalizeMediaUrls(data.url, config.mediaCdnBase);
 }
 
 export interface SduiLiveLayout {

@@ -97,6 +97,26 @@ function publishError(prefix: string, cause: unknown): string {
   return `${prefix} — ${cause instanceof Error ? cause.message : "unknown error"}`;
 }
 
+/** Seed artwork from the design prototype; it must never reach the published section plane. */
+const UNSPLASH_MEDIA = /images\.unsplash\.com/i;
+
+/**
+ * Canonicalises the hero carousel before publish: every slide resolves to an https CDN URL (a legacy
+ * `api.faazio.com/assets` row moves to img.faazio.com, see resolveImage) and proto/seed Unsplash
+ * slides are dropped. The section plane therefore stores exactly what the app is allowed to render.
+ */
+function canonicalHeroSections(sections: SduiSection[]): SduiSection[] {
+  return sections.map((section) => {
+    if (section.kind !== "heroCarousel" || !section.banners?.length) return section;
+    const banners = section.banners.flatMap((slide) => {
+      const resolved = resolveImage(slide.imageUrl?.trim() ?? "");
+      if (!resolved || !resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) return [];
+      return [{ ...slide, imageUrl: resolved }];
+    });
+    return { ...section, banners };
+  });
+}
+
 export default function SuperSduiStudio() {
   const storedLayouts = useSduiLayouts({ layoutId: "home" });
   const storedSections = useMemo(
@@ -433,7 +453,8 @@ export default function SuperSduiStudio() {
     }
     setBusy(true);
     try {
-      const publishable = sections.filter((section) => !hiddenIds.has(section.id));
+      // Canonical URLs and no seed artwork: both planes (sections + widgets) must agree on the slides.
+      const publishable = canonicalHeroSections(sections.filter((section) => !hiddenIds.has(section.id)));
       let res: Awaited<ReturnType<typeof saveSduiHomeSections>>;
       try {
         res = await saveSduiHomeSections(publishable, {

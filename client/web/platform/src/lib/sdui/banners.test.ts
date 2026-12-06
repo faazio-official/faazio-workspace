@@ -199,7 +199,7 @@ describe("draftFromWidget", () => {
 
   it("normalizes a retired media host when loading a stored widget", () => {
     const widget = withBanner(null, home, draft).widgets[0]!;
-    widget.media!.url = "https://img.faazio.in/media/7d/object.webp";
+    widget.media!.url = "https://img.faazio.com/media/7d/object.webp";
     expect(draftFromWidget(widget)?.imageUrl).toBe("https://img.faazio.com/media/7d/object.webp");
   });
 });

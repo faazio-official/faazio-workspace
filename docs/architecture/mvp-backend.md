@@ -31,8 +31,11 @@
 never hold R2 credentials. The public origin is optional: set `R2_CDN_BASE` to the live custom domain
 (`img.faazio.com`, immutable 1-year edge TTL) **or** leave it unset and set `PUBLIC_BASE_URL` — then
 public objects resolve to the gateway's stable `/assets/{key}` path, which 302-redirects to a short-lived
-presigned GET (no custom domain, no `r2.dev` needed; the URL stays stable so cached JSON and
-`AppImage`/`<img>` call sites don't change). With neither set, `PublicURL` returns empty and readers
+presigned GET. The redirect is sent `Cache-Control: private, no-store` (+ `CDN-Cache-Control: no-store`)
+so the edge can never replay an expired signature, and stored `…/assets/{key}` records are rewritten on
+read onto the CDN domain once it resolves (no custom domain, no `r2.dev` needed; the URL stays stable so
+cached JSON and `AppImage`/`<img>` call sites don't change). With neither set, `PublicURL` returns empty
+and readers
 fall back to the legacy `image_url` column / `@data` fixtures. Supabase Storage remains only as the Rx
 fallback when R2 is unset — no second public origin. A GC sweeper reclaims orphaned DRAFT uploads and a
 CDN purge worker invalidates an image on moderation/delete (`0026`) when `CF_ZONE_ID`/`CF_API_TOKEN` are

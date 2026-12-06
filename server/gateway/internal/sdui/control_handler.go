@@ -172,11 +172,32 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edgecache.Public(w, EdgeLayoutTTL, EdgeLayoutStaleWhileRevalidate)
+	compiled.Widgets = h.normalizeWidgetMedia(compiled.Widgets)
 	httpx.JSON(w, http.StatusOK, LayoutResponse{
 		Compiled:           compiled,
 		ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		TTLSeconds:         LayoutTTLSeconds,
 	})
+}
+
+// normalizeWidgetMedia rewrites stored legacy /assets URLs onto the CDN origin per response, so a
+// hero published before the CDN custom domain existed still renders after a reload. The cached
+// compile keeps the stored value and the slices are copied, never mutated in place.
+func (h *ControlHandler) normalizeWidgetMedia(widgets []Widget) []Widget {
+	if h.signer == nil || len(widgets) == 0 {
+		return widgets
+	}
+	out := make([]Widget, len(widgets))
+	for i, w := range widgets {
+		if w.Media != nil {
+			media := *w.Media
+			media.URL = h.signer.NormalizePublicURL(media.URL)
+			media.FallbackImageURL = h.signer.NormalizePublicURL(media.FallbackImageURL)
+			w.Media = &media
+		}
+		out[i] = w
+	}
+	return out
 }
 
 // errPayloadUnreadable marks a stored layout that will not decode (a data fault, not an outage).

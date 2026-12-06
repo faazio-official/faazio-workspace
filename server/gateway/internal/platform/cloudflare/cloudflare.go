@@ -1,5 +1,5 @@
 // Package cloudflare talks to the Cloudflare API. Its single responsibility is purging cached
-// object URLs (the public R2 CDN under `img.faazio.in`) when a media asset changes or is removed, so
+// object URLs (the public R2 CDN under `img.faazio.com`) when a media asset changes or is removed, so
 // an immutable-key cache can still be invalidated on moderation/delete.
 //
 // A nil *Purger (zone id or API token unset) means "purge disabled": callers skip the call and the

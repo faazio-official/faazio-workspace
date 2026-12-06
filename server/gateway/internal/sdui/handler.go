@@ -12,6 +12,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
+	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -19,11 +20,19 @@ import (
 type Handler struct {
 	service *Service
 	audit   contracts.AuditWriter
+	signer  *r2.Signer
 }
 
 // NewHandler builds the sdui handler.
 func NewHandler(service *Service, audit contracts.AuditWriter) *Handler {
 	return &Handler{service: service, audit: audit}
+}
+
+// WithSigner lets the feed rewrite stored legacy /assets banner URLs onto the CDN origin on read, so a
+// hero slide saved before the custom domain existed resolves without a republish.
+func (h *Handler) WithSigner(s *r2.Signer) *Handler {
+	h.signer = s
+	return h
 }
 
 // Register mounts the public Home/Mart/Food/Pharma feeds, the anon editorial-campaign projection,
@@ -100,7 +109,20 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 // ETag — is what bounds that staleness.
 func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64) {
 	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
-	h.writeJSON(w, r, tag, sections, version)
+	h.writeJSON(w, r, tag, h.cdnSections(sections), version)
+}
+
+// cdnSections rewrites stored legacy gateway /assets banner media onto the CDN origin on read. The
+// compile path decodes its cached payload per request, so mutating these slices is request-local; the
+// rewrite is deterministic and leaves the ETag unchanged.
+func (h *Handler) cdnSections(sections []contracts.HomeSection) []contracts.HomeSection {
+	for i := range sections {
+		banners := sections[i].Banners
+		for j := range banners {
+			banners[j].ImageURL = h.signer.NormalizePublicURL(banners[j].ImageURL)
+		}
+	}
+	return sections
 }
 
 // writeJSON emits any payload with its version-derived ETag, answering If-None-Match with a 304.

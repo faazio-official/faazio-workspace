@@ -8,11 +8,38 @@ describe("normalizeMediaUrl", () => {
     );
   });
 
-  it("leaves unrelated hosts and malformed values unchanged", () => {
-    expect(normalizeMediaUrl("https://images.example.com/photo.webp")).toBe(
+  it("keeps the canonical CDN host untouched", () => {
+    expect(normalizeMediaUrl("https://img.faazio.com/media/7d/object.webp")).toBe(
+      "https://img.faazio.com/media/7d/object.webp",
+    );
+  });
+
+  it("rewrites a gateway /assets reference onto the CDN origin", () => {
+    expect(
+      normalizeMediaUrl(
+        "https://api.faazio.com/assets/sdui/image/9-poster.webp",
+        "https://img.faazio.com",
+      ),
+    ).toBe("https://img.faazio.com/sdui/image/9-poster.webp");
+    expect(normalizeMediaUrl("/assets/sdui/image/9-poster.webp", "https://img.faazio.com/")).toBe(
+      "https://img.faazio.com/sdui/image/9-poster.webp",
+    );
+  });
+
+  it("leaves a gateway /assets reference alone when no CDN base is configured", () => {
+    expect(normalizeMediaUrl("https://api.faazio.com/assets/sdui/image/9-poster.webp")).toBe(
+      "https://api.faazio.com/assets/sdui/image/9-poster.webp",
+    );
+  });
+
+  it("leaves unrelated hosts, other /assets paths and malformed values unchanged", () => {
+    expect(normalizeMediaUrl("https://images.example.com/photo.webp", "https://img.faazio.com")).toBe(
       "https://images.example.com/photo.webp",
     );
-    expect(normalizeMediaUrl("not a url")).toBe("not a url");
+    expect(
+      normalizeMediaUrl("https://img.faazio.com/assets/photo.webp", "https://img.faazio.com"),
+    ).toBe("https://img.faazio.com/assets/photo.webp");
+    expect(normalizeMediaUrl("not a url", "https://img.faazio.com")).toBe("not a url");
   });
 });
 
@@ -29,10 +56,13 @@ describe("normalizeMediaCdnBase", () => {
 describe("normalizeMediaUrls", () => {
   it("normalizes nested persisted media URLs without changing other fields", () => {
     expect(
-      normalizeMediaUrls({
-        media: { url: "https://img.faazio.in/media/7d/object.webp" },
-        label: "Banner",
-      }),
+      normalizeMediaUrls(
+        {
+          media: { url: "https://api.faazio.com/assets/media/7d/object.webp" },
+          label: "Banner",
+        },
+        "https://img.faazio.com",
+      ),
     ).toEqual({
       media: { url: "https://img.faazio.com/media/7d/object.webp" },
       label: "Banner",
@@ -41,6 +71,6 @@ describe("normalizeMediaUrls", () => {
 
   it("preserves identity when the payload has no legacy media URL", () => {
     const payload = { media: { url: "https://img.faazio.com/media/7d/object.webp" } };
-    expect(normalizeMediaUrls(payload)).toBe(payload);
+    expect(normalizeMediaUrls(payload, "https://img.faazio.com")).toBe(payload);
   });
 });

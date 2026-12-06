@@ -57,7 +57,7 @@ type Config struct {
 	R2SecretKey     string
 	R2PublicBucket  string
 	R2PrivateBucket string
-	// R2CDNBase is the public CDN custom domain in front of the public bucket (e.g. https://img.faazio.in).
+	// R2CDNBase is the public CDN custom domain in front of the public bucket (e.g. https://img.faazio.com).
 	// Optional: when unset, public objects are served through the gateway's own /assets/{key} route,
 	// which 302-redirects to a short-lived presigned GET (no custom domain / r2.dev needed).
 	R2CDNBase string
@@ -69,9 +69,9 @@ type Config struct {
 	CFZoneID   string
 	CFAPIToken string
 	// AI gateway configuration
-	AIBaseURL    string
-	AIAPIKey     string
-	AIModelID    string
+	AIBaseURL string
+	AIAPIKey  string
+	AIModelID string
 	// Razorpay: secrets are env-only and never committed. Customer payments (UPI order creation +
 	// webhook reconciliation) only — Razorpay Route/settlement was removed (manual payouts).
 	// Empty keys mean the customer payment rail is unavailable (checkout returns 503); the gateway
@@ -186,9 +186,9 @@ func Load() Config {
 		PSTNTimeOutSeconds:          envInt("PSTN_TIMEOUT_SECONDS", 30),
 		AllowedOrigins:              splitCSV(env("ALLOWED_ORIGINS", "")),
 		OTelEnabled:                 envBool("OTEL_ENABLED", false),
-	AIBaseURL:                 env("AI_BASE_URL", ""),
-	AIAPIKey:                  env("AI_API_KEY", ""),
-	AIModelID:                 env("AI_MODEL_ID", ""),
+		AIBaseURL:                   env("AI_BASE_URL", ""),
+		AIAPIKey:                    env("AI_API_KEY", ""),
+		AIModelID:                   env("AI_MODEL_ID", ""),
 	}
 }
 

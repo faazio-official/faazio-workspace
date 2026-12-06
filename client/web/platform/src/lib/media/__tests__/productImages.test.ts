@@ -30,6 +30,12 @@ describe("resolveImage", () => {
     );
   });
 
+  it("rewrites a persisted gateway /assets reference onto the CDN", () => {
+    expect(resolveImage("https://api.faazio.com/assets/media/7d/object.webp")).toBe(
+      "https://img.faazio.com/media/7d/object.webp",
+    );
+  });
+
   it("does not rewrite unrelated hosts", () => {
     expect(resolveImage("https://images.example.com/photo.webp")).toBe(
       "https://images.example.com/photo.webp",

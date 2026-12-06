@@ -60,6 +60,8 @@ if (gateway) {
     blockers.push("NEXT_PUBLIC_GATEWAY_URL must be a valid http(s) origin.");
   }
 }
+// Canonical origin is https://img.faazio.com (the R2 custom domain); img.faazio.in is the retired
+// host that old records still carry and that normalizeMediaUrl rewrites at render time.
 if (cdn.includes("img.faazio.in")) {
   warnings.push(
     "NEXT_PUBLIC_MEDIA_CDN_BASE uses retired img.faazio.in — use https://img.faazio.com and redeploy; the build-time compatibility rewrite is temporary.",

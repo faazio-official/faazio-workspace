@@ -21,29 +21,7 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [
-        {
-          "id": "hbh-1",
-          "title": "One App, Everything You Need",
-          "subtitle": "MART · FOOD · PHARMA",
-          "accent": "#E0E7FF",
-          "imageUrl": "https://images.unsplash.com/photo-1607083206869-4c7672e72a8a?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "hbh-2",
-          "title": "Fresh Groceries Delivered",
-          "subtitle": "FREE DELIVERY ON ₹499+",
-          "accent": "#E8F5E9",
-          "imageUrl": "https://images.unsplash.com/photo-1542838132-92c53300491e?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "hbh-3",
-          "title": "Order Food in Minutes",
-          "subtitle": "LOCAL FAVOURITES",
-          "accent": "#FFF3E0",
-          "imageUrl": "https://images.unsplash.com/photo-1504674900247-0877df9cc836?fm=jpg&fit=crop&q=80&w=800&h=450"
-        }
-      ],
+      "banners": [],
       "campaigns": []
     },
     {

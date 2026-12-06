@@ -113,7 +113,7 @@ func enabledSigner() *r2.Signer {
 	return r2.New(r2.Config{
 		AccountID: "acct", AccessKeyID: "key", SecretKey: "secret",
 		PublicBucket: "faazio-public", PrivateBucket: "faazio-private",
-		CDNBase: "https://img.faazio.in",
+		CDNBase: "https://img.faazio.com",
 	})
 }
 
