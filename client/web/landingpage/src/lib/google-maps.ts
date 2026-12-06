@@ -9,7 +9,7 @@
  * `PlaceAutocompleteElement` would replace the styled field with an unstylable web component.
  *
  * The key is absent in local devs without a Google Cloud project. Location is a hard gate on the
- * enquiry form, so an absent or failing key does not produce a pin-less lead: the picker reports
+ * public application, so an absent or failing key does not produce a pin-less shop application: the picker reports
  * itself unavailable and the form shows a phone/email fallback instead of submitting. Coordinates
  * are never invented.
  *
@@ -372,7 +372,7 @@ export function describePlace(
  *
  * The second call only runs when a district name came back, so a coordinate with no administrative
  * district pays for one request, not two. Failures degrade to an empty place_id (the gateway then
- * falls back to name matching) rather than blocking the enquiry.
+ * falls back to name matching) rather than blocking the application.
  */
 export async function reverseGeocode(api: MapsApi, at: LatLng): Promise<AddressPart> {
   const geocoder = new api.Geocoder();

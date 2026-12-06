@@ -10,13 +10,13 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.146 |
+| Version | 1.150 |
 | Date | 6 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
-| Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
-| Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
-| Primary sources | `client/mobile/src/navigation/AppNavigator.tsx`, `MainTabs.tsx`, `types.ts`, feature screens; `client/web/platform/src/components/layout/nav.ts` + App Router pages |
-| Out of scope | Delivery-partner app, landing page, backend internals (shown only where they explain a user-visible step) |
+| Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
+| Verified against | Source code — navigation graphs, screen components, sidebar nav and landing-page forms — not only older docs |
+| Primary sources | `client/mobile/src/navigation/AppNavigator.tsx`, `MainTabs.tsx`, `types.ts`, feature screens; `client/web/platform/src/components/layout/nav.ts` + App Router pages; `client/web/landingpage/src/routes/sell-with-us.tsx` + seller form components |
+| Out of scope | Delivery-partner app, unrelated landing-page sections, backend internals (shown only where they explain a user-visible step) |
 
 ### How to read the diagrams
 
@@ -57,6 +57,7 @@
    - 2.16 Sell with us (mobile seller registration)
    - 2.17 Calling the delivery partner
    - 2.18 Customer end-to-end journey
+   - 2.19 Landing page seller application
 3. Partner Web Portal — complete flows
    - 3.1 Role sign-in & routing
    - 3.2 Seller console navigation
@@ -70,6 +71,7 @@
 5. Quick-reference button inventory
 6. Empty / error / offline states
 7. Appendix — source file map
+8. Landing page — seller application
 
 ---
 
@@ -1067,6 +1069,35 @@ flowchart LR
 
 ---
 
+## 2.19 Landing page — seller application
+
+The public `/sell-with-us` page offers a concise title and the complete two-step seller application.
+It does not verify the mobile number with OTP; all KYC is provided directly in the form.
+
+```mermaid
+flowchart TD
+  START([Open /sell-with-us]) --> BUSINESS["Step 1 · Business & shop details<br/>Owner, address, phone, email, shop card"]
+  BUSINESS -->|Continue to KYC and bank| KYC["Step 2 · KYC, bank & agreement<br/>PAN/GSTIN, geo, licence, bank, passbook"]
+  KYC --> TIER["Choose contract tier<br/>Accept three agreements"]
+  TIER -->|Submit application| PUBLIC{"Public gateway accepts application?"}
+  PUBLIC -->|Yes| RECEIVED["Application received<br/>Seller reference"]
+  PUBLIC -.->|Validation / upload / gateway error| KYC
+```
+
+| Step / control | Fields and action |
+|---|---|
+| Step 1 · Business & shop details | Owner name, business address, 10-digit owner mobile, contact email; shop vertical (FA MART / Food / Pharma), shop name, 10-digit shop phone, address/map pin, live root category + direct-child sub-category, and at least one shop photo (up to five) |
+| Continue to KYC and bank | Validates the business, shop, category, location and shop-photo fields before moving to step 2 |
+| Step 2 · KYC, bank & agreement | PAN, optional GSTIN, state + district from the public geo masters, the vertical licence number + private document (FSSAI for Food, drug licence for Pharma, optional certificate for Mart), bank beneficiary/name/account/IFSC and the mandatory passbook image |
+| Contract tier | Selects a live rate card from the public server catalogue |
+| Agreements | Required acceptance of Terms of Service, Seller / Partner Agreement and content permission |
+| Submit application | Sends the application to `POST /public/sellers` with `source: "web"` and `otpVerified: false`; no Firebase, OTP or bearer token |
+| Application received | Shows the seller reference after a successful server response; errors remain inline and are not presented as success |
+
+Private passbook/licence documents are posted as raw bytes to `POST /public/media/kyc`, which stores a `PRIVATE` KYC asset under a generated applicant owner id and returns only the key + asset id. Shop photos are stripped of EXIF/GPS in the browser and uploaded through `/media/avif`. Every category, geo, tier, upload and submission uses the live gateway; no fixture or fake response is used.
+
+---
+
 # 3. Partner Web Portal — complete flows
 
 The portal is one Next.js app with three role-based consoles. The first screen is always `/login`; after sign-in the user is routed to the console that matches their role.
@@ -1266,7 +1297,6 @@ flowchart TD
   D --> OP["Operations"]
 
   SUP --> SELL["Sellers"]
-  SUP --> INQ["Seller enquiries"]
   SUP --> CUST["Customers"]
   SUP --> RIDER["Delivery partners"]
   SUP --> PRODS["Products"]
@@ -1293,7 +1323,6 @@ flowchart TD
 |---|---|---|
 | Overview | **Dashboard** | District GMV, sector mix, alerts, campaigns |
 | Supply | **Sellers** | Seller roster / review (`/sellers/[id]`) |
-| Supply | **Seller enquiries** | Incoming seller interest |
 | Supply | **Customers** | Customer lookup |
 | Supply | **Delivery partners** | Rider roster |
 | Supply | **Products** | District product catalog |
@@ -1363,7 +1392,6 @@ flowchart TD
   GOV --> COV["District coverage"]
 
   SUP --> SELL["Sellers"]
-  SUP --> INQ["Seller enquiries"]
   SUP --> FEE["Fee change requests"]
   SUP --> RIDERS["Delivery partners"]
   SUP --> PRODS["Products"]
@@ -1400,7 +1428,6 @@ flowchart TD
 | Governance | **Users** | Find any customer |
 | Governance | **District coverage** | Create/edit districts (`/districts/[code]`) |
 | Supply | **Sellers** | Global seller directory; the search box matches business name, **contact phone** (any formatting — `+91`, spaces or dashes are ignored) and **email** as well as district/state; each row shows the contact line under the name and its **View** opens the seller ledger (`/admin/super/sellers/[id]`); a seller awaiting purge shows a **Scheduled for deletion** badge with its remaining live orders |
-| Supply | **Seller enquiries** | Global enquiries |
 | Supply | **Fee change requests** | Global fee approvals |
 | Supply | **Delivery partners** | Global rider directory |
 | Supply | **Products** | Global catalog + seller requests |
@@ -1600,16 +1627,16 @@ flowchart LR
 
 ## 5.3 District admin — every sidebar page
 
-Dashboard, Sellers, Seller enquiries, Customers, Delivery partners, Products, Listing queue, Add-on queue, Fee change requests, Pricing audit, Festival, Content, Coupons, Orders monitor, Manual allocation, Delivery payouts, Blood bank, Support, Analytics, Audit log, Settings.
+Dashboard, Sellers, Customers, Delivery partners, Products, Listing queue, Add-on queue, Fee change requests, Pricing audit, Festival, Content, Coupons, Orders monitor, Manual allocation, Delivery payouts, Blood bank, Support, Analytics, Audit log, Settings.
 
 ## 5.4 Super admin — every sidebar page
 
 Command center, Hierarchy, Approvals, District admins, Credentials, App config, Users, District coverage, Sellers, Sell with us drafts, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
 
-**Seller enquiries has left the sidebar**: the legacy landing-page enquiry queue is retired (its
-`/admin/{district,super}/seller-inquiries` pages are now deprecated, unlinked route shells). Every
-application — app or landing page — is a seller row in **Sellers**, and each row carries one source
-badge: **Landing Page** for a `/sell-with-us` application or **Customer App** for the mobile one.
+**Seller enquiries has left the sidebar**: the legacy landing-page enquiry queue and its
+`/admin/{district,super}/seller-inquiries` pages are removed. Every application — app or landing
+page — is a seller row in **Sellers**, and each row carries one source badge: **Landing Page** for a
+`/sell-with-us` application or **Customer App** for the mobile one.
 
 **Sell with us drafts** (`/admin/super/sell-with-us-drafts`) lists the customer app's half-filled
 applications (`GET /seller-drafts`, bare array): owner name, masked phone, shop name, **Stopped at**
@@ -1682,6 +1709,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.149 | 6 Dec 2026 | **The landing page now submits the full seller application in two steps.** `/sell-with-us` collects account, PAN, payout and passbook details in step 1, then multiple Mart/Food/Pharma shops in step 2 (live category/subcategory, shop pin, licence and at least one photo per shop), a contract tier and three agreements. Shop photos use `/media/avif`; private KYC files use the session-scoped applicant ID and the public KYC upload-url → signed PUT → confirm flow. The application posts directly to the intended public seller endpoint with `source: "web"` and `otpVerified: false`; there is no Firebase or OTP gate. The partner-page CTA now says **Start your application**. |
 | 1.148 | 6 Dec 2026 | **The rider app keeps presence alive and alerts on both senses.** `useDeliveryShiftLifecycle()` is now mounted once in `DeliveryPartnerApp`, so the heartbeat and the Android foreground tracking service keep running from any page while the rider is online (before, nothing mounted it and dispatch never saw a live fix). The geofenced actions — **Arrived at store**, **Mark delivered**, the pickup-QR scan and the OTP handover — beat the current fix first, so a coordinate from the 2-minute cadence cannot answer `422 geofence_too_far` to a rider at the door. **Settings** gains **Sound on new offer** beside **Vibrate on new offer** (both persisted in `faazio.delivery.settings`), and a new offer plays the bundled chime. `DELIVERY_GEOFENCE_MAX_METERS=0` (or negative) now really disables the geofence, as documented; the 250 m default applies to empty/unparseable values. No route was added or removed. |
 | 1.147 | 6 Dec 2026 | **Delivery arrivals and handovers are geofenced.** `/delivery/stop/{id}/status` (`AT_PICKUP`, `DELIVERED`), `/delivery/pickup/verify` and `/delivery/otp/verify` now compare the rider's live heartbeat with the stop coordinates and refuse with `422 geofence_too_far` (message names the distance) beyond `DELIVERY_GEOFENCE_MAX_METERS` (default 250 m; applied only when both a heartbeat and the stop coordinates exist). The OTP attempt is not consumed by a refused handover, and the rider QA orchestrator positions heartbeats at each stop and asserts both refusals. No route was added or removed. |
 | 1.146 | 6 Dec 2026 | **App layout curates copy, scheduling and the Home header.** The SDUI Studio inspector gains English/Tamil titles, a **See all** CTA label + `faazio://` route, a per-rail **Sort** (Newest / Highest discount / Top rated / Price low–high), an IST **Active from / to** window and a **District scope**, and every hero slide gets its own headline, poster, tap route, coupon code and window. A new **Header & tiles** editor publishes the Home surface/search-bar colour, light/dark status bar, up to 6 rotating search hints and up to 6 Mart/Food/Pharma sector tiles onto the widget plane. The compile pass normalizes legacy sections, drops out-of-window/out-of-district sections and slides, ranks rows before the limit, and prefers the Tamil title on a `ta` locale; `default_layout.json` ships the Tamil headlines, see-all copy and per-rail sort. No route was added or removed. |
@@ -1690,7 +1718,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.143 | 5 Dec 2026 | **The new-listing form requires MRP and drops the Vegetarian toggle.** On `/seller/products/new` every pack now shows an always-open **MRP ₹** input, placed first and **Selling price ₹** second (MRP \| price \| pack size from `md:` up), with no `+ Add MRP` collapse or `✕` reset; submit blocks with *"Enter an MRP above ₹0"*, *"Enter a selling price above ₹0"* and *"MRP must be at least the selling price"*, and new packs start with the MRP field open. The **Vegetarian** toggle is gone from this page — listings it creates are saved veg (never veg for PHARMA), and the edit page's toggle still changes it. The edit page keeps its optional, collapsible MRP. No route was added or removed. |
 | 1.142 | 5 Dec 2026 | **Sellers can set selling hours per product and per dish, and the app only sells inside them.** Migration `0195` adds `availability_slots` (JSONB, default `[]`) to `catalog.products` and `directory.menus` plus `public.is_item_available_ist(...)`. The portal shows a **Selling hours** block on `/seller/products/new`, `/seller/products/[id]/edit` and the `/seller/menus` dish drawer: up to 8 `HH:MM` IST windows, empty = inherit the shop's `open_time`–`close_time`, inline validation, **Add window**. Saves through `PUT /seller/products/{id}` and `POST`/`PUT /seller/menus` are instant — no `PENDING_REVIEW` reset, no admin approval. `GET /seller/stores` hours now render on `/seller/outlet-info` as `HH:MM – HH:MM IST`. The customer PDP disables Add and reads **Available Today, 4:00 PM** when the item is outside its windows, and checkout refuses it with `409 item_unavailable`. No route was added or removed. |
 | 1.141 | 5 Dec 2026 | **The Add product page no longer repeats what the seller already registered.** On `/seller/products/new` the Category section drops the **Sector**, **Registered Category** and (when the seller has exactly one live store) **Store** cards, so the one thing that is still a real choice — the **Sub-category** card — leads the page and always opens the searchable sheet, including for a registered shop pinned to one root category (that root still filters the leaf list, and its `GST` rate stays on the card). The store is picked automatically from the seller's live stores; the Store card reappears only when there are two or more live shops, or when none is live so the missing requirement stays visible with its link to **Stores**. No route was added or removed. |
-| 1.142 | 6 Dec 2026 | **The landing page now files the real application, and every seller shows where it came from.** `/sell-with-us` runs the same OTP-gated 2-step registration as the app (Firebase phone code → step 1 account/PAN/bank/passbook → step 2 shop/category/licence/photos/shop pin) and posts `POST /sellers` with `source: "web"`; the anonymous enquiry intake (`POST /seller-inquiries`) and its admin queue are retired, so **Seller enquiries** leaves the sidebar. `POST /sellers` accepts `source` (`"app"` default, `"web"` from the landing page, anything else a `400`), and the portal's Sellers list and seller ledger render one badge: **Landing Page** or **Customer App**. |
+| 1.150 | 6 Dec 2026 | **The landing page now submits the real application with no Firebase or OTP step.** `/sell-with-us` renders a concise title and the exact customer-app two-step form: **Business & shop details** (owner, business address, phone, email, shop vertical/category/sub-category/location/photos) then **KYC, bank & agreement** (PAN/GSTIN, state/district, licence + private upload, bank/passbook, contract tier and three clickwrap boxes). It calls `POST /public/sellers` with `source: "web"`; the gateway runs the same validations but writes `user_id = NULL`. Private KYC bytes use the new anonymous `POST /public/media/kyc`; public geo/tier/category aliases serve the form. The legacy `/admin/*/seller-inquiries` pages, their board and API calls are removed; the Sellers list/detail keep one source badge — **Landing Page** or **Customer App**. |
+| 1.142 | 6 Dec 2026 | **The landing page began filing the real application, and every seller showed where it came from.** This first web cut used a Firebase phone-code gate and `POST /sellers` with `source: "web"`; it is superseded by 1.150, which removes Firebase/OTP and uses the public endpoint. The anonymous enquiry intake (`POST /seller-inquiries`) and its admin queue were retired, so **Seller enquiries** left the sidebar. The portal's Sellers list and seller ledger render one badge: **Landing Page** or **Customer App**. |
 | 1.140 | 5 Dec 2026 | **The Sell with us outcome screen is a seller workspace, not a mixed shop list.** The under-review and approved cards now open with the **Seller workspace** eyebrow and split every shop into two labeled sections: **Active shops** (name, `category › sub-category`, **Live**, and **Request change**, which opens the fee change request for that one store) and **Under review** (name, category, **Under review**, no change action until it goes live). **Register another shop** replaces **Register another category / shop** and is now the filled primary action; it also fixes a real dead end — tapping it from an under-review or approved card used to leave the status card on screen instead of the form, because the status branch won the render. No route was added or removed. |
 | 1.139 | 5 Dec 2026 | **Sell with us shows the category and sub-category pickers again.** Step 1's Mart / Food / Pharma chips now load the chosen brand's tree and render the required searchable **Shop category** dropdown (active root categories) plus the required searchable **Sub-category** dropdown (that root's active direct children), each with loading and honest unavailable states. **Next** now names *"Choose where to sell — Mart, Food or Pharma."*, *"Pick the shop’s category."* or *"Pick the shop’s sub-category."* instead of blocking on an invisible control, and a brand or root change clears the lower pick. No route was added or removed. |
 | 1.138 | 5 Dec 2026 | **Deleting a seller is now a two-phase "Drain & Purge", and its old orders no longer lose their content.** Migration `0193` adds `PENDING_DELETION` to `seller_status`, `sellers.sellers.deletion_requested_at`/`deletion_requested_by`, the queues `sellers.purge_queue` + `media.purge_queue` (R2 keys), the trigger `orders_queue_seller_purge` (queues the purge when a parked seller's last live order turns terminal) and, on `checkout.order_items`, `image_url` + `item_removed` with `store_id`/`product_id` detaching instead of blocking the delete; `payments.payouts`, `payments.settlement_ledger` and `ads.wallet_ledger` keep their rows with `seller_id = NULL`. Super admin `/admin/super/sellers` and the seller ledger gain **Delete seller** (preview sheet with catalogue counts, orders in flight and unsettled money, then immediate purge or a **Scheduled for deletion** badge with the orders left) and **Cancel deletion**; the gateway's `sellers.Drainer` purges drained accounts in one transaction and cart/checkout writes are refused while draining. In the customer app a receipt line whose product was purged reads **This item was removed** and opens nothing, while the amount stays in the totals. Adds `GET /sellers/{id}/deletion-preview`, `DELETE /sellers/{id}` and `POST /sellers/{id}/cancel-deletion`. |

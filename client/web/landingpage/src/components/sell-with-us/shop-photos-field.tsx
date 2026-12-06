@@ -1,22 +1,8 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { HiOutlineCamera, HiOutlineTrash } from "react-icons/hi2";
 import { uploadShopPhoto } from "@/lib/gateway-client";
 import type { PhotoRef } from "@/lib/seller-registration";
 
-/**
- * Shop-front photos for the public seller application.
- *
- * Every photo is converted to AVIF by the gateway, so this component's job is to make the source as
- * cheap as possible: downscale to 1600px on the long edge in a canvas and re-encode JPEG (which also
- * drops the camera's EXIF/GPS before the bytes ever leave the browser), then POST the bytes to
- * `POST /media/avif` (public by design: the returned asset stays an unclaimed DRAFT until the
- * seller create call claims it).
- *
- * The upload happens on pick, not on submit, so the applicant sees each photo confirm immediately and
- * the final POST carries only asset ids.
- */
-
-/** Matches the gateway's `maxAVIFLongEdge` — downscaling here only wastes bytes if it is larger. */
 const MAX_EDGE = 1600;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PHOTOS = 5;
@@ -53,6 +39,9 @@ export function ShopPhotosField({
   error?: string | undefined;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const labelId = useId();
+  const hintId = useId();
   const [busy, setBusy] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
@@ -89,14 +78,14 @@ export function ShopPhotosField({
 
   return (
     <div className="field">
-      <span className="sell-photos-label" id="shop-photos-label">
+      <span className="sell-photos-label" id={labelId}>
         Photos of your shop <span className="sell-photos-required">(at least one)</span>
       </span>
-      <p className="field-hint" id="shop-photos-hint">
+      <p className="field-hint" id={hintId}>
         A photo of the shop front helps the partner team and is what customers see once you go live.
       </p>
 
-      <div className="sell-photos" role="group" aria-labelledby="shop-photos-label">
+      <div className="sell-photos" role="group" aria-labelledby={labelId}>
         {photos.map((photo, index) => (
           <figure key={photo.assetId} className="sell-photo">
             {photo.url ? (
@@ -120,7 +109,7 @@ export function ShopPhotosField({
             type="button"
             className="sell-photo-add"
             disabled={busy}
-            aria-describedby="shop-photos-hint"
+            aria-describedby={hintId}
             onClick={() => inputRef.current?.click()}
           >
             <HiOutlineCamera aria-hidden="true" />
@@ -131,6 +120,7 @@ export function ShopPhotosField({
 
       <input
         ref={inputRef}
+        id={inputId}
         type="file"
         accept="image/jpeg,image/png,image/webp"
         multiple

@@ -25,6 +25,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/geo/apps", h.apps)
 		g.Get("/ads/placements", h.placements)
 	})
+	// Public read-only picker data for the anonymous landing-page application.
+	r.Get("/public/geo/states", h.states)
 }
 
 func (h *Handler) states(w http.ResponseWriter, r *http.Request) {

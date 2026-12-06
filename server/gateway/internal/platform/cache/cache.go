@@ -63,7 +63,7 @@ func CategoryBrowseQuery(app, district, categoryID, subcategoryID string, limit 
 
 // VoiceMissKey is the hash of empty-result voice queries (field = query, value =
 // count). Never PII: only the cleaned dish phrase is stored.
-func VoiceMissKey() string           { return "faazio:v1:search:voice:miss" }
+func VoiceMissKey() string { return "faazio:v1:search:voice:miss" }
 
 // Transliteration is the debounced typing cache for GET /transliterate. The query is lowercased
 // and hashed so a long product name never becomes a huge key, and lang leads the key so a future
@@ -76,6 +76,7 @@ func Product(id string) string       { return fmt.Sprintf("faazio:v1:catalog:pro
 func Store(id string) string         { return fmt.Sprintf("faazio:v1:directory:store:%s", id) }
 func PickupPoints(key string) string { return fmt.Sprintf("faazio:v1:directory:pickup:%s", key) }
 func Menu(venueID string) string     { return fmt.Sprintf("faazio:v1:directory:menu:%s", venueID) }
+
 // Venues app + district ("all" when unscoped) — the list is district-scoped for shoppers.
 func Venues(key, district string) string {
 	if district == "" {
@@ -83,7 +84,7 @@ func Venues(key, district string) string {
 	}
 	return fmt.Sprintf("faazio:v1:directory:venues:%s:%s", key, district)
 }
-func Venue(id string) string         { return fmt.Sprintf("faazio:v1:directory:venue:%s", id) }
+func Venue(id string) string { return fmt.Sprintf("faazio:v1:directory:venue:%s", id) }
 func Prescriptions(userID string) string {
 	return fmt.Sprintf("faazio:v1:pharma:prescriptions:%s", userID)
 }
@@ -255,11 +256,15 @@ func AdsSeen(userID, slotID string) string {
 	return fmt.Sprintf("faazio:v1:ads:seen:%s:%s", userID, slotID)
 }
 
-// SellerInquiryRate is the per-IP public "Sell with us" enquiry counter for a UTC day. The key holds a
-// 64-bit IP hash, never the address; created with TTLSellerInquiryRate on first INCR. The key prefix
-// keeps its historical `sellers:lead` spelling so an in-flight day is not reset by a deploy.
-func SellerInquiryRate(ipHash, day string) string {
-	return fmt.Sprintf("faazio:v1:sellers:lead:%s:%s", ipHash, day)
+// SellerApplicationRate is the per-IP counter for the public two-step seller application. It limits
+// anonymous application spam without touching the authenticated mobile route.
+func SellerApplicationRate(ipHash, day string) string {
+	return fmt.Sprintf("faazio:v1:sellers:apply:%s:%s", ipHash, day)
+}
+
+// PublicKYCUploadRate is the per-IP counter for anonymous private KYC uploads (passbook/licence).
+func PublicKYCUploadRate(ipHash, day string) string {
+	return fmt.Sprintf("faazio:v1:media:kyc-public:%s:%s", ipHash, day)
 }
 
 // AVIFUploadRate is the per-IP counter for POST /media/avif (the server-side AVIF conversion). The
@@ -403,8 +408,11 @@ const (
 	// re-render storm, short enough to count a genuine re-view on a later session.
 	TTLAdSeen = 300 * time.Second
 
-	// TTLSellerInquiryRate bounds the per-IP public "Sell with us" enquiry counter (enquiries/UTC day).
-	TTLSellerInquiryRate = 24 * time.Hour
+	// TTLPublicSellerRate bounds the public seller application counter (applications/UTC day).
+	TTLPublicSellerRate = 24 * time.Hour
+
+	// TTLPublicKYCRate bounds anonymous private KYC uploads (uploads/UTC day).
+	TTLPublicKYCRate = 24 * time.Hour
 
 	// TTLAVIFUploadRate bounds the per-IP POST /media/avif counter (uploads/UTC day). Longer-lived
 	// than TTLMediaAsset on purpose: the cap is per day, not per asset.

@@ -404,14 +404,6 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     changesMade: "Read-only; rows are retained for 7 days then purged nightly.",
     app: ["portal"],
   },
-  "/admin/district/seller-inquiries": {
-    what: "Legacy queue (retired): applications now arrive as sellers with a source badge.",
-    how: "Open Sellers instead; the landing page and the app both file applications there.",
-    whyCreated: "Kept only so old links resolve; the route's page is deprecated.",
-    boundedWorkflow: "Deprecated: read-only legacy queue.",
-    changesMade: "None going forward; new applications appear in the Sellers list.",
-    app: ["portal"],
-  },
   "/admin/district/fee-change-requests": {
     what: "Seller requests to change their platform-fee percentage, scoped to your district.",
     how: "Approve to apply the new fee, or reject with a reason the seller will read.",
@@ -550,14 +542,6 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     boundedWorkflow: "Expansion planning: compare districts → inspect one → decide open/hold.",
     changesMade: "Read-only; decisions lead to issuing district-admin logins.",
     app: ["portal", "consumer"],
-  },
-  "/admin/super/seller-inquiries": {
-    what: "Legacy queue (retired): applications now arrive as sellers with a source badge.",
-    how: "Open Sellers instead; the landing page and the app both file applications there.",
-    whyCreated: "Kept only so old links resolve; the route's page is deprecated.",
-    boundedWorkflow: "Deprecated: read-only legacy queue.",
-    changesMade: "None going forward; new applications appear in the Sellers list.",
-    app: ["portal"],
   },
   "/admin/super/fee-change-requests": {
     what: "Seller platform-fee change requests across every district.",

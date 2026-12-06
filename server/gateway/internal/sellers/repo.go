@@ -92,11 +92,11 @@ type Seller struct {
 	ComplianceNote               string `json:"complianceNote,omitempty"`
 	ValidatedAt                  string `json:"validatedAt,omitempty"`
 	ValidatedBy                  string `json:"validatedBy,omitempty"`
-	// Source is where the row originated: 'web' for a public /sell-with-us enquiry (status INQUIRY),
-	// 'app' for a KYC-complete application submitted from the mobile app (0129).
+	// Source is where the row originated: 'web' for the landing-page application, 'app' for the
+	// customer-app application (0129).
 	Source string `json:"source,omitempty"`
-	// Inquiry* are the shop facts a web enquiry collects before any vendor row exists. They are
-	// null/empty on an app application, where each vendor carries its own category and fee.
+	// Inquiry* are shop facts recorded by the retired landing-page enquiry intake. They are
+	// null/empty on a current application, where each vendor carries its own category and fee.
 	InquiryCategory    string      `json:"inquiryCategory,omitempty"`
 	InquiryPlatformFee *int        `json:"inquiryPlatformFeePct,omitempty"`
 	InquiryNotes       string      `json:"inquiryNotes,omitempty"`

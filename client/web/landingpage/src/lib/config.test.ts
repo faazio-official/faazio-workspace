@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_GATEWAY_URL, gatewayUrl } from "@/lib/config";
 
 /**
- * The gateway origin decides where a seller enquiry goes. Getting it wrong is silent — the page still
- * renders and the visitor still sees "Enquiry received" — so the precedence is pinned here.
+ * The gateway origin decides where a seller application is submitted, so the precedence is pinned
+ * here.
  *
  * `GATEWAY_URL` (server, request time) beats `VITE_GATEWAY_URL` (build-time local fallback) beats the
  * production default. A trailing slash is stripped so `${base}/sellers` never doubles up.

@@ -25,12 +25,13 @@ export type PickedLocation = {
 };
 
 type Props = {
+  idPrefix?: string;
   /** Where the map opens when there is no pin yet (Karaikal town centre). */
   centre: LatLng;
   value: PickedLocation | null;
   onChange: (next: PickedLocation) => void;
   onAddressError?: (message: string) => void;
-  /** The key is present but Maps refused to initialise — the form hides this panel. */
+  /** Maps failed to initialise — the caller can explain why a pin cannot be set. */
   onUnavailable?: () => void;
 };
 
@@ -44,14 +45,15 @@ const DEBOUNCE_MS = 220;
  * and read back lat/lng plus a reverse-geocoded address, state, district and the district's Google
  * `place_id`. Sharing a location is **mandatory** on this form — the shop address and the district
  * identity are read from the pin, so there is no typed address field to fall back to. When no Maps
- * key is configured the picker renders nothing and the parent replaces it with a notice (the enquiry
- * cannot be sent); **no** pin is ever invented.
+ * key is configured the picker renders nothing and the parent replaces it with a notice (the
+ * application cannot be submitted without a pin); **no** pin is ever invented.
  *
  * Address search uses Places API (New) `AutocompleteSuggestion` rather than the retired
  * `places.Autocomplete` widget: suggestions are rendered into this component's own listbox so the
  * field keeps the page's type, palette and focus treatment.
  */
 export function MapLocationPicker({
+  idPrefix = "shop",
   centre,
   value,
   onChange,
@@ -260,8 +262,8 @@ export function MapLocationPicker({
   // form simply standing on its own two address/district fields.
   if (!hasKey) return null;
 
-  const listId = "shop-search-suggestions";
-  const optionId = (i: number) => `shop-search-option-${i}`;
+  const listId = `${idPrefix}-search-suggestions`;
+  const optionId = (i: number) => `${idPrefix}-search-option-${i}`;
 
   return (
     <div className="map-picker">
@@ -271,7 +273,7 @@ export function MapLocationPicker({
           <div className="map-picker-field">
             <HiOutlineMagnifyingGlass aria-hidden="true" />
             <input
-              id="shop-search"
+              id={`${idPrefix}-search`}
               ref={searchEl}
               type="text"
               placeholder="Search your shop name or street"

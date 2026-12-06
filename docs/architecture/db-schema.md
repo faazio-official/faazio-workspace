@@ -3364,8 +3364,7 @@ findable. Addresses and email remain out of the projection. Idempotent and re-ru
 
 ### 12.41 Web enquiries are INQUIRY seller rows (migration `0129`, supersedes `0111`–`0113`)
 
-**Authority:** `monolith-breakdown.md` §1 (sellers row), `user-interaction-workflow/seller/onboarding/seller-web-intake.md`,
-`user-interaction-workflow/seller/onboarding/seller-inquiry-queue.md`.
+**Authority:** `monolith-breakdown.md` §1 (sellers row), `user-interaction-workflow/seller/onboarding/seller-web-intake.md`.
 
 A landing-page enquiry and an app application are the same merchant at two depths of one funnel. `0111`
 put enquiries in a parallel `sellers.seller_leads` table with its own lifecycle, admin queue and portal
@@ -3432,13 +3431,13 @@ drop table sellers.seller_leads;
   `media.Repo.Claim`.
 - **At least one picture, at most five**, on both surfaces (landing page and app). The gateway enforces
   it for a web enquiry and per vendor for an application.
-- **Abuse:** unchanged from `0111` — `ip_hash` is a 64-bit hex prefix of the submitter IP (never
-  plaintext), the per-IP daily counter lives in Valkey
-  (`faazio:v1:sellers:lead:{ipHash}:{yyyymmdd}`, 5/day, fail-open), and the anonymous write has no
+- **Abuse:** `ip_hash` is a 64-bit hex prefix of the submitter IP (never plaintext), and the per-IP
+  daily counter for `POST /public/sellers` lives in Valkey
+  (`faazio:v1:sellers:apply:{ipHash}:{yyyymmdd}`, 5/day, fail-open). The anonymous write has no
   `admins.audit_logs` row because that table's `actor_role` check only accepts seller/admin roles.
-- **District resolution:** unchanged — `districtPlaceId` first (`0127`), then `districtCode`, then
-  `districtName`; an unknown explicit code is `400 unknown_district`; the landing page resolves the
-  codes client-side via the public `GET /seller-inquiries/districts`.
+- **District resolution:** the landing page resolves codes client-side via the public
+  `GET /public/geo/states` and `GET /public/geo/districts` masters; the gateway still rejects an
+  unknown or state-mismatched code (`400 unknown_district` / `400 bad_request`).
 - **Reproducible:** additive and re-runnable except the final `drop table`, which is `if exists` and
   guarded by the carry-over insert above it.
 

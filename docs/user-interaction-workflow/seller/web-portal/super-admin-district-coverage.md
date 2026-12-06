@@ -109,11 +109,10 @@ per-district drill-down `/admin/super/districts/[code]`
   `docs/user-interaction-workflow/KNOWN_GAPS.md`. The mobile pickers read the live
   `GET /geo/districts` through `GatewayClient`; the fixture is only the offline shell.
 - The 42 legacy 3-char codes (`TNA`, `PY0`…) are frozen forever — they are FK targets. New districts
-  use `STATE+NN` codes and carry a `google_place_id` so lead intake can resolve them.
+  use `STATE+NN` codes and carry a `google_place_id` so seller-application intake can resolve them.
 
 ## Linked docs
 
 - `docs/architecture/db-schema.md` §12.42, §12.48 (soft delete + 7-day trash)
 - `docs/architecture/monolith-breakdown.md` §1 (districts row) + §4 (district codes)
 - `docs/architecture/web-portal.md` (super-admin route table)
-- [`../onboarding/seller-inquiry-queue.md`](../onboarding/seller-inquiry-queue.md) (leads resolve against this master)

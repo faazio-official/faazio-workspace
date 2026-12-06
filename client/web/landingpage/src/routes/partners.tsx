@@ -94,7 +94,7 @@ function Partners() {
                 </p>
                 <div className="action-row" style={{ marginTop: 4 }}>
                   <a href="/sell-with-us" className="btn btn-primary">
-                    Start the seller enquiry
+                    Start your application
                     <ArrowRight aria-hidden="true" />
                   </a>
                   <a href="/help-centre" className="btn btn-ghost btn-sm">

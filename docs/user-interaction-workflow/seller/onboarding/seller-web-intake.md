@@ -1,80 +1,64 @@
-# Seller web intake — landing-page "Sell with us" application (2-step port)
+# Seller web intake — landing-page "Sell on Faazio" application
 
 **App / route:** landing page `/sell-with-us` (`client/web/landingpage/src/routes/sell-with-us.tsx`)
-**Status:** Shipped. The page now runs the **same 2-step, OTP-gated registration as the customer app**
-(`seller-registration.md`), filed as a full KYC application with `source = 'web'`. The old anonymous
-enquiry form and the `POST /seller-inquiries` intake it used are retired (the queue pages were
-removed from the portal nav; the legacy route files were deleted from the gateway, and the portal's
-`/admin/*/seller-inquiries` pages are deprecated and unreachable from navigation).
+**Status:** Shipped. Public two-step application submitted directly to `POST /public/sellers` with
+`source = 'web'`; no Firebase, OTP, bearer token, client fixture or fallback.
 **Trigger:** the "Sell with us" link in the landing-page header/footer, or the seller CTA on
 `/partners`.
 
 ## Steps
 
-1. **Verify your number (Firebase OTP).** `PhoneGate`
-   (`src/components/sell-with-us/phone-gate.tsx`) collects the mobile number, shows the `+91` prefix,
-   and sends a real SMS through Firebase `signInWithPhoneNumber` with an invisible `RecaptchaVerifier`
-   (`firebaseAuth` is built lazily in `src/lib/firebase.ts` from
-   `VITE_FIREBASE_API_KEY / AUTH_DOMAIN / PROJECT_ID / APP_ID / MESSAGING_SENDER_ID`). There is **no
-   bypass**: without a verified Firebase identity the rest of the flow does not exist, and with no
-   Firebase config the gate says verification is unavailable instead of faking a send. Recognised
-   failure codes get their own copy (invalid number, too many attempts, wrong/expired code, quota).
-2. **Step 1 — account** (`StepAccount`, `src/components/sell-with-us/step-account.tsx`): owner name,
-   owner mobile, contact email, PAN (required, `^[A-Z]{5}[0-9]{4}[A-Z]$`), optional GSTIN, then the
-   payout block — beneficiary, bank name, account number (6–20 digits), IFSC (11 chars) — and a
-   **bank passbook** upload. `validateAccount` (`src/lib/seller-registration.ts`) is the mobile
-   step-1 port; the passbook goes through the 3-step private upload below.
-3. **Step 2 — shop** (`StepShop`, `src/components/sell-with-us/step-shop.tsx`): shop name, shop
-   phone, app (MART/FOOD/PHARMA), category and sub-category from the live taxonomy
-   (`GET /categories`), shop address, the **map pin** (`MapLocationPicker` — search, drag or
-   current-location; `administrative_area_level_3` is the district), the app-matched licence
-   (drug licence for PHARMA, FSSAI for FOOD, optional certificate for MART) with its document, and
-   **shop photos** (≥1, ≤5) via `ShopPhotosField`.
-4. **Submit.** `seller-registration.tsx` resolves the pin to a Faazio state + district
-   (`GET /geo/states` → `GET /geo/districts/{state}`), picks the lowest-commission contract tier from
-   `GET /contract-tiers` when the background load has not set one, and calls
-   `submitSellerApplication` → **`POST /sellers`** with the Firebase ID token and
-   `source: 'web'`, `otpVerified: true`. An existing application (`GET /sellers/me`) is shown as a
-   status banner instead of a second form; a 401/`otp_unverified` sends the visitor back to the OTP
-   gate with their answers kept.
+1. **Business & shop details** (`StepBusiness`,
+   `src/components/sell-with-us/step-business.tsx`): owner name, business address, 10-digit owner
+   mobile, contact email and a shop card. The shop card selects FA MART / Food / Pharma, shop name,
+   10-digit shop phone, address and map pin, an active root category plus an active direct-child
+   sub-category from the live taxonomy, and one to five shop photos.
+2. **KYC, bank & agreement** (`StepPayout`,
+   `src/components/sell-with-us/step-payout.tsx`): PAN (`^[A-Z]{5}[0-9]{4}[A-Z]$`), optional GSTIN,
+   state and district from the public geo masters, the vertical licence (FSSAI for Food, drug licence
+   for Pharma, optional registration certificate for Mart) with its private upload, payout beneficiary
+   / bank / account number (6–20 digits) / IFSC and the mandatory passbook image. The applicant then
+   selects the live contract tier and accepts the Terms, Seller / Partner Agreement and content
+   permission.
+3. **Submit.** One `POST /public/sellers` carrying the full `createSellerRequest` shape (one shop in
+   `vendors[]`), `source: 'web'` and `otpVerified: false`. The gateway ignores the OTP flag on the
+   public route, runs the same field/identifier/compliance/tier/clickwrap gates as the app, and writes
+   `sellers.sellers.user_id = NULL`.
 
-### Uploads (real endpoints, no stubs)
+### Uploads
 
-- **Documents** (passbook, licence) — `DocumentField`: `POST /media/upload-url` (auth required) →
-  `PUT` the bytes to the presigned R2 URL → `POST /media/confirm`. Only the returned key + assetId
-  travel with the application.
-- **Shop photos** — `ShopPhotosField`: downscaled on a canvas to ≤1600px and re-encoded JPEG (EXIF/GPS
-  dropped client-side), then `POST /media/avif` (public by design; IP rate-limited) which re-encodes
-  AVIF from pixels and returns `{assetId, key, url}` as an unclaimed DRAFT the create call claims.
+- **Private KYC documents** (passbook and the vertical licence) — `DocumentField` posts raw image
+  bytes to `POST /public/media/kyc`. The gateway rate-limits per IP, writes a `PRIVATE` `KYC` asset to
+  the private R2 bucket under a generated applicant owner id, and returns only `{ assetId, key }`; no
+  read URL is exposed. Those values travel with the application.
+- **Shop photos** — `ShopPhotosField` downsizes to ≤1600px, re-encodes JPEG to remove EXIF/GPS, and
+  posts the bytes to `/media/avif`. The returned AVIF asset IDs are claimed by the seller application.
 
-## API / DB touched
+### Public data reads
 
-- `POST /sellers` (`server/gateway/internal/sellers/handler.go`, `auth.Require`): `Source` defaults
-  to `app`, anything other than `app|web` is a `400 bad_request`, and it is persisted through
-  `Repo.CreateExtended` (which no longer overwrites a supplied source).
-- `POST /seller-inquiries` and its admin queue routes are **removed** from the gateway (handlers,
-  throttle entry, `enquiries.*` authz grants); `seller_leads` was already merged by migration `0129`.
+- Contract tiers: `GET /public/sellers/contract-tiers`.
+- State and district masters: `GET /public/geo/states` and `/public/geo/districts` (optional `?state=`).
+- Categories/subcategories: `GET /public/categories?app=…&top_level=true` and the same route with
+  `parent_id=…`. This is the existing public taxonomy; no fixture or fallback taxonomy is used.
 
 ## Success / error / empty
 
-- **Success:** "Application received" with the `sellerId` reference; the partner team reviews it in
-  the portal Sellers list, where it carries the **Landing Page** source badge.
-- **Error:** field-level validation copy mirrors the mobile app; gateway errors surface their real
-  message (`GatewayError`); upload failures keep the previous document and report the reason.
-- **Empty:** no Firebase config → an honest "verification unavailable" state, nothing submitted.
+- **Success:** "Application received" with the seller ID reference; the portal Sellers list shows
+  the **Landing Page** source badge.
+- **Error:** field-level checks identify missing or malformed details; gateway failures and failed
+  uploads are reported inline, with no fake success state.
+- **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.
 
 ## Verify
 
 ```bash
-cd client/web/landingpage && npx tsc --noEmit && npx vitest run   # wire contract + step tests
-cd server/gateway && go build ./... && go test -count=1 ./internal/sellers/
+cd client/web/landingpage && npm run typecheck && npm run build
 ```
 
-`src/lib/inquiries.test.ts` reads the Go `createSellerRequest` / `vendorApplication` structs from
-`handler.go` and fails if the payload this page builds drifts from the wire contract.
+The public endpoint aliases and KYC upload route are the gateway contract for this flow.
 
 ## Linked docs
 
-- [`seller-registration.md`](./seller-registration.md) — the mobile application this page now matches.
+- [`seller-registration.md`](./seller-registration.md) — the separate customer-app application.
 - [`index.md`](./index.md) — the onboarding domain index.
-- `docs/architecture/db-schema.md` §12.41, `monolith-breakdown.md` §1 (sellers row).
+- `docs/FAAZIO_USER_FLOW_GUIDE.md` — landing page application flow and control inventory.

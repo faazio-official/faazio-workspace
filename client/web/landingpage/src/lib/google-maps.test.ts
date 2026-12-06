@@ -291,7 +291,7 @@ describe("reverseGeocode", () => {
       throwDistrict: true,
     });
     const part = await reverseGeocode(api, at);
-    // The address still stands so the enquiry keeps its name fallback.
+    // The address still stands so the application keeps its name fallback.
     expect(part.districtName).toBe("Karaikal");
     expect(part.districtPlaceId).toBe("");
   });

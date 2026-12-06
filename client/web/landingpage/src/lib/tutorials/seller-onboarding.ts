@@ -2,14 +2,13 @@
  * Seller onboarding walkthrough script.
  *
  * This is the single source of truth for chapter 1 of the `/help-centre` page.
- * The steps mirror the real application in the customer app — see
- * `docs/user-interaction-workflow/seller/onboarding/` and
- * `client/mobile/src/features/seller-onboarding/SellerRegistrationScreen.tsx`.
- * That screen is ONE scrolling form (Part 1 business account, Part 2 your
+ * The steps illustrate the customer-app application; the landing-page form is
+ * documented separately in `docs/user-interaction-workflow/seller/onboarding/`.
+ * The mobile screen is ONE scrolling form (Part 1 business account, Part 2 your
  * shops), not a set of separate screens, so the walkthrough keeps the same
  * screen mounted and moves through its real sections in document order:
- * My Account → business identity → KYC + payout → contract & terms → digital
- * signature → your shops → submit → Pending review.
+ * My Account → business identity → KYC + payout → contract → shops → submit →
+ * Pending review.
  *
  * Labels are copied (not imported) because the landing page is a separate
  * deploy and must not depend on `@data/*`.
@@ -39,15 +38,13 @@ export type SellerTourStep = {
 
 /**
  * One status line shared with `/partners` so the two pages cannot disagree.
- * The application lives in the mobile app; the landing page is a preview.
  */
 export const SELLER_ONBOARDING_STATUS =
-  "Starting in Karaikal. Applications open in the Faazio app when partner onboarding launches.";
+  "Apply on this page in two steps. The partner team reviews your application.";
 
 /**
- * The whole application in document order, exactly as `SellerRegistrationScreen`
- * lays it out: entry → business identity → payout → contract → signature →
- * shops → submit → the Pending-review state the screen swaps to.
+ * The mobile application walkthrough in document order: entry → business identity
+ * → payout → contract and signature → shops → submit → Pending review.
  */
 export const SELLER_TOUR_STEPS: readonly SellerTourStep[] = [
   {
@@ -102,7 +99,7 @@ export const SELLER_TOUR_STEPS: readonly SellerTourStep[] = [
     control: "Send OTP",
     title: "Verify your phone — the digital signature",
     detail:
-      "A one-time code sent by Firebase signs the application. Editing the phone number invalidates the code.",
+      "A one-time code sent by Firebase verifies the mobile applicant before the application is submitted.",
     holdMs: 2200,
   },
   {
@@ -124,7 +121,7 @@ export const SELLER_TOUR_STEPS: readonly SellerTourStep[] = [
     control: "Submit for review",
     title: "Submit for review",
     detail:
-      "Submit unlocks only when the OTP, passbook, tier, agreements and each shop's details and photos are complete.",
+      "Submit follows phone verification once the passbook, tier, agreements and each shop's details and photos are complete.",
     holdMs: 2000,
   },
   {

@@ -1,24 +1,16 @@
 import { useRef, useState } from "react";
 import { HiOutlineArrowUpTray, HiOutlineCheckCircle, HiOutlineTrash } from "react-icons/hi2";
-import { GatewayError, uploadSellerDocument, type UploadedDocument } from "@/lib/gateway-client";
+import { GatewayError, uploadKycDocument, type UploadedDocument } from "@/lib/gateway-client";
 
-/**
- * One private KYC document (passbook page, licence copy).
- *
- * The file is uploaded the moment it is picked — `POST /media/upload-url` → PUT to the presigned R2
- * URL → `POST /media/confirm` — and the form only ever carries the resulting key, exactly like the
- * mobile flow. A failed upload keeps the previous document and reports the real reason.
- */
+const MAX_BYTES = 8 * 1024 * 1024;
+
 export function DocumentField({
   id,
   label,
   hint,
-  accept = "image/jpeg,image/png,image/webp,application/pdf",
+  accept = "image/jpeg,image/png,image/webp",
   value,
   onChange,
-  getToken,
-  ownerId,
-  error,
 }: {
   id: string;
   label: string;
@@ -26,10 +18,6 @@ export function DocumentField({
   accept?: string;
   value: UploadedDocument | null;
   onChange: (next: UploadedDocument | null) => void;
-  /** Fresh ID token at the moment of upload (they expire after an hour). */
-  getToken: () => Promise<string>;
-  ownerId: string;
-  error?: string | undefined;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -38,17 +26,25 @@ export function DocumentField({
 
   async function pick(file: File | undefined) {
     if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setUploadError("Use a JPG, PNG or WebP image of the document.");
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      setUploadError("The document must be 8 MB or smaller.");
+      return;
+    }
     setUploadError("");
     setBusy(true);
     try {
-      const uploaded = await uploadSellerDocument(await getToken(), file, ownerId);
+      const uploaded = await uploadKycDocument(file);
       onChange(uploaded);
       setName(file.name);
     } catch (err) {
       setUploadError(
         err instanceof GatewayError
           ? err.message
-          : "That file could not be uploaded. Check your connection and try again.",
+          : "The document could not be uploaded. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
@@ -63,12 +59,12 @@ export function DocumentField({
           <>
             <span className="sell-upload-state">
               <HiOutlineCheckCircle aria-hidden="true" />
-              <span>{name || "Uploaded"}</span>
+              <span>{name || "Uploaded securely"}</span>
             </span>
             <button
               type="button"
               className="sell-upload-remove"
-              aria-label={`Remove the ${label.toLowerCase()}`}
+              aria-label={`Remove ${label.toLowerCase()}`}
               onClick={() => {
                 onChange(null);
                 setName("");
@@ -85,7 +81,7 @@ export function DocumentField({
             onClick={() => inputRef.current?.click()}
           >
             <HiOutlineArrowUpTray aria-hidden="true" />
-            {busy ? "Uploading…" : "Choose a file"}
+            {busy ? "Uploading…" : "Choose document"}
           </button>
         )}
         <input
@@ -103,7 +99,6 @@ export function DocumentField({
         />
       </div>
       {hint ? <p className="field-hint">{hint}</p> : null}
-      {error ? <p className="field-error">{error}</p> : null}
       {uploadError ? (
         <p className="field-error" role="alert">
           {uploadError}

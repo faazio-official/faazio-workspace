@@ -53,6 +53,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/geo/districts", h.districts)
 		g.Post("/geo/district-verticals/view", h.recordVerticalView)
 	})
+	// Public read-only picker data for the anonymous landing-page application (state the state filter
+	// is still applied; only the district list is exposed).
+	r.Get("/public/geo/districts", h.districts)
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/districts", h.adminList)

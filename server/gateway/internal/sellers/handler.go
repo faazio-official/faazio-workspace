@@ -158,6 +158,9 @@ func (h *Handler) withPhotoURLsList(items []Seller) []Seller {
 func (h *Handler) Register(r chi.Router) {
 	// Onboarding: any authenticated applicant can create a PENDING_REVIEW seller.
 	r.With(auth.Require).Post("/sellers", h.create)
+	// Public landing-page onboarding. Anonymous visitors submit the same KYC-complete application as
+	// the app; the handler runs the full validation and writes user_id NULL with source 'web'.
+	r.Post("/public/sellers", h.createPublic)
 	// The applicant's own status. auth.Require (not RequireRole) is intentional: a shopper is
 	// authenticated via Firebase but has no SELLER role until an admin activates the account.
 	r.With(auth.Require).Get("/sellers/me", h.me)
@@ -166,8 +169,9 @@ func (h *Handler) Register(r chi.Router) {
 	r.With(auth.Require).Get("/sellers/me/document-requests", h.myDocumentRequests)
 	r.With(auth.Require).Post("/sellers/me/document-requests/{requestId}/fulfill", h.fulfillDocumentRequest)
 	// Server-owned contract tiers/rate cards. Read by the applicant before accepting the agreement;
-	// never hardcoded on the client.
+	// never hardcoded on the client. Public alias for the anonymous landing form.
 	r.With(auth.Require).Get("/sellers/contract-tiers", h.listContractTiers)
+	r.Get("/public/sellers/contract-tiers", h.listContractTiers)
 
 	// Seller-scoped reads/writes + admin moderation. Admin-only actions re-check the role and the
 	// state scope inside the handler so a seller can never moderate their own application.
@@ -438,7 +442,57 @@ type createSellerRequest struct {
 	Source string `json:"source"`
 }
 
+const (
+	// maxPublicSellerApplicationsPerIPPerDay caps anonymous application writes (a merchant retrying a
+	// fix needs a few; a script needs to be stopped). Cache errors fail open.
+	maxPublicSellerApplicationsPerIPPerDay = 5
+)
+
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	h.createApplication(w, r, false)
+}
+
+// validPublicPhone accepts the formats the public form normalises to: 10 Indian national digits or
+// an E.164 value. It never rewrites the number; it only rejects an unusable contact.
+func validPublicPhone(value string) bool {
+	raw := strings.TrimSpace(value)
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, raw)
+	if strings.HasPrefix(raw, "+") {
+		return len(digits) >= 10 && len(digits) <= 15
+	}
+	if len(digits) == 10 && digits[0] >= '6' && digits[0] <= '9' {
+		return true
+	}
+	return len(digits) == 12 && strings.HasPrefix(digits, "91")
+}
+
+// createPublic accepts the landing-page application with no user JWT and no OTP signature. It runs the
+// same field, identifier, compliance, rate-card and clickwrap gates, then persists with a NULL user_id
+// and source 'web'. The row is a normal PENDING_REVIEW application the Super Admin queue reviews.
+func (h *Handler) createPublic(w http.ResponseWriter, r *http.Request) {
+	if !h.allowPublicApplication(r) {
+		httpx.Fail(w, http.StatusTooManyRequests, "rate_limited", "too many applications from this connection today")
+		return
+	}
+	h.createApplication(w, r, true)
+}
+
+func (h *Handler) allowPublicApplication(r *http.Request) bool {
+	if h.cache == nil {
+		return true
+	}
+	ipHash := shortHash(clientIP(r))
+	day := time.Now().UTC().Format("20060102")
+	n, err := h.cache.Incr(r.Context(), cache.SellerApplicationRate(ipHash, day), cache.TTLPublicSellerRate)
+	return err != nil || n <= maxPublicSellerApplicationsPerIPPerDay
+}
+
+func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, public bool) {
 	var req createSellerRequest
 	if err := httpx.Decode(r, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
@@ -447,25 +501,37 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	// An account that already exists and is ACTIVE or PENDING_REVIEW is not filing a new account: it is
 	// adding a shop for another Mart category (0192). Its KYC and bank were reviewed with the account,
 	// so the account-level re-submission fields below are not required again — only the shop is written.
-	accountID := auth.UserID(r.Context())
-	existing, hasAccount, acctErr := h.repo.GetByUserID(r.Context(), accountID)
-	if acctErr != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
-		return
+	// A public application has no account identity to match, so it always creates a fresh account.
+	accountID := ""
+	existing := Seller{}
+	hasAccount := false
+	addShopOnly := false
+	if !public {
+		accountID = auth.UserID(r.Context())
+		var acctErr error
+		existing, hasAccount, acctErr = h.repo.GetByUserID(r.Context(), accountID)
+		if acctErr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+			return
+		}
+		addShopOnly = hasAccount && (existing.Status == "ACTIVE" || existing.Status == "PENDING_REVIEW")
 	}
-	addShopOnly := hasAccount && (existing.Status == "ACTIVE" || existing.Status == "PENDING_REVIEW")
 	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
 	req.DistrictCode = geo.Normalise(req.DistrictCode)
 	req.GSTIN = strings.ToUpper(strings.TrimSpace(req.GSTIN))
 	req.PAN = strings.ToUpper(strings.TrimSpace(req.PAN))
 	req.ContactEmail = strings.TrimSpace(req.ContactEmail)
 	req.Source = strings.TrimSpace(req.Source)
-	if req.Source == "" {
-		req.Source = "app"
-	}
-	if req.Source != "app" && req.Source != "web" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "source must be app or web")
-		return
+	if public {
+		req.Source = "web"
+	} else {
+		if req.Source == "" {
+			req.Source = "app"
+		}
+		if req.Source != "app" && req.Source != "web" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "source must be app or web")
+			return
+		}
 	}
 
 	if strings.TrimSpace(req.OwnerName) == "" {
@@ -509,6 +575,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		v.BankAccountNumber = strings.TrimSpace(v.BankAccountNumber)
 		v.BankIFSC = strings.ToUpper(strings.TrimSpace(v.BankIFSC))
 		v.BankBeneficiary = strings.TrimSpace(v.BankBeneficiary)
+		v.Phone = strings.TrimSpace(v.Phone)
+		v.Address = strings.TrimSpace(v.Address)
 		v.OpenTime = strings.TrimSpace(v.OpenTime)
 		v.CloseTime = strings.TrimSpace(v.CloseTime)
 		if v.OpenTime == "" {
@@ -653,17 +721,38 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "shop location is invalid")
 		return
 	}
-	if !req.OTPVerified {
-		httpx.Fail(w, http.StatusBadRequest, "otp_required", "OTP verification is required before submission")
-		return
-	}
-	if !auth.OTPSigned(r.Context(), req.ContactPhone) {
-		httpx.Fail(w, http.StatusUnauthorized, "otp_unverified", "a Firebase ID token for this phone is required")
-		return
+	if !public {
+		if !req.OTPVerified {
+			httpx.Fail(w, http.StatusBadRequest, "otp_required", "OTP verification is required before submission")
+			return
+		}
+		if !auth.OTPSigned(r.Context(), req.ContactPhone) {
+			httpx.Fail(w, http.StatusUnauthorized, "otp_unverified", "a Firebase ID token for this phone is required")
+			return
+		}
+	} else {
+		if !validPublicPhone(req.ContactPhone) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "a valid 10-digit contact number is required")
+			return
+		}
+		for _, v := range req.Vendors {
+			if !validPublicPhone(v.Phone) {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "each shop needs a valid 10-digit phone number")
+				return
+			}
+		}
 	}
 	// GSTIN is optional for onboarding (small/unregistered shops); PAN + email remain required.
 	if req.PAN == "" || !strings.Contains(req.ContactEmail, "@") {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "pan and contact email are required")
+		return
+	}
+	if !panPattern.MatchString(req.PAN) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "PAN must be 10 characters (e.g. ABCDE1234F)")
+		return
+	}
+	if req.GSTIN != "" && len(req.GSTIN) != 15 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "GSTIN must be 15 characters when provided")
 		return
 	}
 	// Clickwrap: every agreement must be explicitly accepted. The timestamp/IP/account audit is

@@ -163,8 +163,9 @@ unreachable (the shape changed), which is intended: they were unscoped results.
 | Ad slots (partner) | 300 s | **never** | ad status/stat write |
 | Live ads (anon `GET /ads/live?slot=&district=`) — key `faazio:v1:ads:live:{placement}:{district}` (`0165`) | 600 s | — | campaign status write (pause/resume/end) purges the whole `faazio:v1:ads:live:` prefix so every district permutation refreshes; the DB read additionally drops closed/out-of-stock/exhausted items and applies district targeting |
 | Ad impression burst guard (`faazio:v1:ads:seen:{userId}:{slotId}`, `POST /ads/events`) | 300 s (`NX EX`) | **never** | auto-expire. The **durable** dedupe is now `ads.ad_views` (1 per subject/slot/IST-day) and `ads.ad_clicks` (1 billable per subject/order/product/IST-day), so the cache lock only trims redundant writes |
-| Public seller-inquiry rate counter (`faazio:v1:sellers:lead:{ipHash}:{yyyymmdd}`, `POST /seller-inquiries`) | 86400 s (`INCR`+`EXPIRE`) | **never** | auto-expire (≤5 landing-page enquiries per IP per UTC day; the key holds a 64-bit IP hash, never the address; fail-open when Valkey is off) |
-| Public AVIF upload rate counter (`faazio:v1:media:avif:{ipHash}:{yyyymmdd}`, `POST /media/avif`) | 86400 s (`INCR`+`EXPIRE`) | **never** | auto-expire (≤30 uploads per IP per UTC day — one enquiry needs ≤5 shop photos plus retries; the key holds a 64-bit IP hash, never the address; fail-open when Valkey is off) |
+| Public seller-application rate counter (`faazio:v1:sellers:apply:{ipHash}:{yyyymmdd}`, `POST /public/sellers`) | 86400 s (`INCR`+`EXPIRE`) | **never** | auto-expire (≤5 anonymous applications per IP per UTC day; the key holds a 64-bit IP hash, never the address; fail-open when Valkey is off) |
+| Public KYC-upload rate counter (`faazio:v1:media:kyc-public:{ipHash}:{yyyymmdd}`, `POST /public/media/kyc`) | 86400 s (`INCR`+`EXPIRE`) | **never** | auto-expire (≤40 anonymous private document uploads per IP per UTC day; hash-only; fail-open on a cache error) |
+| Public AVIF upload rate counter (`faazio:v1:media:avif:{ipHash}:{yyyymmdd}`, `POST /media/avif`) | 86400 s (`INCR`+`EXPIRE`) | **never** | auto-expire (≤30 uploads per IP per UTC day — one application needs ≤5 shop photos plus retries; the key holds a 64-bit IP hash, never the address; fail-open when Valkey is off) |
 | Manual payout cycles (per seller, `faazio:v1:settlement:{sellerId}:{cycle}`) — `internal/payouts` ledger reads via `cache.Settlement` | 600 s | **never** | payout write (mark-paid) |
 | Idempotency locks (checkout) | 300 s | — | auto-expire |
 | Auth subject → app user_id | 3600 s (1 h) | — | delete on profile merge (mapping is otherwise immutable) |
@@ -323,11 +324,10 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
 - **Payments / order PII** — never at the edge; only short-lived auth-scoped Valkey keys.
 - **Seller records (`0015`)** — carry PII (phone/address) and are role-scoped, so `internal/sellers`
   reads bypass the cache entirely (no `faazio:v1:sellers:*` key exists).
-- **Seller enquiries (`sellers.sellers` rows with `status = 'INQUIRY'`, `0129`)** — a web enquiry is a
-  seller row and carries contact phone/email, so the row itself is never cached — including the admin
-  queue read (`GET /seller-inquiries`) and its stage/status writes. The only Valkey keys in this
-  namespace are the per-IP daily counters (TTL matrix §5) for the enquiry and the AVIF ingest, which
-  hold an IP hash and no enquiry content.
+- **Public seller applications** — a landing-page application is a `sellers.sellers` row and carries
+  contact phone/email, so neither the row nor any application read is cached. The only Valkey keys in
+  this namespace are the per-IP daily counters (TTL matrix §5) for `POST /public/sellers`,
+  `POST /public/media/kyc` and the AVIF ingest, which hold an IP hash and no application content.
 - **District-admin roster + credential writes (`0036`)** — roster rows carry email/phone PII and portal
   users carry credentials; the unified `POST /district-admins` never reads/writes a cache key (same rule
   as seller PII). The roster is a portal-only read with no cache.

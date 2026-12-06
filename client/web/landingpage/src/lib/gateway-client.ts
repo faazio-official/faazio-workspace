@@ -1,12 +1,5 @@
 import { gatewayUrl } from "./config";
 
-/**
- * Browser client for the Faazio Gateway's seller-registration surface.
- *
- * Every call goes to the real Go gateway: phone sign-in produces a Firebase ID token which is sent
- * as the bearer, and the gateway verifies it (auth.Middleware) before answering `/sellers/*`.
- */
-
 export interface GatewayErrorBody {
   code?: string;
   message?: string;
@@ -29,27 +22,21 @@ async function readError(res: Response): Promise<GatewayError> {
   try {
     body = (await res.json()) as GatewayErrorBody;
   } catch {
-    // Non-JSON error bodies (edge/proxy pages) keep the status as the message.
+    // Non-JSON error bodies keep the status as the message.
   }
   const code = body.code ?? `http_${res.status}`;
   return new GatewayError(res.status, code, body.message ?? `Request failed (${res.status}).`);
 }
 
-export interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH";
-  body?: unknown;
-  token?: string;
-  signal?: AbortSignal;
-}
-
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  if (options.token) headers["Authorization"] = `Bearer ${options.token}`;
-  const init: RequestInit = { method: options.method ?? "GET", headers };
-  if (options.body !== undefined) init.body = JSON.stringify(options.body);
-  if (options.signal) init.signal = options.signal;
-  const res = await fetch(`${gatewayUrl()}${path}`, init);
+  if (init?.body !== undefined && typeof init.body === "string") {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(`${gatewayUrl()}${path}`, {
+    ...init,
+    headers: { ...headers, ...init?.headers },
+  });
   if (!res.ok) throw await readError(res);
   return (await res.json()) as T;
 }
@@ -60,15 +47,6 @@ export interface SellerApplication {
   source?: string;
   ownerName?: string;
   shopName?: string;
-  shops?: { app: string; name: string }[];
-}
-
-export interface DocumentRequest {
-  id: string;
-  kind: string;
-  status: string;
-  note?: string;
-  createdAt?: string;
 }
 
 export interface StateRow {
@@ -97,12 +75,9 @@ export interface ContractTier {
   name: string;
   description: string;
   commissionPct: number;
-}
-
-export interface UploadTicket {
-  assetId: string;
-  key: string;
-  uploadUrl: string;
+  settlementDays: number;
+  settlementTerms: string;
+  rateCardVersion: string;
 }
 
 export interface UploadedDocument {
@@ -124,7 +99,7 @@ export interface SellerApplicationInput {
   contactPhone: string;
   contactEmail: string;
   stateCode: string;
-  districtCode?: string;
+  districtCode: string;
   latitude?: number;
   longitude?: number;
   otpVerified: boolean;
@@ -159,84 +134,47 @@ export interface SellerApplicationInput {
   ipLicenseGranted: boolean;
 }
 
-/** GET /sellers/me — 404 means "no application yet"; anything else is a real failure. */
-export async function fetchMyApplication(token: string): Promise<SellerApplication | null> {
-  try {
-    return await request<SellerApplication>("/sellers/me", { token });
-  } catch (err) {
-    if (err instanceof GatewayError && err.status === 404) return null;
-    throw err;
-  }
-}
-
-/** GET /sellers/me/document-requests — admin-requested re-uploads, shown above the form. */
-export function fetchDocumentRequests(token: string): Promise<DocumentRequest[]> {
-  return request<DocumentRequest[]>("/sellers/me/document-requests", { token });
-}
-
-/** GET /geo/states — the active state/UT master. */
 export function fetchStates(): Promise<StateRow[]> {
-  return request<StateRow[]>("/geo/states");
+  return request<StateRow[]>("/public/geo/states");
 }
 
-/** GET /geo/districts?state=XX — active districts for a state, the picker projection. */
-export function fetchDistricts(stateCode: string): Promise<DistrictRow[]> {
-  return request<DistrictRow[]>(`/geo/districts?state=${encodeURIComponent(stateCode)}`);
+export function fetchDistricts(stateCode?: string): Promise<DistrictRow[]> {
+  const params = stateCode ? `?state=${encodeURIComponent(stateCode)}` : "";
+  return request<DistrictRow[]>(`/public/geo/districts${params}`);
 }
 
-/** GET /sellers/contract-tiers — the server-owned rate card. */
 export function fetchContractTiers(): Promise<ContractTier[]> {
-  return request<ContractTier[]>("/sellers/contract-tiers");
+  return request<ContractTier[]>("/public/sellers/contract-tiers");
 }
 
-/** GET /categories?app=… — the admin-owned category tree (top level or one parent's children). */
-export function fetchCategories(app: string, parentId?: string): Promise<Category[]> {
+export function fetchCategories(
+  app: string,
+  parentId?: string,
+  signal?: AbortSignal,
+): Promise<Category[]> {
   const params = new URLSearchParams({ app });
   if (parentId) params.set("parent_id", parentId);
   else params.set("top_level", "true");
-  return request<Category[]>(`/categories?${params.toString()}`);
+  return request<Category[]>(
+    `/public/categories?${params.toString()}`,
+    signal ? { signal } : undefined,
+  );
 }
 
-/**
- * POST /media/upload-url → PUT the bytes to the presigned R2 URL → POST /media/confirm.
- * Mirrors the mobile app's uploadSellerDocument; the ticket is minted against the Firebase uid.
- */
-export async function uploadSellerDocument(
-  token: string,
-  file: File,
-  ownerId: string,
-): Promise<UploadedDocument> {
-  const ticket = await request<UploadTicket>("/media/upload-url", {
+export async function uploadKycDocument(file: File): Promise<UploadedDocument> {
+  const res = await fetch(`${gatewayUrl()}/public/media/kyc`, {
     method: "POST",
-    token,
-    body: {
-      kind: "PRIVATE",
-      ownerType: "KYC",
-      ownerId,
-      mime: file.type || "application/octet-stream",
-      bytes: file.size,
-    },
-  });
-  const put = await fetch(ticket.uploadUrl, {
-    method: "PUT",
-    body: file,
     headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
   });
-  if (!put.ok) {
-    throw new GatewayError(put.status, "document_upload_failed", "could not upload the document to storage");
+  if (!res.ok) throw await readError(res);
+  const body = (await res.json()) as { key?: string; assetId?: string };
+  if (!body.key || !body.assetId) {
+    throw new GatewayError(502, "bad_response", "The document upload returned no file reference.");
   }
-  await request<unknown>("/media/confirm", {
-    method: "POST",
-    token,
-    body: { assetId: ticket.assetId, ownerType: "KYC", ownerId },
-  });
-  return { key: ticket.key, assetId: ticket.assetId };
+  return { key: body.key, assetId: body.assetId };
 }
 
-/**
- * POST /media/avif — the server converts and stores a PUBLIC shop-front draft; the seller create
- * call claims the asset ids. Public by design, rate-limited per IP.
- */
 export async function uploadShopPhoto(file: File): Promise<ShopPhoto> {
   const res = await fetch(`${gatewayUrl()}/media/avif`, {
     method: "POST",
@@ -247,14 +185,9 @@ export async function uploadShopPhoto(file: File): Promise<ShopPhoto> {
   return (await res.json()) as ShopPhoto;
 }
 
-/** POST /sellers — the 2-step application, authenticated by the phone-verified Firebase token. */
-export function submitSellerApplication(
-  token: string,
-  input: SellerApplicationInput,
-): Promise<SellerApplication> {
-  return request<SellerApplication>("/sellers", {
+export function submitSellerApplication(input: SellerApplicationInput): Promise<SellerApplication> {
+  return request<SellerApplication>("/public/sellers", {
     method: "POST",
-    token,
-    body: input,
+    body: JSON.stringify(input),
   });
 }

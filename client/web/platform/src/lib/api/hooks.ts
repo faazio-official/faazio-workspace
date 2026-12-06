@@ -19,7 +19,6 @@ import type {
   OrderRecord,
   OrderStatus,
   ProductRecord,
-  InquiryStage,
   Role,
   SellerRecord,
   SellerStatus,
@@ -257,52 +256,6 @@ export function useStores(filter: { sellerId?: string | undefined; stateCode?: s
   const stores = usePortalStore((s) => s.stores);
   const key = JSON.stringify(filter);
   return useMemo(() => api.listStores(filter), [stores, key]);
-}
-
-/**
- * Live enquiry-queue read (`GET /seller-inquiries`). Fetched on demand rather than hydrated into the
- * store: enquiries are PII and change as admins work them, so a stale store copy would be worse than
- * a request. `version` lets a caller force a refresh after a mutation.
- */
-export function useSellerInquiries(
-  filter: {
-    stage?: InquiryStage | "ALL" | undefined;
-    assigned?: "me" | "unassigned" | undefined;
-    query?: string | undefined;
-    districtCode?: string | undefined;
-  } = {},
-  version = 0,
-): { inquiries: SellerRecord[]; loading: boolean } {
-  const [inquiries, setInquiries] = useState<SellerRecord[]>([]);
-  const [loading, setLoading] = useState(false);
-  const key = JSON.stringify(filter);
-  const dataVersion = usePortalDataVersion();
-
-  useEffect(() => {
-    if (!remoteConfigured()) {
-      setInquiries([]);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    api
-      .listSellerInquiries(JSON.parse(key) as Parameters<typeof api.listSellerInquiries>[0])
-      .then((rows) => {
-        if (!cancelled) setInquiries(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setInquiries([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, version, dataVersion]);
-
-  return { inquiries, loading };
 }
 
 /**

@@ -28,6 +28,7 @@ func (h *Handler) Register(r chi.Router) {
 	// The auth middleware still attaches an identity when a valid one is present; an expired or
 	// malformed Bearer header is ignored rather than rejected on these routes.
 	r.Get("/categories", h.list)
+	r.Get("/public/categories", h.list)
 	r.Get("/categories/rail", h.rail)
 	// The rail's shape (rows, tile size, tiles shown) is a per-app setting (0167).
 	r.Get("/categories/rail-layout", h.getRailLayout)

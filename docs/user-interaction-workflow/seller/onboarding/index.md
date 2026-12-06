@@ -1,8 +1,8 @@
 # Seller onboarding — domain index
 
-**Status:** Shipped (by design: the seller's login is auto-provisioned on approval; the seller app is a WebView over the portal). The landing page `/sell-with-us` now runs the **same 2-step, OTP-gated application as the app** and files a full KYC row with `source = 'web'` (see [`seller-web-intake.md`](./seller-web-intake.md)); the old public enquiry intake (`POST /seller-inquiries`) and its admin queue are retired. Vendor fee/cover steps remain tracked as separate gaps in [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
+**Status:** Shipped (by design: the seller's login is auto-provisioned on approval; the seller app is a WebView over the portal). The landing page `/sell-with-us` runs a public **2-step application without OTP** and files a full KYC row with `source = 'web'` (see [`seller-web-intake.md`](./seller-web-intake.md)); the old public enquiry intake (`POST /seller-inquiries`) and its admin queue are retired. Vendor fee/cover steps remain tracked as separate gaps in [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 **Surfaces:** mobile `SellWithUs` (`SellerRegistrationScreen.tsx`) for application + KYC upload,
-the landing page `/sell-with-us` for the same application in a browser (Firebase phone OTP, no install),
+the landing page `/sell-with-us` for a public browser application (no OTP, no install),
 portal `/seller/onboarding` for vendor creation, district-admin review at
 `/admin/district/sellers/[id]` (super admin has a list only), fee-change boards, and the landing
 page `/help-centre` — an illustrative walkthrough of the application that shows no data and submits
@@ -23,9 +23,9 @@ seller opens onboarding/stores in the portal; an admin opens a seller applicatio
 
 ## Steps (application → store)
 
-0. A visitor applies at `/sell-with-us` — Firebase OTP → step 1 (account) → step 2 (shop) →
-   `POST /sellers` with `source = 'web'`. It is the same application the app files, so there is no
-   enquiry row and no promotion step.
+0. A visitor applies at `/sell-with-us` — step 1 (business and one shop) → step 2 (KYC, bank,
+   contract tier and agreements) → public `POST /public/sellers` with `source = 'web'` and
+   `otpVerified: false`. No enquiry row or promotion step.
 1. Applicant completes `SellWithUs` on mobile and submits `POST /sellers`.
 2. Applicant uploads KYC documents through the mobile media pipeline.
 3. District/super admin verifies documents and the application.
@@ -35,8 +35,8 @@ seller opens onboarding/stores in the portal; an admin opens a seller applicatio
 ## Lifecycle
 
 ```
-web application (/sell-with-us → Firebase OTP → POST /sellers, source 'web')
-  → application (POST /sellers, mobile — same handler, source 'app')
+web application (/sell-with-us → public form → POST /public/sellers, source 'web', no OTP)
+  → application (POST /sellers, mobile — source 'app')
   → KYC documents uploaded (media.assets)
   → district/super review (verify-doc, verify-kyc)
   → store/vendor created (POST /seller/stores)
@@ -49,13 +49,15 @@ web application (/sell-with-us → Firebase OTP → POST /sellers, source 'web')
 - Mobile: `useAuthStore` (Firebase session for the customer app entry) and the portal WebView
   session for the seller app.
 - Portal: `usePortalStore` + `src/lib/portal/*` (HttpOnly cookies; no bearer in the browser).
-- Landing page `/sell-with-us`: local component state only (React state, no store); the Firebase
-  phone session lives in memory and its ID token is read fresh per upload/submit.
-- `POST /sellers` (authenticated) → `sellers.sellers` with `source` = `'web'` (landing page) or
-  `'app'` (mobile); the portal Sellers list shows the source badge. The legacy `POST
-  /seller-inquiries` intake and its admin queue are removed from the gateway.
-- `POST /sellers`, `GET /sellers/me`, `GET /sellers/{id}` → `sellers.sellers`.
-- `POST /media/upload-url` + `POST /media/confirm` → `media.assets`.
+- Landing page `/sell-with-us`: local component state only (React state, no store). Private KYC
+  bytes go to `POST /public/media/kyc`, which mints a private asset under a generated applicant owner
+  ID. There is no Firebase session or token.
+- `POST /public/sellers` (public landing page) and `POST /sellers` (authenticated mobile) →
+  `sellers.sellers` with `source` = `'web'` or `'app'`; the portal Sellers list shows the source
+  badge. The legacy `POST /seller-inquiries` intake and its admin queue are removed.
+- `GET /sellers/me`, `GET /sellers/{id}` → `sellers.sellers`.
+- `POST /public/media/kyc` (landing page) and
+  `POST /media/upload-url` + `POST /media/confirm` (mobile) → `media.assets`.
 - `POST /sellers/{id}/verify-doc/{docType}` → `sellers.kyc_documents`,
   `sellers.kyc_verification_log`; `POST /sellers/{id}/verify-kyc` sets
   `sellers.sellers.status` to ACTIVE after re-running the compliance check (it writes no
@@ -76,11 +78,10 @@ web application (/sell-with-us → Firebase OTP → POST /sellers, source 'web')
 
 ## Designed, not partial
 
-- **Application is intentionally mobile-only:** `POST /sellers` is called only from the customer
-  app's `SellWithUs`; the portal deliberately has no application form. This is the completed design.
-  The landing page's `/sell-with-us` form is deliberately **not** an application: it collects no
-  KYC identifiers and writes a `sellers.sellers` row with `status = 'INQUIRY'` that an admin follows up
-  in the portal queue ([`seller-web-intake.md`](./seller-web-intake.md), [`seller-inquiry-queue.md`](./seller-inquiry-queue.md)).
+- **The portal has no application form; the public landing page does.** The customer app submits
+  through `POST /sellers`; `/sell-with-us` submits the full KYC application through
+  `POST /public/sellers` without OTP. Neither creates an enquiry row
+  ([`seller-web-intake.md`](./seller-web-intake.md)).
 - **Portal login is auto-provisioned on approval:** `POST /sellers/{id}/verify-kyc` (or
   `PATCH /sellers/{id}/status` → `ACTIVE`) creates a `SELLER` `admins.portal_users` row scoped to
   `seller_id` from the application's `contact_email` (`must_change=true`), and returns the one-time
@@ -102,12 +103,8 @@ web application (/sell-with-us → Firebase OTP → POST /sellers, source 'web')
 
 ## Known gaps
 
-- A web enquiry is promoted to the application it becomes only when the merchant applies with the
-  same contact phone or email (`POST /sellers` matches and updates that same row, `0129`); a different
-  phone *and* email creates a second row, and the enquiry is then rejected by hand
-  ([`seller-inquiry-queue.md`](./seller-inquiry-queue.md)).
-- Mobile seller onboarding OTP is unavailable when Firebase Auth is unconfigured
-  (`SellerRegistrationScreen.tsx` reports it).
+- Mobile seller onboarding still requires Firebase phone OTP; that separate authenticated mobile flow
+  reports an honest failure when Firebase Auth is unconfigured (`SellerRegistrationScreen.tsx`).
 - See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 
 ## Linked docs

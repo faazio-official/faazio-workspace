@@ -308,11 +308,11 @@ function SellerReview() {
       {isInquiry ? (
         <SectionCard
           title="This is a web enquiry, not an application yet"
-          description="The merchant has not submitted KYC. Work the call-back from Seller enquiries; the record becomes an application when they apply in the app."
+          description="The merchant has not submitted KYC. The legacy enquiry queue is retired; wait for the merchant to submit the application."
         >
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild size="sm" variant="outline">
-              <Link href="/admin/district/seller-inquiries">Open the enquiry queue</Link>
+              <Link href="/admin/district/sellers">Back to sellers</Link>
             </Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void approve()}>
               Verify KYC &amp; activate

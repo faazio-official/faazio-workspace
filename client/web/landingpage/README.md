@@ -120,22 +120,21 @@ to `client/web/landingpage`, and Vercel runs:
 
 `/sell-with-us` is the only route that needs configuration; every other page is static. Copy
 `.env.example` → `.env.local` for local work (never commit it). There are **no credentials**: the
-enquiry route is public and the admin queue lives in the Partner Portal.
+seller application calls public gateway endpoints directly, with no OTP or Firebase sign-in.
 
 | Variable | Where | Purpose |
 | --- | --- | --- |
-| `GATEWAY_URL` | Vercel **runtime** env | Gateway origin the lead server function posts to (default `https://api.faazio.com`). Read on the server only, so the browser never learns it. Takes precedence over `VITE_GATEWAY_URL`. |
+| `GATEWAY_URL` | Vercel runtime env | Gateway origin the browser calls (default `https://api.faazio.com`). |
 | `VITE_GATEWAY_URL` | Vercel build env | Build-time fallback for local dev (Vite inlines `VITE_*`). Leave empty in production. |
-| `VITE_GOOGLE_MAPS_API_KEY` | Vercel build env | Public, HTTP-referrer-restricted Google Maps JS key (**Maps JavaScript API + Geocoding API + Places API (New)**). Absent → the map panel is replaced by a phone/email fallback; because location is a hard gate, the enquiry cannot be sent from that browser. A key that fails to initialise (auth error / 10 s timeout) collapses to the same fallback. Coordinates are never fabricated. |
+| `VITE_GOOGLE_MAPS_API_KEY` | Vercel build env | Public, HTTP-referrer-restricted Google Maps JS key (**Maps JavaScript API + Geocoding API + Places API (New)**). Required to pin every shop; unavailable maps block submission instead of inventing coordinates. |
 
 Both gateway values are resolved by one module, `src/lib/config.ts` (the counterpart of the portal's
 `src/lib/config.ts`), so the precedence lives in one place and is pinned by `src/lib/config.test.ts`:
-`GATEWAY_URL` → `VITE_GATEWAY_URL` → production. A missing value never disables seller intake.
+`GATEWAY_URL` → `VITE_GATEWAY_URL` → production. A missing value never disables seller application calls.
 
-The enquiry is submitted through a TanStack Start server function (`src/lib/leads.ts`) rather than a
-browser `fetch`, because the gateway's CORS allow-list is the portal origin, not `faazio.com`. If
-`VITE_GOOGLE_MAPS_API_KEY` is set, `vercel.json` must keep `Permissions-Policy: geolocation=(self)`
-for the "use my current location" button.
+The browser calls public seller, category, geo and KYC upload endpoints, plus `/media/avif` for shop
+photos. If `VITE_GOOGLE_MAPS_API_KEY` is set, `vercel.json` must keep
+`Permissions-Policy: geolocation=(self)` for the "use my current location" button.
 
 ### Google Cloud setup for the map key
 
@@ -185,7 +184,7 @@ When the production domain changes, update `SITE_URL` in `src/lib/site.ts`,
 | `src/routes/about.tsx`        | Company story (`/about`)                                                        |
 | `src/routes/faq.tsx`          | FAQ page with `FAQPage` structured data (`/faq`)                                |
 | `src/routes/partners.tsx`     | Partner page for local businesses (`/partners`)                                 |
-| `src/routes/sell-with-us.tsx` | Public seller enquiry + shop-pin map (`/sell-with-us`)                          |
+| `src/routes/sell-with-us.tsx` | Public 2-step seller application (`/sell-with-us`)                                |
 | `src/routes/help-centre.tsx`  | Full seller-journey walkthrough with `HowTo` + `ItemList` data (`/help-centre`) |
 | `src/routes/karaikal.tsx`     | Karaikal location page (`/karaikal`)                                            |
 | `src/routes/download.tsx`     | App download page (`/download`)                                                 |

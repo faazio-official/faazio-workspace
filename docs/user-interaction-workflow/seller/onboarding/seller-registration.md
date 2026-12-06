@@ -8,11 +8,9 @@ Contract acceptance, the server-owned rate card and the compliance status gate a
 acceptance/IP/tier audit is live, but no government GSTIN/PAN/FSSAI/bank provider is linked yet. The
 application form itself no longer has a signature step or agreement tick-boxes: submitting the form
 while signed in is the applicant's acceptance (see step 4).
-**Trigger:** "Sell with us" entry in the customer app. A visitor who has not installed the app yet
-can send a public enquiry on the landing page (`/sell-with-us` → `POST /seller-inquiries`) — that
-creates an `INQUIRY` row only, never a KYC account, and this application remains the way to apply
-([`seller-web-intake.md`](./seller-web-intake.md)). Submitting here with the same contact phone or
-email **promotes** that same row to `PENDING_REVIEW` instead of creating a second record (`0129`).
+**Trigger:** "Sell with us" entry in the customer app. A visitor without the app can submit the
+separate public landing-page application at `/sell-with-us` (`POST /public/sellers`, `source = 'web'`,
+no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-intake.md`](./seller-web-intake.md)).
 
 ## Steps
 
@@ -241,8 +239,8 @@ export SHOP_PHOTO_IDS='<id1>,<id2>'   # one unclaimed DRAFT AVIF asset per appli
 server/gateway/scripts/simulate-seller-registration.sh 5 http://localhost:8080
 ```
 
-Every application must carry at least one shop-front photo (the web enquiry path shares the same
-`shopPhotoIds` rule), and a claim promotes the asset `DRAFT → ACTIVE`, so each applicant needs its own
+Every application must carry at least one shop-front photo (the public web application shares the
+same `shopPhotoIds` rule), and a claim promotes the asset `DRAFT → ACTIVE`, so each applicant needs its own
 id. Without R2 credentials locally, seed N drafts directly in `media.assets` (the script's header has
 the exact `insert … 'DRAFT'` one-liner) and pass their ids.
 

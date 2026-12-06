@@ -1,156 +1,167 @@
 import { useEffect, useState } from "react";
 import { HiOutlineCheckCircle } from "react-icons/hi2";
-import { PhoneGate, type VerifiedPhone } from "./phone-gate";
-import { StepAccount } from "./step-account";
-import { StepShop } from "./step-shop";
-import type { PickedLocation } from "./map-location-picker";
+import { StepBusiness } from "./step-business";
+import { StepPayout, type Agreements } from "./step-payout";
 import {
-  GatewayError,
   fetchContractTiers,
   fetchDistricts,
-  fetchMyApplication,
   fetchStates,
+  GatewayError,
   submitSellerApplication,
+  type ContractTier,
+  type DistrictRow,
   type SellerApplication,
+  type StateRow,
 } from "@/lib/gateway-client";
 import {
   buildApplication,
-  newAccountDraft,
-  newShopDraft,
-  validateAccount,
-  validateShop,
-  type AccountDraft,
-  type GeoMatch,
-  type ShopDraft,
+  newBusinessDraft,
+  newPayoutDraft,
+  newVendorDraft,
+  validateBusiness,
+  validatePayout,
+  type BusinessDraft,
+  type PayoutDraft,
+  type VendorDraft,
 } from "@/lib/seller-registration";
 
-type Stage = "verify" | "account" | "shop" | "sent";
+const AGREEMENT_DEFAULTS: Agreements = { terms: false, partner: false, content: false };
 
-/**
- * The public "Sell with us" application: verify your phone, complete step 1 (account) and step 2
- * (shop), then post one application to the gateway — the same two pages, fields, validation and
- * endpoints as the mobile app, tagged `source: "web"`.
- *
- * Nothing is faked: the OTP is Firebase's, the documents and photos go to R2 through the gateway's
- * presign→PUT→confirm flow, and the final call is `POST /sellers` with the applicant's ID token.
- */
+function normalise(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 export function SellerRegistration() {
-  const [session, setSession] = useState<VerifiedPhone | null>(null);
-  const [stage, setStage] = useState<Stage>("verify");
-  const [account, setAccount] = useState<AccountDraft>(newAccountDraft);
-  const [shop, setShop] = useState<ShopDraft>(newShopDraft);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [business, setBusiness] = useState<BusinessDraft>(newBusinessDraft);
+  const [vendor, setVendor] = useState<VendorDraft>(newVendorDraft);
+  const [payout, setPayout] = useState<PayoutDraft>(newPayoutDraft);
+  const [agreements, setAgreements] = useState<Agreements>(AGREEMENT_DEFAULTS);
+  const [states, setStates] = useState<StateRow[]>([]);
+  const [districts, setDistricts] = useState<DistrictRow[]>([]);
+  const [tiers, setTiers] = useState<ContractTier[]>([]);
   const [tierCode, setTierCode] = useState("");
-  const [pin, setPin] = useState<PickedLocation | null>(null);
+  const [tierError, setTierError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [sent, setSent] = useState<SellerApplication | null>(null);
-  const [existing, setExisting] = useState<SellerApplication | null>(null);
 
-  // The rate card loads in the background; the application still stands if it is slow.
   useEffect(() => {
-    fetchContractTiers()
-      .then((tiers) => {
-        if (tiers.length === 0) return;
-        const lowest = [...tiers].sort((a, b) => a.commissionPct - b.commissionPct)[0];
-        if (lowest) setTierCode(lowest.tierCode);
+    let alive = true;
+    void Promise.all([fetchStates(), fetchDistricts()])
+      .then(([stateRows, districtRows]) => {
+        if (!alive) return;
+        setStates(stateRows);
+        setDistricts(districtRows);
       })
       .catch(() => {
-        /* the tier is resolved again on submit */
-      });
-  }, []);
-
-  // An account that already applied (app or web) sees its status instead of a second form.
-  useEffect(() => {
-    if (!session) return;
-    let cancelled = false;
-    session.user
-      .getIdToken()
-      .then((token) => fetchMyApplication(token))
-      .then((application) => {
-        if (!cancelled) setExisting(application);
-      })
-      .catch(() => {
-        /* /sellers/me is advisory here; submit re-checks and reports honestly */
+        if (alive)
+          setSubmitError("The state and district lists could not be loaded. Reload the page.");
       });
     return () => {
-      cancelled = true;
+      alive = false;
     };
-  }, [session]);
+  }, []);
 
-  async function token(): Promise<string> {
-    if (!session) throw new Error("not signed in");
-    return session.user.getIdToken();
+  function loadTiers() {
+    setTierError("");
+    void fetchContractTiers()
+      .then((rows) => {
+        setTiers(rows);
+        if (rows.length === 0) {
+          setTierError("No contract tiers are currently available.");
+          return;
+        }
+        const cheapest = rows.reduce((low, tier) =>
+          tier.commissionPct < low.commissionPct ? tier : low,
+        );
+        setTierCode((current) =>
+          current && rows.some((tier) => tier.tierCode === current) ? current : cheapest.tierCode,
+        );
+      })
+      .catch(() => {
+        setTierError("Contract tiers could not be loaded. Try again before submitting.");
+      });
   }
 
-  /** Match the pinned location to a Faazio state and district — no match means we cannot file it. */
-  async function resolveGeo(place: PickedLocation | null): Promise<GeoMatch | null> {
-    if (!place) return null;
-    const stateName = place.stateName.trim().toLowerCase();
-    const districtName = place.districtName.trim().toLowerCase();
-    if (!stateName || !districtName) return null;
-    const states = await fetchStates();
-    const state = states.find((row) => row.name.trim().toLowerCase() === stateName);
-    if (!state) return null;
-    const districts = await fetchDistricts(state.stateCode);
-    const district = districts.find((row) => row.name.trim().toLowerCase() === districtName);
-    if (!district) return null;
-    return { stateCode: state.stateCode, districtCode: district.districtCode };
+  useEffect(() => {
+    loadTiers();
+  }, []);
+
+  useEffect(() => {
+    if (!vendor.stateName) return;
+    const state = states.find((row) => normalise(row.name) === normalise(vendor.stateName));
+    if (!state) return;
+    const district = vendor.districtName
+      ? districts.find(
+          (row) =>
+            row.stateCode === state.stateCode &&
+            normalise(row.name) === normalise(vendor.districtName),
+        )
+      : undefined;
+    setPayout((current) => {
+      const nextDistrict = district?.districtCode ?? current.districtCode;
+      if (current.stateCode === state.stateCode && current.districtCode === nextDistrict)
+        return current;
+      return { ...current, stateCode: state.stateCode, districtCode: nextDistrict };
+    });
+  }, [vendor.stateName, vendor.districtName, states, districts]);
+
+  function nextStep() {
+    const problem = validateBusiness(business, vendor);
+    if (problem) {
+      setSubmitError(problem);
+      return;
+    }
+    setSubmitError("");
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function backToBusiness() {
+    setSubmitError("");
+    setStep(1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function submit() {
-    const accountProblem = validateAccount(account);
-    if (accountProblem) {
-      setSubmitError(accountProblem);
-      setStage("account");
+    if (submitting) return;
+    const businessProblem = validateBusiness(business, vendor);
+    if (businessProblem) {
+      setSubmitError(businessProblem);
+      setStep(1);
+      return;
+    }
+    const payoutProblem = validatePayout(payout, vendor, tierCode);
+    if (payoutProblem) {
+      setSubmitError(payoutProblem);
+      return;
+    }
+    if (!agreements.terms || !agreements.partner || !agreements.content) {
+      setSubmitError(
+        "Accept the Terms of Service, Partner Agreement and content licence before submitting.",
+      );
+      return;
+    }
+    const tier = tiers.find((row) => row.tierCode === tierCode);
+    if (!tier) {
+      setSubmitError("Choose a contract tier from the current list.");
       return;
     }
     setSubmitting(true);
     setSubmitError("");
     try {
-      const geo = await resolveGeo(pin);
-      const shopProblem = validateShop(shop, geo);
-      if (shopProblem || !geo) {
-        setSubmitError(shopProblem ?? "Pin the shop inside a Faazio district, then submit again.");
-        return;
-      }
-      let code = tierCode;
-      if (!code) {
-        const tiers = await fetchContractTiers();
-        const lowest = tiers.sort((a, b) => a.commissionPct - b.commissionPct)[0];
-        if (!lowest) {
-          setSubmitError("The commission rate card could not be loaded. Reload and try again.");
-          return;
-        }
-        code = lowest.tierCode;
-        setTierCode(code);
-      }
       const application = await submitSellerApplication(
-        await token(),
-        buildApplication({ account, shop, geo, tierCode: code }),
+        buildApplication({
+          business,
+          vendor,
+          payout,
+          tierCode,
+          commissionPct: tier.commissionPct,
+        }),
       );
       setSent(application);
-      setStage("sent");
     } catch (err) {
-      if (err instanceof GatewayError) {
-        if (err.status === 401 || err.status === 403 || err.code === "otp_unverified") {
-          setSubmitError(
-            "Your phone verification expired. Verify your number again and resubmit — your answers are kept.",
-          );
-          setSession(null);
-          setStage("verify");
-          return;
-        }
-        if (err.status === 409) {
-          setExisting({
-            sellerId: "",
-            status: "PENDING_REVIEW",
-            ownerName: account.ownerName,
-            shopName: shop.name,
-          });
-          setSubmitError("This account already has an application — its status is shown above.");
-          return;
-        }
-      }
       setSubmitError(
         err instanceof GatewayError
           ? err.message
@@ -161,130 +172,93 @@ export function SellerRegistration() {
     }
   }
 
-  // Media owner tag for KYC uploads: the seller account when one exists, otherwise the same
-  // "pending" tag the mobile flow uses before the first application is created.
-  const assetOwnerId = existing?.sellerId ? `seller-${existing.sellerId}` : "seller-pending";
-
-  if (stage === "sent" && sent) {
+  if (sent) {
     return (
       <div className="sell-done" role="status">
         <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
         <h2>Application received</h2>
-        <p>
-          {sent.shopName ? `${sent.shopName} is` : "Your shop is"} now in review. The partner team
-          checks the documents, then calls the owner number you gave.
-        </p>
+        <p>{sent.shopName || vendor.name} is now in review.</p>
         <p className="sell-done-ref">Reference: {sent.sellerId}</p>
       </div>
     );
   }
 
-  const alreadyApplied =
-    existing && existing.status !== "REJECTED" && existing.status !== "DRAFT";
-
   return (
-    <>
+    <div className="sell-application">
       <ol className="sell-progress" aria-label="Application progress">
-        {(
-          [
-            ["verify", "Verify number"],
-            ["account", "Account details"],
-            ["shop", "Shop details"],
-          ] as const
-        ).map(([key, label], index) => {
-          const order = ["verify", "account", "shop"];
-          const current = order.indexOf(stage === "sent" ? "shop" : stage);
-          const state =
-            order.indexOf(key) < current
-              ? "done"
-              : order.indexOf(key) === current
-                ? "current"
-                : "todo";
-          return (
-            <li key={key} className={`sell-progress-step sell-progress-${state}`}>
-              <span className="sell-progress-index" aria-hidden="true">
-                {state === "done" ? "✓" : index + 1}
-              </span>
-              <span>{label}</span>
-            </li>
-          );
-        })}
+        <li
+          className={`sell-progress-step ${step === 1 ? "sell-progress-current" : "sell-progress-done"}`}
+          aria-current={step === 1 ? "step" : undefined}
+        >
+          <span className="sell-progress-index">{step === 1 ? "1" : "✓"}</span>
+          <span>Business &amp; shop details</span>
+        </li>
+        <li
+          className={`sell-progress-step ${step === 2 ? "sell-progress-current" : ""}`}
+          aria-current={step === 2 ? "step" : undefined}
+        >
+          <span className="sell-progress-index">2</span>
+          <span>KYC, bank &amp; agreement</span>
+        </li>
       </ol>
 
-      {existing ? (
-        <div className="sell-existing" role="status">
-          <strong>
-            {existing.shopName || "Your shop"} — {existing.status.replace(/_/g, " ").toLowerCase()}
-          </strong>
-          <p>
-            {alreadyApplied
-              ? "This account already has an application in review. You can add a shop from the seller app once it is approved."
-              : "Your previous application was not approved. Send a corrected application below."}
-          </p>
-        </div>
-      ) : null}
-
-      {alreadyApplied ? null : stage === "verify" || !session ? (
-        <PhoneGate
-          onVerified={(verified) => {
-            setSession(verified);
-            setStage("account");
+      {step === 1 ? (
+        <StepBusiness
+          business={business}
+          onBusinessChange={(patch) => {
+            setBusiness((current) => ({ ...current, ...patch }));
             setSubmitError("");
           }}
-        />
-      ) : stage === "account" ? (
-        <StepAccount
-          form={account}
-          onChange={(patch) => setAccount((current) => ({ ...current, ...patch }))}
-          onNext={() => {
+          vendor={vendor}
+          onVendorChange={(patch) => {
+            setVendor((current) => ({ ...current, ...patch }));
             setSubmitError("");
-            setStage("shop");
           }}
-          getToken={token}
-          ownerId={assetOwnerId}
+          onNext={nextStep}
         />
       ) : (
-        <StepShop
-          form={shop}
-          pin={pin}
-          onChange={(patch) => setShop((current) => ({ ...current, ...patch }))}
-          onPin={(place) => {
-            if (place.latitude == null || place.longitude == null) return;
-            const { latitude, longitude } = place;
-            setPin(place);
-            setShop((current) => ({
-              ...current,
-              latitude,
-              longitude,
-              address: place.address || current.address,
-            }));
+        <StepPayout
+          vendor={vendor}
+          onVendorChange={(patch) => {
+            setVendor((current) => ({ ...current, ...patch }));
+            setSubmitError("");
           }}
+          payout={payout}
+          onPayoutChange={(patch) => {
+            setPayout((current) => ({ ...current, ...patch }));
+            setSubmitError("");
+          }}
+          states={states}
+          districts={districts}
+          tiers={tiers}
+          tierCode={tierCode}
+          onTierChange={setTierCode}
+          agreements={agreements}
+          onAgreementChange={(key, value) => {
+            setAgreements((current) => ({ ...current, [key]: value }));
+            setSubmitError("");
+          }}
+          onBack={backToBusiness}
           onSubmit={() => void submit()}
           submitting={submitting}
-          error={submitError}
-          getToken={token}
-          ownerId={assetOwnerId}
         />
       )}
 
-      {stage !== "shop" && submitError ? (
+      {step === 1 && submitError ? (
         <p className="field-error" role="alert">
           {submitError}
         </p>
       ) : null}
-
-      {stage !== "verify" && session ? (
-        <button
-          type="button"
-          className="sell-link-button"
-          onClick={() => {
-            setSession(null);
-            setStage("verify");
-          }}
-        >
-          Sign out of this application
-        </button>
+      {step === 2 && submitError ? (
+        <p className="field-error" role="alert">
+          {submitError}
+        </p>
       ) : null}
-    </>
+      {tierError ? (
+        <p className="field-error" role="alert">
+          {tierError}
+        </p>
+      ) : null}
+    </div>
   );
 }

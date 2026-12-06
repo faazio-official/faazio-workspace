@@ -48,7 +48,7 @@ when the two diverge.
 - `SELLER` keeps its existing per-handler ownership checks
 
 `authz` also maps the admin routes that sit outside `/admin` (`/audit-logs`, `/district-admins`,
-`/state-admins`, `/settlements`, `/seller-drafts`, `/seller-inquiries`, …) — those were role-gated
+`/state-admins`, `/settlements`, `/seller-drafts`, …) — those were role-gated
 only, which locked every delegated role out.
 
 `internal/server/admin_routes_test.go` walks the real router and fails the build when an admin route

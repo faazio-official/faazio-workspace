@@ -1963,9 +1963,8 @@ export async function updateAdminOrderStatus(orderId: string, status: OrderStatu
 /**
  * Seller roster from the hydrated store.
  *
- * `INQUIRY` rows are web enquiries, not applications: they have no KYC and no vendors, and they are
- * triaged in Seller enquiries. "ALL" therefore means "every application", and the enquiry queue is the
- * only way to list enquiries — mixing the two here would put call-backs next to KYC decisions.
+ * Legacy `INQUIRY` rows are web enquiries with no KYC and no vendors; the enquiry queue has been
+ * removed. "ALL" therefore means every application, and legacy INQUIRY rows stay out of the roster.
  */
 export function listSellers(filter: { stateCode?: string | undefined; districtCode?: string | undefined; status?: SellerStatus | "ALL" | undefined } = {}) {
   return state().sellers.filter((s) => {
@@ -3920,79 +3919,6 @@ export async function approveFeeChangeRequest(requestId: string): Promise<void> 
 export async function rejectFeeChangeRequest(requestId: string, reason: string): Promise<void> {
   await remote.patch(`/seller/fee-change-requests/${encodeURIComponent(requestId)}/reject`, { reason });
   audit({ action: "FEE_CHANGE_REJECT", entity: "sellers.seller_fee_change_requests", entityId: requestId, after: { reason } });
-}
-
-/* ---------------------------- seller enquiries --------------------------- */
-
-/**
- * Public web enquiries (`GET /seller-inquiries`). An enquiry is a `sellers.sellers` row with status
- * INQUIRY (source 'web'), so it reads through the same `SellerRecord` shape as an application.
- *
- * Admin-only; the gateway scopes a district admin to their own district and lets a super admin see
- * every district, so the `districtCode` filter here only narrows the super admin's view.
- */
-export async function listSellerInquiries(
-  filter: {
-    districtCode?: string | undefined;
-    stage?: InquiryStage | "ALL" | undefined;
-    query?: string | undefined;
-    /** "me" = claimed by the caller, "unassigned" = nobody has taken it. */
-    assigned?: "me" | "unassigned" | undefined;
-  } = {},
-): Promise<SellerRecord[]> {
-  if (!remoteConfigured()) return [];
-  const rows = await remote.get<SellerRecord[]>("/seller-inquiries", {
-    query: {
-      district: filter.districtCode,
-      stage: filter.stage === "ALL" ? undefined : filter.stage,
-      q: filter.query,
-      assigned: filter.assigned,
-    },
-  });
-  return rows.map((row) => toCamel(row));
-}
-
-/**
- * Claim (`assigned: true`) or release the call-back on an enquiry. The owner is always the caller —
- * the API cannot hand an enquiry to another admin. A 409 means someone else claimed it first.
- */
-export async function assignSellerInquiry(sellerId: string, assigned: boolean): Promise<SellerRecord> {
-  const row = await remote.post<SellerRecord>(
-    `/seller-inquiries/${encodeURIComponent(sellerId)}/assign`,
-    { assigned: assigned ? "me" : "" },
-  );
-  audit({
-    action: "SELLER_INQUIRY_ASSIGN",
-    entity: "sellers.sellers",
-    entityId: sellerId,
-    after: { assignedTo: row.inquiryAssignedTo ?? "" },
-  });
-  return toCamel(row);
-}
-
-/**
- * Move one enquiry's follow-up stage and/or make the lifecycle decision.
- *
- * `stage` tracks the call-back (NEW → CONTACTED → APPROVED | REJECTED). `status` is the real decision:
- * PENDING_REVIEW (the merchant is proceeding and will complete KYC in the app) or REJECTED (with a
- * reason the merchant can read). INQUIRY → ACTIVE is refused server-side — an enquiry has no KYC.
- */
-export async function updateSellerInquiry(
-  sellerId: string,
-  patch: { stage?: InquiryStage | undefined; status?: "PENDING_REVIEW" | "REJECTED" | undefined; reason?: string | undefined },
-): Promise<SellerDetail> {
-  const row = await remote.patch<SellerDetail>(`/seller-inquiries/${encodeURIComponent(sellerId)}`, {
-    stage: patch.stage,
-    status: patch.status,
-    reason: patch.reason?.trim(),
-  });
-  audit({
-    action: "SELLER_INQUIRY_UPDATE",
-    entity: "sellers.sellers",
-    entityId: sellerId,
-    after: { stage: patch.stage, status: patch.status },
-  });
-  return toCamel(row);
 }
 
 /* --------------------------------- reviews ------------------------------- */

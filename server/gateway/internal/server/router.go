@@ -402,6 +402,8 @@ func bodyLimit() func(http.Handler) http.Handler {
 			switch r.URL.Path {
 			case "/media/avif":
 				limit = maxAVIFBodyBytes
+			case "/public/media/kyc":
+				limit = maxPosterBodyBytes
 			case "/admin/sdui/media":
 				limit = maxPosterBodyBytes
 			}
@@ -453,6 +455,8 @@ func isSensitiveRequest(r *http.Request) bool {
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "/vendors/") && strings.HasSuffix(path, "/rating"):
 		return true
 	case strings.HasPrefix(path, "/media/"):
+		return true
+	case path == "/public/media/kyc":
 		return true
 	case strings.HasPrefix(path, "/auth/portal/"):
 		return true

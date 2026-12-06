@@ -39,6 +39,8 @@ const (
 	maxAVIFLongEdge = 1280
 	// maxAVIFUploadsPerIPPerDay caps anonymous conversions (5 photos per enquiry, plus retries).
 	maxAVIFUploadsPerIPPerDay = 30
+	// maxPublicKYCUploadsPerIPPerDay caps anonymous private KYC uploads (passbook + licence + retries).
+	maxPublicKYCUploadsPerIPPerDay = 40
 	// avifProcessTimeout is the detached deadline for one conversion + registry write. The router's
 	// global 10s timeout is too short for decoding a 12MP camera JPEG, area-downscaling it and
 	// encoding AVIF on a shared instance; the request context was already cancelled by the time the
@@ -94,6 +96,9 @@ func (h *Handler) Register(r chi.Router) {
 	// neither the browser nor React Native can encode AVIF; the result is an unclaimed DRAFT that is
 	// unreachable until a create call claims it. Rate-limited per IP (see avifUpload).
 	r.Post("/media/avif", h.avifUpload)
+	// Anonymous private KYC upload for the landing-page application (passbook / licence). The gateway
+	// writes the bytes straight to the private bucket and returns only the key + asset id, never a URL.
+	r.Post("/public/media/kyc", h.publicKYCUpload)
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Post("/media/upload-url", h.uploadURL)
@@ -506,7 +511,76 @@ func (h *Handler) avifUpload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// resolve resolves a batch of public asset ids to their CDN URLs (anon-safe).
+// publicKYCUpload accepts raw image bytes for an anonymous seller application and stores them as a
+// PRIVATE KYC asset in the private R2 bucket. The caller never receives a read URL; the response is
+// only the object key and media id the seller application records. A generated applicant owner id
+// groups the files uploaded in one form session without tying them to a public identity.
+func (h *Handler) publicKYCUpload(w http.ResponseWriter, r *http.Request) {
+	if h.signer == nil || !h.signer.Enabled() {
+		httpx.Fail(w, http.StatusServiceUnavailable, "media_unavailable", "media storage not configured")
+		return
+	}
+	ipHash := shortHash(clientIP(r))
+	day := time.Now().UTC().Format("20060102")
+	if h.cache != nil {
+		if n, err := h.cache.Incr(r.Context(), cache.PublicKYCUploadRate(ipHash, day), cache.TTLPublicKYCRate); err == nil && n > maxPublicKYCUploadsPerIPPerDay {
+			httpx.Fail(w, http.StatusTooManyRequests, "rate_limited", "too many document uploads from this connection today")
+			return
+		}
+	}
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
+	ext, ok := allowedMimes[mime]
+	if !ok || len(mime) > maxMimeLen {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "unsupported document type")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMediaBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpx.Fail(w, http.StatusRequestEntityTooLarge, "bad_request", "document too large")
+			return
+		}
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "could not read the document")
+		return
+	}
+	if len(body) == 0 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "empty document")
+		return
+	}
+	ownerID := "applicant_" + mintID()
+	id := mintID()
+	now := time.Now().UTC()
+	key := fmt.Sprintf("media/kyc/%d/%02d/%s.%s", now.Year(), int(now.Month()), id, ext)
+	asset, err := h.repo.Create(r.Context(), contracts.MediaAsset{
+		ID: id, OwnerType: "KYC", OwnerID: ownerID, Kind: "PRIVATE",
+		Bucket: h.signer.BucketFor(true), Key: key, Mime: mime,
+		Bytes: int64(len(body)), Hash: sha256Hex(body), CreatedBy: "anonymous",
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not register the document")
+		return
+	}
+	if err := h.signer.PutObject(r.Context(), asset.Bucket, asset.Key, mime, body); err != nil {
+		_, _ = h.repo.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
+		httpx.Fail(w, http.StatusBadGateway, "media_unavailable", "could not store the document")
+		return
+	}
+	confirmed, ok, err := h.repo.Confirm(r.Context(), asset.ID, "KYC", ownerID, "anonymous", false)
+	if err != nil || !ok {
+		_, _ = h.repo.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
+		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not confirm the document")
+		return
+	}
+	h.log(r, "MEDIA_PUBLIC_KYC_UPLOAD", confirmed)
+	httpx.JSON(w, http.StatusCreated, map[string]any{
+		"assetId": confirmed.ID,
+		"key":     confirmed.Key,
+		"ownerId": ownerID,
+		"status":  confirmed.Status,
+	})
+}
+
 func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
 	ids := parseIDs(r.URL.Query().Get("ids"), maxResolveIDs)
 	out := make([]contracts.MediaAsset, 0, len(ids))
