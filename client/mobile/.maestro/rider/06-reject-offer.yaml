@@ -1,0 +1,14 @@
+appId: com.faazio.deliverypartner
+---
+# Reject path: the offer must disappear cleanly, the rider must stay online, and the next offer
+# (dispatched by rider-qa --scenario=fleet-cascade) must be actionable.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Reject"
+    timeout: 120000
+- tapOn: "Reject"
+- extendedWaitUntil:
+    visible: "Offers"
+    timeout: 20000
+- assertVisible: "Online. Tap to go offline"

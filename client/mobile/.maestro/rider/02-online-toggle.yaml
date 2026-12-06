@@ -1,0 +1,23 @@
+appId: com.faazio.deliverypartner
+---
+# Presence toggle: the utility bar must flip the rider to Online against the gateway, and back.
+# Run with the rider already signed in (01-login.yaml).
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Offers"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Offline. Tap to go online"
+    commands:
+      - tapOn: "Offline. Tap to go online"
+- extendedWaitUntil:
+    visible: "Online. Tap to go offline"
+    timeout: 20000
+- assertVisible: "Waiting for offers"
+- tapOn: "Online. Tap to go offline"
+- extendedWaitUntil:
+    visible: "Offline. Tap to go online"
+    timeout: 20000
+- assertVisible: "You are offline"

@@ -1,0 +1,19 @@
+appId: com.faazio.deliverypartner
+---
+# Rider sign-in. The OTP is a real Firebase SMS code for the test number (or the fixed code of a
+# Firebase test phone number); run this flow right after the code arrives.
+- launchApp:
+    clearState: true
+- assertVisible: "Delivery Partner"
+- tapOn: "Mobile number"
+- inputText: ${TEST_RIDER_PHONE}
+- tapOn: "Get OTP"
+- extendedWaitUntil:
+    visible: "Verify your number"
+    timeout: 30000
+- assertVisible: "Enter the 6-digit code"
+- inputText: ${TEST_RIDER_OTP}
+- extendedWaitUntil:
+    visible: "Offers"
+    timeout: 45000
+- assertVisible: "Offers"

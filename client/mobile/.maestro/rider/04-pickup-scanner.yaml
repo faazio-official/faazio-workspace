@@ -1,0 +1,17 @@
+appId: com.faazio.deliverypartner
+---
+# Pickup step: the seller QR is issued by the gateway and verified by rider-qa, because Maestro
+# cannot drive the device camera. This flow proves the pickup action opens the scanner and that
+# cancelling leaves the active route intact (no stuck modal, no lost delivery).
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Your route"
+    timeout: 30000
+- tapOn: "Scan seller QR & pick up"
+- extendedWaitUntil:
+    visible: "Scan seller QR"
+    timeout: 15000
+- tapOn: "Cancel"
+- assertVisible: "Your route"
+- assertVisible: "Scan seller QR & pick up"

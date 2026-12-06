@@ -1,0 +1,16 @@
+appId: com.faazio.deliverypartner
+---
+# Accepts the live offer the Go orchestrator dispatches (rider-qa --scenario=full-trip).
+# Start this flow first, then run the orchestrator: it waits up to 2 minutes for the offer.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Accept"
+    timeout: 120000
+- assertVisible: "Pickup"
+- assertVisible: "Drop"
+- tapOn: "Accept"
+- extendedWaitUntil:
+    visible: "Your route"
+    timeout: 20000
+- assertVisible: "Stops"

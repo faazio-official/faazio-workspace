@@ -1,0 +1,19 @@
+appId: com.faazio.deliverypartner
+---
+# Handover: COD is collected, the customer's 4-digit OTP completes the drop. Pass the code the
+# orchestrator read from the customer inbox as TEST_DELIVERY_OTP.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Customer OTP"
+    timeout: 30000
+- tapOn: "Payment received"
+- tapOn: "Customer OTP"
+- inputText: ${TEST_DELIVERY_OTP}
+- tapOn: "Verify & deliver"
+- extendedWaitUntil:
+    visible: "Back to home"
+    timeout: 30000
+- assertVisible: "Back to home"
+- tapOn: "Back to home"
+- assertVisible: "Offers"
