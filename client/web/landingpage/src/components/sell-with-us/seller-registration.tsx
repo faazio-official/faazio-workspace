@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { HiOutlineCheckCircle } from "react-icons/hi2";
 import { StepBusiness } from "./step-business";
-import { StepPayout, type Agreements } from "./step-payout";
+import { StepPayout } from "./step-payout";
+import type { UploadState } from "./document-field";
 import {
   buildApplication,
   newBusinessDraft,
@@ -13,7 +14,7 @@ import {
   type PayoutDraft,
   type VendorDraft,
 } from "@/lib/seller-registration";
-import { resolveShopArea, type ShopArea } from "@/lib/seller-geo";
+import { matchShopState, resolveShopArea, type ShopArea } from "@/lib/seller-geo";
 import {
   GatewayError,
   fetchContractTiers,
@@ -43,9 +44,7 @@ const initialGeo: RowsState = { status: "loading", error: "", states: [], distri
 const initialTiers: TierState = { status: "loading", error: "", tiers: [] };
 
 const netMessage = (err: unknown, fallback: string) =>
-  err instanceof GatewayError || err instanceof Error
-    ? err.message || fallback
-    : fallback;
+  err instanceof GatewayError || err instanceof Error ? err.message || fallback : fallback;
 
 export function SellerRegistration() {
   const [step, setStep] = useState<1 | 2>(1);
@@ -55,14 +54,17 @@ export function SellerRegistration() {
   const [geo, setGeo] = useState<RowsState>(initialGeo);
   const [tiers, setTiers] = useState<TierState>(initialTiers);
   const [tierCode, setTierCode] = useState("");
-  const [agreements, setAgreements] = useState<Agreements>({
-    terms: false,
-    partner: false,
-    content: false,
-  });
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState<SellerApplication | null>(null);
+  // Upload lifecycle per document field: a submission never leaves while a file is in flight or failed.
+  const [docStates, setDocStates] = useState<Record<string, UploadState>>({});
+  const documentsUploading = Object.values(docStates).some((state) => state === "busy");
+  const documentsFailed = Object.values(docStates).some((state) => state === "error");
+  const documentsBlocked = documentsUploading || documentsFailed;
+  const onDocumentState = useCallback((id: string, state: UploadState) => {
+    setDocStates((current) => (current[id] === state ? current : { ...current, [id]: state }));
+  }, []);
 
   const loadGeo = useCallback(async () => {
     setGeo({ ...initialGeo });
@@ -88,7 +90,11 @@ export function SellerRegistration() {
       const rows = await fetchContractTiers();
       setTiers({ status: "ready", error: "", tiers: rows });
     } catch (err) {
-      setTiers({ status: "error", error: netMessage(err, "Contract tiers could not be loaded."), tiers: [] });
+      setTiers({
+        status: "error",
+        error: netMessage(err, "Contract tiers could not be loaded."),
+        tiers: [],
+      });
     }
   }, []);
   useEffect(() => {
@@ -110,31 +116,40 @@ export function SellerRegistration() {
 
   // Mobile parity (SellerRegistrationScreen: the shop's state and district come from the pinned
   // address, not manual picks): match the pinned shop against the active district master.
+  const pinned = useMemo(
+    () => ({
+      stateName: vendor.stateName,
+      districtName: vendor.districtName,
+      latitude: vendor.latitude,
+      longitude: vendor.longitude,
+    }),
+    [vendor.stateName, vendor.districtName, vendor.latitude, vendor.longitude],
+  );
+
   const shopArea = useMemo<ShopArea | null>(() => {
     if (geo.status !== "ready") return null;
-    if (vendor.latitude == null || vendor.longitude == null) return null;
-    return resolveShopArea(
-      {
-        stateName: vendor.stateName,
-        districtName: vendor.districtName,
-        latitude: vendor.latitude,
-        longitude: vendor.longitude,
-      },
-      geo.states,
-      geo.districts,
-    );
-  }, [geo.status, geo.states, geo.districts, vendor.stateName, vendor.districtName, vendor.latitude, vendor.longitude]);
+    if (pinned.latitude == null || pinned.longitude == null) return null;
+    return resolveShopArea(pinned, geo.states, geo.districts);
+  }, [geo.status, geo.states, geo.districts, pinned]);
 
-  // The derived area owns the codes; a manual fallback pick (when the pin cannot be matched) is
-  // wiped the next time a new pin resolves, so a stale district can never ride along with a new pin.
+  /** The pinned state even when its district could not be matched — seeds the fallback pickers. */
+  const pinnedState = useMemo(() => {
+    if (geo.status !== "ready") return null;
+    if (pinned.latitude == null || pinned.longitude == null) return null;
+    return matchShopState(pinned, geo.states);
+  }, [geo.status, geo.states, pinned]);
+
+  // The derived area owns the codes; a manual fallback pick is wiped the next time the pin resolves,
+  // so a stale district can never ride along with a new pin. When the pin matches a state but not a
+  // district, the state is seeded so the district picker opens pre-filtered to that state.
   useEffect(() => {
     setPayout((current) => {
-      const stateCode = shopArea?.stateCode ?? "";
+      const stateCode = shopArea?.stateCode ?? pinnedState?.stateCode ?? "";
       const districtCode = shopArea?.districtCode ?? "";
       if (current.stateCode === stateCode && current.districtCode === districtCode) return current;
       return { ...current, stateCode, districtCode };
     });
-  }, [shopArea]);
+  }, [shopArea, pinnedState]);
 
   function nextStep() {
     const problem = validateBusiness(business, vendor);
@@ -179,6 +194,14 @@ export function SellerRegistration() {
       (defaultTier && defaultTier.tierCode === tierCode ? defaultTier : null);
     if (!tier) {
       setSubmitError("Choose a contract tier from the current list.");
+      return;
+    }
+    if (documentsUploading) {
+      setSubmitError("Wait for the document upload to finish before submitting.");
+      return;
+    }
+    if (documentsFailed) {
+      setSubmitError("A document upload failed — retry it below before submitting.");
       return;
     }
     setSubmitting(true);
@@ -231,7 +254,7 @@ export function SellerRegistration() {
           aria-current={step === 2 ? "step" : undefined}
         >
           <span className="sell-progress-index">2</span>
-          <span>KYC, bank &amp; agreement</span>
+          <span>KYC &amp; bank details</span>
         </li>
       </ol>
 
@@ -275,24 +298,20 @@ export function SellerRegistration() {
             setPayout((current) => ({ ...current, ...patch }));
             setSubmitError("");
           }}
-          area={shopArea}
           tier={tiers}
           defaultTier={defaultTier}
           tierCode={tierCode}
           onRetryTiers={() => void loadTiers()}
-          agreements={agreements}
-          onAgreementChange={(key, value) => {
-            setAgreements((current) => ({ ...current, [key]: value }));
-            setSubmitError("");
-          }}
           onBack={backToBusiness}
           onSubmit={() => void submit()}
           submitting={submitting}
+          documentsBlocked={documentsBlocked}
+          onDocumentState={onDocumentState}
         />
       )}
 
       {submitError ? (
-        <p className="field-error" role="alert">
+        <p className="sell-alert" role="alert">
           {submitError}
         </p>
       ) : null}

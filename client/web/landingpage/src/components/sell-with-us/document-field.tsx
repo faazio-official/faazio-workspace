@@ -4,6 +4,9 @@ import { GatewayError, uploadKycDocument, type UploadedDocument } from "@/lib/ga
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
+/** Upload lifecycle of one document field, so the form can block submit while a file is in flight. */
+export type UploadState = "idle" | "busy" | "error";
+
 export function DocumentField({
   id,
   label,
@@ -11,6 +14,7 @@ export function DocumentField({
   accept = "image/jpeg,image/png,image/webp",
   value,
   onChange,
+  onStateChange,
 }: {
   id: string;
   label: string;
@@ -18,36 +22,45 @@ export function DocumentField({
   accept?: string;
   value: UploadedDocument | null;
   onChange: (next: UploadedDocument | null) => void;
+  onStateChange?: (state: UploadState) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [uploadState, setUploadState] = useState<UploadState>("idle");
   const [uploadError, setUploadError] = useState("");
   const [name, setName] = useState("");
+  const busy = uploadState === "busy";
+
+  function track(next: UploadState) {
+    setUploadState(next);
+    onStateChange?.(next);
+  }
 
   async function pick(file: File | undefined) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       setUploadError("Use a JPG, PNG or WebP image of the document.");
+      track("error");
       return;
     }
     if (file.size > MAX_BYTES) {
       setUploadError("The document must be 8 MB or smaller.");
+      track("error");
       return;
     }
     setUploadError("");
-    setBusy(true);
+    track("busy");
     try {
       const uploaded = await uploadKycDocument(file);
       onChange(uploaded);
       setName(file.name);
+      track("idle");
     } catch (err) {
       setUploadError(
         err instanceof GatewayError
           ? err.message
           : "The document could not be uploaded. Check your connection and try again.",
       );
-    } finally {
-      setBusy(false);
+      track("error");
     }
   }
 
@@ -68,6 +81,8 @@ export function DocumentField({
               onClick={() => {
                 onChange(null);
                 setName("");
+                setUploadError("");
+                track("idle");
               }}
             >
               <HiOutlineTrash aria-hidden="true" />

@@ -94,8 +94,10 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(corsMiddleware(d.Config.AllowedOrigins))
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
+	// errorLogger sits outside Recoverer and Timeout so a panic 500 and a deadline 504 are logged too.
+	r.Use(errorLogger(httpLogger))
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(10 * time.Second))
+	r.Use(routeTimeout())
 	r.Use(middleware.Throttle(100))
 	r.Use(bodyLimit())
 	r.Use(mediaBodyLimit())
@@ -470,10 +472,71 @@ func isSensitiveRequest(r *http.Request) bool {
 	}
 }
 
+// httpLogger is the API's structured log destination: JSON on stdout, the one line format Render and the
+// Loki drain parse. Tests swap it to capture output.
+var httpLogger = slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+// errorLogger writes one structured slog line for every 5xx response regardless of OTEL_ENABLED: the
+// full request logger is opt-in, and a 5xx that leaves no trace cannot be debugged. It never logs
+// request bodies, query strings or auth headers.
+func errorLogger(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			next.ServeHTTP(ww, r)
+			if ww.Status() >= http.StatusInternalServerError {
+				logger.Error("http 5xx",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"status", ww.Status(),
+					"request_id", middleware.GetReqID(r.Context()),
+					"duration_ms", time.Since(start).Milliseconds(),
+				)
+			}
+		})
+	}
+}
+
+// Request budgets. The interactive routes answer in 10s; the two byte-ingest routes carry an image in
+// the request body and are uploaded from phones on mobile data, so 10s was cancelling their insert.
+const (
+	requestTimeout      = 10 * time.Second
+	binaryUploadTimeout = 60 * time.Second
+)
+
+// routeTimeout applies binaryUploadTimeout to the byte-ingest routes and requestTimeout to everything
+// else.
+func routeTimeout() func(http.Handler) http.Handler {
+	fast := middleware.Timeout(requestTimeout)
+	slow := middleware.Timeout(binaryUploadTimeout)
+	return func(next http.Handler) http.Handler {
+		fastHandler, slowHandler := fast(next), slow(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isBinaryUpload(r) {
+				slowHandler.ServeHTTP(w, r)
+				return
+			}
+			fastHandler.ServeHTTP(w, r)
+		})
+	}
+}
+
+// isBinaryUpload reports the routes that accept image bytes in the request body and store them
+// themselves (no presigned URL): they own both the longer timeout and the larger body ceiling.
+func isBinaryUpload(r *http.Request) bool {
+	switch r.URL.Path {
+	case "/media/avif", "/public/media/kyc":
+		return r.Method == http.MethodPost
+	default:
+		return false
+	}
+}
+
 // requestLogger emits one structured slog line per request. It is gated by OTEL_ENABLED
 // so local dev (and tests) stay quiet; never logs request bodies or auth headers.
 func requestLogger() func(http.Handler) http.Handler {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := httpLogger
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()

@@ -7027,6 +7027,18 @@
   color: var(--color-destructive);
 }
 
+/* Submission failure: the API's own message, carried at the top of the form rather than as fine print. */
+.sell-alert {
+  margin-top: 1.25rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--color-destructive);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-destructive) 8%, transparent);
+  color: var(--color-destructive);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .sell-honeypot {
   position: absolute;
   left: -9999px;
@@ -8000,49 +8012,6 @@
   max-width: 420px;
 }
 
-.sell-agreements {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 28px 0 0;
-  padding: 24px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-
-.sell-agreements legend {
-  padding: 0 6px;
-  font-family: var(--font-sans);
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--color-foreground);
-}
-
-.sell-agreement {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: 0.875rem;
-  line-height: 1.55;
-  color: var(--color-muted-foreground);
-  cursor: pointer;
-}
-
-.sell-agreement input {
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  flex: none;
-  accent-color: var(--color-primary);
-}
-
-.sell-agreement a {
-  color: var(--color-brand-ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .sell-step-actions-between {
   justify-content: space-between;
 }
@@ -8194,64 +8163,6 @@
 .field-retry:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
-}
-
-.sell-tier {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 560px;
-  padding: 16px 20px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-
-.sell-tier-label {
-  font-size: 0.8125rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-muted-foreground);
-}
-
-.sell-tier-value {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.sell-tier-value strong {
-  font-weight: 600;
-}
-
-.sell-tier-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  color: var(--color-muted-foreground);
-}
-
-.sell-skeleton {
-  width: 120px;
-  height: 12px;
-  border-radius: 999px;
-  background: var(--color-muted);
-  animation: sell-shimmer 1.4s ease-in-out infinite;
-}
-
-@keyframes sell-shimmer {
-  50% {
-    opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sell-skeleton {
-    animation: none;
-  }
 }
 
 .map-picker-unconfigured {

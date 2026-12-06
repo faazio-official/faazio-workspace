@@ -179,12 +179,12 @@ func (h *Handler) uploadURL(w http.ResponseWriter, r *http.Request) {
 		Width: body.Width, Height: body.Height, Hash: hash, CreatedBy: actorID(r),
 	})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not register upload")
+		httpx.FailServer(w, r, "media_unavailable", "could not register upload", err)
 		return
 	}
 	uploadURL, err := h.signer.PresignPut(r.Context(), asset.Bucket, asset.Key, 300*time.Second)
 	if err != nil {
-		httpx.Fail(w, http.StatusBadGateway, "media_unavailable", "could not sign upload url")
+		httpx.FailServer(w, r, "media_unavailable", "could not sign upload url", err)
 		return
 	}
 	resp := map[string]any{
@@ -492,13 +492,17 @@ func (h *Handler) avifUpload(w http.ResponseWriter, r *http.Request) {
 		Hash: hash, CreatedBy: actorID(r),
 	})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not register image")
+		httpx.FailServer(w, r, "media_unavailable", "could not register image", err)
 		return
 	}
-	if err := h.signer.PutObject(r.Context(), asset.Bucket, asset.Key, imgconv.MimeAVIF, out); err != nil {
-		_, _ = h.repo.Delete(r.Context(), asset.ID, actorID(r), true)
-		httpx.Fail(w, http.StatusBadGateway, "media_unavailable", "could not store image")
-		return
+	// Identical bytes are one asset: Create returns the stored row, whose blob is already in R2. Only a row
+	// this request minted may be re-uploaded or deleted on failure.
+	if asset.Key == key {
+		if err := h.signer.PutObject(r.Context(), asset.Bucket, asset.Key, imgconv.MimeAVIF, out); err != nil {
+			_, _ = h.repo.Delete(r.Context(), asset.ID, actorID(r), true)
+			httpx.FailServer(w, r, "media_unavailable", "could not store image", err)
+			return
+		}
 	}
 	h.log(r, "MEDIA_AVIF_UPLOAD", asset)
 	httpx.JSON(w, http.StatusCreated, map[string]any{
@@ -552,25 +556,46 @@ func (h *Handler) publicKYCUpload(w http.ResponseWriter, r *http.Request) {
 	id := mintID()
 	now := time.Now().UTC()
 	key := fmt.Sprintf("media/kyc/%d/%02d/%s.%s", now.Year(), int(now.Month()), id, ext)
-	asset, err := h.repo.Create(r.Context(), contracts.MediaAsset{
+	h.serveKYC(w, r, h.repo, h.signer, ownerID, id, key, mime, body)
+}
+
+// serveKYC registers, stores and confirms one anonymous KYC document. Identical bytes are one asset:
+// Create hands back the row that already owns them, whose blob is in R2, so only a row this request
+// minted may be written or deleted here.
+func (h *Handler) serveKYC(w http.ResponseWriter, r *http.Request, reg assetWriter, obj objectStore, ownerID, id, key, mime string, body []byte) {
+	asset, err := reg.Create(r.Context(), contracts.MediaAsset{
 		ID: id, OwnerType: "KYC", OwnerID: ownerID, Kind: "PRIVATE",
-		Bucket: h.signer.BucketFor(true), Key: key, Mime: mime,
+		Bucket: obj.BucketFor(true), Key: key, Mime: mime,
 		Bytes: int64(len(body)), Hash: sha256Hex(body), CreatedBy: "anonymous",
 	})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not register the document")
+		httpx.FailServer(w, r, "media_unavailable", "could not register the document", err)
 		return
 	}
-	if err := h.signer.PutObject(r.Context(), asset.Bucket, asset.Key, mime, body); err != nil {
-		_, _ = h.repo.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
-		httpx.Fail(w, http.StatusBadGateway, "media_unavailable", "could not store the document")
-		return
+	// Identical bytes are one asset: Create hands back the row that already owns them, whose blob is in R2.
+	// Only a row this request minted may be written or deleted here.
+	fresh := asset.Key == key
+	if fresh {
+		if err := obj.PutObject(r.Context(), asset.Bucket, asset.Key, mime, body); err != nil {
+			_, _ = reg.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
+			httpx.FailServer(w, r, "media_unavailable", "could not store the document", err)
+			return
+		}
 	}
-	confirmed, ok, err := h.repo.Confirm(r.Context(), asset.ID, "KYC", ownerID, "anonymous", false)
-	if err != nil || !ok {
-		_, _ = h.repo.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
-		httpx.Fail(w, http.StatusInternalServerError, "media_unavailable", "could not confirm the document")
-		return
+	confirmed := asset
+	if asset.Status == "DRAFT" {
+		var ok bool
+		confirmed, ok, err = reg.Confirm(r.Context(), asset.ID, "KYC", ownerID, "anonymous", false)
+		if err == nil && !ok {
+			err = fmt.Errorf("media: confirm matched no draft asset for %s", asset.ID)
+		}
+		if err != nil {
+			if fresh {
+				_, _ = reg.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
+			}
+			httpx.FailServer(w, r, "media_unavailable", "could not confirm the document", err)
+			return
+		}
 	}
 	h.log(r, "MEDIA_PUBLIC_KYC_UPLOAD", confirmed)
 	httpx.JSON(w, http.StatusCreated, map[string]any{

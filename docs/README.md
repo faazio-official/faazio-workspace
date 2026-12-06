@@ -39,6 +39,7 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 | [RUNBOOKS/APPSTORE_API_KEY.md](./RUNBOOKS/APPSTORE_API_KEY.md) | App Store Connect API key (.p8) creation + Codemagic environment variable setup | Release / DevOps |
 | [RUNBOOKS/DATA_FIXTURES.md](./RUNBOOKS/DATA_FIXTURES.md) | Authoring rules for `@data/*` fixtures | Engineers |
 | [RUNBOOKS/DATABASE_MIGRATIONS.md](./RUNBOOKS/DATABASE_MIGRATIONS.md) | Apply Supabase migrations from a dev terminal (Render never runs them) | Engineers / ops |
+| [RUNBOOKS/CODE_GRAPH.md](./RUNBOOKS/CODE_GRAPH.md) | Local Graphify code graph: AST-only build/refresh, token-capped queries, opencode + mlai wiring, post-commit hook, MCP | Engineers / agents |
 | [RUNBOOKS/FIREBASE_AUTH.md](./RUNBOOKS/FIREBASE_AUTH.md) | Firebase Phone OTP setup, gateway verification, Part 6 anti-abuse backlog | Engineers / release |
 | [RUNBOOKS/PORTAL_AUTH.md](./RUNBOOKS/PORTAL_AUTH.md) | Gateway-native portal superadmin provisioning, rotation, unlock, incident revoke | Ops / security |
 | [RUNBOOKS/TROUBLESHOOTING.md](./RUNBOOKS/TROUBLESHOOTING.md) | adb / Metro / Gradle / boundary failure fixes | Engineers |

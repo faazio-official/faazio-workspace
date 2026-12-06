@@ -1,0 +1,30 @@
+# Graphify scan exclusions — keep the code graph on the live app + gateway source.
+# Gitignore-style patterns, anchored at the repo root. Code-only builds parse ASTs
+# locally (no LLM, no API key); these keep binaries, fixtures, archives, and the
+# read-only reference apps out of the graph.
+
+archive/
+downloads/
+releases/
+images/
+mart_capture/
+docs/
+security/
+.perch/
+.playwright-mcp/
+.vite/
+.agents/
+.opencode/
+.mlai/
+
+# Read-only / reference web apps (not the shipping platform)
+client/web/vite-reference/
+client/web/seller app vite reference/
+client/web/Delivery app vite Reference./
+
+# Build outputs and local binaries
+server/gateway/rider-qa
+*.apk
+*.aab
+*.xlsx
+*.pdf

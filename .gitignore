@@ -34,3 +34,6 @@ __pycache__/
 *.pyc
 # Playwright MCP scratch output (local browser sessions)
 .playwright-mcp/
+
+# Graphify code graph (local-only; rebuild with scripts/graphify-refresh.sh)
+graphify-out/

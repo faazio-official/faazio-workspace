@@ -4,10 +4,10 @@ import type { DistrictRow, StateRow } from "./gateway-client";
  * Resolve a pinned shop to a state + district code using the gateway's active district master.
  *
  * This is the web twin of the mobile app's `services/serviceability` matching: the reverse-geocoded
- * state and district names are folded and matched against the master, and when the names cannot be
- * matched the nearest district centroid in the matched state is used (bounded by
- * `MAX_CENTROID_KM`). No coordinates are sent to the gateway for this step — the master rows are
- * the coverage contract.
+ * state and district names are folded and matched against the real master rows returned by
+ * `GET /public/geo/states` and `GET /public/geo/districts`. Only a name that actually matches a master
+ * row produces a code — an unmatched pin returns `null` so the form reveals its state/district pickers
+ * instead of submitting a code the gateway would reject. No coordinates leave the browser for this step.
  */
 
 export interface ShopArea {
@@ -23,9 +23,6 @@ export interface ShopAreaInput {
   latitude: number | null;
   longitude: number | null;
 }
-
-/** Bounded centroid fallback — matches `MAX_CENTROID_KM` in the mobile app. */
-export const MAX_CENTROID_KM = 100;
 
 const foldGeo = (value: string): string =>
   value
@@ -50,41 +47,12 @@ const foldGeo = (value: string): string =>
 /** Collapses repeated letters so `Tiruchirappalli` matches `Tiruchirapalli`. */
 const foldLoose = (value: string): string => foldGeo(value).replace(/(.)\1+/g, "$1");
 
-function haversineKm(
-  a: { latitude: number; longitude: number },
-  b: { latitude: number; longitude: number },
-): number {
-  const toRad = (value: number) => (value * Math.PI) / 180;
-  const dLat = toRad(b.latitude - a.latitude);
-  const dLng = toRad(b.longitude - a.longitude);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.latitude)) * Math.cos(toRad(b.latitude)) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-function nearestCentroidDistrict(
-  districts: DistrictRow[],
-  origin: { latitude: number; longitude: number },
-  maxKm: number = MAX_CENTROID_KM,
-): DistrictRow | null {
-  let best: DistrictRow | null = null;
-  let bestKm = maxKm;
-  for (const district of districts) {
-    if (typeof district.latitude !== "number" || typeof district.longitude !== "number") continue;
-    const km = haversineKm(origin, {
-      latitude: district.latitude,
-      longitude: district.longitude,
-    });
-    if (km < bestKm) {
-      bestKm = km;
-      best = district;
-    }
-  }
-  return best;
-}
-
-function matchState(input: ShopAreaInput, states: StateRow[]): StateRow | null {
+/**
+ * Match the pinned state name (or a state code the picker already returned) against the master list.
+ * Exported so the form can pre-filter its district picker to the pinned state when the district itself
+ * could not be matched.
+ */
+export function matchShopState(input: ShopAreaInput, states: StateRow[]): StateRow | null {
   const region = foldGeo(input.stateName);
   const regionLoose = foldLoose(input.stateName);
   if (!region) return null;
@@ -122,7 +90,10 @@ function matchDistrictByName(input: ShopAreaInput, scoped: DistrictRow[]): Distr
   );
 }
 
-/** `null` means the pinned shop could not be matched to an active state + district. */
+/**
+ * `null` means the pinned shop carries no district name that matches the master for its state — the
+ * form must then ask the user for the exact district (`matchShopState` still supplies the state).
+ */
 export function resolveShopArea(
   input: ShopAreaInput,
   states: StateRow[],
@@ -130,15 +101,10 @@ export function resolveShopArea(
 ): ShopArea | null {
   if (input.latitude == null || input.longitude == null) return null;
   if (states.length === 0) return null;
-  const state = matchState(input, states);
+  const state = matchShopState(input, states);
   if (!state) return null;
   const scoped = districts.filter((district) => district.stateCode === state.stateCode);
-  const district =
-    matchDistrictByName(input, scoped) ??
-    nearestCentroidDistrict(scoped, {
-      latitude: input.latitude,
-      longitude: input.longitude,
-    });
+  const district = matchDistrictByName(input, scoped);
   if (!district) return null;
   return {
     stateCode: state.stateCode,

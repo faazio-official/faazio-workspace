@@ -27,17 +27,34 @@ select id, owner_type, owner_id, kind::text, bucket, r2_key, mime, bytes,
        width, height, hash, status::text, created_by, created_at
 from media.assets`
 
-// Create inserts a DRAFT asset. When r2_key already exists (content-addressed dedup) the existing row is
-// returned untouched, so the caller reuses one identity per distinct blob.
+// Create inserts a DRAFT asset. media_assets_hash_uniq makes the blob the identity, so identical bytes
+// are never stored twice: when a row already carries the same hash the existing row is returned
+// untouched (the caller sees a key other than the one it minted and reuses that stored blob).
 func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error) {
 	if r.pool == nil {
 		return contracts.MediaAsset{}, fmt.Errorf("media: database not configured")
 	}
+	if a.Hash == "" {
+		return r.insert(ctx, a, "")
+	}
+	asset, err := r.insert(ctx, a, "on conflict (hash) do nothing")
+	if err != nil {
+		return contracts.MediaAsset{}, err
+	}
+	if asset.ID != "" {
+		return asset, nil
+	}
+	return r.byHash(ctx, a.Hash)
+}
+
+// insert runs the row write. With `on conflict (hash) do nothing` it returns no row when those bytes are
+// already registered.
+func (r *Repo) insert(ctx context.Context, a contracts.MediaAsset, conflict string) (contracts.MediaAsset, error) {
 	rows, err := r.pool.Query(ctx, `
 		insert into media.assets
 		  (id, owner_type, owner_id, kind, bucket, r2_key, mime, bytes, width, height, hash, status, created_by)
 		values ($1,$2,$3,$4::asset_kind,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$12)
-		on conflict (r2_key) do update set updated_at = now()
+		`+conflict+`
 		returning id, owner_type, owner_id, kind::text, bucket, r2_key, mime, bytes,
 		          width, height, hash, status::text, created_by, created_at`,
 		a.ID, a.OwnerType, a.OwnerID, a.Kind, a.Bucket, a.Key, a.Mime, a.Bytes,
@@ -51,7 +68,24 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 		return contracts.MediaAsset{}, err
 	}
 	if len(assets) == 0 {
-		return contracts.MediaAsset{}, fmt.Errorf("media: insert returned no row")
+		return contracts.MediaAsset{}, nil
+	}
+	return assets[0], nil
+}
+
+// byHash returns the row that already owns this content hash.
+func (r *Repo) byHash(ctx context.Context, hash string) (contracts.MediaAsset, error) {
+	rows, err := r.pool.Query(ctx, assetSelect+` where hash = $1 order by created_at limit 1`, hash)
+	if err != nil {
+		return contracts.MediaAsset{}, err
+	}
+	defer rows.Close()
+	assets, err := scanAssets(rows)
+	if err != nil {
+		return contracts.MediaAsset{}, err
+	}
+	if len(assets) == 0 {
+		return contracts.MediaAsset{}, fmt.Errorf("media: duplicate hash without a stored row")
 	}
 	return assets[0], nil
 }

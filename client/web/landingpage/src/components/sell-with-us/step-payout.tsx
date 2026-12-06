@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { HiOutlineArrowPath } from "react-icons/hi2";
-import { DocumentField } from "./document-field";
+import { DocumentField, type UploadState } from "./document-field";
 import type { ContractTier } from "@/lib/gateway-client";
 import {
   licenceFor,
@@ -8,57 +8,48 @@ import {
   type PayoutDraft,
   type VendorDraft,
 } from "@/lib/seller-registration";
-import type { ShopArea } from "@/lib/seller-geo";
 import type { TierState } from "./seller-registration";
-
-export interface Agreements {
-  terms: boolean;
-  partner: boolean;
-  content: boolean;
-}
 
 export function StepPayout({
   vendor,
   onVendorChange,
   payout,
   onPayoutChange,
-  area,
   tier,
   defaultTier,
   tierCode,
   onRetryTiers,
-  agreements,
-  onAgreementChange,
   onBack,
   onSubmit,
   submitting,
+  documentsBlocked,
+  onDocumentState,
 }: {
   vendor: VendorDraft;
   onVendorChange: (patch: Partial<VendorDraft>) => void;
   payout: PayoutDraft;
   onPayoutChange: (patch: Partial<PayoutDraft>) => void;
-  area: ShopArea | null;
   tier: TierState;
   defaultTier: ContractTier | null;
   tierCode: string;
   onRetryTiers: () => void;
-  agreements: Agreements;
-  onAgreementChange: (key: keyof Agreements, value: boolean) => void;
   onBack: () => void;
   onSubmit: () => void;
   submitting: boolean;
+  /** A document upload is in flight or failed: submission waits until every document is stored. */
+  documentsBlocked: boolean;
+  onDocumentState: (id: "licence" | "passbook", state: UploadState) => void;
 }) {
   const [error, setError] = useState("");
   const licence = licenceFor(vendor);
+  const tierUsable = tier.status === "ready" && (defaultTier !== null || tier.tiers.length > 0);
 
   function submit() {
-    const problem = validatePayout(payout, vendor, tierCode);
-    if (!agreements.terms || !agreements.partner || !agreements.content) {
-      setError(
-        "Accept the Terms of Service, Partner Agreement and content licence before submitting.",
-      );
+    if (documentsBlocked) {
+      setError("Finish or retry the document upload below before submitting the application.");
       return;
     }
+    const problem = validatePayout(payout, vendor, tierCode);
     if (problem) {
       setError(problem);
       return;
@@ -66,9 +57,6 @@ export function StepPayout({
     setError("");
     onSubmit();
   }
-
-  const selectedTier =
-    tier.tiers.find((row) => row.tierCode === tierCode) ?? (defaultTier ? defaultTier : null);
 
   return (
     <form
@@ -122,6 +110,7 @@ export function StepPayout({
               onVendorChange({ licenceDocument });
               setError("");
             }}
+            onStateChange={(state) => onDocumentState("licence", state)}
           />
         </div>
       </div>
@@ -194,96 +183,35 @@ export function StepPayout({
             onPayoutChange({ passbook });
             setError("");
           }}
+          onStateChange={(state) => onDocumentState("passbook", state)}
         />
       </div>
 
-      <div className="sell-form-section">
-        <h2 className="sell-form-title">Rate card and agreement</h2>
-        <div className="sell-tier" aria-live="polite">
-          <span className="sell-tier-label">Contract tier</span>
-          {tier.status === "loading" ? (
-            <p className="sell-tier-note">
-              <span className="sell-skeleton" aria-hidden="true" />
-              Loading the rate card…
-            </p>
-          ) : tier.status === "error" ? (
-            <div className="field-retry-row">
-              <span className="field-error" role="alert">
-                {tier.error || "Contract tiers could not be loaded."}
-              </span>
-              <button type="button" className="field-retry" onClick={onRetryTiers}>
-                <HiOutlineArrowPath aria-hidden="true" />
-                Retry
-              </button>
-            </div>
-          ) : selectedTier ? (
-            <>
-              <p className="sell-tier-value">
-                <strong>{selectedTier.name}</strong>
-                <span>
-                  {selectedTier.commissionPct}% commission · paid out every{" "}
-                  {selectedTier.settlementDays} days
-                </span>
-              </p>
-              <span className="field-hint">
-                Faazio puts your shop on the lowest-commission tier it publishes.{" "}
-                {selectedTier.description}
-              </span>
-            </>
-          ) : (
-            <div className="field-retry-row">
-              <span className="field-error" role="alert">
-                No contract tiers are available right now, so the application cannot be submitted.
-              </span>
-              <button type="button" className="field-retry" onClick={onRetryTiers}>
-                <HiOutlineArrowPath aria-hidden="true" />
-                Retry
-              </button>
-            </div>
-          )}
-          {area ? (
-            <span className="field-hint">
-              Serviceable area: {area.stateName} · {area.districtName}
-            </span>
+      {!tierUsable ? (
+        <div className="field-retry-row" role="alert">
+          <span className="field-error">
+            {tier.status === "loading"
+              ? "Checking the current rate card…"
+              : tier.error ||
+                "No contract tiers are available right now, so the application cannot be submitted."}
+          </span>
+          {tier.status !== "loading" ? (
+            <button type="button" className="field-retry" onClick={onRetryTiers}>
+              <HiOutlineArrowPath aria-hidden="true" />
+              Retry
+            </button>
           ) : null}
         </div>
-
-        <fieldset className="sell-agreements">
-          <legend>Agreements</legend>
-          <AgreementCheckbox
-            id="sell-terms-agreement"
-            checked={agreements.terms}
-            onChange={(checked) => onAgreementChange("terms", checked)}
-          >
-            I accept the{" "}
-            <a href="/terms" target="_blank" rel="noreferrer">
-              Terms of Service
-            </a>
-          </AgreementCheckbox>
-          <AgreementCheckbox
-            id="sell-partner-agreement"
-            checked={agreements.partner}
-            onChange={(checked) => onAgreementChange("partner", checked)}
-          >
-            I accept the{" "}
-            <a href="/seller-terms" target="_blank" rel="noreferrer">
-              Seller / Partner Agreement
-            </a>
-          </AgreementCheckbox>
-          <AgreementCheckbox
-            id="sell-content-agreement"
-            checked={agreements.content}
-            onChange={(checked) => onAgreementChange("content", checked)}
-          >
-            I grant Faazio permission to use my shop name, photos and listing content to present the
-            shop
-          </AgreementCheckbox>
-        </fieldset>
-      </div>
+      ) : null}
 
       {error ? (
         <p className="field-error" role="alert">
           {error}
+        </p>
+      ) : null}
+      {documentsBlocked ? (
+        <p className="field-hint" role="status">
+          Submitting stays disabled until every document below finishes uploading.
         </p>
       ) : null}
       <div className="sell-step-actions sell-step-actions-between">
@@ -293,35 +221,11 @@ export function StepPayout({
         <button
           type="submit"
           className="btn btn-primary sell-submit"
-          disabled={submitting || tier.status !== "ready" || !selectedTier}
+          disabled={submitting || !tierUsable || documentsBlocked}
         >
           {submitting ? "Submitting application…" : "Submit application"}
         </button>
       </div>
     </form>
-  );
-}
-
-function AgreementCheckbox({
-  id,
-  checked,
-  onChange,
-  children,
-}: {
-  id: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="sell-agreement" htmlFor={id}>
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span>{children}</span>
-    </label>
   );
 }

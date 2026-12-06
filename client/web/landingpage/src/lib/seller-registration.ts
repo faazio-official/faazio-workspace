@@ -175,14 +175,18 @@ export function validatePayout(
   if (accountDigits.length < 6 || accountDigits.length > 20) {
     return "Bank account number must be 6–20 digits (digits only).";
   }
-  if (payout.bankIfsc.trim().length !== 11) return "IFSC must be 11 characters.";
+  // Same pattern the gateway enforces (internal/sellers/compliance.go): rejecting here avoids a 400
+  // round trip the user cannot decode from the server's combined bank message.
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(payout.bankIfsc.trim().toUpperCase())) {
+    return "IFSC must be 11 characters in the bank format, e.g. HDFC0001234.";
+  }
   if (!payout.passbook) return "Upload your bank passbook photo.";
   if (!tierCode) return "Could not load the rate card. Reconnect and try again.";
   if (!/^[A-Z]{2}$/.test(payout.stateCode.trim().toUpperCase())) {
-    return "We could not match your pinned shop to a state. Re-pin the shop and try again.";
+    return "Pick the state of your pinned shop under the map and try again.";
   }
   if (!payout.districtCode.trim()) {
-    return "We could not match your pinned shop to a district. Re-pin the shop and try again.";
+    return "Pick the district of your pinned shop under the map and try again.";
   }
   return null;
 }
@@ -254,6 +258,8 @@ export function buildApplication(input: {
     passbookFileKey: payout.passbook?.key ?? "",
     ...(payout.passbook ? { passbookAssetId: payout.passbook.assetId } : {}),
     contractTier: tierCode,
+    // Submitting the application is the acceptance of the terms, the seller agreement and the content
+    // licence (FAAZIO_USER_FLOW_GUIDE.md, change-log 1.15); the gateway still requires all three flags.
     termsAccepted: true,
     partnerAgreementAccepted: true,
     ipLicenseGranted: true,

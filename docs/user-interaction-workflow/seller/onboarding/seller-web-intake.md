@@ -15,18 +15,22 @@
    step while ticked), a read-only shop address filled by the map pin, an active root category plus an
    active direct-child sub-category from the live taxonomy, and one to five shop photos. The pin is
    resolved client-side (`src/lib/seller-geo.ts`, `resolveShopArea`) against the active state + district
-   master — name fold/loose match, then the nearest district centroid within 100 km — and the derived
-   **Serviceable area** (state · district) is shown under the map. When the pin matches nothing, inline
-   state + district selects appear under the map as a fallback; a missing Maps API key shows an
-   explicit alert instead of silently dropping the map.
-2. **Owner PAN, licence, bank & agreement** (`StepPayout`,
+   master by name (folded/loose) and the derived **Serviceable area** (state · district) is shown under
+   the map. A district name that matches no master row is never replaced by a centroid guess: inline
+   state + district pickers appear under the map with the state pre-seeded from the pin, so a code the
+   gateway would reject is not submitted. A missing Maps API key shows an explicit alert instead of
+   silently dropping the map.
+2. **Owner PAN, licence & bank** (`StepPayout`,
    `src/components/sell-with-us/step-payout.tsx`): PAN (`^[A-Z]{5}[0-9]{4}[A-Z]$`), the vertical licence
    (FSSAI for Food, drug licence for Pharma, optional registration certificate for Mart) with its
-   private upload, payout beneficiary / bank / account number (6–20 digits) / IFSC and the mandatory
-   passbook image. State and district are not re-asked — they come from the pinned shop. The lowest-
-   commission live rate card is auto-selected and shown read-only (name, commission %, settlement
-   days) with a retry if the catalogue cannot be read; **Submit** stays disabled until a tier loads.
-   The applicant accepts the Terms, Seller / Partner Agreement and content permission.
+   private upload, payout beneficiary / bank / account number (6–20 digits) / IFSC in the gateway's
+   bank format (`^[A-Z]{4}0[A-Z0-9]{6}$`) and the mandatory passbook image. State and district are not
+   re-asked — they come from the pinned shop. The lowest-commission live rate card is auto-selected and
+   shown read-only (name, commission %, settlement days) with a retry if the catalogue cannot be read;
+   **Submit** stays disabled until a tier loads and while a licence/passbook upload is in flight or has
+   failed. There are no agreement tick-boxes: submitting the application is the acceptance of the Terms
+   of Service, Seller / Partner Agreement and content licence (the request still carries all three
+   flags).
 3. **Submit.** One `POST /public/sellers` carrying the full `createSellerRequest` shape (one shop in
    `vendors[]`), `source: 'web'` and `otpVerified: false`. The gateway ignores the OTP flag on the
    public route, runs the same field/identifier/compliance/tier/clickwrap gates as the app, and writes

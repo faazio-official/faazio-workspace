@@ -43,7 +43,7 @@ docs/
 ├── BRAND_COLOR_MIGRATION.md        # historical royal-purple → brand-blue accent change log + revert (not the colour definition)
 ├── architecture/                   # deep-dives (mvp-backend, monolith-breakdown, mobile-app, web-portal, data-layer-sdui, server-gateway-plan, db-schema, caching-cloudflare-valkey)
 ├── user-interaction-workflow/      # authoritative end-to-end flows per app (customer, seller, delivery, shared) + KNOWN_GAPS.md
-└── RUNBOOKS/                       # operational guides (RELEASE, CI_PIPELINE, IOS_RELEASE_WITHOUT_MACOS, DATA_FIXTURES, DATABASE_MIGRATIONS, FIREBASE_AUTH, PORTAL_AUTH, TROUBLESHOOTING)
+└── RUNBOOKS/                       # operational guides (RELEASE, CI_PIPELINE, IOS_RELEASE_WITHOUT_MACOS, DATA_FIXTURES, DATABASE_MIGRATIONS, FIREBASE_AUTH, PORTAL_AUTH, CODE_GRAPH, TROUBLESHOOTING)
 ```
 
 Reading order for a new contributor: `AGENTS.md` → `ARCHITECTURE.md` →
@@ -216,3 +216,29 @@ When using LLMs to write code or deploy scripts, never just ask for "working cod
 
 ### Prompt template 3 — reviewing existing code
 > "Act as a Senior Cyber Security Auditor. Review the following code snippet for potential vulnerabilities (OWASP Top 10). Identify any risks regarding data exposure, broken authentication, or injection flaws, and provide the secure, corrected version of the code: [Insert Code Here]"
+
+## Workflow Rule
+- Before modifying any code, ALWAYS spawn the `explore` subagent (in parallel for multiple areas) to locate files, trace all conditional branches, and check callers. Do NOT run broad grep searches or read large files in the main session.
+- Once `explore` returns its summary, implement the full solution in one clean pass with zero placeholders, `TODO`s, or partial stubs.
+
+## graphify
+
+This project has a local knowledge graph at `graphify-out/` (gitignored) with god nodes, community structure, and cross-file relationships. Build/refresh it from the repo root with `graphify extract . --code-only` (full, ~20s) or `graphify update .` (incremental, AST-only, no LLM/API cost). The install is `pipx install "graphifyy[mcp,sql]"` (command: `graphify`); `scripts/graphify-refresh.sh` wraps the rebuild. Scan scope is controlled by the committed `.graphifyignore`.
+
+When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
+
+Rules:
+- When graphify-out/graph.json exists, use the graph before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. For a precise structural lookup, run a terse `file:line` command — `graphify def NAME`, `graphify callers NAME` / `graphify callees NAME` (add `--depth 3` for callers of callers), `graphify chain FROM TO`, `graphify importers FILE`, `graphify tests NAME`, or `graphify outline FILE`; `callers` already cross-checks with rg, so do not grep again to confirm. Use `graphify query "<question>"` for a broad question about how a feature spans files. Read raw files only for the lines these commands point to. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output. This graph is code-only, so read docs with `Read` (`graphify section` only works for Markdown that was indexed).
+- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- `graphify-out/` is gitignored and local-only: rebuild it, do not commit `graph.json`, `GRAPH_REPORT.md`, `graph.html`, or the cache. Dirty graph files are expected and are never a reason to skip the graph.
+
+### Context discipline (do not explode the context window)
+1. **Never read `graphify-out/graph.json` directly** and never paste `GRAPH_REPORT.md` into the main prompt. Query scoped subgraphs instead.
+2. **Always cap queries:** `graphify query "<q>" --budget 1500 --depth 2`; terse lookups (`def`, `callers`, `callees`, `importers`, `tests`, `outline`, `chain`) are preferred — they return `file:line` only. `god-nodes` is for orientation, not for dumping neighbors.
+3. **Keep Graphify inside `@explore`:** let the explore subagent absorb graph output and return a short summary; the main agent runs Graphify only for a targeted one-line lookup.
+4. **Verify before citing:** the graph is a static AST snapshot. After a rename/refactor, run `graphify update .`, and have `@explore` confirm every `file:line` with `Read` before returning it.
+5. **Cover static-AST blind spots** with a quick literal search: string events (`emit('x')`), API route strings, dynamic keys/reflection, and cross-language boundaries (`fetch('/api/...')` → Go route) are not graph edges.
+6. **Scope to active source:** `.graphifyignore` excludes archives, binaries, docs, and the read-only reference apps; do not widen it without a reason.
