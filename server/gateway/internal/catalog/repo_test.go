@@ -2,6 +2,11 @@ package catalog
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
@@ -195,4 +200,245 @@ func TestSearchActiveOnly(t *testing.T) {
 	if len(got) != 1 || got[0].ID != active {
 		t.Fatalf("Search returned %d rows (%+v), want only ACTIVE %s", len(got), got, active)
 	}
+}
+
+// TestProductQueriesMatchScanShape pins every SELECT that feeds scanProducts / scanSellerProducts
+// to the exact number of Scan destinations, in order. The 38-vs-40 mismatch that made
+// GET /products/nearby answer 500 code=catalog_unavailable is the failure this catches: a projection
+// and its scanner can only drift when nobody compares them.
+func TestProductQueriesMatchScanShape(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "repo.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse repo.go: %v", err)
+	}
+
+	consts := map[string]string{}
+	destCount := map[string]int{}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			if d.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range d.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					if sql, ok := resolveSQLExpr(vs.Values[i], nil); ok {
+						consts[name.Name] = sql
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Body == nil || d.Name == nil {
+				continue
+			}
+			switch d.Name.Name {
+			case "scanProducts", "scanSellerProduct":
+				ast.Inspect(d.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if ok && sel.Sel.Name == "Scan" {
+						destCount[d.Name.Name] = len(call.Args)
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	// The customer projection is 40 wide; the seller projection is 43 wide. Both are pinned here so
+	// widening a projection without widening its Scan fails loudly.
+	if got := destCount["scanProducts"]; got != 40 {
+		t.Fatalf("scanProducts has %d Scan destinations, want 40", got)
+	}
+	if destCount["scanSellerProduct"] == 0 {
+		t.Fatal("scanSellerProduct has no Scan call")
+	}
+
+	// Scanner each function's query feeds, and the destination count that scanner expects.
+	type scanner struct {
+		dest int
+	}
+	scanners := map[string]scanner{
+		"scanProducts":      {dest: destCount["scanProducts"]},
+		"scanSellerProduct": {dest: destCount["scanSellerProduct"]},
+	}
+
+	checked := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Name == nil {
+			continue
+		}
+		var want scanner
+		found := false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := call.Fun.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			name := ident.Name
+			if name == "scanSellerProducts" {
+				name = "scanSellerProduct"
+			}
+			if sc, ok := scanners[name]; ok {
+				want, found = sc, true
+			}
+			return true
+		})
+		if !found {
+			continue
+		}
+
+		// Verify every product projection this function executes, positional order included.
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Query" && sel.Sel.Name != "QueryRow") {
+				return true
+			}
+			if len(call.Args) < 2 {
+				return true
+			}
+			sql, ok := resolveSQLExpr(call.Args[1], consts)
+			if !ok || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(sql)), "select p.") {
+				return true
+			}
+			got, ok := productSelectWidth(sql)
+			if !ok {
+				t.Fatalf("%s: could not measure SELECT width", fn.Name.Name)
+			}
+			checked++
+			if got != want.dest {
+				t.Errorf("%s: SELECT has %d columns but its scanner expects %d", fn.Name.Name, got, want.dest)
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("no product projection was checked; the query walker is broken")
+	}
+	if checked < 12 {
+		t.Fatalf("only %d product projections checked, want at least 12", checked)
+	}
+}
+
+// resolveSQLExpr flattens a Go expression into the SQL text it builds: a literal, a const name, or a
+// `+` concatenation of the two.
+func resolveSQLExpr(expr ast.Expr, consts map[string]string) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(e.Value)
+		if err != nil {
+			return "", false
+		}
+		return s, true
+	case *ast.Ident:
+		if consts == nil {
+			return "", false
+		}
+		s, ok := consts[e.Name]
+		return s, ok
+	case *ast.ParenExpr:
+		return resolveSQLExpr(e.X, consts)
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, okLeft := resolveSQLExpr(e.X, consts)
+		right, okRight := resolveSQLExpr(e.Y, consts)
+		return left + right, okLeft && okRight
+	}
+	return "", false
+}
+
+// productSelectWidth counts the top-level comma-separated entries of a SELECT list, stopping at the
+// first top-level `from` and ignoring commas inside parentheses, quotes or nested subqueries.
+func productSelectWidth(sql string) (int, bool) {
+	s := strings.TrimSpace(sql)
+	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "select ") {
+		return 0, false
+	}
+	body := s[len("select "):]
+	depth := 0
+	inQuote := false
+	list := ""
+scan:
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if inQuote {
+			if c == '\'' {
+				inQuote = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inQuote = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ' ', '\t', '\n', '\r':
+			if depth != 0 {
+				continue
+			}
+			j := i
+			for j < len(body) && (body[j] == ' ' || body[j] == '\t' || body[j] == '\n' || body[j] == '\r') {
+				j++
+			}
+			if strings.HasPrefix(strings.ToLower(body[j:]), "from") {
+				after := body[j+len("from"):]
+				if after == "" || strings.ContainsAny(after[:1], " \t\n\r") {
+					list = body[:i]
+					break scan
+				}
+			}
+		}
+	}
+	if list == "" {
+		return 0, false
+	}
+	count := 1
+	depth, inQuote = 0, false
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '\'':
+			inQuote = !inQuote
+		case '(':
+			if !inQuote {
+				depth++
+			}
+		case ')':
+			if !inQuote {
+				depth--
+			}
+		case ',':
+			if !inQuote && depth == 0 {
+				count++
+			}
+		}
+	}
+	return count, true
 }

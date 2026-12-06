@@ -155,10 +155,13 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants
+                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
 		from catalog.products p
 		left join inventory.stock s on s.product_id = p.id
 		join directory.stores d on d.id = p.store_id
+		left join taxonomy.categories tc on tc.id = p.taxonomy_category_id
+		left join taxonomy.categories tp on tp.id = tc.parent_id
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
 		  and d.is_live
