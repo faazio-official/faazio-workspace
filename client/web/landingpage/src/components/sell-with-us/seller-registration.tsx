@@ -1,18 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { HiOutlineCheckCircle } from "react-icons/hi2";
 import { StepBusiness } from "./step-business";
 import { StepPayout, type Agreements } from "./step-payout";
-import {
-  fetchContractTiers,
-  fetchDistricts,
-  fetchStates,
-  GatewayError,
-  submitSellerApplication,
-  type ContractTier,
-  type DistrictRow,
-  type SellerApplication,
-  type StateRow,
-} from "@/lib/gateway-client";
 import {
   buildApplication,
   newBusinessDraft,
@@ -24,93 +13,141 @@ import {
   type PayoutDraft,
   type VendorDraft,
 } from "@/lib/seller-registration";
+import { resolveShopArea, type ShopArea } from "@/lib/seller-geo";
+import {
+  GatewayError,
+  fetchContractTiers,
+  fetchDistricts,
+  fetchStates,
+  submitSellerApplication,
+  type ContractTier,
+  type DistrictRow,
+  type SellerApplication,
+  type StateRow,
+} from "@/lib/gateway-client";
 
-const AGREEMENT_DEFAULTS: Agreements = { terms: false, partner: false, content: false };
-
-function normalise(value: string): string {
-  return value.trim().toLowerCase();
+/** Every public fetch the form depends on — `loading`, `error` or `ready`, never a stuck "Loading…". */
+export interface RowsState {
+  status: "loading" | "ready" | "error";
+  error: string;
+  states: StateRow[];
+  districts: DistrictRow[];
 }
+export interface TierState {
+  status: "loading" | "ready" | "error";
+  error: string;
+  tiers: ContractTier[];
+}
+
+const initialGeo: RowsState = { status: "loading", error: "", states: [], districts: [] };
+const initialTiers: TierState = { status: "loading", error: "", tiers: [] };
+
+const netMessage = (err: unknown, fallback: string) =>
+  err instanceof GatewayError || err instanceof Error
+    ? err.message || fallback
+    : fallback;
 
 export function SellerRegistration() {
   const [step, setStep] = useState<1 | 2>(1);
   const [business, setBusiness] = useState<BusinessDraft>(newBusinessDraft);
   const [vendor, setVendor] = useState<VendorDraft>(newVendorDraft);
   const [payout, setPayout] = useState<PayoutDraft>(newPayoutDraft);
-  const [agreements, setAgreements] = useState<Agreements>(AGREEMENT_DEFAULTS);
-  const [states, setStates] = useState<StateRow[]>([]);
-  const [districts, setDistricts] = useState<DistrictRow[]>([]);
-  const [tiers, setTiers] = useState<ContractTier[]>([]);
+  const [geo, setGeo] = useState<RowsState>(initialGeo);
+  const [tiers, setTiers] = useState<TierState>(initialTiers);
   const [tierCode, setTierCode] = useState("");
-  const [tierError, setTierError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [agreements, setAgreements] = useState<Agreements>({
+    terms: false,
+    partner: false,
+    content: false,
+  });
   const [submitError, setSubmitError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState<SellerApplication | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    void Promise.all([fetchStates(), fetchDistricts()])
-      .then(([stateRows, districtRows]) => {
-        if (!alive) return;
-        setStates(stateRows);
-        setDistricts(districtRows);
-      })
-      .catch(() => {
-        if (alive)
-          setSubmitError("The state and district lists could not be loaded. Reload the page.");
+  const loadGeo = useCallback(async () => {
+    setGeo({ ...initialGeo });
+    try {
+      const [states, districts] = await Promise.all([fetchStates(), fetchDistricts()]);
+      setGeo({ status: "ready", error: "", states, districts });
+    } catch (err) {
+      setGeo({
+        status: "error",
+        error: netMessage(err, "The state and district lists could not be loaded."),
+        states: [],
+        districts: [],
       });
-    return () => {
-      alive = false;
-    };
+    }
   }, []);
-
-  function loadTiers() {
-    setTierError("");
-    void fetchContractTiers()
-      .then((rows) => {
-        setTiers(rows);
-        if (rows.length === 0) {
-          setTierError("No contract tiers are currently available.");
-          return;
-        }
-        const cheapest = rows.reduce((low, tier) =>
-          tier.commissionPct < low.commissionPct ? tier : low,
-        );
-        setTierCode((current) =>
-          current && rows.some((tier) => tier.tierCode === current) ? current : cheapest.tierCode,
-        );
-      })
-      .catch(() => {
-        setTierError("Contract tiers could not be loaded. Try again before submitting.");
-      });
-  }
-
   useEffect(() => {
-    loadTiers();
+    void loadGeo();
+  }, [loadGeo]);
+
+  const loadTiers = useCallback(async () => {
+    setTiers({ ...initialTiers });
+    try {
+      const rows = await fetchContractTiers();
+      setTiers({ status: "ready", error: "", tiers: rows });
+    } catch (err) {
+      setTiers({ status: "error", error: netMessage(err, "Contract tiers could not be loaded."), tiers: [] });
+    }
   }, []);
-
   useEffect(() => {
-    if (!vendor.stateName) return;
-    const state = states.find((row) => normalise(row.name) === normalise(vendor.stateName));
-    if (!state) return;
-    const district = vendor.districtName
-      ? districts.find(
-          (row) =>
-            row.stateCode === state.stateCode &&
-            normalise(row.name) === normalise(vendor.districtName),
-        )
-      : undefined;
+    void loadTiers();
+  }, [loadTiers]);
+
+  // Mobile parity (SellerRegistrationScreen: cheapest card is auto-selected): the shop goes on the
+  // lowest-commission tier the gateway publishes; the rate is server-owned and never a web choice.
+  const defaultTier = useMemo(() => {
+    if (tiers.tiers.length === 0) return null;
+    return tiers.tiers.reduce((low, t) => (t.commissionPct < low.commissionPct ? t : low));
+  }, [tiers.tiers]);
+  useEffect(() => {
+    if (!defaultTier) return;
+    setTierCode((current) =>
+      current && tiers.tiers.some((t) => t.tierCode === current) ? current : defaultTier.tierCode,
+    );
+  }, [defaultTier, tiers.tiers]);
+
+  // Mobile parity (SellerRegistrationScreen: the shop's state and district come from the pinned
+  // address, not manual picks): match the pinned shop against the active district master.
+  const shopArea = useMemo<ShopArea | null>(() => {
+    if (geo.status !== "ready") return null;
+    if (vendor.latitude == null || vendor.longitude == null) return null;
+    return resolveShopArea(
+      {
+        stateName: vendor.stateName,
+        districtName: vendor.districtName,
+        latitude: vendor.latitude,
+        longitude: vendor.longitude,
+      },
+      geo.states,
+      geo.districts,
+    );
+  }, [geo.status, geo.states, geo.districts, vendor.stateName, vendor.districtName, vendor.latitude, vendor.longitude]);
+
+  // The derived area owns the codes; a manual fallback pick (when the pin cannot be matched) is
+  // wiped the next time a new pin resolves, so a stale district can never ride along with a new pin.
+  useEffect(() => {
     setPayout((current) => {
-      const nextDistrict = district?.districtCode ?? current.districtCode;
-      if (current.stateCode === state.stateCode && current.districtCode === nextDistrict)
-        return current;
-      return { ...current, stateCode: state.stateCode, districtCode: nextDistrict };
+      const stateCode = shopArea?.stateCode ?? "";
+      const districtCode = shopArea?.districtCode ?? "";
+      if (current.stateCode === stateCode && current.districtCode === districtCode) return current;
+      return { ...current, stateCode, districtCode };
     });
-  }, [vendor.stateName, vendor.districtName, states, districts]);
+  }, [shopArea]);
 
   function nextStep() {
     const problem = validateBusiness(business, vendor);
     if (problem) {
       setSubmitError(problem);
+      return;
+    }
+    if (!payout.stateCode || !payout.districtCode) {
+      setSubmitError(
+        geo.status === "error"
+          ? "The state and district lists could not be loaded, so the pinned shop cannot be matched to a Faazio district. Retry the lists, then re-pin the shop."
+          : "We could not match your pinned shop to a state and district. Pick them under the map, or re-pin the shop.",
+      );
       return;
     }
     setSubmitError("");
@@ -137,13 +174,9 @@ export function SellerRegistration() {
       setSubmitError(payoutProblem);
       return;
     }
-    if (!agreements.terms || !agreements.partner || !agreements.content) {
-      setSubmitError(
-        "Accept the Terms of Service, Partner Agreement and content licence before submitting.",
-      );
-      return;
-    }
-    const tier = tiers.find((row) => row.tierCode === tierCode);
+    const tier =
+      tiers.tiers.find((row) => row.tierCode === tierCode) ??
+      (defaultTier && defaultTier.tierCode === tierCode ? defaultTier : null);
     if (!tier) {
       setSubmitError("Choose a contract tier from the current list.");
       return;
@@ -156,7 +189,7 @@ export function SellerRegistration() {
           business,
           vendor,
           payout,
-          tierCode,
+          tierCode: tier.tierCode,
           commissionPct: tier.commissionPct,
         }),
       );
@@ -207,11 +240,25 @@ export function SellerRegistration() {
           business={business}
           onBusinessChange={(patch) => {
             setBusiness((current) => ({ ...current, ...patch }));
+            if (patch.contactPhone !== undefined) {
+              const mirrored = patch.contactPhone;
+              setVendor((current) =>
+                current.sameAsOwnerPhone ? { ...current, phone: mirrored } : current,
+              );
+            }
             setSubmitError("");
           }}
           vendor={vendor}
           onVendorChange={(patch) => {
             setVendor((current) => ({ ...current, ...patch }));
+            setSubmitError("");
+          }}
+          geo={geo}
+          onRetryGeo={() => void loadGeo()}
+          area={shopArea}
+          areaCodes={{ stateCode: payout.stateCode, districtCode: payout.districtCode }}
+          onAreaChange={(patch) => {
+            setPayout((current) => ({ ...current, ...patch }));
             setSubmitError("");
           }}
           onNext={nextStep}
@@ -228,11 +275,11 @@ export function SellerRegistration() {
             setPayout((current) => ({ ...current, ...patch }));
             setSubmitError("");
           }}
-          states={states}
-          districts={districts}
-          tiers={tiers}
+          area={shopArea}
+          tier={tiers}
+          defaultTier={defaultTier}
           tierCode={tierCode}
-          onTierChange={setTierCode}
+          onRetryTiers={() => void loadTiers()}
           agreements={agreements}
           onAgreementChange={(key, value) => {
             setAgreements((current) => ({ ...current, [key]: value }));
@@ -244,19 +291,9 @@ export function SellerRegistration() {
         />
       )}
 
-      {step === 1 && submitError ? (
+      {submitError ? (
         <p className="field-error" role="alert">
           {submitError}
-        </p>
-      ) : null}
-      {step === 2 && submitError ? (
-        <p className="field-error" role="alert">
-          {submitError}
-        </p>
-      ) : null}
-      {tierError ? (
-        <p className="field-error" role="alert">
-          {tierError}
         </p>
       ) : null}
     </div>

@@ -59,6 +59,9 @@ export interface DistrictRow {
   districtCode: string;
   name: string;
   stateCode: string;
+  /** District-master centroid — the bounded fallback when a pinned address names no district. */
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface Category {

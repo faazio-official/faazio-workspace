@@ -1,12 +1,15 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { HiOutlineArrowPath } from "react-icons/hi2";
 import { DocumentField } from "./document-field";
-import type { ContractTier, DistrictRow, StateRow } from "@/lib/gateway-client";
+import type { ContractTier } from "@/lib/gateway-client";
 import {
   licenceFor,
   validatePayout,
   type PayoutDraft,
   type VendorDraft,
 } from "@/lib/seller-registration";
+import type { ShopArea } from "@/lib/seller-geo";
+import type { TierState } from "./seller-registration";
 
 export interface Agreements {
   terms: boolean;
@@ -19,11 +22,11 @@ export function StepPayout({
   onVendorChange,
   payout,
   onPayoutChange,
-  states,
-  districts,
-  tiers,
+  area,
+  tier,
+  defaultTier,
   tierCode,
-  onTierChange,
+  onRetryTiers,
   agreements,
   onAgreementChange,
   onBack,
@@ -34,11 +37,11 @@ export function StepPayout({
   onVendorChange: (patch: Partial<VendorDraft>) => void;
   payout: PayoutDraft;
   onPayoutChange: (patch: Partial<PayoutDraft>) => void;
-  states: StateRow[];
-  districts: DistrictRow[];
-  tiers: ContractTier[];
+  area: ShopArea | null;
+  tier: TierState;
+  defaultTier: ContractTier | null;
   tierCode: string;
-  onTierChange: (code: string) => void;
+  onRetryTiers: () => void;
   agreements: Agreements;
   onAgreementChange: (key: keyof Agreements, value: boolean) => void;
   onBack: () => void;
@@ -47,11 +50,6 @@ export function StepPayout({
 }) {
   const [error, setError] = useState("");
   const licence = licenceFor(vendor);
-  const districtOptions = useMemo(
-    () =>
-      districts.filter((district) => !payout.stateCode || district.stateCode === payout.stateCode),
-    [districts, payout.stateCode],
-  );
 
   function submit() {
     const problem = validatePayout(payout, vendor, tierCode);
@@ -69,6 +67,9 @@ export function StepPayout({
     onSubmit();
   }
 
+  const selectedTier =
+    tier.tiers.find((row) => row.tierCode === tierCode) ?? (defaultTier ? defaultTier : null);
+
   return (
     <form
       className="sell-form"
@@ -79,7 +80,7 @@ export function StepPayout({
       }}
     >
       <div className="sell-form-section">
-        <h2 className="sell-form-title">KYC details</h2>
+        <h2 className="sell-form-title">Owner PAN &amp; licence</h2>
         <div className="sell-form-grid">
           <div className="field">
             <label htmlFor="sell-pan">Owner PAN</label>
@@ -96,66 +97,6 @@ export function StepPayout({
             />
           </div>
           <div className="field">
-            <label htmlFor="sell-gstin">GSTIN (optional)</label>
-            <input
-              id="sell-gstin"
-              type="text"
-              autoCapitalize="characters"
-              maxLength={15}
-              value={payout.gstin}
-              onChange={(event) => {
-                onPayoutChange({ gstin: event.target.value.toUpperCase() });
-                setError("");
-              }}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="sell-state">State</label>
-            <select
-              id="sell-state"
-              value={payout.stateCode}
-              onChange={(event) => {
-                onPayoutChange({ stateCode: event.target.value, districtCode: "" });
-                setError("");
-              }}
-            >
-              <option value="">{states.length ? "Choose a state" : "Loading states…"}</option>
-              {states.map((state) => (
-                <option key={state.stateCode} value={state.stateCode}>
-                  {state.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="sell-district">District</label>
-            <select
-              id="sell-district"
-              value={payout.districtCode}
-              disabled={!payout.stateCode || districtOptions.length === 0}
-              onChange={(event) => {
-                onPayoutChange({ districtCode: event.target.value });
-                setError("");
-              }}
-            >
-              <option value="">
-                {!payout.stateCode
-                  ? "Choose a state first"
-                  : districtOptions.length
-                    ? "Choose a district"
-                    : "No districts in this state"}
-              </option>
-              {districtOptions.map((district) => (
-                <option key={district.districtCode} value={district.districtCode}>
-                  {district.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="sell-form-grid sell-licence-fields">
-          <div className="field">
             <label htmlFor="sell-licence-number">
               {licence.name} number{licence.required ? "" : " (optional)"}
             </label>
@@ -169,6 +110,9 @@ export function StepPayout({
               }}
             />
           </div>
+        </div>
+
+        <div className="sell-form-grid sell-licence-fields">
           <DocumentField
             id="sell-licence-document"
             label={`${licence.name} document${licence.required ? "" : " (optional)"}`}
@@ -254,25 +198,54 @@ export function StepPayout({
       </div>
 
       <div className="sell-form-section">
-        <h2 className="sell-form-title">Contract and agreement</h2>
-        <div className="field sell-contract-tier">
-          <label htmlFor="sell-contract-tier">Contract tier</label>
-          <select
-            id="sell-contract-tier"
-            value={tierCode}
-            disabled={tiers.length === 0}
-            onChange={(event) => {
-              onTierChange(event.target.value);
-              setError("");
-            }}
-          >
-            <option value="">{tiers.length ? "Choose a contract tier" : "Loading tiers…"}</option>
-            {tiers.map((tier) => (
-              <option key={tier.tierCode} value={tier.tierCode}>
-                {tier.name} · {tier.commissionPct}% commission
-              </option>
-            ))}
-          </select>
+        <h2 className="sell-form-title">Rate card and agreement</h2>
+        <div className="sell-tier" aria-live="polite">
+          <span className="sell-tier-label">Contract tier</span>
+          {tier.status === "loading" ? (
+            <p className="sell-tier-note">
+              <span className="sell-skeleton" aria-hidden="true" />
+              Loading the rate card…
+            </p>
+          ) : tier.status === "error" ? (
+            <div className="field-retry-row">
+              <span className="field-error" role="alert">
+                {tier.error || "Contract tiers could not be loaded."}
+              </span>
+              <button type="button" className="field-retry" onClick={onRetryTiers}>
+                <HiOutlineArrowPath aria-hidden="true" />
+                Retry
+              </button>
+            </div>
+          ) : selectedTier ? (
+            <>
+              <p className="sell-tier-value">
+                <strong>{selectedTier.name}</strong>
+                <span>
+                  {selectedTier.commissionPct}% commission · paid out every{" "}
+                  {selectedTier.settlementDays} days
+                </span>
+              </p>
+              <span className="field-hint">
+                Faazio puts your shop on the lowest-commission tier it publishes.{" "}
+                {selectedTier.description}
+              </span>
+            </>
+          ) : (
+            <div className="field-retry-row">
+              <span className="field-error" role="alert">
+                No contract tiers are available right now, so the application cannot be submitted.
+              </span>
+              <button type="button" className="field-retry" onClick={onRetryTiers}>
+                <HiOutlineArrowPath aria-hidden="true" />
+                Retry
+              </button>
+            </div>
+          )}
+          {area ? (
+            <span className="field-hint">
+              Serviceable area: {area.stateName} · {area.districtName}
+            </span>
+          ) : null}
         </div>
 
         <fieldset className="sell-agreements">
@@ -317,7 +290,11 @@ export function StepPayout({
         <button type="button" className="btn btn-outline" onClick={onBack}>
           Back to business details
         </button>
-        <button type="submit" className="btn btn-primary sell-submit" disabled={submitting}>
+        <button
+          type="submit"
+          className="btn btn-primary sell-submit"
+          disabled={submitting || tier.status !== "ready" || !selectedTier}
+        >
           {submitting ? "Submitting application…" : "Submit application"}
         </button>
       </div>

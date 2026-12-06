@@ -11,7 +11,6 @@ export interface PhotoRef {
 
 export interface BusinessDraft {
   ownerName: string;
-  businessAddress: string;
   contactPhone: string;
   contactEmail: string;
 }
@@ -21,6 +20,8 @@ export interface VendorDraft {
   app: ShopApp;
   name: string;
   phone: string;
+  /** Shop number mirrors the owner number while the "Same as owner number" tick is on. */
+  sameAsOwnerPhone: boolean;
   address: string;
   latitude: number | null;
   longitude: number | null;
@@ -53,7 +54,7 @@ export interface ShopLicence {
 }
 
 export function newBusinessDraft(): BusinessDraft {
-  return { ownerName: "", businessAddress: "", contactPhone: "", contactEmail: "" };
+  return { ownerName: "", contactPhone: "", contactEmail: "" };
 }
 
 export function newVendorDraft(): VendorDraft {
@@ -62,6 +63,7 @@ export function newVendorDraft(): VendorDraft {
     app: "MART",
     name: "",
     phone: "",
+    sameAsOwnerPhone: false,
     address: "",
     latitude: null,
     longitude: null,
@@ -117,7 +119,6 @@ export function licenceFor(vendor: VendorDraft): ShopLicence {
 export function validateBusiness(business: BusinessDraft, vendor: VendorDraft): string | null {
   const required: [string, string][] = [
     [business.ownerName, "owner name"],
-    [business.businessAddress, "business address"],
     [business.contactPhone, "owner number"],
     [business.contactEmail, "contact email"],
     [vendor.name, "shop name"],
@@ -178,10 +179,10 @@ export function validatePayout(
   if (!payout.passbook) return "Upload your bank passbook photo.";
   if (!tierCode) return "Could not load the rate card. Reconnect and try again.";
   if (!/^[A-Z]{2}$/.test(payout.stateCode.trim().toUpperCase())) {
-    return "Select the state where the shop is located.";
+    return "We could not match your pinned shop to a state. Re-pin the shop and try again.";
   }
   if (!payout.districtCode.trim()) {
-    return "Select the district where the shop is located.";
+    return "We could not match your pinned shop to a district. Re-pin the shop and try again.";
   }
   return null;
 }
@@ -201,7 +202,7 @@ export function buildApplication(input: {
     ownerName: business.ownerName.trim(),
     gstin: payout.gstin.trim().toUpperCase(),
     pan: payout.pan.trim().toUpperCase(),
-    businessAddress: business.businessAddress.trim(),
+    businessAddress: vendor.address.trim(),
     contactPhone: toE164(business.contactPhone),
     contactEmail: business.contactEmail.trim(),
     stateCode: payout.stateCode.trim().toUpperCase(),

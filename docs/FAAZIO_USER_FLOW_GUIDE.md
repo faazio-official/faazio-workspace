@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.150 |
+| Version | 1.151 |
 | Date | 6 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
@@ -1076,9 +1076,9 @@ It does not verify the mobile number with OTP; all KYC is provided directly in t
 
 ```mermaid
 flowchart TD
-  START([Open /sell-with-us]) --> BUSINESS["Step 1 · Business & shop details<br/>Owner, address, phone, email, shop card"]
-  BUSINESS -->|Continue to KYC and bank| KYC["Step 2 · KYC, bank & agreement<br/>PAN/GSTIN, geo, licence, bank, passbook"]
-  KYC --> TIER["Choose contract tier<br/>Accept three agreements"]
+  START([Open /sell-with-us]) --> BUSINESS["Step 1 · Business & shop details<br/>Owner, phone, email, shop card, pin → state · district"]
+  BUSINESS -->|Continue to KYC and bank| KYC["Step 2 · Owner PAN, licence, bank & agreement<br/>PAN, licence, bank, passbook"]
+  KYC --> TIER["Auto-select lowest-commission tier<br/>Accept three agreements"]
   TIER -->|Submit application| PUBLIC{"Public gateway accepts application?"}
   PUBLIC -->|Yes| RECEIVED["Application received<br/>Seller reference"]
   PUBLIC -.->|Validation / upload / gateway error| KYC
@@ -1086,10 +1086,10 @@ flowchart TD
 
 | Step / control | Fields and action |
 |---|---|
-| Step 1 · Business & shop details | Owner name, business address, 10-digit owner mobile, contact email; shop vertical (FA MART / Food / Pharma), shop name, 10-digit shop phone, address/map pin, live root category + direct-child sub-category, and at least one shop photo (up to five) |
-| Continue to KYC and bank | Validates the business, shop, category, location and shop-photo fields before moving to step 2 |
-| Step 2 · KYC, bank & agreement | PAN, optional GSTIN, state + district from the public geo masters, the vertical licence number + private document (FSSAI for Food, drug licence for Pharma, optional certificate for Mart), bank beneficiary/name/account/IFSC and the mandatory passbook image |
-| Contract tier | Selects a live rate card from the public server catalogue |
+| Step 1 · Business & shop details | Owner name, 10-digit owner mobile, contact email; shop vertical (FA MART / Food / Pharma), shop name, 10-digit shop phone with a **Same as owner number** tick, a read-only shop address filled by the map pin, live root category + direct-child sub-category, and at least one shop photo (up to five). The pin is matched to a live state + district automatically (name match, then nearest district centroid within 100 km) and shown as **Serviceable area**; if unmatched, inline state + district selects appear under the map |
+| Continue to KYC and bank | Validates the business, shop, category, location/area and shop-photo fields before moving to step 2 |
+| Step 2 · Owner PAN, licence, bank & agreement | PAN, the vertical licence number + private document (FSSAI for Food, drug licence for Pharma, optional certificate for Mart), bank beneficiary/name/account/IFSC and the mandatory passbook image. State and district are not re-asked — they come from the pinned shop |
+| Rate card | The lowest-commission live contract tier is auto-selected and shown read-only (name, commission %, settlement days), with a retry when the catalogue cannot be read; **Submit** stays disabled until a tier loads |
 | Agreements | Required acceptance of Terms of Service, Seller / Partner Agreement and content permission |
 | Submit application | Sends the application to `POST /public/sellers` with `source: "web"` and `otpVerified: false`; no Firebase, OTP or bearer token |
 | Application received | Shows the seller reference after a successful server response; errors remain inline and are not presented as success |
@@ -1709,6 +1709,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.151 | 6 Dec 2026 | **The landing-page seller application now derives the serviceable area from the pin and stops asking for details it can derive.** `/sell-with-us` step 1 drops the separate **Business address** field (the shop address is read-only, filled by the map pin) and adds a **Same as owner number** tick on **Shop number** that mirrors the owner number. A new `resolveShopArea` (`src/lib/seller-geo.ts`) matches the pinned shop to a live state + district by name (folded/loose) with a bounded nearest-centroid fallback (100 km), shown as **Serviceable area**; an unmatched pin reveals inline state + district selects under the map. Step 2 no longer asks for GSTIN, state/district or a contract-tier choice — the lowest-commission live tier is auto-selected and shown read-only (retry when the catalogue is unreadable, **Submit** disabled until it loads). A missing Maps API key now shows an explicit alert instead of silently hiding the map. No route was added or removed. |
 | 1.149 | 6 Dec 2026 | **The landing page now submits the full seller application in two steps.** `/sell-with-us` collects account, PAN, payout and passbook details in step 1, then multiple Mart/Food/Pharma shops in step 2 (live category/subcategory, shop pin, licence and at least one photo per shop), a contract tier and three agreements. Shop photos use `/media/avif`; private KYC files use the session-scoped applicant ID and the public KYC upload-url → signed PUT → confirm flow. The application posts directly to the intended public seller endpoint with `source: "web"` and `otpVerified: false`; there is no Firebase or OTP gate. The partner-page CTA now says **Start your application**. |
 | 1.148 | 6 Dec 2026 | **The rider app keeps presence alive and alerts on both senses.** `useDeliveryShiftLifecycle()` is now mounted once in `DeliveryPartnerApp`, so the heartbeat and the Android foreground tracking service keep running from any page while the rider is online (before, nothing mounted it and dispatch never saw a live fix). The geofenced actions — **Arrived at store**, **Mark delivered**, the pickup-QR scan and the OTP handover — beat the current fix first, so a coordinate from the 2-minute cadence cannot answer `422 geofence_too_far` to a rider at the door. **Settings** gains **Sound on new offer** beside **Vibrate on new offer** (both persisted in `faazio.delivery.settings`), and a new offer plays the bundled chime. `DELIVERY_GEOFENCE_MAX_METERS=0` (or negative) now really disables the geofence, as documented; the 250 m default applies to empty/unparseable values. No route was added or removed. |
 | 1.147 | 6 Dec 2026 | **Delivery arrivals and handovers are geofenced.** `/delivery/stop/{id}/status` (`AT_PICKUP`, `DELIVERED`), `/delivery/pickup/verify` and `/delivery/otp/verify` now compare the rider's live heartbeat with the stop coordinates and refuse with `422 geofence_too_far` (message names the distance) beyond `DELIVERY_GEOFENCE_MAX_METERS` (default 250 m; applied only when both a heartbeat and the stop coordinates exist). The OTP attempt is not consumed by a refused handover, and the rider QA orchestrator positions heartbeats at each stop and asserts both refusals. No route was added or removed. |

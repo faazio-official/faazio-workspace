@@ -1,6 +1,8 @@
 node_modules/
 build/
 dist/
+# Vite cache (can be written at repo root by tooling)
+.vite/
 /coverage/
 # Locally built Go binaries (source under server/gateway/cmd/*)
 /server/gateway/rider-qa

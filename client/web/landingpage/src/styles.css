@@ -8068,3 +8068,205 @@
     width: 100%;
   }
 }
+
+/* --- Seller registration: chips, map card, area readout, inline retry (mobile parity) --- */
+
+.sell-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sell-chip {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: 0.9375rem;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  transition:
+    border-color 160ms ease-out,
+    background-color 160ms ease-out,
+    color 160ms ease-out;
+}
+
+.sell-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-foreground);
+}
+
+.sell-chip:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.sell-chip[data-on] {
+  border-color: var(--color-primary);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-ink);
+  font-weight: 500;
+}
+
+.sell-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 0.875rem;
+  color: var(--color-muted-foreground);
+}
+
+.sell-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+}
+
+.sell-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sell-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.sell-area-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.sell-area-hint,
+.sell-area-value {
+  margin: 0;
+  color: var(--color-muted-foreground);
+  font-size: 0.9375rem;
+}
+
+.sell-area-value strong,
+.sell-area-value strong strong {
+  color: var(--color-foreground);
+  font-weight: 600;
+}
+
+.sell-area-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field-retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.field-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--color-foreground);
+  cursor: pointer;
+  transition: border-color 160ms ease-out;
+}
+
+.field-retry:hover {
+  border-color: var(--color-primary);
+}
+
+.field-retry:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.sell-tier {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.sell-tier-label {
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+
+.sell-tier-value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sell-tier-value strong {
+  font-weight: 600;
+}
+
+.sell-tier-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--color-muted-foreground);
+}
+
+.sell-skeleton {
+  width: 120px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--color-muted);
+  animation: sell-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes sell-shimmer {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sell-skeleton {
+    animation: none;
+  }
+}
+
+.map-picker-unconfigured {
+  background: var(--color-brand-soft);
+  border-color: var(--color-brand-line);
+}
+
+.map-picker-unconfigured code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--color-brand-ink);
+}
+
+@media (max-width: 640px) {
+  .sell-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

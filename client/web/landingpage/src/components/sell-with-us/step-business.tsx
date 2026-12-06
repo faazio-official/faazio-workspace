@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HiOutlineArrowPath } from "react-icons/hi2";
 import { MapLocationPicker, type PickedLocation } from "./map-location-picker";
 import { ShopPhotosField } from "./shop-photos-field";
 import { fetchCategories, type Category } from "@/lib/gateway-client";
@@ -8,7 +9,8 @@ import {
   type ShopApp,
   type VendorDraft,
 } from "@/lib/seller-registration";
-import { mapsKey } from "@/lib/google-maps";
+import type { ShopArea } from "@/lib/seller-geo";
+import type { RowsState } from "./seller-registration";
 
 const CENTRE = { lat: 10.9254, lng: 79.838 };
 
@@ -18,50 +20,90 @@ const APPS: { value: ShopApp; label: string }[] = [
   { value: "PHARMA", label: "Pharma" },
 ];
 
+interface ListState<T> {
+  status: "idle" | "loading" | "ready" | "error";
+  rows: T[];
+  error: string;
+}
+
+const idle = <T,>(): ListState<T> => ({ status: "loading", rows: [], error: "" });
+
 export function StepBusiness({
   business,
   onBusinessChange,
   vendor,
   onVendorChange,
+  geo,
+  onRetryGeo,
+  area,
+  areaCodes,
+  onAreaChange,
   onNext,
 }: {
   business: BusinessDraft;
   onBusinessChange: (patch: Partial<BusinessDraft>) => void;
   vendor: VendorDraft;
   onVendorChange: (patch: Partial<VendorDraft>) => void;
+  geo: RowsState;
+  onRetryGeo: () => void;
+  area: ShopArea | null;
+  areaCodes: { stateCode: string; districtCode: string };
+  onAreaChange: (patch: { stateCode?: string; districtCode?: string }) => void;
   onNext: () => void;
 }) {
   const [error, setError] = useState("");
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [subCategories, setSubCategories] = useState<Category[]>([]);
-  const [taxonomyError, setTaxonomyError] = useState("");
+  const [categories, setCategories] = useState<ListState<Category>>(idle);
+  const [subCategories, setSubCategories] = useState<ListState<Category>>(idle);
+  const [categoryReload, setCategoryReload] = useState(0);
+  const [subCategoryReload, setSubCategoryReload] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    setCategories([]);
-    setSubCategories([]);
-    setTaxonomyError("");
+    setCategories({ status: "loading", rows: [], error: "" });
     fetchCategories(vendor.app, undefined, controller.signal)
-      .then((rows) => setCategories(rows.filter((row) => row.isActive && !row.parentId)))
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setTaxonomyError("The live category list could not be loaded.");
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        const live = rows.filter((row) => row.isActive && !row.parentId);
+        setCategories({ status: "ready", rows: live, error: "" });
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setCategories({
+          status: "error",
+          rows: [],
+          error: err instanceof Error && err.message ? err.message : "The category list could not be loaded.",
+        });
       });
     return () => controller.abort();
-  }, [vendor.app]);
+  }, [vendor.app, categoryReload]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setSubCategories([]);
-    if (!vendor.categoryId) return () => controller.abort();
+    if (!vendor.categoryId) {
+      setSubCategories({ status: "idle", rows: [], error: "" });
+      return () => controller.abort();
+    }
+    setSubCategories({ status: "loading", rows: [], error: "" });
     fetchCategories(vendor.app, vendor.categoryId, controller.signal)
-      .then((rows) => setSubCategories(rows.filter((row) => row.isActive)))
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setTaxonomyError("The live subcategory list could not be loaded.");
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        setSubCategories({
+          status: "ready",
+          rows: rows.filter((row) => row.isActive),
+          error: "",
+        });
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setSubCategories({
+          status: "error",
+          rows: [],
+          error:
+            err instanceof Error && err.message ? err.message : "The subcategory list could not be loaded.",
+        });
       });
     return () => controller.abort();
-  }, [vendor.app, vendor.categoryId]);
+  }, [vendor.app, vendor.categoryId, subCategoryReload]);
 
   function next() {
     const problem = validateBusiness(business, vendor);
@@ -96,17 +138,38 @@ export function StepBusiness({
     setError("");
   }
 
-  const pickedLocation: PickedLocation | null =
-    vendor.latitude != null && vendor.longitude != null
-      ? {
-          latitude: vendor.latitude,
-          longitude: vendor.longitude,
-          address: vendor.address,
-          stateName: vendor.stateName,
-          districtName: vendor.districtName,
-          districtPlaceId: "",
-        }
-      : null;
+  const pinned = vendor.latitude != null && vendor.longitude != null;
+  const pickedLocation: PickedLocation | null = pinned
+    ? {
+        latitude: vendor.latitude as number,
+        longitude: vendor.longitude as number,
+        address: vendor.address,
+        stateName: vendor.stateName,
+        districtName: vendor.districtName,
+        districtPlaceId: "",
+      }
+    : null;
+  const districtOptions = geo.districts.filter(
+    (row) => !areaCodes.stateCode || row.stateCode === areaCodes.stateCode,
+  );
+  const categoryPlaceholder =
+    categories.status === "error"
+      ? "Category list unavailable"
+      : categories.status === "loading"
+        ? "Loading categories…"
+        : categories.rows.length === 0
+          ? "No categories published yet"
+          : "Choose a category";
+  const subCategoryPlaceholder =
+    !vendor.categoryId
+      ? "Pick a category first"
+      : subCategories.status === "error"
+        ? "Sub-category list unavailable"
+        : subCategories.status === "loading"
+          ? "Loading sub-categories…"
+          : subCategories.rows.length === 0
+            ? `No sub-categories under this ${vendor.app === "FOOD" ? "restaurant type" : "category"}`
+            : "Choose a sub-category";
 
   return (
     <form
@@ -134,7 +197,7 @@ export function StepBusiness({
             />
           </div>
           <div className="field">
-            <label htmlFor="sell-owner-phone">Owner mobile number</label>
+            <label htmlFor="sell-owner-phone">Owner number</label>
             <input
               id="sell-owner-phone"
               type="tel"
@@ -151,52 +214,6 @@ export function StepBusiness({
             />
           </div>
           <div className="field">
-            <label htmlFor="sell-owner-email">Contact email</label>
-            <input
-              id="sell-owner-email"
-              type="email"
-              autoComplete="email"
-              value={business.contactEmail}
-              onChange={(event) => {
-                onBusinessChange({ contactEmail: event.target.value });
-                setError("");
-              }}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="sell-business-address">Business address</label>
-            <input
-              id="sell-business-address"
-              type="text"
-              autoComplete="street-address"
-              value={business.businessAddress}
-              onChange={(event) => {
-                onBusinessChange({ businessAddress: event.target.value });
-                setError("");
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="sell-form-section">
-        <h2 className="sell-form-title">Shop details</h2>
-        <div className="sell-form-grid">
-          <div className="field">
-            <label htmlFor="sell-shop-app">Faazio vertical</label>
-            <select
-              id="sell-shop-app"
-              value={vendor.app}
-              onChange={(event) => updateApp(event.target.value as ShopApp)}
-            >
-              {APPS.map((app) => (
-                <option key={app.value} value={app.value}>
-                  {app.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
             <label htmlFor="sell-shop-name">Shop name</label>
             <input
               id="sell-shop-name"
@@ -210,15 +227,45 @@ export function StepBusiness({
             />
           </div>
           <div className="field">
-            <label htmlFor="sell-shop-phone">Shop phone</label>
+            <label htmlFor="sell-shop-phone">Shop number</label>
             <input
               id="sell-shop-phone"
               type="tel"
               inputMode="numeric"
               maxLength={10}
+              disabled={vendor.sameAsOwnerPhone}
               value={vendor.phone.replace(/\D/g, "").slice(0, 10)}
               onChange={(event) => {
                 onVendorChange({ phone: event.target.value.replace(/\D/g, "").slice(0, 10) });
+                setError("");
+              }}
+            />
+            <label className="sell-check" htmlFor="sell-shop-phone-same">
+              <input
+                id="sell-shop-phone-same"
+                type="checkbox"
+                checked={vendor.sameAsOwnerPhone}
+                onChange={(event) => {
+                  onVendorChange(
+                    event.target.checked
+                      ? { sameAsOwnerPhone: true, phone: business.contactPhone }
+                      : { sameAsOwnerPhone: false },
+                  );
+                  setError("");
+                }}
+              />
+              <span>Same as owner number</span>
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="sell-owner-email">Contact email</label>
+            <input
+              id="sell-owner-email"
+              type="email"
+              autoComplete="email"
+              value={business.contactEmail}
+              onChange={(event) => {
+                onBusinessChange({ contactEmail: event.target.value });
                 setError("");
               }}
             />
@@ -228,72 +275,191 @@ export function StepBusiness({
             <input
               id="sell-shop-address"
               type="text"
+              readOnly
               value={vendor.address}
-              onChange={(event) => {
-                onVendorChange({ address: event.target.value });
-                setError("");
-              }}
+              placeholder="Filled by the map pin below"
             />
+            <span className="field-hint">Read-only — drag the pin below to set the shop address.</span>
           </div>
+        </div>
+      </div>
+
+      <div className="sell-form-section">
+        <h2 className="sell-form-title">Shop location</h2>
+        <div className="sell-map-card">
+          <MapLocationPicker centre={CENTRE} value={pickedLocation} onChange={applyLocation} />
+
+          <div className="sell-area" aria-live="polite">
+            {area ? (
+              <p className="sell-area-value">
+                Serviceable area: <strong>{area.stateName}</strong> · <strong>{area.districtName}</strong>
+              </p>
+            ) : !pinned ? (
+              <p className="sell-area-hint">
+                Pin the shop and Faazio matches it to a live state and district automatically.
+              </p>
+            ) : geo.status === "error" ? (
+              <div className="sell-area-fallback">
+                <p className="field-error" role="alert">
+                  {geo.error || "The state and district lists could not be loaded."}
+                </p>
+                <button type="button" className="field-retry" onClick={onRetryGeo}>
+                  <HiOutlineArrowPath aria-hidden="true" />
+                  Retry lists
+                </button>
+              </div>
+            ) : (
+              <div className="sell-area-fallback">
+                <p className="field-error" role="alert">
+                  This pin did not match a Faazio district. Pick the state and district below, or re-pin
+                  the shop.
+                </p>
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor="sell-area-state">State</label>
+                    <select
+                      id="sell-area-state"
+                      value={areaCodes.stateCode}
+                      onChange={(event) =>
+                        onAreaChange({ stateCode: event.target.value, districtCode: "" })
+                      }
+                    >
+                      <option value="">Choose a state</option>
+                      {geo.states.map((state) => (
+                        <option key={state.stateCode} value={state.stateCode}>
+                          {state.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="sell-area-district">District</label>
+                    <select
+                      id="sell-area-district"
+                      value={areaCodes.districtCode}
+                      disabled={!areaCodes.stateCode || districtOptions.length === 0}
+                      onChange={(event) => onAreaChange({ districtCode: event.target.value })}
+                    >
+                      <option value="">
+                        {!areaCodes.stateCode
+                          ? "Choose a state first"
+                          : districtOptions.length === 0
+                            ? "No districts in this state"
+                            : "Choose a district"}
+                      </option>
+                      {districtOptions.map((district) => (
+                        <option key={district.districtCode} value={district.districtCode}>
+                          {district.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="sell-form-section">
+        <h2 className="sell-form-title">What you sell</h2>
+
+        <div className="field">
+          <span className="sell-location-label" id="sell-app-label">
+            Faazio vertical
+          </span>
+          <div className="sell-chips" role="radiogroup" aria-labelledby="sell-app-label">
+            {APPS.map((app) => (
+              <button
+                key={app.value}
+                type="button"
+                role="radio"
+                aria-checked={vendor.app === app.value}
+                className="sell-chip"
+                data-on={vendor.app === app.value ? "" : undefined}
+                onClick={() => updateApp(app.value)}
+              >
+                {app.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sell-form-grid">
           <div className="field">
-            <label htmlFor="sell-shop-category">Category</label>
+            <label htmlFor="sell-shop-category">
+              {vendor.app === "FOOD" ? "Restaurant type" : "Shop category"}
+            </label>
             <select
               id="sell-shop-category"
               value={vendor.categoryId}
-              disabled={categories.length === 0}
+              disabled={categories.rows.length === 0}
               onChange={(event) => {
                 onVendorChange({ categoryId: event.target.value, subCategoryId: "" });
                 setError("");
               }}
             >
-              <option value="">
-                {categories.length ? "Choose a category" : "Loading categories…"}
-              </option>
-              {categories.map((category) => (
+              <option value="">{categoryPlaceholder}</option>
+              {categories.rows.map((category) => (
                 <option key={category.id} value={category.id}>
                   {category.name}
                 </option>
               ))}
             </select>
+            {categories.status === "error" ? (
+              <div className="field-retry-row">
+                <span className="field-error" role="alert">
+                  {categories.error}
+                </span>
+                <button
+                  type="button"
+                  className="field-retry"
+                  onClick={() => setCategoryReload((n) => n + 1)}
+                >
+                  <HiOutlineArrowPath aria-hidden="true" />
+                  Retry
+                </button>
+              </div>
+            ) : null}
+            {categories.status === "ready" && categories.rows.length === 0 ? (
+              <span className="field-hint">Faazio has not published any categories for this vertical yet.</span>
+            ) : null}
           </div>
+
           <div className="field">
             <label htmlFor="sell-shop-subcategory">Sub-category</label>
             <select
               id="sell-shop-subcategory"
               value={vendor.subCategoryId}
-              disabled={!vendor.categoryId || subCategories.length === 0}
+              disabled={!vendor.categoryId || subCategories.rows.length === 0}
               onChange={(event) => {
                 onVendorChange({ subCategoryId: event.target.value });
                 setError("");
               }}
             >
-              <option value="">
-                {vendor.categoryId ? "Choose a sub-category" : "Choose a category first"}
-              </option>
-              {subCategories.map((category) => (
+              <option value="">{subCategoryPlaceholder}</option>
+              {subCategories.rows.map((category) => (
                 <option key={category.id} value={category.id}>
                   {category.name}
                 </option>
               ))}
             </select>
+            {subCategories.status === "error" ? (
+              <div className="field-retry-row">
+                <span className="field-error" role="alert">
+                  {subCategories.error}
+                </span>
+                <button
+                  type="button"
+                  className="field-retry"
+                  onClick={() => setSubCategoryReload((n) => n + 1)}
+                >
+                  <HiOutlineArrowPath aria-hidden="true" />
+                  Retry
+                </button>
+              </div>
+            ) : null}
           </div>
-        </div>
-        {taxonomyError ? (
-          <p className="field-error" role="alert">
-            {taxonomyError}
-          </p>
-        ) : null}
-
-        <div className="field sell-location-field">
-          <span className="sell-location-label">Shop location</span>
-          {mapsKey() ? (
-            <MapLocationPicker centre={CENTRE} value={pickedLocation} onChange={applyLocation} />
-          ) : (
-            <p className="field-error" role="alert">
-              The map is not configured, so the shop cannot be pinned and the application cannot be
-              submitted.
-            </p>
-          )}
         </div>
 
         <ShopPhotosField

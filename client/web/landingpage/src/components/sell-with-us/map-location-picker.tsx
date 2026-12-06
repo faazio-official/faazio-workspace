@@ -258,9 +258,22 @@ export function MapLocationPicker({
       ? `${value.latitude.toFixed(5)}, ${value.longitude.toFixed(5)}`
       : "";
 
-  // No key → no map surface at all. A dead panel with a "type it below" apology is worse than the
-  // form simply standing on its own two address/district fields.
-  if (!hasKey) return null;
+  // No key → no interactive map, but the section still stands and says why: a silently missing
+  // map panel is how a shop ends up unpinnable with no explanation.
+  if (!hasKey) {
+    return (
+      <div className="map-picker map-picker-unconfigured" role="alert">
+        <div className="map-picker-head">
+          <p className="eyebrow">Shop location</p>
+        </div>
+        <p className="map-picker-note">
+          The map cannot load because <code>VITE_GOOGLE_MAPS_API_KEY</code> is missing from this
+          build. Set it in the landing page environment and redeploy — without a pin the application
+          cannot be submitted.
+        </p>
+      </div>
+    );
+  }
 
   const listId = `${idPrefix}-search-suggestions`;
   const optionId = (i: number) => `${idPrefix}-search-option-${i}`;

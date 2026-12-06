@@ -9,17 +9,24 @@
 ## Steps
 
 1. **Business & shop details** (`StepBusiness`,
-   `src/components/sell-with-us/step-business.tsx`): owner name, business address, 10-digit owner
-   mobile, contact email and a shop card. The shop card selects FA MART / Food / Pharma, shop name,
-   10-digit shop phone, address and map pin, an active root category plus an active direct-child
-   sub-category from the live taxonomy, and one to five shop photos.
-2. **KYC, bank & agreement** (`StepPayout`,
-   `src/components/sell-with-us/step-payout.tsx`): PAN (`^[A-Z]{5}[0-9]{4}[A-Z]$`), optional GSTIN,
-   state and district from the public geo masters, the vertical licence (FSSAI for Food, drug licence
-   for Pharma, optional registration certificate for Mart) with its private upload, payout beneficiary
-   / bank / account number (6–20 digits) / IFSC and the mandatory passbook image. The applicant then
-   selects the live contract tier and accepts the Terms, Seller / Partner Agreement and content
-   permission.
+   `src/components/sell-with-us/step-business.tsx`): owner name, 10-digit owner mobile, contact email
+   and a shop card. The shop card selects FA MART / Food / Pharma, shop name, 10-digit shop phone with
+   a **Same as owner number** tick (mirrors the owner number and keeps the field read-only and in
+   step while ticked), a read-only shop address filled by the map pin, an active root category plus an
+   active direct-child sub-category from the live taxonomy, and one to five shop photos. The pin is
+   resolved client-side (`src/lib/seller-geo.ts`, `resolveShopArea`) against the active state + district
+   master — name fold/loose match, then the nearest district centroid within 100 km — and the derived
+   **Serviceable area** (state · district) is shown under the map. When the pin matches nothing, inline
+   state + district selects appear under the map as a fallback; a missing Maps API key shows an
+   explicit alert instead of silently dropping the map.
+2. **Owner PAN, licence, bank & agreement** (`StepPayout`,
+   `src/components/sell-with-us/step-payout.tsx`): PAN (`^[A-Z]{5}[0-9]{4}[A-Z]$`), the vertical licence
+   (FSSAI for Food, drug licence for Pharma, optional registration certificate for Mart) with its
+   private upload, payout beneficiary / bank / account number (6–20 digits) / IFSC and the mandatory
+   passbook image. State and district are not re-asked — they come from the pinned shop. The lowest-
+   commission live rate card is auto-selected and shown read-only (name, commission %, settlement
+   days) with a retry if the catalogue cannot be read; **Submit** stays disabled until a tier loads.
+   The applicant accepts the Terms, Seller / Partner Agreement and content permission.
 3. **Submit.** One `POST /public/sellers` carrying the full `createSellerRequest` shape (one shop in
    `vendors[]`), `source: 'web'` and `otpVerified: false`. The gateway ignores the OTP flag on the
    public route, runs the same field/identifier/compliance/tier/clickwrap gates as the app, and writes
