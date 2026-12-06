@@ -222,6 +222,18 @@ func (s *Signer) PresignDelete(_ context.Context, bucket, key string, expires ti
 	return s.presign("DELETE", bucket, key, expires)
 }
 
+// PutError is a failed object write. Status is the upstream HTTP status (0 when the request never
+// reached R2, e.g. DNS/TLS/transport). Callers surface the status so an operator can tell a rejected
+// credential (401/403) from a bad bucket name (404) and a real outage, instead of a bare 502.
+type PutError struct {
+	Status int
+	Err    error
+}
+
+func (e *PutError) Error() string { return e.Err.Error() }
+
+func (e *PutError) Unwrap() error { return e.Err }
+
 // PutObject writes bytes to bucket/key through a presigned PUT. It is the second server-initiated
 // object write (the first is the GC delete), and it exists only for the AVIF conversion path: an
 // anonymous landing-page enquiry and a mobile shop photo upload bytes to the gateway because the
@@ -244,11 +256,11 @@ func (s *Signer) PutObject(ctx context.Context, bucket, key, contentType string,
 	req.ContentLength = int64(len(body))
 	res, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return &PutError{Status: 0, Err: err}
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("r2: put object returned %d", res.StatusCode)
+		return &PutError{Status: res.StatusCode, Err: fmt.Errorf("r2: put object returned %d", res.StatusCode)}
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -60,6 +61,16 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserID(r.Context())
+	// Prescriptions belong to a customer (app) identity, keyed by that user's own id. A partner-portal
+	// session (seller/district/super admin) has no customer identity, so the answer is an empty list
+	// and no database round-trip — never an unscoped query, never a 5xx. Sellers read the customer's
+	// prescriptions through /seller/prescriptions instead.
+	if auth.IsPortal(r.Context()) {
+		httpx.JSON(w, http.StatusOK, struct {
+			Items []Prescription `json:"items"`
+		}{Items: []Prescription{}})
+		return
+	}
 	var cached struct {
 		Items []Prescription `json:"items"`
 	}
@@ -69,6 +80,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := h.repo.ByUser(r.Context(), userID)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "prescriptions list failed", "path", r.URL.Path, "err", err)
 		httpx.Fail(w, http.StatusInternalServerError, "prescriptions_unavailable", "prescriptions unavailable")
 		return
 	}

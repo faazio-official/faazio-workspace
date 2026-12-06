@@ -119,6 +119,10 @@ export default function SuperSduiStudio() {
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
   const [heroDirty, setHeroDirty] = useState(false);
+  // Which hero slide the studio should publish: the one a poster was most recently attached to.
+  // The header widget carries exactly one image, so publishing slide 0 regardless of the slide the
+  // admin just edited is how an uploaded poster never reached the app.
+  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -332,7 +336,9 @@ export default function SuperSduiStudio() {
       const hero = screenSections.find(
         (section) => section.kind === "heroCarousel" && !hiddenIds.has(section.id),
       );
-      const imageUrl = hero?.banners?.[0]?.imageUrl;
+      // The most recently attached slide wins; slide 0 stays the fallback (see onPosterAttached).
+      const slide = hero?.banners?.[heroSlideIndex] ?? hero?.banners?.[0];
+      const imageUrl = slide?.imageUrl;
       if (!surface) throw new Error("This screen has no hero banner surface.");
       if (!imageUrl) throw new Error("Add a hero poster before publishing — the header is stored with it.");
       const live = await fetchSduiLiveLayout(
@@ -362,7 +368,7 @@ export default function SuperSduiStudio() {
         note: "SDUI Studio: hero poster",
       });
     },
-    [hiddenIds, screen, screenSections],
+    [heroSlideIndex, hiddenIds, screen, screenSections],
   );
 
   /** Publishes the header theme back onto the same widget document the hero lives in. */
@@ -610,6 +616,7 @@ export default function SuperSduiStudio() {
                 ),
               });
             }}
+            onPosterAttached={setHeroSlideIndex}
           />
         </SectionCard>
       </div>

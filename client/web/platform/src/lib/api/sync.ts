@@ -216,6 +216,26 @@ export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
 }
 
 /**
+ * Which seller-console slices the current caller may hydrate.
+ *
+ * `GET /seller/pricing`, `GET /seller/inventory` and the prescription list are scoped to a seller
+ * (or to an admin's district). A super-console session (`/admin/super/*`) carries neither a
+ * `seller_id` nor a customer identity, so it has nothing to scope those reads to — loading the SDUI
+ * studio used to fire all three on mount anyway and every one of them came back as a failing
+ * gateway request (the reported `/prescriptions` and `/seller/inventory` 502s). The super console is
+ * therefore never a seller-console surface, whatever the role.
+ */
+function sellerScopeOf(
+  role: string | undefined,
+  pathname: string = typeof window === "undefined" ? "" : window.location.pathname,
+): "seller" | "district" | "none" {
+  if (pathname.startsWith("/admin/super")) return "none";
+  if (role === "SELLER") return "seller";
+  if (role === "DISTRICT_ADMIN") return "district";
+  return "none";
+}
+
+/**
  * Re-fetches the seller catalog (`GET /seller/pricing`) and replaces the `products` slice, reusing
  * the canonical hydration mapping so live rows keep the exact same shape. Throws on a
  * gateway/transport failure; the slice is only written after a successful fetch, so the caller
@@ -242,6 +262,9 @@ export async function hydrateFromGateway(): Promise<boolean> {
   const role = cur.session?.role;
   const isAdmin = role === "DISTRICT_ADMIN" || role === "SUPER_ADMIN";
   const canReadPayouts = role === "SELLER" || role === "SUPER_ADMIN";
+  // Seller-console slices (/seller/pricing, /seller/inventory, prescriptions) require a seller scope;
+  // the super console at /admin/super/* has none, so it never asks for them (see sellerScopeOf).
+  const consoleScope = sellerScopeOf(role);
   // Account settings (alert prefs + staff roster) are owner-only; a seller sub-user would get 403s.
   const isSellerOwner = role === "SELLER" && !cur.session?.subRole;
 
@@ -282,9 +305,9 @@ export async function hydrateFromGateway(): Promise<boolean> {
           : Promise.resolve<RawPayout[] | undefined>(undefined),
       ),
       safe(() =>
-        remote
-          .get<Raw[]>(role === "SELLER" ? "/seller/prescriptions" : "/prescriptions")
-          .then(toCamel),
+        consoleScope === "seller"
+          ? remote.get<Raw[]>("/seller/prescriptions").then(toCamel)
+          : Promise.resolve<Raw[]>([]),
       ),
       safe(() => remote.get<Raw[]>("/blood-requests").then(toCamel)),
       safe(() =>
@@ -326,12 +349,12 @@ export async function hydrateFromGateway(): Promise<boolean> {
       // semantic. Admins read the same routes (the gateway scopes them to their district), which is
       // what populates the admin product/moderation queues.
       safe(() =>
-        role === "SELLER" || isAdmin
+        consoleScope === "seller" || consoleScope === "district"
           ? fetchSellerPricing()
           : Promise.resolve<SellerConsoleRow[] | undefined>(undefined),
       ),
       safe(() =>
-        role === "SELLER" || isAdmin
+        consoleScope === "seller" || consoleScope === "district"
           ? fetchSellerInventory()
           : Promise.resolve<SellerConsoleRow[] | undefined>(undefined),
       ),

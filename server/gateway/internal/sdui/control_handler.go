@@ -583,7 +583,32 @@ func (h *ControlHandler) uploadPoster(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("sdui/image/%d-poster%s", time.Now().UTC().UnixNano(), ext)
 	if err := h.signer.PutObject(r.Context(), h.signer.PublicBucket(), key, ct, body); err != nil {
-		httpx.Fail(w, http.StatusBadGateway, "media_store_failed", "could not store the poster")
+		// Never swallow the storage rejection: the operator needs the upstream status (401/403 = the
+		// R2 token or bucket is wrong, 404 = the bucket is gone, 0 = transport/DNS) and the admin
+		// needs the reason in the toast. Only the status code travels to the client — never the URL,
+		// the credential or the bucket internals.
+		status := 0
+		var putErr *r2.PutError
+		if errors.As(err, &putErr) {
+			status = putErr.Status
+		}
+		slog.ErrorContext(r.Context(), "sdui poster store failed",
+			"path", r.URL.Path, "key", key, "contentType", ct, "bytes", len(body),
+			"upstreamStatus", status, "err", err)
+		switch status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			httpx.Fail(w, http.StatusBadGateway, "media_store_denied",
+				fmt.Sprintf("R2 rejected the poster upload (HTTP %d) — the media token lacks write access to the bucket", status))
+		case http.StatusNotFound:
+			httpx.Fail(w, http.StatusBadGateway, "media_store_denied",
+				"R2 rejected the poster upload (HTTP 404) — the media bucket does not exist")
+		case 0:
+			httpx.Fail(w, http.StatusBadGateway, "media_store_unreachable",
+				"R2 could not be reached to store the poster")
+		default:
+			httpx.Fail(w, http.StatusBadGateway, "media_store_failed",
+				fmt.Sprintf("R2 could not store the poster (HTTP %d)", status))
+		}
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{

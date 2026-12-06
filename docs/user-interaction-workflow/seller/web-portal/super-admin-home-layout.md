@@ -52,6 +52,8 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
    exact reason in a toast; nothing fails silently.
 8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
    document; a district writes `home:<code>`), then the hero widget when the poster changed: the
+   hero payload uses the slide that was most recently uploaded to (slide 0 when none was), so a
+   poster attached to slide 2 ships slide 2. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
    response echo is applied to the Studio state and clears `dirty`; any 4xx/5xx surfaces the gateway

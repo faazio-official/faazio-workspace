@@ -68,6 +68,8 @@ interface Props {
   onPatch: (patch: Partial<SduiSection>) => void;
   onRemoveLeaf: (leafId: string) => void;
   onAddLeaf: (leafId: string) => void;
+  /** Reports which hero slide a poster was just attached to, so "Publish Live" ships that poster. */
+  onPosterAttached?: (index: number) => void;
 }
 
 const ACCENT_SWATCHES = ["#1627E9", "#F25C3D", "#0F766E", "#8B5CF6", "#C2410C", "#111827"];
@@ -105,6 +107,7 @@ export function SectionInspector({
   onPatch,
   onRemoveLeaf,
   onAddLeaf,
+  onPosterAttached,
 }: Props) {
   const [leafQuery, setLeafQuery] = useState("");
   const [districtQuery, setDistrictQuery] = useState("");
@@ -171,6 +174,7 @@ export function SectionInspector({
           activeTo: existing?.activeTo,
         };
         onPatch({ banners: next });
+        onPosterAttached?.(index);
         setCropOpen(false);
         toast.success(`Poster uploaded to slide ${index + 1}`);
       } catch (error) {
@@ -181,7 +185,7 @@ export function SectionInspector({
         setUploading(false);
       }
     },
-    [cropSlide, onPatch, section],
+    [cropSlide, onPatch, onPosterAttached, section],
   );
 
   if (!section) {
