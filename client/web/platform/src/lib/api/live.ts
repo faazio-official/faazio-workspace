@@ -6,7 +6,7 @@
 // Revalidation is conditional: the previous response's ETag travels back as If-None-Match, so an
 // unchanged read answers 304 with no body — the client keeps its data object by reference and React
 // skips the subtree, which is what keeps charts from re-animating on every tick.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { remoteConfigured } from "@/lib/config";
 import { useConnectivityStore } from "@/lib/connectivityStore";
@@ -35,6 +35,14 @@ export function clearLiveCache(): void {
   held.clear();
 }
 
+/**
+ * True while the browser reports itself offline (airplane mode, Wi-Fi handover). Pollers consult it
+ * instead of firing requests that can only fail, and the window `online` event resumes them.
+ */
+function browserOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
 async function liveFetcher<T>(key: string): Promise<T> {
   if (!remoteConfigured()) {
     throw new ApiError(0, "offline", "Gateway is not configured");
@@ -46,12 +54,14 @@ async function liveFetcher<T>(key: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(key, { headers, cache: "no-store", credentials: "same-origin" });
-  } catch (error) {
-    // A thrown fetch (offline / DNS) is a connectivity signal; OfflineGuard reacts to the store.
+  } catch {
+    // A thrown fetch (offline / DNS / Wi-Fi handover) is a connectivity signal, not a gateway
+    // answer: OfflineGuard reacts to the store, and the caller sees a statusless error it can treat
+    // as transient instead of the browser's raw `TypeError: Failed to fetch`.
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       useConnectivityStore.getState().setOnline(false);
     }
-    throw error;
+    throw new ApiError(0, "network", "Could not reach the gateway");
   }
 
   if (res.status === 304 && previous) return previous.data as T;
@@ -111,12 +121,16 @@ export function useLiveJson<T>(
   const [cadence, setCadence] = useState(intervalMs);
   const lastEtag = useRef<string | null>(null);
   const unchanged = useRef(0);
+  const isOnline = useConnectivityStore((s) => s.isOnline);
+  const offline = isOnline === false || browserOffline();
 
   const { data, error, isLoading, isValidating, mutate } = useSWR<T>(key, liveFetcher, {
     // A function-free number keeps SWR's interval timer in sync with the stored cadence.
     refreshInterval: poll ? cadence : 0,
     refreshWhenHidden: false,
     refreshWhenOffline: false,
+    // Offline ticks are skipped outright: a request fired without a network can only fail.
+    isPaused: browserOffline,
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
     focusThrottleInterval: 5_000,
@@ -137,6 +151,8 @@ export function useLiveJson<T>(
     onErrorRetry: (err, _url, _config, revalidate, { retryCount }) => {
       // A dead or denied session never heals by polling: stop and let the auth gate take over.
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      // No network, no timer: the `online` listener below revalidates the instant it returns.
+      if (browserOffline()) return;
       const base = Math.min(RETRY_CAP_MS, 2_000 * 2 ** retryCount);
       // Jitter stops every open console from retrying in lockstep after a gateway blip.
       const delay = base / 2 + Math.random() * (base / 2);
@@ -144,9 +160,28 @@ export function useLiveJson<T>(
     },
   });
 
+  // Resume the moment the network is back, without waiting for the next poll tick.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => {
+      useConnectivityStore.getState().setOnline(true);
+      void mutate(undefined, { revalidate: true });
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [mutate]);
+
   return {
     data,
-    error: error instanceof Error ? error.message : error ? "Could not reach the gateway" : null,
+    // While offline a transient failure is not an answer worth showing: the panel keeps its last
+    // body and OfflineGuard owns the messaging, so no "Failed to fetch" reaches the UI.
+    error: offline
+      ? null
+      : error instanceof Error
+        ? error.message
+        : error
+          ? "Could not reach the gateway"
+          : null,
     loading: isLoading && data === undefined,
     refreshing: isValidating && data !== undefined,
     refresh: () => mutate(undefined, { revalidate: true }),

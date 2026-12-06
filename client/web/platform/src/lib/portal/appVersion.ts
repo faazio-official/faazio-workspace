@@ -25,10 +25,21 @@ function formFocused(): boolean {
 }
 
 async function deployedBuild(): Promise<string> {
-  const res = await fetch("/api/version", { cache: "no-store" });
-  if (!res.ok) return "";
-  const body = (await res.json()) as { buildId?: string };
-  return body.buildId ?? "";
+  try {
+    const res = await fetch("/api/version", { cache: "no-store" });
+    if (!res.ok) return "";
+    const body = (await res.json()) as { buildId?: string };
+    return body.buildId ?? "";
+  } catch {
+    // `TypeError: Failed to fetch` / `net::ERR_NETWORK_CHANGED` is a lost connection, not a new
+    // deployment: answer "unknown" and let the next tick (or the `online` event) try again.
+    return "";
+  }
+}
+
+/** True while the browser itself says it has no network; polling then can only fail. */
+function networkDown(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
 /** Mounted once in Providers. No-ops when the build carries no id (local dev without a stamp). */
@@ -53,6 +64,8 @@ export function useDeploymentWatch(): void {
 
     const check = async () => {
       if (stopped) return;
+      // No network: skip the tick instead of firing a request that can only fail.
+      if (networkDown()) return;
       const deployed = await deployedBuild().catch(() => "");
       if (stopped || !deployed || deployed === OWN_BUILD) return;
 
@@ -86,6 +99,9 @@ export function useDeploymentWatch(): void {
     document.addEventListener("visibilitychange", onVisible);
     const onResume = () => void check();
     window.addEventListener(PORTAL_RESUME_EVENT, onResume);
+    // Back online: run the check at once rather than waiting out the poll interval.
+    const onOnline = () => void check();
+    window.addEventListener("online", onOnline);
     void check();
 
     return () => {
@@ -94,6 +110,7 @@ export function useDeploymentWatch(): void {
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener(PORTAL_RESUME_EVENT, onResume);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
 }
