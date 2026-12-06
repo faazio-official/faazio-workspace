@@ -1,10 +1,17 @@
 package delivery
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
 
 func TestNormalizePhone(t *testing.T) {
@@ -532,5 +539,88 @@ func TestValidateProfile(t *testing.T) {
 	emptyZone := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleTwoWheeler, MaxCapacity: 2, HubZone: "  "}
 	if _, ok := validateProfile(&emptyZone, 0); ok {
 		t.Fatal("empty hub zone must be rejected")
+	}
+}
+
+// TestGeofenceViolation pins the radius rule the /delivery/* arrival and completion gates apply.
+func TestGeofenceViolation(t *testing.T) {
+	const metersPerDegree = 111194.93 // one degree of latitude at the haversine earth radius
+	lat, lng := 17.4483, 78.3915      // Hitech City, Hyderabad
+	heartbeat := func(offsetMeters float64) *Heartbeat {
+		return &Heartbeat{RiderID: "rider-1", Latitude: lat + offsetMeters/metersPerDegree, Longitude: lng}
+	}
+	stop := &Stop{StopID: "stop-1", Latitude: &lat, Longitude: &lng}
+
+	cases := []struct {
+		name   string
+		hb     *Heartbeat
+		stop   *Stop
+		limit  float64
+		refuse bool
+	}{
+		{"inside the radius passes", heartbeat(200), stop, 250, false},
+		{"just inside the limit passes", heartbeat(249), stop, 250, false},
+		{"just outside the limit is refused", heartbeat(251), stop, 250, true},
+		{"far away is refused", heartbeat(5000), stop, 250, true},
+		{"a wider configured limit admits the same rider", heartbeat(251), stop, 300, false},
+		{"no heartbeat cannot be judged", nil, stop, 250, false},
+		{"stop without coordinates cannot be judged", heartbeat(5000), &Stop{StopID: "stop-2"}, 250, false},
+		{"a disabled limit allows anything", heartbeat(5000), stop, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := geofenceViolation(tc.hb, tc.stop, tc.limit)
+			if (got != nil) != tc.refuse {
+				t.Fatalf("violation=%v, want refused=%v", got, tc.refuse)
+			}
+		})
+	}
+
+	violation := geofenceViolation(heartbeat(1000), stop, 250)
+	if violation == nil || violation.StopID != "stop-1" {
+		t.Fatalf("violation must name the stop: %+v", violation)
+	}
+	if violation.Distance < 990 || violation.Distance > 1010 {
+		t.Fatalf("distance %.1f m should be ~1000 m", violation.Distance)
+	}
+	if violation.Limit != 250 {
+		t.Fatalf("limit = %.0f, want 250", violation.Limit)
+	}
+}
+
+// TestCheckGeofenceWithoutLiveFix pins that a rider with no heartbeat is never refused on a guess.
+func TestCheckGeofenceWithoutLiveFix(t *testing.T) {
+	h := NewHandler(nil, nil, nil, nil, nil, nil, 5)
+	if err := h.checkGeofence(context.Background(), "rider-1", "stop-1"); err != nil {
+		t.Fatalf("no heartbeat must not refuse: %v", err)
+	}
+	h.WithGeofenceMaxMeters(0)
+	if err := h.checkGeofence(context.Background(), "rider-1", "stop-1"); err != nil {
+		t.Fatalf("a disabled gate must not refuse: %v", err)
+	}
+}
+
+// TestWriteErrMapsGeofenceRefusal pins the 422 domain code the rider app renders.
+func TestWriteErrMapsGeofenceRefusal(t *testing.T) {
+	h := &Handler{}
+	for _, err := range []error{
+		&GeofenceError{StopID: "stop-1", Distance: 812.4, Limit: 250},
+		fmt.Errorf("arrival gate: %w", &GeofenceError{StopID: "stop-1", Distance: 812.4, Limit: 250}),
+	} {
+		rec := httptest.NewRecorder()
+		h.writeErr(rec, err)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%v: status = %d, want 422", err, rec.Code)
+		}
+		var body httpx.Error
+		if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+			t.Fatalf("decode body: %v", decodeErr)
+		}
+		if body.Code != "geofence_too_far" {
+			t.Fatalf("code = %q, want geofence_too_far", body.Code)
+		}
+		if !strings.Contains(body.Error, "812") || !strings.Contains(body.Error, "250") {
+			t.Fatalf("message must name both distances: %q", body.Error)
+		}
 	}
 }

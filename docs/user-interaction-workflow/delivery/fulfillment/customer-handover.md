@@ -18,7 +18,11 @@ and verification calls are unchanged.
    the OTP field.
 3. Once paid (or prepaid), the rider enters the customer's 4-digit OTP and calls
    `gateway.verifyDeliveryOtp(stopId, otp)` (`POST /delivery/otp/verify`).
-4. The server checks the hashed OTP with an attempt lock; success completes the DROP.
+4. The server checks the hashed OTP with an attempt lock; success completes the DROP. The rider's
+   live heartbeat must also be within `DELIVERY_GEOFENCE_MAX_METERS` (default 250 m) of the drop
+   stop, checked before the OTP attempt is consumed. The client beats its fix
+   (`refreshDeliveryHeartbeat()`) before the handover call, so a stale cadence coordinate cannot
+   refuse a rider at the door.
 5. `refresh()` updates the route; when no stops remain, `ROUTE_COMPLETE` frees capacity (or a
    `FAILED` drop shows a route-finished alert).
 
@@ -40,6 +44,8 @@ and verification calls are unchanged.
 
 - **Success:** DROP `DELIVERED`; route completes.
 - **Error:** wrong OTP, expired OTP, or COD unpaid → explicit error; the stop does not complete.
+  A rider heartbeat further than `DELIVERY_GEOFENCE_MAX_METERS` from the drop stop →
+  `422 geofence_too_far` naming the distance; the OTP attempt is not consumed.
 - **Empty:** no drop stop → not reachable.
 
 ## Known gaps

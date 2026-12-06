@@ -405,13 +405,11 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     app: ["portal"],
   },
   "/admin/district/seller-inquiries": {
-    what: "Enquiries people sent from the public Sell with us page in your district.",
-    how: "Open an enquiry, call the number, then mark it contacted and decide: proceeding or rejected.",
-    whyCreated: "So a landing-page enquiry becomes a tracked call-back instead of an unread email.",
-    boundedWorkflow:
-      "Enquiry follow-up: open an enquiry → contact → mark proceeding (KYC in the app) or reject with a reason.",
-    changesMade:
-      "The enquiry is the seller record itself: marking it proceeding turns it into a pending application the merchant completes in the app.",
+    what: "Legacy queue (retired): applications now arrive as sellers with a source badge.",
+    how: "Open Sellers instead; the landing page and the app both file applications there.",
+    whyCreated: "Kept only so old links resolve; the route's page is deprecated.",
+    boundedWorkflow: "Deprecated: read-only legacy queue.",
+    changesMade: "None going forward; new applications appear in the Sellers list.",
     app: ["portal"],
   },
   "/admin/district/fee-change-requests": {
@@ -554,13 +552,11 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     app: ["portal", "consumer"],
   },
   "/admin/super/seller-inquiries": {
-    what: "Enquiries from the public Sell with us page across every district.",
-    how: "Filter by district or stage, open an enquiry, call, then move it forward.",
-    whyCreated: "So platform-wide demand for selling on Faazio has one tracked queue.",
-    boundedWorkflow:
-      "Enquiry follow-up: scan new enquiries → contact → mark proceeding or reject with a reason.",
-    changesMade:
-      "The enquiry is the seller record itself: marking it proceeding turns it into a pending application the merchant completes in the app.",
+    what: "Legacy queue (retired): applications now arrive as sellers with a source badge.",
+    how: "Open Sellers instead; the landing page and the app both file applications there.",
+    whyCreated: "Kept only so old links resolve; the route's page is deprecated.",
+    boundedWorkflow: "Deprecated: read-only legacy queue.",
+    changesMade: "None going forward; new applications appear in the Sellers list.",
     app: ["portal"],
   },
   "/admin/super/fee-change-requests": {

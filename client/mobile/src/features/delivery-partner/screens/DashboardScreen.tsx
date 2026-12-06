@@ -40,6 +40,7 @@ import { headlineRupees, formatNumber, formatOnlineTime } from '../format';
 import { isStopDone } from '../order';
 import { type DeliveryPartnerStackParamList, type DeliveryTabParamList } from '../navigation';
 import { activeOrderFrom } from '../activeOrder';
+import { playOfferChime } from '../offerAlert';
 import { DeliveryHeader } from '../components/DeliveryHeader';
 import { CallCustomerButton } from '../components/CallCustomerButton';
 
@@ -77,6 +78,7 @@ export function DashboardScreen({ navigation }: Props) {
   const [exiting, setExiting] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(Date.now());
   const vibrateOnOffer = useDeliverySettingsStore((s) => s.vibrateOnOffer);
+  const soundOnOffer = useDeliverySettingsStore((s) => s.soundOnOffer);
   const hydrateSettings = useDeliverySettingsStore((s) => s.hydrate);
   const seenOffers = useRef<Set<string> | null>(null);
 
@@ -92,7 +94,7 @@ export function DashboardScreen({ navigation }: Props) {
     void hydrateSettings();
   }, [hydrateSettings]);
 
-  // Haptic alert (a local preference) when a genuinely new offer lands after mount.
+  // Haptic + chime alert (local preferences) when a genuinely new offer lands after mount.
   useEffect(() => {
     if (seenOffers.current === null) {
       seenOffers.current = new Set(offers.map((o) => o.orderId));
@@ -100,8 +102,10 @@ export function DashboardScreen({ navigation }: Props) {
     }
     const fresh = offers.filter((o) => !seenOffers.current?.has(o.orderId));
     offers.forEach((o) => seenOffers.current?.add(o.orderId));
-    if (fresh.length > 0 && vibrateOnOffer) Vibration.vibrate(200);
-  }, [offers, vibrateOnOffer]);
+    if (fresh.length === 0) return;
+    if (vibrateOnOffer) Vibration.vibrate(200);
+    if (soundOnOffer) playOfferChime();
+  }, [offers, soundOnOffer, vibrateOnOffer]);
 
   const refresh = useCallback(async () => {
     setLoading(true);

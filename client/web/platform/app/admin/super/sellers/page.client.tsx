@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
 import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
+import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
@@ -224,6 +225,9 @@ function SuperSellers() {
                         {[seller.contactPhone, seller.contactEmail].filter(Boolean).join(" · ")}
                       </span>
                     ) : null}
+                    <span className="mt-1 block">
+                      <SellerSourceBadge source={seller.source} />
+                    </span>
                   </TableCell>
                   <TableCell className="num text-[13px] font-medium">
                     {seller.districtCode ?? seller.stateCode}

@@ -809,7 +809,9 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		}
 		resuming = existingID != ""
 	}
-	s.Source = "app"
+	if s.Source == "" {
+		s.Source = "app"
+	}
 	s.Status = "PENDING_REVIEW"
 
 	stage = "write_seller"
@@ -834,7 +836,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			  phone = nullif($7,''), contact_email = $8, state_code = $9,
 			  district_code = nullif($10,''), latitude = $11, longitude = $12,
 			  otp_verified = $13, otp_verified_at = $14, status = 'PENDING_REVIEW'::seller_status,
-			  source = 'app', rejection_reason = null,
+			  source = $32, rejection_reason = null,
 			  terms_accepted_at = $15, terms_accepted_ip = $16, terms_accepted_account_id = $17,
 			  partner_agreement_accepted_at = $18, partner_agreement_accepted_ip = $19,
 			  partner_agreement_accepted_account_id = $20,
@@ -855,7 +857,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			nullIfEmpty(s.PartnerAgreementAcceptedAcct),
 			timeOrNil(s.IPLicenseGrantedAt), nullIfEmpty(s.IPLicenseGrantedIP), nullIfEmpty(s.IPLicenseGrantedAccountID),
 			s.ContractTier, s.RateCardVersion, s.CommissionPct, s.SettlementTerms,
-			s.ComplianceStatus, s.ComplianceNote, timeOrNil(s.ValidatedAt), s.ValidatedBy))
+			s.ComplianceStatus, s.ComplianceNote, timeOrNil(s.ValidatedAt), s.ValidatedBy, s.Source))
 	} else if existingID != "" {
 		created, err = scanSeller(tx.QueryRow(ctx, `
 			update sellers.sellers set
@@ -864,7 +866,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			  phone = nullif($7,''), contact_email = $8, state_code = $9,
 			  district_code = nullif($10,''), latitude = $11, longitude = $12,
 			  otp_verified = $13, otp_verified_at = $14, status = 'PENDING_REVIEW'::seller_status,
-			  source = 'app', rejection_reason = null, rejection_history = '[]'::jsonb,
+			  source = $32, rejection_reason = null, rejection_history = '[]'::jsonb,
 			  terms_accepted_at = $15, terms_accepted_ip = $16, terms_accepted_account_id = $17,
 			  partner_agreement_accepted_at = $18, partner_agreement_accepted_ip = $19,
 			  partner_agreement_accepted_account_id = $20,
@@ -885,7 +887,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			nullIfEmpty(s.PartnerAgreementAcceptedAcct),
 			timeOrNil(s.IPLicenseGrantedAt), nullIfEmpty(s.IPLicenseGrantedIP), nullIfEmpty(s.IPLicenseGrantedAccountID),
 			s.ContractTier, s.RateCardVersion, s.CommissionPct, s.SettlementTerms,
-			s.ComplianceStatus, s.ComplianceNote, timeOrNil(s.ValidatedAt), s.ValidatedBy))
+			s.ComplianceStatus, s.ComplianceNote, timeOrNil(s.ValidatedAt), s.ValidatedBy, s.Source))
 	} else {
 		s.SellerID = "sel-" + shortID()
 		created, err = scanSeller(tx.QueryRow(ctx, `
@@ -900,8 +902,8 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   contract_tier, rate_card_version, commission_pct, settlement_terms,
 			   compliance_status, compliance_note, validated_at, validated_by, status, source)
 			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
-			        'PENDING_REVIEW'::seller_status,'app')
+			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
+			        'PENDING_REVIEW'::seller_status)
 			returning `+sellerColumns,
 			s.SellerID, nullIfEmpty(userID), s.OwnerName, s.GSTIN, s.PAN, s.BusinessAddress,
 			nullIfEmpty(s.ContactPhone), s.ContactEmail, s.StateCode, nullIfEmpty(s.DistrictCode),
@@ -912,7 +914,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			timeOrNil(s.IPLicenseGrantedAt), nullIfEmpty(s.IPLicenseGrantedIP), nullIfEmpty(s.IPLicenseGrantedAccountID),
 			nullIfEmpty(s.ContractTier), nullIfEmpty(s.RateCardVersion), nullIfZero(s.CommissionPct),
 			nullIfEmpty(s.SettlementTerms), s.ComplianceStatus, nullIfEmpty(s.ComplianceNote),
-			timeOrNil(s.ValidatedAt), nullIfEmpty(s.ValidatedBy)))
+			timeOrNil(s.ValidatedAt), nullIfEmpty(s.ValidatedBy), s.Source))
 	}
 	if err != nil {
 		// The only unique constraint this write can hit is the contact-email index

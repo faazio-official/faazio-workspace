@@ -1,24 +1,23 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { StepAccount } from "@/components/sell-with-us/step-account";
+import { StepShop } from "@/components/sell-with-us/step-shop";
+import { newAccountDraft, newShopDraft } from "@/lib/seller-registration";
 
 /**
- * The enquiry form is the one place a public visitor can create a merchant record, so its gates are
- * contracts: a location must be pinned, at least one shop photo must be uploaded, the platform fee is
- * mandatory and category-aware, and the honeypot stays invisible. The picker is stubbed (Google Maps
- * cannot load in jsdom) with a control that emulates a pin, and the photo upload is stubbed so the
- * form's own wiring — mirror fields, payload, success state — is what runs here.
+ * The two steps are where a public visitor's answers are gated, so their contracts are tested here:
+ * step 1 refuses to advance until the account is complete and correct, and step 2 asks for the licence
+ * that matches the chosen app. The pickers and the taxonomy fetch are stubbed — Google Maps and the
+ * gateway are not part of what this suite proves.
  */
 
-const submitSellerInquiry = vi.fn();
+const fetchCategories = vi.fn();
 
-const uploadShopPhoto = vi.fn();
-
-vi.mock("@/lib/inquiries", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/inquiries")>();
+vi.mock("@/lib/gateway-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gateway-client")>();
   return {
     ...actual,
-    submitSellerInquiry: (...args: unknown[]) => submitSellerInquiry(...args),
-    uploadShopPhoto: (...args: unknown[]) => uploadShopPhoto(...args),
+    fetchCategories: (...args: unknown[]) => fetchCategories(...args),
   };
 });
 
@@ -28,188 +27,111 @@ vi.mock("@/lib/google-maps", async (importOriginal) => {
 });
 
 vi.mock("@/components/sell-with-us/map-location-picker", () => ({
-  MapLocationPicker: ({
-    onChange,
-  }: {
-    onChange: (next: {
-      latitude: number;
-      longitude: number;
-      address: string;
-      stateName: string;
-      districtName: string;
-      districtPlaceId: string;
-    }) => void;
-  }) => (
-    <button
-      type="button"
-      onClick={() =>
-        onChange({
-          latitude: 10.9254,
-          longitude: 79.838,
-          address: "12 Bharathiar Street, Karaikal",
-          stateName: "Puducherry",
-          districtName: "Karaikal",
-          districtPlaceId: "ChIJkaraikal",
-        })
-      }
-    >
-      Pin my shop
-    </button>
-  ),
+  MapLocationPicker: () => <div data-testid="map" />,
 }));
-
-import { SellerForm } from "@/components/sell-with-us/seller-form";
 
 function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-function fillRequired() {
-  type("Owner name", "Ravi Kumar");
-  type("Contact phone", "9876543210");
-  type("Contact email", "ravi@example.com");
-}
+const noop = () => undefined;
+const token = async () => "id-token";
 
-function pin() {
-  fireEvent.click(screen.getByRole("button", { name: "Pin my shop" }));
-}
-
-function send() {
-  fireEvent.click(screen.getByRole("button", { name: "Send my enquiry" }));
-}
-
-/** Uploads one stubbed shop photo through the field's real file input. */
-async function addPhoto() {
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]');
-  if (!input) throw new Error("photo input missing");
-  const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], "shop.jpg", { type: "image/jpeg" });
-  fireEvent.change(input, { target: { files: [file] } });
-  await waitFor(() => expect(uploadShopPhoto).toHaveBeenCalled());
-}
-
-describe("SellerForm", () => {
-  beforeEach(() => {
-    submitSellerInquiry.mockReset();
-    submitSellerInquiry.mockResolvedValue({ ok: true, sellerId: "sel-abc123" });
-    uploadShopPhoto.mockReset();
-    uploadShopPhoto.mockResolvedValue({
-      ok: true,
-      photo: { assetId: "img_shop1", key: "media/aa/shop.avif", url: "https://cdn/shop.avif" },
-    });
-    // jsdom has no canvas or createImageBitmap; the downscale is the browser's job, not the form's.
-    vi.stubGlobal(
-      "createImageBitmap",
-      vi.fn(async () => ({ width: 1200, height: 900, close: () => undefined })),
+describe("seller registration step 1", () => {
+  it("does not advance while the account is incomplete", () => {
+    const onNext = vi.fn();
+    render(
+      <StepAccount form={newAccountDraft()} onChange={noop} onNext={onNext} getToken={token} ownerId="seller-pending" />,
     );
-    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage: vi.fn() })) as never;
-    HTMLCanvasElement.prototype.toDataURL = vi.fn(() => "data:image/jpeg;base64,/9j/4AAQSkZJRg==");
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue to shop details" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/Please fill in/);
+    expect(onNext).not.toHaveBeenCalled();
   });
 
-  afterEach(() => {
-    vi.clearAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it("keeps submit disabled until a location is pinned", async () => {
-    render(<SellerForm />);
-
-    const submit = screen.getByRole("button", { name: "Send my enquiry" });
-    expect(submit).toBeDisabled();
-
-    pin();
-    await waitFor(() => expect(submit).toBeEnabled());
-  });
-
-  it("requires a platform fee before it will submit", async () => {
-    render(<SellerForm />);
-
-    fillRequired();
-    await addPhoto();
-    pin();
-    send();
-
-    expect(await screen.findByText(/Enter your expected platform fee/i)).toBeInTheDocument();
-    expect(submitSellerInquiry).not.toHaveBeenCalled();
-  });
-
-  it("requires at least one shop photo", async () => {
-    render(<SellerForm />);
-
-    fillRequired();
-    type("Platform fee (%)", "10");
-    pin();
-    send();
-
-    expect(await screen.findByText(/Add at least one photo of your shop/i)).toBeInTheDocument();
-    expect(submitSellerInquiry).not.toHaveBeenCalled();
-  });
-
-  it("enforces the 5% floor for food sellers", async () => {
-    render(<SellerForm />);
-
-    fillRequired();
-    fireEvent.change(screen.getByLabelText("What do you sell?"), { target: { value: "FOOD" } });
-    type("Platform fee (%)", "4");
-    await addPhoto();
-    pin();
-    send();
-
-    expect(await screen.findByText(/minimum 5%/i)).toBeInTheDocument();
-    expect(submitSellerInquiry).not.toHaveBeenCalled();
-  });
-
-  it("submits the pinned location, resolved fields and fee, then shows the reference", async () => {
-    render(<SellerForm />);
-
-    fillRequired();
-    type("Platform fee (%)", "10");
-    await addPhoto();
-    pin();
-    send();
-
-    await waitFor(() => expect(submitSellerInquiry).toHaveBeenCalledTimes(1));
-    const { data } = submitSellerInquiry.mock.calls[0]![0] as { data: Record<string, unknown> };
-    expect(data).toMatchObject({
+  it("rejects a malformed PAN once the required fields are filled", () => {
+    const onNext = vi.fn();
+    const filled = {
+      ...newAccountDraft(),
       ownerName: "Ravi Kumar",
-      category: "MART",
       contactPhone: "9876543210",
       contactEmail: "ravi@example.com",
-      platformFeePct: 10,
-      districtName: "Karaikal",
-      stateName: "Puducherry",
-      districtPlaceId: "ChIJkaraikal",
-      businessAddress: "12 Bharathiar Street, Karaikal",
-      latitude: 10.9254,
-      longitude: 79.838,
-      shopPhotos: [{ assetId: "img_shop1", key: "media/aa/shop.avif" }],
-    });
+      pan: "ABCDE",
+    };
+    render(<StepAccount form={filled} onChange={noop} onNext={onNext} getToken={token} ownerId="seller-pending" />);
 
-    expect(await screen.findByText("Enquiry received")).toBeInTheDocument();
-    expect(screen.getByText("sel-abc123")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to shop details" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/valid PAN/);
+    expect(onNext).not.toHaveBeenCalled();
   });
 
-  it("shows the server error and keeps the form on failure", async () => {
-    submitSellerInquiry.mockResolvedValue({
-      ok: false,
-      message: "Some details didn't look right.",
-    });
-    render(<SellerForm />);
+  it("advances once the account is complete", () => {
+    const onNext = vi.fn();
+    const filled = {
+      ...newAccountDraft(),
+      ownerName: "Ravi Kumar",
+      contactPhone: "9876543210",
+      contactEmail: "ravi@example.com",
+      pan: "ABCDE1234F",
+      bankName: "HDFC Bank",
+      bankAccountNumber: "123456789012",
+      bankIfsc: "HDFC0001234",
+      bankBeneficiary: "Ravi Kumar",
+      passbook: { key: "media/bb/passbook.pdf", assetId: "img_passbook" },
+    };
+    render(<StepAccount form={filled} onChange={noop} onNext={onNext} getToken={token} ownerId="seller-pending" />);
 
-    fillRequired();
-    type("Platform fee (%)", "10");
-    await addPhoto();
-    pin();
-    send();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to shop details" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/didn't look right/i);
-    expect(screen.queryByText("Enquiry received")).not.toBeInTheDocument();
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("seller registration step 2", () => {
+  it("asks for the licence that matches the app, loaded from the live taxonomy", async () => {
+    fetchCategories.mockResolvedValue([
+      { id: "cat_1", app: "PHARMA", name: "Medicines", slug: "medicines", parentId: null, isActive: true },
+    ]);
+
+    render(
+      <StepShop
+        form={{ ...newShopDraft(), app: "PHARMA" }}
+        pin={null}
+        onChange={noop}
+        onPin={noop}
+        onSubmit={noop}
+        submitting={false}
+        error=""
+        getToken={token}
+        ownerId="seller-pending"
+      />,
+    );
+
+    expect(screen.getByLabelText("Pharma drug licence number")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Category")).toHaveTextContent("Medicines"));
   });
 
-  it("keeps the honeypot out of the accessibility tree", () => {
-    render(<SellerForm />);
-    // The field exists in the DOM but is hidden from assistive tech, so a screen reader never offers it.
-    const honeypot = document.querySelector(".sell-honeypot");
-    expect(honeypot).toBeTruthy();
-    expect(honeypot).toHaveAttribute("aria-hidden", "true");
+  it("submits through the orchestrator and shows its error", () => {
+    const onSubmit = vi.fn();
+    render(
+      <StepShop
+        form={newShopDraft()}
+        pin={null}
+        onChange={noop}
+        onPin={noop}
+        onSubmit={onSubmit}
+        submitting={false}
+        error="Pin the shop on the map so its location is shared with Faazio and customers."
+        getToken={token}
+        ownerId="seller-pending"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit application" }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Pin the shop/);
   });
 });

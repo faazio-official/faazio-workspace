@@ -2,6 +2,8 @@ node_modules/
 build/
 dist/
 /coverage/
+# Locally built Go binaries (source under server/gateway/cmd/*)
+/server/gateway/rider-qa
 .DS_Store
 *.log
 .env*

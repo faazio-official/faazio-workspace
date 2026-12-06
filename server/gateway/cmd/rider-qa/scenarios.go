@@ -96,6 +96,9 @@ func (a *app) fullTrip(ctx context.Context, rep *Report, target *riderSession) {
 		rep.fail("pickup QR targets the pickup stop", "qr stop="+stopID+" pickup="+pickupStop.StopID)
 	}
 
+	// Place the rider where the stop actually is before each geofenced transition: the gateway
+	// compares the live heartbeat with the stop coordinates (DELIVERY_GEOFENCE_MAX_METERS).
+	a.check(rep, "rider rides to the store", a.moveTo(ctx, target, pickupStop.point(a.cfg.StorePoint())))
 	a.check(rep, "rider verifies pickup with the QR", a.verifyPickup(ctx, target.Token, stopID, qr))
 	del, _ = a.waitOrder(ctx, adminTok, orderID, 10*time.Second, func(o orderView) bool { return true })
 	if s, ok := del.stop("PICKUP"); ok && strings.EqualFold(s.Status, "PICKED_UP") {
@@ -104,6 +107,9 @@ func (a *app) fullTrip(ctx context.Context, rep *Report, target *riderSession) {
 		rep.fail("pickup stop is PICKED_UP", fmt.Sprintf("status=%q", s.Status))
 	}
 
+	if drop, ok := del.stop("DROP"); ok {
+		a.check(rep, "rider rides to the customer", a.moveTo(ctx, target, drop.point(point{Lat: a.cfg.DropLat, Lng: a.cfg.DropLng})))
+	}
 	a.check(rep, "rider reaches the customer stop", a.setStopStatus(ctx, target.Token, stopIDOf(del, "DROP"), "AT_CUSTOMER"))
 
 	items, err := a.customerInbox(ctx, custTok)
@@ -123,7 +129,7 @@ func (a *app) fullTrip(ctx context.Context, rep *Report, target *riderSession) {
 		rep.pass("drop is not DELIVERED before OTP", "still open")
 	}
 
-	a.check(rep, "rider verifies the handover OTP", a.verifyDeliveryOTP(ctx, target.Token, deliveryID, stopIDOf(del, "DROP"), otp))
+	a.check(rep, "rider verifies the handover OTP", a.verifyDeliveryOTP(ctx, target.Token, stopIDOf(del, "DROP"), otp))
 	del, err = a.waitOrder(ctx, adminTok, deliveryID, 20*time.Second, func(o orderView) bool {
 		return strings.EqualFold(o.Status, "DELIVERED")
 	})
@@ -429,9 +435,24 @@ func (a *app) chaosGuards(ctx context.Context, rep *Report, target *riderSession
 		rep.fail("delivering before pickup is refused", describe(early))
 	}
 
+	// Geofence: an arrival reported from 5 km away must be refused with the distance in the message.
+	far := offset(pick.point(a.cfg.StorePoint()), 5000, 0)
+	if a.check(rep, "rider heartbeat accepted from 5 km away", a.moveTo(ctx, target, far)) {
+		probe := a.setStopStatus(ctx, target.Token, pick.StopID, "AT_PICKUP")
+		if ae, ok := probe.(*apiError); ok && ae.Status == 422 && ae.Code == "geofence_too_far" &&
+			strings.Contains(ae.Message, "m from the stop") {
+			rep.pass("a pickup arrival 5 km away is refused", fmt.Sprintf("422 %s", ae.Code))
+		} else {
+			rep.fail("a pickup arrival 5 km away is refused", describe(probe))
+		}
+	}
+	a.check(rep, "rider rides back to the store", a.moveTo(ctx, target, pick.point(a.cfg.StorePoint())))
+
 	stopID, qr, err := a.pickupHandover(ctx, sellTok, order.ID)
 	if a.check(rep, "pickup QR issued", err) {
 		a.check(rep, "pickup verified", a.verifyPickup(ctx, target.Token, stopID, qr))
+		dropAt := drop.point(point{Lat: a.cfg.DropLat, Lng: a.cfg.DropLng})
+		a.check(rep, "rider rides to the customer", a.moveTo(ctx, target, dropAt))
 		a.check(rep, "rider reaches the customer", a.setStopStatus(ctx, target.Token, drop.StopID, "AT_CUSTOMER"))
 
 		items, _ := a.customerInbox(ctx, custTok)
@@ -441,12 +462,24 @@ func (a *app) chaosGuards(ctx context.Context, rep *Report, target *riderSession
 			if otp == wrong {
 				wrong = "1111"
 			}
-			badOTP := a.verifyDeliveryOTP(ctx, target.Token, del.OrderID, drop.StopID, wrong)
+			badOTP := a.verifyDeliveryOTP(ctx, target.Token, drop.StopID, wrong)
 			if ae, ok := badOTP.(*apiError); ok && ae.Status == 401 && ae.Code == "otp_incorrect" {
 				rep.pass("a wrong handover OTP is refused", "401 otp_incorrect")
 			} else {
 				rep.fail("a wrong handover OTP is refused", describe(badOTP))
 			}
+
+			// The right code from far away is refused too, without consuming the attempt.
+			if a.check(rep, "rider heartbeat accepted away from the drop", a.moveTo(ctx, target, offset(dropAt, 5000, 0))) {
+				farOTP := a.verifyDeliveryOTP(ctx, target.Token, drop.StopID, otp)
+				if ae, ok := farOTP.(*apiError); ok && ae.Status == 422 && ae.Code == "geofence_too_far" {
+					rep.pass("a handover 5 km from the drop is refused", "422 geofence_too_far")
+				} else {
+					rep.fail("a handover 5 km from the drop is refused", describe(farOTP))
+				}
+			}
+			a.check(rep, "rider returns to the drop", a.moveTo(ctx, target, dropAt))
+			a.check(rep, "the correct OTP completes the refused handover", a.verifyDeliveryOTP(ctx, target.Token, drop.StopID, otp))
 		} else {
 			rep.fail("handover OTP is available to test", "no OTP notification for "+order.ID)
 		}

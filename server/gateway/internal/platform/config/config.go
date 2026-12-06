@@ -42,6 +42,11 @@ type Config struct {
 	GoogleRoutesAPIKey string
 	// DeliveryMaxDispatchAttempts caps the reject→reassign fallback chain (initial offer + retries).
 	DeliveryMaxDispatchAttempts int
+	// DeliveryGeofenceMaxMeters is how close the rider's live heartbeat must be to a stop before a
+	// pickup arrival or drop completion is accepted (DELIVERY_GEOFENCE_MAX_METERS, default 250 m).
+	// It is applied only when both the rider heartbeat and the stop coordinates exist. Set 0 (or a
+	// negative value) to disable the gate entirely.
+	DeliveryGeofenceMaxMeters int
 	// Weather Union (Zomato giveback) powers the rain surge. BaseURL is optional (official endpoint
 	// by default); an empty key fails the weather check, and delivery pricing fails closed rather
 	// than assuming a dry zone.
@@ -142,6 +147,7 @@ func Load() Config {
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
 		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),
 		DeliveryMaxDispatchAttempts: envInt("DELIVERY_MAX_DISPATCH_ATTEMPTS", 5),
+		DeliveryGeofenceMaxMeters:   envOptionalInt("DELIVERY_GEOFENCE_MAX_METERS", 250),
 		ZomatoWeatherUnionBaseURL:   env("ZOMATO_WEATHER_UNION_BASE_URL", ""),
 		ZomatoWeatherUnionKey:       env("ZOMATO_WEATHER_UNION_KEY", ""),
 		SupabaseURL:                 env("SUPABASE_URL", ""),
@@ -229,6 +235,21 @@ func envInt(key string, fallback int) int {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil || n < 1 {
+		return fallback
+	}
+	return n
+}
+
+// envOptionalInt reads an integer that may legitimately be zero or negative, unlike envInt which
+// floors anything below 1 back to the fallback. Used by settings whose zero/negative value is a
+// documented "disable this gate" sentinel (DELIVERY_GEOFENCE_MAX_METERS).
+func envOptionalInt(key string, fallback int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
 		return fallback
 	}
 	return n

@@ -147,7 +147,7 @@ export function useBloodRequests(reloadKey = 0): BloodRequestsFeed {
   }, [load, reloadKey, storeReloadKey]);
 
   // A pushed board change (foreground message) refetches immediately; refocus catches the rest.
-  useEffect(() => subscribeBoardRefresh(load), [load]);
+  useEffect(() => subscribeBoardRefresh('blood-requests', load), [load]);
 
   // Backgrounded → foreground on an already-focused board. Neither a push (which may be denied or
   // unconfigured) nor a focus event covers this, so it is the honest fallback that still costs

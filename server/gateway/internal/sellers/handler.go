@@ -246,24 +246,6 @@ func (h *Handler) Register(r chi.Router) {
 		g.Delete("/seller-drafts/{userId}", h.dismissDraft)
 	})
 
-	// Public "Sell with us" enquiry. Public by design (the page is open to visitors). It creates a
-	// sellers.sellers row with status INQUIRY (source 'web') — the SAME row the merchant later
-	// completes in the app, which promotes it to PENDING_REVIEW instead of duplicating them (0129).
-	r.Post("/seller-inquiries", h.createInquiry)
-	// The same form reads the active district master to resolve its pin's district to canonical
-	// state/district codes before submitting. Public, no DB round-trip (the geo mirror answers).
-	r.Get("/seller-inquiries/districts", h.inquiryDistricts)
-
-	// Admin follow-up queue for those enquiries. District admins see their district, super admins see
-	// every district; a seller is refused outright.
-	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
-		g.Get("/seller-inquiries", h.listInquiries)
-		g.Patch("/seller-inquiries/{id}", h.updateInquiry)
-		// Claim / release the call-back (owner is always the caller).
-		g.Post("/seller-inquiries/{id}/assign", h.claimInquiry)
-	})
-
 	// Platform-fee change review queue: district admin sees their district, super admin sees all.
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
@@ -400,19 +382,19 @@ type vendorApplication struct {
 	DrugLicenseAssetID string `json:"drugLicenseAssetId"`
 	// Per-shop payout override; falls back to the account bank when omitted. The full account number
 	// is accepted transiently and masked before it is stored.
-	BankName          string   `json:"bankName"`
-	BankAccountNumber string   `json:"bankAccountNumber"`
-	BankIFSC          string   `json:"bankIfsc"`
-	BankBeneficiary   string   `json:"bankBeneficiary"`
-	Address           string   `json:"address"`
-	Phone             string   `json:"phone"`
-	Hours             string   `json:"hours"`
+	BankName          string `json:"bankName"`
+	BankAccountNumber string `json:"bankAccountNumber"`
+	BankIFSC          string `json:"bankIfsc"`
+	BankBeneficiary   string `json:"bankBeneficiary"`
+	Address           string `json:"address"`
+	Phone             string `json:"phone"`
+	Hours             string `json:"hours"`
 	// OpenTime / CloseTime are the shop's IST selling window (migration 0155), collected at
 	// registration. Omitted clocks fall back to the 09:00–21:00 defaults.
-	OpenTime  string `json:"openTime"`
-	CloseTime string `json:"closeTime"`
-	Latitude          *float64 `json:"latitude"`
-	Longitude         *float64 `json:"longitude"`
+	OpenTime  string   `json:"openTime"`
+	CloseTime string   `json:"closeTime"`
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
 	// ShopPhotoIDs are the media ids returned by POST /media/avif. At least one is required: a shop
 	// with no picture is not reviewable.
 	ShopPhotoIDs []string `json:"shopPhotoIds"`
@@ -450,6 +432,10 @@ type createSellerRequest struct {
 	// ContractTier selects a server-owned rate card; the commission/settlement are resolved from
 	// sellers.contract_tiers, never trusted from the client.
 	ContractTier string `json:"contractTier"`
+	// Source is where the application came from: 'app' (the customer-app Sell with us screen, the
+	// default when omitted) or 'web' (the landing page's port of that screen). Anything else is a
+	// client bug and is rejected rather than silently recorded.
+	Source string `json:"source"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -473,6 +459,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	req.GSTIN = strings.ToUpper(strings.TrimSpace(req.GSTIN))
 	req.PAN = strings.ToUpper(strings.TrimSpace(req.PAN))
 	req.ContactEmail = strings.TrimSpace(req.ContactEmail)
+	req.Source = strings.TrimSpace(req.Source)
+	if req.Source == "" {
+		req.Source = "app"
+	}
+	if req.Source != "app" && req.Source != "web" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "source must be app or web")
+		return
+	}
 
 	if strings.TrimSpace(req.OwnerName) == "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "owner name is required")
@@ -769,6 +763,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		GSTIN:     req.GSTIN, PAN: req.PAN, BusinessAddress: req.BusinessAddress,
 		ContactPhone: req.ContactPhone, ContactEmail: req.ContactEmail, StateCode: req.StateCode,
 		DistrictCode: req.DistrictCode,
+		Source:       req.Source,
 		Latitude:     req.Latitude, Longitude: req.Longitude,
 		TermsAcceptedAt:              now,
 		TermsAcceptedIP:              ipHash,

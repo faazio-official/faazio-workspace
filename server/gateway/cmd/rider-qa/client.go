@@ -44,6 +44,15 @@ func newClient(base string) *Client {
 	}
 }
 
+// errOf turns the client's typed-nil *apiError into a real nil error. Returning the pointer
+// straight out of an `error` function makes every success look like a failure.
+func errOf(e *apiError) error {
+	if e == nil {
+		return nil
+	}
+	return e
+}
+
 func (c *Client) do(ctx context.Context, method, path, token string, body any) ([]byte, *apiError) {
 	var reader io.Reader
 	if body != nil {
@@ -132,12 +141,23 @@ type orderView struct {
 }
 
 type stopView struct {
-	StopID           string `json:"stopId"`
-	StopType         string `json:"stopType"`
-	Status           string `json:"status"`
-	Sequence         int    `json:"sequence"`
-	RequiresOTP      bool   `json:"requiresOtp"`
-	PickupVerifiedAt string `json:"pickupVerifiedAt,omitempty"`
+	StopID           string   `json:"stopId"`
+	StopType         string   `json:"stopType"`
+	Status           string   `json:"status"`
+	Sequence         int      `json:"sequence"`
+	RequiresOTP      bool     `json:"requiresOtp"`
+	PickupVerifiedAt string   `json:"pickupVerifiedAt,omitempty"`
+	Latitude         *float64 `json:"latitude,omitempty"`
+	Longitude        *float64 `json:"longitude,omitempty"`
+}
+
+// point is where the stop actually is. The gateway omits coordinates it does not hold, so callers
+// pass the coordinate the scenario asked for and let the stop override it when it is known.
+func (s stopView) point(fallback point) point {
+	if s.Latitude == nil || s.Longitude == nil {
+		return fallback
+	}
+	return point{Lat: *s.Latitude, Lng: *s.Longitude}
 }
 
 func decodeOrder(raw []byte) (orderView, error) {

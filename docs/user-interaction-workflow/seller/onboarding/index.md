@@ -1,8 +1,8 @@
 # Seller onboarding — domain index
 
-**Status:** Shipped (by design: the KYC-complete application is mobile-only; the seller's login is auto-provisioned on approval; the seller app is a WebView over the portal). The landing page `/sell-with-us` adds a **public enquiry** that creates a `sellers.sellers` row with `status = 'INQUIRY'` and `source = 'web'` only — not a KYC account (see [`seller-web-intake.md`](./seller-web-intake.md)); the app application promotes that same row (`0129`). Vendor fee/cover steps remain tracked as separate gaps in [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
+**Status:** Shipped (by design: the seller's login is auto-provisioned on approval; the seller app is a WebView over the portal). The landing page `/sell-with-us` now runs the **same 2-step, OTP-gated application as the app** and files a full KYC row with `source = 'web'` (see [`seller-web-intake.md`](./seller-web-intake.md)); the old public enquiry intake (`POST /seller-inquiries`) and its admin queue are retired. Vendor fee/cover steps remain tracked as separate gaps in [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 **Surfaces:** mobile `SellWithUs` (`SellerRegistrationScreen.tsx`) for application + KYC upload,
-the landing page `/sell-with-us` for the public pre-install enquiry (no auth, no KYC fields),
+the landing page `/sell-with-us` for the same application in a browser (Firebase phone OTP, no install),
 portal `/seller/onboarding` for vendor creation, district-admin review at
 `/admin/district/sellers/[id]` (super admin has a list only), fee-change boards, and the landing
 page `/help-centre` — an illustrative walkthrough of the application that shows no data and submits
@@ -16,16 +16,16 @@ seller opens onboarding/stores in the portal; an admin opens a seller applicatio
 
 | Flow | Doc |
 |---|---|
-| Public web enquiry (landing page) | [seller-web-intake.md](./seller-web-intake.md) |
-| Admin enquiry follow-up queue (portal) | [seller-inquiry-queue.md](./seller-inquiry-queue.md) |
-| Registration / application | [seller-registration.md](./seller-registration.md) |
+| Public web application (landing page, 2-step) | [seller-web-intake.md](./seller-web-intake.md) |
+| Registration / application (mobile) | [seller-registration.md](./seller-registration.md) |
 | KYC documents + review | [kyc-documents.md](./kyc-documents.md) |
 | Store/vendor setup | [store-setup.md](./store-setup.md) |
 
 ## Steps (application → store)
 
-0. (Optional) A visitor sends an enquiry at `/sell-with-us` → `POST /seller-inquiries` →
-   a `sellers.sellers` row with `status = 'INQUIRY'`; an admin follows up. No KYC account is created.
+0. A visitor applies at `/sell-with-us` — Firebase OTP → step 1 (account) → step 2 (shop) →
+   `POST /sellers` with `source = 'web'`. It is the same application the app files, so there is no
+   enquiry row and no promotion step.
 1. Applicant completes `SellWithUs` on mobile and submits `POST /sellers`.
 2. Applicant uploads KYC documents through the mobile media pipeline.
 3. District/super admin verifies documents and the application.
@@ -35,8 +35,8 @@ seller opens onboarding/stores in the portal; an admin opens a seller applicatio
 ## Lifecycle
 
 ```
-web enquiry (/sell-with-us → POST /seller-inquiries → sellers.sellers status INQUIRY, no KYC)
-  → application (POST /sellers, mobile — promotes the same row)
+web application (/sell-with-us → Firebase OTP → POST /sellers, source 'web')
+  → application (POST /sellers, mobile — same handler, source 'app')
   → KYC documents uploaded (media.assets)
   → district/super review (verify-doc, verify-kyc)
   → store/vendor created (POST /seller/stores)
@@ -49,14 +49,11 @@ web enquiry (/sell-with-us → POST /seller-inquiries → sellers.sellers status
 - Mobile: `useAuthStore` (Firebase session for the customer app entry) and the portal WebView
   session for the seller app.
 - Portal: `usePortalStore` + `src/lib/portal/*` (HttpOnly cookies; no bearer in the browser).
-- Landing page `/sell-with-us`: local form state only — no session, no store, nothing persisted
-  in the browser.
-
-## Data path
-
-- `POST /seller-inquiries` (public) → a `sellers.sellers` row with `status = 'INQUIRY'`; the admin
-  queue reads `GET /seller-inquiries` and moves `PATCH /seller-inquiries/{id}` (district-scoped) — see
-  [`seller-inquiry-queue.md`](./seller-inquiry-queue.md).
+- Landing page `/sell-with-us`: local component state only (React state, no store); the Firebase
+  phone session lives in memory and its ID token is read fresh per upload/submit.
+- `POST /sellers` (authenticated) → `sellers.sellers` with `source` = `'web'` (landing page) or
+  `'app'` (mobile); the portal Sellers list shows the source badge. The legacy `POST
+  /seller-inquiries` intake and its admin queue are removed from the gateway.
 - `POST /sellers`, `GET /sellers/me`, `GET /sellers/{id}` → `sellers.sellers`.
 - `POST /media/upload-url` + `POST /media/confirm` → `media.assets`.
 - `POST /sellers/{id}/verify-doc/{docType}` → `sellers.kyc_documents`,

@@ -1,4 +1,11 @@
-# Seller enquiry queue — portal follow-up for "Sell with us" enquiries
+# Seller enquiry queue — RETIRED (kept for history)
+
+**Status: retired.** The landing page now files the real 2-step application (`POST /sellers` with
+`source: 'web'`) and the gateway's `/seller-inquiries` routes are removed, so there is no queue to
+follow up on. The portal pages under `/admin/{district,super}/seller-inquiries` remain only as
+deprecated, unlinked route shells; new applications are reviewed in **Sellers**, where each row shows
+a **Landing Page** / **Customer App** source badge. See
+[`seller-web-intake.md`](./seller-web-intake.md).
 
 **App / routes:** Partner Portal `client/web/platform/` —
 `/admin/district/seller-inquiries` and `/admin/super/seller-inquiries`

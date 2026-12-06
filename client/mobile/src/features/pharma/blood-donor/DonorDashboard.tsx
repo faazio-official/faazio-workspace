@@ -14,8 +14,7 @@ import type { DistrictInfo } from '@data/districts';
 import { gateway } from '@/services/api/GatewayClient';
 import { useAuthStore } from '@/state/authStore';
 import { useBloodDonorStore } from '@/state/bloodDonorStore';
-import { subscribeBoardRefresh } from '@/services/pushRefresh';
-import { useBloodRequests } from './hooks/useBloodRequests';
+import { subscribeBoardRefresh } from '@/services/pushRefresh';import { useBloodRequests } from './hooks/useBloodRequests';
 import type { RootStackParamList } from '@/navigation/types';
 import { BloodRequestCard } from './components/BloodRequestCard';
 import { IncomingDonorRequestCard } from './components/IncomingDonorRequestCard';
@@ -110,7 +109,7 @@ export function DonorDashboard({ fabBottom }: DonorDashboardProps) {
     };
   }, [notifTick]);
 
-  useEffect(() => subscribeBoardRefresh(() => setNotifTick((n) => n + 1)), []);
+  useEffect(() => subscribeBoardRefresh('blood-requests', () => setNotifTick((n) => n + 1)), []);
 
   const incomingRequests = incomingMatchRequests;
   const pendingIncoming = incomingRequests.filter((request) => request.status === 'pending').length;

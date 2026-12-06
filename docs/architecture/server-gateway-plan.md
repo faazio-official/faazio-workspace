@@ -584,6 +584,15 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
   releases capacity. `FAILED` requires a non-empty failure reason. Completing a route never overrides
   the rider's explicit availability toggle; a route containing a failed drop releases capacity but
   does not increment `completed_orders`.
+- Arrival and completion are geofenced: `AT_PICKUP`, the pickup-QR verification and the OTP-verified
+  `DELIVERED` compare the rider's live heartbeat (`delivery:rider:{riderId}:location`) with the
+  stop's stored coordinates and refuse with `422 geofence_too_far` beyond
+  `DELIVERY_GEOFENCE_MAX_METERS` (default 250 m). The check runs only when both a heartbeat and the
+  stop coordinates exist, so a rider with no GPS fix is never refused on a guess, and it runs before
+  the OTP attempt is consumed. Set `DELIVERY_GEOFENCE_MAX_METERS` to `0` (or a negative value) to
+  disable the gate; an unparseable or empty value keeps the 250 m default. The rider app beats its
+  live position immediately before each gated action, so a fix from the 2-minute cadence cannot
+  refuse a rider standing at the door.
 - Admin transitions are state-guarded: profile approval only applies to `PENDING_REVIEW`; rejecting
   is limited to pre-activation states (`ACTIVE` riders are suspended/blacklisted instead);
   suspend/blacklist requires a reason. Riders must be online to accept an offer.

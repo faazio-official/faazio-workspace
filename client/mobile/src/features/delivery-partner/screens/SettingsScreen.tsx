@@ -29,8 +29,10 @@ export function SettingsScreen({ navigation }: Props) {
   const reset = useDeliveryPartnerStore((s) => s.reset);
   const logout = useAuthStore((s) => s.logout);
   const vibrateOnOffer = useDeliverySettingsStore((s) => s.vibrateOnOffer);
+  const soundOnOffer = useDeliverySettingsStore((s) => s.soundOnOffer);
   const hydrateSettings = useDeliverySettingsStore((s) => s.hydrate);
   const setVibrateOnOffer = useDeliverySettingsStore((s) => s.setVibrateOnOffer);
+  const setSoundOnOffer = useDeliverySettingsStore((s) => s.setSoundOnOffer);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -80,6 +82,12 @@ export function SettingsScreen({ navigation }: Props) {
           description="Haptic alert when a delivery offer arrives while the app is open."
           value={vibrateOnOffer}
           onValueChange={(next) => void setVibrateOnOffer(next)}
+        />
+        <DPToggle
+          label="Sound on new offer"
+          description="Play the offer chime when a delivery offer arrives while the app is open."
+          value={soundOnOffer}
+          onValueChange={(next) => void setSoundOnOffer(next)}
         />
         <DPListRow
           title="System notification settings"

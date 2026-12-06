@@ -36,6 +36,7 @@ import type { RootStackParamList } from '@/navigation/types';
 import { useOrdersStore, type PlacedOrder } from '@/state/ordersStore';
 import { useNotificationsStore } from '@/state/notificationsStore';
 import { gateway } from '@/services/api/GatewayClient';
+import { subscribeBoardRefresh } from '@/services/pushRefresh';
 import MyOrdersAppRail from './MyOrdersAppRail';
 import type { AppFilter } from './MyOrdersAppRail';
 import MyOrdersFilterSheet from './MyOrdersFilterSheet';
@@ -138,6 +139,17 @@ export function MyOrdersScreen({ navigation, route }: Props) {
       void refreshOrders();
       void refreshNotifications();
     }, [refreshOrders, refreshNotifications]),
+  );
+
+  // A rider completing the route pushes ORDER_DELIVERED — refetch the board without waiting for a
+  // focus change (pushRefresh only fires when the gateway push actually reached this device).
+  useEffect(
+    () =>
+      subscribeBoardRefresh('orders', () => {
+        void refreshOrders();
+        void refreshNotifications();
+      }),
+    [refreshOrders, refreshNotifications],
   );
 
   useEffect(() => {

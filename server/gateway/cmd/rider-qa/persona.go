@@ -88,8 +88,15 @@ func (a *app) heartbeat(ctx context.Context, s *riderSession) error {
 	return nil
 }
 
+// moveTo relocates the rider and beats once, so the next stop arrival or completion is judged
+// against the position the rider app would really report.
+func (a *app) moveTo(ctx context.Context, s *riderSession, p point) error {
+	s.Where = p
+	return a.heartbeat(ctx, s)
+}
+
 func (a *app) setAvailability(ctx context.Context, s *riderSession, available bool) error {
-	return a.client.put(ctx, "/delivery/availability", s.Token, map[string]bool{"available": available}, nil)
+	return errOf(a.client.put(ctx, "/delivery/availability", s.Token, map[string]bool{"available": available}, nil))
 }
 
 // startHeartbeats keeps every virtual rider's coordinate fresh for the run, which is what the
@@ -183,11 +190,11 @@ func (a *app) placeOrder(ctx context.Context, customerToken, idempotencyKey stri
 }
 
 func (a *app) sellerAccept(ctx context.Context, token, orderID string) error {
-	return a.client.put(ctx, "/seller/orders/"+q(orderID)+"/accept", token, nil, nil)
+	return errOf(a.client.put(ctx, "/seller/orders/"+q(orderID)+"/accept", token, nil, nil))
 }
 
 func (a *app) sellerPack(ctx context.Context, token, orderID string) error {
-	return a.client.put(ctx, "/seller/orders/"+q(orderID)+"/pack", token, nil, nil)
+	return errOf(a.client.put(ctx, "/seller/orders/"+q(orderID)+"/pack", token, nil, nil))
 }
 
 func (a *app) pickupHandover(ctx context.Context, token, orderID string) (stopID, qrToken string, err error) {
@@ -205,25 +212,28 @@ func (a *app) pickupHandover(ctx context.Context, token, orderID string) (stopID
 }
 
 func (a *app) riderAccept(ctx context.Context, token, deliveryID string) error {
-	return a.client.post(ctx, "/delivery/"+q(deliveryID)+"/accept", token, map[string]any{}, nil)
+	return errOf(a.client.post(ctx, "/delivery/"+q(deliveryID)+"/accept", token, map[string]any{}, nil))
 }
 
 func (a *app) riderReject(ctx context.Context, token, deliveryID string) error {
-	return a.client.post(ctx, "/delivery/"+q(deliveryID)+"/reject", token, map[string]any{}, nil)
+	return errOf(a.client.post(ctx, "/delivery/"+q(deliveryID)+"/reject", token, map[string]any{}, nil))
 }
 
 func (a *app) verifyPickup(ctx context.Context, token, stopID, qr string) error {
-	return a.client.post(ctx, "/delivery/pickup/verify", token, map[string]string{"stopId": stopID, "token": qr}, nil)
+	return errOf(a.client.post(ctx, "/delivery/pickup/verify", token, map[string]string{"stopId": stopID, "token": qr}, nil))
 }
 
 func (a *app) setStopStatus(ctx context.Context, token, stopID, status string) error {
-	return a.client.put(ctx, "/delivery/stop/"+q(stopID)+"/status", token, map[string]string{"status": status}, nil)
+	return errOf(a.client.put(ctx, "/delivery/stop/"+q(stopID)+"/status", token, map[string]string{"status": status}, nil))
 }
 
-func (a *app) verifyDeliveryOTP(ctx context.Context, token, deliveryID, stopID, otp string) error {
-	return a.client.post(ctx, "/delivery/otp/verify", token, map[string]string{
-		"orderId": deliveryID, "stopId": stopID, "otp": otp,
-	}, nil)
+// verifyDeliveryOTP submits the 4-digit handover code for a drop stop. The gateway decodes this
+// payload with unknown fields rejected, so it carries exactly {stopId, otp} — the stop id alone
+// scopes the code to its delivery order.
+func (a *app) verifyDeliveryOTP(ctx context.Context, token, stopID, otp string) error {
+	return errOf(a.client.post(ctx, "/delivery/otp/verify", token, map[string]string{
+		"stopId": stopID, "otp": otp,
+	}, nil))
 }
 
 func (a *app) adminOrder(ctx context.Context, token, orderID string) (orderView, *apiError) {

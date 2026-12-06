@@ -46,3 +46,31 @@ export function mapsKey(): string | undefined {
   const trimmed = (key ?? "").trim();
   return trimmed === "" ? undefined : trimmed;
 }
+
+/** The Firebase Web config that backs phone-OTP sign-in on the registration flow. */
+export interface FirebaseWebConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+  messagingSenderId: string;
+}
+
+/**
+ * Firebase Web Auth config, or `null` when the build was made without it.
+ *
+ * Public by nature (the same values ship inside the mobile apps' google-services.json); the security
+ * boundary is Firebase's authorized-domain + reCAPTCHA checks. `null` makes the flow say phone
+ * verification is unavailable instead of pretending to sign someone in.
+ */
+export function firebaseConfig(): FirebaseWebConfig | null {
+  const env = import.meta.env as Record<string, string | undefined>;
+  const read = (key: string) => (env[key] ?? "").trim();
+  const apiKey = read("VITE_FIREBASE_API_KEY");
+  const authDomain = read("VITE_FIREBASE_AUTH_DOMAIN");
+  const projectId = read("VITE_FIREBASE_PROJECT_ID");
+  const appId = read("VITE_FIREBASE_APP_ID");
+  const messagingSenderId = read("VITE_FIREBASE_MESSAGING_SENDER_ID");
+  if (!apiKey || !authDomain || !projectId || !appId) return null;
+  return { apiKey, authDomain, projectId, appId, messagingSenderId };
+}

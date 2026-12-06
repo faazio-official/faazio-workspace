@@ -142,6 +142,7 @@ func NewRouter(d Deps) http.Handler {
 	deliveryMatrix := delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
 		d.Config.DeliveryMaxDispatchAttempts).WithHandoverSecret(d.Config.PickupHandoverSecret).
+		WithGeofenceMaxMeters(float64(d.Config.DeliveryGeofenceMaxMeters)).
 		WithCalling(delivery.CallConfig{
 			VirtualNumber:        d.Config.DeliveryCallVirtualNumber,
 			PSTNProvider:         d.Config.PSTNProvider,
@@ -452,8 +453,6 @@ func isSensitiveRequest(r *http.Request) bool {
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "/vendors/") && strings.HasSuffix(path, "/rating"):
 		return true
 	case strings.HasPrefix(path, "/media/"):
-		return true
-	case r.Method == http.MethodPost && path == "/seller-inquiries":
 		return true
 	case strings.HasPrefix(path, "/auth/portal/"):
 		return true

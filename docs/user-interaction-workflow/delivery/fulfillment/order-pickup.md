@@ -18,7 +18,10 @@
    (`useCodeScanner` from `react-native-vision-camera`, QR only) and sends the scanned token to
    `gateway.verifyDeliveryPickup(stopId, token)` (`POST /delivery/pickup/verify`).
 5. The server verifies the token signature + expiry and that the stop belongs to the rider's
-   `ACCEPTED` order, records `pickup_verified_at`, and advances `AT_PICKUP → PICKED_UP`.
+   `ACCEPTED` order, checks the rider's live heartbeat against the store coordinates
+   (`DELIVERY_GEOFENCE_MAX_METERS`, default 250 m), records `pickup_verified_at`, and advances
+   `AT_PICKUP → PICKED_UP`. The client beats its fix (`refreshDeliveryHeartbeat()`) before both the
+   arrival and the scan, so the cached coordinate is fresh.
 6. `refresh()` re-reads active orders; if the pickup fails (cancelled order), the order is
    `CANCELLED` and capacity frees with an alert.
 
@@ -44,8 +47,10 @@ handover cannot be completed by a status tap alone.
 
 - **Success:** QR verified; pickup recorded (`PICKED_UP`); route advances to drop.
 - **Error:** invalid/forged token → `401 invalid_pickup_qr`; expired → `409 pickup_qr_expired`;
-  scan attempted before arrival → `409`; unconfigured signer → `503 pickup_qr_unavailable`; inline
-  error and the stop does not advance locally.
+  scan attempted before arrival → `409`; unconfigured signer → `503 pickup_qr_unavailable`; the
+  rider's heartbeat further than `DELIVERY_GEOFENCE_MAX_METERS` from the store (on **Arrived at
+  store** or on the QR scan) → `422 geofence_too_far`, naming the distance, and neither the stop
+  nor the scan advances; inline error and the stop does not advance locally.
 - **Empty:** no pickup stop → not reachable.
 
 ## Known gaps

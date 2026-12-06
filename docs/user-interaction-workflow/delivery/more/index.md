@@ -93,7 +93,9 @@ matching the Vite reference where only tab pages show it.
 1. Shows the account summary, app version (`lib/config.APP_VERSION`) and platform.
 2. The **Vibrate on new offer** preference is persisted locally via
    `useDeliverySettingsStore` (AsyncStorage `faazio.delivery.settings`) and honoured by `Dashboard`
-   (haptic alert when a genuinely new offer arrives after mount).
+   (haptic alert when a genuinely new offer arrives after mount). Beside it, **Sound on new offer**
+   plays the bundled offer chime (`features/delivery-partner/offerAlert.ts`, `orderBeep.wav`); both
+   default on and each toggle persists the pair.
 3. **System notification settings** opens Android settings (`Linking.openSettings`).
 4. Sign out clears the session and returns to `PhoneEntry`.
 
@@ -106,7 +108,8 @@ matching the Vite reference where only tab pages show it.
 ## State
 
 - `useDeliveryPartnerStore` — rider projection.
-- `useDeliverySettingsStore` — `vibrateOnOffer` (AsyncStorage-persisted local preference).
+- `useDeliverySettingsStore` — `vibrateOnOffer` and `soundOnOffer` (AsyncStorage-persisted local
+  preferences; each setter writes both).
 
 ## Success / error / empty
 

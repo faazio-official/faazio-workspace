@@ -11,6 +11,7 @@ import { FilterChip } from "@/components/patterns/FilterChip";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { SellerPayoutBoard } from "@/components/payouts/SellerPayoutBoard";
 import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
+import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import { ShopCategoryReview } from "@/components/patterns/ShopCategoryReview";
 import { GmvTrend, OrdersTrend } from "@/components/patterns/Charts";
 import { Button } from "@/components/ui/button";
@@ -250,8 +251,7 @@ export default function SellerLedgerPage() {
     [refresh],
   );
 
-  const title = ledger?.sellerName ?? (loading ? "Seller ledger" : "Seller not found");
-  const shop = ledger?.shopName ?? "";
+  const title = ledger?.sellerName ?? (loading ? "Seller ledger" : "Seller not found");  const shop = ledger?.shopName ?? "";
   const cycle = ledger?.payoutCycle;
 
   if (!loading && !ledger && error) {
@@ -282,12 +282,15 @@ export default function SellerLedgerPage() {
             : "Platform split and settlement for this seller. Updates live."
         }
         actions={
-          <Link
-            href="/admin/super/sellers"
-            className="focus-ringed rounded-md border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground hover:text-foreground"
-          >
-            All sellers
-          </Link>
+          <>
+            <SellerSourceBadge source={detail?.source} />
+            <Link
+              href="/admin/super/sellers"
+              className="focus-ringed rounded-md border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground hover:text-foreground"
+            >
+              All sellers
+            </Link>
+          </>
         }
       />
 

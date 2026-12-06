@@ -1,16 +1,18 @@
 import { useRef, useState } from "react";
 import { HiOutlineCamera, HiOutlineTrash } from "react-icons/hi2";
-import { uploadShopPhoto, type ShopPhotoRef } from "@/lib/inquiries";
+import { uploadShopPhoto } from "@/lib/gateway-client";
+import type { PhotoRef } from "@/lib/seller-registration";
 
 /**
- * Shop-front photos for the public enquiry.
+ * Shop-front photos for the public seller application.
  *
  * Every photo is converted to AVIF by the gateway, so this component's job is to make the source as
  * cheap as possible: downscale to 1600px on the long edge in a canvas and re-encode JPEG (which also
- * drops the camera's EXIF/GPS before the bytes ever leave the browser), then hand the base64 to the
- * `uploadShopPhoto` server function.
+ * drops the camera's EXIF/GPS before the bytes ever leave the browser), then POST the bytes to
+ * `POST /media/avif` (public by design: the returned asset stays an unclaimed DRAFT until the
+ * seller create call claims it).
  *
- * The upload happens on pick, not on submit, so the visitor sees each photo confirm immediately and
+ * The upload happens on pick, not on submit, so the applicant sees each photo confirm immediately and
  * the final POST carries only asset ids.
  */
 
@@ -19,7 +21,7 @@ const MAX_EDGE = 1600;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PHOTOS = 5;
 
-async function toJpegBase64(file: File): Promise<{ data: string; preview: string }> {
+async function toJpegFile(file: File): Promise<File> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -31,8 +33,14 @@ async function toJpegBase64(file: File): Promise<{ data: string; preview: string
   if (!ctx) throw new Error("Canvas unavailable");
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close?.();
-  const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-  return { data: dataUrl.slice(dataUrl.indexOf(",") + 1), preview: dataUrl };
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => (result ? resolve(result) : reject(new Error("Canvas unavailable"))),
+      "image/jpeg",
+      0.82,
+    );
+  });
+  return new File([blob], "shop-photo.jpg", { type: "image/jpeg" });
 }
 
 export function ShopPhotosField({
@@ -40,8 +48,8 @@ export function ShopPhotosField({
   onChange,
   error,
 }: {
-  photos: ShopPhotoRef[];
-  onChange: (next: ShopPhotoRef[]) => void;
+  photos: PhotoRef[];
+  onChange: (next: PhotoRef[]) => void;
   error?: string | undefined;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -69,16 +77,11 @@ export function ShopPhotosField({
         continue;
       }
       try {
-        const { data } = await toJpegBase64(file);
-        const result = await uploadShopPhoto({ data: { data, mime: "image/jpeg" } });
-        if (!result.ok) {
-          setUploadError(result.message);
-          continue;
-        }
-        next.push(result.photo);
+        const photo = await uploadShopPhoto(await toJpegFile(file));
+        next.push(photo);
         onChange([...next]);
       } catch {
-        setUploadError("One of those photos could not be read. Try a different one.");
+        setUploadError("One of those photos could not be uploaded. Try a different one.");
       }
     }
     setBusy(false);

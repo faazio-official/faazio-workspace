@@ -78,8 +78,18 @@ export async function toggleDeliveryOnline(next: boolean): Promise<void> {
 }
 
 /**
+ * Beat once with the current fix and await the gateway write. The geofenced arrival/completion calls
+ * (`AT_PICKUP`, `DELIVERED`, pickup QR, handover OTP) refuse a rider whose stored fix is older than
+ * the 2-minute cadence, so a rider tapping at the door beats first instead of being refused.
+ * Best-effort, like the interval: a failed beat leaves the previous fix in place.
+ */
+export async function refreshDeliveryHeartbeat(): Promise<void> {
+  await sendHeartbeat();
+}
+
+/**
  * Single owner of the online heartbeat + location tracking lifecycle. Mounted once at the app
- * root so presence toggled from any page keeps dispatch updates running.
+ * root (`DeliveryPartnerApp`) so presence toggled from any page keeps dispatch updates running.
  */
 export function useDeliveryShiftLifecycle() {
   const online = useDeliveryPartnerStore((s) => s.online);

@@ -10,14 +10,14 @@ import {
   HiOutlineSparkles,
   HiOutlineUserGroup,
 } from "react-icons/hi2";
-import { SellerForm } from "@/components/sell-with-us/seller-form";
+import { SellerRegistration } from "@/components/sell-with-us/seller-registration";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { seoHead } from "@/lib/seo";
 
 const title = "Sell with us — list your shop on Faazio in Karaikal";
 const description =
-  "Own a grocery store, restaurant or medical shop in Karaikal? Send your details, drop a pin on your shop, and the Faazio partner team will call you back to finish onboarding in the app.";
+  "Own a grocery store, restaurant or medical shop in Karaikal? Apply online in two steps — verify your mobile number, then your account and shop details. A district admin reviews it and the partner team calls you.";
 const keywords =
   "sell with Faazio, become a Faazio partner, list my shop Faazio, Faazio seller Karaikal, grocery partner Karaikal, restaurant partner Karaikal, pharmacy partner Karaikal";
 
@@ -39,23 +39,23 @@ const benefits = [
   },
   {
     icon: HiOutlineSparkles,
-    title: "Onboard at your pace",
-    copy: "Send this short enquiry. Keep your rates, catalogue and terms; the app handles the rest.",
+    title: "Apply right here",
+    copy: "Two steps on this page, no app install needed. Keep your rates, catalogue and terms; the app handles the rest.",
   },
 ];
 
 const steps = [
   {
-    title: "You send this enquiry",
-    copy: "A minute of essentials and a pin on your shop. Nothing is created yet — no account, no password.",
+    title: "Verify your mobile number",
+    copy: "A one-time code proves the number is yours. Nothing is sent until it is verified.",
   },
   {
-    title: "The partner team calls you",
-    copy: "We talk through your shop, your rates and the platform fee on the number you gave us.",
+    title: "Fill in step 1 and step 2",
+    copy: "Your account (PAN, bank details, passbook) and your shop (category, licence, photos and a pin on the shop).",
   },
   {
-    title: "You finish the application in the app",
-    copy: "The full, verified application — PAN, bank, documents and OTP — happens securely in the Faazio app.",
+    title: "The partner team reviews it",
+    copy: "A district admin checks the documents and calls the owner number. Approved shops go live in the Faazio app.",
   },
 ];
 
@@ -76,24 +76,24 @@ const needs = [
 
 const faqs = [
   {
-    q: "Is this the application?",
-    a: "No. This page is an enquiry — it sends your interest to our partner team and creates no account. The full, verified application (PAN, bank, documents and OTP) happens in the Faazio app after we call you.",
+    q: "Is this the whole application?",
+    a: "Yes. This page takes the same two-step application as the Faazio app — account details, then shop details — and files it for review. There is no separate form to finish later.",
   },
   {
     q: "What happens after I submit?",
-    a: "The partner team calls the number you gave us to talk through your shop, your rates and the platform fee. If it's a fit, you finish the application in the app and a district admin reviews it.",
+    a: "The application goes to a district admin with the other new applications. They check your documents, then the partner team calls the owner number to talk through rates and the platform fee.",
   },
   {
     q: "Do I need the app first?",
-    a: "No. Send the enquiry here, then install the Faazio app when we call. The app is where the verified application is completed.",
+    a: "No. Everything can be done here. Once your shop is approved, you install the Faazio Seller Partner app to manage orders, catalogue and payouts.",
   },
   {
     q: "What if I don't have a shop location yet?",
-    a: "A registered shop address is required to list. If you're still setting up, call or email us and we'll explain what you'll need — nothing is sent without a pinned location.",
+    a: "A registered shop address is required to list, and the form will not submit without a pin inside a Faazio district. If you're still setting up, call or email us and we'll explain what you'll need.",
   },
   {
     q: "Is there a fee to list?",
-    a: "Listing is free. Faazio earns a commission on delivered orders, at the platform fee you agree with the partner team — that's the percentage this form asks for.",
+    a: "Listing is free. Faazio earns a commission on delivered orders, at the platform fee shown in step 2 and confirmed with the partner team.",
   },
 ];
 
@@ -107,8 +107,8 @@ function SellWithUs() {
             <p className="eyebrow">Sell with us</p>
             <h1 id="sell-title">Your shop, reachable by the whole neighbourhood.</h1>
             <p className="page-lead">
-              Tell us a little about your shop and where it is. We&apos;ll call you back to get you
-              onto Faazio — groceries, food or pharmacy.
+              Apply in two steps — verify your mobile number, then your account and your shop.
+              Groceries, food or pharmacy; the partner team reviews it and calls you.
             </p>
           </div>
         </section>
@@ -129,25 +129,24 @@ function SellWithUs() {
           </div>
         </section>
 
-        <section className="section" aria-labelledby="enquiry-title">
+        <section className="section" aria-labelledby="apply-title">
           <div className="page-width">
             <div className="sell-intro">
-              <h2 id="enquiry-title">Tell us about your shop</h2>
+              <h2 id="apply-title">Apply to sell on Faazio</h2>
               <p>
-                Fill in the essentials, then drop a pin where your shop is. The pin helps us route a
-                delivery partner and show your shop accurately to nearby shoppers — it takes a
-                minute.
+                Two steps and a pin on your shop. The pin sets the address, the district your
+                application is filed under and the delivery radius — it takes a few minutes.
               </p>
             </div>
 
             <aside className="sell-note" aria-labelledby="sell-note-title">
               <HiOutlineInformationCircle aria-hidden="true" className="sell-note-icon" />
               <div>
-                <h2 id="sell-note-title">This is an enquiry, not the application</h2>
+                <h2 id="sell-note-title">Have these ready</h2>
                 <p>
-                  You won&apos;t create an account or upload documents here. This short form just
-                  starts the conversation; the verified application happens in the Faazio app once
-                  we&apos;ve spoken. Already applied in the app?{" "}
+                  The owner&apos;s PAN, the shop&apos;s address and a pin on it, your bank details
+                  and a passbook photo, a licence for food or pharmacy shops, and one shop photo.
+                  Already applied in the app?{" "}
                   <a href="/help-centre" className="sell-inline-link">
                     See the seller help centre <ArrowRight aria-hidden="true" />
                   </a>
@@ -167,7 +166,7 @@ function SellWithUs() {
                 </ol>
               </div>
               <div className="sell-panel">
-                <h2>What you&apos;ll need when you apply</h2>
+                <h2>What you&apos;ll need</h2>
                 <ul className="sell-needs">
                   {needs.map(({ icon: Icon, lead, copy }) => (
                     <li key={lead}>
@@ -181,7 +180,7 @@ function SellWithUs() {
               </div>
             </div>
 
-            <SellerForm />
+            <SellerRegistration />
           </div>
         </section>
 

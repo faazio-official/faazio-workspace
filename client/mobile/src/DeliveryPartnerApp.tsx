@@ -6,6 +6,7 @@ import OverlayHost from '@/components/shared/OverlayHost';
 import { DeliveryPartnerNavigator } from './features/delivery-partner/DeliveryPartnerNavigator';
 import { deliveryNavigationRef } from './features/delivery-partner/navigationRef';
 import { flushPendingDeliveryOffer } from './services/deliveryLinks';
+import { useDeliveryShiftLifecycle } from './features/delivery-partner/availability';
 import {
   bootstrapCalling,
   flushPendingActiveCall,
@@ -47,6 +48,9 @@ function Layout({ children }: { children: React.ReactNode }) {
  */
 export default function DeliveryPartnerApp() {
   const [fontsLoaded] = useAppFonts();
+  // Online presence: one owner for the heartbeat + tracking, so dispatch can find this rider from
+  // any page (the offer screen is not always mounted).
+  useDeliveryShiftLifecycle();
   const [ready, setReady] = useState(false);
   const hydrateAuth = useAuthStore((s) => s.hydrate);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);

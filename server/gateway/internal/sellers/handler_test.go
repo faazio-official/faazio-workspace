@@ -592,3 +592,63 @@ func TestDraftDetailsSanitized(t *testing.T) {
 		t.Fatal("an empty form should not create a support row")
 	}
 }
+
+// TestSellerCreateSource covers the landing-page/app provenance field: an omitted source defaults to
+// 'app', 'web' is persisted and echoed back, and any other value is a clean 400 rather than a
+// silently recorded origin.
+func TestSellerCreateSource(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+
+	const email = "source-test@example.com"
+	cleanup := func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id in `+
+			`(select seller_id from sellers.sellers where lower(contact_email)=lower($1))`, email)
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where lower(contact_email)=lower($1)`, email)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	body := func(phone, source string) string {
+		field := ""
+		if source != "" {
+			field = `,"source":"` + source + `"`
+		}
+		return `{` + `"ownerName":"O","stateCode":"TN",` +
+			`"districtCode":"TTC","pan":"ABCDE1234F","contactPhone":"` + phone + `",` +
+			`"contactEmail":"` + email + `","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
+			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
+			`"bankBeneficiary":"Source Test","passbookFileKey":"kyc/gate/passbook.jpg"` + field +
+			`,"vendors":[{"name":"Source Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_source1"]}]}`
+	}
+
+	rec := do(t, h, http.MethodPost, "/sellers", body("9876500010", "mobile"),
+		map[string]string{"X-Dev-Phone": "9876500010", "X-Dev-User": "user-source-bad"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "bad_request") {
+		t.Fatalf("invalid source = %d %s, want 400 bad_request", rec.Code, rec.Body.String())
+	}
+
+	rec = do(t, h, http.MethodPost, "/sellers", body("9876500011", "web"),
+		map[string]string{"X-Dev-Phone": "9876500011", "X-Dev-User": "user-source-web"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("web source status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created Seller
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Source != "web" {
+		t.Fatalf("created source = %q, want web", created.Source)
+	}
+
+	// The admin list/detail SQL reads this column back; assert the row itself carries the web origin.
+	var stored string
+	if err := pool.QueryRow(context.Background(),
+		`select source from sellers.sellers where seller_id=$1`, created.SellerID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "web" {
+		t.Fatalf("stored source = %q, want web", stored)
+	}
+}

@@ -154,3 +154,84 @@ func TestParseAndValidateFlags(t *testing.T) {
 		t.Fatal("phone normalization is wrong")
 	}
 }
+
+// TestVerifyDeliveryOTPPayloadMatchesGateway pins the wire shape of the handover call: the gateway
+// decodes /delivery/otp/verify with unknown fields rejected, so an extra field is a 400, not an OTP
+// result. This test fails against a payload that carries orderId as well.
+func TestVerifyDeliveryOTPPayloadMatchesGateway(t *testing.T) {
+	const token = "rider-token"
+	seen := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/delivery/otp/verify" {
+			t.Errorf("path = %q, want /delivery/otp/verify", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+		}
+		var body struct {
+			StopID string `json:"stopId"`
+			OTP    string `json:"otp"`
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"code":"invalid_body","error":"invalid application payload"}`))
+			return
+		}
+		seen = body.StopID + "/" + body.OTP
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	a := &app{client: newClient(srv.URL)}
+	if err := a.verifyDeliveryOTP(context.Background(), token, "stop-1", "4821"); err != nil {
+		t.Fatalf("verifyDeliveryOTP: %v", err)
+	}
+	if seen != "stop-1/4821" {
+		t.Fatalf("gateway decoded %q, want stop-1/4821", seen)
+	}
+}
+
+// TestStopViewPoint pins the positioning contract the geofenced arrivals rely on: a real stop
+// coordinate wins, and a stop the gateway sent without coordinates falls back to the scenario's.
+func TestStopViewPoint(t *testing.T) {
+	fallback := point{Lat: 12.9716, Lng: 77.5946}
+	if got := (stopView{StopID: "s"}).point(fallback); got != fallback {
+		t.Fatalf("missing coordinates must use the fallback, got %+v", got)
+	}
+	lat, lng := 12.9, 77.6
+	got := (stopView{StopID: "s", Latitude: &lat, Longitude: &lng}).point(fallback)
+	if got != (point{Lat: lat, Lng: lng}) {
+		t.Fatalf("stop coordinates must win over the fallback, got %+v", got)
+	}
+}
+
+// TestCallResultIsARealNilOrAnAPIError pins the wrappers' error contract: a 2xx gateway response
+// reaches check() as a real nil (a typed-nil *apiError would report every success as a failure)
+// and a refusal keeps its status and code.
+func TestCallResultIsARealNilOrAnAPIError(t *testing.T) {
+	status := http.StatusNoContent
+	code := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if code != "" {
+			w.Write([]byte(`{"code":"` + code + `","error":"blocked"}`))
+		}
+	}))
+	defer srv.Close()
+	a := &app{client: newClient(srv.URL)}
+
+	if err := a.setStopStatus(context.Background(), "token", "stop-1", "AT_PICKUP"); err != nil {
+		t.Fatalf("a %d response must be a nil error, got %#v", status, err)
+	}
+
+	status, code = http.StatusUnprocessableEntity, "geofence_too_far"
+	err := a.setStopStatus(context.Background(), "token", "stop-1", "AT_PICKUP")
+	ae, ok := err.(*apiError)
+	if !ok || ae.Status != http.StatusUnprocessableEntity || ae.Code != "geofence_too_far" {
+		t.Fatalf("refusal = %#v, want *apiError 422 geofence_too_far", err)
+	}
+}

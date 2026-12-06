@@ -34,6 +34,7 @@ import { isStopDone } from '../order';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { resetToTab } from '../navigationRoutes';
 import { activeOrderFrom } from '../activeOrder';
+import { refreshDeliveryHeartbeat } from '../availability';
 import { DeliveryHeader } from '../components/DeliveryHeader';
 import { CallCustomerButton } from '../components/CallCustomerButton';
 import { navigateToStop } from '../components/navigateToStop';
@@ -182,6 +183,9 @@ export function RouteScreen({ navigation }: Props) {
       setBusy(true);
       setError(null);
       try {
+        // Geofenced status: the gateway compares against the cached heartbeat fix, so beat first —
+        // a fix from the 2-minute cadence can be metres short of the door.
+        if (status === 'AT_PICKUP' || status === 'DELIVERED') await refreshDeliveryHeartbeat();
         const updated = await gateway.updateDeliveryStop(stop.stopId, status, reason);
         if (status === 'FAILED') {
           setFailureFor(null);
@@ -202,6 +206,7 @@ export function RouteScreen({ navigation }: Props) {
       setBusy(true);
       setError(null);
       try {
+        await refreshDeliveryHeartbeat();
         const updated = await gateway.verifyDeliveryPickup(stop.stopId, token);
         setScanStop(null);
         finishIfEmpty(updated, await refresh());
@@ -258,6 +263,7 @@ export function RouteScreen({ navigation }: Props) {
       setBusy(true);
       setError(null);
       try {
+        await refreshDeliveryHeartbeat();
         const updated = await gateway.verifyDeliveryOtp(stop.stopId, code);
         setOtpByStop((prev) => {
           const next = { ...prev };

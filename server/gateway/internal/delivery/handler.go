@@ -39,6 +39,9 @@ type Handler struct {
 	calls CallConfig
 	// nudger wakes the push worker so a ring is delivered immediately, not on the next 30s tick.
 	nudger contracts.PushNudger
+	// geofenceMaxMeters is how close the rider's live heartbeat must be to a stop before an
+	// arrival/completion is accepted (DELIVERY_GEOFENCE_MAX_METERS). Zero disables the gate.
+	geofenceMaxMeters float64
 }
 
 // NewHandler builds the delivery handler. A nil matrix means the route matrix is not configured;
@@ -55,6 +58,7 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, notifie
 	return &Handler{
 		repo: repo, cache: c, audit: audit, notifier: notifier, matrix: matrix, orders: orders,
 		maxDispatchAttempts: maxDispatchAttempts,
+		geofenceMaxMeters:   DefaultGeofenceMaxMeters,
 	}
 }
 
@@ -1402,6 +1406,13 @@ func (h *Handler) updateStop(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	stopID := chi.URLParam(r, "stopId")
+	if status == StopAtPickup || status == StopDelivered {
+		if err := h.checkGeofence(r.Context(), rider.RiderID, stopID); err != nil {
+			h.writeErr(w, err)
+			return
+		}
+	}
 	if status == StopDelivered {
 		_, hash, _, err := h.repo.OTPTarget(r.Context(), rider.RiderID, chi.URLParam(r, "stopId"))
 		if err != nil {
@@ -1456,6 +1467,10 @@ func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.verifyPickupToken(req.StopID, req.Token); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if err := h.checkGeofence(r.Context(), rider.RiderID, req.StopID); err != nil {
 		h.writeErr(w, err)
 		return
 	}
@@ -1522,6 +1537,10 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rider, err := h.currentRider(r.Context())
 	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if err := h.checkGeofence(r.Context(), rider.RiderID, req.StopID); err != nil {
 		h.writeErr(w, err)
 		return
 	}
@@ -1664,11 +1683,14 @@ func (h *Handler) auditEvent(ctx context.Context, action, entityID string, befor
 }
 
 func (h *Handler) writeErr(w http.ResponseWriter, err error) {
+	var geofence *GeofenceError
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.Fail(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrConflict):
 		httpx.Fail(w, http.StatusConflict, "conflict", err.Error())
+	case errors.As(err, &geofence):
+		httpx.Fail(w, http.StatusUnprocessableEntity, "geofence_too_far", geofence.Error())
 	case errors.Is(err, ErrPaymentRequired):
 		httpx.Fail(w, http.StatusConflict, "payment_not_received",
 			"confirm 'Payment received' before marking this order delivered")

@@ -167,10 +167,7 @@ func build() map[string]string {
 	add("rewards.manage", "PUT /rewards/rates")
 
 	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
-	add("enquiries.read", "GET /seller-inquiries")
-	add("enquiries.manage",
-		"PATCH /seller-inquiries/{id}", "POST /seller-inquiries/{id}/assign",
-		"GET /seller/fee-change-requests")
+	add("enquiries.manage", "GET /seller/fee-change-requests")
 
 	add("sellers.read",
 		"GET /sellers", "GET /sellers/{id}", "GET /sellers/{id}/detail", "GET /sellers/{id}/kyc")
