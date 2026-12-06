@@ -8,8 +8,8 @@ taxonomy-category auto-fill, rail limit, 7:2 poster + per-slide route/coupon/win
 store pins, `hideWhenEmpty`). A district selector scopes the document. **Header & tiles** opens the
 widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
 Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
-Live** writes the sections and, when the poster changed, the hero widget, then purges the compiled
-feed caches. **Reset to shipped** restores `default_layout.json`.
+Live** always writes the section plane and then the widget plane (every hero slide plus the header),
+then purges the compiled feed caches. **Reset to shipped** restores `default_layout.json`.
 **Trigger:** SUPER_ADMIN opens **Growth → App layout** in the Partner Portal.
 
 ## Steps
@@ -46,18 +46,26 @@ feed caches. **Reset to shipped** restores `default_layout.json`.
 7. **Poster upload** → the cropper's WebP/JPEG/PNG blob goes to `POST /admin/sdui/media` through the
    same-origin `/api/gateway` proxy, which forwards the raw bytes and `Content-Type` unchanged; the
    gateway writes them to R2 and returns `{url, key}`. The poster lands on the selected hero slide
-   (`banners[i].imageUrl`) and `heroDirty` marks it for publish. The slide index is clamped to the
+   (`banners[i].imageUrl`). The slide index is clamped to the
    live array, so a slide removed while the cropper was open can never leave a hole. Any failure —
    unreadable picture, unsupported type, 4xx/5xx, non-JSON host error — logs the cause and shows the
    exact reason in a toast; nothing fails silently.
 8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
-   document; a district writes `home:<code>`), then the hero widget when the poster changed: the
-   hero payload uses the slide that was most recently uploaded to (slide 0 when none was), so a
-   poster attached to slide 2 ships slide 2. The
+   document; a district writes `home:<code>`), then **always** `POST /admin/sdui/layouts/publish`:
+   every poster of this screen's `heroCarousel` section is resolved (`r2:` keys via `resolveImage`,
+   accepted only as an `https://` URL) and mapped to one `HERO_PROMO_BANNER` widget each — slide 1
+   keeps the surface's fixed widget id, later slides get `<id>_2`…, capped at the schema's six
+   widgets — shipped alongside the studio's `header_theme` (which carries `sector_tiles`). A hero
+   with no usable poster is not an error: the live widgets are kept and the header still publishes
+   (`widgets: []` is valid), so Publish Live never aborts before reaching the backend. No poster
+   guard exists on the client. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
-   response echo is applied to the Studio state and clears `dirty`; any 4xx/5xx surfaces the gateway
-   message in a toast and leaves `dirty` set, so a failed publish never looks saved.
+   exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,
+   `[sdui] POST /admin/sdui/layouts/publish`); the sections echo is applied to the Studio state and
+   clears `dirty`. Any 4xx/5xx surfaces the gateway's HTTP status and error body in a toast
+   (`Section save failed (HTTP 422) — …` / `Layout publish failed (HTTP 502) — …`) and leaves `dirty`
+   set, so a failed publish never looks saved.
    `POST /admin/sdui/home/reset-default` restores the embedded shipped layout (Tamil headlines,
    see-all copy and per-section sort included).
 9. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a

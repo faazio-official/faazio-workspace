@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   BANNER_SURFACES,
   bannerIssues,
+  bannerWidgets,
   draftFromWidget,
   surfaceByKey,
   withBanner,
   withoutBanner,
 } from "./banners";
+import { SDUI_SCHEMA_VERSION, validateLayout } from "./layoutSchema";
 
 const draft = {
   imageUrl: "https://img.faazio.com/banner.webp",
@@ -113,6 +115,61 @@ describe("withBanner", () => {
     expect(widget?.schedule?.starts_at_utc).toBe("2026-12-01T00:00:00.000Z");
     expect(widget?.schedule?.expires_at_utc).toBe("2026-12-31T23:59:59.000Z");
     expect(widget?.schedule?.on_expire_action).toBe("LOCK_OVERLAY");
+  });
+});
+
+describe("bannerWidgets", () => {
+  // The studio publishes every slide of the hero carousel; it used to publish only slide 0 and to
+  // refuse to publish at all without a poster. Both slides must reach the widget plane, and a hero
+  // with no usable poster must still leave a publishable (header-only) layout.
+  it("maps every carousel slide to its own hero widget", () => {
+    const widgets = bannerWidgets(home, [
+      draft,
+      { ...draft, imageUrl: "https://img.faazio.com/second.webp" },
+    ]);
+    expect(widgets.map((w) => w.widget_id)).toEqual(["hero_home", "hero_home_2"]);
+    expect(widgets.map((w) => w.priority)).toEqual([1, 2]);
+    expect(widgets.map((w) => w.media?.url)).toEqual([
+      "https://img.faazio.com/banner.webp",
+      "https://img.faazio.com/second.webp",
+    ]);
+    expect(new Set(widgets.map((w) => w.widget_id)).size).toBe(widgets.length);
+  });
+
+  it("keeps the surface widget id on the first slide so a publish replaces the live hero", () => {
+    const widgets = bannerWidgets(surfaceByKey("FOOD"), [draft]);
+    expect(widgets).toHaveLength(1);
+    expect(widgets[0]?.widget_id).toBe("hero_food");
+  });
+
+  it("builds no widgets for an empty hero, and the header-only layout still validates", () => {
+    expect(bannerWidgets(home, [])).toEqual([]);
+    const headerTheme = {
+      background_hex: "#2B0909",
+      search_bar_bg_hex: "#421414",
+      status_bar_style: "light" as const,
+    };
+    const check = validateLayout({
+      schema_version: SDUI_SCHEMA_VERSION,
+      header_theme: headerTheme,
+      widgets: [],
+    });
+    expect(check.issues).toEqual([]);
+    expect(check.data?.widgets).toEqual([]);
+  });
+
+  it("validates the full published payload with several hero widgets", () => {
+    const check = validateLayout({
+      schema_version: SDUI_SCHEMA_VERSION,
+      header_theme: {
+        background_hex: "#2B0909",
+        search_bar_bg_hex: "#421414",
+        status_bar_style: "light",
+      },
+      widgets: bannerWidgets(home, [draft, { ...draft, imageUrl: "https://img.faazio.com/b.webp" }]),
+    });
+    expect(check.issues).toEqual([]);
+    expect(check.data?.widgets).toHaveLength(2);
   });
 });
 

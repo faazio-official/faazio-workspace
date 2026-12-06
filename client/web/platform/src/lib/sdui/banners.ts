@@ -108,10 +108,15 @@ function isoUtc(date: string, endOfDay: boolean): string {
 }
 
 /** The compiled control-plane widget for this banner: one poster, optional window, no action. */
-export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priority: number): SduiWidget {
+export function bannerWidget(
+  surface: BannerSurface,
+  draft: BannerDraft,
+  priority: number,
+  widgetId: string = surface.widgetId,
+): SduiWidget {
   const { startsAt, endsAt } = draft;
   return {
-    widget_id: surface.widgetId,
+    widget_id: widgetId,
     type: "HERO_PROMO_BANNER",
     slot: "hero_banner",
     priority,
@@ -128,6 +133,17 @@ export function bannerWidget(surface: BannerSurface, draft: BannerDraft, priorit
         }
       : {}),
   };
+}
+
+/**
+ * The widget list for a surface carrying every slide of its hero: one `HERO_PROMO_BANNER` per draft,
+ * in authored order. Slide 1 keeps the surface's fixed widget id so a publish replaces the live hero
+ * instead of stacking a copy; later slides get `<id>_2`.. and priorities 2..n.
+ */
+export function bannerWidgets(surface: BannerSurface, drafts: BannerDraft[]): SduiWidget[] {
+  return drafts.map((draft, i) =>
+    bannerWidget(surface, draft, i + 1, i === 0 ? surface.widgetId : `${surface.widgetId}_${i + 1}`),
+  );
 }
 
 /**

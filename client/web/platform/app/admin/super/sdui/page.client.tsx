@@ -5,8 +5,8 @@
 // Left: the locked native widget palette. Centre: the 375px phone canvas with the header the app
 // pins and the ordered section stack. Right: the locked-preset inspector for the selected section.
 // Publishing writes the section plane (PUT /admin/sdui/home, the document the app's Home feeds are
-// compiled from) and, only when a hero poster was uploaded here, the widget plane
-// (POST /admin/sdui/layouts/publish) so the app's hero changes in the same release.
+// compiled from) and always the widget plane (POST /admin/sdui/layouts/publish), which carries every
+// poster of this screen's hero carousel plus the edited header theme, so both planes ship together.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -63,11 +63,11 @@ import {
 } from "@/lib/sdui/layoutSchema";
 import {
   BANNER_SURFACES,
+  bannerWidgets,
   type BannerDraft,
-  EMPTY_BANNER_DRAFT,
-  draftFromWidget,
-  withBanner,
 } from "@/lib/sdui/banners";
+import { resolveImage } from "@/lib/media/productImages";
+import { ApiError } from "@/lib/api/http";
 import {
   STUDIO_SCREENS,
   type StudioScreen,
@@ -87,6 +87,15 @@ const SURFACE_BY_SCREEN: Record<StudioScreen, (typeof BANNER_SURFACES)[number]["
   food: "FOOD",
   pharma: "PHARMA",
 };
+
+/** The layout schema allows six widgets per document; the hero owns however many of them fit. */
+const HERO_WIDGET_LIMIT = 6;
+
+/** A toast line that keeps the gateway's HTTP status and error body instead of a bare "failed". */
+function publishError(prefix: string, cause: unknown): string {
+  if (cause instanceof ApiError) return `${prefix} (HTTP ${cause.status}) — ${cause.message}`;
+  return `${prefix} — ${cause instanceof Error ? cause.message : "unknown error"}`;
+}
 
 export default function SuperSduiStudio() {
   const storedLayouts = useSduiLayouts({ layoutId: "home" });
@@ -118,11 +127,6 @@ export default function SuperSduiStudio() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
-  const [heroDirty, setHeroDirty] = useState(false);
-  // Which hero slide the studio should publish: the one a poster was most recently attached to.
-  // The header widget carries exactly one image, so publishing slide 0 regardless of the slide the
-  // admin just edited is how an uploaded poster never reached the app.
-  const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -167,7 +171,6 @@ export default function SuperSduiStudio() {
         });
         setHiddenIds(new Set());
         setDirty(false);
-        setHeroDirty(false);
       } catch (cause) {
         toast.error(cause instanceof Error ? cause.message : "Could not load the layout");
       } finally {
@@ -250,7 +253,6 @@ export default function SuperSduiStudio() {
       setSections((current) =>
         current.map((section) => (section.id === id ? { ...section, ...patch } : section)),
       );
-      if (patch.banners) setHeroDirty(true);
       markDirty();
     },
     [markDirty],
@@ -329,46 +331,61 @@ export default function SuperSduiStudio() {
     [],
   );
 
-  /** Publishes the hero poster to the widget plane, preserving every other widget and the header theme. */
-  const publishHero = useCallback(
-    async (scopeDistrict: string | undefined) => {
+  /**
+   * Publishes the widget plane for this screen: every poster of the hero carousel becomes a
+   * `HERO_PROMO_BANNER` widget, shipped with the studio's header theme (which carries the sector
+   * tiles). Zero usable slides is not an error — the live widgets are kept, so the header still ships.
+   */
+  const publishLayout = useCallback(
+    async (publishable: SduiSection[], scopeDistrict: string | undefined) => {
       const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
-      const hero = screenSections.find(
-        (section) => section.kind === "heroCarousel" && !hiddenIds.has(section.id),
-      );
-      // The most recently attached slide wins; slide 0 stays the fallback (see onPosterAttached).
-      const slide = hero?.banners?.[heroSlideIndex] ?? hero?.banners?.[0];
-      const imageUrl = slide?.imageUrl;
       if (!surface) throw new Error("This screen has no hero banner surface.");
-      if (!imageUrl) throw new Error("Add a hero poster before publishing — the header is stored with it.");
       const live = await fetchSduiLiveLayout(
         { vertical: screen, screen: "home", districtId: scopeDistrict ?? "" },
         { fresh: true },
       );
-      const existing = live.widgets.find((widget) => widget.widget_id === surface.widgetId);
-      const draft: BannerDraft = {
-        ...(draftFromWidget(existing) ?? EMPTY_BANNER_DRAFT),
-        imageUrl,
-      };
-      const base: SduiLayoutPayload = {
-        schema_version: "1.2",
-        header_theme: live.headerTheme,
-        widgets: live.widgets,
-      };
-      const payload = withBanner(base, surface, draft);
-      const check = validateLayout(payload);
-      if (!check.data) {
-        throw new Error(check.issues[0]?.message ?? "Hero layout is invalid");
+      const hero = publishable.find(
+        (section) => screenOf(section) === screen && section.kind === "heroCarousel",
+      );
+      const drafts = (hero?.banners ?? []).flatMap((slide): BannerDraft[] => {
+        const authored = slide.imageUrl?.trim();
+        if (!authored) return [];
+        const resolved = resolveImage(authored);
+        // `media.url` has to be an https CDN URL; an `r2:` key with no CDN base cannot publish.
+        if (!resolved || !resolved.startsWith("https://")) {
+          console.warn("[sdui] hero slide skipped — no https poster", {
+            sectionId: hero?.id ?? "",
+            slideId: slide.id,
+            imageUrl: authored,
+          });
+          return [];
+        }
+        return [{ imageUrl: resolved, startsAt: "", endsAt: "" }];
+      });
+      // The layout schema caps a document at six widgets; extra slides stay in the feed sections.
+      const kept = drafts.slice(0, HERO_WIDGET_LIMIT);
+      if (drafts.length > kept.length) {
+        console.warn("[sdui] hero slides beyond the widget cap are not published", {
+          authored: drafts.length,
+          published: kept.length,
+        });
       }
-      await publishSduiLayout({
+      const payload: SduiLayoutPayload = {
+        schema_version: SDUI_SCHEMA_VERSION,
+        header_theme: theme ?? live.headerTheme,
+        widgets: kept.length > 0 ? bannerWidgets(surface, kept) : live.widgets,
+      };
+      const check = validateLayout(payload);
+      if (!check.data) throw new Error(check.issues[0]?.message ?? "Layout is invalid");
+      return publishSduiLayout({
         vertical: screen,
         screen: "home",
         districtId: scopeDistrict ?? "",
         payload: check.data,
-        note: "SDUI Studio: hero poster",
+        note: kept.length > 0 ? "SDUI Studio: hero + header" : "SDUI Studio: header theme",
       });
     },
-    [heroSlideIndex, hiddenIds, screen, screenSections],
+    [screen, theme],
   );
 
   /** Publishes the header theme back onto the same widget document the hero lives in. */
@@ -417,11 +434,24 @@ export default function SuperSduiStudio() {
     setBusy(true);
     try {
       const publishable = sections.filter((section) => !hiddenIds.has(section.id));
-      const res = await saveSduiHomeSections(publishable, {
-        district: district || undefined,
-        locale: "en",
-      });
-      if (heroDirty) await publishHero(district || undefined);
+      let res: Awaited<ReturnType<typeof saveSduiHomeSections>>;
+      try {
+        res = await saveSduiHomeSections(publishable, {
+          district: district || undefined,
+          locale: "en",
+        });
+        console.info("[sdui] PUT /admin/sdui/home", {
+          district: district || "",
+          layoutId: res.layoutId,
+          locale: res.locale,
+          version: res.version,
+          sections: (res.sections as SduiSection[]).length,
+        });
+      } catch (cause) {
+        // The gateway's status and error body go straight to the toast: no silent, generic failure.
+        toast.error(publishError("Section save failed", cause));
+        return;
+      }
       const saved = res.sections as SduiSection[];
       setSections(saved);
       recordSduiLayoutHome({
@@ -430,17 +460,29 @@ export default function SuperSduiStudio() {
         version: res.version,
         sections: saved,
       });
+
+      let published: Awaited<ReturnType<typeof publishLayout>>;
+      try {
+        published = await publishLayout(publishable, district || undefined);
+        console.info("[sdui] POST /admin/sdui/layouts/publish", {
+          district: district || "",
+          versionId: published.id,
+          versionNum: published.versionNum,
+          schemaVersion: published.schemaVersion,
+          widgets: published.payload?.widgets.length ?? null,
+        });
+      } catch (cause) {
+        toast.error(publishError("Layout publish failed", cause));
+        return;
+      }
       setDirty(false);
-      setHeroDirty(false);
       toast.success(
-        `Published ${publishable.length} sections · v${res.version}${district ? ` · ${district}` : ""}`,
+        `Published ${publishable.length} sections · v${res.version} · layout v${published.versionNum}${district ? ` · ${district}` : ""}`,
       );
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Publish failed");
     } finally {
       setBusy(false);
     }
-  }, [district, heroDirty, hiddenIds, publishHero, sections]);
+  }, [district, hiddenIds, publishLayout, sections]);
 
   const reset = useCallback(async () => {
     setBusy(true);
@@ -456,7 +498,6 @@ export default function SuperSduiStudio() {
       });
       setHiddenIds(new Set());
       setDirty(false);
-      setHeroDirty(false);
       toast.success("Restored the shipped Main Home layout");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Reset failed");
@@ -616,7 +657,6 @@ export default function SuperSduiStudio() {
                 ),
               });
             }}
-            onPosterAttached={setHeroSlideIndex}
           />
         </SectionCard>
       </div>
