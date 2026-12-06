@@ -23,7 +23,8 @@
 #   SUPABASE_URL=https://mivisyjvvizyyidjdjmh.supabase.co,
 #   R2_ACCOUNT_ID=28cbf78411f854a8a41a5b737e698004, R2_PUBLIC_BUCKET=faazio-public,
 #   R2_PRIVATE_BUCKET=faazio-private, BOOKING_FEE_PAISA=5000, AUTH_DISABLED=false,
-#   ALLOWED_ORIGINS=https://app.faazio.com, PUBLIC_BASE_URL=https://api.faazio.com, OTEL_ENABLED=true
+#   ALLOWED_ORIGINS=https://app.faazio.com,https://www.faazio.com,https://faazio.com,
+#   PUBLIC_BASE_URL=https://api.faazio.com, OTEL_ENABLED=true
 #
 # Migrations: Render NEVER applies them — the distroless image ships only the /server binary (no
 # SQL, no psql), and the gateway just health-checks the schema. Apply server/supabase/migrations/*
@@ -161,10 +162,11 @@ services:
         sync: false
       - key: CF_API_TOKEN
         sync: false
-      # Exact portal origin (no wildcard). The browser only talks to the portal; keep this in sync
-      # with the Vercel deployment origin.
+      # Exact origins (no wildcard): the seller portal plus the landing page at the apex and www host,
+      # which calls /public/* and /media/avif cross-origin to api.faazio.com. Keep the portal entry in
+      # sync with the Vercel deployment origin.
       - key: ALLOWED_ORIGINS
-        value: https://app.faazio.com
+        value: https://app.faazio.com,https://www.faazio.com,https://faazio.com
       # Razorpay customer payments (UPI): RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET create the UPI order
       # and RAZORPAY_WEBHOOK_SECRET verifies POST /webhooks/razorpay/payments
       # (payment.captured/authorized/failed). Required for live payments — with either key unset the

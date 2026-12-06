@@ -64,9 +64,13 @@ server/
 - **Public media:** R2 public objects resolve via `R2_CDN_BASE` (custom domain, immutable) or, when
   unset, `PUBLIC_BASE_URL` + `GET /assets/{key}` (302 → 300 s presigned GET — no custom domain or
   `r2.dev` needed). Private Rx/KYC objects always use presigned GETs.
-- **CORS:** `ALLOWED_ORIGINS` is an explicit comma-separated allow-list (default deny). A literal
-  `*` reflects any Origin **only when `AUTH_DISABLED=true`** (local dev); in production it is
-  ignored. The dev-only `X-Dev-*` request headers are only advertised in dev.
+- **CORS:** `ALLOWED_ORIGINS` is an explicit comma-separated allow-list (default deny) and always
+  also allows the public web origins `https://www.faazio.com` + `https://faazio.com`, so the landing
+  page's anonymous `/public/*` and `/media/avif` calls never depend on an env entry. The middleware is
+  the outermost one on the root router: `OPTIONS` answers `204` and every response (2xx, 404, 405, 429,
+  5xx) carries the reflected `Access-Control-Allow-Origin`; methods are
+  `GET, POST, PUT, PATCH, DELETE, OPTIONS`, headers `Authorization, Content-Type`. A literal `*`
+  reflects any Origin (dev only). The dev-only `X-Dev-*` request headers are only advertised in dev.
 - **Auth:** real **Firebase phone OTP** for the mobile app; `FIREBASE_PROJECT_ID` enables
   `platform/auth.FirebaseVerifier` (RS256 against Google's x509 cert set, `iss`/`aud`/`exp`/`sub`).
   `checkout.Repo.ProvisionUserID` links the verified subject → `checkout.users.user_id` on first

@@ -88,6 +88,10 @@ type Deps struct {
 // NewRouter builds the HTTP router with all contexts mounted.
 func NewRouter(d Deps) http.Handler {
 	r := chi.NewRouter()
+	// CORS is the outermost middleware: it must wrap route matching, the 404/405 handlers and every
+	// short-circuit below it (throttle 429, timeout 504, recoverer 500, body limits), so a browser
+	// sees Access-Control-Allow-Origin on error and preflight responses too.
+	r.Use(corsMiddleware(d.Config.AllowedOrigins))
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
@@ -96,7 +100,6 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(bodyLimit())
 	r.Use(mediaBodyLimit())
 	r.Use(sensitiveThrottle())
-	r.Use(corsMiddleware(d.Config.AllowedOrigins))
 	if d.Config.OTelEnabled {
 		r.Use(requestLogger())
 	}
@@ -488,12 +491,21 @@ func requestLogger() func(http.Handler) http.Handler {
 	}
 }
 
+// productionWebOrigins are the origins of the public web properties (the apex + www landing page and
+// the seller portal's custom domains). They are always allowed in addition to ALLOWED_ORIGINS so the
+// anonymous /public/* calls the landing page makes (geo, categories, contract tiers, KYC upload,
+// seller application) and the /media/avif upload never depend on an operator env entry being present.
+var productionWebOrigins = []string{
+	"https://www.faazio.com",
+	"https://faazio.com",
+}
+
 // corsMiddleware is an explicit allow-list: only a configured origin gets CORS headers (default
 // deny). A literal `*` is honoured only when the operator explicitly configures it.
 func corsMiddleware(origins []string) func(http.Handler) http.Handler {
 	allowed := map[string]struct{}{}
 	wildcard := false
-	for _, o := range origins {
+	for _, o := range append(append([]string{}, productionWebOrigins...), origins...) {
 		o = strings.TrimSpace(o)
 		switch o {
 		case "":
@@ -504,17 +516,23 @@ func corsMiddleware(origins []string) func(http.Handler) http.Handler {
 			allowed[o] = struct{}{}
 		}
 	}
-	const allowHeaders = "Authorization, Content-Type"
+	const (
+		allowHeaders = "Authorization, Content-Type"
+		allowMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+	)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if origin := r.Header.Get("Origin"); origin != "" {
+				// Vary is set whether or not the origin is allowed: the cached (or not) response
+				// must never be replayed to a different origin.
+				w.Header().Add("Vary", "Origin")
 				_, ok := allowed[origin]
 				if wildcard || ok {
 					// Reflect the origin (rather than "*") so bearer/credentialed calls and Vary behave.
 					w.Header().Set("Access-Control-Allow-Origin", origin)
-					w.Header().Set("Vary", "Origin")
-					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+					w.Header().Set("Access-Control-Allow-Methods", allowMethods)
 					w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
+					w.Header().Set("Access-Control-Max-Age", "600")
 				}
 			}
 			if r.Method == http.MethodOptions {

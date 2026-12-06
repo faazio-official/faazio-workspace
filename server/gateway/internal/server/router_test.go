@@ -157,6 +157,86 @@ func TestCORSRejectsUnlistedOrigin(t *testing.T) {
 	}
 }
 
+// TestCORSPublicEndpointsAllowProductionWebOrigins is the regression test for the landing page
+// (https://www.faazio.com) failing every /public/* call with "No 'Access-Control-Allow-Origin'
+// header": ALLOWED_ORIGINS only carries the portal origin, yet the public web origins must always be
+// allowed and every preflight must answer 204 with the reflected origin — including before any
+// configured origin is set at all.
+func TestCORSPublicEndpointsAllowProductionWebOrigins(t *testing.T) {
+	const origin = "https://www.faazio.com"
+	h := NewRouter(Deps{Config: config.Config{AllowedOrigins: []string{"https://app.faazio.com"}}})
+	publicPaths := []string{
+		"/public/geo/states",
+		"/public/geo/districts",
+		"/public/categories",
+		"/public/sellers/contract-tiers",
+		"/public/media/kyc",
+		"/public/sellers",
+		"/media/avif",
+	}
+	for _, p := range publicPaths {
+		req := httptest.NewRequest(http.MethodOptions, p, nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("OPTIONS %s: status = %d, want 204", p, rec.Code)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+			t.Fatalf("OPTIONS %s: Allow-Origin = %q, want %q", p, got, origin)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "PATCH") {
+			t.Fatalf("OPTIONS %s: Allow-Methods = %q, want PATCH", p, got)
+		}
+		if got := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers")); !strings.Contains(got, "authorization") || !strings.Contains(got, "content-type") {
+			t.Fatalf("OPTIONS %s: Allow-Headers = %q", p, got)
+		}
+	}
+
+	// The header must survive responses produced after route matching too: success, chi's 404 and
+	// chi's 405 (a route that exists but does not serve GET).
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/health", http.StatusOK},
+		{http.MethodGet, "/public/does-not-exist", http.StatusNotFound},
+		{http.MethodGet, "/media/avif", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s %s: status = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+			t.Fatalf("%s %s: Allow-Origin = %q, want %q", tc.method, tc.path, got, origin)
+		}
+	}
+}
+
+// TestCORSPublicGETAgainstDatabase covers the real GET path (route → handler → Postgres) for the
+// endpoints the landing page reads on mount: a 200 that carries Access-Control-Allow-Origin.
+func TestCORSPublicGETAgainstDatabase(t *testing.T) {
+	const origin = "https://www.faazio.com"
+	h, _, _ := newTestServer(t)
+	for _, p := range []string{"/public/geo/states", "/public/categories"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d body=%s", p, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+			t.Fatalf("GET %s: Allow-Origin = %q, want %q", p, got, origin)
+		}
+	}
+}
+
 func TestHealth(t *testing.T) {
 	h, _, _ := newTestServer(t)
 	rec := do(t, h, http.MethodGet, "/health", nil)
