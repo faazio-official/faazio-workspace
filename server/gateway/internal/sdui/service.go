@@ -6,6 +6,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/cache"
@@ -29,6 +30,23 @@ type Service struct {
 	// pre-auto-fill behaviour), so a deployment without these readers keeps working.
 	feeder contracts.ProductFeeder
 	dishes contracts.DishReader
+	// now is the clock the IST dayparting window is evaluated against. Nil means time.Now; tests
+	// pin it so a scheduled section's liveness is deterministic.
+	now func() time.Time
+}
+
+// clock returns the service clock (time.Now unless a test pinned one).
+func (s *Service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// WithClock pins the clock IST dayparting is evaluated against. Tests use it; production never does.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
 }
 
 // NewService builds the SDUI service.
@@ -462,6 +480,19 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	if err != nil {
 		return nil, 0, err
 	}
+	// Legacy documents predate the kind field; normalize here so the feed (and the Studio) always
+	// reads an explicit kind, then drop the sections outside their IST window / district scope.
+	sections = NormalizeKinds(sections)
+	now := s.clock()
+	live := make([]contracts.SduiSection, 0, len(sections))
+	for _, section := range sections {
+		if !SectionLive(section, district, now) {
+			continue
+		}
+		section.Banners = liveBanners(section.Banners, now)
+		live = append(live, section)
+	}
+	sections = live
 	if only != nil {
 		kept := make([]contracts.SduiSection, 0, len(only))
 		for _, section := range sections {
@@ -508,7 +539,7 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 			if limit <= 0 {
 				limit = railFillLimit
 			}
-			products = append(products, fills.top(rule, section.ID, district, limit)...)
+			products = append(products, fills.top(rule, section.ID, section.Sort, limit)...)
 			products = contracts.CollapseVariants(products)
 			if len(products) > limit {
 				products = products[:limit]
@@ -555,7 +586,7 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 			if limit <= 0 {
 				limit = railFillLimit
 			}
-			stores = fills.stores(section.ID, limit)
+			stores = fills.stores(section.ID, section.Sort, limit)
 			if len(stores) == 0 {
 				stores = make([]contracts.Store, 0)
 			}
@@ -590,8 +621,16 @@ type fillSource struct {
 	cuisinesByRail map[string][]contracts.CuisinePill
 }
 
-func (f fillSource) top(rule railFill, railID, _ string, limit int) []contracts.Product {
+// top returns the rail's rows trimmed to limit. order ranks the whole pool before trimming, so a
+// "top_rated" rail shows the highest-rated rows in the district rather than the newest ones sorted.
+// The pool slice is never mutated: a copy is sorted.
+func (f fillSource) top(rule railFill, railID, order string, limit int) []contracts.Product {
 	pool := f.byRail[railID]
+	if order != "" && order != "newest" && len(pool) > 1 {
+		sorted := append([]contracts.Product(nil), pool...)
+		SortProducts(sorted, order)
+		pool = sorted
+	}
 	if len(pool) > limit {
 		return pool[:limit]
 	}
@@ -610,8 +649,14 @@ func (f fillSource) chipsFor(railID string, chipIDs []string, limit int) map[str
 	return out
 }
 
-func (f fillSource) stores(railID string, limit int) []contracts.Store {
+// stores returns the store rail's rows trimmed to limit, ranked by order before trimming.
+func (f fillSource) stores(railID, order string, limit int) []contracts.Store {
 	pool := f.storesByRail[railID]
+	if order == "top_rated" && len(pool) > 1 {
+		sorted := append([]contracts.Store(nil), pool...)
+		SortStores(sorted, order)
+		pool = sorted
+	}
 	if len(pool) > limit {
 		return pool[:limit]
 	}

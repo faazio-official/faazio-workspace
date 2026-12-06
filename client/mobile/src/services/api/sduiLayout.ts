@@ -6,10 +6,26 @@ export type SduiMediaKind = 'image';
 export type SduiExpireAction = 'SWAP_TO_FALLBACK' | 'LOCK_OVERLAY';
 export type SduiStatusBarStyle = 'light' | 'dark';
 
+/** A header sector tile as authored in Super Admin: the label, its badge and where it opens. */
+export interface SduiSectorTile {
+  id: string;
+  label: string;
+  subtitle?: string;
+  badge?: string;
+  accent_hex: string;
+  app: 'mart' | 'food' | 'pharma';
+  route?: string;
+  enabled: boolean;
+}
+
 export interface SduiHeaderTheme {
   background_hex: string;
   search_bar_bg_hex: string;
   status_bar_style: SduiStatusBarStyle;
+  /** Rotating search hints; absent means the app keeps its own copy. */
+  search_placeholders?: string[];
+  /** Sector tiles; absent means the app keeps its default three. */
+  sector_tiles?: SduiSectorTile[];
 }
 
 export interface SduiWidgetMedia {
@@ -77,6 +93,17 @@ function isWidget(value: unknown): value is SduiWidget {
   return typeof w.widget_id === 'string' && typeof w.type === 'string' && typeof w.priority === 'number';
 }
 
+function isSectorTile(value: unknown): value is SduiSectorTile {
+  if (!value || typeof value !== 'object') return false;
+  const tile = value as Record<string, unknown>;
+  return (
+    typeof tile.id === 'string' &&
+    typeof tile.label === 'string' &&
+    typeof tile.accent_hex === 'string' &&
+    (tile.app === 'mart' || tile.app === 'food' || tile.app === 'pharma')
+  );
+}
+
 /** Narrow an untrusted response into a layout, or null when the shape is unusable. */
 export function parseScreenLayout(input: unknown): SduiScreenLayout | null {
   if (!input || typeof input !== 'object') return null;
@@ -97,6 +124,16 @@ export function parseScreenLayout(input: unknown): SduiScreenLayout | null {
       search_bar_bg_hex:
         typeof theme.search_bar_bg_hex === 'string' ? theme.search_bar_bg_hex : theme.background_hex,
       status_bar_style: theme.status_bar_style === 'dark' ? 'dark' : 'light',
+      ...(Array.isArray(theme.search_placeholders)
+        ? {
+            search_placeholders: theme.search_placeholders.filter(
+              (value): value is string => typeof value === 'string' && value.trim().length > 0,
+            ),
+          }
+        : {}),
+      ...(Array.isArray(theme.sector_tiles)
+        ? { sector_tiles: theme.sector_tiles.filter(isSectorTile) }
+        : {}),
     },
     widgets: [...widgets].sort((a, b) => a.priority - b.priority),
   };

@@ -66,10 +66,31 @@ var (
 const HeroAspectRatio = "7:2"
 
 // HeaderTheme tints the native top area (status bar, header surface, search bar) to match the hero.
+// SearchPlaceholders rotate in the search bar ("Search for milk", "Search for biryani", …); empty
+// means the app shows its built-in hint. SectorTiles are the app-switcher chips under the search bar.
 type HeaderTheme struct {
-	BackgroundHex  string `json:"background_hex"`
-	SearchBarBgHex string `json:"search_bar_bg_hex"`
-	StatusBarStyle string `json:"status_bar_style"`
+	BackgroundHex      string       `json:"background_hex"`
+	SearchBarBgHex     string       `json:"search_bar_bg_hex"`
+	StatusBarStyle     string       `json:"status_bar_style"`
+	SearchPlaceholders []string     `json:"search_placeholders,omitempty"`
+	SectorTiles        []SectorTile `json:"sector_tiles,omitempty"`
+}
+
+// SectorApps are the three sub-apps a sector tile may switch to. A tile names one app, not a route
+// inside another: cross-sub-app access only ever happens through Home.
+var SectorApps = []string{"mart", "food", "pharma"}
+
+// SectorTile is one app-switcher chip on Home's header (Mart / Food / Pharma). Empty tiles mean the
+// app renders its own default three.
+type SectorTile struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Subtitle  string `json:"subtitle,omitempty"`
+	Badge     string `json:"badge,omitempty"`
+	AccentHex string `json:"accent_hex"`
+	App       string `json:"app"`
+	Route     string `json:"route,omitempty"`
+	Enabled   bool   `json:"enabled"`
 }
 
 // WidgetMedia is the optional banner asset. `url` is an immutable CDN URL; `fallback_image_url`
@@ -187,6 +208,46 @@ func (p *Payload) Validate() *ValidationError {
 	}
 	if !statusStyles[p.HeaderTheme.StatusBarStyle] {
 		add("header_theme.status_bar_style", "must be light or dark")
+	}
+	if len(p.HeaderTheme.SearchPlaceholders) > 6 {
+		add("header_theme.search_placeholders", "at most 6 rotating placeholders")
+	}
+	for i, hint := range p.HeaderTheme.SearchPlaceholders {
+		if strings.TrimSpace(hint) == "" || len(hint) > 48 {
+			add(fmt.Sprintf("header_theme.search_placeholders[%d]", i), "must be 1-48 characters")
+		}
+	}
+	if len(p.HeaderTheme.SectorTiles) > 6 {
+		add("header_theme.sector_tiles", "at most 6 sector tiles")
+	}
+	tileIDs := make(map[string]int, len(p.HeaderTheme.SectorTiles))
+	for i, tile := range p.HeaderTheme.SectorTiles {
+		base := fmt.Sprintf("header_theme.sector_tiles[%d]", i)
+		if !widgetIDRe.MatchString(tile.ID) {
+			add(base+".id", "must be lower-case letters, digits or underscores (3-64 chars)")
+		} else if prev, dup := tileIDs[tile.ID]; dup {
+			add(base+".id", fmt.Sprintf("duplicate of header_theme.sector_tiles[%d].id", prev))
+		} else {
+			tileIDs[tile.ID] = i
+		}
+		if strings.TrimSpace(tile.Label) == "" || len(tile.Label) > 24 {
+			add(base+".label", "must be 1-24 characters")
+		}
+		if len(tile.Subtitle) > 40 {
+			add(base+".subtitle", "at most 40 characters")
+		}
+		if len(tile.Badge) > 12 {
+			add(base+".badge", "at most 12 characters")
+		}
+		if !hexColorRe.MatchString(tile.AccentHex) {
+			add(base+".accent_hex", "must be a #RRGGBB hex colour")
+		}
+		if !contains(SectorApps, tile.App) {
+			add(base+".app", "must be mart, food or pharma")
+		}
+		if tile.Route != "" && !strings.HasPrefix(tile.Route, "faazio://") {
+			add(base+".route", "must start with faazio://")
+		}
 	}
 
 	if len(p.Widgets) == 0 {

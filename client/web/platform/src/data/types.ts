@@ -798,6 +798,13 @@ export interface SduiBanner {
   subtitle?: string | undefined;
   accent?: string | undefined;
   imageUrl?: string | undefined;
+  /** Deep link a tap opens ("faazio://…"). Empty means the slide does not navigate. */
+  route?: string | undefined;
+  /** Coupon auto-applied to the cart when the shopper taps through. */
+  couponCode?: string | undefined;
+  /** IST dayparting window ("HH:MM"); the compile pass drops a slide outside it. */
+  activeFrom?: string | undefined;
+  activeTo?: string | undefined;
 }
 
 export interface SduiSection {
@@ -818,6 +825,18 @@ export interface SduiSection {
   taxonomyCategoryIds?: string[] | undefined;
   /** Collapse to 0px when the shopper's district resolves no rows (defaults true for dynamic rails). */
   hideWhenEmpty?: boolean | undefined;
+  /** Tamil headline; the app prefers it on a `ta` locale and falls back to `title`. */
+  titleTa?: string | undefined;
+  /** Trailing section CTA — an authored label plus the route it opens. Empty renders no CTA. */
+  seeAllLabel?: string | undefined;
+  seeAllRoute?: string | undefined;
+  /** Row order the compile pass applies to the resolved rows. */
+  sort?: "newest" | "discount" | "top_rated" | "price_asc" | undefined;
+  /** IST dayparting window ("HH:MM"); the section is omitted outside it. */
+  activeFrom?: string | undefined;
+  activeTo?: string | undefined;
+  /** District codes the section is restricted to; empty means every district. */
+  districtIds?: string[] | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: SduiChip[] | undefined;

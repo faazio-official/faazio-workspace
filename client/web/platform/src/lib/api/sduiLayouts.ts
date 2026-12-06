@@ -178,6 +178,13 @@ export interface SduiFeedSection {
   preset?: Record<string, unknown> | undefined;
   taxonomyCategoryIds?: string[] | undefined;
   hideWhenEmpty?: boolean | undefined;
+  titleTa?: string | undefined;
+  seeAllLabel?: string | undefined;
+  seeAllRoute?: string | undefined;
+  sort?: string | undefined;
+  activeFrom?: string | undefined;
+  activeTo?: string | undefined;
+  districtIds?: string[] | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: {
@@ -192,6 +199,10 @@ export interface SduiFeedSection {
     subtitle?: string | undefined;
     accent?: string | undefined;
     imageUrl?: string | undefined;
+    route?: string | undefined;
+    couponCode?: string | undefined;
+    activeFrom?: string | undefined;
+    activeTo?: string | undefined;
   }[] | undefined;
   campaigns?: {
     id: string;

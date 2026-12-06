@@ -1,9 +1,8 @@
 "use client";
 
-// Version History / Rollback drawer: the widget plane's published versions for this screen, plus the
-// links to the two long-standing banner and history pages so no existing admin route is orphaned.
+// Version History / Rollback drawer: the widget plane's published versions for the screen the Studio
+// is editing, so a rollback only ever touches the plane the Super Admin is looking at.
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { History, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
@@ -12,6 +11,7 @@ import {
   listSduiVersions,
   rollbackSduiLayout,
 } from "@/lib/api/sduiLayouts";
+import type { SduiScreen, SduiVertical } from "@/lib/sdui/layoutSchema";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,11 +25,22 @@ import {
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The Studio plane being edited (home / mart / food / pharma). */
+  vertical: SduiVertical;
+  /** The widget plane's screen. The gateway registers one screen per vertical (`sdui.Screens`). */
+  screen: SduiScreen;
   districtId: string;
   onRolledBack: () => void;
 }
 
-export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: Props) {
+export function VersionDrawer({
+  open,
+  onOpenChange,
+  vertical,
+  screen,
+  districtId,
+  onRolledBack,
+}: Props) {
   const [versions, setVersions] = useState<SduiLayoutVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +50,7 @@ export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: 
     setLoading(true);
     setError(null);
     try {
-      const rows = await listSduiVersions({ vertical: "home", screen: "home", districtId });
+      const rows = await listSduiVersions({ vertical, screen, districtId });
       setVersions(rows);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not read versions");
@@ -47,7 +58,7 @@ export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: 
     } finally {
       setLoading(false);
     }
-  }, [districtId]);
+  }, [districtId, screen, vertical]);
 
   useEffect(() => {
     if (open) void load();
@@ -57,8 +68,8 @@ export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: 
     async (versionId: string) => {
       setBusyId(versionId);
       try {
-        await rollbackSduiLayout({ vertical: "home", screen: "home", districtId, versionId });
-        toast.success("Rolled back the live hero layout");
+        await rollbackSduiLayout({ vertical, screen, districtId, versionId });
+        toast.success(`Rolled back the live ${vertical} hero layout`);
         await load();
         onRolledBack();
       } catch (cause) {
@@ -67,7 +78,7 @@ export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: 
         setBusyId(null);
       }
     },
-    [districtId, load, onRolledBack],
+    [districtId, load, onRolledBack, screen, vertical],
   );
 
   return (
@@ -75,24 +86,16 @@ export function VersionDrawer({ open, onOpenChange, districtId, onRolledBack }: 
       <SheetContent side="right" className="w-full sm:max-w-lg">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
-            <History className="h-4 w-4" /> Hero & header versions
+            <History className="h-4 w-4" /> Hero &amp; header versions
           </SheetTitle>
           <SheetDescription>
-            Widget-plane versions for Home{districtId ? ` · ${districtId}` : " · all districts"}. Section
-            rails publish separately from the toolbar&apos;s Publish Live.
+            Widget-plane versions for {screen}
+            {districtId ? ` · ${districtId}` : " · all districts"}. Section rails publish separately
+            from the toolbar&apos;s Publish Live.
           </SheetDescription>
         </SheetHeader>
 
         <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap gap-2 text-xs">
-            <Button asChild variant="outline" size="sm">
-              <Link href="/admin/super/banners">Banner builder</Link>
-            </Button>
-            <Button asChild variant="outline" size="sm">
-              <Link href="/admin/super/layouts">Layout history</Link>
-            </Button>
-          </div>
-
           {loading ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading versions…

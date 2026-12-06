@@ -1,5 +1,5 @@
-import React, { memo } from 'react';
-import { View, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import React, { memo, useMemo } from 'react';
+import { View, TouchableOpacity, Image, Linking, StyleSheet } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { hs, vs, ms } from '@/utils/responsive';
 import { portalSectors } from '@data/home/rails';
@@ -9,13 +9,17 @@ import { SECTOR_ART } from '@/theme/sectorArt';
 import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { parentRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
+import type { SduiSectorTile } from '@/services/api/sduiLayout';
+import type { AppBrand } from '@data/types';
 
 interface ExploreSectorsProps extends SectionProps {
   /** 0 while the feed rests at the top → 1 once scrolled past the tiny top threshold. */
   artProgress?: SharedValue<number>;
+  /** The header theme's tiles; null/empty keeps the app's own three. */
+  tiles?: SduiSectorTile[] | null;
 }
 
-function ExploreSectorsSection({ onLaunchSubApp, artProgress }: ExploreSectorsProps) {
+function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSectorsProps) {
   // Transform + opacity only (both run on the UI thread, no layout). `artProgress` is a latched,
   // time-animated 0→1 toggle (see `HomeTabScreen`), so the art collapses once on a deliberate scroll
   // instead of tracking every pixel — a slight/held scroll cannot make the images flicker. The label
@@ -33,31 +37,67 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress }: ExploreSectorsPr
     return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });
 
+  // Server tiles win; the defaults only stand in while no theme is published for this scope.
+  const items = useMemo(() => {
+    const published = (tiles ?? []).filter((tile) => tile.enabled);
+    if (published.length > 0) {
+      return published.map((tile) => ({
+        key: tile.id,
+        label: tile.label,
+        app: (tile.app === 'mart' ? 'MART' : tile.app === 'food' ? 'FOOD' : 'PHARMA') as AppBrand,
+        route: tile.route ?? null,
+        accentHex: tile.accent_hex,
+        badge: tile.badge ?? null,
+      }));
+    }
+    return portalSectors.map((sector) => ({
+      key: sector.name,
+      label: sector.name,
+      app: sector.app,
+      route: null,
+      accentHex: null,
+      badge: null,
+    }));
+  }, [tiles]);
+
   return (
     <View style={styles.row}>
-      {portalSectors.map((sector, index) => (
-        <React.Fragment key={sector.name}>
+      {items.map((item, index) => (
+        <React.Fragment key={item.key}>
           {index > 0 ? <View style={styles.divider} /> : null}
           <TouchableOpacity
-            onPress={() => onLaunchSubApp(subAppIdFor(sector.app))}
+            onPress={() => {
+              if (item.route) {
+                void Linking.openURL(item.route);
+                return;
+              }
+              onLaunchSubApp(subAppIdFor(item.app));
+            }}
             style={styles.tile}
             activeOpacity={0.8}
             hitSlop={{ top: 10, bottom: 10 }}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${sector.name}`}
+            accessibilityLabel={`Open ${item.label}`}
           >
             <View style={styles.artWrap}>
               <Animated.Image
-                source={SECTOR_ART[sector.app]}
+                source={SECTOR_ART[item.app]}
                 style={[styles.art, artStyle]}
                 resizeMode="contain"
               />
             </View>
             <Animated.View style={[styles.labelBlock, labelStyle]}>
+              {item.badge ? (
+                <AppText style={styles.badge} numberOfLines={1}>
+                  {item.badge}
+                </AppText>
+              ) : null}
               <AppText style={styles.name} numberOfLines={1}>
-                {sector.name}
+                {item.label}
               </AppText>
-              <View style={styles.dash} />
+              <View
+                style={[styles.dash, item.accentHex ? { backgroundColor: item.accentHex } : null]}
+              />
             </Animated.View>
           </TouchableOpacity>
         </React.Fragment>
@@ -104,6 +144,13 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     fontWeight: '800',
     color: parentRamp.onBase,
+  },
+  badge: {
+    fontSize: ms(9),
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    color: parentRamp.onBase,
+    opacity: 0.85,
   },
   dash: {
     width: hs(18),

@@ -74,6 +74,14 @@
    component, its `usePagedRail` paging and the `GET /categories/rail` endpoint are unchanged and
    still available should the rail be reinstated; only its header slot, its rising animation with the
    sector art, and its `HEADER_RAIL_H` contribution to the header height are gone.
+11. The **header is server-owned** by the same widget plane as the hero: `useSduiScreenLayout('home',
+    'home')` supplies `header_theme` — the surface tint (`HubGradient` background), the search-bar
+    tint (ink flips for contrast), the status-bar style, up to 6 rotating search hints (one every 4 s
+    when at least two are authored) and the authored Mart / Food / Pharma sector tiles. An absent
+    theme keeps the built-in hint and the app's default three tiles. The compiled feed also drops
+    sections (and hero slides) outside their IST `activeFrom`/`activeTo` window or outside the
+    shopper's district scope, orders resolved rows by the section `sort`, prefers the Tamil `titleTa`
+    on a `ta` locale and renders the authored **See all** CTA when present.
 
 ## State
 

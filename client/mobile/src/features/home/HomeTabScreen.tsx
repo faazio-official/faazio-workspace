@@ -22,6 +22,7 @@ import type { QuickAddInput } from '@/hooks/useQuickAdd';
 import { gateway } from '@/services/api/GatewayClient';
 import { storeProfileToFoodRestaurant } from '@/features/food/utils/restaurantForProduct';
 import ExploreSectorsSection from '@/features/home/sections/ExploreSectorsSection';
+import { useSduiScreenLayout } from '@/components/sdui/useSduiScreenLayout';
 import HomeView from '@/features/home/HomeView';
 import AppText from '@/components/AppText';
 import { HubGradient } from '@/features/home/HubGradient';
@@ -70,6 +71,19 @@ const launchSubApp = (
   }
 };
 
+/**
+ * True when a `#RRGGBB` surface is light enough to need dark ink on it. Used for the server-published
+ * search bar tint so the hint stays readable whatever colour an admin picks.
+ */
+const isLightHex = (hex: string): boolean => {
+  const value = hex.replace('#', '');
+  if (value.length !== 6) return true;
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55;
+};
+
 export function HomeTabScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const savedAddress = useLocationStore((s) => s.activeLocation?.address ?? '');
@@ -80,6 +94,12 @@ export function HomeTabScreen({ navigation }: Props) {
   const permissionGranted = useLocationStore((s) => s.permissionGranted);
   const addressLabel = savedAddress || 'Set your location';
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
+  // The header is server-owned: background, search bar, hints and sector tiles all come from the
+  // widget plane the Studio publishes, so an admin edit lands here on the next focus.
+  const sdui = useSduiScreenLayout('home', 'home');
+  const headerTheme = sdui.layout?.header_theme ?? null;
+  const hints = headerTheme?.search_placeholders ?? [];
+  const [hintIndex, setHintIndex] = useState(0);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const unreadNotifications = useNotificationsStore((s) => s.unread);
   const refreshUnreadNotifications = useNotificationsStore((s) => s.refreshUnread);
@@ -93,6 +113,20 @@ export function HomeTabScreen({ navigation }: Props) {
       locationStatus === 'blocked' ||
       (!permissionGranted && locationStatus !== 'ready'));
 
+  // Rotating search hints, exactly as authored: one hint at a time, four seconds apart.
+  useEffect(() => {
+    if (hints.length < 2) {
+      setHintIndex(0);
+      return;
+    }
+    const timer = setInterval(() => setHintIndex((i) => (i + 1) % hints.length), 4000);
+    return () => clearInterval(timer);
+  }, [hints.length]);
+
+  const searchHint = hints[hintIndex % Math.max(hints.length, 1)] ?? null;
+  const searchBarTint = headerTheme?.search_bar_bg_hex ?? null;
+  const searchBarIsLight = searchBarTint ? isLightHex(searchBarTint) : true;
+
   // Notifications: raise the native OS prompt on the first Home visit when the permission is still
   // undetermined. The store skips a granted user and respects the cooldown for a blocked one.
   useEffect(() => {
@@ -104,7 +138,9 @@ export function HomeTabScreen({ navigation }: Props) {
   // light while this tab is focused. Restore dark icons when it blurs.
   useFocusEffect(
     useCallback(() => {
-      const entry = StatusBar.pushStackEntry({ barStyle: 'light-content' });
+      const entry = StatusBar.pushStackEntry({
+        barStyle: headerTheme?.status_bar_style === 'dark' ? 'dark-content' : 'light-content',
+      });
       // Freshly-focused Home starts with the bottom nav shown.
       revealNavBar();
       // Refresh the header bell badge from the server on every focus.
@@ -112,7 +148,7 @@ export function HomeTabScreen({ navigation }: Props) {
         void refreshUnreadNotifications().catch(() => {});
       }
       return () => StatusBar.popStackEntry(entry);
-    }, [isAuthenticated, refreshUnreadNotifications]),
+    }, [headerTheme?.status_bar_style, isAuthenticated, refreshUnreadNotifications]),
   );
 
   const handleLaunchSubApp = useCallback(
@@ -337,7 +373,7 @@ export function HomeTabScreen({ navigation }: Props) {
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { transformOrigin: 'top' }, blueScaleStyle]}
         >
-          <HubGradient />
+          <HubGradient backgroundHex={headerTheme?.background_hex} />
         </Animated.View>
         <Animated.View style={[styles.headerSlid, headerSlideStyle]} collapsable={false}>
           <View style={[styles.headerStack, { paddingTop: headerTopInset(insets.top) }]} onLayout={onStackLayout}>
@@ -422,15 +458,28 @@ export function HomeTabScreen({ navigation }: Props) {
 
             <View style={styles.searchRow}>
               <TouchableOpacity
-                style={styles.searchBar}
+                style={[
+                  styles.searchBar,
+                  searchBarTint ? { backgroundColor: searchBarTint } : null,
+                ]}
                 activeOpacity={0.7}
                 onPress={() => navigation.navigate('Search', { subApp: 'HOME' })}
                 accessibilityRole="button"
                 accessibilityLabel="Search"
               >
-                <Search size={ms(16)} color={neutral.inkSubtle} strokeWidth={2.2} />
-                <AppText style={styles.searchText} numberOfLines={1}>
-                  Search for food, groceries or more...
+                <Search
+                  size={ms(16)}
+                  color={searchBarIsLight ? neutral.inkSubtle : 'rgba(255,255,255,0.86)'}
+                  strokeWidth={2.2}
+                />
+                <AppText
+                  style={[
+                    styles.searchText,
+                    searchBarTint && !searchBarIsLight ? { color: 'rgba(255,255,255,0.86)' } : null,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {searchHint ?? 'Search for food, groceries or more...'}
                 </AppText>
               </TouchableOpacity>
               <FaazioCoinButton onPress={openFaazioCoins} size={HEADER_SEARCH_H} />
@@ -440,6 +489,7 @@ export function HomeTabScreen({ navigation }: Props) {
               <ExploreSectorsSection
                 onLaunchSubApp={handleLaunchSubApp}
                 artProgress={sectorArtProgress}
+                tiles={headerTheme?.sector_tiles ?? null}
               />
             </View>
           </View>

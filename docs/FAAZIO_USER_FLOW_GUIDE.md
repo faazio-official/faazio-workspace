@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.145 |
-| Date | 5 December 2026 |
+| Version | 1.146 |
+| Date | 6 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`) + Partner Web Portal (`client/web/platform`) |
 | Verified against | Source code — navigation graphs, screen components and sidebar nav — not only older docs |
@@ -330,6 +330,12 @@ toggle (collapses after a small scroll, returns only at the top, each edge anima
 > The rail endpoint (`GET /categories/rail`) and the component are kept intact so it can be reinstated;
 > its slot in the header height (`HEADER_RAIL_H`) is no longer added, so the feed starts directly
 > under the sector row.
+
+The header band, search bar tint, status-bar ink, rotating search hints and the Mart / Food / Pharma
+tiles are **server-owned** by the published widget plane (Super Admin → **App layout** → **Header &
+tiles**). With no published theme the app keeps its built-in hint and default three tiles. Feed
+sections and hero slides outside their authored IST window or district scope are omitted, and a
+section's **See all** CTA opens only its authored `faazio://` route.
 
 ```mermaid
 flowchart TD
@@ -1398,7 +1404,7 @@ flowchart TD
 | Growth | **Festival / Coupons** | Global campaigns |
 | Growth | **Ads** | Self-serve CPC rate card (per placement + sector), seller wallets and every prepaid campaign |
 | Growth | **Banners** | One poster per surface (Home / Mart / Food / Pharma) |
-| Growth | **App layout** | Section rails: searchable ACTIVE-product picker, per-rail fill mode (Pinned only / Pinned + auto / Auto), rail limit, campaigns |
+| Growth | **App layout** | Section rails: English/Tamil titles, see-all CTA, sort, IST dayparting, district scope, searchable ACTIVE-product picker, fill mode (Pinned only / Pinned + auto / Auto), rail limit, campaigns; **Header & tiles** edits the surface/search colour, status bar, rotating hints and Mart/Food/Pharma tiles |
 | Operations | **Analytics** | Platform analytics |
 | Operations | **Product visits** | Daily customer-app visits per day + per-store views vs orders |
 | Operations | **All orders** | Every order (`/orders/[id]`) |
@@ -1665,6 +1671,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.146 | 6 Dec 2026 | **App layout curates copy, scheduling and the Home header.** The SDUI Studio inspector gains English/Tamil titles, a **See all** CTA label + `faazio://` route, a per-rail **Sort** (Newest / Highest discount / Top rated / Price low–high), an IST **Active from / to** window and a **District scope**, and every hero slide gets its own headline, poster, tap route, coupon code and window. A new **Header & tiles** editor publishes the Home surface/search-bar colour, light/dark status bar, up to 6 rotating search hints and up to 6 Mart/Food/Pharma sector tiles onto the widget plane. The compile pass normalizes legacy sections, drops out-of-window/out-of-district sections and slides, ranks rows before the limit, and prefers the Tamil title on a `ta` locale; `default_layout.json` ships the Tamil headlines, see-all copy and per-rail sort. No route was added or removed. |
 | 1.145 | 6 Dec 2026 | **Product photos upload from the Android Seller Partner app, camera included.** The seller shell (`com.faazio.sellerpartner`, a `react-native-webview` page) now sets `allowFileAccess` and a new `allowContentAccess` WebView property, so Chromium can read the `content://` URIs the photo picker and camera return. The portal's media gate asks for `camera` (plus `READ_EXTERNAL_STORAGE` on Android ≤ 12) before the first pick, which is what makes react-native-webview add **Camera** to its chooser, and the tap opens the `<input type="file">` synchronously so the picker is never refused for lost user activation. The library is patched (`patches/react-native-webview+14.0.1.patch`) to grant the camera app write access to the `FileProvider` `EXTRA_OUTPUT` URI (no more 0-byte captures) and to resolve the pending file chooser with "no file" when no camera/gallery activity can be launched, so a failed tap no longer freezes the control. Picks accept HEIC/HEIF and an empty MIME from SAF, the 8 MB `MAX_UPLOAD_BYTES` cap now applies to the compressed 1024×1024 WebP instead of the raw file (25 MB raw pick cap), and photos over 2 MB decode through `createImageBitmap` at a 1600 px bound to avoid renderer out-of-memory on 48–108 MP captures. Desktop and mobile browser uploads are unchanged. No route was added or removed. |
 | 1.144 | 5 Dec 2026 | **Selling hours now asks for AM or PM instead of a 24-hour clock.** The **Selling hours** cards on `/seller/products/new`, `/seller/products/[id]/edit` and the `/seller/menus` dish drawer split into a labelled **Window 1** card with a **From** row and a **To** row; each row is an hour picker (`1`–`12`), a minute picker (5-minute steps) and an explicit **AM / PM** pair, the selected one filled in brand blue. A summary line under each card reads the window back in 12-hour form (`7:00 AM – 10:30 AM IST`) and adds *(ends the next day)* for overnight windows. The stored value is unchanged — the same 24-hour IST `HH:MM` pair in `availability_slots`, so `public.is_item_available_ist`, the PDP's **Available …** state and checkout's availability guard behave exactly as before; an off-grid stored minute (e.g. `16:07`) stays selectable. No route, endpoint or DB change. |
 | 1.143 | 5 Dec 2026 | **The new-listing form requires MRP and drops the Vegetarian toggle.** On `/seller/products/new` every pack now shows an always-open **MRP ₹** input, placed first and **Selling price ₹** second (MRP \| price \| pack size from `md:` up), with no `+ Add MRP` collapse or `✕` reset; submit blocks with *"Enter an MRP above ₹0"*, *"Enter a selling price above ₹0"* and *"MRP must be at least the selling price"*, and new packs start with the MRP field open. The **Vegetarian** toggle is gone from this page — listings it creates are saved veg (never veg for PHARMA), and the edit page's toggle still changes it. The edit page keeps its optional, collapsible MRP. No route was added or removed. |

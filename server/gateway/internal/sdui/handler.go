@@ -272,6 +272,11 @@ const (
 	maxPresetDepth     = 1
 	maxPresetStringLen = 120
 	maxPresetListLen   = 24
+	// See-all CTA and scheduling bounds (SDUI feed plane 1.3).
+	maxSeeAllLabelLen = 40
+	maxRouteLen       = 256
+	maxDistrictRefs   = 60
+	maxCouponLen      = 32
 )
 
 // sectionKinds are the locked native widget presets a section may declare. Empty stays valid so a
@@ -301,6 +306,19 @@ func validSections(sections []contracts.SduiSection) bool {
 		if s.Kind != "" && !sectionKinds[s.Kind] {
 			return false
 		}
+		if len(s.TitleTa) > maxTitleLen || len(s.SeeAllLabel) > maxSeeAllLabelLen ||
+			len(s.SeeAllRoute) > maxRouteLen {
+			return false
+		}
+		if s.Sort != "" && !contains(SortModes, s.Sort) {
+			return false
+		}
+		if !validWindow(s.ActiveFrom, s.ActiveTo) {
+			return false
+		}
+		if len(s.DistrictIDs) > maxDistrictRefs || !validRefs(s.DistrictIDs) {
+			return false
+		}
 		if !validPreset(s.Preset) || !validRefs(s.TaxonomyCategoryIDs) || len(s.TaxonomyCategoryIDs) > maxTaxonomyRefs {
 			return false
 		}
@@ -323,6 +341,10 @@ func validSections(sections []contracts.SduiSection) bool {
 				len(b.Subtitle) > maxSubtitleLen || len(b.Accent) > maxAccentLen || len(b.ImageURL) > maxImageURLLen {
 				return false
 			}
+			if len(b.Route) > maxRouteLen || len(b.CouponCode) > maxCouponLen ||
+				!validWindow(b.ActiveFrom, b.ActiveTo) {
+				return false
+			}
 		}
 		if len(s.Campaigns) > maxCampaigns {
 			return false
@@ -337,6 +359,21 @@ func validSections(sections []contracts.SduiSection) bool {
 			if !validRefs(c.ProductIDs) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// validWindow accepts an empty bound or a 24h "HH:MM" clock (IST dayparting).
+func validWindow(from, to string) bool {
+	if from != "" {
+		if _, ok := parseClock(from); !ok {
+			return false
+		}
+	}
+	if to != "" {
+		if _, ok := parseClock(to); !ok {
+			return false
 		}
 	}
 	return true

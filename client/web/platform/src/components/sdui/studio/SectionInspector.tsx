@@ -1,20 +1,38 @@
 "use client";
 
-// Right pane of the SDUI Studio: the locked-preset inspector for the section selected on the phone
-// canvas. Every control writes to the draft only; the toolbar publishes. Geometry (columns, ratio,
-// card width) is displayed read-only because it is the native preset, not an authoring choice.
+// Right pane of the SDUI Studio: the inspector for the section selected on the phone canvas. Every
+// control writes to the draft only; the toolbar publishes. Geometry (columns, ratio, card width) is
+// displayed read-only because it is the native preset, not an authoring choice.
+//
+// Controls are gated by widget kind, not by what happens to be loaded: only the data-driven kinds
+// (productRail / audienceGrid / chipGrid / storeRail / geoRail) own a data source, a row limit and a
+// sub-category picker. A hero owns a slide manager; an ad plane owns placement and a slide cap.
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import Image from "next/image";
-import { Loader2, Plus, Search, Trash2, Upload } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
-import type { SduiSection } from "@/data/types";
+import type { SduiBanner, SduiSection } from "@/data/types";
 import type { CategoryRow } from "@/lib/api";
 import { uploadSduiPoster } from "@/lib/api/sduiLayouts";
 import {
   DATA_SOURCE_MODES,
   type DataSourceMode,
+  KIND_LABELS,
+  SORT_MODES,
   geometryLabel,
+  isAdPlane,
+  isDataDriven,
+  isHero,
+  isStoreRail,
   kindOf,
   modeOf,
   presetOf,
@@ -36,10 +54,16 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
+export interface DistrictOption {
+  code: string;
+  name: string;
+}
+
 interface Props {
   section: SduiSection | null;
   leaves: CategoryRow[];
   productOptions: ProductPickerOption[];
+  districts: DistrictOption[];
   onPatch: (patch: Partial<SduiSection>) => void;
   onRemoveLeaf: (leafId: string) => void;
   onAddLeaf: (leafId: string) => void;
@@ -47,53 +71,93 @@ interface Props {
 
 const ACCENT_SWATCHES = ["#1627E9", "#F25C3D", "#0F766E", "#8B5CF6", "#C2410C", "#111827"];
 
+const AD_PLACEMENTS = [
+  { key: "HOME_TOP", label: "Home · top" },
+  { key: "HOME_MID", label: "Home · mid-feed" },
+];
+
+/** newBannerId keeps slide ids unique under the section so an add never collides with a stored one. */
+function newBannerId(section: SduiSection): string {
+  const taken = new Set((section.banners ?? []).map((banner) => banner.id));
+  let index = taken.size + 1;
+  let id = `${section.id}-slide-${index}`;
+  while (taken.has(id)) {
+    index += 1;
+    id = `${section.id}-slide-${index}`;
+  }
+  return id;
+}
+
+/** clockValue trims a stored "HH:MM" to what <input type="time"> accepts. */
+function clockValue(value: string | undefined): string {
+  return value && /^\d{2}:\d{2}$/.test(value) ? value : "";
+}
+
 export function SectionInspector({
   section,
   leaves,
   productOptions,
+  districts,
   onPatch,
   onRemoveLeaf,
   onAddLeaf,
 }: Props) {
   const [leafQuery, setLeafQuery] = useState("");
+  const [districtQuery, setDistrictQuery] = useState("");
   const [cropOpen, setCropOpen] = useState(false);
+  const [cropSlide, setCropSlide] = useState<number | null>(null);
   const [cropSource, setCropSource] = useState<{ file: File; url: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const kind = section ? kindOf(section) : null;
   const leavesById = useMemo(() => new Map(leaves.map((row) => [row.id, row])), [leaves]);
   const pickedLeaves = section?.taxonomyCategoryIds ?? [];
+  const banners = section?.banners ?? [];
 
-  const pickFile = useCallback((file: File | undefined) => {
+  const patchBanners = useCallback(
+    (next: SduiBanner[]) => onPatch({ banners: next }),
+    [onPatch],
+  );
+
+  const pickFile = useCallback((index: number, file: File | undefined) => {
     if (!file) return;
+    setCropSlide(index);
     setCropSource({ file, url: URL.createObjectURL(file) });
     setCropOpen(true);
   }, []);
 
   const applyCrop = useCallback(
     async (cropped: File) => {
+      if (!section) return;
       setUploading(true);
       try {
         const url = await uploadSduiPoster(cropped);
-        const banners = [...(section?.banners ?? [])];
-        banners[0] = {
-          id: banners[0]?.id ?? `${section?.id ?? "hero"}-poster`,
-          title: banners[0]?.title ?? section?.title ?? "",
-          subtitle: banners[0]?.subtitle ?? "",
-          accent: banners[0]?.accent ?? section?.accent ?? "",
+        const next = [...(section.banners ?? [])];
+        const index = cropSlide ?? 0;
+        const existing = next[index];
+        next[index] = {
+          id: existing?.id ?? newBannerId(section),
+          title: existing?.title ?? section.title ?? "",
+          subtitle: existing?.subtitle ?? "",
+          accent: existing?.accent ?? section.accent ?? "",
           imageUrl: url,
+          route: existing?.route,
+          couponCode: existing?.couponCode,
+          activeFrom: existing?.activeFrom,
+          activeTo: existing?.activeTo,
         };
-        onPatch({ banners });
+        onPatch({ banners: next });
         setCropOpen(false);
-        toast.success("Poster uploaded and attached to the hero");
+        toast.success(`Poster uploaded to slide ${index + 1}`);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Poster upload failed");
       } finally {
         setUploading(false);
       }
     },
-    [onPatch, section],
+    [cropSlide, onPatch, section],
   );
 
   if (!section) {
@@ -105,13 +169,60 @@ export function SectionInspector({
   }
 
   const mode = modeOf(section);
-  const dynamic = kind === "productRail" || kind === "audienceGrid" || kind === "chipGrid" ||
-    kind === "storeRail" || leaves.length > 0;
+  const dataDriven = isDataDriven(section);
+  const hero = isHero(section);
+  const storeRail = isStoreRail(section);
+  const adPlane = isAdPlane(section);
   const query = leafQuery.trim().toLowerCase();
   const leafOptions = leaves
     .filter((row) => !pickedLeaves.includes(row.id))
     .filter((row) => (query ? `${row.name} ${row.id}`.toLowerCase().includes(query) : true))
     .slice(0, 60);
+  const districtFilter = districtQuery.trim().toLowerCase();
+  const districtOptions = districts
+    .filter((row) =>
+      districtFilter ? `${row.name} ${row.code}`.toLowerCase().includes(districtFilter) : true,
+    )
+    .slice(0, 80);
+  const pickedDistricts = section.districtIds ?? [];
+
+  const toggleDistrict = (code: string) => {
+    const next = pickedDistricts.includes(code)
+      ? pickedDistricts.filter((id) => id !== code)
+      : [...pickedDistricts, code];
+    onPatch({ districtIds: next });
+  };
+
+  const moveSlide = (index: number, delta: number) => {
+    const next = [...banners];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    const [row] = next.splice(index, 1);
+    if (!row) return;
+    next.splice(target, 0, row);
+    patchBanners(next);
+  };
+
+  const removeSlide = (index: number) => {
+    const next = banners.filter((_, i) => i !== index);
+    if (next.length === 0) {
+      // The hero carousel needs at least one slide; keep the empty shell rather than a broken layout.
+      patchBanners([]);
+      return;
+    }
+    patchBanners(next);
+  };
+
+  const addSlide = () => {
+    const created: SduiBanner = {
+      id: newBannerId(section),
+      title: "",
+      subtitle: "",
+      accent: section.accent,
+      imageUrl: "",
+    };
+    patchBanners([...banners, created]);
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -119,22 +230,38 @@ export function SectionInspector({
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Inspector
         </p>
-        <p className="mt-1 truncate font-mono text-sm">{section.id}</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {kind ?? "kind unset"} · {geometryLabel(section)}
+        <p className="mt-1 truncate text-sm font-medium">
+          {kind ? KIND_LABELS[kind] : "Legacy section"}
         </p>
+        <p className="truncate font-mono text-xs text-muted-foreground">{section.id}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{geometryLabel(section)}</p>
       </div>
 
       <ScrollArea className="flex-1">
         <div className="space-y-5 p-4">
+          {/* Copy — every widget kind owns a headline, a Tamil headline and an accent. */}
           <div className="space-y-2">
-            <Label htmlFor="studio-title">Section title</Label>
+            <Label htmlFor="studio-title">Title (English)</Label>
             <Input
               id="studio-title"
               value={section.title}
               placeholder="Shown above the rail"
               onChange={(event) => onPatch({ title: event.target.value })}
             />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="studio-title-ta">Title (Tamil)</Label>
+            <Input
+              id="studio-title-ta"
+              value={section.titleTa ?? ""}
+              placeholder="தமிழ் தலைப்பு"
+              lang="ta"
+              onChange={(event) => onPatch({ titleTa: event.target.value })}
+            />
+            <p className="text-xs text-muted-foreground">
+              Shown when the shopper&apos;s app locale is Tamil; English is the fallback.
+            </p>
           </div>
 
           <div className="space-y-2">
@@ -175,7 +302,173 @@ export function SectionInspector({
             </div>
           </div>
 
-          {dynamic ? (
+          {/* Hero carousel — one slide per banner, each with its own art, tap target and schedule. */}
+          {hero ? (
+            <div className="space-y-3 rounded-md border p-3">
+              <div className="flex items-center justify-between">
+                <Label>Hero slides (7:2)</Label>
+                <span className="text-xs text-muted-foreground">{banners.length} slides</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Each slide is cropped to 1600×457 and uploaded to the CDN. A slide outside its IST
+                window is dropped from the feed.
+              </p>
+              {banners.length === 0 ? (
+                <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+                  No slides yet — the hero publishes empty and collapses.
+                </p>
+              ) : null}
+              {banners.map((banner, index) => (
+                <div key={`${banner.id}-${index}`} className="space-y-2 rounded-md border p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium">
+                      Slide {index + 1}
+                      {banner.title ? ` · ${banner.title}` : ""}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move slide ${index + 1} up`}
+                        disabled={index === 0}
+                        onClick={() => moveSlide(index, -1)}
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Move slide ${index + 1} down`}
+                        disabled={index === banners.length - 1}
+                        onClick={() => moveSlide(index, 1)}
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove slide ${index + 1}`}
+                        onClick={() => removeSlide(index)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  {banner.imageUrl ? (
+                    <Image
+                      src={banner.imageUrl}
+                      alt={`Slide ${index + 1} poster`}
+                      width={1600}
+                      height={457}
+                      unoptimized
+                      className="aspect-[7/2] w-full rounded-md border object-cover"
+                    />
+                  ) : (
+                    <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
+                      No poster attached
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setCropSlide(index);
+                      fileRef.current?.click();
+                    }}
+                  >
+                    <Upload className="mr-2 h-4 w-4" />
+                    {banner.imageUrl ? "Replace poster" : "Upload poster"}
+                  </Button>
+                  <Input
+                    value={banner.title}
+                    aria-label={`Slide ${index + 1} headline`}
+                    placeholder="Headline"
+                    onChange={(event) => {
+                      const next = [...banners];
+                      next[index] = { ...banner, title: event.target.value };
+                      patchBanners(next);
+                    }}
+                  />
+                  <Input
+                    value={banner.route ?? ""}
+                    aria-label={`Slide ${index + 1} deep link`}
+                    placeholder="faazio://mart/category/sub_v3_sm_milk"
+                    className="font-mono text-xs"
+                    onChange={(event) => {
+                      const next = [...banners];
+                      next[index] = { ...banner, route: event.target.value };
+                      patchBanners(next);
+                    }}
+                  />
+                  <Input
+                    value={banner.couponCode ?? ""}
+                    aria-label={`Slide ${index + 1} coupon code`}
+                    placeholder="Coupon code (optional)"
+                    className="font-mono text-xs uppercase"
+                    onChange={(event) => {
+                      const next = [...banners];
+                      next[index] = { ...banner, couponCode: event.target.value.toUpperCase() };
+                      patchBanners(next);
+                    }}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor={`slide-${index}-from`} className="text-xs">
+                        Live from (IST)
+                      </Label>
+                      <Input
+                        id={`slide-${index}-from`}
+                        type="time"
+                        value={clockValue(banner.activeFrom)}
+                        onChange={(event) => {
+                          const next = [...banners];
+                          next[index] = { ...banner, activeFrom: event.target.value };
+                          patchBanners(next);
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor={`slide-${index}-to`} className="text-xs">
+                        Live until (IST)
+                      </Label>
+                      <Input
+                        id={`slide-${index}-to`}
+                        type="time"
+                        value={clockValue(banner.activeTo)}
+                        onChange={(event) => {
+                          const next = [...banners];
+                          next[index] = { ...banner, activeTo: event.target.value };
+                          patchBanners(next);
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  pickFile(cropSlide ?? Math.max(banners.length - 1, 0), file);
+                  event.target.value = "";
+                }}
+              />
+              <Button type="button" variant="outline" size="sm" onClick={addSlide}>
+                <Plus className="mr-2 h-4 w-4" />
+                Add slide
+              </Button>
+            </div>
+          ) : null}
+
+          {/* Data-driven widgets only: source, sub-categories, sort, cap, see-all CTA. */}
+          {dataDriven ? (
             <>
               <div className="space-y-2">
                 <Label>Data source</Label>
@@ -201,7 +494,7 @@ export function SectionInspector({
 
               {mode === "auto" ? (
                 <div className="space-y-2">
-                  <Label>Taxonomy sub-categories</Label>
+                  <Label>Sub-categories</Label>
                   <div className="flex flex-wrap gap-1">
                     {pickedLeaves.length === 0 ? (
                       <p className="text-xs text-muted-foreground">
@@ -254,24 +547,58 @@ export function SectionInspector({
 
               {mode === "pinned" ? (
                 <div className="space-y-2">
-                  <Label>Pinned products</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {section.productIds.length === 0
-                      ? "No ids pinned — this section will publish empty and collapse."
-                      : `${section.productIds.length} ids pinned, in this order.`}
-                  </p>
-                  <ProductPicker
-                    options={productOptions}
-                    value={section.productIds}
-                    onChange={(ids) => onPatch({ productIds: ids })}
-                    ariaLabel="Pinned products"
-                  />
+                  <Label>{storeRail ? "Pinned stores" : "Pinned products"}</Label>
+                  {storeRail ? (
+                    <p className="text-xs text-muted-foreground">
+                      {section.storeIds?.length ?? 0} store ids pinned, in this order.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        {section.productIds.length === 0
+                          ? "No ids pinned — this section will publish empty and collapse."
+                          : `${section.productIds.length} ids pinned, in this order.`}
+                      </p>
+                      <ProductPicker
+                        options={productOptions}
+                        value={section.productIds}
+                        onChange={(ids) => onPatch({ productIds: ids })}
+                        ariaLabel="Pinned products"
+                      />
+                    </>
+                  )}
                 </div>
               ) : null}
 
+              <div className="space-y-2">
+                <Label htmlFor="studio-sort">Sort order</Label>
+                <Select
+                  value={section.sort ?? "newest"}
+                  onValueChange={(value) =>
+                    onPatch({ sort: value as SduiSection["sort"] })
+                  }
+                >
+                  <SelectTrigger id="studio-sort">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SORT_MODES.map((entry) => (
+                      <SelectItem key={entry.key} value={entry.key}>
+                        {entry.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {SORT_MODES.find((entry) => entry.key === (section.sort ?? "newest"))?.hint}
+                </p>
+              </div>
+
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <Label htmlFor="studio-limit">Max items</Label>
+                  <Label htmlFor="studio-limit">
+                    {storeRail ? "Max stores" : "Max items"}
+                  </Label>
                   <p className="text-xs text-muted-foreground">Server caps this rail.</p>
                 </div>
                 <Input
@@ -285,61 +612,33 @@ export function SectionInspector({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <Label htmlFor="studio-hide">Hide when empty</Label>
-                  <p className="text-xs text-muted-foreground">
-                    Collapse to 0px when the district has no rows.
-                  </p>
+              <div className="space-y-2 rounded-md border p-3">
+                <Label>See all CTA</Label>
+                <div className="grid grid-cols-1 gap-2">
+                  <Input
+                    value={section.seeAllLabel ?? ""}
+                    aria-label="See all label"
+                    placeholder="See all"
+                    maxLength={40}
+                    onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
+                  />
+                  <Input
+                    value={section.seeAllRoute ?? ""}
+                    aria-label="See all route"
+                    placeholder="faazio://mart/category/..."
+                    className="font-mono text-xs"
+                    maxLength={256}
+                    onChange={(event) => onPatch({ seeAllRoute: event.target.value })}
+                  />
                 </div>
-                <Switch
-                  id="studio-hide"
-                  checked={section.hideWhenEmpty ?? false}
-                  onCheckedChange={(checked) => onPatch({ hideWhenEmpty: checked })}
-                />
+                <p className="text-xs text-muted-foreground">
+                  The label and route the trailing CTA opens. Leave both empty for no CTA.
+                </p>
               </div>
             </>
           ) : null}
 
-          {kind === "heroCarousel" ? (
-            <div className="space-y-2">
-              <Label>Hero poster (7:2)</Label>
-              <p className="text-xs text-muted-foreground">
-                Cropped to 1600×457 and uploaded to the CDN; the widget-plane publish attaches it.
-              </p>
-              {section.banners?.[0]?.imageUrl ? (
-                <Image
-                  src={section.banners[0].imageUrl}
-                  alt="Current hero poster"
-                  width={1600}
-                  height={457}
-                  unoptimized
-                  className="aspect-[7/2] w-full rounded-md border object-cover"
-                />
-              ) : (
-                <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-                  No poster attached
-                </div>
-              )}
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(event) => pickFile(event.target.files?.[0])}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileRef.current?.click()}
-              >
-                <Upload className="mr-2 h-4 w-4" />
-                Upload poster
-              </Button>
-            </div>
-          ) : null}
-
+          {/* Discover chip grid — each chip carries its own rows. */}
           {kind === "chipGrid" ? (
             <div className="space-y-2">
               <Label>Discover chips</Label>
@@ -350,47 +649,45 @@ export function SectionInspector({
               ) : null}
               <div className="space-y-2">
                 {(section.chips ?? []).map((chip, index) => (
-                  <div key={chip.id} className="flex items-center gap-1">
-                    <Input
-                      className="w-24"
-                      value={chip.id}
-                      aria-label={`Chip ${index + 1} id`}
-                      onChange={(event) => {
-                        const chips = [...(section.chips ?? [])];
-                        chips[index] = { ...chip, id: event.target.value };
-                        onPatch({ chips });
-                      }}
-                    />
-                    <Input
-                      value={chip.label}
-                      aria-label={`Chip ${index + 1} label`}
-                      onChange={(event) => {
-                        const chips = [...(section.chips ?? [])];
-                        chips[index] = { ...chip, label: event.target.value };
-                        onPatch({ chips });
-                      }}
-                    />
-                    <Input
-                      className="w-20 font-mono"
-                      value={chip.accent}
-                      aria-label={`Chip ${index + 1} accent`}
-                      onChange={(event) => {
-                        const chips = [...(section.chips ?? [])];
-                        chips[index] = { ...chip, accent: event.target.value };
-                        onPatch({ chips });
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove chip ${chip.label}`}
-                      onClick={() =>
-                        onPatch({ chips: (section.chips ?? []).filter((row) => row.id !== chip.id) })
-                      }
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                  <div key={`${chip.id}-${index}`} className="space-y-1 rounded-md border p-2">
+                    <div className="flex items-center gap-1">
+                      <Input
+                        value={chip.label}
+                        aria-label={`Chip ${index + 1} label`}
+                        placeholder="Label"
+                        onChange={(event) => {
+                          const chips = [...(section.chips ?? [])];
+                          chips[index] = { ...chip, label: event.target.value };
+                          onPatch({ chips });
+                        }}
+                      />
+                      <Input
+                        className="w-24 font-mono text-xs"
+                        value={chip.accent}
+                        aria-label={`Chip ${index + 1} accent`}
+                        onChange={(event) => {
+                          const chips = [...(section.chips ?? [])];
+                          chips[index] = { ...chip, accent: event.target.value };
+                          onPatch({ chips });
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove chip ${chip.label}`}
+                        onClick={() =>
+                          onPatch({
+                            chips: (section.chips ?? []).filter((_, i) => i !== index),
+                          })
+                        }
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {chip.productIds.length} rows · {chip.id}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -416,12 +713,152 @@ export function SectionInspector({
             </div>
           ) : null}
 
-          <div className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">Locked preset</p>
-            <pre className="mt-1 overflow-x-auto font-mono text-[11px]">
+          {/* Sponsored ad planes — placement, cap, and collapse-when-empty. */}
+          {adPlane ? (
+            <div className="space-y-3 rounded-md border p-3">
+              <div className="space-y-2">
+                <Label htmlFor="studio-placement">Placement</Label>
+                <Select
+                  value={String(presetOf(section)["placement"] ?? "HOME_TOP")}
+                  onValueChange={(value) =>
+                    onPatch({ preset: { ...presetOf(section), placement: value } })
+                  }
+                >
+                  <SelectTrigger id="studio-placement">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AD_PLACEMENTS.map((entry) => (
+                      <SelectItem key={entry.key} value={entry.key}>
+                        {entry.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <Label htmlFor="studio-ad-limit">
+                    {kind === "adShelves" ? "Max slides" : "Max items"}
+                  </Label>
+                  <p className="text-xs text-muted-foreground">Live ads only, in sponsored order.</p>
+                </div>
+                <Input
+                  id="studio-ad-limit"
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="w-20"
+                  value={section.limit ?? 4}
+                  onChange={(event) => onPatch({ limit: Number(event.target.value) || 0 })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <Label htmlFor="studio-ad-fold">Auto-collapse when 0 live ads</Label>
+                  <p className="text-xs text-muted-foreground">Renders 0px until an ad is live.</p>
+                </div>
+                <Switch
+                  id="studio-ad-fold"
+                  checked={section.hideWhenEmpty ?? true}
+                  onCheckedChange={(checked) => onPatch({ hideWhenEmpty: checked })}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {/* Scheduling & scoping — every widget kind. */}
+          <div className="space-y-2 rounded-md border p-3">
+            <Label>IST dayparting</Label>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="studio-active-from" className="text-xs">
+                  From
+                </Label>
+                <Input
+                  id="studio-active-from"
+                  type="time"
+                  value={clockValue(section.activeFrom)}
+                  onChange={(event) => onPatch({ activeFrom: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="studio-active-to" className="text-xs">
+                  To
+                </Label>
+                <Input
+                  id="studio-active-to"
+                  type="time"
+                  value={clockValue(section.activeTo)}
+                  onChange={(event) => onPatch({ activeTo: event.target.value })}
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The gateway omits a section outside this window. Empty on both sides means always live.
+            </p>
+          </div>
+
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="flex items-center justify-between">
+              <Label>District targeting</Label>
+              <span className="text-xs text-muted-foreground">
+                {pickedDistricts.length === 0 ? "All districts" : `${pickedDistricts.length} picked`}
+              </span>
+            </div>
+            <Input
+              placeholder="Search districts"
+              value={districtQuery}
+              onChange={(event) => setDistrictQuery(event.target.value)}
+            />
+            <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-1">
+              {districtOptions.length === 0 ? (
+                <p className="p-2 text-xs text-muted-foreground">No districts match.</p>
+              ) : null}
+              {districtOptions.map((row) => (
+                <label
+                  key={row.code}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3"
+                    checked={pickedDistricts.includes(row.code)}
+                    onChange={() => toggleDistrict(row.code)}
+                  />
+                  <span className="truncate">{row.name}</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Empty means every district. A scoped section is hidden while the shopper&apos;s
+              district is unresolved.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <Label htmlFor="studio-hide">Hide when empty</Label>
+              <p className="text-xs text-muted-foreground">
+                Collapse to 0px when the district has no rows.
+              </p>
+            </div>
+            <Switch
+              id="studio-hide"
+              checked={section.hideWhenEmpty ?? dataDriven}
+              onCheckedChange={(checked) => onPatch({ hideWhenEmpty: checked })}
+            />
+          </div>
+
+          {/* Raw preset payload is a debugging aid, closed by default. */}
+          <details className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">
+              Advanced preset details
+            </summary>
+            <pre className="mt-2 overflow-x-auto font-mono text-[11px]">
               {JSON.stringify(presetOf(section), null, 2)}
             </pre>
-          </div>
+          </details>
         </div>
       </ScrollArea>
 

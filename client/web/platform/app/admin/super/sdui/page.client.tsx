@@ -9,11 +9,23 @@
 // (POST /admin/sdui/layouts/publish) so the app's hero changes in the same release.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Plus, RefreshCw, Save, Undo2 } from "lucide-react";
+import {
+  Loader2,
+  Palette,
+  Plus,
+  RefreshCw,
+  Save,
+  Undo2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
-import { PhoneCanvas } from "@/components/sdui/studio/PhoneCanvas";
+import {
+  PhoneCanvas,
+  type HeaderPreview,
+  type ProductPreview,
+} from "@/components/sdui/studio/PhoneCanvas";
+import { HeaderThemeEditor } from "@/components/sdui/studio/HeaderThemeEditor";
 import { SectionInspector } from "@/components/sdui/studio/SectionInspector";
 import { VersionDrawer } from "@/components/sdui/studio/VersionDrawer";
 import { Button } from "@/components/ui/button";
@@ -42,7 +54,12 @@ import {
   resetSduiHomeSections,
   saveSduiHomeSections,
 } from "@/lib/api/sduiLayouts";
-import { type SduiLayoutPayload, validateLayout } from "@/lib/sdui/layoutSchema";
+import {
+  SDUI_SCHEMA_VERSION,
+  type SduiHeaderTheme,
+  type SduiLayoutPayload,
+  validateLayout,
+} from "@/lib/sdui/layoutSchema";
 import {
   BANNER_SURFACES,
   type BannerDraft,
@@ -88,6 +105,11 @@ export default function SuperSduiStudio() {
       })),
     [liveProducts.data],
   );
+  // District targeting in the inspector picks from the same live district list the app resolves.
+  const districtOptions = useMemo(
+    () => districts.map((row) => ({ code: row.districtCode, name: row.name })),
+    [districts],
+  );
 
   const [screen, setScreen] = useState<StudioScreen>("home");
   const [district, setDistrict] = useState("");
@@ -100,6 +122,9 @@ export default function SuperSduiStudio() {
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [theme, setTheme] = useState<SduiHeaderTheme | null>(null);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
 
   const load = useCallback(
@@ -141,6 +166,26 @@ export default function SuperSduiStudio() {
     [load],
   );
 
+  /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
+  const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
+    try {
+      const live = await fetchSduiLiveLayout({
+        vertical: scopeScreen,
+        screen: "home",
+        districtId: scopeDistrict,
+      });
+      setTheme(live.headerTheme ?? null);
+    } catch {
+      // The empty state is the honest one: the canvas says no header theme is published, and the
+      // editor starts from defaults instead of inventing a theme the app will never render.
+      setTheme(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTheme(screen, district);
+  }, [district, loadTheme, screen]);
+
   const screenSections = useMemo(
     () => sections.filter((section) => screenOf(section) === screen),
     [sections, screen],
@@ -149,6 +194,37 @@ export default function SuperSduiStudio() {
     () => sections.find((section) => section.id === selectedId) ?? null,
     [sections, selectedId],
   );
+
+  /** The canvas header: the published theme in the shape PhoneCanvas draws. */
+  const headerPreview = useMemo<HeaderPreview | null>(() => {
+    if (!theme) return null;
+    return {
+      backgroundHex: theme.background_hex,
+      searchBarBgHex: theme.search_bar_bg_hex,
+      statusBarStyle: theme.status_bar_style,
+      placeholders: theme.search_placeholders ?? [],
+      tiles: (theme.sector_tiles ?? []).map((tile) => ({
+        id: tile.id,
+        label: tile.label,
+        badge: tile.badge ?? "",
+        accentHex: tile.accent_hex,
+        enabled: tile.enabled,
+      })),
+    };
+  }, [theme]);
+
+  /** Live catalog rows keyed by product id, so a pinned card previews its real media and price. */
+  const productPreview = useMemo<Record<string, ProductPreview>>(() => {
+    const map: Record<string, ProductPreview> = {};
+    for (const row of liveProducts.data) {
+      map[row.productId] = {
+        name: row.name,
+        imageUrl: row.imageUrl,
+        pricePaisa: row.pricePaisa,
+      };
+    }
+    return map;
+  }, [liveProducts.data]);
 
   const markDirty = useCallback(() => setDirty(true), []);
 
@@ -244,7 +320,7 @@ export default function SuperSduiStudio() {
       const imageUrl = hero?.banners?.[0]?.imageUrl;
       if (!surface || !imageUrl) return;
       const live = await fetchSduiLiveLayout({
-        vertical: "home",
+        vertical: screen,
         screen: "home",
         districtId: scopeDistrict ?? "",
       });
@@ -264,7 +340,7 @@ export default function SuperSduiStudio() {
         throw new Error(check.issues[0]?.message ?? "Hero layout is invalid");
       }
       await publishSduiLayout({
-        vertical: "home",
+        vertical: screen,
         screen: "home",
         districtId: scopeDistrict ?? "",
         payload: check.data,
@@ -272,6 +348,47 @@ export default function SuperSduiStudio() {
       });
     },
     [screen, screenSections],
+  );
+
+  /** Publishes the header theme back onto the same widget document the hero lives in. */
+  const saveTheme = useCallback(
+    async (next: SduiHeaderTheme) => {
+      setThemeBusy(true);
+      try {
+        const live = await fetchSduiLiveLayout({
+          vertical: screen,
+          screen: "home",
+          districtId: district,
+        });
+        if (live.widgets.length === 0) {
+          throw new Error("Publish a hero poster first — the header is stored with the widgets.");
+        }
+        const payload: SduiLayoutPayload = {
+          schema_version: SDUI_SCHEMA_VERSION,
+          header_theme: next,
+          widgets: live.widgets,
+        };
+        const check = validateLayout(payload);
+        if (!check.data) {
+          throw new Error(check.issues[0]?.message ?? "Header theme is invalid");
+        }
+        await publishSduiLayout({
+          vertical: screen,
+          screen: "home",
+          districtId: district,
+          payload: check.data,
+          note: "SDUI Studio: header theme",
+        });
+        setTheme(next);
+        setThemeOpen(false);
+        toast.success("Header theme published");
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : "Header publish failed");
+      } finally {
+        setThemeBusy(false);
+      }
+    },
+    [district, screen],
   );
 
   const publish = useCallback(async () => {
@@ -357,6 +474,10 @@ export default function SuperSduiStudio() {
           </SelectContent>
         </Select>
 
+        <Button type="button" variant="outline" size="sm" onClick={() => setThemeOpen(true)}>
+          <Palette className="mr-2 h-4 w-4" />
+          Header &amp; tiles
+        </Button>
         <Button type="button" variant="outline" size="sm" onClick={() => setDrawerOpen(true)}>
           Version history
         </Button>
@@ -426,12 +547,14 @@ export default function SuperSduiStudio() {
             <PhoneCanvas
               sections={screenSections}
               selectedId={selectedId}
-              hiddenIds={hiddenIds}
+              hiddenIds={[...hiddenIds]}
+              header={headerPreview}
+              productPreview={productPreview}
               onSelect={setSelectedId}
-              onMove={move}
-              onToggleVisible={toggleVisible}
+              onMove={(id, delta) => move(id, delta > 0 ? 1 : -1)}
+              onToggleHidden={toggleVisible}
               onDuplicate={duplicate}
-              onDelete={remove}
+              onRemove={remove}
             />
           )}
         </SectionCard>
@@ -441,6 +564,7 @@ export default function SuperSduiStudio() {
             section={selected}
             leaves={leaves}
             productOptions={productOptions}
+            districts={districtOptions}
             onPatch={(patch) => {
               if (!selected) return;
               patchSection(selected.id, patch);
@@ -463,9 +587,20 @@ export default function SuperSduiStudio() {
         </SectionCard>
       </div>
 
+      <HeaderThemeEditor
+        open={themeOpen}
+        onOpenChange={setThemeOpen}
+        theme={theme}
+        scopeLabel={`${screen} · ${district || "global"}`}
+        saving={themeBusy}
+        onSave={(next) => void saveTheme(next)}
+      />
+
       <VersionDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
+        vertical={screen}
+        screen="home"
         districtId={district}
         onRolledBack={() => toast.success("Hero layout rolled back")}
       />

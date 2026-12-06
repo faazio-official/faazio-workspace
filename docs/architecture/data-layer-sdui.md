@@ -159,7 +159,14 @@ carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`,
 `{"columns":3,"imageAspect":"1:1"}`, `{"ratio":"7:2"}`), the `taxonomyCategoryIds` leaves an auto
 fill expands in the shopper's district, and `hideWhenEmpty` (compiler default `true`) which drops a
 dynamic rail whose server join returned nothing. `HomeView` dispatches on `kind` and falls back to
-the legacy section `id` when an older document has none, so both shapes render. `GET/PUT
+the legacy section `id` when an older document has none, so both shapes render. A section also carries
+`titleTa` (Tamil headline, preferred on a `ta` locale), `seeAllLabel`/`seeAllRoute` (trailing CTA),
+`sort` (row order: `newest`/`discount`/`top_rated`/`price_asc`), an IST `activeFrom`/`activeTo`
+dayparting window and `districtIds` (district scope); a hero `banner` carries its own `route`,
+`couponCode` and IST window. The compile pass normalizes legacy documents (`NormalizeKinds`), drops
+out-of-window / out-of-district sections and banners, ranks resolved rows by `sort`, and
+`default_layout.json` ships the Tamil headlines, see-all copy and per-section sort
+(`applyDefaultMeta`). `GET/PUT
 /admin/sdui/home?district=<code>` scope an override document (`home:<code>`, global `home` as the
 fallback); `POST /admin/sdui/home/reset-default` restores the embedded `default_layout.json`.
 

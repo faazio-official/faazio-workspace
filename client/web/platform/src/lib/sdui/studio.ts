@@ -29,6 +29,63 @@ export const SECTION_KINDS = [
 
 export type SectionKind = (typeof SECTION_KINDS)[number];
 
+/**
+ * Pre-`kind` layout documents still live in Mongo. Their section ids imply the widget they render as;
+ * this table is the Studio's copy of the Go `LegacySectionKinds` map and the app's `LEGACY_KIND`, so a
+ * legacy row shows its real kind, icon and geometry instead of "kind unset".
+ */
+export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
+  adBanner: "heroCarousel",
+  diningSpecials: "productRail",
+  hotBrandDeals: "adShelves",
+  coinsPromo: "promoPair",
+  dealsOfDay: "productRail",
+  sponsoredRail: "adRail",
+  mostRatedDining: "storeRail",
+  recentlyViewedMart: "recentRail",
+  recentlyViewedFood: "recentRail",
+  recentlyViewedPharma: "recentRail",
+  nearbyOffers: "geoRail",
+  mens: "audienceGrid",
+  womens: "audienceGrid",
+  childrens: "audienceGrid",
+  hairSkinCare: "audienceGrid",
+  filterFeed: "chipGrid",
+};
+
+/** Human names for the inspector header and the canvas row title. */
+export const KIND_LABELS: Record<SectionKind, string> = {
+  heroCarousel: "Hero Banner Carousel",
+  adShelves: "Sponsored Ad Shelves",
+  promoPair: "Promo Banner Pair",
+  productRail: "Product Rail",
+  adRail: "Sponsored Ad Rail",
+  storeRail: "Store / Restaurant Rail",
+  recentRail: "Recently Viewed Rail",
+  geoRail: "Nearby Offers Rail",
+  audienceGrid: "3-Col Product Grid",
+  chipGrid: "Discover Chip Grid",
+};
+
+/** Kinds whose rows the compile pass resolves: only these own data-source controls. */
+export const DATA_DRIVEN_KINDS: readonly SectionKind[] = [
+  "productRail",
+  "audienceGrid",
+  "chipGrid",
+  "storeRail",
+  "geoRail",
+];
+
+/** The row orders the gateway applies (`sdui.SortModes`). */
+export const SORT_MODES = [
+  { key: "newest", label: "Newest", hint: "Feeder order — newest approved rows first." },
+  { key: "discount", label: "Highest discount", hint: "Biggest markdown off MRP first." },
+  { key: "top_rated", label: "Top rated", hint: "Highest rating first." },
+  { key: "price_asc", label: "Price low–high", hint: "Cheapest first." },
+] as const;
+
+export type SortMode = (typeof SORT_MODES)[number]["key"];
+
 export interface WidgetPreset {
   key: SectionKind;
   label: string;
@@ -128,7 +185,29 @@ export function kindOf(section: Pick<SduiSection, "id" | "kind">): SectionKind |
   if (section.kind && (SECTION_KINDS as readonly string[]).includes(section.kind)) {
     return section.kind as SectionKind;
   }
-  return null;
+  return LEGACY_SECTION_KIND[section.id] ?? null;
+}
+
+/** true when the widget's rows are resolved by the compile pass (data-source controls apply). */
+export function isDataDriven(section: Pick<SduiSection, "id" | "kind">): boolean {
+  const kind = kindOf(section);
+  return kind !== null && DATA_DRIVEN_KINDS.includes(kind);
+}
+
+/** true when the widget renders a hero carousel and owns a multi-slide manager. */
+export function isHero(section: Pick<SduiSection, "id" | "kind">): boolean {
+  return kindOf(section) === "heroCarousel";
+}
+
+/** true when the widget renders a store/dining rail (sort by rating, max stores). */
+export function isStoreRail(section: Pick<SduiSection, "id" | "kind">): boolean {
+  return kindOf(section) === "storeRail";
+}
+
+/** true when the widget is a sponsored ad plane (placement + slide cap + empty collapse). */
+export function isAdPlane(section: Pick<SduiSection, "id" | "kind">): boolean {
+  const kind = kindOf(section);
+  return kind === "adShelves" || kind === "adRail";
 }
 
 export function presetOf(section: SduiSection): Record<string, unknown> {
@@ -272,20 +351,27 @@ export const DATA_SOURCE_MODES = [
 
 export type DataSourceMode = (typeof DATA_SOURCE_MODES)[number]["key"];
 
+/** The mode is stored as the contract's `fillMode` plus `sort`, so the gateway applies it as-is. */
 export function modeOf(section: SduiSection): DataSourceMode {
-  const leaves = section.taxonomyCategoryIds ?? [];
-  if (section.fillMode === "pinned") return "pinned";
-  if (leaves.length > 0) return "auto";
-  if (section.fillMode === "auto") return "newest";
-  return section.fillMode === "pinned_auto" ? "pinned" : "newest";
+  if (section.fillMode === "pinned" || section.fillMode === "pinned_auto") return "pinned";
+  if (section.sort === "discount") return "discounted";
+  if (section.sort === "newest") return "newest";
+  return "auto";
 }
 
 export function withMode(section: SduiSection, mode: DataSourceMode): Partial<SduiSection> {
-  if (mode === "pinned") {
-    return { fillMode: "pinned", taxonomyCategoryIds: [] };
+  switch (mode) {
+    case "pinned":
+      return { fillMode: "pinned", taxonomyCategoryIds: [], sort: undefined };
+    case "discounted":
+      return { fillMode: "auto", taxonomyCategoryIds: [], sort: "discount" };
+    case "newest":
+      return { fillMode: "auto", taxonomyCategoryIds: [], sort: "newest" };
+    default:
+      return {
+        fillMode: "auto",
+        taxonomyCategoryIds: section.taxonomyCategoryIds ?? [],
+        sort: undefined,
+      };
   }
-  if (mode === "auto") {
-    return { fillMode: "auto", taxonomyCategoryIds: section.taxonomyCategoryIds ?? [] };
-  }
-  return { fillMode: "auto", taxonomyCategoryIds: [] };
 }

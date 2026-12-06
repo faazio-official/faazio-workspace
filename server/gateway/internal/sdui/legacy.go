@@ -1,0 +1,195 @@
+package sdui
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/faazio/server/gateway/internal/contracts"
+)
+
+// LegacySectionKinds maps a pre-`kind` layout document's section id to the canonical widget kind it
+// renders as. Mongo still holds documents written before the Studio added `kind`; the compile pass
+// normalizes them here so `/sdui/home` always ships an explicit kind and the portal/phone never have
+// to guess. Keep this table identical to LEGACY_SECTION_KIND in client/web/platform/src/lib/sdui/
+// studio.ts and LEGACY_KIND in client/mobile/src/features/home/HomeView.tsx.
+var LegacySectionKinds = map[string]string{
+	"adBanner":             "heroCarousel",
+	"diningSpecials":       "productRail",
+	"hotBrandDeals":        "adShelves",
+	"coinsPromo":           "promoPair",
+	"dealsOfDay":           "productRail",
+	"sponsoredRail":        "adRail",
+	"mostRatedDining":      "storeRail",
+	"recentlyViewedMart":   "recentRail",
+	"recentlyViewedFood":   "recentRail",
+	"recentlyViewedPharma": "recentRail",
+	"nearbyOffers":         "geoRail",
+	"mens":                 "audienceGrid",
+	"womens":               "audienceGrid",
+	"childrens":            "audienceGrid",
+	"hairSkinCare":         "audienceGrid",
+	"filterFeed":           "chipGrid",
+	"feedLoading":          "feedLoading",
+}
+
+// KindOf resolves the kind a stored section renders as: its explicit kind when it is a known preset,
+// else the legacy id map, else the raw stored kind (which publish validation already accepted).
+func KindOf(section contracts.SduiSection) string {
+	if section.Kind != "" && sectionKinds[section.Kind] {
+		return section.Kind
+	}
+	if kind, ok := LegacySectionKinds[section.ID]; ok {
+		return kind
+	}
+	return section.Kind
+}
+
+// NormalizeKinds returns the sections with every legacy row carrying its canonical kind. It is a
+// copy: the caller's slice (a cached layout document) is never mutated.
+func NormalizeKinds(sections []contracts.SduiSection) []contracts.SduiSection {
+	out := make([]contracts.SduiSection, len(sections))
+	for i, section := range sections {
+		section.Kind = KindOf(section)
+		out[i] = section
+	}
+	return out
+}
+
+// istZone is India Standard Time. Dayparting windows are authored in IST ("HH:MM"), so the compile
+// pass compares against the same clock the shopper reads on their phone.
+var istZone = time.FixedZone("IST", 5*60*60+30*60)
+
+// parseClock reads a 24-hour "HH:MM" clock (a leading zero is optional). ok=false for an empty or
+// malformed value: the fields must be numeric, exactly two of them, and in range.
+func parseClock(value string) (minutes int, ok bool) {
+	hourText, minuteText, found := strings.Cut(strings.TrimSpace(value), ":")
+	if !found || strings.Contains(minuteText, ":") {
+		return 0, false
+	}
+	hour, err := strconv.Atoi(strings.TrimSpace(hourText))
+	if err != nil {
+		return 0, false
+	}
+	minute, err := strconv.Atoi(strings.TrimSpace(minuteText))
+	if err != nil {
+		return 0, false
+	}
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, false
+	}
+	return hour*60 + minute, true
+}
+
+// LiveInWindow reports whether an IST dayparting window ("HH:MM"–"HH:MM") contains now. Both ends
+// empty means always live; one end set means open-ended on the other side; from > to wraps midnight
+// (18:00–02:00). A malformed bound is treated as unset rather than hiding the section.
+func LiveInWindow(from, to string, now time.Time) bool {
+	start, hasStart := parseClock(from)
+	end, hasEnd := parseClock(to)
+	if !hasStart && !hasEnd {
+		return true
+	}
+	local := now.In(istZone)
+	at := local.Hour()*60 + local.Minute()
+	switch {
+	case hasStart && hasEnd && start <= end:
+		return at >= start && at < end
+	case hasStart && hasEnd:
+		// Wraps midnight.
+		return at >= start || at < end
+	case hasStart:
+		return at >= start
+	default:
+		return at < end
+	}
+}
+
+// SectionLive reports whether a section is renderable now: its IST window contains now and, when it
+// names districts, the shopper's district is one of them. A district-scoped section is omitted while
+// the shopper's district is unresolved — the feed never guesses a location.
+func SectionLive(section contracts.SduiSection, district string, now time.Time) bool {
+	if !LiveInWindow(section.ActiveFrom, section.ActiveTo, now) {
+		return false
+	}
+	if len(section.DistrictIDs) == 0 {
+		return true
+	}
+	district = strings.ToUpper(strings.TrimSpace(district))
+	for _, id := range section.DistrictIDs {
+		if strings.EqualFold(strings.TrimSpace(id), district) {
+			return true
+		}
+	}
+	return false
+}
+
+// liveBanners drops the slides outside their IST window, preserving the authored order.
+func liveBanners(banners []contracts.SduiBanner, now time.Time) []contracts.SduiBanner {
+	if len(banners) == 0 {
+		return banners
+	}
+	out := make([]contracts.SduiBanner, 0, len(banners))
+	for _, banner := range banners {
+		if LiveInWindow(banner.ActiveFrom, banner.ActiveTo, now) {
+			out = append(out, banner)
+		}
+	}
+	return out
+}
+
+// SortModes are the accepted row orders for a section.
+var SortModes = []string{"newest", "discount", "top_rated", "price_asc"}
+
+// discountPercent is the card's discount, derived only from an authored MRP above the price.
+func discountPercent(p contracts.Product) int64 {
+	if p.OriginalPrice == nil || *p.OriginalPrice <= p.Price || *p.OriginalPrice == 0 {
+		return 0
+	}
+	return (*p.OriginalPrice - p.Price) * 100 / *p.OriginalPrice
+}
+
+// SortProducts orders the resolved rows of one rail deterministically. "newest" keeps the feeder's
+// newest-first order; every other mode is a stable sort with the id as the final tiebreak so two
+// equal rows never swap between requests.
+func SortProducts(rows []contracts.Product, order string) {
+	switch order {
+	case "discount":
+		sort.SliceStable(rows, func(i, j int) bool {
+			di, dj := discountPercent(rows[i]), discountPercent(rows[j])
+			if di != dj {
+				return di > dj
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "top_rated":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].Rating != rows[j].Rating {
+				return rows[i].Rating > rows[j].Rating
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	case "price_asc":
+		sort.SliceStable(rows, func(i, j int) bool {
+			if rows[i].Price != rows[j].Price {
+				return rows[i].Price < rows[j].Price
+			}
+			return rows[i].ID < rows[j].ID
+		})
+	}
+}
+
+// SortStores orders a store rail's rows: "top_rated" by rating, "newest" (and the zero value) keeps
+// the directory's order, anything else is left alone.
+func SortStores(rows []contracts.Store, order string) {
+	if order != "top_rated" {
+		return
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Rating != rows[j].Rating {
+			return rows[i].Rating > rows[j].Rating
+		}
+		return rows[i].ID < rows[j].ID
+	})
+}

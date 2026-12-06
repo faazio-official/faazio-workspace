@@ -3,19 +3,28 @@
 **App / route:** portal `/admin/super/sdui` (`app/admin/super/sdui/page.client.tsx`)
 **Status:** Shipped — the 3-pane SDUI Studio: a section palette (left), a 375 px phone preview canvas
 (centre: reorder ↑↓, hide, duplicate, delete, select) and the locked-preset inspector (right:
-products & fill mode, taxonomy-category auto-fill, rail limit, 7:2 poster, Discover chips, store
-pins, `hideWhenEmpty`). A district selector scopes the document; the drawer links the existing
-`/admin/super/banners` (hero widget) and `/admin/super/layouts` (version history). **Publish Live**
-writes the sections and, when the poster changed, the hero widget, then purges the compiled feed
-caches. **Reset to shipped** restores `default_layout.json`.
+English + Tamil titles, see-all CTA, sort, IST dayparting, district scope, products & fill mode,
+taxonomy-category auto-fill, rail limit, 7:2 poster + per-slide route/coupon/window, Discover chips,
+store pins, `hideWhenEmpty`). A district selector scopes the document. **Header & tiles** opens the
+widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
+Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
+Live** writes the sections and, when the poster changed, the hero widget, then purges the compiled
+feed caches. **Reset to shipped** restores `default_layout.json`.
 **Trigger:** SUPER_ADMIN opens **Growth → App layout** in the Partner Portal.
 
 ## Steps
 
 1. The page loads `GET /admin/sdui/home` (raw ID-only `sdui_layouts` sections) and the authoritative
    ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). One catalog read feeds
-   every row's picker — no per-row fetch.
-2. **Products & fill** per section:
+   every row's picker — no per-row fetch. Pinned cards preview their real media/price from that read.
+2. **Copy & CTA** per section: **Title (English)** / **Title (Tamil)** (`titleTa`, preferred by a
+   `ta` shopper), a **See all** label + `faazio://` route (empty renders no CTA) and a **Sort**
+   (`Newest` / `Highest discount` / `Top rated` / `Price low–high`) that reorders the resolved rows
+   before the rail limit.
+3. **Schedule & scope**: a section **Active from / to** IST dayparting window (outside it the section
+   is omitted) and **District scope** (empty = every district). Hero slides get their own headline,
+   poster, tap route, coupon code and window; a slide outside its window is dropped.
+4. **Products & fill** per section:
    - **Pick products…** opens a searchable popover over the ACTIVE catalog (name + sector). Chosen
      rows appear as removable chips; ids already on the section stay visible as chips even when they
      are no longer ACTIVE, so nothing is silently dropped.
@@ -24,16 +33,27 @@ caches. **Reset to shipped** restores `default_layout.json`.
      `Pinned + auto` (default) = the picked ids first, then the district's newest approved rows of
      that rail's family; `Auto` = newest approved rows only, pins ignored.
    - **Limit** caps the rail (1–30, default 12).
-3. **Campaigns** keep their own store/product id lists and start/end window.
-4. **Publish Live** → `PUT /admin/sdui/home?district=<code>` (empty = the global `home` document;
-   a district writes `home:<code>`): the gateway validates kinds/presets/ids, `$inc`s the layout
-   version, purges every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH`
-   audit row. `POST /admin/sdui/home/reset-default` restores the embedded shipped layout.
-5. **Version drawer** links the existing `/admin/super/layouts` history (rollback) and
-   `/admin/super/banners` (the hero widget) so neither route is orphaned.
+5. **Campaigns** keep their own store/product id lists and start/end window.
+6. **Header & tiles** → `GET /sdui/layout?vertical=<screen>&district=<code>` reads the published
+   widget plane; saving writes the theme back onto the same widget document (a scope with no hero
+   widget refuses the save — publish a poster first): surface hex, search-bar hex (ink flips for
+   contrast), light/dark status bar, up to 6 rotating search hints, up to 6 sector tiles
+   (id/label/subtitle/badge/accent/app/`faazio://` route/enabled).
+7. **Publish Live** → `PUT /admin/sdui/home?district=<code>` (empty = the global `home` document;
+   a district writes `home:<code>`): the gateway validates kinds/presets/ids/CTA/sort/windows/scope,
+   `$inc`s the layout version, purges every `sdui:` cache key and the campaign namespace, and writes
+   a `SDUI_PUBLISH` audit row. `POST /admin/sdui/home/reset-default` restores the embedded shipped
+   layout (Tamil headlines, see-all copy and per-section sort included).
+8. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
+   rollback only touches that plane.
 
 ## What the customer sees
 
+- **Home header** paints the published theme: surface and search-bar colour, status-bar ink,
+  rotating search hints (one every 4 s, at least two authored) and the authored sector tiles — an
+  empty theme keeps the app's built-in hint and default Mart / Food / Pharma tiles.
+- **Sections** respect their district scope and IST window (out-of-window rows and slides are absent,
+  not blank), rows order by the authored sort, and the Tamil title is preferred on a `ta` locale.
 - **Main Home / Mart Home:** each rail renders the mode above, ACTIVE + non-deleted + in the
   shopper's district only. A former pin outside the district disappears rather than leaking across
   districts. See `.mlai`/`docs/user-interaction-workflow/customer/` home pages.

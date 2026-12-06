@@ -395,12 +395,28 @@ type SduiSection struct {
 	TaxonomyCategoryIDs []string `json:"taxonomyCategoryIds,omitempty"`
 	// HideWhenEmpty collapses a dynamic section to 0px when the shopper's district resolves no rows.
 	// nil means the compile pass decides (true for every auto-filled section).
-	HideWhenEmpty *bool          `json:"hideWhenEmpty,omitempty"`
-	ProductIDs    []string       `json:"productIds"`
-	StoreIDs      []string       `json:"storeIds,omitempty"`
-	Chips         []SduiChip     `json:"chips,omitempty"`
-	Banners       []SduiBanner   `json:"banners,omitempty"`
-	Campaigns     []SduiCampaign `json:"campaigns,omitempty"`
+	HideWhenEmpty *bool `json:"hideWhenEmpty,omitempty"`
+	// TitleTa is the Tamil section headline. The app prefers it when the shopper's locale is `ta`
+	// and `Title` otherwise.
+	TitleTa string `json:"titleTa,omitempty"`
+	// SeeAllLabel / SeeAllRoute are the section's trailing CTA ("See all" → a deep link). Empty
+	// means the section renders no CTA.
+	SeeAllLabel string `json:"seeAllLabel,omitempty"`
+	SeeAllRoute string `json:"seeAllRoute,omitempty"`
+	// Sort orders the rows the compile pass resolves for this section: "" / "newest" | "discount" |
+	// "top_rated" | "price_asc". Pinned ids keep the admin's order; the sort only ranks live rows.
+	Sort string `json:"sort,omitempty"`
+	// ActiveFrom / ActiveTo are an IST dayparting window ("HH:MM", 24h). A section outside it is
+	// omitted from the feed. Both empty means always live; one set means open-ended on that side.
+	ActiveFrom string `json:"activeFrom,omitempty"`
+	ActiveTo   string `json:"activeTo,omitempty"`
+	// DistrictIDs restricts the section to those district codes. Empty means every district.
+	DistrictIDs []string       `json:"districtIds,omitempty"`
+	ProductIDs  []string       `json:"productIds"`
+	StoreIDs    []string       `json:"storeIds,omitempty"`
+	Chips       []SduiChip     `json:"chips,omitempty"`
+	Banners     []SduiBanner   `json:"banners,omitempty"`
+	Campaigns   []SduiCampaign `json:"campaigns,omitempty"`
 }
 
 // SduiCampaign is one editorial vendor campaign carried by a Home section (ID-only refs to a
@@ -441,6 +457,15 @@ type SduiBanner struct {
 	Subtitle string `json:"subtitle,omitempty"`
 	Accent   string `json:"accent,omitempty"`
 	ImageURL string `json:"imageUrl,omitempty"`
+	// Route is the deep link a tap on this slide opens ("faazio://mart/category/<id>"). Empty means
+	// the slide does not navigate.
+	Route string `json:"route,omitempty"`
+	// CouponCode is auto-applied to the cart when the shopper taps through this slide.
+	CouponCode string `json:"couponCode,omitempty"`
+	// ActiveFrom / ActiveTo are the slide's IST schedule ("HH:MM"). A slide outside its window is
+	// omitted from the compiled feed.
+	ActiveFrom string `json:"activeFrom,omitempty"`
+	ActiveTo   string `json:"activeTo,omitempty"`
 }
 
 // MediaAsset is a media.assets registry row: the single SQL identity for an image whose bytes live in

@@ -34,13 +34,49 @@ const httpsUrl = z
   .string()
   .refine((v) => v === "" || v.startsWith("https://"), "must be an https:// CDN URL");
 
+/** The sub-apps a sector tile can open. Cross-sub-app access happens only through Home. */
+export const SDUI_SECTOR_APPS = ["mart", "food", "pharma"] as const;
+
+export const sduiSectorTileSchema = z
+  .object({
+    id: widgetId,
+    label: z.string().min(1, "required").max(24),
+    subtitle: z.string().max(40).optional(),
+    badge: z.string().max(12).optional(),
+    accent_hex: hex,
+    app: z.enum(SDUI_SECTOR_APPS),
+    route: z
+      .string()
+      .refine((v) => v === "" || v.startsWith("faazio://"), "must start with faazio://")
+      .optional(),
+    enabled: z.boolean(),
+  })
+  .strict();
+
 export const sduiHeaderThemeSchema = z
   .object({
     background_hex: hex,
     search_bar_bg_hex: hex,
     status_bar_style: z.enum(["light", "dark"]),
+    /** Rotating search hints; empty means the app's built-in hint. */
+    search_placeholders: z.array(z.string().min(1).max(48)).max(6).optional(),
+    /** App-switcher chips under the search bar; empty means the app's default three. */
+    sector_tiles: z.array(sduiSectorTileSchema).max(6).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    (val.sector_tiles ?? []).forEach((tile, i) => {
+      if (seen.has(tile.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["sector_tiles", i, "id"],
+          message: "duplicate sector tile id",
+        });
+      }
+      seen.add(tile.id);
+    });
+  });
 
 export const sduiMediaSchema = z
   .object({
