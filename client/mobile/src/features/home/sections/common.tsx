@@ -26,6 +26,18 @@ export interface SectionProps {
   onCoupon?: (code: string) => void;
   /** Server-owned campaign definitions for this section (Home "Deals of the day"); fixture fallback. */
   campaigns?: SduiCampaign[];
+  /** Authored section copy + locked geometry forwarded from the SDUI document. */
+  title?: string;
+  subtitle?: string;
+  accent?: string;
+  preset?: Record<string, unknown>;
+  layout?: Record<string, unknown>;
+  fillMode?: 'pinned' | 'pinned_auto' | 'auto';
+  limit?: number;
+  sort?: string;
+  districtIds?: string[];
+  seeAllLabel?: string;
+  seeAllRoute?: string;
   /** Cart line quantity for a product (0 = not added). */
   quantityOf?: (productId: string) => number;
   /** Add a product to the cart from a 3-up grid card. */
@@ -59,12 +71,17 @@ interface SectionHeaderProps {
   accent?: string;
 }
 
+/**
+ * The app's section header. The trailing CTA is drawn only when the SDUI document authored both a
+ * label and a destination — there is no `"View all"` default, so an un-authored section never grows
+ * a control the admin cannot see in the Studio.
+ */
 export function SectionHeader({
   title,
   subtitle,
   leading,
   right,
-  actionLabel = 'View all',
+  actionLabel,
   onAction,
   accent = parentRamp.deep,
 }: SectionHeaderProps) {
@@ -78,7 +95,7 @@ export function SectionHeader({
         </View>
       </View>
       {right ??
-        (onAction ? (
+        (onAction && actionLabel ? (
           <TouchableOpacity
             onPress={onAction}
             style={styles.action}
@@ -93,6 +110,36 @@ export function SectionHeader({
         ) : null)}
     </View>
   );
+}
+
+/**
+ * A section's product rows, bounded by the authored `limit`. The gateway already caps an auto-filled
+ * rail, but a pinned rail ships every pinned id, so the screen honours the same bound the Studio
+ * shows. No limit means no cap.
+ */
+export function limitRows<T>(rows: T[], limit: number | undefined): T[] {
+  return limit && limit > 0 && rows.length > limit ? rows.slice(0, limit) : rows;
+}
+
+/**
+ * Whole-column count from a section preset (`{"columns": 4}` / `{"columns": "4"}`). A rail preset
+ * (`"rail"`) or an absent value keeps the app's 3-up grid rhythm.
+ */
+export function presetColumns(preset: Record<string, unknown> | undefined, fallback: number): number {
+  const raw = preset?.columns;
+  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN;
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 6 ? parsed : fallback;
+}
+
+/** A positive whole number from a section preset (`radiusKm`, `limit`), else the fallback. */
+export function presetNumber(
+  preset: Record<string, unknown> | undefined,
+  key: string,
+  fallback: number,
+): number {
+  const raw = preset?.[key];
+  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number.parseFloat(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 const styles = StyleSheet.create({

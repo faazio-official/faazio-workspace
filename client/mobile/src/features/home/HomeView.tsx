@@ -14,6 +14,8 @@ import { SECTOR_ART_H } from './hubHeader';
 import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { useQuickAdd, type QuickAddInput } from '@/hooks/useQuickAdd';
 import { useCartStore } from '@/state/cartStore';
+import { useBootCache } from '@/state/bootCacheStore';
+import type { SponsoredProduct } from '@/services/api/GatewayClient';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 
@@ -61,15 +63,34 @@ interface HomeViewProps {
   artProgress: SharedValue<number>;
 }
 
+/**
+ * One Home row exactly as the SDUI document published it. Every field is forwarded to the section
+ * renderer: the screen adds no title, order, geometry or CTA of its own, so what Admin publishes is
+ * what the shopper sees.
+ */
 interface HomeRow {
   id: string;
-  /** Server widget kind; when absent (legacy layout document) dispatch falls back to `id`. */
+  /** Server widget kind; when absent (legacy document) dispatch falls back to `LEGACY_KIND`. */
   kind?: string;
-  /** Trailing CTA from the SDUI document; absent on legacy rows, which draw no CTA. */
+  /** Authored copy. */
+  title?: string;
+  subtitle?: string;
+  accent?: string;
+  /** Trailing CTA from the SDUI document; absent means the section draws no CTA. */
   seeAllLabel?: string;
   seeAllRoute?: string;
-  title?: string;
-  accent?: string;
+  /** Locked native geometry published with the kind (`columns`, `radiusKm`, `placement`, `liveGeo`…). */
+  preset?: Record<string, unknown>;
+  /** Studio metadata published alongside the preset (display hints only). */
+  layout?: Record<string, unknown>;
+  /** How the compile pass fills the rail (`pinned` / `pinned_auto` / `auto`). */
+  fillMode?: 'pinned' | 'pinned_auto' | 'auto';
+  /** Upper bound on the rows the section renders. */
+  limit?: number;
+  /** Row order the compile pass applied (`newest`, `discount`, `top_rated`, `price_asc`). */
+  sort?: string;
+  /** District codes the section is restricted to; empty means every district. */
+  districtIds?: string[];
   /** Dynamic rails drop out when their server join is empty; defaults to true. */
   hideWhenEmpty?: boolean;
   products?: Product[];
@@ -89,6 +110,8 @@ const LEGACY_KIND: Record<string, string> = {
   hotBrandDeals: 'adShelves',
   coinsPromo: 'promoPair',
   dealsOfDay: 'productRail',
+  /** Dining specials are a second product rail on the legacy Home document. */
+  diningSpecials: 'productRail',
   sponsoredRail: 'adRail',
   mostRatedDining: 'storeRail',
   recentlyViewedMart: 'recentRail',
@@ -179,6 +202,10 @@ function HomeView({
   // The hub pill dock overlays the feed, so the scroll tail must clear it.
   const tabBarClearance = useTabBarClearance();
 
+  // The last compiled feed the boot cache holds. It is real server data (never a fixture), so a
+  // cold start paints the admin's own section order as the skeleton instead of a made-up two-row list.
+  const cachedFeed = useBootCache((s) => s.homeFeed);
+
   const rows = useMemo<HomeRow[]>(() => {
     if (offline) {
       return homeSections.map((s): HomeRow => ({ id: s.id }));
@@ -187,13 +214,25 @@ function HomeView({
       // The hero owns its own read (persisted layout + edge-cached GET /sdui/layout), so it must not
       // wait for the feed: rendering it here puts the published poster on the first frame while the
       // rails are still loading. When the feed lands, the server row order takes over.
-      return loading ? [{ id: 'adBanner' }, { id: 'feedLoading' }] : [];
+      if (!loading) return [];
+      const skeleton = cachedFeed ?? [];
+      if (skeleton.length === 0) return [{ id: 'adBanner' }, { id: 'feedLoading' }];
+      return skeleton.map((s): HomeRow => ({ id: s.id, kind: s.kind, preset: s.preset }));
     }
     return feed.map((s): HomeRow => ({
       id: s.id,
       kind: s.kind,
       title: s.title,
+      subtitle: s.subtitle,
       accent: s.accent,
+      seeAllLabel: s.seeAllLabel,
+      seeAllRoute: s.seeAllRoute,
+      preset: s.preset,
+      layout: s.layout,
+      fillMode: s.fillMode,
+      limit: s.limit,
+      sort: s.sort,
+      districtIds: s.districtIds,
       hideWhenEmpty: s.hideWhenEmpty,
       products: s.products as unknown as Product[],
       stores: s.stores,
@@ -204,7 +243,7 @@ function HomeView({
         ? Object.fromEntries(s.chips.map((c) => [c.id, c.productIds]))
         : undefined,
     }));
-  }, [feed, offline, loading]);
+  }, [feed, offline, loading, cachedFeed]);
 
   // 1:1 with finger scroll — matches native collapsing toolbars. Damping below 1
   // made content travel faster than the finger (the "surge" while panning down).
@@ -266,42 +305,52 @@ function HomeView({
 
   const renderSection = useCallback(
     (row: HomeRow): React.ReactElement | null => {
-      const {
-        id,
-        kind,
-        title,
-        accent,
-        hideWhenEmpty,
-        products,
-        stores,
-        chipProducts,
-        chips,
-        banners,
-      } = row;
+      const { id, kind, products } = row;
       const widget = kind ?? LEGACY_KIND[id];
       const rows = products ?? [];
       // Dynamic rails default to dropping out when the server join returned nothing.
-      const drops = hideWhenEmpty !== false;
+      const drops = row.hideWhenEmpty !== false;
       const emptyRail = rows.length === 0;
+      // Every authored field (title, subtitle, accent, CTA, preset, limit, sort …) travels with the
+      // row; the renderer never substitutes copy the document did not publish.
+      const authored = {
+        title: row.title,
+        subtitle: row.subtitle,
+        accent: row.accent,
+        preset: row.preset,
+        layout: row.layout,
+        fillMode: row.fillMode,
+        limit: row.limit,
+        sort: row.sort,
+        districtIds: row.districtIds,
+        seeAllLabel: row.seeAllLabel,
+        seeAllRoute: row.seeAllRoute,
+      };
 
       switch (widget) {
         case 'feedLoading':
           return <HomeFeedSkeleton />;
         case 'heroCarousel':
-          return <AdBannerSection {...sectionProps} banners={banners} />;
+          return <AdBannerSection {...sectionProps} {...authored} banners={row.banners} />;
         case 'adShelves':
-          return <SponsoredAdsSection {...sectionProps} />;
+          return (
+            <SponsoredAdsSection
+              {...sectionProps}
+              {...authored}
+              products={products as unknown as SponsoredProduct[]}
+            />
+          );
         case 'promoPair':
           return onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null;
         case 'productRail':
           return drops && emptyRail ? null : (
-            <DealsOfDaySection {...sectionProps} title={title} accent={accent} products={products} />
+            <DealsOfDaySection {...sectionProps} {...authored} products={products} />
           );
         case 'adRail':
-          return <SponsoredRailSection {...sectionProps} />;
+          return <SponsoredRailSection {...sectionProps} {...authored} />;
         case 'storeRail':
-          return drops && (stores?.length ?? 0) === 0 ? null : (
-            <MostRatedRestaurantsSection {...sectionProps} title={title} accent={accent} stores={stores} />
+          return drops && (row.stores?.length ?? 0) === 0 ? null : (
+            <MostRatedRestaurantsSection {...sectionProps} {...authored} stores={row.stores} />
           );
         case 'recentRail': {
           const brand = RECENT_BRAND[id];
@@ -309,20 +358,21 @@ function HomeView({
           return (
             <RecentlyViewedRailSection
               {...sectionProps}
-              title={title ?? 'Recently Viewed'}
+              {...authored}
+              title={row.title ?? 'Recently Viewed'}
               products={rows}
-              accent={accent ?? brand.accent}
+              accent={row.accent ?? brand.accent}
               appBrand={brand.appBrand}
             />
           );
         }
         case 'geoRail':
           return drops && emptyRail ? null : (
-            <NearbyOffersSection {...sectionProps} title={title} accent={accent} products={products} />
+            <NearbyOffersSection {...sectionProps} {...authored} products={products} />
           );
         case 'audienceGrid': {
           if (emptyRail) return null;
-          const gridProps = { ...sectionProps, products: rows, title: title ?? '', accent };
+          const gridProps = { ...sectionProps, ...authored, products: rows };
           switch (id) {
             case 'mens': return <MensSection {...gridProps} />;
             case 'womens': return <WomensSection {...gridProps} />;
@@ -335,10 +385,9 @@ function HomeView({
           return (
             <FilterFeedSection
               {...sectionProps}
-              chips={chips}
-              title={title}
-              accent={accent}
-              chipProducts={chipProducts}
+              {...authored}
+              chips={row.chips}
+              chipProducts={row.chipProducts}
               scrollY={scrollY}
               viewportH={viewportH}
             />

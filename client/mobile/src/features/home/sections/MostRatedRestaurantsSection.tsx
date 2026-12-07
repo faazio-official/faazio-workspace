@@ -8,14 +8,13 @@ import NearbyRestaurantRow from '@/features/food/components/NearbyRestaurantRow'
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
 import type { LatLng } from '@/utils/distance';
 import { haversineKm } from '@/utils/distance';
-import { SectionHeader, subAppIdFor } from './common';
+import { SectionHeader, limitRows, subAppIdFor } from './common';
 import type { SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 
 interface MostRatedRestaurantsSectionProps extends SectionProps {
   /** SDUI-joined stores (directory.stores); absent → the section has no rows (no bundled fallback). */
   stores?: StoreRecord[];
-  title?: string;
-  accent?: string;
 }
 
 interface RestaurantStore {
@@ -59,23 +58,34 @@ function toRow(store: RestaurantStore, origin: LatLng | null) {
   };
 }
 
-function MostRatedRestaurantsSection({ stores, onLaunchSubApp, title = 'Most Rated Restaurants', accent }: MostRatedRestaurantsSectionProps) {
+/** Store rail: the authored title, its CTA and its `limit` — every value comes from the document. */
+function MostRatedRestaurantsSection({
+  stores,
+  title,
+  subtitle,
+  accent,
+  limit,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
+}: MostRatedRestaurantsSectionProps) {
   const origin = useLiveOrigin();
   const source: RestaurantStore[] = stores ?? [];
-  const topRated = [...source].sort((a, b) => b.rating - a.rating).slice(0, 3);
+  const topRated = [...source].sort((a, b) => b.rating - a.rating);
   // No stores → no section. An empty "Most Rated" header with a blank rail is
   // worse than not rendering it.
   if (topRated.length === 0) return null;
   return (
     <>
       <SectionHeader
-        title={title}
+        title={title ?? ''}
+        subtitle={subtitle}
         accent={accent}
-        actionLabel="View all"
-        onAction={() => onLaunchSubApp('FOOD')}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FOOD', { onLaunchSubApp, onOpenDeals })}
       />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {topRated.map((store) => (
+        {limitRows(topRated, limit).map((store) => (
           <NearbyRestaurantRow
             key={store.id}
             restaurant={toRow(store, origin)}

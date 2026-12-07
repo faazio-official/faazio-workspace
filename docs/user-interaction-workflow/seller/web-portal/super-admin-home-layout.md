@@ -43,14 +43,18 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    - **Fill mode** decides what the rail renders: `Pinned only` = exactly the picked ids;
      `Pinned + auto` (default) = the picked ids first, then the district's newest approved rows of
      that rail's family; `Auto` = newest approved rows only, pins ignored.
-   - **Limit** caps the rail (1–30, default 12).
+   - **Limit** caps the rail (1–30, default 12). The cap is the section's row count whatever the
+     fill mode: the gateway trims pinned rows too, and the app applies the same bound when it draws
+     them, so the Studio and the shopper see one number.
 5. **Campaigns** keep their own store/product id lists and start/end window.
 6. **Header & tiles** → `GET /sdui/layout?vertical=<screen>&district=<code>` reads the published
    widget plane; saving writes the theme back onto the same widget document and keeps every live
    widget untouched, so a scope with no hero banner publishes a header-only layout (`widgets: []` is
    valid): surface hex, search-bar hex (ink flips for
    contrast), light/dark status bar, up to 6 rotating search hints, up to 6 sector tiles
-   (id/label/subtitle/badge/accent/app/`faazio://` route/enabled).
+   (id/label/subtitle/badge/accent/app/optional `image_url` art/`faazio://` route/enabled). A tile
+   with `image_url` draws that artwork on the app header and in the canvas; without it the app falls
+   back to its own sector art for the tile's app.
 7. **Poster upload** → the cropper's WebP/JPEG/PNG blob goes to `POST /admin/sdui/media` through the
    same-origin `/api/gateway` proxy, which forwards the raw bytes and `Content-Type` unchanged; the
    gateway writes them to R2 and returns `{url, key}`. The poster lands on the selected hero slide
@@ -68,9 +72,10 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    accepted only as an `https://` URL) and mapped to one `HERO_PROMO_BANNER` widget each — slide 1
    keeps the surface's fixed widget id, later slides get `<id>_2`…, capped at the schema's six
    widgets — shipped alongside the studio's `header_theme` (which carries `sector_tiles`). A hero
-   with no usable poster is not an error: the live widgets are kept and the header still publishes
-   (`widgets: []` is valid), so Publish Live never aborts before reaching the backend. No poster
-   guard exists on the client. The
+   with no usable poster is not an error: the plane is published with `widgets: []`, which clears the
+   carousel instead of resurrecting the live one, so what the Studio shows and what the app draws
+   stay the same thing. Publish Live never aborts before reaching the backend. No poster guard
+   exists on the client. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
    exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,
@@ -85,9 +90,16 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
 
 ## What the customer sees
 
-- **Home header** paints the published theme: surface and search-bar colour, status-bar ink,
-  rotating search hints (one every 4 s, at least two authored) and the authored sector tiles — an
-  empty theme keeps the app's built-in hint and default Mart / Food / Pharma tiles.
+- **Home header** paints the published theme for the shopper's district: surface and search-bar
+  colour, status-bar ink, rotating search hints (one every 4 s, at least two authored) and the
+  authored sector tiles, each drawing its `image_url` art when one is published. A theme that ships
+  no tiles draws none — the bundled Mart / Food / Pharma sectors are the offline shell only, never a
+  stand-in for a published theme.
+- **Section copy is exactly what was published.** Title, subtitle, the see-all label and its route,
+  the row limit, the sort and the district scope all come from the document: a section with no
+  authored title draws none, and a section with no authored see-all label draws no "View all". An
+  emptied hero carousel publishes no banner at all, and every banner is an image-only poster — no
+  title, subtitle or countdown over the artwork, in the app and in the Studio canvas alike.
 - **Sections** respect their district scope and IST window (out-of-window rows and slides are absent,
   not blank), rows order by the authored sort, and the Tamil title is preferred on a `ta` locale.
 - **Main Home / Mart Home:** each rail renders the mode above, ACTIVE + non-deleted + in the

@@ -268,7 +268,11 @@ district = PAN_INDIA fallback). Public reads `GET /sdui/layout?vertical=&screen=
 `POST /admin/sdui/layouts/publish` (Zod-equivalent Go validation, transactional version + pointer
 upsert), `POST /admin/sdui/layouts/rollback`, plus `GET /admin/sdui/layouts|versions|districts` and
 `POST /admin/sdui/media/upload-url` (R2 presign). A read-only `POST /admin/sdui/preview` compiles an unsaved section draft through the same catalog/store join pass as the live feed (no layout write, no cache write) so the Studio's phone canvas can resolve real `auto`-rail rows before publishing. Every write flushes `sdui:screen:{vertical}:{screen}:*`
-via `DelPrefix` so the next read serves the new pointer. A layout holds exactly one
+via `DelPrefix` so the next read serves the new pointer; a `home` write also flushes
+`faazio:v1:gateway:sdui:*` + the campaigns namespace, and a Home **section** publish
+(`PUT /admin/sdui/home` → `Service.SaveHomeFor`) flushes the layout prefix in return, so the two
+planes that read one layout document never serve different versions of it. A sector tile may carry
+`image_url` (validated as an https URL or media key) for authored header art. A layout holds exactly one
 `HERO_PROMO_BANNER` per screen (the client renders the first live hero by `priority`); `withBanner`
 evicts any other hero on publish and `0159` normalised stored data, so a published poster always wins
 the slot. Portal authoring: `/admin/super/banners`

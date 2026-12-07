@@ -7,6 +7,7 @@
 // `fillMode: "auto"` section draws what `POST /admin/sdui/preview` compiled from the live catalog.
 // When a section truly has no rows, it says so — the canvas never invents a product.
 
+import Image from "next/image";
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Trash2 } from "lucide-react";
 import type { SduiSection } from "@/data/types";
 import { isAdPlane, isHero, kindOf, KIND_LABELS } from "@/lib/sdui/studio";
@@ -25,7 +26,15 @@ export interface HeaderPreview {
   searchBarBgHex: string;
   statusBarStyle: "light" | "dark";
   placeholders: string[];
-  tiles: { id: string; label: string; badge: string; accentHex: string; enabled: boolean }[];
+  tiles: {
+    id: string;
+    label: string;
+    badge: string;
+    accentHex: string;
+    /** Authored tile artwork; the canvas draws the accent chip when it is absent. */
+    imageUrl?: string | null;
+    enabled: boolean;
+  }[];
 }
 
 interface Props {
@@ -42,10 +51,17 @@ interface Props {
   hiddenIds: string[];
 }
 
-/** Sections that carry no title row in the app, so the canvas must not draw one either. */
+/**
+ * Sections that carry no title row in the app, so the canvas must not draw one either.
+ *
+ * A `heroCarousel` is an image-only poster: the app paints no title above it (its section copy is
+ * never rendered), so the canvas draws no header there either — an "Offers" label would be an
+ * invention the shopper never sees.
+ */
 function hasHeader(section: SduiSection): boolean {
+  if (isHero(section)) return false;
   const kind = kindOf(section);
-  return !isHero(section) && !isAdPlane(section) ? kind !== "promoPair" && kind !== "adRail" : true;
+  return isAdPlane(section) ? true : kind !== "promoPair" && kind !== "adRail";
 }
 
 export function PhoneCanvas({
@@ -102,10 +118,23 @@ export function PhoneCanvas({
               .map((tile) => (
                 <div
                   key={tile.id}
-                  className="flex min-w-0 flex-1 flex-col gap-1 rounded-lg px-2 py-1.5"
+                  className="relative flex min-w-0 flex-1 flex-col gap-1 overflow-hidden rounded-lg px-2 py-1.5"
                   style={{ backgroundColor: tile.accentHex }}
                 >
-                  <span className="truncate text-[11px] font-semibold text-white">{tile.label}</span>
+                  {/* Authored tile art, exactly as the app draws it; the accent chip is the fallback. */}
+                  {tile.imageUrl ? (
+                    <Image
+                      src={tile.imageUrl}
+                      alt=""
+                      width={160}
+                      height={80}
+                      unoptimized
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  ) : null}
+                  <span className="relative truncate text-[11px] font-semibold text-white">
+                    {tile.label}
+                  </span>
                   {tile.badge ? (
                     <span className="w-fit rounded-full bg-white/25 px-1.5 text-[9px] font-medium text-white">
                       {tile.badge}

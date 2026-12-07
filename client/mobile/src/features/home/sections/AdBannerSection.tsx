@@ -3,12 +3,15 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import type { StoreProfile } from '@data/types';
 import type { SduiBanner } from '@data/home/sdui';
 import { SduiHeroBand, SduiHeroCard } from '@/components/sdui';
+import { resolveHeroTarget } from '@/components/sdui/heroResolver';
+import { gateway } from '@/services/api/GatewayClient';
 import type { SduiWidget } from '@/services/api/sduiLayout';
 import { AppGradient } from '@/components/shared/AppGradient';
 import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { isRenderableBanner } from '@/features/home/bannerGate';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import type { SectionProps } from './common';
+import { resolveSeeAllRoute } from './seeAll';
 
 interface AdBannerSectionProps extends SectionProps {
   /**
@@ -32,15 +35,23 @@ const HeroFade = memo(function HeroFade() {
   );
 });
 
-/** Map one feed-plane banner onto the layout-plane hero widget the card renders. */
+/**
+ * Map one feed-plane banner onto the layout-plane hero widget the card renders.
+ *
+ * Banners are strictly image-only posters: only `media` + `action` cross over, so `SduiHeroCard`
+ * resolves `artOnly` and never paints a headline, subtitle or "Ends in" scrim over the artwork.
+ * The authored `route` (deep link) is the poster's single action; without one a tap is inert.
+ */
 function bannerWidget(banner: SduiBanner, index: number): SduiWidget {
+  const route = banner.route?.trim();
   return {
     widget_id: banner.id || `home-banner-${index}`,
     type: 'HERO_PROMO_BANNER',
     slot: 'hero_banner',
     priority: index,
+    seat: 'heroCarousel',
     ...(banner.imageUrl ? { media: { kind: 'image' as const, url: banner.imageUrl } } : {}),
-    copy: { headline: banner.title, body: banner.subtitle },
+    ...(route ? { action: { type: 'DEEP_LINK' as const, route } } : {}),
   };
 }
 
@@ -56,15 +67,49 @@ function bannerWidget(banner: SduiBanner, index: number): SduiWidget {
  * always meets the header bottom — no white or blue gap — while the poster itself stays in place and
  * scrolls under the header. Hero absent → no backdrop band at all.
  */
-/**
- * Feed-plane banners carry no schedule window and no target link, so the card renders in its live
- * state and press is inert. (Layout-plane heroes get their clock and press from `SduiHeroBand`.)
- */
-const noopBannerPress = () => {};
-
-function AdBannerSection({ banners, onProductClick, onStoreClick, onCoupon }: AdBannerSectionProps) {
+function AdBannerSection({
+  banners,
+  onLaunchSubApp,
+  onProductClick,
+  onStoreClick,
+  onCoupon,
+}: AdBannerSectionProps) {
   const openProduct = useCallback((product: unknown) => onProductClick?.(product), [onProductClick]);
   const openStore = useCallback((store: StoreProfile) => onStoreClick?.(store), [onStoreClick]);
+  // A feed-plane poster opens its authored `banner.route` through the same resolver the
+  // layout-plane hero uses; a poster with no route stays inert (no dead CTA, no fake target).
+  const handleBannerPress = useCallback(
+    (widget: SduiWidget) => {
+      const target = resolveHeroTarget(widget);
+      if (!target) {
+        // A section-level poster ("Shop Mart") has no product/store id to fetch: it opens the
+        // sub-app the route names, exactly like the section's own see-all CTA.
+        const seeAll = resolveSeeAllRoute(widget.action?.route);
+        if (seeAll?.kind === 'subApp') onLaunchSubApp?.(seeAll.app);
+        return;
+      }
+      if (target.kind === 'coupon') {
+        onCoupon?.(target.code);
+        return;
+      }
+      void (async () => {
+        try {
+          if (target.kind === 'product') {
+            const res = await gateway.getProduct(target.id);
+            if (res?.product) openProduct(res.product);
+            return;
+          }
+          if (target.kind === 'store') {
+            const store = await gateway.getStore(target.id);
+            if (store) openStore(store);
+          }
+        } catch {
+          // best-effort: an unresolvable route is a no-op, never a broken screen
+        }
+      })();
+    },
+    [onCoupon, onLaunchSubApp, openProduct, openStore],
+  );
   const { width } = useWindowDimensions();
   // Only real authored slides beat the published layout hero; seed/legacy entries fall through to it.
   const slides = banners?.filter(isRenderableBanner) ?? [];
@@ -83,7 +128,7 @@ function AdBannerSection({ banners, onProductClick, onStoreClick, onCoupon }: Ad
             <SduiHeroCard
               widget={bannerWidget(banner, index)}
               now={0}
-              onPress={noopBannerPress}
+              onPress={handleBannerPress}
               flushTop
             />
           </View>

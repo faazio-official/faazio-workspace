@@ -1,34 +1,45 @@
 import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useGridMetrics } from '@/theme/cards';
+import { PRODUCT_CARD_COLUMNS, useGridMetrics } from '@/theme/cards';
 import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
-import { SectionHeader, usePricedProducts } from './common';
+import { SectionHeader, limitRows, presetColumns, usePricedProducts } from './common';
 import type { SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 
 interface HairSkinCareSectionProps extends SectionProps {
   /** SDUI feed rows — the only source; an empty grid is hidden by the screen. */
   products: Product[];
-  title?: string;
-  accent?: string;
 }
 
 // Hair & Skin Care pulls from BOTH the Mart Beauty catalog and Pharma OTC/wellness.
 // Items carry their own `app`, so UniversalFeedCard renders each with its native skin.
 function HairSkinCareSection({
   products,
-  title = 'Hair & Skin Care',
+  title,
+  subtitle,
   accent,
+  preset,
+  limit,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
   onProductClick,
   quantityOf,
   onAddToCart,
   onUpdateQuantity,
 }: HairSkinCareSectionProps) {
-  const priced = usePricedProducts(products);
-  const grid = useGridMetrics();
+  const priced = usePricedProducts(limitRows(products, limit));
+  const grid = useGridMetrics(presetColumns(preset, PRODUCT_CARD_COLUMNS));
   return (
     <>
-      <SectionHeader title={title} accent={accent} />
+      <SectionHeader
+        title={title ?? ''}
+        subtitle={subtitle}
+        accent={accent}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+      />
       <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

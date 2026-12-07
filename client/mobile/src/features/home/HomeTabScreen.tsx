@@ -48,6 +48,7 @@ import { askForNotificationPermission } from '@/state/notificationPermissionStor
 import { warmSectorFeed } from '@/services/routePrefetch';
 import { runAuthGate } from '@/services/authGate';
 import { useLocationStore, selectOrigin } from '@/state/locationStore';
+import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useAuthStore } from '@/state/authStore';
 import { useNotificationsStore } from '@/state/notificationsStore';
 import { revealNavBar } from '@/hooks/useAutoHideNavBar';
@@ -95,8 +96,10 @@ export function HomeTabScreen({ navigation }: Props) {
   const addressLabel = savedAddress || 'Set your location';
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   // The header is server-owned: background, search bar, hints and sector tiles all come from the
-  // widget plane the Studio publishes, so an admin edit lands here on the next focus.
-  const sdui = useSduiScreenLayout('home', 'home');
+  // widget plane the Studio publishes, so an admin edit lands here on the next focus. The scope is
+  // the shopper's resolved district, so a district-targeted publish reaches this header too.
+  const districtCode = useServiceabilityStore((s) => s.districtCode) ?? undefined;
+  const sdui = useSduiScreenLayout('home', 'home', districtCode);
   const headerTheme = sdui.layout?.header_theme ?? null;
   const hints = headerTheme?.search_placeholders ?? [];
   const [hintIndex, setHintIndex] = useState(0);
@@ -490,6 +493,7 @@ export function HomeTabScreen({ navigation }: Props) {
                 onLaunchSubApp={handleLaunchSubApp}
                 artProgress={sectorArtProgress}
                 tiles={headerTheme?.sector_tiles ?? null}
+                offline={!gateway.remoteEnabled}
               />
             </View>
           </View>

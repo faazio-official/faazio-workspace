@@ -254,6 +254,7 @@ export default function SuperSduiStudio() {
         label: tile.label,
         badge: tile.badge ?? "",
         accentHex: tile.accent_hex,
+        imageUrl: resolveImage(tile.image_url),
         enabled: tile.enabled,
       })),
     };
@@ -419,7 +420,11 @@ export default function SuperSduiStudio() {
   /**
    * Publishes the widget plane for this screen: every poster of the hero carousel becomes a
    * `HERO_PROMO_BANNER` widget, shipped with the studio's header theme (which carries the sector
-   * tiles). Zero usable slides is not an error — the live widgets are kept, so the header still ships.
+   * tiles).
+   *
+   * An emptied hero publishes an emptied carousel. Keeping the live widgets instead would show the
+   * shopper a banner the admin already deleted, and the Studio would then preview a carousel the app
+   * does not draw — the two surfaces must agree on what is published.
    */
   const publishLayout = useCallback(
     async (publishable: SduiSection[], scopeDistrict: string | undefined) => {
@@ -458,7 +463,7 @@ export default function SuperSduiStudio() {
       const payload: SduiLayoutPayload = {
         schema_version: SDUI_SCHEMA_VERSION,
         header_theme: theme ?? live.headerTheme,
-        widgets: kept.length > 0 ? bannerWidgets(surface, kept) : live.widgets,
+        widgets: bannerWidgets(surface, kept),
       };
       const check = validateLayout(payload);
       if (!check.data) throw new Error(check.issues[0]?.message ?? "Layout is invalid");
@@ -467,7 +472,7 @@ export default function SuperSduiStudio() {
         screen: "home",
         districtId: scopeDistrict ?? "",
         payload: check.data,
-        note: kept.length > 0 ? "SDUI Studio: hero + header" : "SDUI Studio: header theme",
+        note: kept.length > 0 ? "SDUI Studio: hero + header" : "SDUI Studio: header theme (hero cleared)",
       });
     },
     [screen, theme],

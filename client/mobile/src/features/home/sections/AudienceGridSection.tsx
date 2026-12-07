@@ -1,27 +1,44 @@
 import React, { memo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useGridMetrics } from '@/theme/cards';
+import { PRODUCT_CARD_COLUMNS, useGridMetrics } from '@/theme/cards';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
-import { SectionHeader, usePricedProducts } from './common';
+import { SectionHeader, limitRows, presetColumns, usePricedProducts } from './common';
 import type { SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 import type { Product } from '@data/types';
 
 interface AudienceGridSectionProps extends SectionProps {
-  title: string;
-  accent?: string;
   products: Product[];
 }
 
-// 3-column product grid for a single-brand curated audience (Men/Women/Children).
+// Product grid for a single-brand curated audience (Men/Women/Children). The column count is the
+// authored `preset.columns`; the app's 3-up rhythm is only the fallback when none is published.
 function AudienceGridSection({
-  title, accent, products,
-  onProductClick, quantityOf, onAddToCart, onUpdateQuantity,
+  title,
+  subtitle,
+  accent,
+  products,
+  preset,
+  limit,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
+  onProductClick,
+  quantityOf,
+  onAddToCart,
+  onUpdateQuantity,
 }: AudienceGridSectionProps) {
-  const priced = usePricedProducts(products);
-  const grid = useGridMetrics();
+  const priced = usePricedProducts(limitRows(products, limit));
+  const grid = useGridMetrics(presetColumns(preset, PRODUCT_CARD_COLUMNS));
   return (
     <>
-      <SectionHeader title={title} accent={accent} />
+      <SectionHeader
+        title={title ?? ''}
+        subtitle={subtitle}
+        accent={accent}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+      />
       <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

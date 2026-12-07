@@ -43,16 +43,35 @@ export function resolveSeeAllRoute(route?: string): SeeAllTarget | null {
   }
 }
 
+export interface SeeAllHandlers {
+  onLaunchSubApp: (app: SubAppId) => void;
+  onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+}
+
 /**
- * The `SectionHeader` props for a section's CTA. A section with no label draws no CTA, matching the
- * native header, which only renders `actionLabel` when `onAction` exists.
+ * The `SectionHeader` props for a section's authored CTA. A section with no authored label draws no
+ * CTA — there is no `"View all"` default, because that would invent a control the SDUI document
+ * never published.
  */
 export function seeAllHeaderProps(
   label: string | undefined,
-  onSeeAll: (() => void) | undefined,
+  route: string | undefined,
+  fallbackApp: SubAppId,
+  handlers: SeeAllHandlers,
 ): { actionLabel?: string; onAction?: () => void } {
-  if (!onSeeAll) return {};
-  return { actionLabel: label || 'View all', onAction: onSeeAll };
+  const authored = label?.trim();
+  if (!authored) return {};
+  const target = resolveSeeAllRoute(route);
+  return {
+    actionLabel: authored,
+    onAction: () => {
+      if (target?.kind === 'deals') {
+        handlers.onOpenDeals?.({ mode: 'campaign' });
+        return;
+      }
+      handlers.onLaunchSubApp(target?.kind === 'subApp' ? target.app : fallbackApp);
+    },
+  };
 }
 
 /** True when the section carries a CTA the header should draw. */
