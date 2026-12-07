@@ -351,6 +351,12 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 	if parentID != nil && strings.TrimSpace(*parentID) == "" {
 		parentID = nil
 	}
+	// Strict two-level taxonomy: a top-level category is a container that holds identity and children
+	// only. Leaf fields are dropped here as well as rejected by the handler, so no write path can give
+	// a root a GST slab, pack vocabulary or vendor search query.
+	if parentID == nil {
+		in = containerOnly(in)
+	}
 	active := true
 	if in.IsActive != nil {
 		active = *in.IsActive
@@ -391,18 +397,22 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 	if err := replaceHeaderLabels(ctx, tx, id, labels); err != nil {
 		return Category{}, err
 	}
-	if err := setCategoryGST(ctx, tx, id, in.GSTRateCategoryID, in.App, actor); err != nil {
-		return Category{}, err
+	if parentID != nil {
+		if err := setCategoryGST(ctx, tx, id, in.GSTRateCategoryID, in.App, actor); err != nil {
+			return Category{}, err
+		}
 	}
 	if in.SubCategories != nil {
 		if err := replaceSubCategories(ctx, tx, id, in.App, *in.SubCategories, actor); err != nil {
 			return Category{}, err
 		}
 	}
-	// Pack vocabulary (0186) for a standalone leaf, exactly as Update stores it. A nil pair leaves
+	// Pack vocabulary (0186) belongs to a leaf only, exactly as Update stores it. A nil pair leaves
 	// the column untouched, so an inline-child rewrite never wipes a parent's seeded units.
-	if err := setPackSpecs(ctx, tx, id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
-		return Category{}, err
+	if parentID != nil {
+		if err := setPackSpecs(ctx, tx, id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
+			return Category{}, err
+		}
 	}
 	c, err := getCategory(ctx, tx, id)
 	if err != nil {
@@ -443,6 +453,11 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		parentID = existing.ParentID
 	case strings.TrimSpace(*parentID) == "":
 		parentID = nil
+	}
+	// A top-level category never holds leaf data: drop any GST slab, pack vocabulary or vendor search
+	// query a payload tries to attach to a container (see the strict two-level taxonomy invariant).
+	if parentID == nil {
+		in = containerOnly(in)
 	}
 	// A rename must not collide with a live sibling under the same parent.
 	if taken, err := siblingNameTaken(ctx, tx, in.App, parentID, in.Name, id); err != nil {
@@ -514,6 +529,18 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		return Category{}, err
 	}
 	return c, nil
+}
+
+// containerOnly strips the leaf-only fields from a payload addressed to a TOP-LEVEL category. A root
+// is a container: identity and sub-categories only. The trimmed copy is what Create/Update persist, so
+// the invariant holds even for a caller that bypasses the HTTP validator.
+func containerOnly(in Input) Input {
+	in.GSTRateCategoryID = ""
+	in.GSTRatePct = 0
+	in.SearchQuery = ""
+	in.AllowedUnits = nil
+	in.PackSizeSpecs = nil
+	return in
 }
 
 // setCategoryGST links a category to the picked slab. The slab's own percentage is copied, never a

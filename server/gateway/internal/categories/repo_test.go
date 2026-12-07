@@ -6,11 +6,90 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// TestContainerStripsLeafFields pins the strict two-level invariant at the repo boundary: a payload
+// addressed to a top-level category can never persist a GST slab, pack vocabulary or vendor search
+// query, even when a caller bypasses the HTTP validator.
+func TestContainerStripsLeafFields(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := NewRepo(pool)
+	ctx := context.Background()
+
+	yes := true
+	root, err := repo.Create(ctx, Input{
+		App: "MART", Name: "ZZ Cont Root", SortOrder: 9400, ShowOnHomeRail: &yes,
+		GSTRateCategoryID: "gst-mart-packaged", SearchQuery: "zzcont",
+		AllowedUnits: &[]string{"g", "kg"}, PackSizeSpecs: &[]string{"500g"},
+	}, "test")
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from tax.category_gst_rates where category_id = $1`, root.ID)
+		_, _ = pool.Exec(ctx, `delete from taxonomy.category_pack_specs where category_id = $1`, root.ID)
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, root.ID)
+	})
+
+	assertContainer := func(stage string, c Category) {
+		var gst int
+		var units, sizes []string
+		_ = pool.QueryRow(ctx, `select count(*) from tax.category_gst_rates where category_id = $1`, c.ID).Scan(&gst)
+		if gst != 0 {
+			t.Fatalf("%s: a top-level category stored a GST slab row (%d)", stage, gst)
+		}
+		if err := pool.QueryRow(ctx, `
+			select coalesce(allowed_units, '{}'), coalesce(pack_size_specs, '{}')
+			  from taxonomy.category_pack_specs where category_id = $1`, c.ID).Scan(&units, &sizes); err == nil {
+			if len(units) > 0 || len(sizes) > 0 {
+				t.Fatalf("%s: a top-level category stored pack vocabulary %v/%v", stage, units, sizes)
+			}
+		}
+		if c.GSTRateCategoryID != "" || c.GSTRateCategoryName != "" || c.SearchQuery != "" ||
+			len(c.AllowedUnits) > 0 || len(c.PackSizeSpecs) > 0 {
+			t.Fatalf("%s: top-level row came back with leaf fields: %+v", stage, c)
+		}
+	}
+	assertContainer("create", root)
+
+	updated, err := repo.Update(ctx, root.ID, Input{
+		App: "MART", Name: "ZZ Cont Root 2", SortOrder: 9400,
+		GSTRateCategoryID: "gst-mart-packaged", SearchQuery: "zzcont",
+		AllowedUnits: &[]string{"ml"}, PackSizeSpecs: &[]string{"1 L"},
+	}, "test")
+	if err != nil {
+		t.Fatalf("update root: %v", err)
+	}
+	assertContainer("update", updated)
+}
+
+// TestMain removes the fixture rows this package's tests create even when a test fails mid-run
+// (t.Fatalf skips the remaining t.Cleanup calls). The suite may be pointed at the production
+// database via DATABASE_URL, so no fixture may outlive the run.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if pool, err := pgxpool.New(ctx, testenv.DBURL()); err == nil && pool.Ping(ctx) == nil {
+		tx, err := pool.Begin(ctx)
+		if err == nil {
+			_, _ = tx.Exec(ctx, `delete from catalog.products where id like 'zzdel-%' or id like 'zzcnt-%'`)
+			_, _ = tx.Exec(ctx, `delete from tax.category_gst_rates g using taxonomy.categories c
+				where g.category_id = c.id and c.name like 'ZZ %'`)
+			_, _ = tx.Exec(ctx, `delete from taxonomy.categories where name like 'ZZ %'`)
+			_ = tx.Commit(ctx)
+		}
+		pool.Close()
+	}
+	cancel()
+	os.Exit(code)
+}
 
 func TestCategoryLifecycle(t *testing.T) {
 	pool := testenv.Pool(t)
@@ -95,6 +174,14 @@ func TestHomeRailList(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, child.ID)
 	})
 
+	// A curated-but-off root only reaches the rail through the MAIN_APP_HEADER label (0115).
+	header, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rail Header", SortOrder: 9103, HeaderLabels: &[]string{"MAIN_APP_HEADER"}}, "test")
+	if err != nil {
+		t.Fatalf("create header root: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, header.ID)
+	})
 	food, err := repo.Create(ctx, Input{App: "FOOD", Name: "ZZ Rail Food", SortOrder: 9102, ShowOnHomeRail: &yes}, "test")
 	if err != nil {
 		t.Fatalf("create food: %v", err)
@@ -114,8 +201,8 @@ func TestHomeRailList(t *testing.T) {
 			t.Fatalf("rail returned a FOOD row: %+v", c)
 		}
 	}
-	if !seen[root.ID] || !seen[child.ID] {
-		t.Fatalf("rail must include the curated root and child; got %+v", rail)
+	if !seen[root.ID] || !seen[child.ID] || !seen[header.ID] {
+		t.Fatalf("rail must include the curated root, its curated child and the header-labelled root; got %+v", rail)
 	}
 	if seen[food.ID] {
 		t.Fatal("rail must never serve a FOOD row")
@@ -170,6 +257,9 @@ func TestHeaderLabels(t *testing.T) {
 	}
 	if !containsID(rail, mart.ID) {
 		t.Fatal("rail must serve the MAIN_APP_HEADER-labelled row")
+	}
+	if containsID(rail, plain.ID) {
+		t.Fatal("rail must never force an uncurated MART root onto the home rail")
 	}
 
 	martOnly := []string{"MART"}
@@ -467,38 +557,48 @@ func TestCategoryTrashLifecycle(t *testing.T) {
 	}
 }
 
-// TestCategoryPurgeRefusesReferences pins that a trashed subtree still referenced by a listing or a
-// store is never hard-deleted, so "delete forever" cannot orphan a reference.
+// TestCategoryPurgeRefusesReferences pins that a trashed category still referenced by a listing is never
+// hard-deleted, so "delete forever" cannot orphan a reference. The fixture is a standalone leaf under a
+// fresh root (nothing binds to it through the 0192 store guard) that is trashed with the purge semantics
+// — deleted_at + is_active = false — rather than through Delete.
 func TestCategoryPurgeRefusesReferences(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := NewRepo(pool)
 	ctx := context.Background()
 
-	cat, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Purge Ref", SortOrder: 9600, GSTRateCategoryID: "gst-mart-packaged"}, "test")
+	root, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Purge Root", SortOrder: 9700}, "test")
 	if err != nil {
-		t.Fatalf("create: %v", err)
+		t.Fatalf("create root: %v", err)
+	}
+	leaf, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Purge Ref", ParentID: &root.ID,
+		SortOrder: 9701, GSTRateCategoryID: "gst-mart-packaged"}, "test")
+	if err != nil {
+		t.Fatalf("create leaf: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_category_id = $1`, cat.ID)
-		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, cat.ID)
+		// Only this test ever points a product at the fixture leaf, so removing its listings first is
+		// enough to let the fixtures go.
+		_, _ = pool.Exec(ctx, `delete from catalog.products where id like 'zzpurge-%'`)
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = any($1)`,
+			[]string{leaf.ID, root.ID})
 	})
-	if _, err := repo.Delete(ctx, cat.ID, "", "", "test"); err != nil {
-		t.Fatalf("delete: %v", err)
+
+	pid := "zzpurge-" + strings.ToLower(shortID())
+	if _, err := pool.Exec(ctx, `insert into catalog.products
+		 (id, app, category, name, price_paisa, taxonomy_category_id, status)
+		 values ($1, 'MART', 'Test', 'Purge Ref', 100, $2, 'DRAFT')`, pid, leaf.ID); err != nil {
+		t.Fatalf("seed listing: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `update taxonomy.categories
+		 set is_active = false, deleted_at = now(), delete_reason = 'purge reference test'
+		 where id = any($1)`, []string{leaf.ID, root.ID}); err != nil {
+		t.Fatalf("trash fixture: %v", err)
 	}
 
-	var storeID string
-	if err := pool.QueryRow(ctx, `
-		select id from directory.stores where app = 'MART'::app_brand order by id limit 1`).Scan(&storeID); err != nil {
-		t.Skipf("no MART store to reference the category: %v", err)
+	if _, err := repo.PurgeOne(ctx, leaf.ID); !errors.Is(err, ErrStillReferenced) {
+		t.Fatalf("purge with a listing reference err = %v, want ErrStillReferenced", err)
 	}
-	if _, err := pool.Exec(ctx, `update directory.stores set seller_category_id = $1 where id = $2`, cat.ID, storeID); err != nil {
-		t.Fatalf("link store: %v", err)
-	}
-
-	if _, err := repo.PurgeOne(ctx, cat.ID); !errors.Is(err, ErrStillReferenced) {
-		t.Fatalf("purge with a store reference err = %v, want ErrStillReferenced", err)
-	}
-	if _, err := repo.Get(ctx, cat.ID); err != nil {
+	if _, err := repo.Get(ctx, leaf.ID); err != nil {
 		t.Fatalf("a refused purge must leave the trashed row in place: %v", err)
 	}
 }
@@ -739,7 +839,8 @@ func TestCategoryWriteRules(t *testing.T) {
 
 	units := []string{"g", "kg"}
 	sizes := []string{"500 g", "1 kg"}
-	leaf, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Leaf", SortOrder: 9205, GSTRateCategoryID: slab, AllowedUnits: &units, PackSizeSpecs: &sizes}, "test")
+	// Pack vocabulary is leaf-only: it lives on a sub-category, never on a top-level container.
+	leaf, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Leaf", ParentID: &root.ID, SortOrder: 9205, GSTRateCategoryID: slab, AllowedUnits: &units, PackSizeSpecs: &sizes}, "test")
 	if err != nil {
 		t.Fatalf("create leaf: %v", err)
 	}
@@ -779,14 +880,14 @@ func TestCategoryWriteRules(t *testing.T) {
 		h.create(rr, httptest.NewRequest(http.MethodPost, "/categories", strings.NewReader(body)))
 		return rr
 	}
-	deep := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Deep","parentId":%q,"gstRateCategoryId":%q}`, child.ID, slab)
+	deep := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Deep","nameTa":"ஆழ்ந்த","parentId":%q,"gstRateCategoryId":%q}`, child.ID, slab)
 	if rr := post(deep); rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "sub-category cannot be the parent") {
 		t.Fatalf("third level = %d %s, want 400", rr.Code, rr.Body.String())
 	}
 	if _, err := repo.Deactivate(ctx, root.ID, "test"); err != nil {
 		t.Fatalf("deactivate root: %v", err)
 	}
-	inactive := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Under Inactive","parentId":%q,"gstRateCategoryId":%q}`, root.ID, slab)
+	inactive := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Under Inactive","nameTa":"செயலில் இல்லை","parentId":%q,"gstRateCategoryId":%q}`, root.ID, slab)
 	if rr := post(inactive); rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "parent category is inactive") {
 		t.Fatalf("inactive parent = %d %s, want 400", rr.Code, rr.Body.String())
 	}

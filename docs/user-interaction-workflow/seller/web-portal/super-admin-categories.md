@@ -9,6 +9,18 @@ the GST rate master are now two pages with one owner each — categories here, G
 [`super-admin-gst-rates.md`](./super-admin-gst-rates.md). A category never carries a free-form rate; it
 links to a slab from that master.
 
+**Strict two-level taxonomy (invariant).** A **top-level category** (`parent_id IS NULL`) is a
+**container**: it holds identity only — `app`, `name`, `nameTa`, `iconUrl`, `railImageUrl`,
+`sortOrder`, `isActive`, `showOnHomeRail` — plus its sub-categories, and never a GST slab, pack
+specs (`allowedUnits`, `packSizeSpecs`), `searchQuery` or products. A **sub-category**
+(`parent_id IS NOT NULL`) is the only **leaf**: it always belongs to an active top-level root of its
+own app and is the only level that carries `gstRateCategoryId`, `allowedUnits`, `packSizeSpecs`,
+`searchQuery` and seller products. The gateway enforces it on `POST/PUT /categories` (`400`) and
+again in the repo layer (`containerOnly` + a leaf-only pack-spec write, so a payload that bypasses
+the handler still cannot store leaf vocabulary on a container). `internal/catalog` resolves a
+product's category with `t.parent_id is not null`, and the UI never offers a root as a listing
+target.
+
 ## Steps
 
 1. The page loads two reads on open: `GET /admin/categories` (all apps, once — the app-tab counts and
@@ -33,24 +45,30 @@ links to a slab from that master.
    many categories show, labels on/off, live tile-count preview). *Save layout* calls
    `PUT /admin/categories/rail-layout`; the customer app reads it from
    `GET /categories/rail-layout?app=MART` and draws exactly that grid under the Mart hero banner.
-5. **Create — two explicit levels.** *New category* opens the sheet with a segmented level switch:
-   **Top-Level Category** (the default — `+ New category` always opens here) and **Sub-Category**
-   (also opened by a parent row's **+ Sub**, which preselects that parent and numbers the new row
-   after its existing siblings). A **top-level** form shows **App**, **Identity** (Name,
-   **Name (Tamil)**, Icon URL, the 1:1 **Rail image**, Sort order, Vendor search query),
-   **Tax & specs**, **Visibility**, and the inline builder. Its leaf fields — GST rate, Allowed
-   units, Pack size specs, Vendor search query — are shown **only while the sub-category list is
-   empty**: once one child row exists the category is a container and that vocabulary belongs to
-   its children (a container save omits both fields, so a childless leaf's stored lists survive).
-   A **sub-category** form shows **App** + **Parent category** (active top-level roots of that app
-   only; the row's own stored parent stays selectable and is flagged if it is now inactive or
-   nested), Name, **Name (Tamil)**, GST rate, Allowed units, Pack size specs, Vendor search query,
-   Sort order and **Active** — no icon, rail image, rail switch or builder. Save calls
+5. **Create — two explicit levels, two disjoint fieldsets.** *New category* opens the sheet with a
+   segmented level switch: **Top-Level Category** (the default — `+ New category` always opens
+   here) and **Sub-Category**. A parent row's **+ Sub** opens the sub-category mode **locked**: the
+   App and Parent are preselected, both selects are disabled and the level switch is replaced by a
+   "Sub-category under <parent>" badge, so the row it came from cannot drift.
+   The **top-level** form shows only **App**, **Name (English)**, **Name (Tamil)** (required),
+   **Icon URL**, the 1:1 **Rail image** (Mart/Pharma), **Sort order**, **Active**, **Show on Home
+   Rail** (Mart/Pharma) and the inline **Sub-Categories** builder — never GST rate, Allowed units,
+   Pack size specs, Vendor search query or a nested builder. At least **one sub-category is
+   required** so no product-less root is stranded without a leaf; Save blocks with a toast
+   otherwise and `POST /categories` returns `400` when `subCategories` is missing or empty. The
+   payload a top-level save builds carries identity + `subCategories` only (no `gstRateCategoryId`,
+   `allowedUnits`, `packSizeSpecs` or `searchQuery` key).
+   A **sub-category** form shows only **App** + **Parent category** (strictly the active top-level
+   roots of that app — `parentId === null && isActive`; a nested row is never offered), Name,
+   **Name (Tamil)** (required), **GST rate** (required, fixed to 5% on FOOD), **Allowed units**,
+   **Pack size specs**, **Vendor search query**, **Sort order** and **Active** — no Show on Home
+   Rail, no Rail image, no nested builder. Save calls
    `POST /categories`: a top-level save sends `parentId: ""` plus `subCategories`, a sub-category
    save sends its `parentId` and **no** `subCategories` key, so creating or editing a child never
-   rewrites the parent's own fields or its other children. Names are unique among siblings
-   (case- and space-insensitive) under one `(app, parent)` — checked in the sheet before the round
-   trip and enforced by the gateway (`409 duplicate_name`). The Tamil name field validates with
+   rewrites the parent's own fields or its other children. Sibling names are unique
+   (case- and space-insensitive, `lower(btrim(name))`) under one `(app, parent_id)` — checked in
+   the sheet before the round trip and enforced by the gateway on create **and** update
+   (`409 duplicate_name`). The Tamil name field validates with
    `tamilFieldError` (`src/lib/tamil.ts`) —
    Tamil letters, digits and light punctuation only, blank = untranslated — and a filled value is sent
    as `nameTa`; a non-Tamil character blocks Save with a toast before any request is made. The
@@ -58,8 +76,9 @@ links to a slab from that master.
    `requiredTamilError`). The gateway
    re-validates (`internal/platform/locale.IsTamilText`) and returns `400` if bypassed. Category
    descriptions were removed in `0140` — the sheet has no English or Tamil description field.
-6. **GST pick (mandatory, Option B):** the parent picks one slab, and **every inline sub-category row
-   picks its own slab in the same sheet**. A save is blocked while any row is unpicked. A **Main app
+6. **GST pick (mandatory, sub-category only):** a top-level container never has a slab; **every
+   inline sub-category row picks its own slab in the parent's sheet**, and a standalone
+   sub-category form picks one too. A save is blocked while any sub-category row is unpicked. A **Main app
    header** pool shows the combined active Mart + Pharma slab list for the parent and for each
    sub-category row (no Food slabs; `MAIN_APP_HEADER`-sector slabs are not offered). FOOD is
    pinned: the select is a read-only 5% display and the server rejects any other slab for a FOOD row.
@@ -81,14 +100,18 @@ links to a slab from that master.
    taxonomy.categories.is_active …`), and refuses a supplied child `id` that lives under another
    parent (`ErrChildInUse`), so a payload can never move or overwrite a sibling's row.
 
-   **Tree rules the repo enforces (`internal/categories/repo.go`).** Depth stops at two levels: a
-   parent must be a top-level row (`parent_id is null`), active and not in the trash — exactly the
-   rows the sheet's parent picker offers. Sibling names are unique within `(app, parent_id)` on
-   `lower(btrim(name))`, soft-deleted rows excluded; that covers the inline child set as well as a
-   standalone sub-category save. A GST slab must belong to the row's own sector — or, for
-   `MAIN_APP_HEADER`, to MART or PHARMA (`ErrGSTRateSector`, `400`). Turning a category that already
-   holds listings into a container is allowed but warned about in the sheet: those listings keep it,
-   no new listing can be filed under it.
+   **Tree rules the handler + repo enforce (`internal/categories/handler.go`, `repo.go`).** Depth
+   stops at two levels: a sub-category's parent must exist, be **active**, be in the **same app**
+   and be a top-level row (`parent.ParentID == nil`); a third level is refused with `400` ("a
+   sub-category cannot be the parent"). A top-level payload may not carry `gstRateCategoryId`,
+   `allowedUnits`, `packSizeSpecs` or `searchQuery` (`400`), and the repo drops them anyway
+   (`containerOnly`), so no write path can give a root leaf data. A sub-category payload may not nest
+   `subCategories` (`400`) and must name a GST slab on create; the repo runs `cleanPackVocab` on its
+   pack vocabulary. Sibling names are unique within `(app, parent_id)` on `lower(btrim(name))`,
+   soft-deleted rows excluded, on create **and** update. A GST slab must belong to the row's own
+   sector — or, for `MAIN_APP_HEADER`, to MART or PHARMA (`ErrGSTRateSector`, `400`). An inline
+   child `id` is accepted only when it is new or already belongs to `(app, parentId)`, so an inline
+   upsert cannot re-parent an unrelated category (`ErrChildInUse`).
 
    **Facet tags (per sub-category).** A sub-category row (in either view) shows a **Tags** action that
    opens the facet manager (`AttributeManagerSheet`, `app/admin/super/categories/attribute-manager.tsx`).
@@ -204,10 +227,14 @@ links to a slab from that master.
 - `tagging` — the sub-category whose facet groups are open in `AttributeManagerSheet` (its own
   local draft groups/options; saved in one replace-all call).
 - `rateCategories` — the slab pick-list (`useGSTRateCategories`, shared with the GST rates page).
-- Sheet form state — `formMode` (`root` | `sub`, fixed by the row while editing), `formApp`,
-  `formParentId` (`""` = top-level), GST pick, **Show on Home Rail**, name, Tamil name,
-  icon/rail image, search query, sort, Active, allowed units / pack specs, and the
-  `subCategories` rows (name + Tamil name + GST pick + units + sizes + **`isActive`** each).
+- Sheet form state — `formMode` (`root` | `sub`, fixed by the row while editing),
+  `formParentLocked` (true when opened from **+ Sub**: App + Parent are pinned), `formApp`,
+  `formParentId` (`""` = top-level), name, Tamil name, sort, Active, icon/rail image, **Show on Home
+  Rail**, and the `subCategories` rows (name + Tamil name + GST pick + units + sizes +
+  **`isActive`** each). The leaf state (GST pick, allowed units, pack specs, vendor search query) is
+  only read and sent in sub-category mode; a top-level save leaves it alone.
+- `parentOptions` — derived, not state: `rows.filter(r => r.app === formApp && r.parentId === null &&
+  r.isActive)`.
 - No client-side category cache; each save refetches the taxonomy read.
 
 ## Data path
@@ -221,7 +248,9 @@ links to a slab from that master.
 - `createCategory()` / `updateCategory()` → `POST /categories` / `PUT /categories/{id}` →
   `taxonomy.categories` + `taxonomy.category_headers` + `tax.category_gst_rates` (+ child rows) in one
   transaction (SUPER_ADMIN; audit-logged). `gst_rate_pct` is copied from the picked slab; the handler
-  rejects a missing pick, an inactive slab, an unknown slab and any non-5% slab on FOOD.
+  rejects a missing pick, an inactive slab, an unknown slab and any non-5% slab on FOOD, refuses
+  leaf fields on a top-level row, refuses a childless top-level create and a nested sub-category,
+  and answers `409` for a duplicate sibling name.
 - `deleteCategory(id, moveTo?, reason?)` → `DELETE /categories/{id}?moveTo=&reason=` → one transaction:
   the subtree's listings are re-linked to the destination's active leaf
   (`catalog.products.taxonomy_category_id` + `category`), then the node and every descendant get
@@ -241,7 +270,9 @@ links to a slab from that master.
   any) is also active (unbounded, Mart + Pharma combined, any tree level; header-only children
   excluded).
 - Product link → `catalog.products.taxonomy_category_id` → `taxonomy.categories(id)`; the gateway
-  validates an active leaf of the store's app and enriches `catalog.products.search_tokens`.
+  validates an **active sub-category** of the store's app (`parent_id is not null` plus no active
+  child) and enriches `catalog.products.search_tokens`. A top-level category is never a product
+  target, even while it has zero active children.
 - Checkout rate → `tax.category_gst_rates` by `taxonomy_category_id` (FOOD pinned to 5%) — see
   `docs/architecture/db-schema.md` §12.43.
 
@@ -255,6 +286,12 @@ links to a slab from that master.
   when a permanent delete is refused because a listing, store or menu still references the subtree.
 - **GST errors:** `400` when the pick is missing, the slab is inactive/unknown, or a FOOD row is given
   a non-5% slab. The portal blocks an unpicked row before sending.
+- **Level errors (`400`):** a top-level payload with `gstRateCategoryId`, `allowedUnits`,
+  `packSizeSpecs` or `searchQuery`; a top-level create with no sub-category (explicit
+  "a top-level category needs at least one sub-category"); a sub-category with nested
+  `subCategories`; a missing/blank/non-Tamil `nameTa` at either level; a parent that is missing,
+  inactive, in another app or not top-level (third level).
+- **Sibling name clash:** `409 duplicate_name` on create and update; the sheet checks it first.
 - **Sub-category errors:** `400` for a blank child name, a child with no Tamil name, non-Tamil (or
   over-length) Tamil copy, or a child with no GST pick. The portal blocks an empty/non-Tamil Tamil
   name and an unpicked GST row before sending.
@@ -277,8 +314,11 @@ links to a slab from that master.
 - Inline sub-category rows are created but cannot be reordered independently of the parent's sort.
 - The flat **All sub-categories** view pages 25 at a time client-side; `GET /admin/categories` itself
   is still unpaginated (fine at today's ~600 rows, not at 10k).
-- Re-parenting is limited to "category" ↔ "sub-category" moves through the Parent picker; there is no
-  drag-and-drop tree editor.
+- Re-parenting is limited to a sub-category moving between top-level roots through the Parent picker
+  (or level switches on a legacy row); there is no drag-and-drop tree editor.
+- `0139`/`0140` seeded every FOOD root with exactly one leaf, and no live top-level row is childless.
+  The product link already rejects a root, so no migration constraint was added: a leftover root's
+  GST row is inert once nothing lists against it.
 
 ## Linked docs
 

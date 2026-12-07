@@ -89,21 +89,33 @@ func TestHomeRailIsUnbounded(t *testing.T) {
 // purpose — it is valid now (TestHomeRailList proves the tree level reaches the rail).
 func TestCreateValidation(t *testing.T) {
 	h := NewHandler(NewRepo(nil))
+	// A complete, valid top-level container body: identity + one leaf child. Each case below breaks
+	// exactly one rule so the 400 can only come from that rule.
+	root := func(extra string) string {
+		return `{"app":"MART","name":"X","nameTa":"எக்ஸ்","subCategories":[{"name":"Y","nameTa":"ஒய்","gstRateCategoryId":"gst-mart-packaged"}]` + extra + `}`
+	}
 	for _, tt := range []struct{ name, body string }{
-		{"unknown app", `{"app":"GROCERY","name":"X","gstRateCategoryId":"gst-mart-packaged"}`},
-		{"empty name", `{"app":"MART","name":"   ","gstRateCategoryId":"gst-mart-packaged"}`},
-		{"name too long", `{"app":"MART","name":"` + strings.Repeat("a", 121) + `","gstRateCategoryId":"gst-mart-packaged"}`},
-		{"bad id", `{"app":"MART","name":"X","id":"bad id!","gstRateCategoryId":"gst-mart-packaged"}`},
+		{"unknown app", `{"app":"GROCERY","name":"X","nameTa":"எக்ஸ்"}`},
+		{"empty name", `{"app":"MART","name":"   ","nameTa":"எக்ஸ்"}`},
+		{"name too long", `{"app":"MART","name":"` + strings.Repeat("a", 121) + `","nameTa":"எக்ஸ்"}`},
+		{"bad id", root(`,"id":"bad id!"`)},
 		{"body not json", `{`},
-		{"food rail", `{"app":"FOOD","name":"X","showOnHomeRail":true}`},
-		{"missing gst", `{"app":"MART","name":"X"}`},
-		{"missing sub gst", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","subCategories":[{"name":"Y","nameTa":"ஒய்"}]}`},
-		{"missing sub tamil name", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","subCategories":[{"name":"Y","gstRateCategoryId":"gst-mart-packaged"}]}`},
-		{"tamil name latin", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","nameTa":"Milk"}`},
-		{"tamil name too long", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","nameTa":"` + strings.Repeat("ண", 121) + `"}`},
-		{"unknown header", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","headerLabels":["BANNER"]}`},
-		{"foreign app header", `{"app":"MART","name":"X","gstRateCategoryId":"gst-mart-packaged","headerLabels":["PHARMA"]}`},
-		{"food main header", `{"app":"FOOD","name":"X","headerLabels":["MAIN_APP_HEADER"]}`},
+		{"missing tamil name", `{"app":"MART","name":"X","subCategories":[{"name":"Y","nameTa":"ஒய்","gstRateCategoryId":"gst-mart-packaged"}]}`},
+		{"blank tamil name", `{"app":"MART","name":"X","nameTa":"   "}`},
+		{"root without subcategories", `{"app":"MART","name":"X","nameTa":"எக்ஸ்"}`},
+		{"root with zero subcategories", `{"app":"MART","name":"X","nameTa":"எக்ஸ்","subCategories":[]}`},
+		{"root with gst", root(`,"gstRateCategoryId":"gst-mart-packaged"`)},
+		{"root with search query", root(`,"searchQuery":"android"`)},
+		{"root with pack units", root(`,"allowedUnits":["kg"]`)},
+		{"root with pack sizes", root(`,"packSizeSpecs":["1 kg"]`)},
+		{"food rail", `{"app":"FOOD","name":"X","nameTa":"எக்ஸ்","showOnHomeRail":true,"subCategories":[{"name":"Y","nameTa":"ஒய்"}]}`},
+		{"missing sub gst", `{"app":"MART","name":"X","nameTa":"எக்ஸ்","subCategories":[{"name":"Y","nameTa":"ஒய்"}]}`},
+		{"missing sub tamil name", `{"app":"MART","name":"X","nameTa":"எக்ஸ்","subCategories":[{"name":"Y","gstRateCategoryId":"gst-mart-packaged"}]}`},
+		{"tamil name latin", `{"app":"MART","name":"X","nameTa":"Milk","subCategories":[{"name":"Y","nameTa":"ஒய்","gstRateCategoryId":"gst-mart-packaged"}]}`},
+		{"tamil name too long", `{"app":"MART","name":"X","nameTa":"` + strings.Repeat("ண", 121) + `","subCategories":[{"name":"Y","nameTa":"ஒய்","gstRateCategoryId":"gst-mart-packaged"}]}`},
+		{"unknown header", root(`,"headerLabels":["BANNER"]`)},
+		{"foreign app header", root(`,"headerLabels":["PHARMA"]`)},
+		{"food main header", `{"app":"FOOD","name":"X","nameTa":"எக்ஸ்","headerLabels":["MAIN_APP_HEADER"],"subCategories":[{"name":"Y","nameTa":"ஒய்"}]}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/categories", strings.NewReader(tt.body))
@@ -113,6 +125,71 @@ func TestCreateValidation(t *testing.T) {
 				t.Fatalf("POST /categories body=%q → status %d, want 400", tt.body, rr.Code)
 			}
 		})
+	}
+}
+
+// TestLevelValidation pins the strict two-level taxonomy split: a top-level row is a CONTAINER
+// (identity + children only) and a sub-category is the only level that carries a GST slab and pack
+// vocabulary.
+func TestLevelValidation(t *testing.T) {
+	units := []string{"kg"}
+	sizes := []string{"1 kg"}
+	one := []SubCategoryInput{{Name: "Leaf", App: "MART", NameTA: "இலை", GSTRateCategoryID: "gst-mart-packaged"}}
+	none := []SubCategoryInput{}
+	for _, tt := range []struct {
+		name            string
+		in              Input
+		requireChildren bool
+		want            string
+	}{
+		{"valid container", Input{App: "MART", SubCategories: &one}, true, ""},
+		{"container without children", Input{App: "MART"}, true, "a top-level category needs at least one sub-category"},
+		{"container with zero children", Input{App: "MART", SubCategories: &none}, true, "a top-level category needs at least one sub-category"},
+		{"container gst", Input{App: "MART", GSTRateCategoryID: "gst-mart-packaged", SubCategories: &one}, true, "a top-level category cannot carry a GST rate"},
+		{"container search", Input{App: "MART", SearchQuery: "android", SubCategories: &one}, true, "a top-level category cannot carry a vendor search query"},
+		{"container units", Input{App: "MART", AllowedUnits: &units, SubCategories: &one}, true, "a top-level category cannot carry pack units or sizes"},
+		{"container sizes", Input{App: "MART", PackSizeSpecs: &sizes, SubCategories: &one}, true, "a top-level category cannot carry pack units or sizes"},
+		{"update keeps children", Input{App: "MART"}, false, ""},
+		{"update may not empty children", Input{App: "MART", SubCategories: &none}, false, "a top-level category needs at least one sub-category"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := topLevelError(&tt.in, tt.requireChildren); got != tt.want {
+				t.Fatalf("topLevelError(%+v) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name       string
+		in         Input
+		requireGST bool
+		want       string
+	}{
+		{"valid leaf", Input{App: "MART", GSTRateCategoryID: "gst-mart-packaged"}, true, ""},
+		{"leaf without gst", Input{App: "MART"}, true, "a GST rate category is required"},
+		{"leaf food exempt", Input{App: "FOOD"}, true, ""},
+		{"leaf update without gst", Input{App: "MART"}, false, ""},
+		{"leaf cannot nest", Input{App: "MART", GSTRateCategoryID: "gst-mart-packaged", SubCategories: &one}, true, "a sub-category cannot contain sub-categories"},
+		{"leaf cannot nest empty", Input{App: "MART", GSTRateCategoryID: "gst-mart-packaged", SubCategories: &none}, false, "a sub-category cannot contain sub-categories"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := subLevelError(&tt.in, tt.requireGST); got != tt.want {
+				t.Fatalf("subLevelError(%+v) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTamilNameRequired(t *testing.T) {
+	for _, tt := range []struct{ value, want string }{
+		{"", "a Tamil name is required"},
+		{"   ", "a Tamil name is required"},
+		{"Milk", "Tamil name accepts Tamil letters only"},
+		{"பால்", ""},
+	} {
+		if got := tamilNameError(tt.value); got != tt.want {
+			t.Fatalf("tamilNameError(%q) = %q, want %q", tt.value, got, tt.want)
+		}
 	}
 }
 

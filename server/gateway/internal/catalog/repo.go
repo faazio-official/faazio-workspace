@@ -1385,9 +1385,11 @@ type taxonomyLeafInfo struct {
 	PackSizeSpecs []string
 }
 
-// taxonomyLeaf resolves an active leaf category for the app. A top-level/non-leaf id is rejected:
-// products must attach to a drill-in leaf. The parent (root) columns come from
-// taxonomy.categories.parent_id — derived server-side, never trusted from the client.
+// taxonomyLeaf resolves an active LEAF category for the app. A top-level (container) id is rejected
+// outright — parent_id is not null is a hard requirement, not just "has no active children" — so a
+// root is never a product target even while it temporarily has zero active children. The parent
+// (root) columns come from taxonomy.categories.parent_id — derived server-side, never trusted from
+// the client.
 func (r *Repo) taxonomyLeaf(ctx context.Context, q pgxQuerier, app, id string) (taxonomyLeafInfo, error) {
 	var info taxonomyLeafInfo
 	err := q.QueryRow(ctx, `
@@ -1402,6 +1404,7 @@ func (r *Repo) taxonomyLeaf(ctx context.Context, q pgxQuerier, app, id string) (
 		  from taxonomy.categories t
 		  left join taxonomy.categories p on p.id = t.parent_id
 		 where t.id = $1 and t.app::text = $2 and t.is_active
+		   and t.parent_id is not null
 		   and not exists (
 		     select 1 from taxonomy.categories c where c.parent_id = t.id and c.is_active
 		   )`, id, app).

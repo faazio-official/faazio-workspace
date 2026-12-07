@@ -229,6 +229,8 @@ export function CategoriesPage() {
   const { items: gstRates, loading: gstLoading, error: gstError } = useGSTRateCategories();
 
   const [formMode, setFormMode] = useState<SheetMode>("root");
+  // True only when the sheet was opened from a parent row's "+ Sub": the level and parent are pinned.
+  const [formParentLocked, setFormParentLocked] = useState(false);
   const [formApp, setFormApp] = useState<CategoryApp>("MART");
   const [formParentId, setFormParentId] = useState("");
   const [formName, setFormName] = useState("");
@@ -333,6 +335,7 @@ export function CategoriesPage() {
 
   function resetForm() {
     setFormMode("root");
+    setFormParentLocked(false);
     setFormApp("MART");
     setFormParentId("");
     setFormName("");
@@ -359,6 +362,7 @@ export function CategoriesPage() {
     const app: CategoryApp = isCategoryApp(row.app) ? row.app : "MART";
     const isChild = row.parentId !== null;
     setFormMode(isChild ? "sub" : "root");
+    setFormParentLocked(false);
     setFormApp(app);
     setFormParentId(row.parentId ?? "");
     setFormName(row.name);
@@ -409,6 +413,7 @@ export function CategoriesPage() {
     const existingSiblings = rows.filter((r) => r.parentId === parent.id).length;
     resetForm();
     setFormMode("sub");
+    setFormParentLocked(true);
     setFormApp(app);
     setFormParentId(parent.id);
     // Lands after the siblings that already exist, matching how the drill-in orders them.
@@ -475,9 +480,24 @@ export function CategoriesPage() {
       toast.error("Food categories cannot be on the home rail.");
       return;
     }
-    if (formApp !== "FOOD" && !formGstId) {
+    // GST is a leaf attribute: only a sub-category carries a slab.
+    if (isSubMode && formApp !== "FOOD" && !formGstId) {
       toast.error("Pick a GST rate for this category.");
       return;
+    }
+    // A top-level category is a container, not a product target: it always needs a leaf. Create
+    // always requires one; an edit cannot strand the root by removing the children it already has.
+    if (!isSubMode && formSubs.length === 0) {
+      const existingChildren = editing
+        ? rows.filter((r) => r.parentId === editing.id).length
+        : 0;
+      if (!editing || existingChildren > 0) {
+        toast.error("Add at least one sub-category.", {
+          description:
+            "A top-level category only holds identity and its leaves — products are filed under a sub-category.",
+        });
+        return;
+      }
     }
     // Names are unique among siblings (lower-cased) under the same app and parent — the same rule
     // the gateway enforces, checked here so the operator sees it before the round trip.
@@ -556,8 +576,8 @@ export function CategoriesPage() {
           : keepsSharedHeader
             ? [formApp, "MAIN_APP_HEADER"]
             : [formApp];
-    // Only a standalone leaf stores the pack vocabulary; a container collects it per sub-category.
-    const storesLeafSpecs = isSubMode || formSubs.length === 0;
+    // Identity + children at the top level; the leaf fields (GST, pack vocabulary, vendor search
+    // query) exist only on a sub-category. A container never carries them.
     const input: CategoryInput = {
       app: formApp,
       name: formName.trim(),
@@ -568,8 +588,8 @@ export function CategoriesPage() {
       showOnHomeRail: headerLabels.includes("MAIN_APP_HEADER"),
       // Always sent: "" is the explicit "top-level category" pick of a root-mode save.
       parentId: isSubMode ? formParentId : "",
-      ...(formApp !== "FOOD" ? { gstRateCategoryId: formGstId } : {}),
-      ...(storesLeafSpecs
+      ...(isSubMode && formApp !== "FOOD" ? { gstRateCategoryId: formGstId } : {}),
+      ...(isSubMode
         ? { allowedUnits: splitPackList(formUnits), packSizeSpecs: splitPackList(formSizes) }
         : {}),
       // A sub-category save never carries a child set: it must not rewrite the parent's other rows.
@@ -577,7 +597,7 @@ export function CategoriesPage() {
       ...(!isSubMode && formIconUrl.trim() ? { iconUrl: formIconUrl.trim() } : {}),
       // Always sent in root mode: "" clears the tile back to the icon fallback.
       ...(isSubMode ? {} : { railImageUrl: formRailImageUrl.trim() }),
-      ...(formSearchQuery.trim() ? { searchQuery: formSearchQuery.trim() } : {}),
+      ...(isSubMode && formSearchQuery.trim() ? { searchQuery: formSearchQuery.trim() } : {}),
     };
     setBusy(true);
     try {
@@ -848,30 +868,16 @@ export function CategoriesPage() {
 
   const isSubMode = formMode === "sub";
   const parentRow = formParentId ? rows.find((rr) => rr.id === formParentId) : undefined;
-  const siblingCount = (parentId: string | null) =>
-    rows.filter((rr) => rr.parentId === parentId).length;
 
-  // Parents: active top-level roots of the selected app only. The taxonomy is a strict two-level
-  // tree, so a sub-category is never offered as a parent. A row's own stored parent stays selectable
-  // (flagged) so an edit can never blank the pick and silently detach the child.
-  const parentOptions = useMemo(() => {
-    const options = rows.filter((rr) => rr.app === formApp && rr.parentId === null && rr.isActive);
-    const current = formParentId ? rows.find((rr) => rr.id === formParentId) : undefined;
-    if (current && !options.some((o) => o.id === current.id)) options.push(current);
-    return options.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
-  }, [rows, formApp, formParentId]);
-
-  // Turning a category that already holds listings into a container is legal but narrows it for
-  // sellers: the existing listings keep it, no new listing can. Warn, never block.
-  const containerListings = isSubMode ? (parentRow?.productCount ?? 0) : (editing?.productCount ?? 0);
-  const becomesContainer =
-    containerListings > 0 &&
-    (isSubMode
-      ? Boolean(parentRow && siblingCount(parentRow.id) === 0)
-      : Boolean(editing && formSubs.length > 0 && siblingCount(editing.id) === 0));
-  const containerNotice = becomesContainer
-    ? `${containerListings} listing(s) use this category directly. Adding a sub-category turns it into a container: those listings keep it, but no new listing can be filed under it.`
-    : "";
+  // Parents: ACTIVE top-level roots of the selected app only. The taxonomy is strict two levels, so a
+  // sub-category is never offered as a parent and a third level cannot be created here.
+  const parentOptions = useMemo(
+    () =>
+      rows
+        .filter((rr) => rr.app === formApp && rr.parentId === null && rr.isActive)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    [rows, formApp],
+  );
 
   const appSelectOptions = useMemo(() => {
     const options: CategoryApp[] = ["MART", "FOOD", "PHARMA"];
@@ -1473,12 +1479,12 @@ export function CategoriesPage() {
             </SheetTitle>
             <SheetDescription>
               {isSubMode
-                ? "A sub-category sits under one top-level category and carries its own GST rate, Tamil name and pack vocabulary."
-                : "A top-level category for one app. Add sub-categories and it becomes a container; leave it empty and it is a standalone leaf sellers can list against."}
+                ? "A sub-category sits under one top-level category and carries its own GST rate, Tamil name and pack vocabulary. It is the only level sellers can list products against."
+                : "A top-level category for one app is a container: it holds identity and its sub-categories, never a GST rate, pack vocabulary or products. Add at least one sub-category."}
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-5 px-4 pb-6">
-            {editing ? (
+            {editing || formParentLocked ? (
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <span className="rounded-full border border-border px-2 py-0.5">
                   {isSubMode ? "Sub-category" : "Top-level category"}
@@ -1526,7 +1532,11 @@ export function CategoriesPage() {
               <div className={cn("grid gap-3", isSubMode && "sm:grid-cols-2")}>
                 <div className="space-y-1.5">
                   <Label>App</Label>
-                  <Select value={formApp} onValueChange={(v) => changeApp(v as CategoryApp)}>
+                  <Select
+                    value={formApp}
+                    onValueChange={(v) => changeApp(v as CategoryApp)}
+                    disabled={formParentLocked}
+                  >
                     <SelectTrigger aria-label="App">
                       <SelectValue />
                     </SelectTrigger>
@@ -1545,7 +1555,7 @@ export function CategoriesPage() {
                     <Select
                       value={formParentId}
                       onValueChange={setFormParentId}
-                      disabled={parentOptions.length === 0}
+                      disabled={formParentLocked || parentOptions.length === 0}
                     >
                       <SelectTrigger aria-label="Parent category">
                         <SelectValue
@@ -1560,11 +1570,6 @@ export function CategoriesPage() {
                         {parentOptions.map((r) => (
                           <SelectItem key={r.id} value={r.id}>
                             {r.name}
-                            {r.parentId === null
-                              ? r.isActive
-                                ? ""
-                                : " · inactive"
-                              : " · sub-category"}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1635,7 +1640,7 @@ export function CategoriesPage() {
                   onBusyChange={setRailImageBusy}
                 />
               )}
-              {isSubMode || formSubs.length === 0 ? (
+              {isSubMode ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="category-search">Vendor search query</Label>
                   <Input
@@ -1648,9 +1653,8 @@ export function CategoriesPage() {
               ) : null}
             </section>
 
-            {/* 3 — Tax & specs (leaf only: a container collects these per sub-category) */}
-            {isSubMode || formSubs.length === 0 ? (
-              <>
+            {/* 3 — Tax & specs (sub-category only: a container never carries a leaf's slab or packs) */}
+            {isSubMode ? (
               <section aria-labelledby="cat-section-tax" className="space-y-3">
                 <h3
                   id="cat-section-tax"
@@ -1719,8 +1723,7 @@ export function CategoriesPage() {
                     </p>
                   </div>
                 </div>
-                </section>
-              </>
+              </section>
             ) : null}
 
             {/* 4 — Visibility */}
@@ -1760,16 +1763,11 @@ export function CategoriesPage() {
                   />
                 </div>
               )}
-              {becomesContainer ? (
-                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
-                  {containerNotice}
-                </p>
-              ) : null}
             </section>
 
             {/* 5 — Inline sub-categories (top-level container only) */}
             {isSubMode ? null : (
-            <section aria-labelledby="cat-section-children" className="space-y-2">
+              <section aria-labelledby="cat-section-children" className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <h3
@@ -1779,8 +1777,8 @@ export function CategoriesPage() {
                     Sub-categories
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
-                    Each appears inside this category&apos;s drill-in. Name, Tamil name and GST
-                    rate are mandatory.
+                    Each appears inside this category&apos;s drill-in and is the only thing a
+                    seller can file a listing under. Name, Tamil name and GST rate are mandatory.
                     {formApp === "MAIN_APP_HEADER"
                       ? " Main app header combines Mart + Pharma GST slabs."
                       : ""}
@@ -1792,7 +1790,8 @@ export function CategoriesPage() {
               </div>
               {formSubs.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border px-3 py-3 text-[12px] text-muted-foreground">
-                  No sub-categories yet.
+                  No sub-categories yet — a top-level category needs at least one leaf for sellers to
+                  list against.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -1900,7 +1899,7 @@ export function CategoriesPage() {
                   })}
                 </div>
               )}
-            </section>
+              </section>
             )}
 
             <div className="flex justify-end gap-2 border-t border-border pt-4">

@@ -769,7 +769,7 @@ export function ProductFormView({
           <p className="px-1 py-3 text-[12px] text-muted-foreground">
             {boundCategoryId
               ? `${boundCategoryName || "Your assigned category"} has no sub-category yet. Ask an admin to add one.`
-              : `No categories are configured for ${sectorLabel(sector)} yet. Ask an admin to add one.`}
+              : `No sub-categories are configured for ${sectorLabel(sector)} yet. Ask an admin to add one.`}
           </p>
         ) : (
           <>
@@ -785,7 +785,7 @@ export function ProductFormView({
             </div>
             {filteredLeaves.length === 0 ? (
               <p className="px-1 py-3 text-[12px] text-muted-foreground">
-                No categories match “{taxQuery.trim()}”.
+                No sub-categories match “{taxQuery.trim()}”.
               </p>
             ) : (
               filteredLeaves.map((c) => (
@@ -814,9 +814,11 @@ function NewProduct() {
   const { sellerId, stores, activeStore, loading } = useSellerScope();
   const sector: Sector = activeStore?.sector ?? "MART";
   const tree = useCategoryTree(sector);
+  // Selectable listings are sub-categories only (strict two-level taxonomy): a top-level root is a
+  // container. A row that itself has children is a legacy level-3 node and is never offered.
   const leaves = useMemo(() => {
     const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
-    return tree.filter((c) => !parents.has(c.id));
+    return tree.filter((c) => c.parentId !== null && !parents.has(c.id));
   }, [tree]);
   const taxonomyParentName = (id: string | null) =>
     id ? tree.find((c) => c.id === id)?.name ?? "" : "";

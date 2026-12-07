@@ -89,12 +89,15 @@ export function ProductReviewDialog({
   const prevRows = useRef<PackRowValue[]>([]);
 
   const tree = useCategoryTree((base?.sector ?? "MART") as Sector);
-  const leaves = useMemo(() => {
-    const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
-    return tree.filter((c) => !parents.has(c.id));
-  }, [tree]);
+  // Products attach to a sub-category only (strict two-level taxonomy): a top-level root is a
+  // container, never a selectable listing target even while it temporarily has no active child.
+  const leaves = useMemo(() => tree.filter((c) => c.parentId !== null), [tree]);
   const parentName = (id: string | null) => (id ? (tree.find((c) => c.id === id)?.name ?? "") : "");
-  const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
+  // Derived from the pick, so the unit chips and pack sizes below re-render with the new leaf.
+  const selectedLeaf = useMemo(
+    () => leaves.find((c) => c.id === taxonomyCategoryId),
+    [leaves, taxonomyCategoryId],
+  );
 
   useEffect(() => {
     if (!productId) return;

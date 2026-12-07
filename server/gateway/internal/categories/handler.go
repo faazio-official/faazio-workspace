@@ -162,21 +162,18 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.ID = strings.TrimSpace(req.ID)
 	req.NameTA = strings.TrimSpace(req.NameTA)
+	req.ParentID = readParentID(req.ParentID)
 	req.HeaderLabels = normalizeHeaderLabels(req.HeaderLabels)
 	if !validApp(req.App) || req.Name == "" || len(req.Name) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app and name are required")
 		return
 	}
-	if !validTamil(req.NameTA, 120) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil name accepts Tamil letters only")
+	if msg := tamilNameError(req.NameTA); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if req.ID != "" && !validID(req.ID) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "id must be a short slug")
-		return
-	}
-	if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if msg := headerLabelError(req.App, req.HeaderLabels); msg != "" {
@@ -187,9 +184,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
-	if msg := gstError(req.App, req.GSTRateCategoryID); msg != "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
-		return
+	// Strict two-level taxonomy: a top-level row is a container (identity + children only) and a
+	// sub-category is the only leaf level that may carry a GST slab, pack vocabulary and products.
+	if req.ParentID == nil {
+		if msg := topLevelError(&req, true); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+	} else {
+		if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+		if msg := subLevelError(&req, true); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
 	}
 	if msg := subCategoryError(req.App, req.SubCategories); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
@@ -224,21 +234,18 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	req.App = strings.ToUpper(strings.TrimSpace(req.App))
 	req.Name = strings.TrimSpace(req.Name)
 	req.NameTA = strings.TrimSpace(req.NameTA)
+	req.ParentID = readParentID(req.ParentID)
 	req.HeaderLabels = normalizeHeaderLabels(req.HeaderLabels)
 	if !validApp(req.App) || req.Name == "" || len(req.Name) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app and name are required")
 		return
 	}
-	if !validTamil(req.NameTA, 120) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil name accepts Tamil letters only")
+	if msg := tamilNameError(req.NameTA); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if req.ParentID != nil && *req.ParentID == id {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a category cannot be its own parent")
-		return
-	}
-	if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if msg := headerLabelError(req.App, req.HeaderLabels); msg != "" {
@@ -249,8 +256,38 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
-	// On update a blank GST pick means "unchanged" (the repo keeps the existing link); no validation
-	// error. A present pick must nevertheless be a real slab, which the repo enforces.
+	// The tree level decides which fields are legal. A nil parentId means "unchanged", so the stored
+	// row supplies the level for an edit that only touches name/GST.
+	existing, err := h.repo.Get(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "category not found")
+			return
+		}
+		httpx.FailServer(w, r, "categories_unavailable", "categories unavailable", err)
+		return
+	}
+	parentID := req.ParentID
+	if parentID == nil {
+		parentID = existing.ParentID
+	}
+	if parentID == nil {
+		if msg := topLevelError(&req, false); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+	} else {
+		if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+		// On update a blank GST pick means "unchanged" (the repo keeps the existing link); a present
+		// pick must nevertheless be a real slab, which the repo enforces.
+		if msg := subLevelError(&req, false); msg != "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+			return
+		}
+	}
 	if msg := subCategoryError(req.App, req.SubCategories); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
@@ -552,6 +589,76 @@ func subCategoryError(app string, subs *[]SubCategoryInput) string {
 		}
 	}
 	return ""
+}
+
+// readParentID normalises a payload parent reference: "" and nil both mean "top-level category".
+func readParentID(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := strings.TrimSpace(*p)
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+// tamilNameError enforces the mandatory Tamil display name. Every category is a customer-facing
+// label, so English-only copy is refused at the write boundary.
+func tamilNameError(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "a Tamil name is required"
+	}
+	if !validTamil(value, 120) {
+		return "Tamil name accepts Tamil letters only"
+	}
+	return ""
+}
+
+// topLevelError validates a top-level payload. A root is a CONTAINER: it holds identity (app, name,
+// Tamil name, icon, rail art, order, visibility) and its sub-categories — never a leaf's GST slab,
+// pack vocabulary or vendor search query, and never seller products. A root that supplies a child set
+// must supply at least one child so no product-less root is stranded without a leaf.
+func topLevelError(req *Input, requireChildren bool) string {
+	if strings.TrimSpace(req.SearchQuery) != "" {
+		return "a top-level category cannot carry a vendor search query"
+	}
+	if strings.TrimSpace(req.GSTRateCategoryID) != "" {
+		return "a top-level category cannot carry a GST rate"
+	}
+	if len(derefList(req.AllowedUnits)) > 0 || len(derefList(req.PackSizeSpecs)) > 0 {
+		return "a top-level category cannot carry pack units or sizes"
+	}
+	if req.SubCategories == nil {
+		if requireChildren {
+			return "a top-level category needs at least one sub-category"
+		}
+		return ""
+	}
+	if len(*req.SubCategories) == 0 {
+		return "a top-level category needs at least one sub-category"
+	}
+	return ""
+}
+
+// subLevelError validates a sub-category payload. The leaf level is the only one that carries a GST
+// slab and pack vocabulary, so it may never nest another level; on create the GST pick is mandatory
+// (FOOD is exempt because the gateway pins every FOOD row to the 5% slab).
+func subLevelError(req *Input, requireGST bool) string {
+	if req.SubCategories != nil {
+		return "a sub-category cannot contain sub-categories"
+	}
+	if requireGST {
+		return gstError(req.App, req.GSTRateCategoryID)
+	}
+	return ""
+}
+
+func derefList(list *[]string) []string {
+	if list == nil {
+		return nil
+	}
+	return *list
 }
 
 // parentError accepts an empty parent, or a live, active, top-level root of the same app. The

@@ -117,9 +117,11 @@ export default function EditProduct() {
   const sector = (product?.app ?? "MART") as Sector;
   const { activeStore } = useSellerScope();
   const tree = useCategoryTree(sector);
+  // A listing attaches to a sub-category only (strict two-level taxonomy); a top-level root is a
+  // container and a legacy level-3 node is never offered.
   const leaves = useMemo(() => {
     const parents = new Set(tree.map((c) => c.parentId).filter((id): id is string => Boolean(id)));
-    return tree.filter((c) => !parents.has(c.id));
+    return tree.filter((c) => c.parentId !== null && !parents.has(c.id));
   }, [tree]);
   // 0192 — a Mart shop sells only under the root category it registered for. The picker mirrors the
   // gateway rule so a save is never attempted with a leaf the API would refuse with 403.
