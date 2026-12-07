@@ -33,17 +33,29 @@ links to a slab from that master.
    many categories show, labels on/off, live tile-count preview). *Save layout* calls
    `PUT /admin/categories/rail-layout`; the customer app reads it from
    `GET /categories/rail-layout?app=MART` and draws exactly that grid under the Mart hero banner.
-5. **Create:** *New category* opens the sheet in four labelled groups. **App & level:** App
-   (Mart / Food / Pharma) and **Parent category** (`None — top-level category`, the default, or an
-   existing category of that app — excluding the edited row and its subtree). **Identity:** Name,
-   **Name (Tamil)**, Icon URL, the 1:1 **Rail image** (`CategoryRailImageField`: 512×512 WebP, empty
-   draws the icon), Sort order and the vendor search query. **Tax & specs:** the mandatory **GST rate**
-   pick, plus optional comma-separated **Allowed units** and **Pack size specs**. **Visibility:**
-   **Active** and **Show on Home Rail**. Save calls `POST /categories` with `parentId`
-   (`""` = top-level), `headerLabels`, `gstRateCategoryId`, `allowedUnits` / `packSizeSpecs` and
-   `subCategories`. The Tamil name field validates with `tamilFieldError` (`src/lib/tamil.ts`) —
+5. **Create — two explicit levels.** *New category* opens the sheet with a segmented level switch:
+   **Top-Level Category** (the default — `+ New category` always opens here) and **Sub-Category**
+   (also opened by a parent row's **+ Sub**, which preselects that parent and numbers the new row
+   after its existing siblings). A **top-level** form shows **App**, **Identity** (Name,
+   **Name (Tamil)**, Icon URL, the 1:1 **Rail image**, Sort order, Vendor search query),
+   **Tax & specs**, **Visibility**, and the inline builder. Its leaf fields — GST rate, Allowed
+   units, Pack size specs, Vendor search query — are shown **only while the sub-category list is
+   empty**: once one child row exists the category is a container and that vocabulary belongs to
+   its children (a container save omits both fields, so a childless leaf's stored lists survive).
+   A **sub-category** form shows **App** + **Parent category** (active top-level roots of that app
+   only; the row's own stored parent stays selectable and is flagged if it is now inactive or
+   nested), Name, **Name (Tamil)**, GST rate, Allowed units, Pack size specs, Vendor search query,
+   Sort order and **Active** — no icon, rail image, rail switch or builder. Save calls
+   `POST /categories`: a top-level save sends `parentId: ""` plus `subCategories`, a sub-category
+   save sends its `parentId` and **no** `subCategories` key, so creating or editing a child never
+   rewrites the parent's own fields or its other children. Names are unique among siblings
+   (case- and space-insensitive) under one `(app, parent)` — checked in the sheet before the round
+   trip and enforced by the gateway (`409 duplicate_name`). The Tamil name field validates with
+   `tamilFieldError` (`src/lib/tamil.ts`) —
    Tamil letters, digits and light punctuation only, blank = untranslated — and a filled value is sent
-   as `nameTa`; a non-Tamil character blocks Save with a toast before any request is made. The gateway
+   as `nameTa`; a non-Tamil character blocks Save with a toast before any request is made. The
+   **Tamil name is mandatory at both levels** (the sheet blocks a blank value with
+   `requiredTamilError`). The gateway
    re-validates (`internal/platform/locale.IsTamilText`) and returns `400` if bypassed. Category
    descriptions were removed in `0140` — the sheet has no English or Tamil description field.
 6. **GST pick (mandatory, Option B):** the parent picks one slab, and **every inline sub-category row
@@ -53,18 +65,30 @@ links to a slab from that master.
    pinned: the select is a read-only 5% display and the server rejects any other slab for a FOOD row.
    The stored `gst_rate_pct` is copied from the slab, never sent from the client — so a later slab
    re-rate does not silently re-price an existing category.
-7. **Inline sub-categories:** the sheet is wide (`sm:max-w-2xl lg:max-w-3xl`) and each sub-category is
-   a compact card: **Name** (+ remove button), **Name (Tamil)**, its own **GST pick** (read-only 5%
-   for FOOD), **Allowed units**, **Pack size specs** and an **Active** switch. The Tamil name is
-   **mandatory** — save is blocked with a toast while any child has an empty or non-Tamil Tamil name.
-   Saving writes the child rows in the same transaction, with
-   `show_on_home_rail = false` and only the parent's own app label — a sub-category is reached through
-   the parent's drill-in, never as its own rail chip. On update, a `subCategories` array replaces the
-   parent's child set; omitting it leaves the children untouched. Editing a category hydrates each
-   child row with its stored `nameTa`, pack vocabulary and **`isActive`**, and the sheet echoes that
-   flag back on save — so re-saving a parent never re-activates a child the admin switched off. The
-   repo also treats a missing child `isActive` as "unchanged" (`is_active = case when $8 is null then
-   taxonomy.categories.is_active …`).
+7. **Inline sub-categories (top-level sheet only):** the sheet is wide (`sm:max-w-2xl lg:max-w-3xl`)
+   and each sub-category is a compact card: **Name** (+ remove button), **Name (Tamil)**, its own
+   **GST pick** (read-only 5% for FOOD), **Allowed units**, **Pack size specs** and an **Active**
+   switch. The Tamil name is **mandatory** — save is blocked with a toast while any child has an
+   empty or non-Tamil Tamil name, and two rows sharing a name are refused before the request
+   (`409 duplicate_name` server-side). Saving writes the child rows in the same transaction, with
+   `show_on_home_rail = false` and only the parent's own app label — a sub-category is reached
+   through the parent's drill-in, never as its own rail chip. On update, a `subCategories` array
+   replaces the parent's child set; omitting it leaves the children untouched (the sub-category
+   sheet omits it). Editing a category hydrates each child row with its stored `nameTa`, pack
+   vocabulary and **`isActive`**, and the sheet echoes that flag back on save — so re-saving a
+   parent never re-activates a child the admin switched off. The repo also treats a missing child
+   `isActive` as “unchanged” (`is_active = case when $8 is null then
+   taxonomy.categories.is_active …`), and refuses a supplied child `id` that lives under another
+   parent (`ErrChildInUse`), so a payload can never move or overwrite a sibling's row.
+
+   **Tree rules the repo enforces (`internal/categories/repo.go`).** Depth stops at two levels: a
+   parent must be a top-level row (`parent_id is null`), active and not in the trash — exactly the
+   rows the sheet's parent picker offers. Sibling names are unique within `(app, parent_id)` on
+   `lower(btrim(name))`, soft-deleted rows excluded; that covers the inline child set as well as a
+   standalone sub-category save. A GST slab must belong to the row's own sector — or, for
+   `MAIN_APP_HEADER`, to MART or PHARMA (`ErrGSTRateSector`, `400`). Turning a category that already
+   holds listings into a container is allowed but warned about in the sheet: those listings keep it,
+   no new listing can be filed under it.
 
    **Facet tags (per sub-category).** A sub-category row (in either view) shows a **Tags** action that
    opens the facet manager (`AttributeManagerSheet`, `app/admin/super/categories/attribute-manager.tsx`).
@@ -96,16 +120,20 @@ links to a slab from that master.
    deleted). `0143` also adds the per-category `priceTierSet` (`standard` / `premium` / `snack`) used
    by the customer price filter. Option icons are left null until uploaded to R2 (the facet sheet and
    category form already edit the icon URL).
-8. **Show on Home Rail:** replaces the old header-label pill group. The switch in the sheet adds the
-   row to the shared main app header list (`MAIN_APP_HEADER` label); the primary app label always
-   follows the chosen App. It is disabled for FOOD (the server rejects it) and forced on for a legacy
-   `MAIN_APP_HEADER` pool row.
-9. **Edit:** *Edit* prefills the sheet (stored Tamil name, parent, GST pick, rail image, pack
-   vocabulary, **Show on Home Rail**, each existing sub-category with its stored `nameTa`, units,
-   sizes and **`isActive`**) and calls `PUT /categories/{id}`. The sheet always sends `parentId`
-   (`""` = top-level) so a row can be re-parented or detached deliberately; `isActive` /
-   `showOnHomeRail` / `allowedUnits` / `packSizeSpecs` are echoed back from what was loaded. A nil
-   `headerLabels` / `subCategories` still leaves the stored value unchanged.
+8. **Show on Home Rail (top-level rows only):** replaces the old header-label pill group. The switch
+   in the sheet adds the row to the shared main app header list (`MAIN_APP_HEADER` label); the
+   primary app label always follows the chosen App. It is hidden on a FOOD form (the server rejects
+   it), absent from the sub-category form, and forced on for a legacy `MAIN_APP_HEADER` pool row. A
+   sub-category that is already curated onto the rail keeps its `MAIN_APP_HEADER` label through a
+   sub-category save — the rail is curated per row, not per sheet.
+9. **Edit:** *Edit* prefills the sheet and the row's own level decides the mode — a top-level row
+   opens the full form (parent picker absent, builder present) and a sub-category opens the
+   sub-category form with its parent preselected, so an edit can never rewrite the wrong level. Both
+   call `PUT /categories/{id}`. A top-level save always sends `parentId` (`""` = top-level) plus
+   `subCategories`; a sub-category save sends its `parentId` and no `subCategories` key, so the
+   parent's other children are left exactly as they are. `isActive` / `showOnHomeRail` /
+   `allowedUnits` / `packSizeSpecs` are echoed back from what was loaded, and a nil `headerLabels` /
+   `subCategories` still leaves the stored value unchanged.
 10. **Delete → trash (soft delete, 7-day undo):** the trash button opens a confirm dialog with an
    optional **Reason**. Deleting moves the category **and its whole subtree** to the trash
    (`DELETE /categories/{id}?moveTo=&reason=`) — `deleted_at = now()`, `is_active = false` for the
@@ -176,8 +204,9 @@ links to a slab from that master.
 - `tagging` — the sub-category whose facet groups are open in `AttributeManagerSheet` (its own
   local draft groups/options; saved in one replace-all call).
 - `rateCategories` — the slab pick-list (`useGSTRateCategories`, shared with the GST rates page).
-- Sheet form state — `formApp`, `formParentId` (`""` = top-level), GST pick, **Show on Home Rail**,
-  name, Tamil name, icon/rail image, search query, sort, Active, allowed units / pack specs, and the
+- Sheet form state — `formMode` (`root` | `sub`, fixed by the row while editing), `formApp`,
+  `formParentId` (`""` = top-level), GST pick, **Show on Home Rail**, name, Tamil name,
+  icon/rail image, search query, sort, Active, allowed units / pack specs, and the
   `subCategories` rows (name + Tamil name + GST pick + units + sizes + **`isActive`** each).
 - No client-side category cache; each save refetches the taxonomy read.
 

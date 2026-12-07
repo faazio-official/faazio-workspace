@@ -262,13 +262,11 @@ func (r *Repo) List(ctx context.Context, opts ListOptions) ([]Category, error) {
 		   and ($5::text = '' or exists (
 		         select 1 from taxonomy.category_headers h
 		          where h.category_id = taxonomy.categories.id and h.header = $5))
-		   and (not $6 or (((taxonomy.categories.show_on_home_rail or exists (
-		         select 1 from taxonomy.category_headers h
-		          where h.category_id = taxonomy.categories.id
-		            and h.header = 'MAIN_APP_HEADER'))
-		         -- The 0166 MART roots are the mart home grid itself: a portal edit that clears their
-		         -- rail flag must not silently empty the customer Mart category grid.
-		         or (taxonomy.categories.app::text = 'MART' and taxonomy.categories.parent_id is null))
+		   and (not $6 or (
+		         (taxonomy.categories.show_on_home_rail or exists (
+		           select 1 from taxonomy.category_headers h
+		            where h.category_id = taxonomy.categories.id
+		              and h.header = 'MAIN_APP_HEADER'))
 		         and taxonomy.categories.app::text <> 'FOOD'
 		         -- A header-only sub-category is reached through its parent's drill-in, never as a
 		         -- sibling chip on the rail.
@@ -326,6 +324,19 @@ var ErrNotFound = errors.New("categories: not found")
 // ErrDuplicate is returned when a create re-uses an existing category id.
 var ErrDuplicate = errors.New("categories: duplicate id")
 
+// ErrSiblingNameTaken is returned when a live sibling already uses the same name under the same
+// parent (case-insensitive). taxonomy.categories has no unique index on names, so this check is the
+// only guard against two identical labels side by side in the admin list and the customer drill-in.
+var ErrSiblingNameTaken = errors.New("categories: duplicate name among siblings")
+
+// ErrChildInUse is returned when an inline sub-category names an id that already belongs to another
+// parent or app. The upsert in replaceSubCategories must never re-parent an unrelated category.
+var ErrChildInUse = errors.New("categories: sub-category id belongs to another category")
+
+// ErrGSTRateSector is returned when the picked slab belongs to another app sector (a MART category
+// may not borrow a PHARMA slab).
+var ErrGSTRateSector = errors.New("categories: GST rate category does not match the app sector")
+
 // Create inserts a new category. When in.ID is empty a stable `cat-<shortid>` id is minted.
 func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, error) {
 	if r.pool == nil {
@@ -356,6 +367,14 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
+	// Two live siblings may not share a name: the table has no unique index to catch it and the
+	// admin list plus the customer drill-in would show two identical labels.
+	if taken, err := siblingNameTaken(ctx, tx, in.App, parentID, in.Name, id); err != nil {
+		return Category{}, err
+	} else if taken {
+		return Category{}, ErrSiblingNameTaken
+	}
+
 	if _, err := tx.Exec(ctx, `
 		insert into taxonomy.categories
 		  (id, app, name, slug, icon_url, rail_image_url, parent_id, search_query, is_active,
@@ -379,6 +398,11 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 		if err := replaceSubCategories(ctx, tx, id, in.App, *in.SubCategories, actor); err != nil {
 			return Category{}, err
 		}
+	}
+	// Pack vocabulary (0186) for a standalone leaf, exactly as Update stores it. A nil pair leaves
+	// the column untouched, so an inline-child rewrite never wipes a parent's seeded units.
+	if err := setPackSpecs(ctx, tx, id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
+		return Category{}, err
 	}
 	c, err := getCategory(ctx, tx, id)
 	if err != nil {
@@ -419,6 +443,12 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		parentID = existing.ParentID
 	case strings.TrimSpace(*parentID) == "":
 		parentID = nil
+	}
+	// A rename must not collide with a live sibling under the same parent.
+	if taken, err := siblingNameTaken(ctx, tx, in.App, parentID, in.Name, id); err != nil {
+		return Category{}, err
+	} else if taken {
+		return Category{}, ErrSiblingNameTaken
 	}
 	// An explicit HeaderLabels list wins; the legacy rail flag only participates when the caller set
 	// it explicitly, or when neither field was sent ("unchanged").
@@ -473,17 +503,8 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 	}
 	// Pack vocabulary (0186): a nil column means "unchanged", so a name-only save keeps the seeded
 	// units and quick-pick sizes. The seller product form reads them back on the next fetch.
-	if in.AllowedUnits != nil || in.PackSizeSpecs != nil {
-		if _, err := tx.Exec(ctx, `
-			insert into taxonomy.category_pack_specs (category_id, allowed_units, pack_size_specs, updated_at)
-			values ($1, coalesce($2, '{}'), coalesce($3, '{}'), now())
-			on conflict (category_id) do update
-			  set allowed_units = coalesce($2, taxonomy.category_pack_specs.allowed_units),
-			      pack_size_specs = coalesce($3, taxonomy.category_pack_specs.pack_size_specs),
-			      updated_at = now()`,
-			id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
-			return Category{}, fmt.Errorf("categories: pack specs: %w", err)
-		}
+	if err := setPackSpecs(ctx, tx, id, in.AllowedUnits, in.PackSizeSpecs); err != nil {
+		return Category{}, err
 	}
 	c, err := getCategory(ctx, tx, id)
 	if err != nil {
@@ -518,9 +539,18 @@ func setCategoryGST(ctx context.Context, tx pgx.Tx, id, rateCategoryID, app, act
 		if slab == "" {
 			return fmt.Errorf("categories: a GST rate category is required")
 		}
+		// The slab must belong to the row's own sector: a MART category may not borrow a PHARMA
+		// slab. A header-only row has no vendor sector of its own, so it may pick MART or PHARMA.
+		sectors := []string{app}
+		if app == HeaderMainApp {
+			sectors = []string{HeaderMart, HeaderPharma}
+		}
 		err = tx.QueryRow(ctx, `
 			select id, gst_rate_pct from tax.gst_rate_categories
-			 where id = $1 and is_active`, slab).Scan(&slabID, &pct)
+			 where id = $1 and is_active and sector::text = any($2)`, slab, sectors).Scan(&slabID, &pct)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: %q", ErrGSTRateSector, slab)
+		}
 		if err != nil {
 			return fmt.Errorf("categories: unknown GST rate category %q: %w", slab, err)
 		}
@@ -543,11 +573,19 @@ func setCategoryGST(ctx context.Context, tx pgx.Tx, id, rateCategoryID, app, act
 // sellers that reference them keep a valid taxonomy row. Each child inherits the parent's app.
 func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, subs []SubCategoryInput, actor string) error {
 	kept := make([]string, 0, len(subs))
+	// One payload may not name the same child twice: the admin list shows siblings side by side and
+	// the table carries no unique index on names.
+	seen := make(map[string]bool, len(subs))
 	for i, sub := range subs {
 		name := strings.TrimSpace(sub.Name)
 		if name == "" {
 			return fmt.Errorf("categories: sub-category name is required")
 		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return fmt.Errorf("%w: %q", ErrSiblingNameTaken, name)
+		}
+		seen[key] = true
 		childApp := strings.ToUpper(strings.TrimSpace(sub.App))
 		if childApp == "" {
 			childApp = app
@@ -555,6 +593,8 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 		id := strings.TrimSpace(sub.ID)
 		if id == "" {
 			id = "cat-" + shortID()
+		} else if err := assertChildID(ctx, tx, id, parentID, childApp); err != nil {
+			return err
 		}
 		slug := slugify(name)
 		// is_active: an explicit pick wins. Nil means "unchanged" for a child that already exists, so
@@ -594,17 +634,8 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 		}
 		// Pack vocabulary (0186) for this leaf, edited in the same inline row. A nil pair leaves the
 		// seeded units and quick-pick sizes untouched.
-		if sub.AllowedUnits != nil || sub.PackSizeSpecs != nil {
-			if _, err := tx.Exec(ctx, `
-				insert into taxonomy.category_pack_specs (category_id, allowed_units, pack_size_specs, updated_at)
-				values ($1, coalesce($2, '{}'), coalesce($3, '{}'), now())
-				on conflict (category_id) do update
-				  set allowed_units = coalesce($2, taxonomy.category_pack_specs.allowed_units),
-				      pack_size_specs = coalesce($3, taxonomy.category_pack_specs.pack_size_specs),
-				      updated_at = now()`,
-				id, sub.AllowedUnits, sub.PackSizeSpecs); err != nil {
-				return fmt.Errorf("categories: sub-category pack specs: %w", err)
-			}
+		if err := setPackSpecs(ctx, tx, id, sub.AllowedUnits, sub.PackSizeSpecs); err != nil {
+			return err
 		}
 		if err := replaceHeaderLabels(ctx, tx, id, labels); err != nil {
 			return err
@@ -621,6 +652,73 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 		   set is_active = false, updated_by = $2, updated_at = now()
 		 where parent_id = $1 and is_active and not (id = any($3))`, parentID, actor, kept)
 	return err
+}
+
+// siblingNameTaken reports whether a live row already uses `name` under the same (app, parent). The
+// tables carries no unique index on names, so this is the guard behind ErrSiblingNameTaken. Trashed
+// rows are ignored: they are not visible as siblings and are purged or restored on their own.
+func siblingNameTaken(ctx context.Context, q querier, app string, parentID *string, name, excludeID string) (bool, error) {
+	var taken bool
+	err := q.QueryRow(ctx, `
+		select exists (
+		  select 1 from taxonomy.categories
+		   where app = $1::app_brand
+		     and parent_id is not distinct from $2
+		     and lower(btrim(name)) = lower(btrim($3))
+		     and deleted_at is null
+		     and id <> $4)`, app, parentID, name, excludeID).Scan(&taken)
+	return taken, err
+}
+
+// assertChildID guards the inline upsert: a supplied id may be new, or an existing child of this
+// parent in this app — never a row that belongs somewhere else, so a payload can not silently
+// re-parent or re-brand an unrelated category.
+func assertChildID(ctx context.Context, tx pgx.Tx, id, parentID, app string) error {
+	var (
+		curParent *string
+		curApp    string
+	)
+	err := tx.QueryRow(ctx, `
+		select parent_id, app::text from taxonomy.categories where id = $1`, id).
+		Scan(&curParent, &curApp)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case curApp != app, curParent == nil || *curParent != parentID:
+		return fmt.Errorf("%w: %q", ErrChildInUse, id)
+	}
+	return nil
+}
+
+// setPackSpecs writes a category's leaf pack vocabulary (0186). A nil column means "unchanged": the
+// upsert keeps the stored array, so a name-only save never wipes the seeded units. Used by create,
+// update and the inline child rewrite so all three store the same shape.
+func setPackSpecs(ctx context.Context, tx pgx.Tx, id string, units, sizes *[]string) error {
+	if units == nil && sizes == nil {
+		return nil
+	}
+	// pgx encodes a dereferenced []string as one text value, so the columns are cast explicitly and
+	// an untouched pointer binds NULL (=> the stored arrays survive a name-only save).
+	var u, s any
+	if units != nil {
+		u = *units
+	}
+	if sizes != nil {
+		s = *sizes
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into taxonomy.category_pack_specs (category_id, allowed_units, pack_size_specs, updated_at)
+		values ($1, coalesce($2::text[], '{}'), coalesce($3::text[], '{}'), now())
+		on conflict (category_id) do update
+		  set allowed_units = coalesce($2::text[], taxonomy.category_pack_specs.allowed_units),
+		      pack_size_specs = coalesce($3::text[], taxonomy.category_pack_specs.pack_size_specs),
+		      updated_at = now()`,
+		id, u, s); err != nil {
+		return fmt.Errorf("categories: pack specs: %w", err)
+	}
+	return nil
 }
 
 // Deactivate soft-hides a category (is_active = false) so existing sellers/products that reference

@@ -358,8 +358,10 @@ export function ProductReviewDialog({
               <PackRows
                 rows={packRows}
                 onChange={changeRows}
-                unitOptions={(base.allowedUnits as NetUnit[] | undefined) ?? ["piece", "g", "ml"]}
-                sizeChips={(base.packSizeSpecs as string[] | undefined) ?? []}
+                // The approved leaf owns the pack vocabulary (0186); an unconfigured leaf offers
+                // nothing new rather than a borrowed default. PackRows keeps each row's own unit.
+                unitOptions={(selectedLeaf?.allowedUnits as NetUnit[] | undefined) ?? []}
+                sizeChips={selectedLeaf?.packSizeSpecs ?? []}
                 removable={packRows.length > 1}
                 showErrors={showErrors}
               />

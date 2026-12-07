@@ -2,6 +2,7 @@ package categories
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -338,3 +339,83 @@ func TestReadListFilters(t *testing.T) {
 		})
 	}
 }
+
+// TestSubCategoryDuplicateNames pins the sibling-uniqueness rule on the inline child set: two rows in
+// one save may not share a name (case- and space-insensitive), matching the gateway's tree invariant.
+func TestSubCategoryDuplicateNames(t *testing.T) {
+	sub := func(name string) SubCategoryInput {
+		return SubCategoryInput{Name: name, App: "MART", GSTRateCategoryID: "gst-mart-packaged", NameTA: "ஆண்ட்ராய்டு"}
+	}
+	if got := subCategoryError("MART", &[]SubCategoryInput{sub("Android"), sub("android ")}); got != "two sub-categories of this category share the same name" {
+		t.Fatalf("duplicate names = %q, want the duplicate rejection", got)
+	}
+	if got := subCategoryError("MART", &[]SubCategoryInput{sub("Android"), sub("Apple")}); got != "" {
+		t.Fatalf("distinct names = %q, want no error", got)
+	}
+}
+
+// TestCleanPackInput pins that the parent's own vocabulary and every inline child's share one
+// cap-and-tidy pass, so create and update cannot drift apart.
+func TestCleanPackInput(t *testing.T) {
+	units := []string{" g ", "", "KG", "g"}
+	sizes := []string{"500 g", "  1 kg  "}
+	childUnits := []string{"Pcs", "PCS"}
+	child := []SubCategoryInput{{Name: "Android", App: "MART", AllowedUnits: &childUnits}}
+	in := Input{AllowedUnits: &units, PackSizeSpecs: &sizes, SubCategories: &child}
+	if msg := cleanPackInput(&in); msg != "" {
+		t.Fatalf("cleanPackInput = %q, want acceptance", msg)
+	}
+	if got := *in.AllowedUnits; len(got) != 2 || got[0] != "g" || got[1] != "KG" {
+		t.Fatalf("allowed units = %v, want [g KG]", got)
+	}
+	if got := *in.PackSizeSpecs; len(got) != 2 || got[0] != "500 g" || got[1] != "1 kg" {
+		t.Fatalf("pack sizes = %v, want [500 g 1 kg]", got)
+	}
+	if got := (*in.SubCategories)[0].AllowedUnits; got == nil || len(*got) != 1 {
+		t.Fatalf("child units = %v, want the de-duplicated list", got)
+	}
+	tooMany := make([]string, 13)
+	for i := range tooMany {
+		tooMany[i] = string(rune('a' + i))
+	}
+	if msg := cleanPackInput(&Input{AllowedUnits: &tooMany}); msg == "" {
+		t.Fatal("13 units must be rejected by the shared cleaner")
+	}
+}
+
+// TestWriteErrorMapping pins how the repo's integrity sentinels reach the portal: a duplicate sibling
+// is a 409 the sheet can point at, a foreign child id and a cross-sector slab are 400s.
+func TestWriteErrorMapping(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want int
+		code string
+	}{
+		{"duplicate sibling", ErrSiblingNameTaken, http.StatusConflict, "duplicate_name"},
+		{"wrapped duplicate", fmtDuplicate(), http.StatusConflict, "duplicate_name"},
+		{"foreign child", ErrChildInUse, http.StatusBadRequest, "bad_request"},
+		{"gst sector", ErrGSTRateSector, http.StatusBadRequest, "bad_request"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			if !writeError(rr, tt.err) {
+				t.Fatalf("writeError(%v) did not handle the sentinel", tt.err)
+			}
+			if rr.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rr.Code, tt.want)
+			}
+			if !strings.Contains(rr.Body.String(), tt.code) {
+				t.Fatalf("body = %s, want code %q", rr.Body.String(), tt.code)
+			}
+		})
+	}
+	rr := httptest.NewRecorder()
+	if writeError(rr, errors.New("boom")) {
+		t.Fatal("an unmapped error must fall through to the caller's 500")
+	}
+}
+
+// fmtDuplicate returns the sentinel wrapped the way the repo returns it, so the mapping is checked
+// against errors.Is rather than a bare equality.
+func fmtDuplicate() error { return fmt.Errorf("create category: %w", ErrSiblingNameTaken) }

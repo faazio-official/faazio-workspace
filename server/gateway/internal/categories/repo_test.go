@@ -3,6 +3,10 @@ package categories
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
@@ -694,5 +698,96 @@ func TestParentUpdatePreservesChildActiveFlag(t *testing.T) {
 	}
 	if got, err := repo.Get(ctx, on.ID); err != nil || got.IsActive {
 		t.Fatalf("explicit isActive=false was ignored: %+v err=%v", got, err)
+	}
+}
+
+// TestCategoryWriteRules pins the write invariants the Super Admin sheet depends on: two live
+// siblings may not share a name, a payload can never adopt another parent's child, a leaf's pack
+// vocabulary is stored on create, and the gateway refuses a third tree level or an inactive parent.
+func TestCategoryWriteRules(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := NewRepo(pool)
+	h := NewHandler(repo)
+	ctx := context.Background()
+	slab := "gst-mart-packaged"
+
+	root, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Root", SortOrder: 9200, GSTRateCategoryID: slab}, "test")
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	other, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Other", SortOrder: 9201, GSTRateCategoryID: slab}, "test")
+	if err != nil {
+		t.Fatalf("create other root: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, id := range []string{root.ID, other.ID} {
+			_, _ = pool.Exec(ctx, `delete from taxonomy.categories where parent_id = $1`, id)
+			_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, id)
+		}
+	})
+
+	child, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Child", ParentID: &root.ID, SortOrder: 9202, GSTRateCategoryID: slab}, "test")
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	if _, err := repo.Create(ctx, Input{App: "MART", Name: "  zz rules child ", ParentID: &root.ID, SortOrder: 9203, GSTRateCategoryID: slab}, "test"); !errors.Is(err, ErrSiblingNameTaken) {
+		t.Fatalf("duplicate sibling = %v, want ErrSiblingNameTaken", err)
+	}
+	if _, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Child", ParentID: &other.ID, SortOrder: 9204, GSTRateCategoryID: slab}, "test"); err != nil {
+		t.Fatalf("the same name under another parent must be allowed: %v", err)
+	}
+
+	units := []string{"g", "kg"}
+	sizes := []string{"500 g", "1 kg"}
+	leaf, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Leaf", SortOrder: 9205, GSTRateCategoryID: slab, AllowedUnits: &units, PackSizeSpecs: &sizes}, "test")
+	if err != nil {
+		t.Fatalf("create leaf: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from taxonomy.categories where id = $1`, leaf.ID)
+	})
+	stored, err := repo.Get(ctx, leaf.ID)
+	if err != nil {
+		t.Fatalf("get leaf: %v", err)
+	}
+	if len(stored.AllowedUnits) != 2 || stored.AllowedUnits[0] != "g" || len(stored.PackSizeSpecs) != 2 || stored.PackSizeSpecs[1] != "1 kg" {
+		t.Fatalf("pack vocabulary not stored on create: units=%v sizes=%v", stored.AllowedUnits, stored.PackSizeSpecs)
+	}
+	// A save that sends only one of the two arrays leaves the other exactly as stored.
+	newUnits := []string{"piece"}
+	if _, err := repo.Update(ctx, leaf.ID, Input{App: "MART", Name: "ZZ Rules Leaf", GSTRateCategoryID: slab, AllowedUnits: &newUnits}, "test"); err != nil {
+		t.Fatalf("update units only: %v", err)
+	}
+	if got, err := repo.Get(ctx, leaf.ID); err != nil || len(got.AllowedUnits) != 1 || got.AllowedUnits[0] != "piece" || len(got.PackSizeSpecs) != 2 {
+		t.Fatalf("one-array update: units=%v sizes=%v err=%v", got.AllowedUnits, got.PackSizeSpecs, err)
+	}
+
+	stranger, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Rules Stranger", ParentID: &other.ID, SortOrder: 9206, GSTRateCategoryID: slab}, "test")
+	if err != nil {
+		t.Fatalf("create stranger: %v", err)
+	}
+	hijack := []SubCategoryInput{{ID: stranger.ID, Name: "ZZ Rules Hijack", App: "MART", GSTRateCategoryID: slab}}
+	if _, err := repo.Update(ctx, root.ID, Input{App: "MART", Name: "ZZ Rules Root", GSTRateCategoryID: slab, SubCategories: &hijack}, "test"); !errors.Is(err, ErrChildInUse) {
+		t.Fatalf("foreign child id = %v, want ErrChildInUse", err)
+	}
+	if got, err := repo.Get(ctx, child.ID); err != nil || got.Name != "ZZ Rules Child" {
+		t.Fatalf("a refused save must leave the children untouched: name=%q err=%v", got.Name, err)
+	}
+
+	post := func(body string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		h.create(rr, httptest.NewRequest(http.MethodPost, "/categories", strings.NewReader(body)))
+		return rr
+	}
+	deep := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Deep","parentId":%q,"gstRateCategoryId":%q}`, child.ID, slab)
+	if rr := post(deep); rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "sub-category cannot be the parent") {
+		t.Fatalf("third level = %d %s, want 400", rr.Code, rr.Body.String())
+	}
+	if _, err := repo.Deactivate(ctx, root.ID, "test"); err != nil {
+		t.Fatalf("deactivate root: %v", err)
+	}
+	inactive := fmt.Sprintf(`{"app":"MART","name":"ZZ Rules Under Inactive","parentId":%q,"gstRateCategoryId":%q}`, root.ID, slab)
+	if rr := post(inactive); rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "parent category is inactive") {
+		t.Fatalf("inactive parent = %d %s, want 400", rr.Code, rr.Body.String())
 	}
 }

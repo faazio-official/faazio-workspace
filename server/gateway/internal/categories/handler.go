@@ -175,8 +175,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "id must be a short slug")
 		return
 	}
-	if !h.validParent(r.Context(), req.App, req.ParentID) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "parent category is invalid")
+	if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if msg := headerLabelError(req.App, req.HeaderLabels); msg != "" {
@@ -195,10 +195,17 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
+	if msg := cleanPackInput(&req); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
 	item, err := h.repo.Create(r.Context(), req, auth.UserID(r.Context()))
 	if err != nil {
 		if errors.Is(err, ErrDuplicate) {
 			httpx.Fail(w, http.StatusConflict, "conflict", "a category with this id already exists")
+			return
+		}
+		if writeError(w, err) {
 			return
 		}
 		httpx.FailServer(w, r, "categories_write_failed", "could not save category", err)
@@ -230,8 +237,8 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a category cannot be its own parent")
 		return
 	}
-	if !h.validParent(r.Context(), req.App, req.ParentID) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "parent category is invalid")
+	if msg := h.parentError(r.Context(), req.App, req.ParentID); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
 	if msg := headerLabelError(req.App, req.HeaderLabels); msg != "" {
@@ -248,33 +255,17 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
-	var msg string
-	if req.AllowedUnits, msg = cleanPackVocab(req.AllowedUnits, 12); msg != "" {
+	if msg := cleanPackInput(&req); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
-	}
-	if req.PackSizeSpecs, msg = cleanPackVocab(req.PackSizeSpecs, 24); msg != "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
-		return
-	}
-	// Inline child rows carry their own pack vocabulary (0186); clean each one the same way.
-	if req.SubCategories != nil {
-		for i := range *req.SubCategories {
-			child := &(*req.SubCategories)[i]
-			if child.AllowedUnits, msg = cleanPackVocab(child.AllowedUnits, 12); msg != "" {
-				httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
-				return
-			}
-			if child.PackSizeSpecs, msg = cleanPackVocab(child.PackSizeSpecs, 24); msg != "" {
-				httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
-				return
-			}
-		}
 	}
 	item, err := h.repo.Update(r.Context(), id, req, auth.UserID(r.Context()))
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "category not found")
+			return
+		}
+		if writeError(w, err) {
 			return
 		}
 		httpx.FailServer(w, r, "categories_write_failed", "could not save category", err)
@@ -533,10 +524,16 @@ func subCategoryError(app string, subs *[]SubCategoryInput) string {
 	if subs == nil {
 		return ""
 	}
+	seen := make(map[string]bool, len(*subs))
 	for _, sub := range *subs {
 		if strings.TrimSpace(sub.Name) == "" {
 			return "every sub-category needs a name"
 		}
+		key := strings.ToLower(strings.TrimSpace(sub.Name))
+		if seen[key] {
+			return "two sub-categories of this category share the same name"
+		}
+		seen[key] = true
 		if strings.TrimSpace(sub.NameTA) == "" {
 			return "every sub-category needs a Tamil name"
 		}
@@ -557,16 +554,27 @@ func subCategoryError(app string, subs *[]SubCategoryInput) string {
 	return ""
 }
 
-// validParent accepts a nil parent, or a parent that exists for the same app.
-func (h *Handler) validParent(ctx context.Context, app string, parentID *string) bool {
+// parentError accepts an empty parent, or a live, active, top-level root of the same app. The
+// taxonomy is a strict two-level tree: a sub-category can never become the parent of another one,
+// and a hidden or trashed parent may not grow new children.
+func (h *Handler) parentError(ctx context.Context, app string, parentID *string) string {
 	if parentID == nil || strings.TrimSpace(*parentID) == "" {
-		return true
+		return ""
 	}
 	parent, err := h.repo.Get(ctx, strings.TrimSpace(*parentID))
-	if err != nil {
-		return false
+	if err != nil || parent.App != app {
+		return "parent category is invalid"
 	}
-	return parent.App == app
+	if parent.DeletedAt != "" {
+		return "the parent category is in the trash"
+	}
+	if !parent.IsActive {
+		return "the parent category is inactive"
+	}
+	if parent.ParentID != nil {
+		return "a sub-category cannot be the parent of another sub-category"
+	}
+	return ""
 }
 
 // validID keeps superadmin-supplied ids to a URL-safe slug (letters, digits, dash, underscore).
@@ -638,6 +646,47 @@ func clampInt(v, lo, hi, fallback int) int {
 		return hi
 	}
 	return v
+}
+
+// cleanPackInput tidies the leaf pack vocabulary of the category itself and of every inline child
+// (0186). Create and update both run it, so the same caps hold on either path.
+func cleanPackInput(req *Input) string {
+	var msg string
+	if req.AllowedUnits, msg = cleanPackVocab(req.AllowedUnits, 12); msg != "" {
+		return msg
+	}
+	if req.PackSizeSpecs, msg = cleanPackVocab(req.PackSizeSpecs, 24); msg != "" {
+		return msg
+	}
+	if req.SubCategories == nil {
+		return ""
+	}
+	for i := range *req.SubCategories {
+		child := &(*req.SubCategories)[i]
+		if child.AllowedUnits, msg = cleanPackVocab(child.AllowedUnits, 12); msg != "" {
+			return msg
+		}
+		if child.PackSizeSpecs, msg = cleanPackVocab(child.PackSizeSpecs, 24); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// writeError maps the repo's integrity sentinels onto the status the portal expects, and reports
+// whether it answered. Anything else falls through to the caller's generic 500.
+func writeError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrSiblingNameTaken):
+		httpx.Fail(w, http.StatusConflict, "duplicate_name", "a sibling category already uses this name")
+	case errors.Is(err, ErrChildInUse):
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a sub-category id belongs to another category")
+	case errors.Is(err, ErrGSTRateSector):
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "the GST rate category does not match the app sector")
+	default:
+		return false
+	}
+	return true
 }
 
 // cleanPackVocab trims, drops blanks and de-duplicates a leaf's pack vocabulary (0186). A nil input

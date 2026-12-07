@@ -765,9 +765,11 @@ export function ProductFormView({
       </Sheet>
 
       <Sheet open={taxPicker} onClose={() => { setTaxPicker(false); setTaxQuery(""); }} title="Category">
-        {leaves.length === 0 ? (
+        {boundLeaves.length === 0 ? (
           <p className="px-1 py-3 text-[12px] text-muted-foreground">
-            No categories are configured for {sectorLabel(sector)} yet. Ask an admin to add one.
+            {boundCategoryId
+              ? `${boundCategoryName || "Your assigned category"} has no sub-category yet. Ask an admin to add one.`
+              : `No categories are configured for ${sectorLabel(sector)} yet. Ask an admin to add one.`}
           </p>
         ) : (
           <>

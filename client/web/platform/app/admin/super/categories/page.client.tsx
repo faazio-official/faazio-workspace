@@ -95,6 +95,8 @@ const APP_LABEL: Record<CategoryApp, string> = {
 };
 
 type ViewMode = "tree" | "flat";
+/** Which level the sheet is editing: a top-level category (container or standalone leaf) or a sub-category. */
+type SheetMode = "root" | "sub";
 type StatusFilter = "ALL" | "ACTIVE" | "INACTIVE";
 
 function isCategoryApp(value: string): value is CategoryApp {
@@ -226,6 +228,7 @@ export function CategoriesPage() {
 
   const { items: gstRates, loading: gstLoading, error: gstError } = useGSTRateCategories();
 
+  const [formMode, setFormMode] = useState<SheetMode>("root");
   const [formApp, setFormApp] = useState<CategoryApp>("MART");
   const [formParentId, setFormParentId] = useState("");
   const [formName, setFormName] = useState("");
@@ -329,6 +332,7 @@ export function CategoriesPage() {
   );
 
   function resetForm() {
+    setFormMode("root");
     setFormApp("MART");
     setFormParentId("");
     setFormName("");
@@ -353,6 +357,8 @@ export function CategoriesPage() {
 
   function openEdit(row: CategoryRow) {
     const app: CategoryApp = isCategoryApp(row.app) ? row.app : "MART";
+    const isChild = row.parentId !== null;
+    setFormMode(isChild ? "sub" : "root");
     setFormApp(app);
     setFormParentId(row.parentId ?? "");
     setFormName(row.name);
@@ -373,9 +379,12 @@ export function CategoriesPage() {
     setFormSizes((row.packSizeSpecs ?? []).join(", "));
     setFormGstId(row.gstRateCategoryId ?? "");
     // Children keep their stored visibility; saving the parent must not silently re-activate any.
+    // A sub-category form never loads (or posts) its parent's child set.
     setFormSubs(
-      rows
-        .filter((r) => r.parentId === row.id)
+      isChild
+        ? []
+        : rows
+            .filter((r) => r.parentId === row.id)
         .map((r) => ({
           key: `edit-${r.id}`,
           id: r.id,
@@ -391,11 +400,22 @@ export function CategoriesPage() {
     setCreating(false);
   }
 
-  /** Quick "+ Sub" from a parent row: open it for editing with one blank child already appended. */
-  function openAddSub(parent: CategoryRow) {
-    openEdit(parent);
+  /**
+   * "+ Sub" on a parent row: a clean sub-category form pinned to that parent. It posts a new node of
+   * its own, so the parent's own fields and its other children are never rewritten.
+   */
+  function openSubCreate(parent: CategoryRow) {
     const app: CategoryApp = isCategoryApp(parent.app) ? parent.app : "MART";
-    setFormSubs((subs) => [...subs, newSubRow("", gstFor(app, ""))]);
+    const existingSiblings = rows.filter((r) => r.parentId === parent.id).length;
+    resetForm();
+    setFormMode("sub");
+    setFormApp(app);
+    setFormParentId(parent.id);
+    // Lands after the siblings that already exist, matching how the drill-in orders them.
+    setFormSortOrder(String(existingSiblings));
+    setFormGstId(gstFor(app, ""));
+    setCreating(true);
+    setEditing(null);
     setExpanded((prev) => new Set(prev).add(parent.id));
   }
 
@@ -415,6 +435,16 @@ export function CategoriesPage() {
     );
   }
 
+  /** Switching level in the create sheet drops a parent that no longer applies. */
+  function changeMode(next: SheetMode) {
+    if (next === formMode) return;
+    setFormMode(next);
+    if (next === "root") {
+      setFormParentId("");
+      setFormHomeRail(false);
+    }
+  }
+
   function addSub() {
     setFormSubs((subs) => [...subs, newSubRow("", gstFor(formApp, ""))]);
   }
@@ -432,12 +462,16 @@ export function CategoriesPage() {
       toast.error("Category name is required.");
       return;
     }
-    const nameTaError = tamilFieldError(formNameTa, 120);
+    const nameTaError = requiredTamilError(formNameTa, 120, "Tamil name");
     if (nameTaError) {
       toast.error("Check the Tamil name", { description: nameTaError });
       return;
     }
-    if (formHomeRail && formApp === "FOOD") {
+    if (isSubMode && !formParentId) {
+      toast.error("Pick the parent category.");
+      return;
+    }
+    if (!isSubMode && formHomeRail && formApp === "FOOD") {
       toast.error("Food categories cannot be on the home rail.");
       return;
     }
@@ -445,29 +479,53 @@ export function CategoriesPage() {
       toast.error("Pick a GST rate for this category.");
       return;
     }
-    if (formSubs.some((s) => !s.name.trim())) {
-      toast.error("Every sub-category needs a name.");
-      return;
-    }
-    const missingTaName = formSubs.find((s) => requiredTamilError(s.nameTa, 120, "Tamil name"));
-    if (missingTaName) {
-      toast.error("Every sub-category needs a Tamil name.", {
-        description: requiredTamilError(missingTaName.nameTa, 120, "Tamil name") ?? undefined,
+    // Names are unique among siblings (lower-cased) under the same app and parent — the same rule
+    // the gateway enforces, checked here so the operator sees it before the round trip.
+    const siblings = rows.filter(
+      (rr) =>
+        rr.app === formApp &&
+        rr.parentId === (isSubMode ? formParentId : null) &&
+        (!editing || rr.id !== editing.id),
+    );
+    const clash = siblings.find(
+      (rr) => rr.name.trim().toLowerCase() === formName.trim().toLowerCase(),
+    );
+    if (clash) {
+      toast.error("That name is already used here", {
+        description: `\u201c${clash.name}\u201d is another ${isSubMode ? "sub-category" : "category"} under the same parent.`,
       });
       return;
     }
-    if (formApp !== "FOOD" && formSubs.some((s) => !s.gstRateCategoryId)) {
-      toast.error("Every sub-category needs a GST rate.");
-      return;
+    if (!isSubMode) {
+      if (formSubs.some((s) => !s.name.trim())) {
+        toast.error("Every sub-category needs a name.");
+        return;
+      }
+      const seenSubNames = new Set<string>();
+      const repeatedSubName = formSubs.find((s) => {
+        const key = s.name.trim().toLowerCase();
+        if (seenSubNames.has(key)) return true;
+        seenSubNames.add(key);
+        return false;
+      });
+      if (repeatedSubName) {
+        toast.error("Two sub-categories share the same name.", {
+          description: `\u201c${repeatedSubName.name.trim()}\u201d appears more than once.`,
+        });
+        return;
+      }
+      const missingTaName = formSubs.find((s) => requiredTamilError(s.nameTa, 120, "Tamil name"));
+      if (missingTaName) {
+        toast.error("Every sub-category needs a Tamil name.", {
+          description: requiredTamilError(missingTaName.nameTa, 120, "Tamil name") ?? undefined,
+        });
+        return;
+      }
+      if (formApp !== "FOOD" && formSubs.some((s) => !s.gstRateCategoryId)) {
+        toast.error("Every sub-category needs a GST rate.");
+        return;
+      }
     }
-    // The primary app label is always present; MAIN_APP_HEADER is the shared main app header list.
-    // A header-only row is its own primary label, so it never carries an extra shared label.
-    const headerLabels: CategoryHeader[] =
-      formApp === "MAIN_APP_HEADER"
-        ? ["MAIN_APP_HEADER"]
-        : formHomeRail
-          ? [formApp, "MAIN_APP_HEADER"]
-          : [formApp];
     const subCategories: SubCategoryInput[] = formSubs.map((s, index) => ({
       ...(s.id ? { id: s.id } : {}),
       app: formApp,
@@ -482,23 +540,43 @@ export function CategoriesPage() {
       allowedUnits: splitPackList(s.units),
       packSizeSpecs: splitPackList(s.sizes),
     }));
+    // The primary app label is always present; MAIN_APP_HEADER is the shared main app header list.
+    // A header-only row is its own primary label, so it never carries an extra shared label. A
+    // sub-category keeps the shared label it already had: the rail is curated per row, not per form.
+    const keepsSharedHeader =
+      isSubMode &&
+      formApp !== "FOOD" &&
+      formApp !== "MAIN_APP_HEADER" &&
+      (editing?.headerLabels?.includes("MAIN_APP_HEADER") ?? editing?.showOnHomeRail ?? false);
+    const headerLabels: CategoryHeader[] =
+      !isSubMode && formApp === "MAIN_APP_HEADER"
+        ? ["MAIN_APP_HEADER"]
+        : !isSubMode && formHomeRail
+          ? [formApp, "MAIN_APP_HEADER"]
+          : keepsSharedHeader
+            ? [formApp, "MAIN_APP_HEADER"]
+            : [formApp];
+    // Only a standalone leaf stores the pack vocabulary; a container collects it per sub-category.
+    const storesLeafSpecs = isSubMode || formSubs.length === 0;
     const input: CategoryInput = {
       app: formApp,
       name: formName.trim(),
-      ...(formNameTa.trim() ? { nameTa: formNameTa.trim() } : {}),
+      nameTa: formNameTa.trim(),
       sortOrder: Number.isFinite(Number(formSortOrder)) ? Number(formSortOrder) : 0,
       isActive: formActive,
       headerLabels,
-      showOnHomeRail: formApp === "MAIN_APP_HEADER" || formHomeRail,
-      // Always sent: "" is the explicit "top-level category" pick, a real move when set.
-      parentId: formParentId || "",
-      allowedUnits: splitPackList(formUnits),
-      packSizeSpecs: splitPackList(formSizes),
+      showOnHomeRail: headerLabels.includes("MAIN_APP_HEADER"),
+      // Always sent: "" is the explicit "top-level category" pick of a root-mode save.
+      parentId: isSubMode ? formParentId : "",
       ...(formApp !== "FOOD" ? { gstRateCategoryId: formGstId } : {}),
-      subCategories,
-      ...(formIconUrl.trim() ? { iconUrl: formIconUrl.trim() } : {}),
-      // Always sent: "" clears the tile back to the icon fallback.
-      railImageUrl: formRailImageUrl.trim(),
+      ...(storesLeafSpecs
+        ? { allowedUnits: splitPackList(formUnits), packSizeSpecs: splitPackList(formSizes) }
+        : {}),
+      // A sub-category save never carries a child set: it must not rewrite the parent's other rows.
+      ...(isSubMode ? {} : { subCategories }),
+      ...(!isSubMode && formIconUrl.trim() ? { iconUrl: formIconUrl.trim() } : {}),
+      // Always sent in root mode: "" clears the tile back to the icon fallback.
+      ...(isSubMode ? {} : { railImageUrl: formRailImageUrl.trim() }),
       ...(formSearchQuery.trim() ? { searchQuery: formSearchQuery.trim() } : {}),
     };
     setBusy(true);
@@ -508,7 +586,7 @@ export function CategoriesPage() {
         toast.success("Category updated");
       } else {
         await createCategory(input);
-        toast.success("Category created");
+        toast.success(isSubMode ? "Sub-category created" : "Category created");
       }
       closeSheet();
       void load();
@@ -768,22 +846,32 @@ export function CategoriesPage() {
   const currentPage = Math.min(flatPage, pageCount);
   const pagedRows = flatRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  // Parent targets: any category in the app except itself and its own subtree (cycle guard).
+  const isSubMode = formMode === "sub";
+  const parentRow = formParentId ? rows.find((rr) => rr.id === formParentId) : undefined;
+  const siblingCount = (parentId: string | null) =>
+    rows.filter((rr) => rr.parentId === parentId).length;
+
+  // Parents: active top-level roots of the selected app only. The taxonomy is a strict two-level
+  // tree, so a sub-category is never offered as a parent. A row's own stored parent stays selectable
+  // (flagged) so an edit can never blank the pick and silently detach the child.
   const parentOptions = useMemo(() => {
-    const excluded = editing ? new Set(subtreeOf(editing.id).map((r) => r.id)) : new Set<string>();
-    return rows
-      .filter(
-        (r) =>
-          r.app === formApp &&
-          !excluded.has(r.id) &&
-          (editing === null || r.id !== editing.id),
-      )
-      .sort((a, b) => {
-        const aTop = a.parentId === null ? 0 : 1;
-        const bTop = b.parentId === null ? 0 : 1;
-        return aTop - bTop || a.name.localeCompare(b.name);
-      });
-  }, [rows, formApp, editing, subtreeOf]);
+    const options = rows.filter((rr) => rr.app === formApp && rr.parentId === null && rr.isActive);
+    const current = formParentId ? rows.find((rr) => rr.id === formParentId) : undefined;
+    if (current && !options.some((o) => o.id === current.id)) options.push(current);
+    return options.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  }, [rows, formApp, formParentId]);
+
+  // Turning a category that already holds listings into a container is legal but narrows it for
+  // sellers: the existing listings keep it, no new listing can. Warn, never block.
+  const containerListings = isSubMode ? (parentRow?.productCount ?? 0) : (editing?.productCount ?? 0);
+  const becomesContainer =
+    containerListings > 0 &&
+    (isSubMode
+      ? Boolean(parentRow && siblingCount(parentRow.id) === 0)
+      : Boolean(editing && formSubs.length > 0 && siblingCount(editing.id) === 0));
+  const containerNotice = becomesContainer
+    ? `${containerListings} listing(s) use this category directly. Adding a sub-category turns it into a container: those listings keep it, but no new listing can be filed under it.`
+    : "";
 
   const appSelectOptions = useMemo(() => {
     const options: CategoryApp[] = ["MART", "FOOD", "PHARMA"];
@@ -1158,7 +1246,7 @@ export function CategoriesPage() {
                               size="sm"
                               variant="outline"
                               className="h-6 gap-1 px-1.5 text-[11px]"
-                              onClick={() => openAddSub(parent)}
+                              onClick={() => openSubCreate(parent)}
                               aria-label={`Add a sub-category to ${parent.name}`}
                             >
                               <Plus className="size-3" /> Sub
@@ -1380,22 +1468,62 @@ export function CategoriesPage() {
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-2xl lg:max-w-3xl">
           <SheetHeader>
-            <SheetTitle>{editing ? `Edit ${editing.name}` : "New category"}</SheetTitle>
+            <SheetTitle>
+              {editing ? `Edit ${editing.name}` : isSubMode ? "New sub-category" : "New category"}
+            </SheetTitle>
             <SheetDescription>
-              One app pool, one GST rate, and optional sub-categories (each with its own GST and a
-              mandatory Tamil name).
+              {isSubMode
+                ? "A sub-category sits under one top-level category and carries its own GST rate, Tamil name and pack vocabulary."
+                : "A top-level category for one app. Add sub-categories and it becomes a container; leave it empty and it is a standalone leaf sellers can list against."}
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-5 px-4 pb-6">
-            {/* 1 — App & level */}
+            {editing ? (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="rounded-full border border-border px-2 py-0.5">
+                  {isSubMode ? "Sub-category" : "Top-level category"}
+                </span>
+                {isSubMode && parentRow ? <span>under {parentRow.name}</span> : null}
+              </div>
+            ) : (
+              <div
+                role="group"
+                aria-label="Category level"
+                className="inline-flex w-full items-center rounded-md border border-border p-0.5 sm:w-auto"
+              >
+                {(
+                  [
+                    { value: "root", label: "Top-Level Category" },
+                    { value: "sub", label: "Sub-Category" },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={formMode === option.value}
+                    onClick={() => changeMode(option.value)}
+                    className={cn(
+                      "focus-ringed flex-1 rounded px-3 py-1.5 text-[12px] transition-colors sm:flex-none",
+                      formMode === option.value
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 1 — App & parent */}
             <section aria-labelledby="cat-section-level" className="space-y-3">
               <h3
                 id="cat-section-level"
                 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
               >
-                App &amp; level
+                {isSubMode ? "App & parent" : "App"}
               </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className={cn("grid gap-3", isSubMode && "sm:grid-cols-2")}>
                 <div className="space-y-1.5">
                   <Label>App</Label>
                   <Select value={formApp} onValueChange={(v) => changeApp(v as CategoryApp)}>
@@ -1411,29 +1539,38 @@ export function CategoriesPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1.5">
-                  <Label>Parent category</Label>
-                  <Select
-                    value={formParentId || NO_PARENT}
-                    onValueChange={(v) => setFormParentId(v === NO_PARENT ? "" : v)}
-                  >
-                    <SelectTrigger aria-label="Parent category">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NO_PARENT}>None — top-level category</SelectItem>
-                      {parentOptions.map((r) => (
-                        <SelectItem key={r.id} value={r.id}>
-                          {r.name}
-                          {r.parentId === null ? "" : " · sub-category"}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[11px] text-muted-foreground">
-                    Pick a parent to make this a sub-category of it.
-                  </p>
-                </div>
+                {isSubMode ? (
+                  <div className="space-y-1.5">
+                    <Label>Parent category</Label>
+                    <Select
+                      value={formParentId}
+                      onValueChange={setFormParentId}
+                      disabled={parentOptions.length === 0}
+                    >
+                      <SelectTrigger aria-label="Parent category">
+                        <SelectValue
+                          placeholder={
+                            parentOptions.length === 0
+                              ? "No active category in this app"
+                              : "Pick a top-level category"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {parentOptions.map((r) => (
+                          <SelectItem key={r.id} value={r.id}>
+                            {r.name}
+                            {r.parentId === null
+                              ? r.isActive
+                                ? ""
+                                : " · inactive"
+                              : " · sub-category"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </div>
             </section>
 
@@ -1452,7 +1589,7 @@ export function CategoriesPage() {
                     id="category-name"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="e.g. Electronics"
+                    placeholder={isSubMode ? "e.g. Android phones" : "e.g. Electronics"}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -1470,15 +1607,17 @@ export function CategoriesPage() {
                     </p>
                   ) : null}
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-icon">Icon URL</Label>
-                  <Input
-                    id="category-icon"
-                    value={formIconUrl}
-                    onChange={(e) => setFormIconUrl(e.target.value)}
-                    placeholder="https://…"
-                  />
-                </div>
+                {isSubMode ? null : (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="category-icon">Icon URL</Label>
+                    <Input
+                      id="category-icon"
+                      value={formIconUrl}
+                      onChange={(e) => setFormIconUrl(e.target.value)}
+                      placeholder="https://…"
+                    />
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <Label htmlFor="category-sort">Sort order</Label>
                   <Input
@@ -1489,92 +1628,100 @@ export function CategoriesPage() {
                   />
                 </div>
               </div>
-              <CategoryRailImageField
-                value={formRailImageUrl}
-                onChange={setFormRailImageUrl}
-                onBusyChange={setRailImageBusy}
-              />
-              <div className="space-y-1.5">
-                <Label htmlFor="category-search">Vendor search query</Label>
-                <Input
-                  id="category-search"
-                  value={formSearchQuery}
-                  onChange={(e) => setFormSearchQuery(e.target.value)}
-                  placeholder="leaf only — routes the drill-in to vendors"
+              {isSubMode || formApp === "FOOD" ? null : (
+                <CategoryRailImageField
+                  value={formRailImageUrl}
+                  onChange={setFormRailImageUrl}
+                  onBusyChange={setRailImageBusy}
                 />
-              </div>
+              )}
+              {isSubMode || formSubs.length === 0 ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-search">Vendor search query</Label>
+                  <Input
+                    id="category-search"
+                    value={formSearchQuery}
+                    onChange={(e) => setFormSearchQuery(e.target.value)}
+                    placeholder="e.g. mobile phones"
+                  />
+                </div>
+              ) : null}
             </section>
 
-            {/* 3 — Tax & specs */}
-            <section aria-labelledby="cat-section-tax" className="space-y-3">
-              <h3
-                id="cat-section-tax"
-                className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
-              >
-                Tax &amp; specs
-              </h3>
-              <div className="space-y-1.5">
-                <Label>GST rate</Label>
-                {formApp === "FOOD" ? (
-                  <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12px]">
-                    <span className="num font-medium">{FOOD_GST_PCT}%</span> — every food category
-                    is 5% (fixed).
-                  </div>
-                ) : (
-                  <>
-                    <Select
-                      value={formGstId}
-                      onValueChange={setFormGstId}
-                      disabled={gstLoading || gstRates.length === 0}
-                    >
-                      <SelectTrigger aria-label="GST rate">
-                        <SelectValue
-                          placeholder={gstLoading ? "Loading GST rates…" : "Pick a GST rate"}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {gstForApp(formApp).map((g) => (
-                          <SelectItem key={g.id} value={g.id}>
-                            {g.name} — {g.gstRatePct}%
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="num text-[11px] text-muted-foreground">
-                      {formGstId && gstById.get(formGstId)
-                        ? `GST ${gstById.get(formGstId)?.gstRatePct}%`
-                        : "Mandatory — pick the slab that applies."}
+            {/* 3 — Tax & specs (leaf only: a container collects these per sub-category) */}
+            {isSubMode || formSubs.length === 0 ? (
+              <>
+              <section aria-labelledby="cat-section-tax" className="space-y-3">
+                <h3
+                  id="cat-section-tax"
+                  className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                >
+                  Tax &amp; specs
+                </h3>
+                <div className="space-y-1.5">
+                  <Label>GST rate</Label>
+                  {formApp === "FOOD" ? (
+                    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12px]">
+                      <span className="num font-medium">{FOOD_GST_PCT}%</span> — every food category
+                      is 5% (fixed).
+                    </div>
+                  ) : (
+                    <>
+                      <Select
+                        value={formGstId}
+                        onValueChange={setFormGstId}
+                        disabled={gstLoading || gstRates.length === 0}
+                      >
+                        <SelectTrigger aria-label="GST rate">
+                          <SelectValue
+                            placeholder={gstLoading ? "Loading GST rates…" : "Pick a GST rate"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {gstForApp(formApp).map((g) => (
+                            <SelectItem key={g.id} value={g.id}>
+                              {g.name} — {g.gstRatePct}%
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="num text-[11px] text-muted-foreground">
+                        {formGstId && gstById.get(formGstId)
+                          ? `GST ${gstById.get(formGstId)?.gstRatePct}%`
+                          : "Mandatory — pick the slab that applies."}
+                      </p>
+                    </>
+                  )}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="category-units">Allowed units</Label>
+                    <Input
+                      id="category-units"
+                      value={formUnits}
+                      onChange={(e) => setFormUnits(e.target.value)}
+                      placeholder="g, kg, ml, L, Pcs, Pack"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Comma-separated. The seller&apos;s product form offers only these units.
                     </p>
-                  </>
-                )}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-units">Allowed units</Label>
-                  <Input
-                    id="category-units"
-                    value={formUnits}
-                    onChange={(e) => setFormUnits(e.target.value)}
-                    placeholder="g, kg, ml, L, Pcs, Pack"
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    Comma-separated. The seller&apos;s product form offers only these units.
-                  </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="category-sizes">Pack size specs</Label>
+                    <Input
+                      id="category-sizes"
+                      value={formSizes}
+                      onChange={(e) => setFormSizes(e.target.value)}
+                      placeholder="500g, 1 kg, 6 Pcs"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Comma-separated quick-pick chips. Empty lets the seller type the size.
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-sizes">Pack size specs</Label>
-                  <Input
-                    id="category-sizes"
-                    value={formSizes}
-                    onChange={(e) => setFormSizes(e.target.value)}
-                    placeholder="500g, 1 kg, 6 Pcs"
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    Comma-separated quick-pick chips. Empty lets the seller type the size.
-                  </p>
-                </div>
-              </div>
-            </section>
+                </section>
+              </>
+            ) : null}
 
             {/* 4 — Visibility */}
             <section aria-labelledby="cat-section-visibility" className="space-y-2">
@@ -1597,25 +1744,31 @@ export function CategoriesPage() {
                   onCheckedChange={setFormActive}
                 />
               </div>
-              <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
-                <label htmlFor="category-home-rail" className="text-[13px]">
-                  Show on Home Rail
-                  <span className="block text-[11px] text-muted-foreground">
-                    {formApp === "FOOD"
-                      ? "Food categories never appear on the shared home rail."
-                      : "Adds this category to the shared main app header chips."}
-                  </span>
-                </label>
-                <Switch
-                  id="category-home-rail"
-                  checked={formApp === "MAIN_APP_HEADER" || formHomeRail}
-                  disabled={formApp === "FOOD" || formApp === "MAIN_APP_HEADER"}
-                  onCheckedChange={setFormHomeRail}
-                />
-              </div>
+              {isSubMode || formApp === "FOOD" ? null : (
+                <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
+                  <label htmlFor="category-home-rail" className="text-[13px]">
+                    Show on Home Rail
+                    <span className="block text-[11px] text-muted-foreground">
+                      Adds this category to the shared main app header chips.
+                    </span>
+                  </label>
+                  <Switch
+                    id="category-home-rail"
+                    checked={formApp === "MAIN_APP_HEADER" || formHomeRail}
+                    disabled={formApp === "MAIN_APP_HEADER"}
+                    onCheckedChange={setFormHomeRail}
+                  />
+                </div>
+              )}
+              {becomesContainer ? (
+                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+                  {containerNotice}
+                </p>
+              ) : null}
             </section>
 
-            {/* 5 — Inline sub-categories */}
+            {/* 5 — Inline sub-categories (top-level container only) */}
+            {isSubMode ? null : (
             <section aria-labelledby="cat-section-children" className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
@@ -1748,13 +1901,20 @@ export function CategoriesPage() {
                 </div>
               )}
             </section>
+            )}
 
             <div className="flex justify-end gap-2 border-t border-border pt-4">
               <Button variant="outline" onClick={closeSheet}>
                 Cancel
               </Button>
               <Button disabled={busy || railImageBusy} onClick={() => void save()}>
-                {busy ? "Saving..." : editing ? "Save changes" : "Create category"}
+                {busy
+                  ? "Saving..."
+                  : editing
+                    ? "Save changes"
+                    : isSubMode
+                      ? "Create sub-category"
+                      : "Create category"}
               </Button>
             </div>
           </div>
