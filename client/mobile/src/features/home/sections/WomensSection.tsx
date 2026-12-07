@@ -6,17 +6,11 @@ import type { SectionProps } from './common';
 interface WomensSectionProps extends SectionProps {
   /** SDUI feed rows — the only source; an empty rail is hidden by the screen. */
   products: Product[];
-  title?: string;
-  accent?: string;
 }
 
-function WomensSection({ title = "Women's Section", accent, ...props }: WomensSectionProps) {
+function WomensSection(props: WomensSectionProps) {
   return (
-    <AudienceGridSection
-      {...props}
-      title={title}
-      accent={accent}
-    />
+    <AudienceGridSection {...props} />
   );
 }
 

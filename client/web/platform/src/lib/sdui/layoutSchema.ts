@@ -49,6 +49,15 @@ export const sduiSectorTileSchema = z
       .string()
       .refine((v) => v === "" || v.startsWith("faazio://"), "must start with faazio://")
       .optional(),
+    /** Optional authored tile artwork: an https CDN URL or a registry media key. */
+    image_url: z
+      .string()
+      .max(512)
+      .refine(
+        (v) => v === "" || /^(https?:\/\/|r2:|\/)/.test(v),
+        "must be an https image URL or a media key",
+      )
+      .optional(),
     enabled: z.boolean(),
   })
   .strict();

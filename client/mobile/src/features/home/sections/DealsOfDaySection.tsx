@@ -5,32 +5,43 @@ import { SPACE } from '@/theme/spacing';
 import { useRailCardWidth } from '@/theme/cards';
 import type { Product } from '@data/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
-import { SectionHeader } from './common';
+import { SectionHeader, limitRows } from './common';
 import type { SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 
 interface DealsOfDaySectionProps extends SectionProps {
   /** Server-joined SDUI `dealsOfDay` rows — the only source. Empty renders nothing. */
   products?: Product[];
-  title?: string;
-  accent?: string;
 }
 
+/** Home product rail: the authored title, its CTA and its `limit` — nothing defaulted. */
 function DealsOfDaySection({
   products,
-  title = 'Daily Essentials',
+  title,
+  subtitle,
   accent,
+  limit,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
   onProductClick,
   quantityOf,
   onAddToCart,
   onUpdateQuantity,
 }: DealsOfDaySectionProps) {
-  const rows = products ?? [];
+  const rows = limitRows(products ?? [], limit);
   const railWidth = useRailCardWidth();
   if (rows.length === 0) return null;
 
   return (
     <>
-      <SectionHeader title={title} accent={accent} />
+      <SectionHeader
+        title={title ?? ''}
+        subtitle={subtitle}
+        accent={accent}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+      />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {rows.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

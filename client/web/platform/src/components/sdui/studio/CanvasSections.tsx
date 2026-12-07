@@ -11,6 +11,7 @@
 import Image from "next/image";
 import { ChevronRight, MapPin, Star } from "lucide-react";
 import type { SduiBanner, SduiSection } from "@/data/types";
+import { resolveImage } from "@/lib/media/productImages";
 import { cn } from "@/lib/utils";
 import {
   isAdPlane,
@@ -203,31 +204,34 @@ function StoreRail({ stores }: { stores: CanvasStore[] }) {
   );
 }
 
+/**
+ * The hero carousel is strictly image-only, exactly as the customer app draws it: one poster per
+ * slide on the app's 7:2 frame, no title, subtitle or countdown over the artwork. A poster URL is
+ * resolved through the media CDN so a stored `r2:` key (or an old API asset host) still loads.
+ */
 function HeroSlides({ banners, accent }: { banners: SduiBanner[]; accent: string }) {
   return (
     <div className="relative">
       <div className="flex gap-1 overflow-x-auto">
-        {banners.map((banner, slide) => (
-          <div key={`${banner.id}-${slide}`} className="w-full shrink-0">
-            <div className="relative aspect-[7/2] w-full overflow-hidden rounded-lg bg-muted">
-              {banner.imageUrl ? (
-                <Image
-                  src={banner.imageUrl}
-                  alt={banner.title || `Slide ${slide + 1}`}
-                  width={1600}
-                  height={457}
-                  unoptimized
-                  className="h-full w-full object-cover"
-                />
-              ) : null}
-              {banner.title ? (
-                <span className="absolute inset-x-2 bottom-1.5 truncate text-[10px] font-semibold text-white drop-shadow">
-                  {banner.title}
-                </span>
-              ) : null}
+        {banners.map((banner, slide) => {
+          const poster = resolveImage(banner.imageUrl);
+          return (
+            <div key={`${banner.id}-${slide}`} className="w-full shrink-0">
+              <div className="relative aspect-[7/2] w-full overflow-hidden rounded-lg bg-muted">
+                {poster ? (
+                  <Image
+                    src={poster}
+                    alt=""
+                    width={1600}
+                    height={457}
+                    unoptimized
+                    className="h-full w-full object-cover"
+                  />
+                ) : null}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {banners.length > 1 ? (
         <div className="mt-1 flex items-center justify-center gap-1">

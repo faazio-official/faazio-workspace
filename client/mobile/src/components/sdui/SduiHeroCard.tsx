@@ -47,14 +47,18 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
   const target = resolveHeroTarget(widget);
   const expired = heroExpired(widget, now);
   const endMs = widget.schedule ? Date.parse(widget.schedule.expires_at_utc) : NaN;
-  const showTimer = !Number.isNaN(endMs) && !expired;
-  /** Art-only poster: artwork carries the copy, so no scrim, copy column or CTA. */
+  /**
+   * Art-only poster: artwork carries the copy, so no scrim, copy column or CTA.
+   *
+   * A `heroCarousel` banner is strictly image-only by contract: its poster is never overlaid with a
+   * headline, subtitle, countdown ("Ends in") or an "Offer ended" scrim, whatever a stored seat
+   * still declares — the same rule the Super Admin preview renders under.
+   */
   const artOnly =
     Boolean(widget.media?.url) &&
-    !copy.eyebrow &&
-    !copy.headline &&
-    !copy.body &&
-    !copy.code;
+    (widget.seat === 'heroCarousel' ||
+      (!copy.eyebrow && !copy.headline && !copy.body && !copy.code));
+  const showTimer = !artOnly && !Number.isNaN(endMs) && !expired;
   /** One frame for every surface — the poster is cropped to it upstream, never the frame to the poster. */
   const frameRatio = HERO_FRAME_RATIO;
 

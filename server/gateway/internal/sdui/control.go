@@ -82,6 +82,10 @@ var SectorApps = []string{"mart", "food", "pharma"}
 
 // SectorTile is one app-switcher chip on Home's header (Mart / Food / Pharma). Empty tiles mean the
 // app renders its own default three.
+//
+// ImageURL is the optional authored tile artwork (a CDN URL or an `r2:` media key). The app draws
+// it when present and falls back to its own sector art for that app otherwise, so a tile is never
+// blank.
 type SectorTile struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -90,6 +94,7 @@ type SectorTile struct {
 	AccentHex string `json:"accent_hex"`
 	App       string `json:"app"`
 	Route     string `json:"route,omitempty"`
+	ImageURL  string `json:"image_url,omitempty"`
 	Enabled   bool   `json:"enabled"`
 }
 
@@ -248,6 +253,13 @@ func (p *Payload) Validate() *ValidationError {
 		if tile.Route != "" && !strings.HasPrefix(tile.Route, "faazio://") {
 			add(base+".route", "must start with faazio://")
 		}
+		// Optional tile artwork: an absolute image URL or a registry media key. The app resolves it
+		// and falls back to its own sector art, so an unusable value is a validation error, not art.
+		if img := strings.TrimSpace(tile.ImageURL); img != "" {
+			if len(img) > 512 || !validTileImage(img) {
+				add(base+".image_url", "must be an https image URL or a media key")
+			}
+		}
 	}
 
 	// A layout may ship its header theme before any hero widget exists: an empty widget list is valid.
@@ -379,6 +391,20 @@ func AsValidationError(err error) (*ValidationError, bool) {
 		return ve, true
 	}
 	return nil, false
+}
+
+// tileImagePrefixes are the accepted shapes of an authored sector-tile image: an https CDN URL or a
+// media registry key that the client resolves through its media base.
+var tileImagePrefixes = []string{"https://", "http://", "r2:", "/"}
+
+// validTileImage reports whether a published sector-tile image can be resolved by the client.
+func validTileImage(raw string) bool {
+	for _, prefix := range tileImagePrefixes {
+		if strings.HasPrefix(raw, prefix) && len(raw) > len(prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func contains(list []string, v string) bool {

@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.160 |
-| Date | 7 December 2026 |
+| Version | 1.161 |
+| Date | 8 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
 | Verified against | Source code — navigation graphs, screen components, sidebar nav and landing-page forms — not only older docs |
@@ -335,9 +335,12 @@ toggle (collapses after a small scroll, returns only at the top, each edge anima
 
 The header band, search bar tint, status-bar ink, rotating search hints and the Mart / Food / Pharma
 tiles are **server-owned** by the published widget plane (Super Admin → **App layout** → **Header &
-tiles**). With no published theme the app keeps its built-in hint and default three tiles. Feed
-sections and hero slides outside their authored IST window or district scope are omitted, and a
-section's **See all** CTA opens only its authored `faazio://` route.
+tiles**), scoped to your district. A tile draws its authored `image_url` art when one is published
+and its own sector art otherwise; a theme that ships no tiles draws none. Every section's title,
+subtitle, row limit and **See all** CTA come from the published document — no screen invents a
+default title or a "View all". Banners are **image-only posters**: the poster opens its authored
+`faazio://` route and nothing is drawn over the artwork. Feed sections and hero slides outside their
+authored IST window or district scope are omitted.
 
 ```mermaid
 flowchart TD
@@ -1712,6 +1715,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.161 | 8 Dec 2026 | **Main Home is 1:1 with what App layout publishes, and banners are image-only.** Every Home section now draws exactly the copy the document carries: no component substitutes a default title ("Hot Brand Deals", "Daily Essentials", "Most Rated Restaurants", "Nearby Offers", "Men" …) and no section grows a "View all" the admin never authored — the see-all label and its `faazio://` route come from the section, the row cap (`limit`) is applied to pinned rows too (gateway + app), and `preset.columns` drives a grid's column count. The header widget plane is read for the shopper's district and its sector tiles may carry `image_url` art (with the app's sector art as the fallback); the bundled sectors are the offline shell only. A banner is now a poster and nothing else — no "Offers" title above the carousel, no headline/subtitle scrim, no "Ends in" countdown, no "Offer ended" overlay — in the customer app and in the Studio canvas alike, and a tap follows the slide's authored route. Emptying every hero slide now publishes an empty carousel instead of resurrecting the live one, and a publish flushes both SDUI cache planes. No route was added or removed. |
 | 1.160 | 8 Dec 2026 | **Super Admin Categories now opens as two explicit levels.** *New category* asks for **Top-Level Category** or **Sub-Category** first (a parent row's **+ Sub** opens the sub form with that parent preselected). The top-level form keeps App / Identity / Tax & specs / Visibility plus the inline sub-category builder, and shows the leaf fields — **GST rate**, **Allowed units**, **Pack size specs**, **Vendor search query** — only while the builder is empty, so a container never carries a leaf vocabulary. The sub-category form shows App + **Parent category** (active top-level roots of that app only), name, mandatory Tamil name, GST, pack vocabulary, sort order and **Active**; it hides the icon, rail image, rail switch and builder, and never posts `subCategories`, so creating or editing a child leaves the parent and its other children untouched. The gateway now refuses a third tree level, an inactive or trashed parent and a sub-category id that belongs elsewhere (`400`), a duplicate sibling name (`409 duplicate_name`) and a GST slab from another sector (`400`), persists `allowedUnits`/`packSizeSpecs` on create, and the home-rail read honours `show_on_home_rail` instead of serving every MART root. The seller product form and the review dialog read the leaf's own pack vocabulary. No route was added or removed. |
 | 1.159 | 7 Dec 2026 | **Super Admin product moderation is a seven-tab operator queue with per-pack pricing.** `/admin/super/products` folds rows into canonical variant groups and renders counted tabs (Pending review / Changes requested / Active / Rejected / Delisted / Trash / All), search across product/store/seller/ID, sector + store filters, 25/50 group pagination, expandable per-option sub-tables, and inline **Approve / Request changes / Reject / Delist / Delete**; bulk actions await `Promise.allSettled` and report partial failures, inline delete calls `DELETE /seller/products/group/{variantGroupId}` and the Trash groups siblings for **Restore** / **Delete forever**. `ProductReviewDialog` no longer locks ACTIVE listings, adds **Delist**, and lists every pack's selling price against its MRP. `GET /seller/pricing` now emits exact `pricePaisa`/`mrpPaisa`, `storeName`, `sellerName` and `availabilitySlots`; `PUT /seller/products/{id}/status` keeps a `DELISTED` note in `review_reason`, audits it and enqueues `PRODUCT_DELISTED`. No route was added or removed. |
 | 1.158 | 7 Dec 2026 | **The seller Products list shows one card per product, not one row per pack.** `/seller/products` folds rows that share a `variant_group_id` with the same helper the **Stock** console uses (`src/lib/variants/group.ts`): each card carries the product image, name, sector tag, category, an **N options** badge, the combined pack labels (`250 g · 500 g`), the primary selling price with struck MRP, an aggregated status pill (**REJECTED > CHANGES_REQUESTED > PENDING_REVIEW > DRAFT > all-ACTIVE else DELISTED**) and **Edit** / **Add another size** actions. **Show N options** expands every pack with its own price, status and reviewer note plus an edit link. Search now matches the variant label, pack type and size (`250g` / `250 g`) and keeps the whole group in the result; **Load more** counts product groups. The status filter gained **REJECTED** and **CHANGES_REQUESTED**. A card's **Delete** (with confirmation + optional reason) removes every live option of the group through the new `DELETE /seller/products/group/{variantGroupId}` — a singleton still uses `DELETE /seller/products/{id}` — and both stay restorable from Trash for 7 days. Resubmitting an edited listing now cascades `PENDING_REVIEW` + cleared `review_reason` + fresh `submitted_at` across the whole group. Route added: `DELETE /seller/products/group/{variantGroupId}`. |

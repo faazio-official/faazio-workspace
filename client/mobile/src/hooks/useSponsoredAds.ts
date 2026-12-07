@@ -16,12 +16,18 @@ import {
  * billable click. Callers own layout only — Home's carousel and `SponsoredRail` both mount this, so
  * measurement (and the guest→login claim) can never drift between surfaces.
  */
-export function useSponsoredAds(placement: string, district?: string) {
+export function useSponsoredAds(placement: string, district?: string, enabled = true) {
   const [products, setProducts] = useState<SponsoredProduct[]>([]);
   // The anonymous device id powers guest measurement and the same-day sign-in merge.
   const deviceRef = useRef<string | null>(null);
 
   useEffect(() => {
+    // A curated shelf (authored SDUI rows) is not a live placement: it never reads or measures the
+    // ad plane, so the section always renders exactly what the admin published.
+    if (!enabled) {
+      setProducts([]);
+      return;
+    }
     let active = true;
     gateway
       .getSponsoredProducts(placement, district)
@@ -32,7 +38,7 @@ export function useSponsoredAds(placement: string, district?: string) {
     return () => {
       active = false;
     };
-  }, [placement, district]);
+  }, [placement, district, enabled]);
 
   useEffect(() => {
     let active = true;

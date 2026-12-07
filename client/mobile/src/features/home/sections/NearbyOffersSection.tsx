@@ -9,23 +9,40 @@ import type { Coordinates } from '@/services/location';
 import { formatDistanceKm } from '@/utils/distance';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import type { Product } from '@data/types';
-import { SectionHeader, usePricedProducts } from './common';
+import { SectionHeader, limitRows, presetNumber, usePricedProducts } from './common';
 import type { SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 
 interface NearbyOffersSectionProps extends SectionProps {
-  /** SDUI `nearbyOffers` rows; the district nearby read takes over once it answers. */
+  /** SDUI `nearbyOffers` rows — the curated pins the document published. */
   products?: Product[];
   /** Optional explicit origin (SDUI/registry use); otherwise the live fix is used. */
   origin?: Coordinates;
-  title?: string;
-  accent?: string;
+}
+
+/**
+ * A geo rail swaps its server-curated pins for a live district read only when the section is
+ * configured as live geo (`preset.liveGeo === true` / `preset.source === "geo"`). Without that
+ * opt-in a background GPS refresh must never replace what the admin published.
+ */
+function isLiveGeo(preset: Record<string, unknown> | undefined): boolean {
+  if (!preset) return false;
+  const source = typeof preset.source === 'string' ? preset.source.trim().toLowerCase() : '';
+  return preset.liveGeo === true || preset.live_geo === true || source === 'geo' || source === 'live';
 }
 
 function NearbyOffersSection({
   products,
   origin,
-  title = 'Nearby Offers',
+  title,
+  subtitle,
   accent,
+  preset,
+  limit,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -35,14 +52,22 @@ function NearbyOffersSection({
   const activeOrigin = origin ?? liveOrigin;
   const latitude = activeOrigin?.latitude;
   const longitude = activeOrigin?.longitude;
-  // null = no authoritative live response (offline / no fix / first paint) → the server-joined
-  // SDUI rows. [] = a gateway answer with no nearby ACTIVE rows → render honestly empty.
-  // Server rows are handed to the card whole: re-projecting them onto a hand-built object used to
-  // drop `hasVariants`, so a multi-pack nearby item lost its "Add ⌃" options.
+  const radiusKm = presetNumber(preset, 'radiusKm', 25);
+  const rowLimit = limit && limit > 0 ? limit : presetNumber(preset, 'limit', 6);
+  const liveGeo = isLiveGeo(preset);
+  // null = no authoritative live response (offline / no fix / first paint / curated section) → the
+  // server-joined SDUI rows. [] = a gateway answer with no nearby ACTIVE rows → render honestly
+  // empty. Server rows are handed to the card whole: re-projecting them onto a hand-built object
+  // used to drop `hasVariants`, so a multi-pack nearby item lost its "Add ⌃" options.
   const [live, setLive] = useState<Product[] | null>(null);
 
   useEffect(() => {
-    if (latitude === undefined || longitude === undefined || !gateway.remoteEnabled) {
+    if (
+      !liveGeo ||
+      latitude === undefined ||
+      longitude === undefined ||
+      !gateway.remoteEnabled
+    ) {
       setLive(null);
       return;
     }
@@ -50,7 +75,7 @@ function NearbyOffersSection({
     gateway
       .fetchProductsNearby(
         { latitude, longitude },
-        { app: 'MART', radiusKm: 25, limit: 6 },
+        { app: 'MART', radiusKm, limit: rowLimit },
       )
       .then((rows) => {
         if (active) setLive(rows);
@@ -61,16 +86,21 @@ function NearbyOffersSection({
     return () => {
       active = false;
     };
-  }, [latitude, longitude]);
+  }, [latitude, longitude, liveGeo, radiusKm, rowLimit]);
 
   const source = live ?? products ?? [];
-  const priced = usePricedProducts(source);
+  const priced = usePricedProducts(limitRows(source, limit));
   const railWidth = useRailCardWidth();
   if (priced.length === 0) return null;
 
   return (
     <>
-      <SectionHeader title={title} accent={accent} />
+      <SectionHeader
+        title={title ?? ''}
+        subtitle={subtitle}
+        accent={accent}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+      />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {priced.map((product) => {
           const quantity = quantityOf?.(product.id) ?? 0;

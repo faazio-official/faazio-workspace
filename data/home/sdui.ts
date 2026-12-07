@@ -21,6 +21,10 @@ export interface SduiBanner {
   /** Background hex for the banner card (mirrors `bgHex`). */
   accent?: string;
   imageUrl?: string;
+  /** Deep link the poster opens. Banners are image-only, so the route is the only action. */
+  route?: string;
+  /** Coupon auto-applied to the cart when the shopper taps through the poster. */
+  couponCode?: string;
 }
 
 /** A Home feed section, resolved by ID only. */
@@ -41,8 +45,12 @@ export interface SduiSection {
   /** How the compile pass fills the rail: `pinned` (ids exactly), `pinned_auto` (ids first, then
    * the newest approved products of the shopper's district) or `auto` (newest approved only). */
   fillMode?: 'pinned' | 'pinned_auto' | 'auto';
-  /** Upper bound for an auto-filled rail; absent means the rail's own default. */
+  /** Upper bound for the section's rows; absent means the rail's own default. */
   limit?: number;
+  /** Row order the compile pass applies (`newest` | `discount` | `top_rated` | `price_asc`). */
+  sort?: string;
+  /** District codes the section is restricted to; empty means every district. */
+  districtIds?: string[];
   /** Catalog product ids shown in this section's rail. */
   productIds: string[];
   /** Trailing CTA label drawn right of the title ("View all"). Absent means no CTA. */

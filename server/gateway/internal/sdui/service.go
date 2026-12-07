@@ -119,6 +119,10 @@ func (s *Service) SaveHomeFor(ctx context.Context, district string, sections []c
 	// rather than the four "en" keys — otherwise a Trichy shopper would keep a stale rail until TTL.
 	s.cache.DelPrefix(ctx, cache.SduiPrefix)
 	s.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
+	// The Home section list is the same document the widget plane resolves for banner composition, so
+	// the compiled layouts for this screen must go too — otherwise GET /sdui/layout keeps serving the
+	// pre-publish header until its TTL, and the app shows a header the admin already replaced.
+	s.cache.DelPrefix(ctx, controlLayoutPrefix)
 	return version, nil
 }
 
@@ -592,7 +596,10 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 		// carries HasVariants so its Add reads its options. Folding before the limit means siblings
 		// cannot eat a slot the group's single card should hold.
 		products = contracts.CollapseVariants(products)
-		if filled && len(products) > limit {
+		// The published `limit` is the section's row cap whatever filled it. A pinned-ahead rail used
+		// to ship every curated pin regardless, so Studio's "max rows" said one thing and the app
+		// drew another; the cap now applies to pinned and filled alike (0 = the compile default).
+		if len(products) > limit {
 			products = products[:limit]
 		}
 		stores := make([]contracts.Store, 0, len(section.StoreIDs))

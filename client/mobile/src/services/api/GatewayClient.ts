@@ -509,6 +509,8 @@ export interface Venue {
 export type HomeFeedSection = SduiSection & {
   products: ProductView[];
   stores?: StoreRecord[];
+  /** Display-only layout metadata published with a Studio section (dynamic columns, rail flags). */
+  layout?: Record<string, unknown>;
   /** ACTIVE menu dishes compiled into a Food rail (newest approval first). */
   dishes?: DishCard[];
   /** Cuisine / category pills available in the shopper's district (Food feed). */

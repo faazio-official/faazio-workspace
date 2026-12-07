@@ -16,7 +16,8 @@ import { useSponsoredAds } from '@/hooks/useSponsoredAds';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import AdProductCard from '@/features/home/cards/AdProductCard';
-import { SectionHeader, type SectionProps } from './common';
+import { SectionHeader, limitRows, type SectionProps } from './common';
+import { seeAllHeaderProps } from './seeAll';
 import AppText from '@/components/AppText';
 
 /** Ads per slide: the same 3-up rhythm the Home grids use. */
@@ -151,15 +152,37 @@ const AdSlides = memo(function AdSlides({
  * (district → `GET /ads/live?district=`, migration 0165). Cards carry the AD disclosure; the
  * impression/click loop is the shared `useSponsoredAds` pipeline. Fill-rate contract: no LIVE ads,
  * offline or error → an honest empty line, never a blank shelf and never fixture products.
+ *
+ * The section's copy and its rows come from the SDUI document. Authored `products` (the compiled
+ * section rows) win; the live ad plane is read only for a section configured as a live ad placement
+ * with no authored rows, so a curated shelf is never silently replaced by the ad fill.
  */
 function SponsoredAdsSection({
+  title,
+  subtitle,
+  accent,
+  products: authored,
+  limit,
+  preset,
+  seeAllLabel,
+  seeAllRoute,
+  onLaunchSubApp,
+  onOpenDeals,
   onProductClick,
   quantityOf,
   onAddToCart,
   onUpdateQuantity,
-}: SectionProps) {
+}: SectionProps & { products?: SponsoredProduct[] }) {
+  const authoredRows = limitRows((authored ?? []) as SponsoredProduct[], limit);
+  const placement =
+    preset && typeof preset.placement === 'string' && preset.placement.trim()
+      ? preset.placement.trim()
+      : PLACEMENT;
+  // A curated shelf (authored rows) never reads the ad plane; only a live placement does.
+  const livePlane = authoredRows.length === 0;
   const district = useServiceabilityStore((s) => s.districtCode) ?? undefined;
-  const { products, reportClick } = useSponsoredAds(PLACEMENT, district);
+  const { products: liveProducts, reportClick } = useSponsoredAds(placement, district, livePlane);
+  const products = livePlane ? (limit ? liveProducts.slice(0, limit) : liveProducts) : authoredRows;
 
   // Two stacked shelves, both shuffled across stores: mart + pharma first, food second. The split is
   // by each ad product's app, so a seller's ad lands on the shelf that matches what it sells.
@@ -186,7 +209,14 @@ function SponsoredAdsSection({
 
   return (
     <View style={styles.container}>
-      <SectionHeader title="Hot Brand Deals" />
+      {title ? (
+        <SectionHeader
+          title={title}
+          subtitle={subtitle}
+          accent={accent}
+          {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+        />
+      ) : null}
       {martPharma.length === 0 && food.length === 0 ? (
         <AppText style={styles.stateText}>No sponsored picks in your area right now.</AppText>
       ) : (

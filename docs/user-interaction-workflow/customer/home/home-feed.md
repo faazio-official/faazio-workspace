@@ -75,18 +75,27 @@
    still available should the rail be reinstated; only its header slot, its rising animation with the
    sector art, and its `HEADER_RAIL_H` contribution to the header height are gone.
 11. The **header is server-owned** by the same widget plane as the hero: `useSduiScreenLayout('home',
-    'home')` supplies `header_theme` — the surface tint (`HubGradient` background), the search-bar
-    tint (ink flips for contrast), the status-bar style, up to 6 rotating search hints (one every 4 s
-    when at least two are authored) and the authored Mart / Food / Pharma sector tiles. An absent
-    theme keeps the built-in hint and the app's default three tiles. The compiled feed also drops
+    'home', districtCode)` supplies `header_theme` — the surface tint (`HubGradient` background), the
+    search-bar tint (ink flips for contrast), the status-bar style, up to 6 rotating search hints (one
+    every 4 s when at least two are authored) and the authored Mart / Food / Pharma sector tiles.
+    With an absent theme — or a published theme that ships no tiles — the app draws no tiles at all: the bundled
+    Mart / Food / Pharma sectors are the offline shell, never a stand-in. The read is scoped to the
+    shopper's resolved district. A tile that carries `image_url` draws that artwork; without it the
+    tile keeps its own sector art.
+    The compiled feed also drops
     sections (and hero slides) outside their IST `activeFrom`/`activeTo` window or outside the
     shopper's district scope, orders resolved rows by the section `sort`, prefers the Tamil `titleTa`
-    on a `ta` locale and renders the authored **See all** CTA when present.
+    on a `ta` locale, caps every section at its authored `limit` and renders the authored **See all**
+    CTA only when a label is authored.
 12. The **hero band** (`AdBannerSection`) prefers real authored slides: when the feed's `heroCarousel`
     section holds at least one `https://` poster that is not `images.unsplash.com` seed art, those
     slides render as the paged carousel; otherwise the band falls back to the published layout-plane
     `HERO_PROMO_BANNER` widget (`GET /sdui/layout`). A stale seed banner therefore never masks the
     studio's published hero, and no fixture or editorial art is ever drawn.
+    A banner is an **image-only poster**: the card draws only `imageUrl` — no title above it, no
+    headline/subtitle on a scrim, no "Ends in" countdown and no "Offer ended" overlay — and a tap
+    follows the slide's authored `route` (a product/store/venue/coupon deep link, or the sub-app a
+    section-level route names). A slide with no `route` is inert rather than a dead CTA.
 
 ## State
 
@@ -174,9 +183,15 @@
   to come from `data/home/filterFeed`) and the `recentlyViewed*` rails render server rows or
   nothing. Online rails render server rows or an honest empty/error state.
 - Dispatch: `HomeView` renders `feed` in the returned order and picks the widget from
-  `section.kind`, falling back to `section.id` for pre-`kind` documents. Section copy (`title`,
-  `accent`) and the Discover chip row (`chips[]`: id/label/accent/productIds) are server values;
-  a dynamic rail whose join is empty drops out unless the section sets `hideWhenEmpty: false`.
+  `section.kind`, falling back to `section.id` / `LEGACY_KIND` for pre-`kind` documents. Every
+  authored field travels with the row — `title`, `subtitle`, `accent`, `seeAllLabel`/`seeAllRoute`,
+  `preset`, `layout`, `fillMode`, `limit`, `sort`, `districtIds` — and the renderers draw exactly
+  that copy: no component substitutes a default title ("Hot Brand Deals", "Daily Essentials",
+  "Nearby Offers", "Men", …) or a "View all" CTA. The Discover chip row (`chips[]`:
+  id/label/accent/productIds) is server data too; a dynamic rail whose join is empty drops out
+  unless the section sets `hideWhenEmpty: false`.
+- Loading: while the feed is in flight the list paints the section ids/order of the last compiled
+  feed in `useBootCache`, so a cold start keeps the admin's order instead of a made-up skeleton.
 
 ## Success / error / empty
 

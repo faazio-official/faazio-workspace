@@ -12,14 +12,26 @@ import AppText from '@/components/AppText';
 import type { SduiSectorTile } from '@/services/api/sduiLayout';
 import type { AppBrand } from '@data/types';
 
+/**
+ * Resolve an authored tile image. Only an absolute https URL is directly drawable by the app (a
+ * media key needs the CDN base the client does not carry), so any other value leaves the tile on
+ * its own sector art instead of a broken image.
+ */
+function resolveTileImage(raw?: string): string | null {
+  const value = raw?.trim();
+  return value && /^https:\/\//i.test(value) ? value : null;
+}
+
 interface ExploreSectorsProps extends SectionProps {
   /** 0 while the feed rests at the top → 1 once scrolled past the tiny top threshold. */
   artProgress?: SharedValue<number>;
   /** The header theme's tiles; null/empty keeps the app's own three. */
   tiles?: SduiSectorTile[] | null;
+  /** True only in the offline shell (no live layout): the only case the bundled sectors stand in. */
+  offline?: boolean;
 }
 
-function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSectorsProps) {
+function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles, offline }: ExploreSectorsProps) {
   // Transform + opacity only (both run on the UI thread, no layout). `artProgress` is a latched,
   // time-animated 0→1 toggle (see `HomeTabScreen`), so the art collapses once on a deliberate scroll
   // instead of tracking every pixel — a slight/held scroll cannot make the images flicker. The label
@@ -37,7 +49,8 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSe
     return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });
 
-  // Server tiles win; the defaults only stand in while no theme is published for this scope.
+  // Server tiles win. The bundled `portalSectors` are the offline shell only: with a live gateway
+  // (or a reachable one that simply published no tiles) they must never stand in for Admin's tiles.
   const items = useMemo(() => {
     const published = (tiles ?? []).filter((tile) => tile.enabled);
     if (published.length > 0) {
@@ -48,8 +61,10 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSe
         route: tile.route ?? null,
         accentHex: tile.accent_hex,
         badge: tile.badge ?? null,
+        imageUri: resolveTileImage(tile.image_url),
       }));
     }
+    if (!offline) return [];
     return portalSectors.map((sector) => ({
       key: sector.name,
       label: sector.name,
@@ -57,8 +72,9 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSe
       route: null,
       accentHex: null,
       badge: null,
+      imageUri: null,
     }));
-  }, [tiles]);
+  }, [tiles, offline]);
 
   return (
     <View style={styles.row}>
@@ -81,7 +97,7 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSe
           >
             <View style={styles.artWrap}>
               <Animated.Image
-                source={SECTOR_ART[item.app]}
+                source={item.imageUri ? { uri: item.imageUri } : SECTOR_ART[item.app]}
                 style={[styles.art, artStyle]}
                 resizeMode="contain"
               />
