@@ -150,8 +150,10 @@ legacy fixtures (never hand-copied), so the two surfaces can't drift:
 The Home SDUI doc is now **web-editable** end to end: `client/web/platform`'s *App layout*
 page (`app/admin/super/sdui`) reads the raw ID-only sections from `GET /admin/sdui/home` and
 publishes edits via `PUT /admin/sdui/home` (super-admin, `internal/sdui` → `reco.Repo.SaveHome`
-`$inc version` + compiled-feed cache purge). The app's `GET /sdui/home` then recompiles on its next
-poll — no app release.
+`$inc version` + compiled-feed cache purge). A read-only `POST /admin/sdui/preview` runs the same
+compile pass over an unsaved draft (live catalog/store joins, no layout write, no cache write) so the
+Studio's phone canvas shows the real rows an `auto` rail will ship. The app's `GET /sdui/home` then
+recompiles on its next poll — no app release.
 
 **Widget contract (`kind` / `preset` / `taxonomyCategoryIds` / `hideWhenEmpty`).** Each section may
 carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`, `storeRail`,

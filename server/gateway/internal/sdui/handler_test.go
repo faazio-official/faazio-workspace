@@ -1323,3 +1323,71 @@ func TestNormalizeWidgetMediaRewritesLegacyAssetsOnRead(t *testing.T) {
 		t.Fatalf("no signer rewrote: %q", passed[0].Media.URL)
 	}
 }
+
+// TestAdminPreviewCompilesDraftAgainstLiveCatalog pins POST /admin/sdui/preview: the response carries
+// the real live rows an `fillMode: "auto"` draft rail resolves to, the CTA fields round-trip, and the
+// stored layout is never written — preview is a read, not a save.
+func TestAdminPreviewCompilesDraftAgainstLiveCatalog(t *testing.T) {
+	layouts := &fakeLayouts{version: 9, sections: []contracts.SduiSection{
+		{ID: "storedOnly", Title: "Stored", ProductIDs: []string{}},
+	}}
+	ctx := context.Background()
+	c, err := cache.Connect(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(layouts, layouts, fakeProducts{newest: []contracts.Product{
+		{ID: "live-1", Name: "Milk", Price: 6000},
+		{ID: "live-2", Name: "Atta", Price: 4500},
+	}}, fakeStores{}, c)
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewHandler(svc, nil).Register(r)
+
+	body := `{"sections":[{"id":"todaysSpecial","title":"Today's Special","accent":"#111827",` +
+		`"kind":"productRail","fillMode":"auto","limit":4,` +
+		`"seeAllLabel":"View all","seeAllRoute":"faazio://mart"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/preview", strings.NewReader(body))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var out previewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sections) != 1 {
+		t.Fatalf("sections = %d, want the single drafted section", len(out.Sections))
+	}
+	got := out.Sections[0]
+	if got.ID != "todaysSpecial" {
+		t.Fatalf("compiled the stored layout (%q) instead of the draft", got.ID)
+	}
+	if len(got.Products) != 2 || got.Products[0].ID != "live-1" {
+		t.Fatalf("products = %+v, want the two live catalog rows", got.Products)
+	}
+	if got.SeeAllLabel != "View all" || got.SeeAllRoute != "faazio://mart" {
+		t.Fatalf("see-all = %q / %q, want the drafted CTA", got.SeeAllLabel, got.SeeAllRoute)
+	}
+	if out.CompiledAt.IsZero() || out.Locale != "en" {
+		t.Fatalf("envelope = %+v, want locale en and a compile stamp", out)
+	}
+	if layouts.saved != nil {
+		t.Fatalf("preview wrote the layout: %+v", layouts.saved)
+	}
+}
+
+// TestAdminPreviewRejectsInvalidSections keeps the preview on the same section bounds as PUT, so a
+// draft that cannot publish cannot be previewed either.
+func TestAdminPreviewRejectsInvalidSections(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/preview",
+		strings.NewReader(`{"sections":[{"title":"no id","productIds":[]}]}`))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	newAdminRouter(t, &fakeLayouts{version: 1}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
+	}
+}

@@ -23,10 +23,14 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import {
   PhoneCanvas,
   type HeaderPreview,
-  type ProductPreview,
 } from "@/components/sdui/studio/PhoneCanvas";
+import {
+  EMPTY_SECTION,
+  type CanvasSectionData,
+} from "@/components/sdui/studio/CanvasSections";
 import { HeaderThemeEditor } from "@/components/sdui/studio/HeaderThemeEditor";
 import { SectionInspector } from "@/components/sdui/studio/SectionInspector";
+import { WidgetThumbnail } from "@/components/sdui/studio/WidgetThumbnail";
 import { VersionDrawer } from "@/components/sdui/studio/VersionDrawer";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,9 +55,11 @@ import { recordSduiLayoutHome } from "@/lib/api";
 import {
   fetchSduiHomeSections,
   fetchSduiLiveLayout,
+  previewSduiSections,
   publishSduiLayout,
   resetSduiHomeSections,
   saveSduiHomeSections,
+  type SduiPreviewSection,
 } from "@/lib/api/sduiLayouts";
 import {
   SDUI_SCHEMA_VERSION,
@@ -253,18 +259,77 @@ export default function SuperSduiStudio() {
     };
   }, [theme]);
 
-  /** Live catalog rows keyed by product id, so a pinned card previews its real media and price. */
-  const productPreview = useMemo<Record<string, ProductPreview>>(() => {
-    const map: Record<string, ProductPreview> = {};
-    for (const row of liveProducts.data) {
-      map[row.productId] = {
-        name: row.name,
-        imageUrl: row.imageUrl,
-        pricePaisa: row.pricePaisa,
-      };
+  /**
+   * The compiled rows behind the draft. `POST /admin/sdui/preview` runs the app's own compile pass
+   * over the unsaved arrangement, so an auto rail shows the products it will really ship. It is
+   * debounced because every edit re-renders the draft, and a failure falls back to pinned rows only —
+   * the canvas never substitutes sample products for live data.
+   */
+  const [compiled, setCompiled] = useState<SduiPreviewSection[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const handle = setTimeout(() => {
+      previewSduiSections(screenSections, { district: district || undefined })
+        .then((res) => {
+          if (!cancelled) setCompiled(res.sections);
+        })
+        .catch(() => {
+          if (!cancelled) setCompiled([]);
+        });
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [screenSections, district]);
+
+  /** What every section draws: the compiled live rows, or the pinned rows when preview is unavailable. */
+  const sectionData = useMemo<Record<string, CanvasSectionData>>(() => {
+    const liveById = new Map(liveProducts.data.map((row) => [row.productId, row]));
+    const compiledById = new Map(compiled.map((row) => [row.id, row]));
+    const out: Record<string, CanvasSectionData> = {};
+    for (const section of screenSections) {
+      const live = compiledById.get(section.id);
+      if (live) {
+        out[section.id] = {
+          products: (live.products ?? []).map((product) => ({
+            id: product.id,
+            name: product.name,
+            imageUrl: resolveImage(product.image ?? undefined) ?? null,
+            pricePaisa: product.price,
+            mrpPaisa: product.originalPrice ?? null,
+            unit: [product.netQty, product.netUnit].filter(Boolean).join(" ") || null,
+          })),
+          stores: (live.stores ?? []).map((store) => ({
+            id: store.id,
+            name: store.name,
+            coverUrl: resolveImage(store.coverImage ?? undefined) ?? null,
+            rating: store.rating ?? null,
+            eta: store.deliveryTime ?? null,
+            distance: store.distance ?? null,
+          })),
+          source: "live",
+        };
+        continue;
+      }
+      const pinned = (section.productIds ?? [])
+        .map((id) => ({ id, row: liveById.get(id) }))
+        .filter((entry): entry is { id: string; row: (typeof liveProducts.data)[number] } =>
+          Boolean(entry.row),
+        )
+        .map(({ id, row }) => ({
+          id,
+          name: row.name,
+          imageUrl: resolveImage(row.imageUrl) ?? null,
+          pricePaisa: row.pricePaisa,
+          mrpPaisa: null,
+          unit: null,
+        }));
+      out[section.id] =
+        pinned.length > 0 ? { products: pinned, stores: [], source: "pinned" } : EMPTY_SECTION;
     }
-    return map;
-  }, [liveProducts.data]);
+    return out;
+  }, [compiled, liveProducts.data, screenSections]);
 
   const markDirty = useCallback(() => setDirty(true), []);
 
@@ -611,14 +676,19 @@ export default function SuperSduiStudio() {
                 key={widget.key}
                 type="button"
                 onClick={() => addSection(widget.key)}
-                className="flex w-full items-start gap-2 rounded-md border border-dashed px-2 py-1.5 text-left text-xs transition hover:border-primary hover:bg-muted"
+                className="group w-full rounded-md border border-dashed px-2 py-1.5 text-left text-xs transition hover:border-primary hover:bg-muted"
                 title={widget.hint}
               >
-                <Plus className="mt-0.5 h-3 w-3 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{widget.label}</span>
-                  <span className="block truncate text-[10px] text-muted-foreground">
-                    {widget.hint}
+                <div className="mb-1.5 rounded-sm border border-border/70 bg-muted/40 px-1.5 py-1.5">
+                  <WidgetThumbnail spec={widget.wireframe} />
+                </div>
+                <span className="flex items-start gap-1.5">
+                  <Plus className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{widget.label}</span>
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {widget.hint}
+                    </span>
                   </span>
                 </span>
               </button>
@@ -644,7 +714,7 @@ export default function SuperSduiStudio() {
               selectedId={selectedId}
               hiddenIds={[...hiddenIds]}
               header={headerPreview}
-              productPreview={productPreview}
+              sectionData={sectionData}
               onSelect={setSelectedId}
               onMove={(id, delta) => move(id, delta > 0 ? 1 : -1)}
               onToggleHidden={toggleVisible}

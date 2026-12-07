@@ -286,3 +286,66 @@ export async function resetSduiHomeSections(district?: string | undefined): Prom
   }>("/admin/sdui/home/reset-default", undefined, { query: homeQuery(district) });
   return { ...res, sections: res.sections ?? [] };
 }
+
+/**
+ * One compiled product row of a preview (`contracts.Product`). Every field is read from the live
+ * catalog by the gateway — the Studio never authors or invents a row.
+ */
+export interface SduiPreviewProduct {
+  id: string;
+  name: string;
+  image?: string | null;
+  emoji?: string | null;
+  price: number;
+  originalPrice?: number | null;
+  unit?: string | undefined;
+  packType?: string | undefined;
+  netQty?: number | undefined;
+  netUnit?: string | undefined;
+  rating?: number | undefined;
+  storeId?: string | undefined;
+  isAvailableNow?: boolean | undefined;
+}
+
+/** One compiled store row (dining rails). Joined live from the directory context. */
+export interface SduiPreviewStore {
+  id: string;
+  name: string;
+  coverImage?: string | null;
+  emoji?: string | null;
+  rating?: number | undefined;
+  deliveryTime?: string | undefined;
+  distance?: string | undefined;
+  distanceKm?: number | undefined;
+  offerTag?: string | undefined;
+}
+
+/** A draft section compiled against live data: the authored section plus the rows it resolves to. */
+export interface SduiPreviewSection extends SduiFeedSection {
+  products: SduiPreviewProduct[];
+  stores?: SduiPreviewStore[] | undefined;
+}
+
+/** The `POST /admin/sdui/preview` envelope (`sdui.previewResponse`). */
+export interface SduiPreview {
+  locale: string;
+  districtId: string;
+  compiledAt: string;
+  sections: SduiPreviewSection[];
+}
+
+/**
+ * Compiles an unsaved draft through the same pass the app's feed uses, so `fillMode: "auto"` rails
+ * return their real resolved products/stores. Read-only on the server: no layout write, no cache.
+ */
+export async function previewSduiSections(
+  sections: SduiFeedSection[],
+  opts: { district?: string | undefined; locale?: string | undefined } = {},
+): Promise<SduiPreview> {
+  const res = await remote.post<SduiPreview>(
+    "/admin/sdui/preview",
+    { locale: opts.locale ?? "en", districtId: opts.district ?? "", sections },
+    { query: homeQuery(opts.district) },
+  );
+  return { ...res, sections: res.sections ?? [] };
+}

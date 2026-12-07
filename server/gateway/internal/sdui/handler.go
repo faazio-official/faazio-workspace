@@ -51,6 +51,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/admin/sdui/home", h.adminGetHome)
 		g.Put("/admin/sdui/home", h.adminPutHome)
 		g.Post("/admin/sdui/home/reset-default", h.adminResetHome)
+		// Read-only compile of an unsaved draft against live data, for the Studio's phone canvas.
+		g.Post("/admin/sdui/preview", h.adminPreviewHome)
 	})
 }
 
@@ -203,6 +205,47 @@ func (h *Handler) adminGetHome(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, layoutResponse{
 		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
+	})
+}
+
+// previewResponse echoes the compile pass the app itself would run for the draft. compiledAt makes
+// the "live now" contract explicit: item availability is stamped at request time, not at load time.
+type previewResponse struct {
+	Locale     string                  `json:"locale"`
+	DistrictID string                  `json:"districtId"`
+	CompiledAt time.Time               `json:"compiledAt"`
+	Sections   []contracts.HomeSection `json:"sections"`
+}
+
+// adminPreviewHome compiles an unsaved draft against the live catalog and store readers. A POST keeps
+// the draft body off the URL; the call writes nothing — no layout document, no audit row, no cache
+// entry — so a super admin can see the real resolved items of a `fillMode: "auto"` rail (Today's
+// Special, Daily Essentials, Discover chips, Nearby Offers, store rails) before publishing.
+func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
+	var req saveRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	if !validSections(req.Sections) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid layout sections")
+		return
+	}
+	locale := strings.TrimSpace(req.Locale)
+	if locale == "" {
+		locale = "en"
+	}
+	district := adminDistrict(r, req.DistrictID)
+	sections, err := h.service.PreviewDraft(r.Context(), district, req.Sections)
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "preview unavailable")
+		return
+	}
+	if sections == nil {
+		sections = []contracts.HomeSection{}
+	}
+	httpx.JSON(w, http.StatusOK, previewResponse{
+		Locale: locale, DistrictID: district, CompiledAt: h.service.clock(), Sections: sections,
 	})
 }
 

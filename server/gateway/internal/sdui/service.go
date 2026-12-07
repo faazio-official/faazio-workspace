@@ -485,6 +485,19 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	if err != nil {
 		return nil, 0, err
 	}
+	out, err := s.compileDraft(ctx, sections, district, only)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.cache.SetJSON(ctx, cacheKey, cachedHome{Version: version, Sections: out}, cache.TTLSdui)
+	return out, version, nil
+}
+
+// compileDraft runs the compile pass over an in-memory section document: the same normalize, IST
+// window / district filter, batch join and fill-source cascade the live feed uses, with no cache
+// read and no cache write. The Studio's preview endpoint calls it with an unsaved draft, so a super
+// admin sees what the app would render for `fillMode: "auto"` before anything is published.
+func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSection, district string, only map[string]struct{}) ([]contracts.HomeSection, error) {
 	// Legacy documents predate the kind field; normalize here so the feed (and the Studio) always
 	// reads an explicit kind, then drop the sections outside their IST window / district scope.
 	sections = NormalizeKinds(sections)
@@ -513,16 +526,16 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	// sources are loaded once per app rather than once per rail.
 	byID, err := s.productsByID(ctx, sections, district)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	// Dining rails reference stores instead of products; join them in the same pass.
 	storesByID, err := s.storesByID(ctx, sections)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	fills, err := s.railFillSource(ctx, sections, district)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	out := make([]contracts.HomeSection, 0, len(sections))
@@ -605,9 +618,15 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 		rendered.Stores = stores
 		out = append(out, rendered)
 	}
-	s.cache.SetJSON(ctx, cacheKey, cachedHome{Version: version, Sections: out}, cache.TTLSdui)
 	restampAvailability(out, now)
-	return out, version, nil
+	return out, nil
+}
+
+// PreviewDraft compiles an unsaved section draft against the live catalog and store readers. It is
+// read-only by construction: no layout document is written and the feed cache is never touched, so
+// the Studio can preview any arrangement — including a `fillMode: "auto"` rail — before publishing.
+func (s *Service) PreviewDraft(ctx context.Context, district string, sections []contracts.SduiSection) ([]contracts.HomeSection, error) {
+	return s.compileDraft(ctx, sections, district, nil)
 }
 
 // restampAvailability re-evaluates every card's IST selling window at serve time. The compiled feed

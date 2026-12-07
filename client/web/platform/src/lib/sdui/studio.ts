@@ -86,6 +86,20 @@ export const SORT_MODES = [
 
 export type SortMode = (typeof SORT_MODES)[number]["key"];
 
+/**
+ * A pure geometry description of one widget, drawn by `WidgetThumbnail`. It carries counts and
+ * ratios only — never data, colours or prices — so the palette cannot drift into a fake preview.
+ */
+export type WireframeSpec =
+  | { glyph: "hero"; ratio: [number, number]; dots: number }
+  | { glyph: "rail"; cards: number; peek: 0.15 }
+  | { glyph: "grid"; columns: number; rows: number }
+  | { glyph: "chips"; pills: number; columns: number; rows: number }
+  | { glyph: "store"; ratio: [number, number]; cards: number; footer: boolean }
+  | { glyph: "shelves"; shelves: number; cells: number }
+  | { glyph: "geo"; pills: number; cards: number }
+  | { glyph: "pair"; bars: number };
+
 export interface WidgetPreset {
   key: SectionKind;
   label: string;
@@ -94,6 +108,8 @@ export interface WidgetPreset {
   idPrefix: string;
   title: string;
   preset: Record<string, unknown>;
+  /** The palette thumbnail: the exact shape this widget takes on the phone. */
+  wireframe: WireframeSpec;
 }
 
 /** One-click palette entries: the same geometry the phone renders, so a new section already fits. */
@@ -105,6 +121,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "hero",
     title: "",
     preset: { ratio: "7:2", paged: true, fullBleed: true },
+    wireframe: { glyph: "hero", ratio: [7, 2], dots: 3 },
   },
   {
     key: "productRail",
@@ -113,6 +130,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "rail",
     title: "New rail",
     preset: { columns: "rail", peek: true },
+    wireframe: { glyph: "rail", cards: 3, peek: 0.15 },
   },
   {
     key: "audienceGrid",
@@ -121,6 +139,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "grid",
     title: "New grid",
     preset: { columns: 3, imageAspect: "1:1" },
+    wireframe: { glyph: "grid", columns: 3, rows: 2 },
   },
   {
     key: "chipGrid",
@@ -129,6 +148,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "discover",
     title: "Discover",
     preset: { columns: 3, chipRail: true, batchMount: true },
+    wireframe: { glyph: "chips", pills: 4, columns: 3, rows: 2 },
   },
   {
     key: "storeRail",
@@ -137,6 +157,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "stores",
     title: "Store rail",
     preset: { cardWidth: 280, imageAspect: "16:9", peek: true },
+    wireframe: { glyph: "store", ratio: [16, 9], cards: 2, footer: true },
   },
   {
     key: "adShelves",
@@ -145,6 +166,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "ads",
     title: "Sponsored",
     preset: { shelves: 2, perSlide: 3, autoAdvanceMs: 4500, placement: "HOME_TOP" },
+    wireframe: { glyph: "shelves", shelves: 2, cells: 3 },
   },
   {
     key: "geoRail",
@@ -153,6 +175,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "nearby",
     title: "Nearby Offers",
     preset: { radiusKm: 25, limit: 6, app: "MART", collapseWhenEmpty: true },
+    wireframe: { glyph: "geo", pills: 2, cards: 3 },
   },
   {
     key: "promoPair",
@@ -161,6 +184,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     idPrefix: "promo",
     title: "",
     preset: { variant: "navy-gold", action: "openYou" },
+    wireframe: { glyph: "pair", bars: 2 },
   },
 ];
 

@@ -65,6 +65,9 @@ interface HomeRow {
   id: string;
   /** Server widget kind; when absent (legacy layout document) dispatch falls back to `id`. */
   kind?: string;
+  /** Trailing CTA from the SDUI document; absent on legacy rows, which draw no CTA. */
+  seeAllLabel?: string;
+  seeAllRoute?: string;
   title?: string;
   accent?: string;
   /** Dynamic rails drop out when their server join is empty; defaults to true. */

@@ -229,3 +229,93 @@ export function validateLayout(input: unknown): { data?: SduiLayoutPayload; issu
     })),
   };
 }
+
+// ── Section contract (feed plane) ────────────────────────────────────────────────────────────────
+// Bounds mirror `validSections` in server/gateway/internal/sdui/handler.go, which stays authoritative
+// on publish. This schema exists so the Inspector can refuse an obviously broken edit before the
+// round-trip, and so the JSON editor's errors name the exact field.
+
+/** Deep links the trailing CTA may open. Anything else must be a `faazio://` route of the same shape. */
+export const SDUI_ROUTE_PRESETS = [
+  { value: "faazio://mart", label: "Mart home" },
+  { value: "faazio://food", label: "Food home" },
+  { value: "faazio://pharma", label: "Pharma home" },
+  { value: "faazio://deals", label: "Deals" },
+] as const;
+
+const SDUI_ROUTE_RE = /^faazio:\/\/[a-z0-9][a-z0-9\-/]*(?:\?[^\s]*)?$/i;
+
+/** True for a route the mobile resolver understands (`faazio://<app>[/<path>]`). */
+export function isValidSduiRoute(route: string): boolean {
+  const value = route.trim();
+  return value.length > 0 && value.length <= 256 && SDUI_ROUTE_RE.test(value);
+}
+
+/** `HH:MM` in IST. Empty means "no window". */
+const DAYPART_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const SDUI_SECTION_KINDS = [
+  "heroCarousel",
+  "adShelves",
+  "promoPair",
+  "productRail",
+  "adRail",
+  "storeRail",
+  "recentRail",
+  "geoRail",
+  "audienceGrid",
+  "chipGrid",
+] as const;
+
+const ref = z.string().min(1).max(64);
+
+export const sduiSectionSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, - and _ only"),
+  title: z.string().max(120),
+  titleTa: z.string().max(120).optional(),
+  subtitle: z.string().max(200).optional(),
+  accent: z.string().max(16),
+  // Empty stays valid: documents published before the kind field existed compile via their id.
+  kind: z.enum(SDUI_SECTION_KINDS).or(z.literal("")).optional(),
+  fillMode: z.enum(["pinned", "pinned_auto", "auto"]).optional(),
+  limit: z.number().int().min(0).max(100).optional(),
+  sort: z.enum(["newest", "discount", "top_rated", "price_asc"]).optional(),
+  hideWhenEmpty: z.boolean().optional(),
+  productIds: z.array(ref).max(100),
+  storeIds: z.array(ref).max(100).optional(),
+  taxonomyCategoryIds: z.array(ref).max(40).optional(),
+  districtIds: z.array(ref).max(60).optional(),
+  seeAllLabel: z.string().max(40).optional(),
+  seeAllRoute: z
+    .string()
+    .max(256)
+    .refine((value) => value === "" || isValidSduiRoute(value), "Must be a faazio:// deep link")
+    .optional(),
+  activeFrom: z.string().regex(DAYPART_RE, "Use HH:MM").optional().or(z.literal("")),
+  activeTo: z.string().regex(DAYPART_RE, "Use HH:MM").optional().or(z.literal("")),
+  preset: z.record(z.string(), z.unknown()).optional(),
+  chips: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+  banners: z.array(z.record(z.string(), z.unknown())).max(8).optional(),
+  campaigns: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+});
+
+export type SduiSectionDraft = z.infer<typeof sduiSectionSchema>;
+
+/** Validate one section JSON document, returning the parsed section or path-addressed issues. */
+export function validateSection(input: unknown): {
+  data?: SduiSectionDraft;
+  issues: LayoutIssue[];
+} {
+  const parsed = sduiSectionSchema.safeParse(input);
+  if (parsed.success) return { data: parsed.data, issues: [] };
+  return {
+    issues: parsed.error.issues.map((issue) => ({
+      path: issue.path.length ? issue.path.join(".") : "$",
+      message: issue.message,
+    })),
+  };
+}

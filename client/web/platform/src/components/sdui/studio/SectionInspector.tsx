@@ -8,11 +8,12 @@
 // (productRail / audienceGrid / chipGrid / storeRail / geoRail) own a data source, a row limit and a
 // sub-category picker. A hero owns a slide manager; an ad plane owns placement and a slide cap.
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ChevronDown,
   ChevronUp,
+  Copy,
   Loader2,
   Plus,
   Search,
@@ -53,6 +54,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { SDUI_ROUTE_PRESETS, isValidSduiRoute, validateSection } from "@/lib/sdui/layoutSchema";
 import { cn } from "@/lib/utils";
 
 export interface DistrictOption {
@@ -113,6 +116,21 @@ export function SectionInspector({
   const [cropSource, setCropSource] = useState<{ file: File; url: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  /** Custom-route mode for the CTA: "preset" follows the select, "custom" reveals the free-text field. */
+  const [routeMode, setRouteMode] = useState<"preset" | "custom">("preset");
+  const [routeDraft, setRouteDraft] = useState("");
+  const [jsonDraft, setJsonDraft] = useState("");
+  const [jsonEditing, setJsonEditing] = useState(false);
+  const [jsonIssues, setJsonIssues] = useState<{ path: string; message: string }[]>([]);
+
+  // Selecting another section drops the per-section edit state, so a custom route or a half-typed
+  // JSON body never leaks from the previous section.
+  useEffect(() => {
+    setRouteMode("preset");
+    setRouteDraft("");
+    setJsonEditing(false);
+    setJsonIssues([]);
+  }, [section?.id]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const kind = section ? kindOf(section) : null;
@@ -191,6 +209,14 @@ export function SectionInspector({
       </div>
     );
   }
+
+  /** The preset the current route matches, or null when it is a custom `faazio://` route. */
+  const routePreset = SDUI_ROUTE_PRESETS.find((preset) => preset.value === section.seeAllRoute)?.value;
+  const routeError =
+    routeDraft && !isValidSduiRoute(routeDraft)
+      ? "Must be a faazio:// deep link, for example faazio://mart"
+      : "";
+  const sectionJson = `${JSON.stringify(section, null, 2)}\n`;
 
   const mode = modeOf(section);
   const dataDriven = isDataDriven(section);
@@ -643,26 +669,88 @@ export function SectionInspector({
               </div>
 
               <div className="space-y-2 rounded-md border p-3">
-                <Label>See all CTA</Label>
-                <div className="grid grid-cols-1 gap-2">
-                  <Input
-                    value={section.seeAllLabel ?? ""}
-                    aria-label="See all label"
-                    placeholder="See all"
-                    maxLength={40}
-                    onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
-                  />
-                  <Input
-                    value={section.seeAllRoute ?? ""}
-                    aria-label="See all route"
-                    placeholder="faazio://mart/category/..."
-                    className="font-mono text-xs"
-                    maxLength={256}
-                    onChange={(event) => onPatch({ seeAllRoute: event.target.value })}
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="studio-see-all">Show “View all ›” link</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Renders at the right of the section title, in the accent colour.
+                    </p>
+                  </div>
+                  <Switch
+                    id="studio-see-all"
+                    checked={Boolean(section.seeAllLabel)}
+                    onCheckedChange={(on) =>
+                      onPatch(
+                        on
+                          ? { seeAllLabel: "View all", seeAllRoute: section.seeAllRoute ?? "" }
+                          : { seeAllLabel: "", seeAllRoute: "" },
+                      )
+                    }
                   />
                 </div>
+                {section.seeAllLabel ? (
+                  <div className="grid grid-cols-1 gap-2">
+                    <Input
+                      value={section.seeAllLabel}
+                      aria-label="See all label"
+                      placeholder="View all"
+                      maxLength={40}
+                      onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
+                    />
+                    <Select
+                      value={routePreset ?? "custom"}
+                      onValueChange={(value) => {
+                        if (value === "custom") {
+                          setRouteDraft(section.seeAllRoute ?? "");
+                          setRouteMode("custom");
+                          return;
+                        }
+                        setRouteMode("preset");
+                        setRouteDraft("");
+                        onPatch({ seeAllRoute: value });
+                      }}
+                    >
+                      <SelectTrigger aria-label="See all destination">
+                        <SelectValue placeholder="Choose a destination" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SDUI_ROUTE_PRESETS.map((preset) => (
+                          <SelectItem key={preset.value} value={preset.value}>
+                            {preset.label} — {preset.value}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="custom">Custom faazio:// route…</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {routeMode === "custom" || !routePreset ? (
+                      <>
+                        <Input
+                          value={routeDraft}
+                          aria-label="See all route"
+                          placeholder="faazio://mart/category/..."
+                          className={cn(
+                            "font-mono text-xs",
+                            routeDraft && routeError ? "border-destructive" : "",
+                          )}
+                          maxLength={256}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setRouteDraft(next);
+                            // Only a valid deep link reaches the draft, so an invalid route cannot publish.
+                            if (next === "" || isValidSduiRoute(next)) {
+                              onPatch({ seeAllRoute: next });
+                            }
+                          }}
+                        />
+                        {routeDraft && routeError ? (
+                          <p className="text-xs text-destructive">{routeError}</p>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
                 <p className="text-xs text-muted-foreground">
-                  The label and route the trailing CTA opens. Leave both empty for no CTA.
+                  The app draws this CTA in <code>SectionHeader</code> and opens the route on tap.
                 </p>
               </div>
             </>
@@ -880,14 +968,88 @@ export function SectionInspector({
             />
           </div>
 
-          {/* Raw preset payload is a debugging aid, closed by default. */}
+          {/* Full section JSON: inspect, copy, or edit against the same bounds the gateway enforces. */}
           <details className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer font-medium text-foreground">
-              Advanced preset details
-            </summary>
-            <pre className="mt-2 overflow-x-auto font-mono text-[11px]">
-              {JSON.stringify(presetOf(section), null, 2)}
-            </pre>
+            <summary className="cursor-pointer font-medium text-foreground">Section JSON</summary>
+            <div className="mt-2 flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(jsonEditing ? jsonDraft : sectionJson)
+                    .then(() => toast.success("Section JSON copied"))
+                    .catch(() => toast.error("Could not copy — select the text instead"));
+                }}
+              >
+                <Copy className="mr-1 h-3 w-3" /> Copy JSON
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={jsonEditing ? "secondary" : "ghost"}
+                onClick={() => {
+                  setJsonEditing((current) => !current);
+                  setJsonDraft(sectionJson);
+                  setJsonIssues([]);
+                }}
+              >
+                {jsonEditing ? "Cancel edit" : "Edit JSON"}
+              </Button>
+            </div>
+
+            {jsonEditing ? (
+              <div className="mt-2 space-y-2">
+                <Textarea
+                  value={jsonDraft}
+                  aria-label="Section JSON"
+                  spellCheck={false}
+                  className="min-h-[220px] font-mono text-[11px]"
+                  onChange={(event) => setJsonDraft(event.target.value)}
+                />
+                {jsonIssues.length > 0 ? (
+                  <ul className="space-y-1 text-[11px] text-destructive">
+                    {jsonIssues.map((issue) => (
+                      <li key={`${issue.path}-${issue.message}`}>
+                        <span className="font-mono">{issue.path}</span>: {issue.message}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    let parsed: unknown;
+                    try {
+                      parsed = JSON.parse(jsonDraft);
+                    } catch (cause) {
+                      setJsonIssues([
+                        {
+                          path: "$",
+                          message: cause instanceof Error ? cause.message : "Invalid JSON",
+                        },
+                      ]);
+                      return;
+                    }
+                    const check = validateSection(parsed);
+                    if (!check.data) {
+                      setJsonIssues(check.issues);
+                      return;
+                    }
+                    setJsonIssues([]);
+                    setJsonEditing(false);
+                    onPatch(check.data as Partial<SduiSection>);
+                    toast.success("Section JSON applied to the draft");
+                  }}
+                >
+                  Apply JSON
+                </Button>
+              </div>
+            ) : (
+              <pre className="mt-2 max-h-64 overflow-auto font-mono text-[11px]">{sectionJson}</pre>
+            )}
           </details>
         </div>
       </ScrollArea>

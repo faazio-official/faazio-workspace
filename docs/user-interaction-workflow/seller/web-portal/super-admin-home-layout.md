@@ -1,8 +1,10 @@
 # Super admin — App layout (Home rails) curation
 
 **App / route:** portal `/admin/super/sdui` (`app/admin/super/sdui/page.client.tsx`)
-**Status:** Shipped — the 3-pane SDUI Studio: a section palette (left), a 375 px phone preview canvas
-(centre: reorder ↑↓, hide, duplicate, delete, select) and the locked-preset inspector (right:
+**Status:** Shipped — the 3-pane SDUI Studio: a section palette (left, each widget drawn as a neutral
+wireframe thumbnail of its real shape), a 375 px phone canvas (centre) that live-compiles the unsaved
+draft against the live catalog (`POST /admin/sdui/preview`, debounced 600 ms) so `auto` rails show
+their real resolved rows, with reorder ↑↓, hide, duplicate, delete, select, and the locked-preset inspector (right:
 English + Tamil titles, see-all CTA, sort, IST dayparting, district scope, products & fill mode,
 taxonomy-category auto-fill, rail limit, 7:2 poster + per-slide route/coupon/window, Discover chips,
 store pins, `hideWhenEmpty`). A district selector scopes the document. **Header & tiles** opens the
@@ -20,6 +22,12 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    the authoritative ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). Both
    SDUI reads are `no-store`, so a published layout is visible immediately. One catalog read feeds
    every row's picker — no per-row fetch. Pinned cards preview their real media/price from that read.
+   The canvas is live: every edit re-runs `POST /admin/sdui/preview` (debounced 600 ms, read-only —
+   no layout write, no cache write) over the unsaved draft, so a `fillMode: "auto"` rail draws the
+   real resolved catalog/store rows and a section with genuinely none stays empty. If preview fails
+   the canvas falls back to the pinned rows only and never substitutes sample products. Each palette
+   entry is a `WidgetThumbnail` wireframe (glyph, counts and ratios only), so the palette can never
+   imply products that are not in the section.
 2. **Copy & CTA** per section: **Title (English)** / **Title (Tamil)** (`titleTa`, preferred by a
    `ta` shopper), a **See all** label + `faazio://` route (empty renders no CTA) and a **Sort**
    (`Newest` / `Highest discount` / `Top rated` / `Price low–high`) that reorders the resolved rows

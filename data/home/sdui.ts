@@ -45,6 +45,10 @@ export interface SduiSection {
   limit?: number;
   /** Catalog product ids shown in this section's rail. */
   productIds: string[];
+  /** Trailing CTA label drawn right of the title ("View all"). Absent means no CTA. */
+  seeAllLabel?: string;
+  /** Deep link the CTA opens (`faazio://mart`, `faazio://food`, …). Falls back to the section's app. */
+  seeAllRoute?: string;
   /** Store ids shown in this section. */
   storeIds?: string[];
   /** Optional per-chip product ids (filter feed). */
