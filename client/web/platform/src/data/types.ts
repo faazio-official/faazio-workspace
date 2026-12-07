@@ -346,6 +346,10 @@ export interface ProductRecord {
   productId: string;
   sellerId: string;
   storeId: string;
+  /** Store display name from directory.stores (seller pricing projection). */
+  storeName?: string;
+  /** Seller account display name (owner_name); the store name is the shop-level label. */
+  sellerName?: string;
   name: string;
   description: string;
   /** Tamil display name (0107). Empty → the app falls back to `name`. */

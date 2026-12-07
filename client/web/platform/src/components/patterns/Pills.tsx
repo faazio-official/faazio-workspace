@@ -41,6 +41,7 @@ const STATUS_TONE: Record<string, Tone> = {
   PENDING: "warning",
   PENDING_INVITE: "warning",
   PENDING_REVIEW: "warning",
+  CHANGES_REQUESTED: "warning",
   REQUESTED: "warning",
   AT_RISK: "warning",
   UNASSIGNED: "warning",

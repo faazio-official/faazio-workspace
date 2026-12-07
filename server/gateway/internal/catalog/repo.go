@@ -867,15 +867,21 @@ func deref(v *string) string {
 // It carries the catalog identity plus the inventory.stock fields the seller inventory/pricing
 // console needs, so one read hydrates the products + stock slices.
 type SellerProduct struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	App                string         `json:"app"`
-	Category           string         `json:"category"`
-	Status             string         `json:"status"`
-	SellerID           string         `json:"sellerId,omitempty"`
-	StoreID            string         `json:"storeId,omitempty"`
-	Price              int64          `json:"price"`         // rupees
-	Mrp                int64          `json:"mrp,omitempty"` // rupees; 0 = no declared list price
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	App        string `json:"app"`
+	Category   string `json:"category"`
+	Status     string `json:"status"`
+	SellerID   string `json:"sellerId,omitempty"`
+	StoreID    string `json:"storeId,omitempty"`
+	StoreName  string `json:"storeName,omitempty"`
+	SellerName string `json:"sellerName,omitempty"`
+	Price      int64  `json:"price"`         // rupees
+	Mrp        int64  `json:"mrp,omitempty"` // rupees; 0 = no declared list price
+	// PricePaisa/MrpPaisa carry the exact stored paisa, so a consumer never has to rebuild paisa
+	// from the rounded rupee fields above. MrpPaisa is 0 when no list price is declared.
+	PricePaisa         int64          `json:"pricePaisa"`
+	MrpPaisa           int64          `json:"mrpPaisa,omitempty"`
 	PackType           string         `json:"packType,omitempty"`
 	NetQty             *float64       `json:"netQty,omitempty"`
 	NetUnit            string         `json:"netUnit,omitempty"`
@@ -953,10 +959,12 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce((select g.gst_rate_pct from tax.category_gst_rates g where g.category_id = p.taxonomy_category_id), 0),
        coalesce((select s.allowed_units from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
        coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
-       coalesce(p.availability_slots, '[]'::jsonb)
+       coalesce(p.availability_slots, '[]'::jsonb),
+       coalesce(st.name, ''), coalesce(sl.owner_name, '')
 from catalog.products p
 left join inventory.stock s on s.product_id = p.id
 left join directory.stores st on st.id = p.store_id
+left join sellers.sellers sl on sl.seller_id = st.seller_id
 left join lateral (
   select par.id as parent_id, par.name as parent_name
     from taxonomy.categories leaf
@@ -1020,7 +1028,7 @@ func (r *Repo) SetProductStatus(ctx context.Context, id, sellerID, district, sta
 		)
 		update catalog.products p set
 		       status = $4::product_status,
-		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED') then nullif($5, '') else null end,
+		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED','DELISTED') then nullif($5, '') else null end,
 		       submitted_at = case when $4 = 'PENDING_REVIEW' then now() else p.submitted_at end,
 		       approved_at = case when $4 = 'ACTIVE' then now() else p.approved_at end
 		  from target t
@@ -2494,7 +2502,8 @@ func scanSellerProduct(row sellerProductScanner, cdnBase string) (SellerProduct,
 		&mrpPaisa, &p.PackType, &p.NetQty, &p.NetUnit,
 		&submitted,
 		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
-		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs, &slotsRaw); err != nil {
+		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs, &slotsRaw,
+		&p.StoreName, &p.SellerName); err != nil {
 		return SellerProduct{}, err
 	}
 	if len(slotsRaw) > 0 {
@@ -2515,7 +2524,9 @@ func scanSellerProduct(row sellerProductScanner, cdnBase string) (SellerProduct,
 	if expiry != nil {
 		p.ExpiryDate = expiry.Format("2006-01-02")
 	}
+	p.PricePaisa = p.Price
 	if mrpPaisa != nil {
+		p.MrpPaisa = *mrpPaisa
 		p.Mrp = *mrpPaisa / 100
 	}
 	// The stored row keeps image_key as the source of truth; only the response projection becomes a

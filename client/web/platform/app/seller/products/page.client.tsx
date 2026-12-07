@@ -275,15 +275,19 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
 
-  const remove = () => {
+  const remove = async () => {
     const note = reason.trim() || "Removed by seller";
-    if (composite && groupId) deleteProductGroup(groupId, note);
-    else deleteProduct(primary.productId, note);
-    setConfirming(false);
-    setReason("");
-    toast.success(
-      composite ? `${group.options.length} options moved to Trash` : "Product moved to Trash",
-    );
+    try {
+      if (composite && groupId) await deleteProductGroup(groupId, note);
+      else await deleteProduct(primary.productId, note);
+      setConfirming(false);
+      setReason("");
+      toast.success(
+        composite ? `${group.options.length} options moved to Trash` : "Product moved to Trash",
+      );
+    } catch {
+      toast.error("Could not move the product to Trash");
+    }
   };
 
   return (

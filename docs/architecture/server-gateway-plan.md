@@ -99,7 +99,11 @@ caller) and are event-purged on store live toggle and product edit/status change
   inventory.stock in one transaction; created rows surface in the public nearby reads once ACTIVE).
   The seller console reads stock/pricing via `GET /seller/inventory` + `GET /seller/pricing` and writes
   them via `PUT /seller/inventory/{productId}` (qty + ETA) and `PUT /seller/pricing/{productId}`
-  (selling price + optional MRP; `0137` restored `catalog.products.mrp_paisa` after `0079`), and edits
+  (selling price + optional MRP; `0137` restored `catalog.products.mrp_paisa` after `0079`).
+  The `GET /seller/pricing` projection also emits the exact stored `pricePaisa`/`mrpPaisa`, the
+  `storeName`/`sellerName` labels and each item's `availabilitySlots`, so a moderation board never
+  rebuilds paisa from rounded rupees or needs a second seller lookup. `PUT /seller/products/{id}/status`
+  accepts `DELISTED` and keeps a supplied delist note in `review_reason`. The console also edits
   descriptive fields via `PUT /seller/products/{id}` (name/description/category/isVeg/isPrescription,
   plus `mrp`, `packType`/`netQty`/`netUnit`, `galleryKeys`, variant group/label and
   `attributes`; re-tokenizes search), all seller-scoped and audit-logged. Create/edit validate every

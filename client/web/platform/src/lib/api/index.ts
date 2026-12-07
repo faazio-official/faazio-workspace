@@ -1248,6 +1248,7 @@ export interface SellerProductRow {
   status: ProductStatus;
   sellerId?: string;
   storeId?: string;
+  storeName?: string;
   sellerName?: string;
   shopName?: string;
   ownerName?: string;
@@ -1495,19 +1496,19 @@ export function upsertPrice(productId: string, pricePaisa: number, mrpPaisa?: nu
  * active list immediately but stays restorable from the trash for 7 days. The optimistic removal is
  * rolled back if the server rejects the delete.
  */
-export function deleteProduct(productId: string, reason: string): void {
+export async function deleteProduct(productId: string, reason: string): Promise<void> {
   const before = getProduct(productId);
   state().set((s) => ({ products: s.products.filter((p) => p.productId !== productId) }));
   const note = (reason ?? "").trim();
-  pushWrite(
-    "Product delete",
-    "delete",
-    `/seller/products/${encodeURIComponent(productId)}${
-      note ? `?reason=${encodeURIComponent(note)}` : ""
-    }`,
-    undefined,
-    () => reinsertProductSnapshot(before),
-  );
+  try {
+    await writeAwaited(
+      "delete",
+      `/seller/products/${encodeURIComponent(productId)}${note ? `?reason=${encodeURIComponent(note)}` : ""}`,
+    );
+  } catch (err) {
+    reinsertProductSnapshot(before);
+    throw err;
+  }
   audit({
     action: "PRODUCT_DELETE",
     entity: "catalog.products",
@@ -1522,22 +1523,25 @@ export function deleteProduct(productId: string, reason: string): void {
  * (DELETE /seller/products/group/{variantGroupId}). The whole group leaves the active list
  * immediately and comes back together if the server rejects the delete.
  */
-export function deleteProductGroup(variantGroupId: string, reason: string): void {
+export async function deleteProductGroup(variantGroupId: string, reason: string): Promise<void> {
+  // The super-admin board reads live rows without hydrating the persisted slice, so an empty local
+  // snapshot must not turn the delete into a no-op; only the optimistic removal is skipped.
   const before = state().products.filter((p) => p.variantGroupId === variantGroupId);
-  if (before.length === 0) return;
-  state().set((s) => ({
-    products: s.products.filter((p) => p.variantGroupId !== variantGroupId),
-  }));
+  if (before.length > 0) {
+    state().set((s) => ({
+      products: s.products.filter((p) => p.variantGroupId !== variantGroupId),
+    }));
+  }
   const note = (reason ?? "").trim();
-  pushWrite(
-    "Product group delete",
-    "delete",
-    `/seller/products/group/${encodeURIComponent(variantGroupId)}${
-      note ? `?reason=${encodeURIComponent(note)}` : ""
-    }`,
-    undefined,
-    () => reinsertProductSnapshots(before),
-  );
+  try {
+    await writeAwaited(
+      "delete",
+      `/seller/products/group/${encodeURIComponent(variantGroupId)}${note ? `?reason=${encodeURIComponent(note)}` : ""}`,
+    );
+  } catch (err) {
+    reinsertProductSnapshots(before);
+    throw err;
+  }
   audit({
     action: "PRODUCT_DELETE",
     entity: "catalog.products",
@@ -1555,8 +1559,18 @@ export interface TrashProduct {
   app: Sector;
   status: ProductStatus;
   price: number;
+  pricePaisa?: number;
+  mrp?: number;
+  mrpPaisa?: number;
   storeId?: string;
   sellerId?: string;
+  storeName?: string;
+  sellerName?: string;
+  imageUrl?: string;
+  imageKey?: string;
+  variantGroupId?: string;
+  variantLabel?: string;
+  variantOrder?: number;
   deletedAt: string;
   deleteReason?: string;
   purgeAt: string;
@@ -1592,8 +1606,9 @@ export async function setProductStatusNow(
 ): Promise<void> {
   const before = getProduct(productId);
   const note = (reason ?? "").trim();
-  // REJECTED and CHANGES_REQUESTED both carry the reviewer's note back to the seller.
-  const reviewReason = status === "REJECTED" || status === "CHANGES_REQUESTED" ? note : "";
+  // A rejection, a change request or a delist carries the reviewer's note; approval clears it.
+  const reviewReason =
+    status === "REJECTED" || status === "CHANGES_REQUESTED" || status === "DELISTED" ? note : "";
   patchProductLocal(productId, { status, reviewReason });
   try {
     await writeAwaited(
@@ -1614,12 +1629,16 @@ export async function setProductStatusNow(
   });
 }
 
-export function setProductStatus(productId: string, status: ProductStatus, reason?: string): void {
-  void setProductStatusNow(productId, status, reason).catch((err: unknown) => {
-    const description =
-      err instanceof Error && err.message ? err.message : "The server rejected the change.";
-    toast.error(`Product ${status} failed`, { description });
-  });
+/**
+ * Applies a moderation decision and resolves only after the gateway persists it. Bulk callers await
+ * every promise before reporting a summary, so a failed write is never shown as success.
+ */
+export async function setProductStatus(
+  productId: string,
+  status: ProductStatus,
+  reason?: string,
+): Promise<void> {
+  await setProductStatusNow(productId, status, reason);
 }
 
 /* -------------------------------- inventory ------------------------------ */
@@ -1748,7 +1767,14 @@ export interface SellerConsoleRow {
   status: ProductStatus;
   sellerId?: string;
   storeId?: string;
+  storeName?: string;
+  sellerName?: string;
   price: number;
+  /** Exact stored paisa. Preferred over the rounded `price` rupee field when present. */
+  pricePaisa?: number;
+  /** Exact stored MRP paisa; absent/0 when no list price is declared. */
+  mrpPaisa?: number;
+  availabilitySlots?: { start: string; end: string }[];
   description?: string;
   /** Tamil display name (0107). Empty → the app falls back to `name`. */
   nameTa?: string;

@@ -178,14 +178,24 @@ function parseEtaMinutes(v: unknown): number {
 
 /**
  * Maps a gateway seller-product row (`GET /seller/inventory` | `/seller/pricing`) to the portal
- * ProductRecord. Body/identity fields are shared by both endpoints; money arrives in whole rupees.
+ * ProductRecord. Body/identity fields are shared by both endpoints; the wire carries exact
+ * `pricePaisa`/`mrpPaisa` and falls back to the legacy rupee fields only when they are absent.
  * Exported so a live read (not the hydrated slice) keeps the exact same shape.
  */
 export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
+  const pricePaisa = typeof raw.pricePaisa === "number" ? raw.pricePaisa : toPaisa(raw.price);
+  const mrpPaisa =
+    typeof raw.mrpPaisa === "number"
+      ? raw.mrpPaisa
+      : raw.mrp !== undefined && raw.mrp > 0
+        ? toPaisa(raw.mrp)
+        : undefined;
   return {
     productId: raw.id,
     sellerId: raw.sellerId ?? "",
     storeId: raw.storeId ?? "",
+    ...(raw.storeName ? { storeName: raw.storeName } : {}),
+    ...(raw.sellerName ? { sellerName: raw.sellerName } : {}),
     name: raw.name,
     description: raw.description ?? "",
     ...(raw.nameTa ? { nameTa: raw.nameTa } : {}),
@@ -197,8 +207,9 @@ export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
     imageUrl: raw.imageUrl || (raw.imageKey ? `r2:${raw.imageKey}` : ""),
     galleryUrls: (raw.galleryKeys ?? []).map((key) => `r2:${key}`),
     unit: raw.unit ?? "",
-    pricePaisa: toPaisa(raw.price),
-    ...(raw.mrp !== undefined && raw.mrp > 0 ? { mrpPaisa: toPaisa(raw.mrp) } : {}),
+    pricePaisa,
+    ...(mrpPaisa !== undefined && mrpPaisa > 0 ? { mrpPaisa } : {}),
+    ...(raw.availabilitySlots ? { availabilitySlots: raw.availabilitySlots } : {}),
     ...(raw.packType ? { packType: raw.packType } : {}),
     ...(typeof raw.netQty === "number" ? { netQty: raw.netQty } : {}),
     ...(raw.netUnit ? { netUnit: raw.netUnit } : {}),
@@ -210,7 +221,6 @@ export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
     isPrescription: raw.isPrescription === true,
     inStock: raw.inStock,
     status: raw.status as ProductRecord["status"],
-    ...(typeof raw.inStock === "boolean" ? { inStock: raw.inStock } : {}),
     reviewReason: raw.reviewReason || undefined,
     ...(raw.submittedAt ? { submittedAt: raw.submittedAt } : {}),
     createdAt: raw.updatedAt,

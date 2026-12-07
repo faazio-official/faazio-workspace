@@ -1,124 +1,119 @@
 # Super admin — global catalog + seller product requests
 
 **App / route:** portal `/admin/super/products` (`app/admin/super/products/page.client.tsx`)
-**Status:** Shipped — Listed/Requested/Deleted switch, one card per pack group in the request queue,
-an editable review dialog (the seller's own form layout, shared component
-`src/components/admin/ProductReviewDialog.tsx`), Save &amp; approve / Request changes / Reject with a
-seller-visible note, bulk approve/delete, and a 7-day Deleted trash with Restore + Delete forever.
+**Status:** Shipped — seven counted tabs (Pending review / Changes requested / Active / Rejected /
+Delisted / Trash / All), group-aware search + sector + store filters, 25/50 pagination, expandable
+per-option rows, inline moderation, `Promise.allSettled` bulk actions, an editable review dialog
+(shared `src/components/admin/ProductReviewDialog.tsx`) that also works on a live listing and can
+**Delist**, and a 7-day trash with Restore + Delete forever.
 **Trigger:** SUPER_ADMIN opens **Supply → Products** in the Partner Portal.
 
 ## Steps
 
-1. The page renders the **Global catalog** header and a KPI strip (Active listings, Pending review,
-   Needs changes, Showing, Selected). The figures come from the same authoritative rows the table
-   renders, so a KPI and the list can never disagree.
-2. **Listed / Requested / Deleted switch.** Three `FilterChip` controls sit at the top of the card:
-   - **Listed products** → rows with `status === "ACTIVE"`. This is the default view and shows what
-     shoppers can already see.
-   - **Requested products** → rows with `status === "PENDING_REVIEW"` **or**
-     `"CHANGES_REQUESTED"` (a resubmitted listing and one the admin already sent back both belong in
-     the queue), grouped into **one card per `variantGroupId`** so a multi-pack submission
-     (`1 L` + `500 ml`) is a single request with a pack chip per sibling rather than disconnected
-     rows. Cards show photo, name, status pill, seller id, sector · category, the submission date
-     (`submitted_at`, migration `0190`) and each pack's price. A group checkbox selects/clears every
-     sibling at once for the bulk actions.
-   - **Deleted · N** → the 7-day trash (`GET /seller/products/trash`, platform-wide for a super
-     admin). Fetched when the view opens, with product, sector, seller, price, `deletedAt` and
-     `purgeAt`.
-   Switching resets the selection so a bulk action can never span the views.
-3. **Refresh.** A *Refresh* button, plus a fetch on mount and a refetch after every moderation
-   action, re-reads `GET /seller/pricing`. This is deliberate: the persisted hydration slice is
-   written once per login, so without it a newly submitted seller request — or another admin's
-   decision — would not appear until re-login.
-4. **Filters.** Search (name or product id) and the sector chips (ALL / MART / FOOD / PHARMA) apply
-   on top of the view's status filter, client-side over the fetched rows.
-5. **Review.** *Review* (a row's Review action, a card's Review button, or an `Active listing`'s
-   *Open*) launches `ProductReviewDialog`, which calls `GET /seller/products/{id}` — the full record
-   plus **every sibling pack** sharing its `variant_group_id`, ordered by `variant_order`. It renders
-   the same editable layout as the seller Add/Edit page, not a read-only viewer:
-   name + Tamil name (`tamilFieldError` limits), description + Tamil description, category leaf
-   select (parent · leaf, GST %), the 1:1 `ImageUploader` (crop modal + WebP convert, unchanged),
-   Vegetarian / Rx checkboxes, and `PackRows` (qty, unit, price, MRP, in-stock, add/remove) seeded
-   with one row per sibling pack. A price summary shows the listed price and, when the record's
-   `mrp` (whole rupees, the same field `GET /seller/products/{id}` returns for the seller's own
-   edit page) is above it, a struck-through **MRP** row; each pack row's MRP input is seeded from
-   that rupee `mrp`. A "Previous note" banner shows the stored `review_reason` when the listing was
-   already sent back.
-6. **Decide.** The footer is *Close · Reject · Request changes · Save & approve*:
-   - **Save & approve** validates name + a price on every pack, calls
-     `PUT /seller/products/{id}` (super admin scope, `options[]` carries each pack id so siblings are
-     updated in place) and then `PUT /seller/products/{id}/status` `ACTIVE`; `submitted_at` stays as
-     the review-request time.
-   - **Request changes** requires the note, saves the same edits and sets `CHANGES_REQUESTED`; the
-     gateway stores the note in `catalog.products.review_reason`, appends it to
-     `admins.audit_logs`, and enqueues a `PRODUCT_CHANGES_REQUESTED` outbox row to the seller.
-   - **Reject** requires the note and sets `REJECTED` with the same audit + notification path
-     (`PRODUCT_REJECTED`).
-   - Inline **Approve** on a row is the one-click path (`setProductStatus(id, "ACTIVE")`) for a
-     listing that needs no edit. Every decision refetches the board and KPIs.
-7. **Bulk actions** (live views): *Approve selected* sets each selected listing `ACTIVE`;
-   *Delete selected* is behind an `AlertDialog` confirmation and soft-deletes them into the 7-day
-   trash. Every action refetches afterwards, so the moved row leaves the Requested view and the KPIs
-   update in the same pass instead of waiting for a re-login.
-8. **Deleted (trash) actions.** Rows in the **Deleted** view can be restored with **Restore**
-   (`POST /seller/products/{id}/restore` — returns to its previous lifecycle status/status) or removed
-   for good with **Delete forever** (`DELETE /seller/products/{id}/permanent` — hard delete now, only
-   ever accepted for an already-trashed row). Selection supports a bulk **Delete forever**. The
-   gateway's automatic purge (`catalog.purge_deleted_products` via pg_cron plus the hourly
-   `catalog.Purger`) still removes anything left after 7 days, so the trash can never linger.
+1. The page renders the **Global catalog** header and reads `GET /seller/pricing` through
+   `useLiveProducts({})`, polling every 8 seconds. A super-admin scope returns every seller, and the
+   list is not tied to the once-per-login hydration slice, so a new request or another admin's
+   decision appears without re-login.
+2. **Tabs.** `FilterChip` tabs show a live group count next to each label: **Pending review · N**,
+   **Changes requested · N**, **Active · N**, **Rejected · N**, **Delisted · N**, **Trash · N**,
+   **All · N**. Counts are folded groups, not raw product rows. The default tab is *Pending review*.
+   Changing a tab resets selection and pagination.
+3. **Filters.** One toolbar carries a search box (matches product name, product id, store id, store
+   name, seller name, seller id, category and pack label), sector chips (ALL / MART / FOOD / PHARMA),
+   a store dropdown built from the fetched rows, and a **25 / page** or **50 / page** selector.
+   Filtering stays client-side over the fetched live rows; pagination slices folded groups.
+4. **Table columns.** Checkbox, **Product** (thumbnail, name, category, *N options* expander),
+   **Store & seller** (`storeName` over `sellerName`, ids fall back only when a name is absent),
+   **Pricing** (selling price, struck MRP, *from ₹x* when a cheaper sibling exists, and an amber
+   **MRP ≤ selling price** warning per option), **Status & note** (status pill plus the stored
+   `reviewReason`), **Submitted** (pending tab) or **Updated** (other tabs), and **Actions**.
+5. **Expand a group.** Clicking the *N options* control opens a sub-table of every sibling option:
+   pack label, status, selling price, MRP (`—` when none), stock state, submission time, and an
+   *Inspect* action that opens the dialog on that option. One `variantGroupId` is one row; the
+   canonical group status follows `groupStatusOf` (REJECTED > CHANGES_REQUESTED > PENDING_REVIEW >
+   DRAFT > all-ACTIVE > DELISTED).
+6. **Inline actions by status.**
+   - `PENDING_REVIEW` / `CHANGES_REQUESTED`: **Approve** (one awaited `setProductStatus(id, ACTIVE)`),
+     **Request changes** and **Reject** (note dialog, required, max 500).
+   - `REJECTED` / `DELISTED`: **Re-Approve** and **Delete**.
+   - `ACTIVE`: **Delist** (note required) and **Delete**.
+   - `DRAFT`: **Delete**.
+   - **Inspect** is always available and opens the full editable dialog.
+7. **Review dialog.** `ProductReviewDialog` calls `GET /seller/products/{id}` — the full record plus
+   every sibling sharing `variant_group_id` — and renders the seller's editable layout: English/Tamil
+   name and description, category leaf with GST, 1:1 image uploader, veg/Rx, and one `PackRows` row
+   per pack (qty, unit, selling price, MRP, stock, add/remove). A pack summary lists each option's
+   selling price and struck MRP (or **no MRP**), and warns when an entered MRP is at or below the
+   selling price. **Live listings are no longer locked**: the same form and footer are shown for
+   `ACTIVE`, `PENDING_REVIEW`, `CHANGES_REQUESTED`, `REJECTED` and `DELISTED`.
+8. **Decide.** Footer: *Close · Reject · Request changes · Delist · Save & approve* (on an already
+   active listing the last button reads *Save changes*).
+   - **Save & approve / Save changes** validates a name and a positive price on every pack, calls
+     `PUT /seller/products/{id}` (super-admin scope; `options[]` carries each pack id so siblings
+     update in place), then `setProductStatus(id, "ACTIVE")`.
+   - **Request changes** requires a note and sets `CHANGES_REQUESTED`; the note is stored in
+     `catalog.products.review_reason`, audited, and sent to the seller in the outbox.
+   - **Reject** requires a note and sets `REJECTED` through the same audit/notification path.
+   - **Delist** requires a note and sets `DELISTED`; the note is stored in `review_reason`,
+     audited, and enqueued to the seller as `PRODUCT_DELISTED`.
+9. **Bulk actions.** Selection is scoped to the visible tab. The bar shows the count and only the
+   actions that tab can perform: **Approve** (not on Active), **Request changes** / **Reject**
+   (Pending, Changes, All), **Delist** (Active, All), **Delete** (all tabs). Every action awaits
+   `Promise.allSettled` over the selected groups and reports `n of m` on a partial failure; it never
+   reports a clean success when a write failed. Delete opens a confirmation with an optional reason.
+10. **Delete a group.** A row or bulk delete calls `DELETE /seller/products/group/{variantGroupId}`
+    with the reason, which soft-deletes every live sibling in one statement and moves the group to
+    Trash. Legacy rows without a group id fall back to one `DELETE /seller/products/{id}` per option.
+11. **Trash.** The Trash tab groups deleted siblings by `variant_group_id`, newest deletion first,
+    and shows product, store/seller, price, `deletedAt` and `purgeAt`. **Restore**
+    (`POST /seller/products/{id}/restore`) brings the selected options back; **Delete forever**
+    (`DELETE /seller/products/{id}/permanent`) is confirmation-gated and hard-deletes immediately.
+    The gateway's hourly `catalog.Purger` still removes anything left after 7 days.
 
 ## State
 
-- Local page state — `sector`, `query`, `viewMode` (`LISTED` / `REQUESTED` / `DELETED`), `selected`,
-  `detailsId`, `approving`, `rejecting`, `reason`, plus `trashed` / `trashLoading` / `purgeIds` for
-  the trash.
-- Reads come from a live `GET /seller/pricing` via `useLiveProducts` (fetched on mount, re-fetched
-  by *Refresh* and after every approve/reject/delete), not from the persisted hydration slice. Seller
-  fields come from the hydrated `sellers` slice via `getSeller` / `useSeller`. The trash is fetched
-  directly with `fetchProductTrash()` when the Deleted view opens and after every restore/purge.
+- `tab`, `sector`, `query`, `storeId`, `pageSize` (25/50), `page`, `selected`, `expanded`,
+  `reviewId`, `busy`, `noteTarget`/`note`, `deleteTarget`/`deleteReason`, `purgeTarget`.
+- `trash`, `trashLoading`, `trashError` are local to the Trash tab and reloaded when it opens and
+  after every restore/purge.
+- Live rows come from `useLiveProducts({})`; there is no separate Refresh button because the hook
+  polls and every write calls `refresh()`.
 
 ## Data path
 
 - Reads: `useLiveProducts` → `fetchSellerPricing()` → `GET /seller/pricing` → `catalog.products`
-  (super admin sees every district, a district admin their own). Rows are mapped with the shared
-  `mapSellerProductRow` (now carrying `submittedAt`) and filtered/grouped client-side — no new
-  cache key, and no dependence on the once-per-login hydration.
-- Review read: `fetchProductDetail()` → `GET /seller/products/{id}` → the product plus its
-  `variant_group_id` siblings in `variant_order` (owner seller, district admin or super admin).
-- Trash read: `fetchProductTrash()` → `GET /seller/products/trash` → `catalog.products where
-  deleted_at is not null` (super admin gets every district; the read also runs the expiry purge).
-- Writes: `saveProductDetail()` → `PUT /seller/products/{id}` (descriptive fields + `options[]`,
-  each pack row carrying its `id` so siblings update in place; a new row joins the same group) then
-  `setProductStatus()` → `PUT /seller/products/{id}/status` with `{ status: "ACTIVE" }`,
-  `{ status: "CHANGES_REQUESTED", reason }` or `{ status: "REJECTED", reason }` →
-  `catalog.products.status` / `review_reason`, the note appended to `admins.audit_logs`, and a
-  `PRODUCT_CHANGES_REQUESTED` / `PRODUCT_REJECTED` outbox row to the seller.
-  `deleteProduct()` → `DELETE /seller/products/{id}` (soft delete → 7-day trash).
-  `restoreDeletedProduct()` → `POST /seller/products/{id}/restore`.
-  `purgeDeletedProduct()` → `DELETE /seller/products/{id}/permanent` (hard delete, trash-only; purges
-  the product/stock/store-products/nearby caches).
-- The district-level equivalent (`/admin/district/products/queue`) remains the scoped queue for a
-  single district; this board is the platform-wide view.
+  joined to `directory.stores` and `sellers.sellers`. `mapSellerProductRow` keeps the exact
+  `pricePaisa`/`mrpPaisa`, `storeName`, `sellerName`, `submittedAt` and `availabilitySlots`.
+- Review read: `fetchProductDetail()` → `GET /seller/products/{id}` (product + siblings in
+  `variant_order`).
+- Trash read: `fetchProductTrash()` → `GET /seller/products/trash` (super admin sees every district;
+  the read also runs the expiry purge).
+- Writes: `saveProductDetail()` → `PUT /seller/products/{id}` then `setProductStatus()` →
+  `PUT /seller/products/{id}/status` with `{status:"ACTIVE"}`, `{status:"CHANGES_REQUESTED",reason}`
+  `{status:"REJECTED",reason}` or `{status:"DELISTED",reason}`. `deleteProductGroup()` → group soft
+  delete; `restoreDeletedProduct()` → restore; `purgeDeletedProduct()` → permanent delete. All
+  moderation APIs return `Promise<void>`; callers await them and roll back their optimistic patch on
+  rejection.
+- The district queue (`/admin/district/products/queue`) remains the district-scoped equivalent.
 
 ## Success / error / empty
 
-- **Success:** approve/reject toasts confirm the write; the row moves out of the Requested view and
-  the KPI strip recomputes.
-- **Loading:** skeleton rows while the first gateway hydration is in flight — no fabricated latency.
-- **Error:** a rejected write rolls back the optimistic store patch via `pushWrite` and toasts; a
-  reject with an empty reason is blocked client-side with an explanatory toast.
-- **Delete:** the row leaves the live list immediately and the toast says it is restorable for 7 days;
-  `purgeAt` is shown in the trash.
-- **Restore:** the row disappears from Deleted and returns to its previous status.
-- **Delete forever:** removes the row + stock now; a row that was never trashed is `404 not_found`.
-- **Empty:** "No listed products match" / "No pending requests match" / "Nothing deleted" with a hint
-  to clear filters, or a clear queue message when no seller request is waiting.
+- **Success:** a toast reports the number of groups decided/deleted; a bulk partial failure names
+  how many succeeded. The board refreshes after every write.
+- **Loading:** `DataShell` skeleton rows while the first fetch is in flight; Trash has its own
+  loading state on tab open.
+- **Error:** the fetch error renders in `DataShell`; a failed write toasts and the optimistic store
+  patch is rolled back. A note is required client-side for Request changes, Reject and Delist.
+- **Empty:** tab-specific empty copy (“Nothing in this tab” / “Trash is empty”) with a hint to clear
+  filters.
 
 ## Known gaps
 
-- Bulk actions are not confirmation-gated for approve (only delete is); a mis-click on *Approve
-  selected* is recoverable only by rejecting the listings again.
-- The board has no server-side pagination; it renders the full fetched set.
+- Pagination is client-side; the board fetches the full live set.
+- Approve has no confirmation (delete does). A mis-click is recoverable by rejecting/delisting again.
+- Moderation is group-wide: the gateway cascades the chosen status to every live sibling, so a single
+  option cannot be approved independently. A group with one DELISTED option is classified DELISTED
+  even when other options are ACTIVE, so it is not listed under Active (canonical `groupStatusOf`).
 
 ## Linked docs
 

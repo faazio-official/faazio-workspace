@@ -184,10 +184,14 @@ function StateProducts() {
                     size="sm"
                     variant="destructive"
                     disabled={reason.trim().length < 4}
-                    onClick={() => {
-                      deleteProduct(active.productId, reason.trim());
-                      toast.success("Listing removed");
-                      setActive(null);
+                    onClick={async () => {
+                      try {
+                        await deleteProduct(active.productId, reason.trim());
+                        toast.success("Listing removed");
+                        setActive(null);
+                      } catch {
+                        toast.error("Could not remove the listing");
+                      }
                     }}
                   >
                     Delete listing

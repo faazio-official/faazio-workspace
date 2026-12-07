@@ -83,6 +83,29 @@ describe("refreshSellerProducts", () => {
     expect(h.state.products).toEqual(rows);
   });
 
+  it("keeps exact paisa and the store, seller and slot projection", async () => {
+    h.fetchSellerPricing.mockResolvedValue([
+      row({
+        price: 199,
+        pricePaisa: 19950,
+        mrp: 249,
+        mrpPaisa: 24900,
+        storeName: "Anna Nagar Mart",
+        sellerName: "Ravi Kumar",
+        availabilitySlots: [{ start: "09:00", end: "21:00" }],
+      }),
+    ]);
+
+    const rows = await refreshSellerProducts();
+
+    // A wire paisa value must win over the rupee field so a .50 price never rounds away.
+    expect(rows[0]!.pricePaisa).toBe(19950);
+    expect(rows[0]!.mrpPaisa).toBe(24900);
+    expect(rows[0]!.storeName).toBe("Anna Nagar Mart");
+    expect(rows[0]!.sellerName).toBe("Ravi Kumar");
+    expect(rows[0]!.availabilitySlots).toEqual([{ start: "09:00", end: "21:00" }]);
+  });
+
   it("keeps the last-loaded rows and rejects when the gateway fails", async () => {
     h.state.products = [row({ id: "old" })];
     h.fetchSellerPricing.mockRejectedValue(new Error("boom"));

@@ -72,27 +72,35 @@ function ListingQueue() {
     setReason("");
   }
 
-  function approve(product: QueueProduct, options: number) {
-    setProductStatus(product.productId, "ACTIVE");
-    toast.success(`Approved ${options} option${options === 1 ? "" : "s"}`);
+  async function approve(product: QueueProduct, options: number) {
+    try {
+      await setProductStatus(product.productId, "ACTIVE");
+      toast.success(`Approved ${options} option${options === 1 ? "" : "s"}`);
+    } catch {
+      toast.error("Could not approve the listing");
+    }
   }
 
-  function confirmReview() {
+  async function confirmReview() {
     if (!rejecting) return;
     const message = reason.trim();
     if (!message) {
       toast.error("Add a reason so the seller knows what to fix");
       return;
     }
-    setProductStatus(rejecting.id, mode, message);
-    toast.success(
-      mode === "REJECTED"
-        ? `Listing rejected (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`
-        : `Changes requested (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`,
-      { description: "The seller will see your note." },
-    );
-    setRejecting(null);
-    setReason("");
+    try {
+      await setProductStatus(rejecting.id, mode, message);
+      toast.success(
+        mode === "REJECTED"
+          ? `Listing rejected (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`
+          : `Changes requested (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`,
+        { description: "The seller will see your note." },
+      );
+      setRejecting(null);
+      setReason("");
+    } catch {
+      toast.error("Could not save the review");
+    }
   }
 
   return (

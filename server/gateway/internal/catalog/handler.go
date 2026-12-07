@@ -1249,7 +1249,7 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	after := map[string]string{"status": status}
 	// The note is part of the audit trail for both blocking decisions, not only rejections — the
 	// seller row keeps only the latest, and review history has to survive a later resubmission.
-	if status == "REJECTED" || status == "CHANGES_REQUESTED" {
+	if status == "REJECTED" || status == "CHANGES_REQUESTED" || status == "DELISTED" {
 		after["reason"] = reason
 	}
 	h.log(r, "PRODUCT_"+status, id, after)
@@ -1263,7 +1263,8 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 
 // notifyModeration tells the owning seller portal about an admin accept/reject decision. It is
 // best-effort: a notification failure must never fail the status write that already persisted.
-// Only admin moderation transitions (ACTIVE/REJECTED) notify — sellers self-serve the rest.
+// Only admin moderation transitions (ACTIVE/REJECTED/CHANGES_REQUESTED/DELISTED) notify —
+// sellers self-serve the rest.
 func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, reason string) {
 	if h.notifier == nil || p.StoreID == "" {
 		return
@@ -1282,6 +1283,10 @@ func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, rea
 		kind = "PRODUCT_CHANGES_REQUESTED"
 		title = "Changes requested on " + p.Name
 		body = p.Name + " needs changes: " + reason
+	case "DELISTED":
+		kind = "PRODUCT_DELISTED"
+		title = "Product delisted"
+		body = p.Name + " was taken off the catalog: " + reason
 	default:
 		return
 	}

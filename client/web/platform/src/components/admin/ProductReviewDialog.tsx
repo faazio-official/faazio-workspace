@@ -35,7 +35,7 @@ import type { NetUnit, Sector } from "@/data/types";
 
 const MAX_REASON = 500;
 
-type Decision = "ACTIVE" | "CHANGES_REQUESTED" | "REJECTED";
+type Decision = "ACTIVE" | "CHANGES_REQUESTED" | "REJECTED" | "DELISTED";
 
 function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
   return packs.map((p) => ({
@@ -209,13 +209,21 @@ export function ProductReviewDialog({
       });
       // The decision is what notifies the seller, so it is awaited: only a persisted status change
       // may report success, otherwise the seller never hears about the request.
-      await setProductStatusNow(saved.id, decision, decision === "ACTIVE" ? undefined : reason.trim());
+      await setProductStatusNow(
+        saved.id,
+        decision,
+        decision === "ACTIVE" ? undefined : reason.trim(),
+      );
       toast.success(
         decision === "ACTIVE"
-          ? "Listing approved"
+          ? base.status === "ACTIVE"
+            ? "Listing updated"
+            : "Listing approved"
           : decision === "CHANGES_REQUESTED"
             ? "Changes requested"
-            : "Listing rejected",
+            : decision === "DELISTED"
+              ? "Listing delisted"
+              : "Listing rejected",
         {
           description:
             decision === "ACTIVE"
@@ -233,8 +241,6 @@ export function ProductReviewDialog({
       setBusy(null);
     }
   }
-
-  const decided = base?.status === "ACTIVE";
 
   return (
     <Dialog open={productId !== null} onOpenChange={(next) => !next && onClose()}>
@@ -285,11 +291,7 @@ export function ProductReviewDialog({
                 <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
               </Field>
               <Field label="Product name (Tamil)">
-                <Input
-                  value={nameTa}
-                  onChange={(e) => setNameTa(e.target.value)}
-                  maxLength={200}
-                />
+                <Input value={nameTa} onChange={(e) => setNameTa(e.target.value)} maxLength={200} />
                 {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
               </Field>
               <Field label="Description">
@@ -367,70 +369,92 @@ export function ProductReviewDialog({
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">Seller</span>
                 <span className="min-w-0 truncate text-right font-medium">
-                  {base.shopName ?? base.sellerName ?? base.sellerId}
+                  {base.storeName ?? base.shopName ?? base.sellerName ?? base.sellerId}
                 </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">Status</span>
                 <span className="font-medium">{base.status.replace(/_/g, " ")}</span>
               </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-muted-foreground">Listed price</span>
-                <span className="num font-medium">{formatINR(base.price * 100)}</span>
+              <div className="mt-2 space-y-1 border-t border-border pt-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Packs · selling price vs MRP
+                </p>
+                {packRows.map((row, i) => {
+                  const pricePaisa = parseRupeesToPaisa(row.price);
+                  const mrpPaisa = row.sameAsPrice ? pricePaisa : parseRupeesToPaisa(row.mrp);
+                  const label =
+                    packs[i]?.variantLabel ||
+                    (row.qty && row.unit ? `${row.qty} ${row.unit}` : `Pack ${i + 1}`);
+                  return (
+                    <div key={`${label}-${i}`} className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 truncate text-muted-foreground">{label}</span>
+                      <span className="num flex shrink-0 items-center gap-2">
+                        <span>{formatINR(pricePaisa)}</span>
+                        {mrpPaisa > pricePaisa ? (
+                          <s className="text-muted-foreground">{formatINR(mrpPaisa)}</s>
+                        ) : null}
+                        {mrpPaisa > 0 && mrpPaisa <= pricePaisa ? (
+                          <span className="text-warning">MRP {formatINR(mrpPaisa)}</span>
+                        ) : null}
+                        {mrpPaisa <= 0 ? (
+                          <span className="text-[11px] text-muted-foreground">no MRP</span>
+                        ) : null}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-              {base.mrp && base.mrp > base.price ? (
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">MRP</span>
-                  <span className="num font-medium text-muted-foreground line-through">
-                    {formatINR(base.mrp * 100)}
-                  </span>
-                </div>
-              ) : null}
             </div>
 
-            {!decided ? (
-              <div className="space-y-2">
-                <Label htmlFor="review-note">
-                  Note to the seller (required to request changes or reject)
-                </Label>
-                <Textarea
-                  id="review-note"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value.slice(0, MAX_REASON))}
-                  rows={3}
-                  placeholder="e.g. The 500 ml pack photo is blurred — please re-upload it."
-                />
-                <p className="text-right text-[11px] text-muted-foreground">
-                  {reason.length}/{MAX_REASON}
-                </p>
-              </div>
-            ) : null}
+            <div className="space-y-2">
+              <Label htmlFor="review-note">
+                Note to the seller (required to request changes, reject or delist)
+              </Label>
+              <Textarea
+                id="review-note"
+                value={reason}
+                onChange={(e) => setReason(e.target.value.slice(0, MAX_REASON))}
+                rows={3}
+                placeholder="e.g. The 500 ml pack price is above the MRP shown on the pack."
+              />
+              <p className="text-right text-[11px] text-muted-foreground">
+                {reason.length}/{MAX_REASON}
+              </p>
+            </div>
 
             <DialogFooter className="sticky bottom-0 -mx-6 gap-2 border-t border-border bg-background/95 px-6 py-3 backdrop-blur">
               <Button variant="outline" onClick={onClose} disabled={busy !== null}>
                 Close
               </Button>
-              {!decided ? (
-                <>
-                  <Button
-                    variant="destructive"
-                    disabled={busy !== null}
-                    onClick={() => void decide("REJECTED")}
-                  >
-                    {busy === "REJECTED" ? "Rejecting…" : "Reject"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={busy !== null}
-                    onClick={() => void decide("CHANGES_REQUESTED")}
-                  >
-                    {busy === "CHANGES_REQUESTED" ? "Sending…" : "Request changes"}
-                  </Button>
-                  <Button disabled={busy !== null} onClick={() => void decide("ACTIVE")}>
-                    {busy === "ACTIVE" ? "Approving…" : "Save & approve"}
-                  </Button>
-                </>
-              ) : null}
+              <Button
+                variant="destructive"
+                disabled={busy !== null}
+                onClick={() => void decide("REJECTED")}
+              >
+                {busy === "REJECTED" ? "Rejecting…" : "Reject"}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy !== null}
+                onClick={() => void decide("CHANGES_REQUESTED")}
+              >
+                {busy === "CHANGES_REQUESTED" ? "Sending…" : "Request changes"}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy !== null}
+                onClick={() => void decide("DELISTED")}
+              >
+                {busy === "DELISTED" ? "Delisting…" : "Delist"}
+              </Button>
+              <Button disabled={busy !== null} onClick={() => void decide("ACTIVE")}>
+                {busy === "ACTIVE"
+                  ? "Saving…"
+                  : base.status === "ACTIVE"
+                    ? "Save changes"
+                    : "Save & approve"}
+              </Button>
             </DialogFooter>
           </>
         )}
