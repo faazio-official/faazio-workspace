@@ -8,7 +8,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import type { Product, StoreProfile, AppBrand } from '@data/types';
 import type { VendorApp } from '@/services/categoryVendors';
-import ProductRowCard from './ProductRowCard';
+import SearchProductRowCard from '@/components/shared/SearchProductRowCard';
 import { formatRating } from '@/components/shared/format';
 
 interface StoreProductSectionProps {
@@ -56,7 +56,9 @@ const StoreProductSection = memo(function StoreProductSection({
 
       <View style={styles.list}>
         {products.map((p) => (
-          <ProductRowCard key={p.id} product={p} appBrand={appBrand} onPress={onProductPress} />
+          // The shared dense list row: same anatomy as search, favourites and pharma lists —
+          // pack/unit pill, "Add ⌃" for a multi-pack item, closed-store Add, hairline vendor header.
+          <SearchProductRowCard key={p.id} product={p} appBrand={appBrand} onPress={() => onProductPress(p)} />
         ))}
       </View>
     </View>

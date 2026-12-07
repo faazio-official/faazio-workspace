@@ -350,7 +350,8 @@ with the same email/password as the web portal (gateway HS256 portal JWT; roles 
 DISTRICT_ADMIN / SUPER_ADMIN), then accept incoming NEW orders (→ PACKED, auto-dispatch) or reject
 them (→ REJECTED, captured payment marked REFUNDED and the customer notified). Every seller surface is
 the **portal's seller console** rendered in the WebView: it lands `/seller` → `/seller/orders`
-(orders-first), names the hub **Business Hub** (`/seller/hub`), mirrors the reference tab bars
+(orders-first), sends every hub link to Home = `/seller/analytics` (`/seller/hub` redirects there),
+ mirrors the reference tab bars
 (Orders / Inventory / Menu / Feedback in orders mode; Hub / Growth / Menu / Finance in hub mode), and
 reaches the seller's own fee surfaces — `/seller/fee-change-request` and `/seller/fee-history` — as
 portal routes, not native screens (the native `SellerPlatformFeeRequestScreen` /

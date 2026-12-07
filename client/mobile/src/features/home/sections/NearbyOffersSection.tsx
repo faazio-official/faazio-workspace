@@ -3,12 +3,12 @@ import { ScrollView, StyleSheet } from 'react-native';
 import { hs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useRailCardWidth } from '@/theme/cards';
-import type { Product } from '@data/types';
-import { gateway, type ProductView } from '@/services/api/GatewayClient';
+import { gateway } from '@/services/api/GatewayClient';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
 import type { Coordinates } from '@/services/location';
 import { formatDistanceKm } from '@/utils/distance';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
+import type { Product } from '@data/types';
 import { SectionHeader, usePricedProducts } from './common';
 import type { SectionProps } from './common';
 
@@ -19,31 +19,6 @@ interface NearbyOffersSectionProps extends SectionProps {
   origin?: Coordinates;
   title?: string;
   accent?: string;
-}
-
-/** Project a server nearby row onto the card `Product` shape with a real distance label. */
-function toNearbyProduct(p: ProductView): Product {
-  const distance = formatDistanceKm(p.distanceKm);
-  return {
-    id: p.id,
-    name: p.name,
-    ...(p.nameTa ? { nameTa: p.nameTa } : {}),
-    price: p.price,
-    emoji: p.emoji,
-    image: p.image,
-    desc: distance ? `From a store ${distance} away` : p.desc,
-    rating: p.rating,
-    app: p.app,
-    category: p.category,
-    badge: p.badge,
-    shop: p.shop,
-    reviewsCount: p.reviewsCount,
-    unit: p.unit,
-    originalPrice: p.originalPrice,
-    attributes: p.attributes,
-    storeId: p.storeId,
-    distanceKm: p.distanceKm,
-  };
 }
 
 function NearbyOffersSection({
@@ -62,6 +37,8 @@ function NearbyOffersSection({
   const longitude = activeOrigin?.longitude;
   // null = no authoritative live response (offline / no fix / first paint) → the server-joined
   // SDUI rows. [] = a gateway answer with no nearby ACTIVE rows → render honestly empty.
+  // Server rows are handed to the card whole: re-projecting them onto a hand-built object used to
+  // drop `hasVariants`, so a multi-pack nearby item lost its "Add ⌃" options.
   const [live, setLive] = useState<Product[] | null>(null);
 
   useEffect(() => {
@@ -76,7 +53,7 @@ function NearbyOffersSection({
         { app: 'MART', radiusKm: 25, limit: 6 },
       )
       .then((rows) => {
-        if (active) setLive(rows.map(toNearbyProduct));
+        if (active) setLive(rows);
       })
       .catch(() => {
         if (active) setLive(null);

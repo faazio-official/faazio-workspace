@@ -78,9 +78,9 @@ Approving/rejecting/suspending a seller (`PATCH /sellers/{id}/status` → `ACTIV
 `SUSPENDED`, `POST /sellers/{id}/verify-kyc`, `POST /sellers/{id}/reject`) enqueues a
 `SELLER_APPROVED` / `SELLER_REJECTED` / `SELLER_SUSPENDED` notification to the applicant and the
 owner portal logins (`server/gateway/internal/sellers/handler.go` `notifyStatus`). The row deep-links
-to `/seller/hub` (approved) or `/seller/outlet-info` (rejected/suspended). The hub also renders the
-real `GET /sellers/me` status banner + a checklist derived from live data (no hardcoded "KYC
-verified" fixture).
+to `/seller/orders` (approved — the orders queue is the console's landing page) or
+`/seller/outlet-info` (rejected/suspended). `GET /sellers/me` still drives the real status banner on
+the portal's onboarding/settings surfaces (no hardcoded "KYC verified" fixture).
 
 ## Admin console
 

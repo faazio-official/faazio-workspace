@@ -157,7 +157,7 @@ here so the folder never claims full coverage it does not have. Add a page befor
 | Prescriptions | `/seller/prescriptions` | `GET /seller/prescriptions*`, quotes |
 | Settings / outlet info | `/seller/settings`, `/seller/outlet-info` | Settings = profile/bank/notifications/appearance/security + full sub-user invite lifecycle (link → accept → login → revoke) — see `seller/web-portal/settings.md` and `accept-invite.md`; outlet-info = read-only store summary |
 | Platform fee | `/seller/fee-change-request`, `/seller/fee-history` | Seller files a per-vendor fee-change request and reads its own history — see `seller/web-portal/fee-change-requests.md` |
-| Hub / explore | `/seller/hub`, `/seller/explore` | Checklist + discovery surfaces (partly local-only) |
+| Explore | `/seller/explore` | Discovery surfaces (partly local-only); `/seller/hub` is gone and redirects to `/seller/analytics` |
 | Order history / returns | `/seller/order-history`, `/seller/returns` | Referenced from `seller/orders/index.md`; no dedicated page |
 | Product list / edit | `/seller/products`, `/seller/products/[id]/edit` | Product list and edit surface; no dedicated page |
 | Local-only seller surfaces | `/seller/support`, `/seller/restaurant-status`, `/seller/rush-hour` | Client-local; see the seller gaps table above |

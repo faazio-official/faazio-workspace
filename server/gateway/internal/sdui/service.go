@@ -552,16 +552,12 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 			}
 		}
 		rendered := contracts.HomeSection{SduiSection: section}
+		limit := section.Limit
+		if limit <= 0 {
+			limit = railFillLimit
+		}
 		if filled {
-			limit := section.Limit
-			if limit <= 0 {
-				limit = railFillLimit
-			}
 			products = append(products, fills.top(rule, section.ID, section.Sort, limit)...)
-			products = contracts.CollapseVariants(products)
-			if len(products) > limit {
-				products = products[:limit]
-			}
 			if rule.dishes {
 				rendered.Dishes = fills.dishes(section.ID)
 				rendered.Cuisines = fills.cuisines(section.ID)
@@ -591,6 +587,14 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 				rendered.Chips = chips
 			}
 		}
+		// One card per variant group on every section, filled or pinned: a rail, grid, feed or
+		// "recently viewed" row never repeats one product once per pack, and every surviving card
+		// carries HasVariants so its Add reads its options. Folding before the limit means siblings
+		// cannot eat a slot the group's single card should hold.
+		products = contracts.CollapseVariants(products)
+		if filled && len(products) > limit {
+			products = products[:limit]
+		}
 		stores := make([]contracts.Store, 0, len(section.StoreIDs))
 		if !(filled && rule.stores) {
 			for _, id := range section.StoreIDs {
@@ -600,10 +604,6 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 			}
 		}
 		if filled && rule.stores {
-			limit := section.Limit
-			if limit <= 0 {
-				limit = railFillLimit
-			}
 			stores = fills.stores(section.ID, section.Sort, limit)
 			if len(stores) == 0 {
 				stores = make([]contracts.Store, 0)
@@ -696,7 +696,8 @@ func (f fillSource) top(rule railFill, railID, order string, limit int) []contra
 func (f fillSource) chipsFor(railID string, chipIDs []string, limit int) map[string][]contracts.Product {
 	out := make(map[string][]contracts.Product, len(chipIDs))
 	for _, id := range chipIDs {
-		pool := f.chips[railID+"|"+id]
+		// Fold sibling packs before the slice: a multi-pack listing must not consume two chip slots.
+		pool := contracts.CollapseVariants(f.chips[railID+"|"+id])
 		if len(pool) > limit {
 			pool = pool[:limit]
 		}

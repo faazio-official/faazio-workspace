@@ -297,6 +297,8 @@ export function FaMartScreen({
         emoji: 'mart',
         app: 'MART',
         storeId: deal.storeId,
+        // Carried so the Add opens the pack sheet instead of adding one arbitrary pack.
+        hasVariants: deal.hasVariants,
       });
     },
     [],
@@ -311,6 +313,7 @@ export function FaMartScreen({
         emoji: item.emoji,
         app: 'MART',
         storeId: item.storeId,
+        hasVariants: item.hasVariants,
       });
     },
     [],

@@ -103,7 +103,7 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
   hamburger (`/seller/explore`) no longer list **Business Hub**, **Analytics**, **Inventory**,
   **Promotions**, **Stores** or **Platform fee**, and **Pricing** is labelled **Price history**
   (route unchanged). Those routes still render when opened by URL or from an in-page shortcut;
-  the tab bar and `/seller/hub` shortcuts are untouched.
+  the tab bar and the hub-mode **Home** tab (`/seller/analytics`) are untouched.
 
 ## Success / error / empty
 

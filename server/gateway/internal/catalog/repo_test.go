@@ -256,10 +256,11 @@ func TestProductQueriesMatchScanShape(t *testing.T) {
 		}
 	}
 
-	// The customer projection is 40 wide; the seller projection is 43 wide. Both are pinned here so
-	// widening a projection without widening its Scan fails loudly.
-	if got := destCount["scanProducts"]; got != 40 {
-		t.Fatalf("scanProducts has %d Scan destinations, want 40", got)
+	// The customer projection is 41 wide (the variant_order column feeds CollapseVariants'
+	// primary-pack pick); the seller projection is 43 wide. Both are pinned here so widening a
+	// projection without widening its Scan fails loudly.
+	if got := destCount["scanProducts"]; got != 41 {
+		t.Fatalf("scanProducts has %d Scan destinations, want 41", got)
 	}
 	if destCount["scanSellerProduct"] == 0 {
 		t.Fatal("scanSellerProduct has no Scan call")

@@ -271,15 +271,16 @@ The wizard is one five-step form — `What → Where → Creative → When → R
 
 > The reason is optional (`seller_note`, `0106`); omission sends an empty string, never a fabricated note.
 
-### 18. Home and analytics (portal `/seller/hub`, `/seller/analytics`)
+### 18. Home and analytics (portal `/seller/analytics`)
+
+The separate Business Hub page (`/seller/hub`) was removed; `/seller/hub` permanently redirects to
+`/seller/analytics`, which is the hub mode's **Home**.
 
 | Step | Action | Route / endpoint |
 |---|---|---|
-| Sales tab | tap | five tabs: `My Feed / Sales / Funnel / Service quality / Kitchen` (`Operations` for non-food) |
-| Last 30 days | tap | the range bar — the period and what it compares against |
-| Setup checklist | tap | `/seller/hub` — **client-local** checklist |
-| GMV (7d) | tap | `/seller/analytics` → `GET /analytics/series|ranks` |
-| 30d | tap | the `7d / 30d / 90d` pills re-query the whole page |
+| Home tab | tap | hub mode **Home** → `/seller/analytics` |
+| Period pills (`7d / 30d / 90d`) | tap | re-query the whole page |
+| GMV / ranks | load | `GET /analytics/series`, `GET /analytics/ranks` |
 
 ### 19. Reviews (portal `/seller/reviews`)
 

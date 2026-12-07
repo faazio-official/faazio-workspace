@@ -49,11 +49,12 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-        p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
+        p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
         coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
+                  and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
  from catalog.products p
@@ -77,11 +78,12 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        coalesce(s.batch_no, ''), s.expiry_date,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
+       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
        coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
+                  and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
  from catalog.products p
@@ -150,11 +152,12 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		           cos(radians($1)) * cos(radians(d.latitude)) * cos(radians(d.longitude) - radians($2))
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
 		       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
-		       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''),
+		       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
        coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
+                  and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
 		from catalog.products p
@@ -177,7 +180,13 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProducts(rows, r.cdnBase)
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	// Same fold as ByStorePage/Search: a multi-pack listing is one card (its primary pack) with
+	// HasVariants, so a rail never repeats one product once per size.
+	return contracts.CollapseVariants(products), nil
 }
 
 // StorePin returns a store's geo pin (for flushing the geo:nearby:products tiles on catalog
@@ -226,7 +235,8 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Product, er
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	// One card per variant group: two requested ids of one group fold to its primary pack.
+	return contracts.CollapseVariants(out), nil
 }
 
 // ByIDsScoped is ByIDs restricted to the shopper's district (directory.stores.district_code). An
@@ -263,7 +273,8 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	// Same fold as ByIDs: a group contributes exactly one card, at its first requested position.
+	return contracts.CollapseVariants(out), nil
 }
 
 // NewestApproved lists the newest ACTIVE products of one app in the shopper's district — the
@@ -305,7 +316,13 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProducts(rows, r.cdnBase)
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	// Auto-fill rails draw from this pool, so the fold happens at the read: a rail filled from
+	// "newest" never spends two of its slots on the same product's packs.
+	return contracts.CollapseVariants(products), nil
 }
 
 // using keyset pagination. The query fetches limit+1 rows so the caller can tell whether another page
@@ -545,7 +562,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&sAvail, &sInStock, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &packType, &netQty, &netUnit,
-			&galleryKeys, &productRx, &variantGroupID, &openTime, &closeTime, &slotsRaw, &hasVariants,
+			&galleryKeys, &productRx, &variantGroupID, &p.VariantOrder, &openTime, &closeTime, &slotsRaw, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 		); err != nil {
 			return nil, err

@@ -161,6 +161,9 @@ type Product struct {
 	RatingRaw float64 `json:"-"`
 	// VariantGroupID is internal: it drives the sibling lookup. Never serialized.
 	VariantGroupID string `json:"-"`
+	// VariantOrder is the seller-set position of this SKU inside its variant group (0137). Internal:
+	// it only feeds the deterministic primary-pack pick in CollapseVariants. Never serialized.
+	VariantOrder int `json:"-"`
 	// TaxonomyCategoryID is the leaf the product is filed under (v3 taxonomy). ParentCategoryID is
 	// the leaf's root, both read straight from taxonomy.categories — the customer drill-in filters
 	// and groups by these ids instead of free-text category names.
@@ -186,29 +189,60 @@ type ProductVariant struct {
 	NextAvailableAt string `json:"nextAvailableAt,omitempty"`
 }
 
-// CollapseVariants folds same-group SKUs into the one card a rail or drill-in should show, keeping
-// the first occurrence's position (the caller's sort decides what "primary" means) and marking the
-// survivor HasVariants so the card renders "Choose an option" instead of a bare Add. Rows without a
-// variant group pass through untouched, so single-SKU listings are never reordered.
+// CollapseVariants folds same-group SKUs into the one card a rail or drill-in should show, holding
+// the group's first position in the caller's order so the caller's sort still decides where the card
+// lands. The surviving card is the group's primary pack, picked deterministically from the rows at
+// hand — lowest VariantOrder, then lowest Price, then lowest ID — so the same group always folds to
+// the same card no matter what order the read returned its siblings in. A group with 2+ rows marks
+// its survivor HasVariants, which is what renders "Add ⌃" / the option sheet instead of a bare Add.
+// A group of one keeps the HasVariants the read already computed (no invented option caret). Rows
+// without a variant group pass through untouched, so single-SKU listings are never reordered.
 func CollapseVariants(in []Product) []Product {
 	if len(in) == 0 {
 		return in
 	}
+	// First pass: how many rows each group has, and which row is its primary pack.
+	count := make(map[string]int, len(in))
+	primary := make(map[string]int, len(in))
+	for i, p := range in {
+		if p.VariantGroupID == "" {
+			continue
+		}
+		count[p.VariantGroupID]++
+		if best, ok := primary[p.VariantGroupID]; !ok || primaryPackPrecedes(p, in[best]) {
+			primary[p.VariantGroupID] = i
+		}
+	}
 	out := make([]Product, 0, len(in))
-	seen := make(map[string]struct{}, len(in))
+	emitted := make(map[string]struct{}, len(count))
 	for _, p := range in {
 		if p.VariantGroupID == "" {
 			out = append(out, p)
 			continue
 		}
-		if _, dup := seen[p.VariantGroupID]; dup {
+		if _, dup := emitted[p.VariantGroupID]; dup {
 			continue
 		}
-		seen[p.VariantGroupID] = struct{}{}
-		p.HasVariants = true
-		out = append(out, p)
+		emitted[p.VariantGroupID] = struct{}{}
+		pick := in[primary[p.VariantGroupID]]
+		if count[p.VariantGroupID] > 1 {
+			pick.HasVariants = true
+		}
+		out = append(out, pick)
 	}
 	return out
+}
+
+// primaryPackPrecedes reports whether a should represent its variant group instead of b: the
+// seller's pack order leads, then the cheaper pack, then the id so the pick is total.
+func primaryPackPrecedes(a, b Product) bool {
+	if a.VariantOrder != b.VariantOrder {
+		return a.VariantOrder < b.VariantOrder
+	}
+	if a.Price != b.Price {
+		return a.Price < b.Price
+	}
+	return a.ID < b.ID
 }
 
 // Store is a directory.stores row, JSON shaped for StoreRecord.

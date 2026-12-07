@@ -33,7 +33,7 @@ const KIND_ROUTE: Record<string, string> = {
   ADDON_REJECTED: "/seller/inventory?tab=addons",
   SELLER_ORDER_NEW: "/seller/orders",
   SELLER_SLA_BREACH: "/seller/orders",
-  SELLER_APPROVED: "/seller/hub",
+  SELLER_APPROVED: "/seller/orders",
   SELLER_REJECTED: "/seller/outlet-info",
   SELLER_SUSPENDED: "/seller/outlet-info",
   RX_READY: "/seller/prescriptions",

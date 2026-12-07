@@ -173,7 +173,7 @@ full-width with a floating dark pill tab bar (a centred `max-w-[430px]` dock, hi
 `/seller/explore`) and an explore icon that opens `/seller/explore`; the seller-only root is raised to
 16px below `md` (`html:has(.font-seller)`) so mobile type/tap targets are not scaled to the desktop
 13px density. On ≥ 768px a persistent left sidebar (all sector-aware seller nav groups — the first
-entry is now **Business Hub** → `/seller/hub`) sits beside a wider `max-w-[1024px]` content column.
+entry is **Home** → `/seller/analytics`) sits beside a wider `max-w-[1024px]` content column.
 The pill nav is mode-aware like the reference app: **Orders mode** tabs (Orders / Stock /
 Menu|Offers / Reviews) vs **Hub mode** tabs (Home / Ads / Menu|Offers / Payments, mapped onto the
 platform's `hub`/`ads`/`menus`|`offers`/`payments` routes), with an animated
@@ -182,8 +182,9 @@ Food shops get **Menu** → `/seller/menus`; Mart/Pharmacy shops get **Offers** 
 (product-first campaign opt-in). Labels are single plain words shop
 owners already use; the nav follows the 4px spacing grid with `--seller-nav-h`/`--seller-nav-gap`.
 `/seller` redirects to `/seller/orders`
-(orders stay the first page you land on); the old dashboard's KPIs / GMV trend / shop health / checklist /
-top products / alerts now live in the `/seller/hub` Business Hub page. Restaurant-status-ish UI state
+(orders stay the first page you land on); the hub mode's **Home** tab and every hub link resolve to
+`/seller/analytics`, and `/seller/hub` is permanently redirected there (`next.config.ts`) so an old
+bookmark or deep link still lands on a real page. Restaurant-status-ish UI state
 (online/rush/delivery) is not server data, so it lives in a small persisted Zustand slice `src/lib/sellerUi.ts`.
 
 **Hub-mode headers match the reference HubShell.** Hub surfaces (`hub`, `analytics`, `ads`, `payments`,
@@ -204,7 +205,7 @@ routes are never mobile dead ends.
 a read-only shop profile) so the new header links never 404.
 
 All seller routes are converted to the reference kit (`src/components/sellers/`): `orders`,
-`orders/[id]`, `inventory`, `order-history`, `restaurant-status`, `rush-hour`, `explore`, `hub`,
+`orders/[id]`, `inventory`, `order-history`, `restaurant-status`, `rush-hour`, `explore`,
 `products`, `products/new`, `products/[id]/edit`, `menus`, `reviews`, `payments`, `analytics`,
 `pricing`, `promotions`, `returns`, `prescriptions`, `settings`, `stores`, `support`, `onboarding`,
 `ads` (incl. `ads/components/CampaignWizard` chrome), `notifications`, `outlet-info`.
@@ -270,7 +271,6 @@ A separate **connectivity** layer (`src/lib/connectivityStore.ts`, `navigator.on
 | Route | Page | Sector |
 | --- | --- | --- |
 | `seller` | redirect → `seller/orders` (orders-first landing) | all |
-| `seller/hub` | Business Hub — feed / sales / funnel / service quality / kitchen tabs, "Today so far", shop health, promo banner, setup checklist | all |
 | `seller/notifications` | live inbox from `GET /notifications` (`useNotifications`) with persisted read/mark-all-read; rows deep-link via `data.deepLink` or kind (orders, products, prescriptions) | all |
 | `seller/outlet-info` | read-only shop profile from `GET /seller/stores` (address + map link, hours, delivery time, links to stores/reviews/settings) | all |
 | `seller/ads` | product-rail campaigns only (`HOME_TOP` / `SPONSORED_SHOWCASE` / `SECTOR_RAIL`) + campaign KPIs and the rail request list. The storefront `STORE_TOP` playlist and the `CATEGORY_TOP` category picker were **removed** on 2026-11-29 (migration `0152`); the wizard now offers the four hero banners it can still be used for only as a placeholder, because banners are authored by the super admin | all |

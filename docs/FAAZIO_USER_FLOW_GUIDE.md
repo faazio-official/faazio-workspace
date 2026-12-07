@@ -1111,7 +1111,7 @@ flowchart TD
   LOGIN["/login<br/>email + password"]
   ROLE{"Role after sign-in"}
   SEC["/security<br/>change temporary password"]
-  HUB["/seller/hub"]
+  HUB["/seller/orders<br/>seller console"]
   DIST["/admin/district"]
   SUPER["/admin/super"]
   INV["/accept-invite<br/>seller team"]
@@ -1505,7 +1505,7 @@ flowchart TD
 
 | Link | Who | After setting password |
 |---|---|---|
-| `/accept-invite` | Seller team member | Seller console (`/seller/hub`) |
+| `/accept-invite` | Seller team member | Seller console (`/seller/orders`) |
 | `/accept-invite/admin` | District admin | District console (`/admin/district`) |
 
 ## 3.8 Portal end-to-end journey
@@ -1622,10 +1622,11 @@ flowchart LR
 | Settings | Profile, bank, notifications, sub-users, security |
 | Support | Help centre |
 
-> Business Hub, Analytics, Inventory, Promotions, Stores and Platform fee have no sidebar or hamburger
-> entry; `/seller/hub`, `/seller/analytics`, `/seller/inventory`, `/seller/promotions`, `/seller/stores`
-> and `/seller/fee-change-request` still render when opened by URL (the **Stock** tab in the mobile
-> tab bar and in-page shortcuts still reach some of them).
+> Analytics, Inventory, Promotions, Stores and Platform fee have no sidebar or hamburger entry;
+> `/seller/analytics`, `/seller/inventory`, `/seller/promotions`, `/seller/stores` and
+> `/seller/fee-change-request` still render when opened by URL (the **Stock** tab in the mobile tab bar
+> and in-page shortcuts still reach some of them). The separate Business Hub page (`/seller/hub`) is
+> removed — hub-mode **Home** is `/seller/analytics`, and `/seller/hub` permanently redirects there.
 
 ## 5.3 District admin — every sidebar page
 
