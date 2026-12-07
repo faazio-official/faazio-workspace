@@ -209,6 +209,7 @@ export function mapSellerProductRow(raw: SellerConsoleRow): ProductRecord {
     isVeg: raw.isVeg === true,
     isPrescription: raw.isPrescription === true,
     status: raw.status as ProductRecord["status"],
+    ...(typeof raw.inStock === "boolean" ? { inStock: raw.inStock } : {}),
     reviewReason: raw.reviewReason || undefined,
     ...(raw.submittedAt ? { submittedAt: raw.submittedAt } : {}),
     createdAt: raw.updatedAt,

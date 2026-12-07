@@ -1,4 +1,4 @@
--- 0194 — Licence documents live on the shop row, not only in KYC history.
+-- 0198 — Licence documents live on the shop row, not only in KYC history.
 --
 -- Why: the seller app uploads one licence file per shop (FSSAI for FOOD, the shop-registration
 -- certificate for MART, the drug licence for PHARMA) and the admin review card renders the file from

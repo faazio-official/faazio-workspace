@@ -17,9 +17,11 @@ import (
 const modulePrefix = "github.com/faazio/server/gateway/internal/"
 
 // special packages are importable by any context: the composition root, shared platform,
-// contracts, and the pure shared libraries (geo/pricing/voice have no I/O or context ownership).
+// contracts, and the pure shared libraries (geo/pricing/voice/translit have no I/O or context
+// ownership; catalog and directory call translit.Tamil/Aliases for Tamil search terms).
 var special = map[string]bool{
 	"server": true, "platform": true, "contracts": true, "geo": true, "pricing": true, "voice": true,
+	"translit": true,
 }
 
 func main() {

@@ -13,6 +13,7 @@ import { updateGroupStock, updateStock } from "@/lib/api";
 import { useStock } from "@/lib/api/hooks";
 import { formatINR } from "@/lib/format";
 import { productImage } from "@/lib/media/productImages";
+import { foldGroups, packLabelOf } from "@/lib/variants/group";
 import { cn } from "@/lib/utils";
 import type { Sector } from "@/data/types";
 
@@ -248,37 +249,11 @@ export function RetailStockInventoryView({
 
   // Rows are one per option (one catalog.products row each). The console shows one row per product,
   // keyed by variantGroupId, with its packs folded underneath — Ghee appears once, not twice.
-  const groupKeyOf = (r: (typeof rows)[number]) => r.product.variantGroupId || r.productId;
-  const packLabelOf = (r: (typeof rows)[number]) =>
-    r.product.variantLabel || r.product.unit || "Pack";
-  const foldGroups = (list: typeof rows) => {
-    const map = new Map<string, typeof rows>();
-    for (const r of list) {
-      const key = groupKeyOf(r);
-      const at = map.get(key);
-      if (at) at.push(r);
-      else map.set(key, [r]);
-    }
-    return Array.from(map.entries()).map(([key, options]) => {
-      const sorted = options
-        .slice()
-        .sort(
-          (a, b) =>
-            (a.product.variantOrder ?? 0) - (b.product.variantOrder ?? 0) ||
-            packLabelOf(a).localeCompare(packLabelOf(b)),
-        );
-      return {
-        key,
-        options: sorted,
-        primary: sorted[0] as (typeof rows)[number],
-        multi: sorted.length > 1,
-        inStock: sorted.every((r) => usable(r)),
-      };
-    });
-  };
+  const groupOptions = (list: typeof rows) => foldGroups(list, (r) => r.product, usable);
+  const labelOf = (r: (typeof rows)[number]) => packLabelOf(r.product);
 
   // One "listing" is now one product: a product is out of stock when any of its packs is.
-  const outCount = foldGroups(rows).filter((g) => !g.inStock).length;
+  const outCount = groupOptions(rows).filter((g) => !g.inStock).length;
 
   const grouped = categories
     .map((category) => {
@@ -288,11 +263,11 @@ export function RetailStockInventoryView({
           (!q || r.product.name.toLowerCase().includes(ql)) &&
           (!onlyLow || !usable(r)),
       );
-      const groups = foldGroups(list).filter((g) => !onlyLow || !g.inStock);
+      const groups = groupOptions(list).filter((g) => !onlyLow || !g.inStock);
       return {
         category,
         groups,
-        out: foldGroups(rows.filter((r) => r.product.category === category)).filter(
+        out: groupOptions(rows.filter((r) => r.product.category === category)).filter(
           (g) => !g.inStock,
         ).length,
       };
@@ -409,7 +384,7 @@ export function RetailStockInventoryView({
                           )}
                         >
                           {grp.multi
-                            ? `${grp.options.map(packLabelOf).join(" · ")} · ${formatINR(
+                            ? `${grp.options.map(labelOf).join(" · ")} · ${formatINR(
                                 r.product.pricePaisa,
                               )} onwards`
                             : `${stockLabel(usable(r), r.etaMinutes)} · ${formatINR(
@@ -477,14 +452,14 @@ export function RetailStockInventoryView({
                                     usable(o) ? "text-muted-foreground" : "text-brand",
                                   )}
                                 >
-                                  {packLabelOf(o)} · {formatINR(o.product.pricePaisa)}
+                                  {labelOf(o)} · {formatINR(o.product.pricePaisa)}
                                 </span>
                                 <button
-                                  aria-label={`Batch and expiry for ${r.product.name} ${packLabelOf(o)}`}
+                                  aria-label={`Batch and expiry for ${r.product.name} ${labelOf(o)}`}
                                   onClick={() =>
                                     setLot({
                                       productId: o.productId,
-                                      name: `${r.product.name} ${packLabelOf(o)}`,
+                                      name: `${r.product.name} ${labelOf(o)}`,
                                       batchNo: o.batchNo ?? "",
                                       expiryDate: o.expiryDate ?? "",
                                     })
@@ -494,18 +469,18 @@ export function RetailStockInventoryView({
                                   Lot
                                 </button>
                                 <Toggle
-                                  label={`${r.product.name} ${packLabelOf(o)}`}
+                                  label={`${r.product.name} ${labelOf(o)}`}
                                   checked={usable(o)}
                                   onChange={(v) => {
                                     if (v) {
                                       updateStock(o.productId, true, restockEtaValue);
                                       toast.success(
-                                        `${r.product.name} ${packLabelOf(o)} is back in stock`,
+                                        `${r.product.name} ${labelOf(o)} is back in stock`,
                                       );
                                     } else {
                                       setOos({
                                         productId: o.productId,
-                                        name: `${r.product.name} ${packLabelOf(o)}`,
+                                        name: `${r.product.name} ${labelOf(o)}`,
                                       });
                                     }
                                   }}

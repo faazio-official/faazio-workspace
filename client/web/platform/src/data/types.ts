@@ -377,6 +377,8 @@ export interface ProductRecord {
   variantGroupId?: string;
   variantLabel?: string;
   variantOrder?: number;
+  /** Live store availability (gateway inventory join). Absent means unknown, never "out". */
+  inStock?: boolean;
   /** Vertical-specific + legal-metrology attributes stored as JSONB (0137). */
   attributes?: ProductAttributes;
   isVeg: boolean;

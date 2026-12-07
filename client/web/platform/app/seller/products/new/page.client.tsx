@@ -139,6 +139,8 @@ export function ProductFormView({
   const router = useRouter();
   const [storeId, setStoreId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // Server rejection message (e.g. a 409 duplicate_variant_label) shown above the Save button.
+  const [submitError, setSubmitError] = useState("");
   useEffect(() => {
     if (storesLoading) return;
     setStoreId((current) =>
@@ -261,6 +263,32 @@ export function ProductFormView({
   );
   const multiPack = validExtraRows.length > 0;
 
+  // The gateway allows one pack label per listing (products_variant_group_label_uidx). Catch a
+  // repeated size (or one already used by the product being extended) here, inline, before submit.
+  const activePackLabels = packRows
+    .filter((r) => r.unit && Number(r.qty) > 0)
+    .map((r) => formatPackSize(Number(r.qty), r.unit));
+  const duplicatePackLabel = (() => {
+    const seen = new Set<string>();
+    for (const label of activePackLabels) {
+      const key = label.trim().toLowerCase();
+      if (seen.has(key)) return label;
+      seen.add(key);
+    }
+    return "";
+  })();
+  const sourceVariantLabel = (sourceProduct?.variantLabel ?? "").trim();
+  const submittedLabels = multiPack ? activePackLabels : [variantLabel.trim() || derivedUnit];
+  const sourceLabelTaken =
+    variantOf !== "" &&
+    sourceVariantLabel !== "" &&
+    submittedLabels.some((label) => label.trim().toLowerCase() === sourceVariantLabel.toLowerCase());
+  const packConflict = duplicatePackLabel
+    ? `Two packs share the size "${duplicatePackLabel}"`
+    : sourceLabelTaken
+      ? `"${sourceVariantLabel}" already exists on this product`
+      : "";
+
   const taxQueryNormalized = taxQuery.trim().toLowerCase();
   // 0192 — a Mart shop sells only under the root category it registered for. The console mirrors the
   // gateway rule, so the seller is never offered a leaf the API would refuse with 403.
@@ -330,6 +358,7 @@ export function ProductFormView({
           : "MRP must be at least the selling price",
         packRows.some((r) => !(parseRupeesToPaisa(r.mrp) > 0)) ? "Enter an MRP for every pack" : "",
         mainRow.unit && Number(mainRow.qty) > 0 ? "" : "Pick the pack size",
+        packConflict ? `${packConflict} — pick a different size` : "",
       ].filter(Boolean),
     },
   ];
@@ -354,6 +383,7 @@ export function ProductFormView({
       return;
     }
     setSubmitting(true);
+    setSubmitError("");
     try {
       const variantGroupId = variantOf ? sourceProduct?.variantGroupId || variantOf : undefined;
       await createProduct({
@@ -385,6 +415,8 @@ export function ProductFormView({
                   packType: mainPackType || undefined,
                   netQty: Number(mainRow.qty),
                   netUnit: (mainRow.unit || "piece") as NetUnit,
+                  // Same formatter as the extra packs so the server and the shopper see one label.
+                  variantLabel: formatPackSize(Number(mainRow.qty), mainRow.unit),
                   pricePaisa,
                   mrpPaisa,
                   inStock: mainRow.inStock,
@@ -418,12 +450,12 @@ export function ProductFormView({
       toast.success("Product submitted for review");
       router.push("/seller/products");
     } catch (error) {
-      toast.error("Could not submit listing", {
-        description:
-          error instanceof Error && error.message
-            ? error.message
-            : "The server rejected the listing. Please try again.",
-      });
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : "The server rejected the listing. Please try again.";
+      setSubmitError(message);
+      toast.error("Could not submit listing", { description: message });
     } finally {
       setSubmitting(false);
     }
@@ -674,22 +706,29 @@ export function ProductFormView({
         </p>
       </div>
 
-      <FixedActionBar>
-        <div className="hidden flex-1 flex-col justify-center sm:flex">
-          <p className="text-[11px] font-semibold">
-            {allValid ? "All required fields are filled" : `${totalMissing} required field${totalMissing === 1 ? "" : "s"} left`}
+      <FixedActionBar className="flex-col items-stretch gap-1.5">
+        {submitError || packConflict ? (
+          <p role="alert" className="w-full text-[11px] font-semibold text-destructive">
+            {submitError || `${packConflict} — pick a different size`}
           </p>
-          <p className="text-[10px] text-muted-foreground">
-            Nothing is saved until you submit.
-          </p>
+        ) : null}
+        <div className="flex w-full gap-2">
+          <div className="hidden flex-1 flex-col justify-center sm:flex">
+            <p className="text-[11px] font-semibold">
+              {allValid ? "All required fields are filled" : `${totalMissing} required field${totalMissing === 1 ? "" : "s"} left`}
+            </p>
+            <p className="text-[10px] text-muted-foreground">
+              Nothing is saved until you submit.
+            </p>
+          </div>
+          <button
+            disabled={submitting || storesLoading}
+            onClick={() => void submit()}
+            className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40 sm:flex-none sm:px-6"
+          >
+            {submitting ? "Submitting..." : "Submit for review"}
+          </button>
         </div>
-        <button
-          disabled={submitting || storesLoading}
-          onClick={() => void submit()}
-          className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40 sm:flex-none sm:px-6"
-        >
-          {submitting ? "Submitting..." : "Submit for review"}
-        </button>
       </FixedActionBar>
 
       <Sheet open={storePicker} onClose={() => setStorePicker(false)} title="Store">

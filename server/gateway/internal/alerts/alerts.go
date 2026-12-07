@@ -18,7 +18,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/faazio/server/gateway/internal/notifications"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -200,28 +199,6 @@ func (r *Repo) Ack(ctx context.Context, alertID, adminID string) (bool, error) {
 		return false, err
 	}
 	return ct.RowsAffected() > 0, nil
-}
-
-// ActiveNotifications projects open alerts onto the notifications wire shape so
-// GET /admin/notifications stays the single console feed. Alert ids are namespaced `alert:` so the
-// console can tell them apart from outbox rows.
-func (r *Repo) ActiveNotifications(ctx context.Context) ([]notifications.Notification, error) {
-	items, err := r.Active(ctx, "", 100)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]notifications.Notification, 0, len(items))
-	for _, a := range items {
-		out = append(out, notifications.Notification{
-			ID:        "alert:" + a.AlertID,
-			Kind:      a.Kind,
-			Title:     AlertTitle(a.Kind),
-			Body:      a.Detail,
-			Status:    "ALERT",
-			CreatedAt: a.FirstSeen,
-		})
-	}
-	return out, nil
 }
 
 // AlertTitle is the human label for one alert kind.

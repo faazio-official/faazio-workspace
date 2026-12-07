@@ -18,6 +18,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -58,6 +59,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/seller/products", h.createProduct)
 		g.Get("/seller/products", h.sellerProducts)
 		g.Get("/seller/products/trash", h.sellerTrash)
+		// Whole-product delete: every live option of a variant group moves to the trash together.
+		g.Delete("/seller/products/group/{variantGroupId}", h.deleteProductGroup)
 		g.Get("/seller/products/{id}", h.getSellerProduct)
 		g.Delete("/seller/products/{id}", h.deleteProduct)
 		g.Delete("/seller/products/{id}/permanent", h.permanentDeleteProduct)
@@ -387,6 +390,9 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		AvailabilitySlots: slots,
 	})
 	if err != nil {
+		if failDuplicateVariantLabel(w, err) {
+			return
+		}
 		if failCatalogCategory(w, err) {
 			return
 		}
@@ -435,6 +441,43 @@ func (h *Handler) deleteProduct(w http.ResponseWriter, r *http.Request) {
 	h.purgeNearbyProductTiles(r, p.StoreID)
 	h.log(r, "PRODUCT_DELETE", id, map[string]any{"reason": reason})
 	httpx.JSON(w, http.StatusOK, p)
+}
+
+// deleteProductGroup soft-deletes every live option of one variant group
+// (DELETE /seller/products/group/{variantGroupId}?reason=...). The seller console shows one card per
+// product, so the card's delete must remove the whole group in one request. Zero rows means the
+// group is absent, already trashed, or outside the caller's scope, and reads as 404.
+func (h *Handler) deleteProductGroup(w http.ResponseWriter, r *http.Request) {
+	groupID := strings.TrimSpace(chi.URLParam(r, "variantGroupId"))
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	if groupID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "variant group is required")
+		return
+	}
+	if len(reason) > 500 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "delete reason is too long")
+		return
+	}
+	sellerID, district, scopeOK := managementScope(r)
+	if !scopeOK {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+		return
+	}
+	deleted, err := h.repo.DeleteProductGroup(r.Context(), sellerID, district, groupID, reason)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return
+	}
+	if len(deleted) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product group not found")
+		return
+	}
+	for _, p := range deleted {
+		h.purgeProductCaches(r.Context(), p)
+		h.purgeNearbyProductTiles(r, p.StoreID)
+	}
+	h.log(r, "PRODUCT_GROUP_DELETE", groupID, map[string]any{"reason": reason, "options": len(deleted)})
+	httpx.JSON(w, http.StatusOK, map[string]any{"variantGroupId": groupID, "deleted": len(deleted)})
 }
 
 // sellerTrash lists the caller-scoped soft-deleted listings (GET /seller/products/trash). It runs the
@@ -891,6 +934,9 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		AvailabilitySlots: createSlots,
 	})
 	if err != nil {
+		if failDuplicateVariantLabel(w, err) {
+			return
+		}
 		if failCatalogCategory(w, err) {
 			return
 		}
@@ -1134,6 +1180,9 @@ func (h *Handler) applyProductEdit(w http.ResponseWriter, r *http.Request, id st
 	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, edit)
 	if err != nil {
+		if failDuplicateVariantLabel(w, err) {
+			return
+		}
 		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
@@ -1363,6 +1412,28 @@ func (h *Handler) log(r *http.Request, action, entityID string, after any) {
 		ActorID: actorID, ActorRole: role, Action: action,
 		Entity: "catalog.products", EntityID: entityID, After: raw,
 	})
+}
+
+// isVariantLabelConflict reports the duplicate pack label both the repo detects up front
+// (ErrDuplicateVariantLabel) and the one products_variant_group_label_uidx raises as SQLSTATE 23505.
+func isVariantLabelConflict(err error) bool {
+	if errors.Is(err, ErrDuplicateVariantLabel) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		pgErr.ConstraintName == "products_variant_group_label_uidx"
+}
+
+// failDuplicateVariantLabel maps a duplicate pack label to 409 instead of the generic 500. It reports
+// whether it handled the error so callers can fall through to their own mapping.
+func failDuplicateVariantLabel(w http.ResponseWriter, err error) bool {
+	if !isVariantLabelConflict(err) {
+		return false
+	}
+	httpx.Fail(w, http.StatusConflict, "duplicate_variant_label",
+		"Each option must have a unique pack size or label.")
+	return true
 }
 
 // failCatalogCategory maps the Mart category-binding errors to their contracts (0192): an unknown or

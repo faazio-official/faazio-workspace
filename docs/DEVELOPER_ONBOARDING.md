@@ -54,6 +54,14 @@ produce the Play-bound AAB (see `docs/RUNBOOKS/RELEASE.md`).
 ## 4. Verify every change
 
 ```bash
+make verify-all           # repo root: go build/vet/test + schema probes + ts:check + boundaries
+```
+
+`make verify-all` is the single gate before "done": migration-prefix uniqueness, Go
+build/vet/test/importlint, web `tsc --noEmit`, and mobile `ts:check` + `check:boundaries`. Run the
+schema probes separately with `make verify-db` (needs `DATABASE_URL`). Per-app minimums:
+
+```bash
 npm run ts:check          # TypeScript typecheck
 npm run check:boundaries  # dependency-cruiser — enforces cross-module import rules
 npm run check:drillin     # category taxonomy ↔ mart/pharma catalog coverage guard
@@ -85,6 +93,7 @@ The production backend is one Go Chi binary at `server/gateway`. Run it with the
 cd server/gateway
 docker compose up --build          # then: curl localhost:8080/health
 go build ./... && go vet ./... && go test ./...
+go run ./cmd/dbcheck               # schema/data assertions — exits 1 on any mismatch
 go run ./tools/importlint          # fails on sibling-context imports
 ```
 

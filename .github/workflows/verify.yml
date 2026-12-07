@@ -1,0 +1,110 @@
+name: Verify
+
+# One gate for the whole monorepo: the same targets `make verify-all` runs locally.
+# Server job applies every migration to a throwaway Postgres, then runs cmd/dbcheck,
+# which exits 1 on any schema/data mismatch — so a migration without its probe fails here.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: server (go + migrations + dbcheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/gateway
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: faazio
+          POSTGRES_DB: faazio
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d faazio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: "postgres://postgres:faazio@localhost:5432/faazio?sslmode=disable"
+      TEST_VALKEY_URL: "redis://localhost:6379/0"
+      DATABASE_URL: "postgres://postgres:faazio@localhost:5432/faazio?sslmode=disable"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/gateway/go.mod
+          cache-dependency-path: server/gateway/go.sum
+      - name: Reject duplicate migration prefixes
+        working-directory: server/supabase/migrations
+        run: |
+          dup=$(ls *.sql | cut -d_ -f1 | sort | uniq -d)
+          if [ -n "$dup" ]; then
+            echo "Duplicate migration prefix: $dup (renumber the newer file, never reuse a prefix)"
+            exit 1
+          fi
+      - name: Apply migrations
+        run: |
+          for f in ../supabase/migrations/*.sql; do
+            echo "applying $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Schema assertions (cmd/dbcheck)
+        run: go run ./cmd/dbcheck
+      - name: Seed
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 -p 1 ./...
+      - name: Boundary lint
+        run: go run ./tools/importlint
+
+  web:
+    name: web platform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/web/platform/package-lock.json
+      - run: npm ci
+        working-directory: client/web/platform
+      - run: make verify-web
+
+  mobile:
+    name: mobile app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/mobile/package-lock.json
+      - run: npm ci
+        working-directory: client/mobile
+      - run: make verify-mobile

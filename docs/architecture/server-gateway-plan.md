@@ -639,7 +639,7 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
   `STALE_NO_RIDER` (ACCEPTED/PACKED ≥ 5 min with no live delivery job), `STALE_PICKUP` (age from `coalesce(arrived_at, accepted_at, assigned_at)`; stops have no `created_at`),
   `RIDER_UNREACHABLE` — and auto-resolves rows whose condition cleared. Portal surface:
   `GET /admin/alerts` (district-scoped for `DISTRICT_ADMIN`) and
-  `POST /admin/alerts/{alertId}/ack`, projected by `Repo.ActiveNotifications` for the bell feed.
+  `POST /admin/alerts/{alertId}/ack` — the bell feed reads `Repo.Active`.
 - **Payout splitting is not implemented.** `payout_amount_paisa` remains a display projection; the
   manual/automated payout ledger records the rider settlement, but no Razorpay transfer or
   platform/seller split is created.

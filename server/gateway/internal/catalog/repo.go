@@ -1196,9 +1196,121 @@ func newVariantGroupID() string {
 	return "vg-" + hex.EncodeToString(b)
 }
 
+// resolvedPack is one option's pack columns after validation: the same input always produces the same
+// `unit` and `variant_label`, so create and update cannot disagree about what a pack is called.
+type resolvedPack struct {
+	PackType string
+	NetQty   *float64
+	NetUnit  string
+	Unit     string
+	Label    string
+}
+
+// resolvePackFields validates one option's pack columns and derives the unit/label the row stores.
+// defaultUnit is the product-level display unit used when the option carries no pack type.
+func resolvePackFields(packType, netUnit string, netQty *float64, variantLabel, defaultUnit string) (resolvedPack, error) {
+	packType = strings.TrimSpace(packType)
+	netUnit = strings.TrimSpace(netUnit)
+	unit := strings.TrimSpace(defaultUnit)
+	if packType != "" {
+		if !ValidPackType(packType) {
+			return resolvedPack{}, fmt.Errorf("catalog: invalid pack type")
+		}
+		if lock, ok := packUnitLocks(packType); ok {
+			netUnit = lock
+		} else {
+			if netUnit == "" {
+				netUnit = "piece"
+			}
+			if !ValidNetUnit(netUnit) {
+				return resolvedPack{}, fmt.Errorf("catalog: invalid net unit")
+			}
+		}
+		if netQty == nil || *netQty <= 0 {
+			return resolvedPack{}, fmt.Errorf("catalog: net quantity is required")
+		}
+		unit = deriveUnit(packType, netQty, netUnit)
+	}
+	// The label the storefront and the option sheet show ("500 ml", "1 L"). Defaults to the derived
+	// unit so a seller who only picks a size chip still gets a clean label.
+	label := strings.TrimSpace(variantLabel)
+	if label == "" {
+		label = unit
+	}
+	return resolvedPack{PackType: packType, NetQty: netQty, NetUnit: netUnit, Unit: unit, Label: label}, nil
+}
+
+// normalizeVariantLabel mirrors the key of products_variant_group_label_uidx: lower(btrim(label)).
+func normalizeVariantLabel(label string) string {
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+// duplicateOptionLabel reports the first label two options of one request share ("" when all differ).
+func duplicateOptionLabel(labels []string) string {
+	seen := make(map[string]struct{}, len(labels))
+	for _, label := range labels {
+		key := normalizeVariantLabel(label)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			return strings.TrimSpace(label)
+		}
+		seen[key] = struct{}{}
+	}
+	return ""
+}
+
+// ensureVariantLabelsFree rejects a write whose labels collide with each other or with a live sibling
+// already in the target group. excludeIDs are the rows this request rewrites, whose current labels are
+// about to be replaced. groupID/baseID may be empty when the request targets no existing group.
+func ensureVariantLabelsFree(ctx context.Context, tx pgx.Tx, groupID, baseID string, labels []string, excludeIDs []string) error {
+	if dup := duplicateOptionLabel(labels); dup != "" {
+		return fmt.Errorf("%w: %q", ErrDuplicateVariantLabel, dup)
+	}
+	groupID = strings.TrimSpace(groupID)
+	baseID = strings.TrimSpace(baseID)
+	if groupID == "" && baseID == "" {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `
+		select coalesce(variant_label, '')
+		  from catalog.products
+		 where deleted_at is null
+		   and variant_label is not null and btrim(variant_label) <> ''
+		   and (($1 <> '' and variant_group_id = $1) or ($2 <> '' and id = $2))
+		   and not (id = any($3::text[]))`, groupID, baseID, excludeIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	taken := make(map[string]struct{})
+	for rows.Next() {
+		var existing string
+		if err := rows.Scan(&existing); err != nil {
+			return err
+		}
+		taken[normalizeVariantLabel(existing)] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, label := range labels {
+		if _, clash := taken[normalizeVariantLabel(label)]; clash {
+			return fmt.Errorf("%w: %q", ErrDuplicateVariantLabel, strings.TrimSpace(label))
+		}
+	}
+	return nil
+}
+
 // ErrInvalidTaxonomy is returned when a product's taxonomy_category_id is not an active leaf of the
 // store's app brand. The handler maps it to 400 (the store itself was valid).
 var ErrInvalidTaxonomy = errors.New("catalog: invalid taxonomy category")
+
+// ErrDuplicateVariantLabel is returned when two pack options of one variant group share a pack label
+// (case/whitespace-insensitive, matching products_variant_group_label_uidx). The handler maps it to
+// 409 instead of letting the unique index surface as a 500.
+var ErrDuplicateVariantLabel = errors.New("catalog: each option must have a unique pack size or label")
 
 // ErrStoreCategoryUnbound is returned when a MART store has no registered root category (a legacy row
 // written before 0192). The handler maps it to 400: the shop must be bound before it can list.
@@ -1402,38 +1514,26 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		groupID = newVariantGroupID()
 	}
 
-	firstID := id
+	// Resolve every option before any row is written: two packs of one group may not share a pack
+	// label (products_variant_group_label_uidx), whatever the caller's casing or spacing.
+	type resolvedRow struct {
+		rowID      string
+		pack       resolvedPack
+		pricePaisa int64
+		mrpRupees  int64
+		order      int
+		inStock    bool
+	}
+	resolvedRows := make([]resolvedRow, 0, len(options))
+	labels := make([]string, 0, len(options))
 	for i, opt := range options {
-		rowID := id
-		if i > 0 {
-			rowID = newProductID(app)
-		}
-		packType := strings.TrimSpace(opt.PackType)
-		netUnit := strings.TrimSpace(opt.NetUnit)
-		optUnit := strings.TrimSpace(e.Unit)
-		if packType != "" {
-			if !ValidPackType(packType) {
-				return SellerProduct{}, false, fmt.Errorf("catalog: invalid pack type")
-			}
-			if lock, ok := packUnitLocks(packType); ok {
-				netUnit = lock
-			} else {
-				if netUnit == "" {
-					netUnit = "piece"
-				}
-				if !ValidNetUnit(netUnit) {
-					return SellerProduct{}, false, fmt.Errorf("catalog: invalid net unit")
-				}
-			}
-			if opt.NetQty == nil || *opt.NetQty <= 0 {
-				return SellerProduct{}, false, fmt.Errorf("catalog: net quantity is required")
-			}
-			optUnit = deriveUnit(packType, opt.NetQty, netUnit)
+		pack, err := resolvePackFields(opt.PackType, opt.NetUnit, opt.NetQty, opt.VariantLabel, e.Unit)
+		if err != nil {
+			return SellerProduct{}, false, err
 		}
 		if opt.Price < 0 || opt.Price > 10_000_000 {
 			return SellerProduct{}, false, fmt.Errorf("catalog: invalid price")
 		}
-		optPricePaisa := opt.Price * 100
 		mrpRupees := opt.Price
 		if opt.Mrp != nil {
 			mrpRupees = *opt.Mrp
@@ -1441,11 +1541,9 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		if mrpRupees < 0 || mrpRupees > 10_000_000 || mrpRupees < opt.Price {
 			return SellerProduct{}, false, fmt.Errorf("catalog: invalid mrp")
 		}
-		// The label the storefront and the option sheet show ("500 ml", "1 L"). Defaults to the
-		// derived unit so a seller who only picks a size chip still gets a clean label.
-		label := strings.TrimSpace(opt.VariantLabel)
-		if label == "" {
-			label = optUnit
+		rowID := id
+		if i > 0 {
+			rowID = newProductID(app)
 		}
 		order := e.VariantOrder
 		if len(options) >= 2 {
@@ -1455,6 +1553,17 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		if opt.InStock != nil {
 			inStock = *opt.InStock
 		}
+		resolvedRows = append(resolvedRows, resolvedRow{
+			rowID: rowID, pack: pack, pricePaisa: opt.Price * 100, mrpRupees: mrpRupees,
+			order: order, inStock: inStock,
+		})
+		labels = append(labels, pack.Label)
+	}
+	if err := ensureVariantLabelsFree(ctx, tx, e.VariantGroupID, e.VariantOf, labels, nil); err != nil {
+		return SellerProduct{}, false, err
+	}
+	firstID := id
+	for _, row := range resolvedRows {
 		// Ownership is not written here: the product's owner is its store's owner (0070).
 		if _, err := tx.Exec(ctx, `
 			insert into catalog.products
@@ -1467,22 +1576,22 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
 			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb, now())`,
-			rowID, app, category, name,
-			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), optPricePaisa,
+			row.rowID, app, category, name,
+			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), row.pricePaisa,
 			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
-			strings.TrimSpace(e.Desc), optUnit, storeID, e.IsPrescription, e.IsVeg,
+			strings.TrimSpace(e.Desc), row.pack.Unit, storeID, e.IsPrescription, e.IsVeg,
 			attrJSON, taxonomyPtr, nameTA, descTA,
-			mrpRupees*100, nullIfEmpty(packType), opt.NetQty,
-			nullIfEmpty(netUnit), galleryKeys,
-			nullIfEmpty(groupID), nullIfEmpty(label), order,
-			translit.Aliases(name, nameTA), inStock, slotsJSON(e.AvailabilitySlots)); err != nil {
+			row.mrpRupees*100, nullIfEmpty(row.pack.PackType), row.pack.NetQty,
+			nullIfEmpty(row.pack.NetUnit), galleryKeys,
+			nullIfEmpty(groupID), nullIfEmpty(row.pack.Label), row.order,
+			translit.Aliases(name, nameTA), row.inStock, slotsJSON(e.AvailabilitySlots)); err != nil {
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
 			insert into inventory.stock
 			  (product_id, available, price_paisa, eta, is_prescription)
 			values ($1, true, $2, '', $3)`,
-			rowID, optPricePaisa, e.IsPrescription); err != nil {
+			row.rowID, row.pricePaisa, e.IsPrescription); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -1769,6 +1878,23 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 	}
+	if e.VariantLabel != nil {
+		if label := strings.TrimSpace(*e.VariantLabel); label != "" {
+			// A pack label is unique per group (products_variant_group_label_uidx): catch a rename that
+			// reuses a sibling's label here, before the unique index can turn it into a 500.
+			targetGroup := ""
+			if e.VariantGroupID != nil {
+				targetGroup = strings.TrimSpace(*e.VariantGroupID)
+			} else if err := tx.QueryRow(ctx, `
+				select coalesce(variant_group_id, '') from catalog.products where id = $1`, id).
+				Scan(&targetGroup); err != nil {
+				return SellerProduct{}, false, err
+			}
+			if err := ensureVariantLabelsFree(ctx, tx, targetGroup, "", []string{label}, []string{id}); err != nil {
+				return SellerProduct{}, false, err
+			}
+		}
+	}
 	if e.VariantGroupID != nil || e.VariantLabel != nil || e.VariantOrder != nil {
 		if _, err := tx.Exec(ctx, `
 			update catalog.products
@@ -1819,16 +1945,20 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 	}
 	resubmitted := false
 	if e.Resubmit && (curStatus == "CHANGES_REQUESTED" || curStatus == "REJECTED" || curStatus == "DRAFT") {
-		// The seller resubmits the exact same row: status flips back into the review queue and
-		// submitted_at is stamped in the same transaction, but id / variant_group_id / review history
-		// stay put so Super Admin sees the updated listing inside the same review item. The old note
-		// is kept on the row until the next decision overwrites it — the reviewer should still see
-		// what was asked the last time.
+		// The seller resubmits the product, not one pack: every live option sharing its
+		// variant_group_id re-enters the review queue in the same transaction, otherwise a group
+		// could sit in two moderation states at once. id / variant_group_id stay put so Super Admin
+		// sees the updated listing inside the same review item; the old note is cleared group-wide
+		// for the same reason.
 		if _, err := tx.Exec(ctx, `
-			update catalog.products
+			update catalog.products p
 			   set status = 'PENDING_REVIEW'::product_status,
+			       review_reason = null,
 			       submitted_at = now()
-			 where id = $1`, id); err != nil {
+			 from catalog.products t
+			 where (p.id = t.id or (t.variant_group_id is not null and p.variant_group_id = t.variant_group_id))
+			   and t.id = $1
+			   and p.deleted_at is null`, id); err != nil {
 			return SellerProduct{}, false, err
 		}
 		resubmitted = true
@@ -1887,28 +2017,22 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 		 where id = $1 and variant_group_id is null`, baseID, group); err != nil {
 		return err
 	}
-	keep := make([]string, 0, len(options)+1)
-	keep = append(keep, baseID)
-	for i, opt := range options {
-		packType := strings.TrimSpace(opt.PackType)
-		netUnit := strings.TrimSpace(opt.NetUnit)
-		if packType != "" {
-			if !ValidPackType(packType) {
-				return fmt.Errorf("catalog: invalid pack type")
-			}
-			if lock, ok := packUnitLocks(packType); ok {
-				netUnit = lock
-			} else {
-				if netUnit == "" {
-					netUnit = "piece"
-				}
-				if !ValidNetUnit(netUnit) {
-					return fmt.Errorf("catalog: invalid net unit")
-				}
-			}
-			if opt.NetQty == nil || *opt.NetQty <= 0 {
-				return fmt.Errorf("catalog: net quantity is required")
-			}
+	// Resolve every submitted row first: a pack label must be unique inside the group (0196 index),
+	// so a collision is rejected before anything is written instead of surfacing as a 500.
+	type resolvedRow struct {
+		id         string
+		pack       resolvedPack
+		pricePaisa int64
+		mrpPaisa   int64
+		inStock    bool
+	}
+	resolvedRows := make([]resolvedRow, 0, len(options))
+	labels := make([]string, 0, len(options))
+	requestIDs := make([]string, 0, len(options))
+	for _, opt := range options {
+		pack, err := resolvePackFields(opt.PackType, opt.NetUnit, opt.NetQty, opt.VariantLabel, "")
+		if err != nil {
+			return err
 		}
 		if opt.Price <= 0 || opt.Price > 10_000_000 {
 			return fmt.Errorf("catalog: invalid price")
@@ -1920,17 +2044,49 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 		if mrp < opt.Price || mrp > 10_000_000 {
 			return fmt.Errorf("catalog: invalid mrp")
 		}
-		unit := deriveUnit(packType, opt.NetQty, netUnit)
-		label := strings.TrimSpace(opt.VariantLabel)
-		if label == "" {
-			label = unit
-		}
 		inStock := true
 		if opt.InStock != nil {
 			inStock = *opt.InStock
 		}
-		pricePaisa := opt.Price * 100
-		if rowID := strings.TrimSpace(opt.ID); rowID != "" {
+		rowID := strings.TrimSpace(opt.ID)
+		if rowID != "" {
+			requestIDs = append(requestIDs, rowID)
+		}
+		resolvedRows = append(resolvedRows, resolvedRow{
+			id: rowID, pack: pack, pricePaisa: opt.Price * 100, mrpPaisa: mrp * 100, inStock: inStock,
+		})
+		labels = append(labels, pack.Label)
+	}
+	keep := make([]string, 0, len(requestIDs)+1)
+	keep = append(keep, baseID)
+	keep = append(keep, requestIDs...)
+	// Dropped packs leave the group before any pack is written: their labels must be free so a
+	// renamed or newly added pack may reuse one without tripping the unique index mid-transaction.
+	if _, err := tx.Exec(ctx, `
+		update catalog.products
+		   set deleted_at = now(), delete_reason = 'Pack option removed'
+		 where variant_group_id = $1 and deleted_at is null and not (id = any($2))`,
+		group, keep); err != nil {
+		return err
+	}
+	// Checked after the drop, so a label a removed pack frees may be taken by a pack in this save.
+	if err := ensureVariantLabelsFree(ctx, tx, group, "", labels, requestIDs); err != nil {
+		return err
+	}
+	// Detach the labels of the rows this request rewrites so two packs may swap labels in one save
+	// without a transient duplicate; each final label is written back in the loop below.
+	if len(requestIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set variant_label = null
+			 where variant_group_id = $1 and id = any($2) and deleted_at is null`,
+			group, requestIDs); err != nil {
+			return err
+		}
+	}
+	for i, row := range resolvedRows {
+		pricePaisa := row.pricePaisa
+		if row.id != "" {
 			tag, err := tx.Exec(ctx, `
 				update catalog.products
 				   set price_paisa   = $2,
@@ -1944,7 +2100,8 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 				       in_stock      = $10
 				 where id = $1 and deleted_at is null
 				   and (id = $11 or variant_group_id = $12)`,
-				rowID, pricePaisa, mrp*100, packType, opt.NetQty, netUnit, unit, label, i, inStock,
+				row.id, pricePaisa, row.mrpPaisa, row.pack.PackType, row.pack.NetQty,
+				row.pack.NetUnit, row.pack.Unit, row.pack.Label, i, row.inStock,
 				baseID, group)
 			if err != nil {
 				return err
@@ -1957,10 +2114,9 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			if _, err := tx.Exec(ctx, `
 				update inventory.stock
 				   set price_paisa = $2, available = $3, updated_at = now()
-				 where product_id = $1`, rowID, pricePaisa, inStock); err != nil {
+				 where product_id = $1`, row.id, pricePaisa, row.inStock); err != nil {
 				return err
 			}
-			keep = append(keep, rowID)
 			continue
 		}
 		// A newly added pack row copies the base listing's editorial columns and overrides the pack.
@@ -1978,8 +2134,9 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			       b.name_ta, b.desc_text_ta, $5, nullif($6,''), $7, nullif($8,''), b.gallery_keys,
 			       $9, nullif($10,''), $11, b.phonetic_aliases, $12, b.availability_slots, b.submitted_at
 			  from catalog.products b
-			 where b.id = $1`, baseID, newID, pricePaisa, unit, mrp*100, packType, opt.NetQty,
-			netUnit, group, label, i, inStock); err != nil {
+			 where b.id = $1`, baseID, newID, pricePaisa, row.pack.Unit, row.mrpPaisa,
+			row.pack.PackType, row.pack.NetQty, row.pack.NetUnit, group, row.pack.Label, i,
+			row.inStock); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -1988,17 +2145,8 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			  from inventory.stock s where s.product_id = $1`, baseID, newID, pricePaisa); err != nil {
 			return err
 		}
-		keep = append(keep, newID)
 	}
 	if group != "" {
-		// Dropped packs leave the group but stay restorable from the trash for 7 days.
-		if _, err := tx.Exec(ctx, `
-			update catalog.products
-			   set deleted_at = now(), delete_reason = 'Pack option removed'
-			 where variant_group_id = $1 and deleted_at is null and not (id = any($2))`,
-			group, keep); err != nil {
-			return err
-		}
 		// One product, one story: every live sibling shares the edited row's editorial columns and
 		// review status (so a resubmission moves the whole group back into the queue together).
 		if _, err := tx.Exec(ctx, `
@@ -2045,6 +2193,58 @@ func (r *Repo) SoftDeleteProduct(ctx context.Context, id, sellerID, district, re
 		return SellerProduct{}, false, nil
 	}
 	return r.sellerProductByID(ctx, id)
+}
+
+// DeleteProductGroup soft-deletes every live option of one variant group and returns the rows that
+// moved. A seller-managed product is one thing in the console but many catalog.products rows, so
+// deleting it takes the whole group to the trash together; scope is identical to SoftDeleteProduct,
+// and a group outside it moves nothing. Restore/purge stay per row.
+func (r *Repo) DeleteProductGroup(ctx context.Context, sellerID, district, variantGroupID, reason string) ([]SellerProduct, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	groupID := strings.TrimSpace(variantGroupID)
+	if groupID == "" {
+		return nil, fmt.Errorf("catalog: variant group is required")
+	}
+	rows, err := r.pool.Query(ctx, `
+		update catalog.products p
+		   set deleted_at = now(), delete_reason = $4
+		 from directory.stores st
+		 where p.variant_group_id = $1 and st.id = p.store_id and p.deleted_at is null and (
+		       ($2 <> '' and st.seller_id = $2) or
+		       ($3 <> '' and exists (
+		          select 1 from sellers.sellers se
+		           where se.seller_id = st.seller_id and se.district_code = $3)) or
+		       ($2 = '' and $3 = ''))
+		 returning p.id`, groupID, sellerID, district, strings.TrimSpace(reason))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	deleted := make([]SellerProduct, 0, len(ids))
+	for _, id := range ids {
+		p, found, err := r.sellerProductByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			deleted = append(deleted, p)
+		}
+	}
+	return deleted, nil
 }
 
 // RestoreProduct clears a soft delete so the listing returns to its previous status/lifecycle.

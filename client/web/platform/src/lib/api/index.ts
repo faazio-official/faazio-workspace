@@ -118,6 +118,16 @@ function reinsertProductSnapshot(prev: ProductRecord | undefined): void {
   );
 }
 
+/** Re-insert every option removed optimistically when a gateway group delete is rejected. */
+function reinsertProductSnapshots(prev: ProductRecord[]): void {
+  if (prev.length === 0) return;
+  state().set((s) => {
+    const live = new Set(s.products.map((p) => p.productId));
+    const missing = prev.filter((p) => !live.has(p.productId));
+    return missing.length === 0 ? s : { products: [...missing, ...s.products] };
+  });
+}
+
 function audit(input: {
   action: string;
   entity: string;
@@ -1047,6 +1057,22 @@ export interface ProductFilter {
 }
 
 /**
+ * Free-text match for the seller product list: product name, id, option label, pack type and the
+ * pack size written either way ("250g" / "250 g"), so searching by an option's size keeps its
+ * whole product group.
+ */
+function matchesProductQuery(p: ProductRecord, q: string): boolean {
+  if (p.name.toLowerCase().includes(q) || p.productId.toLowerCase().includes(q)) return true;
+  if (p.variantLabel?.toLowerCase().includes(q)) return true;
+  if (p.packType?.toLowerCase().includes(q)) return true;
+  if (p.netQty === undefined || !p.netUnit) return false;
+  return (
+    `${p.netQty}${p.netUnit}`.toLowerCase().includes(q) ||
+    `${p.netQty} ${p.netUnit}`.toLowerCase().includes(q)
+  );
+}
+
+/**
  * Applies a ProductFilter to a product list. Pure, so a live read can filter server rows without
  * touching the persisted store slice (`listProducts` is the store-backed convenience wrapper).
  * `stateCode` needs the store lookup; pass `stores` when filtering by state.
@@ -1065,8 +1091,8 @@ export function filterProducts(
     if (filter.sector && filter.sector !== "ALL" && p.sector !== filter.sector) return false;
     if (filter.status && filter.status !== "ALL" && p.status !== filter.status) return false;
     if (filter.query) {
-      const q = filter.query.toLowerCase();
-      if (!p.name.toLowerCase().includes(q) && !p.productId.includes(q)) return false;
+      const q = filter.query.trim().toLowerCase();
+      if (q && !matchesProductQuery(p, q)) return false;
     }
     return true;
   });
@@ -1105,6 +1131,16 @@ export type CreateProductInput = Omit<ProductRecord, "createdAt" | "productId"> 
   inStock?: boolean | undefined;
 };
 
+const DUPLICATE_VARIANT_LABEL_MESSAGE = "Each option must have a unique pack size or label.";
+
+/** Keeps the gateway's 409 `duplicate_variant_label` readable in the seller form's error banner. */
+function rethrowProductWriteError(err: unknown): never {
+  if (err instanceof ApiError && err.code === "duplicate_variant_label") {
+    throw new ApiError(err.status, err.code, err.message || DUPLICATE_VARIANT_LABEL_MESSAGE);
+  }
+  throw err;
+}
+
 export async function createProduct(dto: CreateProductInput): Promise<ProductRecord> {
   // The gateway owns the product id. Seed/dev mode (no gateway) still needs a local row id.
   const record: ProductRecord = {
@@ -1120,7 +1156,8 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
     if (image.startsWith("data:")) {
       throw new Error("Photo upload did not reach the media service. Please retry the upload.");
     }
-    const created = await remote.post<{
+    const created = await remote
+      .post<{
       id: string;
       status?: ProductStatus;
       // Every option row the gateway created (its own product id, label and stock switch), so the
@@ -1171,7 +1208,8 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
             })),
           }
         : {}),
-    });
+      })
+      .catch(rethrowProductWriteError);
     record.productId = created.id;
     record.status = created.status ?? "PENDING_REVIEW";
     // Apply the submitted stock + ETA to every option row the gateway created (250 g, 500 g, 1 L …),
@@ -1468,6 +1506,36 @@ export function deleteProduct(productId: string, reason: string): void {
     entityId: productId,
     before,
     after: { reason },
+  });
+}
+
+/**
+ * Soft-deletes every live option of a variant group through the gateway
+ * (DELETE /seller/products/group/{variantGroupId}). The whole group leaves the active list
+ * immediately and comes back together if the server rejects the delete.
+ */
+export function deleteProductGroup(variantGroupId: string, reason: string): void {
+  const before = state().products.filter((p) => p.variantGroupId === variantGroupId);
+  if (before.length === 0) return;
+  state().set((s) => ({
+    products: s.products.filter((p) => p.variantGroupId !== variantGroupId),
+  }));
+  const note = (reason ?? "").trim();
+  pushWrite(
+    "Product group delete",
+    "delete",
+    `/seller/products/group/${encodeURIComponent(variantGroupId)}${
+      note ? `?reason=${encodeURIComponent(note)}` : ""
+    }`,
+    undefined,
+    () => reinsertProductSnapshots(before),
+  );
+  audit({
+    action: "PRODUCT_DELETE",
+    entity: "catalog.products",
+    entityId: variantGroupId,
+    before,
+    after: { reason, variantGroupId, options: before.length },
   });
 }
 

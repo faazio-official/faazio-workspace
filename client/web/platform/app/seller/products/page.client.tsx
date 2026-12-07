@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronRight,
   ImageOff,
   Loader2,
@@ -14,17 +15,26 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Card, EmptyState, Sheet } from "@/components/sellers/kit";
+import { deleteProduct, deleteProductGroup } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
 import { refreshSellerProducts } from "@/lib/api/sync";
 import { usePortalLoading, useProducts, useSellerScope } from "@/lib/api/hooks";
 import { sectorLabel } from "@/lib/sector";
 import { productImage } from "@/lib/media/productImages";
+import { foldGroups, packLabelOf, type VariantGroup } from "@/lib/variants/group";
 import { cn } from "@/lib/utils";
 import type { ProductRecord, ProductStatus, Sector } from "@/data/types";
 
 const SECTORS: (Sector | "ALL")[] = ["ALL", "MART", "FOOD", "PHARMA"];
-const STATUSES: (ProductStatus | "ALL")[] = ["ALL", "ACTIVE", "PENDING_REVIEW", "DELISTED"];
+const STATUSES: (ProductStatus | "ALL")[] = [
+  "ALL",
+  "ACTIVE",
+  "PENDING_REVIEW",
+  "CHANGES_REQUESTED",
+  "REJECTED",
+  "DELISTED",
+];
 
 const STATUS_PILL: Record<ProductStatus, string> = {
   DRAFT: "bg-muted text-muted-foreground",
@@ -51,7 +61,15 @@ function SellerProducts() {
   }, [activeStore?.storeId, activeStore?.sector]);
 
   const products = useProducts({ sellerId, storeId, query, sector, status });
-  const rows = products.slice(0, limit);
+  // The gateway list is one row per option; the page is one card per product, so fold by
+  // variant_group_id before the limit and count products — Ghee appears once, not per pack.
+  // Availability comes from the row's inventory join; an unknown stock never counts as "out".
+  const groups = foldGroups(
+    products,
+    (p) => p,
+    (p) => p.inStock !== false,
+  );
+  const rows = groups.slice(0, limit);
   // The active store's own sector is the default, not a user-applied filter.
   const filtersActive = (sector !== "ALL" && sector !== activeStore?.sector) || status !== "ALL";
   // A single shop has exactly one sector, so the pills only offer that sector (plus "All" for the
@@ -126,7 +144,7 @@ function SellerProducts() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name or product id"
+              placeholder="Search name, pack size or product id"
               className="w-full bg-transparent text-sm outline-none"
             />
           </div>
@@ -178,22 +196,23 @@ function SellerProducts() {
           />
         ) : (
           <div className="grid gap-3">
-            {rows.map((product) => (
-              <ProductRow key={product.productId} product={product} />
+            {rows.map((group) => (
+              <ProductRow key={group.key} group={group} />
             ))}
           </div>
         )}
 
-        {products.length > rows.length && (
+        {groups.length > rows.length && (
           <button
             onClick={() => setLimit((l) => l + 10)}
             className="w-full rounded-xl border border-border bg-card py-3 text-sm font-semibold"
           >
-            Load more ({products.length - rows.length} remaining)
+            Load more ({groups.length - rows.length} product
+            {groups.length - rows.length === 1 ? "" : "s"} remaining)
           </button>
         )}
 
-        {products.length === 0 && !loading && (
+        {groups.length === 0 && !loading && (
           <Link
             href="/seller/products/new"
             className="block rounded-xl bg-foreground py-3 text-center text-sm font-semibold text-background"
@@ -240,75 +259,214 @@ function SellerProducts() {
   );
 }
 
-function ProductRow({ product }: { product: ProductRecord }) {
-  const image = productImage(product);
+function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
+  const primary = group.primary;
+  const image = productImage(primary);
+  const status: ProductStatus = group.status ?? primary.status;
   const discount =
-    product.mrpPaisa && product.mrpPaisa > product.pricePaisa
-      ? Math.round(((product.mrpPaisa - product.pricePaisa) / product.mrpPaisa) * 100)
+    primary.mrpPaisa && primary.mrpPaisa > primary.pricePaisa
+      ? Math.round(((primary.mrpPaisa - primary.pricePaisa) / primary.mrpPaisa) * 100)
       : 0;
+  const groupId = primary.variantGroupId;
+  // A real multi-option product leaves the list as one unit; a standalone listing deletes row-only.
+  const composite = group.multi && !!groupId;
+  const trackStock = group.options.some((o) => typeof o.inStock === "boolean");
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [reason, setReason] = useState("");
+
+  const remove = () => {
+    const note = reason.trim() || "Removed by seller";
+    if (composite && groupId) deleteProductGroup(groupId, note);
+    else deleteProduct(primary.productId, note);
+    setConfirming(false);
+    setReason("");
+    toast.success(
+      composite ? `${group.options.length} options moved to Trash` : "Product moved to Trash",
+    );
+  };
+
   return (
     <div className="min-w-0 max-w-full">
-      <Link
-        href={`/seller/products/${product.productId}/edit`}
-        className="block min-w-0 max-w-full"
-      >
-        <Card className="flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden p-3 sm:gap-3">
+      <Card className="min-w-0 max-w-full overflow-hidden">
+        <Link
+          href={`/seller/products/${primary.productId}/edit`}
+          className="flex min-w-0 max-w-full items-center gap-2.5 p-3 sm:gap-3"
+        >
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-xl sm:h-14 sm:w-14 sm:text-2xl">
             {image ? (
-              <img src={image} alt={product.name} className="h-full w-full object-cover" />
-            ) : product.emoji ? (
-              product.emoji
+              <img src={image} alt={primary.name} className="h-full w-full object-cover" />
+            ) : primary.emoji ? (
+              primary.emoji
             ) : (
               <ImageOff className="h-4 w-4 text-muted-foreground" />
             )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
-              <p className="min-w-0 truncate text-sm font-semibold">{product.name}</p>
+              <p className="min-w-0 truncate text-sm font-semibold">{primary.name}</p>
               <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {product.sector}
+                {primary.sector}
               </span>
+              {group.multi && (
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
+                  {group.options.length} options
+                </span>
+              )}
             </div>
             <p className="min-w-0 truncate text-[11px] text-muted-foreground">
-              {product.category} · {product.productId}
+              {primary.category} · {group.labels.join(" · ")}
             </p>
             <div className="mt-1 flex min-w-0 items-center gap-2 text-xs">
-              <b className="min-w-0 truncate">{formatINR(product.pricePaisa)}</b>
+              <b className="min-w-0 truncate">{formatINR(primary.pricePaisa)}</b>
               {discount > 0 ? (
                 <>
                   <span className="shrink-0 text-[10px] text-muted-foreground line-through">
-                    {formatINR(product.mrpPaisa ?? 0)}
+                    {formatINR(primary.mrpPaisa ?? 0)}
                   </span>
                   <span className="shrink-0 rounded bg-success-soft px-1.5 py-0.5 text-[9px] font-bold text-success">
                     {discount}% OFF
                   </span>
                 </>
               ) : null}
+              {trackStock && !group.inStock ? (
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
+                  Out of stock
+                </span>
+              ) : null}
               <span
                 className={cn(
                   "ml-auto shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
-                  STATUS_PILL[product.status],
+                  STATUS_PILL[status],
                 )}
               >
-                {product.status.replace(/_/g, " ")}
+                {status.replace(/_/g, " ")}
               </span>
             </div>
-            {(product.status === "REJECTED" || product.status === "CHANGES_REQUESTED") &&
-            product.reviewReason ? (
+            {(status === "REJECTED" || status === "CHANGES_REQUESTED") && primary.reviewReason ? (
               <p className="mt-1 rounded bg-brand-soft px-2 py-1 text-[11px] break-words text-brand">
-                {product.reviewReason}
+                {primary.reviewReason}
               </p>
             ) : null}
           </div>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-        </Card>
-      </Link>
-      <Link
-        href={`/seller/products/new?variantOf=${encodeURIComponent(product.productId)}`}
-        className="mt-1 block text-right text-[11px] font-semibold text-info"
-      >
-        Add another size / shade
-      </Link>
+        </Link>
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-border px-3 py-2 text-[11px] font-semibold">
+          {group.multi && (
+            <button
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="flex items-center gap-1 text-muted-foreground"
+            >
+              <ChevronDown
+                className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")}
+              />
+              {open ? "Hide options" : `Show ${group.options.length} options`}
+            </button>
+          )}
+          <Link
+            href={`/seller/products/new?variantOf=${encodeURIComponent(primary.productId)}`}
+            className="text-info"
+          >
+            Add another size
+          </Link>
+          <button
+            onClick={() => setConfirming((v) => !v)}
+            aria-expanded={confirming}
+            className="ml-auto flex items-center gap-1 text-brand"
+          >
+            <Trash2 className="h-3 w-3" />
+            Delete
+          </button>
+        </div>
+
+        {confirming && (
+          <div className="space-y-2 border-t border-border bg-brand-soft/40 px-3 py-2">
+            <p className="text-[11px] font-semibold text-brand">
+              {composite
+                ? `Move all ${group.options.length} options to Trash?`
+                : "Move this product to Trash?"}
+            </p>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Reason (optional)"
+              className="w-full rounded-lg border border-border bg-card px-2 py-1.5 text-[11px]"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  setConfirming(false);
+                  setReason("");
+                }}
+                className="flex-1 rounded-lg border border-border bg-card py-1.5 text-[11px] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={remove}
+                className="flex-1 rounded-lg bg-foreground py-1.5 text-[11px] font-semibold text-background"
+              >
+                Move to Trash
+              </button>
+            </div>
+          </div>
+        )}
+
+        {open && group.multi && (
+          <ul className="divide-y divide-border border-t border-border">
+            {group.options.map((option) => {
+              const optionDiscount =
+                option.mrpPaisa && option.mrpPaisa > option.pricePaisa
+                  ? Math.round(((option.mrpPaisa - option.pricePaisa) / option.mrpPaisa) * 100)
+                  : 0;
+              return (
+                <li key={option.productId}>
+                  <Link
+                    href={`/seller/products/${option.productId}/edit`}
+                    className="flex min-w-0 items-start gap-2 px-3 py-2"
+                  >
+                    <span className="w-16 shrink-0 truncate text-[11px] font-semibold">
+                      {packLabelOf(option)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-2 text-xs">
+                        <b className="shrink-0">{formatINR(option.pricePaisa)}</b>
+                        {optionDiscount > 0 ? (
+                          <span className="shrink-0 text-[10px] text-muted-foreground line-through">
+                            {formatINR(option.mrpPaisa ?? 0)}
+                          </span>
+                        ) : null}
+                        {typeof option.inStock === "boolean" && !option.inStock ? (
+                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
+                            Out
+                          </span>
+                        ) : null}
+                        <span
+                          className={cn(
+                            "ml-auto shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
+                            STATUS_PILL[option.status],
+                          )}
+                        >
+                          {option.status.replace(/_/g, " ")}
+                        </span>
+                      </span>
+                      {(option.status === "REJECTED" || option.status === "CHANGES_REQUESTED") &&
+                      option.reviewReason ? (
+                        <span className="mt-1 block rounded bg-brand-soft px-2 py-1 text-[11px] break-words text-brand">
+                          {option.reviewReason}
+                        </span>
+                      ) : null}
+                    </span>
+                    <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
     </div>
   );
 }

@@ -62,6 +62,15 @@ export function PackRows({
   const update = (i: number, patch: Partial<PackRowValue>) =>
     onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
+  // The gateway keeps one pack label per listing (products_variant_group_label_uidx), so two rows
+  // with the same quantity + unit are flagged here instead of failing on submit.
+  const labelCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (!row.unit || !(Number(row.qty) > 0)) continue;
+    const key = formatPackSize(Number(row.qty), row.unit).trim().toLowerCase();
+    labelCounts.set(key, (labelCounts.get(key) ?? 0) + 1);
+  }
+
   return (
     <div className="space-y-2">
       {rows.map((row, i) => {
@@ -72,6 +81,8 @@ export function PackRows({
         const priceBad = showErrors && !(pricePaisa > 0);
         const mrpBad = showErrors && showMrpInput && (mrpPaisa < pricePaisa || (requireMrp && !(mrpPaisa > 0)));
         const sizeBad = showErrors && !(row.unit && Number(row.qty) > 0);
+        const duplicateSize =
+          Boolean(shopperLabel) && (labelCounts.get(shopperLabel.trim().toLowerCase()) ?? 0) > 1;
         const priceCell = (
           <div className="min-w-0">
             <CellLabel>Selling price ₹</CellLabel>
@@ -129,7 +140,13 @@ export function PackRows({
           </div>
         );
         return (
-          <div key={i} className="overflow-hidden rounded-xl border border-border bg-card">
+          <div
+            key={i}
+            className={cn(
+              "overflow-hidden rounded-xl border bg-card",
+              duplicateSize ? "border-destructive" : "border-border",
+            )}
+          >
             <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2">
               <p className="min-w-0 truncate text-xs font-semibold">
                 Pack {i + 1}
@@ -167,6 +184,12 @@ export function PackRows({
                 ) : null}
               </div>
             </div>
+
+            {duplicateSize ? (
+              <p className="border-b border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[10px] font-semibold text-destructive">
+                Same size as another pack — each option needs a different size
+              </p>
+            ) : null}
 
             <div className="space-y-3 p-3 md:grid md:grid-cols-[1fr_1fr_1.4fr] md:items-end md:gap-3 md:space-y-0">
               {/* Row 1 on mobile — price and MRP, side by side; own grid cells from md */}

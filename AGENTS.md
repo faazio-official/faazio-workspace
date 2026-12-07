@@ -85,8 +85,10 @@ Anyone doing UI work reads `docs/UI_DESIGN_SYSTEM.md` first.
   removed, not expanded.
 
 ## Update docs by default
-Any code change that affects behavior, structure, or APIs must update the docs **by default** in
-the same change — do not wait to be asked. Concretely, after implementing:
+Update a mapped doc when the change makes it wrong — never sweep four markdown files for a one-line
+fix. A local bugfix with an unchanged schema, wire format, or user flow updates nothing (say why in the
+PR); a migration that adds or alters columns updates `docs/architecture/db-schema.md` only. Never
+leave a doc describing removed behaviour. The map:
 - **New/removed/renamed feature, module, screen, route, or store** → update
   `docs/architecture/mobile-app.md` (module map, stores table, nav graph) and `client/mobile/PENDING_WORK.md`.
 - **New/removed/renamed user-facing flow or screen** → update
@@ -112,11 +114,15 @@ Keep edits concise and factual (no invented details). If a doc already describes
 no change is needed — but always check before finishing.
 
 ## Verify after any change
-Run from `client/mobile/`:
+Repo root, one command:
 ```bash
-npm run ts:check          # typecheck (always)
-npm run check:boundaries  # dependency-cruiser
+make verify-all        # migration prefixes + go build/vet/test/importlint + web tsc + mobile ts:check/boundaries
+make verify-go         # server only
+make verify-mobile     # client/mobile ts:check + boundaries
+make verify-db         # cmd/dbcheck schema gate (needs server/gateway/.env with DATABASE_URL)
 ```
+`make verify-all` must exit 0 before you report work done. If a target cannot run here (no
+`DATABASE_URL`, missing node_modules), say which one was skipped and why — never report a skip as a pass.
 
 ## Builds are CI-only — never run Gradle locally
 **Never run `npm run android` / `react-native run-android` / `./gradlew` on this machine.** Local Gradle
@@ -218,8 +224,18 @@ When using LLMs to write code or deploy scripts, never just ask for "working cod
 > "Act as a Senior Cyber Security Auditor. Review the following code snippet for potential vulnerabilities (OWASP Top 10). Identify any risks regarding data exposure, broken authentication, or injection flaws, and provide the secure, corrected version of the code: [Insert Code Here]"
 
 ## Workflow Rule
-- Before modifying any code, ALWAYS spawn the `explore` subagent (in parallel for multiple areas) to locate files, trace all conditional branches, and check callers. Do NOT run broad grep searches or read large files in the main session.
-- Once `explore` returns its summary, implement the full solution in one clean pass with zero placeholders, `TODO`s, or partial stubs.
+- Before modifying code, spawn the `explore` subagent (in parallel for several areas) with the
+  graphify-first rule. Do not run unbounded greps or dump large files in the main session.
+- **Mandatory Schema & Contract Blast-Radius Rule.** Before changing any SQL migration, Go contract
+  struct, or API payload field, run `ripgrep` across `server/`, `client/web/`, and `client/mobile/`
+  for every table, column, and JSON key touched — plus each wire form (route path, enum label, cache
+  key) — and list all callers before editing. Changing only the file in front of you is not a reviewed
+  change.
+- **Parallel-Session Ownership Rule.** Never edit the same Go package or page file across two
+  concurrent sessions. A file the request names as in-use stays off-limits: no edit, no reformat, no
+  "while I'm here". Report a needed change inside one instead of making it.
+- Once `explore` returns its summary, implement the full solution in one clean pass with zero
+  placeholders, `TODO`s, or partial stubs.
 
 ## graphify
 

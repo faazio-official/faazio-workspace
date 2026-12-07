@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type probe struct{ label, sql string }
+// probe asserts one piece of applied schema or data. want is the exact text the query must return,
+// so "false", "0" or an error all fail the run.
+type probe struct{ label, sql, want string }
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -21,31 +23,73 @@ func main() {
 	}
 	defer conn.Close(ctx)
 
+	var failed []string
 	probes := []probe{
-		{"0148 admins.sdui_layout_versions", `select count(*)::text from information_schema.tables where table_schema='admins' and table_name='sdui_layout_versions'`},
-		{"0149 stores_one_per_seller_uniq", `select count(*)::text from pg_indexes where indexname='stores_one_per_seller_uniq'`},
-		{"0150 sellers.business_name gone", `select (count(*)=0)::text from information_schema.columns where table_schema='sellers' and table_name='sellers' and column_name='business_name'`},
-		{"0151 catalog.product_views", `select count(*)::text from information_schema.tables where table_schema='catalog' and table_name='product_views'`},
-		{"0152 CATEGORY/STORE_TOP inactive", `select (count(*)=0)::text from ads.placements where placement in ('CATEGORY_TOP','STORE_TOP') and is_active`},
-		{"0153 seeded layout 0002 home", `select count(*)::text from admins.sdui_layout_versions where id='5d0c3f7e-1a41-4c8e-9a77-0148f00d0002'`},
-		{"0153 seeded layout 0003 mart", `select count(*)::text from admins.sdui_layout_versions where id='5d0c3f7e-1a41-4c8e-9a77-0148f00d0003'`},
-		{"0153 seeded layout 0004 pharma", `select count(*)::text from admins.sdui_layout_versions where id='5d0c3f7e-1a41-4c8e-9a77-0148f00d0004'`},
-		{"0154 tax.order_pricing_settings", `select count(*)::text from information_schema.tables where table_schema='tax' and table_name='order_pricing_settings'`},
-		{"0157 blood.requests.district_code", `select count(*)::text from information_schema.columns where table_schema='blood' and table_name='requests' and column_name='district_code'`},
-		{"0158 sellers.otp_verified nullable", `select (is_nullable='YES')::text from information_schema.columns where table_schema='sellers' and table_name='sellers' and column_name='otp_verified'`},
+		{"0148 admins.sdui_layout_versions", `select count(*)::text from information_schema.tables where table_schema='admins' and table_name='sdui_layout_versions'`, "1"},
+		// 0149's one-vendor-per-account index is deliberately dropped by 0192: one account now owns
+		// one shop per Mart category. A DB that still carries it rejects the second shop.
+		{"0149/0192 one-vendor index dropped", `select (count(*)=0)::text from pg_indexes where indexname='stores_one_per_seller_uniq'`, "true"},
+		{"0192 stores mart category guard", `select count(*)::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='directory' and p.proname='stores_mart_category_guard'`, "1"},
+		{"0150 sellers.business_name gone", `select (count(*)=0)::text from information_schema.columns where table_schema='sellers' and table_name='sellers' and column_name='business_name'`, "true"},
+		{"0151 catalog.product_views", `select count(*)::text from information_schema.tables where table_schema='catalog' and table_name='product_views'`, "1"},
+		{"0152 CATEGORY/STORE_TOP inactive", `select (count(*)=0)::text from ads.placements where placement in ('CATEGORY_TOP','STORE_TOP') and is_active`, "true"},
+		// The four 0153 layout-version rows are content: admins publish and retire versions, so this
+		// asserts the control-plane shape, not any specific version id.
+		{"0153 sdui_layout_versions shape", `select (count(*)=2)::text from information_schema.columns where table_schema='admins' and table_name='sdui_layout_versions' and column_name in ('payload','schema_version')`, "true"},
+		{"0153 sdui_layout_pointers axes", `select (count(*)=3)::text from information_schema.columns where table_schema='admins' and table_name='sdui_layout_pointers' and column_name in ('vertical','screen','district_id')`, "true"},
+		{"0154 tax.order_pricing_settings", `select count(*)::text from information_schema.tables where table_schema='tax' and table_name='order_pricing_settings'`, "1"},
+		{"0157 blood.requests.district_code", `select count(*)::text from information_schema.columns where table_schema='blood' and table_name='requests' and column_name='district_code'`, "1"},
+		{"0158 sellers.otp_verified nullable", `select (is_nullable='YES')::text from information_schema.columns where table_schema='sellers' and table_name='sellers' and column_name='otp_verified'`, "true"},
+
+		{"0194 delivery_stops.pickup_otp_*", `select (count(*)=4)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_stops' and column_name in ('pickup_otp_code','pickup_otp_hash','pickup_otp_expires_at','pickup_otp_attempts')`, "true"},
+		{"0194 delivery_order_status RTO", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_order_status' and e.enumlabel='RTO'`, "true"},
+		{"0194 delivery_orders.rto_at/rto_reason", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_orders' and column_name in ('rto_at','rto_reason')`, "true"},
+		{"0195 catalog.products.availability_slots", `select (count(*)=1)::text from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='availability_slots'`, "true"},
+		{"0195 directory.menus.availability_slots", `select (count(*)=1)::text from information_schema.columns where table_schema='directory' and table_name='menus' and column_name='availability_slots'`, "true"},
+		{"0195 is_item_available_ist()", `select (count(*)=1)::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='is_item_available_ist'`, "true"},
+		{"0196 catalog.products.variant_group_id", `select (count(*)=1)::text from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='variant_group_id'`, "true"},
+		{"0196 products_variant_group_label_uidx", `select (count(*)=1)::text from pg_indexes where indexname='products_variant_group_label_uidx'`, "true"},
+		{"0196 live rows carry variant_group_id", `select (count(*)=0)::text from catalog.products where variant_group_id is null and deleted_at is null`, "true"},
+		{"0197 sellers_phone_active_uniq", `select (count(*)=1)::text from pg_indexes where indexname='sellers_phone_active_uniq'`, "true"},
+		{"0197 one active seller per phone", `select (count(*)=0)::text from (select right(phone,10) from sellers.sellers where phone is not null and length(phone)>=10 and status not in ('REJECTED','PENDING_DELETION') group by 1 having count(*)>1) d`, "true"},
+		{"0198 kyc_doc_type DRUG_LICENSE", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='kyc_doc_type' and e.enumlabel='DRUG_LICENSE'`, "true"},
+		{"0198 stores drug licence cert cols", `select (count(*)=2)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name in ('drug_license_cert_key','drug_license_cert_asset_id')`, "true"},
 	}
 	for _, p := range probes {
-		var out string
-		if err := conn.QueryRow(ctx, p.sql).Scan(&out); err != nil {
-			out = "ERR " + err.Error()
+		var got string
+		if err := conn.QueryRow(ctx, p.sql).Scan(&got); err != nil {
+			fmt.Printf("%-42s -> ERR %v\n", p.label, err)
+			failed = append(failed, fmt.Sprintf("%s: probe failed: %v", p.label, err))
+			continue
 		}
-		fmt.Printf("%-34s -> %s\n", p.label, out)
+		if got != p.want {
+			fmt.Printf("%-42s -> %s (want %s)\n", p.label, got, p.want)
+			failed = append(failed, fmt.Sprintf("%s: got %q, want %q", p.label, got, p.want))
+			continue
+		}
+		fmt.Printf("%-42s -> %s\n", p.label, got)
 	}
 
-	fmt.Println("== food TCH pointer widgets")
-	var ids string
-	err = conn.QueryRow(ctx, `select jsonb_path_query_array(v.payload,'$.widgets[*].widget_id')::text
-	 from admins.sdui_layout_pointers p join admins.sdui_layout_versions v on v.id=p.version_id
-	 where p.vertical='food' and p.screen='home' and p.district_id='TCH'`).Scan(&ids)
-	fmt.Println("  ", ids, err)
+	fmt.Println("== food hero pointer")
+	// Informational: PAN_INDIA pointer vs district overrides. 0159 drops a district override that has
+	// no canonical hero, so "no TCH row" is a legitimate state, not a failure.
+	var rows string
+	err = conn.QueryRow(ctx, `select coalesce(string_agg(coalesce(district_id,'PAN_INDIA'),',' order by district_id nulls first),'') from admins.sdui_layout_pointers where vertical='food' and screen='home'`).Scan(&rows)
+	if err != nil {
+		fmt.Println("   ERR", err)
+		failed = append(failed, fmt.Sprintf("food hero pointer: %v", err))
+	} else if rows == "" {
+		fmt.Println("   no food/home pointer — layout falls back to the vertical default")
+	} else {
+		fmt.Println("  ", rows)
+	}
+
+	if len(failed) > 0 {
+		fmt.Printf("\nFAIL: %d check(s) failed\n", len(failed))
+		for _, f := range failed {
+			fmt.Println("  -", f)
+		}
+		os.Exit(1)
+	}
+	fmt.Println("\nOK: every schema probe matches")
 }

@@ -76,7 +76,12 @@
    qty/unit pair ("500ml", "1L", "2L") that fill both in one tap, wrapping across the full card width,
    and names its `allowed_units` under the cards ("Milk is sold in ml, L"). A **`+ Add pack`**
    button under the cards appends another card, so `₹70 | 1 L` and `₹35 | 500 ml` are entered in
-   seconds; extra cards carry their own In stock pill and `×` remove. Two or more valid rows are sent as `options[]` on the create call, and
+   seconds; extra cards carry their own In stock pill and `×` remove. Every row's `variantLabel` is
+   the same `formatPackSize` string the card header shows (`1 L`, `500 ml`, `6 pc`), so the create
+   payload, the form and the stored label agree. Two rows that resolve to the same pack size are
+   flagged on the card (red ring + "Duplicate pack size") and block submit —
+   `products_variant_group_label_uidx` is case- and whitespace-insensitive, so `1 L` and `1 l` are
+   one pack. Two or more valid rows are sent as `options[]` on the create call, and
    the gateway writes them as **one variant group** (shared `variant_group_id`, one `variant_order` per
    row), so the customer app's "Choose an option" sheet has its sizes immediately — no second edit
    round trip. Pricing is
@@ -167,7 +172,11 @@
 ## Success / error / empty
 
 - **Success:** product created (PENDING_REVIEW) and visible to the seller.
-- **Error:** inline error; no fake product row. A gateway `404 not_found` during create means the
+- **Error:** inline error; no fake product row. A gateway `409 duplicate_variant_label` (code
+  `duplicate_variant_label`) means two packs in the group share a label — the gateway also returns
+  it when a new option duplicates an existing sibling's label, and when a race reaches Postgres and
+  raises `23505` on `products_variant_group_label_uidx`. The page surfaces the gateway message under
+  the pack cards instead of a generic failure. A gateway `404 not_found` during create means the
   target store is missing, offline or outside the seller's ownership; the form filters out offline
   stores and reconciles stale selections before submission. A plain-text upstream `404` is a routing
   or gateway-origin problem; use the failed request's `X-Request-Id` and compare the configured
@@ -184,7 +193,13 @@ plain unit suite stays green without Docker):
    `TestCreateProductHandlerHappyPath` (201 + `PENDING_REVIEW`, product/stock rows, rupees→paisa),
    `...Validation` (400s), `...AuthZ` (cross-seller/cross-district 404, super-admin 201),
    `...ImageR2Resolution` (`r2:<key>` → `image_key`, unknown asset 400), and `...CachePurge`
-   (store-products key purged; requires Valkey).
+   (store-products key purged; requires Valkey). `variant_label_test.go` covers the pack-label
+   rules without a database — `TestResolvePackFieldsMatchesDerivedUnit` (the label the create path
+   stores is the derived unit), `TestDuplicateOptionLabel` (case/whitespace-insensitive, in-payload),
+   `TestVariantLabelTakenBySibling`, `TestFailDuplicateVariantLabelMaps409` (typed error and a raw
+   `23505` on `products_variant_group_label_uidx` both answer `409 duplicate_variant_label`) — plus
+   `TestCreateProductDuplicateVariantLabel` (skips without `TEST_DATABASE_URL`), which asserts the
+   repo rejects a duplicate and accepts a distinct label.
 2. **Go media happy path** — `server/gateway/internal/media/handler_test.go` adds
    `TestUploadURLHappyPath` (minted `img_` asset + presigned PUT, DRAFT row), `TestConfirmHappyPath`
    (DRAFT → ACTIVE + owner link), `TestConfirmRejectsUnknownAsset` (404), and the browser path
