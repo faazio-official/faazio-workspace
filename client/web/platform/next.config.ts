@@ -21,6 +21,9 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/admin/super/security", destination: "/admin/super/settings", permanent: true },
+      // The seller Business Hub was folded into the seller console (Home = analytics). Old bookmarks
+      // and already-delivered push/notification links keep resolving instead of 404ing.
+      { source: "/seller/hub", destination: "/seller/analytics", permanent: true },
     ];
   },
 };

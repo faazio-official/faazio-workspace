@@ -48,10 +48,11 @@ function ordersNav(sector?: Sector | null): NavItem[] {
   ];
 }
 
-/** Hub-mode tab bar (reference HubShell). Ads/Payments map onto the platform's routes. */
+/** Hub-mode tab bar (reference HubShell). Home is the seller analytics surface (the former
+ *  /seller/hub is gone); Ads/Payments map onto the platform's routes. */
 function hubNav(sector?: Sector | null): NavItem[] {
   return [
-    { to: "/seller/hub", label: "Home", icon: LayoutGrid },
+    { to: "/seller/analytics", label: "Home", icon: LayoutGrid },
     { to: "/seller/ads", label: "Ads", icon: TrendingUp },
     sector === "FOOD"
       ? { to: "/seller/menus", label: "Menu", icon: BookOpen }
@@ -63,9 +64,8 @@ function hubNav(sector?: Sector | null): NavItem[] {
 /** Routes that render with the hub-mode tab bar.
  *  /seller/analytics, /seller/products and /seller/pricing could also be considered catalog (hub)
  *  surfaces; they share the hub bar so the catalog group feels consistent on mobile. Notifications
- *  and outlet-info are reached from the hub header (bell + shop avatar), so they keep hub mode too. */
+ *  and outlet-info are reached from the HubHeader (bell + shop avatar), so they keep hub mode too. */
 const HUB_MODE_PATHS = [
-  "/seller/hub",
   "/seller/ads",
   "/seller/promotions",
   "/seller/analytics",
@@ -84,7 +84,9 @@ export function sellerNavMode(pathname: string): "orders" | "hub" {
   return HUB_MODE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ? "hub" : "orders";
 }
 
-/** Full-screen transition shown while switching between the Orders and Hub modes (reference pattern). */
+/** Full-screen transition shown while switching between the Orders and Hub modes (reference pattern).
+ *  The copy matches the tab each mode lands on: hub mode opens Home (/seller/analytics), orders mode
+ *  opens Orders (/seller/orders). */
 export function SwitchingOverlay({ to }: { to: "hub" | "orders" }) {
   return (
     <div className="fixed inset-0 z-[60] flex animate-fade flex-col items-center justify-center bg-card px-10 text-center font-seller">
@@ -339,7 +341,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
   const go = (to: "hub" | "orders") => {
     setSwitching(to);
     setTimeout(() => {
-      router.push(to === "hub" ? "/seller/hub" : "/seller/orders");
+      router.push(to === "hub" ? "/seller/analytics" : "/seller/orders");
       setSwitching(null);
     }, 900);
   };
