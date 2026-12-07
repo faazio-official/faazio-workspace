@@ -341,7 +341,6 @@ export function DealsLandingScreen({ navigation, route }: Props) {
           width={railWidth}
           variant="rail"
           imageAspect={1}
-          showAdLabel
           quantity={h.quantity}
           isAdded={h.isAdded}
           onPress={h.onPress}

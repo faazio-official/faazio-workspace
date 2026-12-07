@@ -12,11 +12,34 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/jackc/pgx/v5"
 )
 
 // ErrInsufficientStock is returned when a decrement cannot be satisfied.
 var ErrInsufficientStock = errors.New("insufficient stock")
+
+// ErrItemUnavailable refuses a cart add outside the item's IST selling window (0195). The store's
+// active hours are the floor and the item's own slots narrow it — the same rule checkout enforces,
+// applied at the tap so the shopper is told which item closed instead of failing at Place Order.
+var ErrItemUnavailable = errors.New("cartstock: item is outside its selling window")
+
+// ItemWindowError carries the closed item's display name and next opening so the client can name it.
+type ItemWindowError struct {
+	ProductID string
+	Name      string
+	NextAt    string
+}
+
+func (e *ItemWindowError) Error() string {
+	if e.NextAt != "" {
+		return fmt.Sprintf("cartstock: %s is outside its selling window (opens %s)", e.Name, e.NextAt)
+	}
+	return fmt.Sprintf("cartstock: %s is outside its selling window", e.Name)
+}
+
+// Unwrap keeps errors.Is(err, ErrItemUnavailable) working for the handler.
+func (e *ItemWindowError) Unwrap() error { return ErrItemUnavailable }
 
 // CartItem is one cart line (inventory.carts.items JSON). Addon fields are display-only hints:
 // checkout re-validates and re-prices every add-on from directory.addons.
@@ -211,6 +234,11 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 		if err := r.assertSellerLive(ctx, tx, productID); err != nil {
 			return nil, err
 		}
+		// A removal (qty 0) is always allowed: an item that closed while it sat in the cart must stay
+		// removable, and checkout is the last word on the window anyway.
+		if err := assertSellableNow(ctx, tx, productID); err != nil {
+			return nil, err
+		}
 	}
 
 	var raw []byte
@@ -261,6 +289,74 @@ func (r *Repo) assertSellerLive(ctx context.Context, q contracts.Querier, produc
 		return contracts.ErrSellerDeleting
 	}
 	return nil
+}
+
+// assertSellableNow refuses a new cart line while the item is outside its IST selling window
+// (migration 0195): the store's active hours gate every item, then the item's own slots (an empty
+// list means "inherit the store window"). The id is a catalog product (Mart/Pharma) or a
+// directory.menus dish (Food); an unknown id is left to the stock/seller checks and to checkout.
+func assertSellableNow(ctx context.Context, q contracts.Querier, productID string) error {
+	name, openTime, closeTime, raw, err := itemWindow(ctx, q, productID)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		return nil
+	}
+	var slots []storehours.TimeSlot
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &slots)
+	}
+	return itemWindowError(productID, name, openTime, closeTime, slots, time.Now())
+}
+
+// itemWindowError is the pure decision behind assertSellableNow: nil when the item may be sold now,
+// otherwise the 409 payload (which item, when it reopens). Kept separate so the window rules —
+// inherit, overnight, closed, empty — are unit-testable without a database.
+func itemWindowError(
+	productID, name, openTime, closeTime string,
+	slots []storehours.TimeSlot,
+	now time.Time,
+) *ItemWindowError {
+	if name == "" {
+		return nil
+	}
+	if ok, next := storehours.IsItemAvailable(openTime, closeTime, slots, now); !ok {
+		return &ItemWindowError{ProductID: productID, Name: name, NextAt: next}
+	}
+	return nil
+}
+
+// itemWindow loads an item's display name, its venue's IST hours and its own slots. A dish lookup is
+// only attempted when no catalog product matches, so the common Mart/Pharma tap stays one query.
+func itemWindow(ctx context.Context, q contracts.Querier, productID string) (name, openTime, closeTime string, slots []byte, err error) {
+	err = q.QueryRow(ctx, `
+		select p.name, coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(p.availability_slots, '[]'::jsonb)
+		  from catalog.products p
+		  left join directory.stores st on st.id = p.store_id
+		 where p.id = $1`, productID).Scan(&name, &openTime, &closeTime, &slots)
+	if err == nil {
+		return name, openTime, closeTime, slots, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", nil, err
+	}
+	err = q.QueryRow(ctx, `
+		select m.name, coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(m.availability_slots, '[]'::jsonb)
+		  from directory.menus m
+		  left join directory.stores st on st.id = m.venue_id
+		 where m.dish_id = $1
+		 order by m.updated_at desc nulls last, m.created_at desc
+		 limit 1`, productID).Scan(&name, &openTime, &closeTime, &slots)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", nil, nil
+	}
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	return name, openTime, closeTime, slots, nil
 }
 
 // stripScope drops the derived fields so they are never written into the stored line.

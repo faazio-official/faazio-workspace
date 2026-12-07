@@ -711,12 +711,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
     justifyContent: 'space-between',
   },
-  priceCol: { flexDirection: 'row', alignItems: 'center' },
+  priceCol: { flexDirection: 'column', alignItems: 'flex-start' },
   oldPrice: {
-    fontSize: ms(12),
+    fontSize: ms(11),
     color: foodTheme.textSecondary,
     textDecorationLine: 'line-through',
-    marginRight: 4,
   },
   newPrice: { fontSize: ms(14), fontWeight: 'bold', color: RED },
   menuTitleRow: {

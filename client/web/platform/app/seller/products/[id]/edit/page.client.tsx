@@ -44,8 +44,8 @@ function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
     qty: p.netQty ? String(p.netQty) : "",
     unit: (p.netUnit ?? "") as NetUnit | "",
     price: p.price ? String(p.price) : "",
-    mrp: p.mrpPaisa ? String(Math.round(p.mrpPaisa / 100)) : "",
-    sameAsPrice: !p.mrpPaisa || Math.round(p.mrpPaisa / 100) === p.price,
+    mrp: p.mrp && p.mrp > 0 ? String(p.mrp) : "",
+    sameAsPrice: !p.mrp || p.mrp <= p.price,
     inStock: p.inStock !== false,
   }));
 }
@@ -408,7 +408,7 @@ export default function EditProduct() {
 
       <SectionCard
         title="Selling hours"
-        description="Saves instantly — changing the window never sends the listing back for review."
+        description="Applies when you save changes — updating the timing window never sends the listing back for review."
       >
         <AvailabilitySlotsEditor
           slots={slots}

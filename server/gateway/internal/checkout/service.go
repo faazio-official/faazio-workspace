@@ -39,6 +39,28 @@ var ErrStoreClosed = errors.New("store is outside its active hours")
 // stale cart from buying it anyway.
 var ErrItemUnavailable = errors.New("item is outside its selling windows")
 
+// ItemUnavailableError names the line that closed and when it reopens, so the 409 can tell the
+// shopper which item to remove instead of a bare "an item is unavailable". It unwraps to
+// ErrItemUnavailable, so existing errors.Is checks keep working.
+type ItemUnavailableError struct {
+	ProductID string
+	Name      string
+	NextAt    string
+}
+
+func (e *ItemUnavailableError) Error() string {
+	name := e.Name
+	if name == "" {
+		name = e.ProductID
+	}
+	if e.NextAt == "" {
+		return fmt.Sprintf("checkout: %s is outside its selling windows", name)
+	}
+	return fmt.Sprintf("checkout: %s is outside its selling windows (opens %s)", name, e.NextAt)
+}
+
+func (e *ItemUnavailableError) Unwrap() error { return ErrItemUnavailable }
+
 // ErrUnserviceableDistrict is returned when the delivery address sits in a different district from
 // one or more of the cart's stores — the cart cannot be delivered as-is.
 var ErrUnserviceableDistrict = errors.New("store is outside the delivery district")
@@ -383,6 +405,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		grossPaisa int64
 		ratePct    int
 		productID  string
+		name       string
 		sellerID   string
 		storeID    string
 	}
@@ -435,6 +458,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 			grossPaisa: grossPaisa,
 			ratePct:    taxRateFor(categoryRates, snap.App, snap.TaxonomyCategoryID),
 			productID:  it.ProductID,
+			name:       snap.Name,
 			sellerID:   snap.SellerID,
 			storeID:    storeID,
 		})
@@ -489,12 +513,12 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		// Per-item windows (0195): a dish with its own slots is refused outside them even while the
 		// store is open. Items without slots fall through to the store window checked above.
 		if slots, ok := itemSlots[p.storeID+"/"+p.productID]; ok {
-			if available, _ := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
-				return Order{}, fmt.Errorf("%w: %s", ErrItemUnavailable, p.productID)
+			if available, next := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		} else if slots, ok := itemSlots[p.productID]; ok {
-			if available, _ := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
-				return Order{}, fmt.Errorf("%w: %s", ErrItemUnavailable, p.productID)
+			if available, next := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		}
 		taxLines = append(taxLines, taxmath.Line{

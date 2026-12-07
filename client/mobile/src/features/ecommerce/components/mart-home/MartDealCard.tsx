@@ -22,7 +22,7 @@ interface MartDealCardProps {
 /**
  * Mart deal/essential card. A thin adapter over `ProductCardBase` so the home
  * rails render the exact same anatomy as every other product card: pack pill
- * and Add on the image's bottom edge, price + % off, then a 2-line name.
+ * and Add on the image's bottom edge, then slashed MRP over the price and a 2-line name.
  */
 const MartDealCard = memo(function MartDealCard({
   image,

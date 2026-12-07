@@ -147,8 +147,15 @@ export function groupCartItems(items: CartItem[]): CartGroup[] {
  * (`out_of_stock`, `store_closed`, `duplicate`, ...); collapsing every 409 into one "already being
  * processed" line hides the real red-line cause. Unknown codes fall back to a status-aware line.
  */
-export function checkoutErrorMessage(status: number, code?: string): string {
+export function checkoutErrorMessage(status: number, code?: string, serverMessage?: string, itemName?: string): string {
   switch (code) {
+    case 'item_unavailable':
+      // The gateway names the closed item and when it reopens; its message is already shopper copy,
+      // so prefer it over a generic line and fall back to a precise local sentence if it is absent.
+      if (serverMessage?.trim()) return serverMessage.trim();
+      return itemName?.trim()
+        ? `${itemName.trim()} is outside its selling hours right now. Remove it and try again.`
+        : 'An item in your cart is outside its selling hours right now. Remove it and try again.';
     case 'duplicate':
     case 'duplicate_order':
       return 'This order is already being placed. Please check My Orders before trying again.';

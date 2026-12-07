@@ -39,8 +39,11 @@ seller-visible note, bulk approve/delete, and a 7-day Deleted trash with Restore
    name + Tamil name (`tamilFieldError` limits), description + Tamil description, category leaf
    select (parent · leaf, GST %), the 1:1 `ImageUploader` (crop modal + WebP convert, unchanged),
    Vegetarian / Rx checkboxes, and `PackRows` (qty, unit, price, MRP, in-stock, add/remove) seeded
-   with one row per sibling pack. A "Previous note" banner shows the stored `review_reason` when the
-   listing was already sent back.
+   with one row per sibling pack. A price summary shows the listed price and, when the record's
+   `mrp` (whole rupees, the same field `GET /seller/products/{id}` returns for the seller's own
+   edit page) is above it, a struck-through **MRP** row; each pack row's MRP input is seeded from
+   that rupee `mrp`. A "Previous note" banner shows the stored `review_reason` when the listing was
+   already sent back.
 6. **Decide.** The footer is *Close · Reject · Request changes · Save & approve*:
    - **Save & approve** validates name + a price on every pack, calls
      `PUT /seller/products/{id}` (super admin scope, `options[]` carries each pack id so siblings are

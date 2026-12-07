@@ -8,6 +8,7 @@ import { DURATION, RE_EASE_ENTRANCE, RE_EASE_MOVE } from '@/theme/motion';
 import { neutral } from '@/theme/brandTokens';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import AppText from '@/components/AppText';
+import { availabilityA11y } from '@/lib/availability';
 
 export type AddToCartVariant = 'solid' | 'outline';
 
@@ -33,6 +34,13 @@ export interface AddToCartControlProps {
    * stays disabled. Images behind it are greyscaled by the card.
    */
   closed?: boolean;
+  /**
+   * The item is outside its own IST selling window (0195). Same black, disabled Add as `closed`, but
+   * the copy names when it reopens; cart and checkout refuse the line either way.
+   */
+  unavailable?: boolean;
+  /** The server's next-window label ("Today, 4:00 PM") for the disabled Add's spoken copy. */
+  unavailableAt?: string;
   /** Product name used to build the accessibility labels. */
   label: string;
   /**
@@ -73,6 +81,8 @@ export function AddToCartControl({
   compact = false,
   disabled = false,
   closed = false,
+  unavailable = false,
+  unavailableAt,
   label,
   hasOptions = false,
   elevated = false,
@@ -121,10 +131,13 @@ export function AddToCartControl({
   }));
 
   const solid = variant === 'solid';
-  const stepAccent = closed ? neutral.ink : addedAccent ?? accent;
-  const addTextColor = closed ? neutral.card : solid ? onAccent : accent;
-  const stepColor = closed ? neutral.card : solid ? onAccent : stepAccent;
-  const addDisabled = disabled || closed;
+  // A closed shop and a closed item render the same black, disabled affordance; only the spoken copy
+  // differs (one is about the shop, one about the item's window).
+  const blocked = closed || unavailable;
+  const stepAccent = blocked ? neutral.ink : addedAccent ?? accent;
+  const addTextColor = blocked ? neutral.card : solid ? onAccent : accent;
+  const stepColor = blocked ? neutral.card : solid ? onAccent : stepAccent;
+  const addDisabled = disabled || blocked;
 
   return (
     <Animated.View style={[styles.container, { width: stepWidth, height }, style]}>
@@ -154,9 +167,11 @@ export function AddToCartControl({
           accessibilityLabel={
             closed
               ? `${label} is unavailable, the shop is closed`
-              : hasOptions
-                ? `Add ${label} to cart, options available`
-                : `Add ${label} to cart`
+              : unavailable
+                ? availabilityA11y(label, unavailableAt)
+                : hasOptions
+                  ? `Add ${label} to cart, options available`
+                  : `Add ${label} to cart`
           }
           accessibilityState={{ disabled: addDisabled }}
         >
@@ -199,12 +214,12 @@ export function AddToCartControl({
         <TouchableOpacity
           style={styles.stepBtn}
           onPress={onDecrement}
-          disabled={addDisabled || !onDecrement}
+          disabled={disabled || !onDecrement}
           activeOpacity={0.7}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={`Remove one ${label}`}
-          accessibilityState={{ disabled: addDisabled || !onDecrement }}
+          accessibilityState={{ disabled: disabled || !onDecrement }}
         >
           <Minus size={iconSize} color={stepColor} strokeWidth={2.6} />
         </TouchableOpacity>

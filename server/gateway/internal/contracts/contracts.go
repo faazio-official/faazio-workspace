@@ -180,6 +180,10 @@ type ProductVariant struct {
 	Unit          string `json:"unit,omitempty"`
 	Available     bool   `json:"available"`
 	Order         int    `json:"order"`
+	// Per-pack selling window (0195), evaluated at read time: the option sheet greys the pack the
+	// gateway would refuse, even when a sibling pack is open.
+	IsAvailableNow  bool   `json:"isAvailableNow"`
+	NextAvailableAt string `json:"nextAvailableAt,omitempty"`
 }
 
 // CollapseVariants folds same-group SKUs into the one card a rail or drill-in should show, keeping
@@ -570,6 +574,10 @@ type DishCard struct {
 	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
 	IsAvailableNow    bool                  `json:"isAvailableNow"`
 	NextAvailableAt   string                `json:"nextAvailableAt,omitempty"`
+	// OpenTime/CloseTime mirror the venue's IST window so a cached rail card can re-evaluate
+	// IsAvailableNow when it is served (the same reason Product carries them).
+	OpenTime  string `json:"openTime,omitempty"`
+	CloseTime string `json:"closeTime,omitempty"`
 }
 
 // CuisinePill is one Food cuisine/category pill: the label a shopper taps and the id the drill-in

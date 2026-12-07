@@ -3,17 +3,31 @@ import { gatewayUrl } from "./config";
 export interface GatewayErrorBody {
   code?: string;
   message?: string;
+  /** The gateway's standard error envelope; read when the top-level fields are absent. */
+  error?: { code?: string; message?: string };
+  status?: string;
+  businessName?: string;
+  maskedPhone?: string;
+}
+
+/** The application a merchant already holds, returned by a 409 application_already_exists. */
+export interface ExistingApplication {
+  status: string;
+  businessName: string;
+  maskedPhone: string;
 }
 
 export class GatewayError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly application?: ExistingApplication | undefined;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, application?: ExistingApplication) {
     super(message);
     this.name = "GatewayError";
     this.status = status;
     this.code = code;
+    this.application = application;
   }
 }
 
@@ -24,8 +38,19 @@ async function readError(res: Response): Promise<GatewayError> {
   } catch {
     // Non-JSON error bodies keep the status as the message.
   }
-  const code = body.code ?? `http_${res.status}`;
-  return new GatewayError(res.status, code, body.message ?? `Request failed (${res.status}).`);
+  const code = body.code ?? body.error?.code ?? `http_${res.status}`;
+  const message = body.message ?? body.error?.message ?? `Request failed (${res.status}).`;
+  // A duplicate submission is not a failure the merchant can retry away: the gateway answers with the
+  // application they already hold so the form can say where to look instead of showing an error.
+  const application =
+    code === "application_already_exists" && body.businessName
+      ? {
+          status: body.status ?? "",
+          businessName: body.businessName,
+          maskedPhone: body.maskedPhone ?? "",
+        }
+      : undefined;
+  return new GatewayError(res.status, code, message, application);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

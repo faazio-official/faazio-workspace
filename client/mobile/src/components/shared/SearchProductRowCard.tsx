@@ -10,6 +10,7 @@ import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
 import { PRICE_COLOR } from '@/theme/brandTokens';
+import { availabilityLabel, isOutsideWindow } from '@/lib/availability';
 
 const TEXT_DARK = '#111827';
 const TEXT_MUTED = '#6B7280';
@@ -31,11 +32,6 @@ interface SearchProductRowCardProps {
   showStoreHeader?: boolean;
   /** Product title lines before truncating. Default 1. */
   nameLines?: number;
-}
-
-function getDiscountPct(price: number, originalPrice?: number): number | null {
-  if (!originalPrice || originalPrice <= price) return null;
-  return Math.round((1 - price / originalPrice) * 100);
 }
 
 /**
@@ -78,10 +74,11 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
   const displayName = localizedName(product, language);
   const displayDesc = localizedDesc(product, language);
   const originalPrice = product.originalPrice;
-  const discountPct = getDiscountPct(product.price, originalPrice);
   const storeName = resolveStoreName(product);
   // Active hours (0155): a result from a closed shop greys its photo; its Add reads black + disabled.
   const closed = useStoreClosed(product.storeId);
+  // Item window (0195): the server decided this on the read; the row never evaluates a slot itself.
+  const outsideWindow = isOutsideWindow(product);
 
 
   return (
@@ -119,19 +116,22 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
             {displayDesc}
           </AppText>
 
+          {outsideWindow && (
+            <AppText style={styles.windowPill} numberOfLines={1}>
+              {availabilityLabel(product.nextAvailableAt)}
+            </AppText>
+          )}
+
           <View style={styles.priceRow}>
             {showPrice && (
-              <>
-                <AppText style={styles.price}>
-                  ₹{product.price.toLocaleString('en-IN')}
-                </AppText>
+              <View style={styles.priceStack}>
                 {originalPrice !== undefined && originalPrice > product.price && (
                   <AppText style={styles.originalPrice}>₹{originalPrice.toLocaleString('en-IN')}</AppText>
                 )}
-                {discountPct !== null && (
-                  <AppText style={styles.discount}>{discountPct}% off</AppText>
-                )}
-              </>
+                <AppText style={styles.price}>
+                  ₹{product.price.toLocaleString('en-IN')}
+                </AppText>
+              </View>
             )}
             <View style={{ flex: 1 }} />
             {onAdd ? (
@@ -145,6 +145,8 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
                 variant="solid"
                 compact
                 closed={closed}
+                unavailable={outsideWindow}
+                unavailableAt={product.nextAvailableAt}
                 hasOptions={Boolean(product.hasVariants)}
                 label={displayName}
               />
@@ -239,10 +241,25 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     color: TEXT_MUTED,
   },
+  windowPill: {
+    alignSelf: 'flex-start',
+    marginTop: vs(3),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(1),
+    borderRadius: ms(5),
+    backgroundColor: 'rgba(17,24,39,0.08)',
+    fontSize: ms(10),
+    fontWeight: '700',
+    color: '#374151',
+  },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(6),
+  },
+  priceStack: {
+    flexShrink: 1,
+    alignItems: 'flex-start',
   },
   price: {
     fontSize: ms(13),
@@ -250,14 +267,9 @@ const styles = StyleSheet.create({
     color: PRICE_COLOR,
   },
   originalPrice: {
-    fontSize: ms(11),
+    fontSize: ms(10.5),
     fontWeight: '400',
     color: TEXT_MUTED,
     textDecorationLine: 'line-through',
-  },
-  discount: {
-    fontSize: ms(11),
-    fontWeight: '600',
-    color: PRICE_COLOR,
   },
 });

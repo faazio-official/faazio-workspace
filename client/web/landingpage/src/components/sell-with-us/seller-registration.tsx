@@ -23,9 +23,23 @@ import {
   submitSellerApplication,
   type ContractTier,
   type DistrictRow,
+  type ExistingApplication,
   type SellerApplication,
   type StateRow,
 } from "@/lib/gateway-client";
+
+/** Merchant-facing wording for the status the gateway reported on a duplicate submission. */
+function applicationStatusLabel(status: string): string {
+  switch (status) {
+    case "ACTIVE":
+      return "active — your shop is live";
+    case "SUSPENDED":
+      return "on hold while Super Admin reviews it";
+    case "PENDING_REVIEW":
+    default:
+      return "under review";
+  }
+}
 
 /** Every public fetch the form depends on — `loading`, `error` or `ready`, never a stuck "Loading…". */
 export interface RowsState {
@@ -57,6 +71,9 @@ export function SellerRegistration() {
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState<SellerApplication | null>(null);
+  // Set when the gateway answers 409 application_already_exists: the merchant already holds an
+  // application for this number, so the form is replaced by a card that says where to find it.
+  const [existingApplication, setExistingApplication] = useState<ExistingApplication | null>(null);
   // Upload lifecycle per document field: a submission never leaves while a file is in flight or failed.
   const [docStates, setDocStates] = useState<Record<string, UploadState>>({});
   const documentsUploading = Object.values(docStates).some((state) => state === "busy");
@@ -218,6 +235,10 @@ export function SellerRegistration() {
       );
       setSent(application);
     } catch (err) {
+      if (err instanceof GatewayError && err.code === "application_already_exists" && err.application) {
+        setExistingApplication(err.application);
+        return;
+      }
       setSubmitError(
         err instanceof GatewayError
           ? err.message
@@ -226,6 +247,26 @@ export function SellerRegistration() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (existingApplication) {
+    return (
+      <div className="sell-done" role="status">
+        <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
+        <h2>Application already submitted</h2>
+        <p>
+          Your application for <strong>{existingApplication.businessName}</strong> is already{" "}
+          {applicationStatusLabel(existingApplication.status)}.
+        </p>
+        <p>
+          Log into the Faazio app with <strong>{existingApplication.maskedPhone}</strong> to view
+          status or upload any requested documents.
+        </p>
+        <p className="sell-done-ref">
+          Every document Super Admin asks for from here appears in the app under Sell with us.
+        </p>
+      </div>
+    );
   }
 
   if (sent) {

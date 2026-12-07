@@ -1,0 +1,249 @@
+package sellers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/faazio/server/gateway/internal/platform/testenv"
+)
+
+// TestNormalizeIndianPhone pins the canonical form every write of sellers.sellers.phone goes through
+// (0197). The landing page submits E.164, the app token carries E.164, an operator types whatever —
+// all of them have to collapse to one identity so the duplicate guard and the claim agree.
+func TestNormalizeIndianPhone(t *testing.T) {
+	cases := map[string]string{
+		"+91 98765 43210": "+919876543210",
+		"9876543210":      "+919876543210",
+		"09876543210":     "+919876543210",
+		"919876543210":    "+919876543210",
+		"+919876543210":   "+919876543210",
+		"(98765)43210":    "+919876543210",
+		"98765-43210":     "+919876543210",
+		"12345":           "",
+		"":                "",
+		"not a phone":     "",
+	}
+	for raw, want := range cases {
+		if got := normalizeIndianPhone(raw); got != want {
+			t.Errorf("normalizeIndianPhone(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	if !samePhone("+91 98765 43210", "9876543210") {
+		t.Error("samePhone should treat both spellings of one number as the same merchant")
+	}
+	if samePhone("9876543210", "9876543211") {
+		t.Error("samePhone should not match different numbers")
+	}
+	if got := maskPhone("+919876543210"); got != "+91 98****3210" {
+		t.Errorf("maskPhone = %q", got)
+	}
+}
+
+// publicBodyFor builds a landing-page ("source = web") application for one merchant identity.
+func publicBodyFor(phone, email, shop string) string {
+	return `{"ownerName":"` + shop + ` Owner","stateCode":"PY","districtCode":"PY1",` +
+		`"gstin":"33ABCDE1234F1Z5",` +
+		`"pan":"ABCDE1234F","contactPhone":"` + phone + `","contactEmail":"` + email + `",` +
+		`"businessAddress":"12 Market Road, Karaikal","contractTier":"STANDARD",` +
+		`"termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
+		`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
+		`"bankBeneficiary":"` + shop + ` Owner","passbookFileKey":"media/kyc/test/passbook.jpg",` +
+		`"vendors":[{"name":"` + shop + `","app":"FOOD","platformFeePct":10,"phone":"` + phone + `",` +
+		`"address":"12 Market Road","latitude":10.9,"longitude":79.8,"shopPhotoIds":["img_claim1"]}]}`
+}
+
+func cleanupMerchants(t *testing.T, emails ...string) {
+	t.Helper()
+	pool := testenv.Pool(t)
+	ctx := context.Background()
+	run := func() {
+		for _, email := range emails {
+			_, _ = pool.Exec(ctx, `delete from sellers.document_requests where seller_id in
+				(select seller_id from sellers.sellers where lower(contact_email)=lower($1))`, email)
+			_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id in
+				(select seller_id from sellers.sellers where lower(contact_email)=lower($1))`, email)
+			_, _ = pool.Exec(ctx, `delete from sellers.sellers where lower(contact_email)=lower($1)`, email)
+		}
+	}
+	run()
+	t.Cleanup(run)
+}
+
+// TestPublicSellerDuplicatePhoneIsRejected covers the landing-page guard: the same owner phone
+// submitted twice — once as bare 10 digits, once as "+91 …" — is one merchant, so the second submit
+// gets a structured 409 naming the application they already hold instead of creating a second row the
+// reviewer has to reconcile.
+func TestPublicSellerDuplicatePhoneIsRejected(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+	const emailA, emailB = "dup-phone-a@example.com", "dup-phone-b@example.com"
+	cleanupMerchants(t, emailA, emailB)
+
+	first := do(t, h, http.MethodPost, "/public/sellers", publicBodyFor("9876500300", emailA, "Dup Store A"), nil)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first submit status = %d body=%s", first.Code, first.Body.String())
+	}
+	var created Seller
+	if err := json.Unmarshal(first.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	var stored string
+	if err := pool.QueryRow(context.Background(),
+		`select phone from sellers.sellers where seller_id = $1`, created.SellerID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "+919876500300" {
+		t.Fatalf("stored phone = %q, want the canonical +919876500300", stored)
+	}
+
+	second := do(t, h, http.MethodPost, "/public/sellers", publicBodyFor("+91 98765 00300", emailB, "Dup Store B"), nil)
+	if second.Code != http.StatusConflict {
+		t.Fatalf("duplicate submit status = %d body=%s", second.Code, second.Body.String())
+	}
+	var body struct {
+		Code         string `json:"code"`
+		Status       string `json:"status"`
+		BusinessName string `json:"businessName"`
+		MaskedPhone  string `json:"maskedPhone"`
+		Error        struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(second.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "application_already_exists" || body.Error.Code != "application_already_exists" {
+		t.Fatalf("code = %q / error.code = %q", body.Code, body.Error.Code)
+	}
+	if body.Status != "PENDING_REVIEW" {
+		t.Fatalf("status = %q, want PENDING_REVIEW", body.Status)
+	}
+	if body.BusinessName == "" {
+		t.Fatal("businessName is empty: the landing page cannot name the application")
+	}
+	if body.MaskedPhone != "+91 98****0300" {
+		t.Fatalf("maskedPhone = %q", body.MaskedPhone)
+	}
+
+	var rows int
+	if err := pool.QueryRow(context.Background(), `
+		select count(*) from sellers.sellers
+		 where right(regexp_replace(coalesce(phone,''), '\D', '', 'g'), 10) = '9876500300'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("applications for one phone = %d, want 1 (the guard must not insert a duplicate)", rows)
+	}
+}
+
+// TestUnclaimedWebApplicationClaimedByPhone covers the join that makes the whole pipeline work: Super
+// Admin asks a landing-page applicant for a document while the row has no account, the merchant then
+// signs in on the app with that phone, and GET /sellers/me claims the row so the pending request is
+// visible in the app.
+func TestUnclaimedWebApplicationClaimedByPhone(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+	const email = "claim-by-phone@example.com"
+	cleanupMerchants(t, email)
+	ctx := context.Background()
+
+	created := do(t, h, http.MethodPost, "/public/sellers", publicBodyFor("9876500400", email, "Claim Store"), nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("public create status = %d body=%s", created.Code, created.Body.String())
+	}
+	var application Seller
+	if err := json.Unmarshal(created.Body.Bytes(), &application); err != nil {
+		t.Fatal(err)
+	}
+
+	// Super Admin asks for a GSTIN document on the still-unclaimed row.
+	adminHeaders := map[string]string{"X-Dev-User": "admin-claim", "X-Dev-Role": "SUPER_ADMIN", "X-Dev-State": "TN"}
+	asked := do(t, h, http.MethodPost, fmt.Sprintf("/sellers/%s/document-requests", application.SellerID),
+		`{"docType":"GSTIN","note":"Please upload a sharp photo of the certificate"}`, adminHeaders)
+	if asked.Code != http.StatusCreated {
+		t.Fatalf("document request status = %d body=%s", asked.Code, asked.Body.String())
+	}
+	var askedBody struct {
+		DocumentRequestDelivery string `json:"documentRequestDelivery"`
+		DocumentRequestPhone    string `json:"documentRequestPhone"`
+	}
+	if err := json.Unmarshal(asked.Body.Bytes(), &askedBody); err != nil {
+		t.Fatal(err)
+	}
+	if askedBody.DocumentRequestDelivery != "queued_unclaimed" {
+		t.Fatalf("delivery = %q, want queued_unclaimed (the row has no account yet)", askedBody.DocumentRequestDelivery)
+	}
+	if askedBody.DocumentRequestPhone == "" {
+		t.Fatal("documentRequestPhone is empty: the portal cannot tell the admin which number to ask for")
+	}
+
+	var linkedBefore *string
+	if err := pool.QueryRow(ctx, `select user_id from sellers.sellers where seller_id = $1`,
+		application.SellerID).Scan(&linkedBefore); err != nil {
+		t.Fatal(err)
+	}
+	if linkedBefore != nil {
+		t.Fatalf("user_id = %q before the merchant signed in, want NULL", *linkedBefore)
+	}
+
+	// The merchant installs the app and signs in with the same number.
+	applicant := map[string]string{"X-Dev-User": "app-user-claim", "X-Dev-Phone": "+919876500400"}
+	me := do(t, h, http.MethodGet, "/sellers/me", "", applicant)
+	if me.Code != http.StatusOK {
+		t.Fatalf("GET /sellers/me status = %d body=%s", me.Code, me.Body.String())
+	}
+	var claimed Seller
+	if err := json.Unmarshal(me.Body.Bytes(), &claimed); err != nil {
+		t.Fatal(err)
+	}
+	if claimed.SellerID != application.SellerID {
+		t.Fatalf("claimed seller = %q, want the web application %q", claimed.SellerID, application.SellerID)
+	}
+	if claimed.Status != "PENDING_REVIEW" {
+		t.Fatalf("claimed status = %q, want PENDING_REVIEW", claimed.Status)
+	}
+
+	var linkedAfter string
+	var otpVerified *bool
+	if err := pool.QueryRow(ctx, `select coalesce(user_id,''), otp_verified from sellers.sellers where seller_id = $1`,
+		application.SellerID).Scan(&linkedAfter, &otpVerified); err != nil {
+		t.Fatal(err)
+	}
+	if linkedAfter != "app-user-claim" {
+		t.Fatalf("user_id = %q after claim, want app-user-claim", linkedAfter)
+	}
+	if otpVerified == nil || !*otpVerified {
+		t.Fatal("otp_verified should be true after a phone claim")
+	}
+
+	// The queued request is now the applicant's to fulfil.
+	requests := do(t, h, http.MethodGet, "/sellers/me/document-requests", "", applicant)
+	if requests.Code != http.StatusOK {
+		t.Fatalf("document requests status = %d body=%s", requests.Code, requests.Body.String())
+	}
+	var pending []DocumentRequest
+	if err := json.Unmarshal(requests.Body.Bytes(), &pending); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, req := range pending {
+		if req.DocType == "GSTIN" && req.Status == "PENDING" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("pending GSTIN request not visible after the claim: %s", requests.Body.String())
+	}
+
+	// A different account that somehow presents the same number must not take the application over.
+	other := do(t, h, http.MethodGet, "/sellers/me", "",
+		map[string]string{"X-Dev-User": "app-user-other", "X-Dev-Phone": "+919876500400"})
+	if other.Code != http.StatusNotFound {
+		t.Fatalf("second account status = %d, want 404 (a claimed application is never re-claimed)", other.Code)
+	}
+}

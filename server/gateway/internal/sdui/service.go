@@ -10,6 +10,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
 // cachedHome is the internal Valkey value: compiled sections + the layout version the ETag derives
@@ -350,6 +351,7 @@ func (s *Service) Campaigns(ctx context.Context, locale string) ([]contracts.Cam
 	key := cache.HomeCampaigns(locale)
 	var cached cachedCampaigns
 	if s.cache.GetJSON(ctx, key, &cached) {
+		restampCampaigns(cached.Campaigns, s.clock())
 		return cached.Campaigns, cached.Version, nil
 	}
 	sections, version, err := s.layouts.Home(ctx)
@@ -360,6 +362,7 @@ func (s *Service) Campaigns(ctx context.Context, locale string) ([]contracts.Cam
 	if err != nil {
 		return nil, 0, err
 	}
+	restampCampaigns(views, s.clock())
 	s.cache.SetJSON(ctx, key, cachedCampaigns{Version: version, Campaigns: views}, cache.TTLHomeCampaign)
 	return views, version, nil
 }
@@ -371,6 +374,7 @@ func (s *Service) Campaign(ctx context.Context, locale, id string) (contracts.Ca
 	key := cache.HomeCampaign(locale, id)
 	var cached cachedCampaign
 	if s.cache.GetJSON(ctx, key, &cached) {
+		restampProducts(cached.Campaign.Products, s.clock())
 		return cached.Campaign, cached.Version, true, nil
 	}
 	views, version, err := s.Campaigns(ctx, locale)
@@ -474,6 +478,7 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	}
 	var cached cachedHome
 	if s.cache.GetJSON(ctx, cacheKey, &cached) {
+		restampAvailability(cached.Sections, s.clock())
 		return cached.Sections, cached.Version, nil
 	}
 	sections, version, err := s.layoutSections(ctx, district)
@@ -601,7 +606,39 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 		out = append(out, rendered)
 	}
 	s.cache.SetJSON(ctx, cacheKey, cachedHome{Version: version, Sections: out}, cache.TTLSdui)
+	restampAvailability(out, now)
 	return out, version, nil
+}
+
+// restampAvailability re-evaluates every card's IST selling window at serve time. The compiled feed
+// is cached for TTLSdui, but "open right now" is a property of the clock, not of the catalog: the
+// stored flags are correct only at cache-write time. The store window and the item slots travel with
+// each card, so the current answer is one pure call away.
+func restampAvailability(sections []contracts.HomeSection, now time.Time) {
+	for i := range sections {
+		restampProducts(sections[i].Products, now)
+		for j := range sections[i].Dishes {
+			d := &sections[i].Dishes[j]
+			d.IsAvailableNow, d.NextAvailableAt = storehours.IsItemAvailable(
+				d.OpenTime, d.CloseTime, d.AvailabilitySlots, now)
+		}
+	}
+}
+
+// restampProducts is restampAvailability for a bare product list (campaign carousels).
+func restampProducts(products []contracts.Product, now time.Time) {
+	for i := range products {
+		p := &products[i]
+		p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(
+			p.OpenTime, p.CloseTime, p.AvailabilitySlots, now)
+	}
+}
+
+// restampCampaigns keeps anon campaign carousels on the same "as of now" footing as the rails.
+func restampCampaigns(views []contracts.CampaignView, now time.Time) {
+	for i := range views {
+		restampProducts(views[i].Products, now)
+	}
 }
 
 // dropPins reports whether a rail ignores its admin-pinned ids entirely ("auto" mode).

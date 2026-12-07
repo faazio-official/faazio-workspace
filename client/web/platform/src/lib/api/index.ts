@@ -1217,7 +1217,8 @@ export interface SellerProductRow {
   allowedUnits?: NetUnit[];
   packSizeSpecs?: unknown;
   price: number;
-  mrpPaisa?: number;
+  /** Declared list price in whole rupees (`json:"mrp"`); 0/absent = no MRP. */
+  mrp?: number;
   description?: string;
   nameTa?: string;
   descriptionTa?: string;
@@ -2660,19 +2661,29 @@ export async function replaceSellerKycDocument(
  * Admin: ask the applicant to (re)upload a KYC document. The applicant fulfils it from the
  * customer-app Sell with us screen; the returned detail carries the new `documentRequests` trail.
  */
+/** Result of a document request: the refreshed detail plus how it was delivered to the merchant. */
+export interface DocumentRequestResult extends SellerDetail {
+  /** "pushed" = the seller's app already has it; "queued_unclaimed" = it appears after they sign in. */
+  documentRequestDelivery?: "pushed" | "push_failed" | "queued_unclaimed";
+  documentRequestPhone?: string;
+}
+
 export async function requestSellerDocument(
   sellerId: string,
   docType: KycDocument["docType"],
   note = "",
   storeId?: string,
-): Promise<SellerDetail> {
+): Promise<DocumentRequestResult> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
   const detail = toCamel(
-    await remote.post<SellerDetail>(`/sellers/${encodeURIComponent(sellerId)}/document-requests`, {
-      docType,
-      note,
-      ...(storeId ? { storeId } : {}),
-    }),
+    await remote.post<DocumentRequestResult>(
+      `/sellers/${encodeURIComponent(sellerId)}/document-requests`,
+      {
+        docType,
+        note,
+        ...(storeId ? { storeId } : {}),
+      },
+    ),
   );
   audit({
     action: "DOCUMENT_REQUEST",

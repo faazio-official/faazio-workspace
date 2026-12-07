@@ -583,7 +583,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   }, []);
 
   // Admin-requested document uploads. Loaded even for an application already under review, because
-  // the applicant fulfils these from this same screen.
+  // the applicant fulfils these from this same screen. It re-runs once `result.sellerId` lands: a
+  // landing-page submission is claimed during getMySellerApplication (0197), so the first call can
+  // legitimately answer before the application exists on this account.
   useEffect(() => {
     let alive = true;
     gateway
@@ -597,7 +599,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [result?.sellerId]);
 
   // Upload the file the applicant picked for a pending document request, then mark it fulfilled.
   const fulfillDocumentRequest = async (request: SellerDocumentRequest, uri: string) => {
@@ -1181,6 +1183,22 @@ export function SellerRegistrationScreen({ navigation }: Props) {
             <AppText style={styles.statusNoticeTitle}>Seller account suspended</AppText>
             <AppText style={styles.statusNoticeBody}>
               Contact Faazio support to restore your seller account.
+            </AppText>
+          </View>
+        ) : applicationStatus === 'INQUIRY' ? (
+          // An enquiry saved before the merchant finished onboarding (the legacy landing-page lead
+          // shape). It must not look like a blank registration: the form below completes the same row.
+          <View style={styles.statusNoticeCard}>
+            <AppText style={styles.statusNoticeTitle}>Your enquiry is saved</AppText>
+            <AppText style={styles.statusNoticeBody}>
+              Finish the shop details below to send your seller application for review.
+            </AppText>
+          </View>
+        ) : applicationStatus === 'PENDING_DELETION' ? (
+          <View style={styles.statusNoticeCard}>
+            <AppText style={styles.statusNoticeTitle}>This application is being closed</AppText>
+            <AppText style={styles.statusNoticeBody}>
+              Contact Faazio support if you did not ask to close your seller account.
             </AppText>
           </View>
         ) : null}

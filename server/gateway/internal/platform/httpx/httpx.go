@@ -21,6 +21,10 @@ type Error struct {
 	Code            string `json:"code"`
 	ConflictingRole string `json:"conflictingRole,omitempty"`
 	ConflictingID   string `json:"conflictingId,omitempty"`
+	// Details carries machine-readable context for codes whose client copy needs a value the server
+	// owns (for example which item closed and when it reopens). Display copy in Error stays complete
+	// on its own, so a client that ignores Details still shows something correct.
+	Details map[string]string `json:"details,omitempty"`
 }
 
 // JSON writes v as JSON with the given status.
@@ -96,6 +100,13 @@ func FailConflict(w http.ResponseWriter, code, message, conflictingRole, conflic
 	JSON(w, http.StatusConflict, Error{
 		Error: message, Code: code, ConflictingRole: conflictingRole, ConflictingID: conflictingID,
 	})
+}
+
+// FailDetails writes an error with a machine code plus a small map of machine-readable context the
+// client can use for localised copy (which item, when it reopens). The message alone must still read
+// correctly, because Details is additive.
+func FailDetails(w http.ResponseWriter, status int, code, message string, details map[string]string) {
+	JSON(w, status, Error{Error: message, Code: code, Details: details})
 }
 
 // Decode reads a JSON request body into dst (bounded by the server's MaxBytesReader).

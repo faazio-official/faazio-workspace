@@ -34,7 +34,16 @@
 3. **Submit.** One `POST /public/sellers` carrying the full `createSellerRequest` shape (one shop in
    `vendors[]`), `source: 'web'` and `otpVerified: false`. The gateway ignores the OTP flag on the
    public route, runs the same field/identifier/compliance/tier/clickwrap gates as the app, and writes
-   `sellers.sellers.user_id = NULL`.
+   `sellers.sellers.user_id = NULL`. The owner mobile is stored canonical (`+91XXXXXXXXXX`, migration
+   `0197`), so the same number entered as `+91 98765 43210` or `9876543210` is one merchant.
+4. **One merchant, one live application.** Before inserting, the gateway looks the merchant up by
+   normalised phone and by contact email. If an application is already `PENDING_REVIEW`, `ACTIVE` or
+   `SUSPENDED` the submit answers `409 application_already_exists` with
+   `{ status, businessName, maskedPhone }` and no row is written; the form replaces itself with a
+   status card naming the shop and the masked number and telling the owner to sign in to the app to
+   see status or upload anything Super Admin asked for. A `REJECTED` application for the same merchant
+   is **not** blocked — the resubmission promotes that row back to `PENDING_REVIEW` in place with the
+   newly uploaded KYC and shop media.
 
 ### Uploads
 
@@ -56,9 +65,19 @@
 
 - **Success:** "Application received" with the seller ID reference; the portal Sellers list shows
   the **Landing Page** source badge.
+- **Already applied:** `409 application_already_exists` renders "Application already submitted" —
+  the shop name, the status in words (under review / active / on hold) and the masked number to sign
+  in with — instead of a form or a bare `email_taken`.
 - **Error:** field-level checks identify missing or malformed details; gateway failures and failed
   uploads are reported inline, with no fake success state.
 - **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.
+
+## After submit — the phone is the link
+
+The application has no account (`user_id` NULL), so the owner phone is the only handle on it. When the
+merchant installs the customer app and signs in with that number, `GET /sellers/me` claims the row
+(`user_id` + `otp_verified = true`, audited as `SELLER_CLAIM`) and the app shows the live status and any
+document Super Admin requested. See `seller-registration.md` and `kyc-documents.md`.
 
 ## Verify
 

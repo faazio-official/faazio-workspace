@@ -3,7 +3,6 @@ import { View, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { Star, Clock, MapPin, ChevronRight } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { brandTokens, semantic } from '@/theme/brandTokens';
-import AdLabelBadge from './AdLabelBadge';
 import { formatRating } from './format';
 import type { StoreProfile } from '@data/types';
 import AppText from '@/components/AppText';
@@ -14,11 +13,10 @@ interface StoreCardBaseProps {
   store: StoreProfile;
   variant?: 'vendor' | 'food' | 'rail';
   width?: number;
-  showAdLabel?: boolean;
   onPress?: () => void;
 }
 
-const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', width, showAdLabel = false, onPress }: StoreCardBaseProps) {
+const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', width, onPress }: StoreCardBaseProps) {
   const tokens = brandTokens[store.app];
   const isRail = variant === 'rail';
   const language = useLanguageStore((s) => s.language);
@@ -29,11 +27,6 @@ const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', w
       <TouchableOpacity style={[styles.railCard, { width: width || hs(256) }]} onPress={onPress} activeOpacity={0.9}>
         <View style={styles.coverWrap}>
           <Image source={{ uri: store.coverImage }} style={styles.cover} />
-          {showAdLabel && (
-            <View style={styles.railAdLabelWrap}>
-              <AdLabelBadge size="md" />
-            </View>
-          )}
         </View>
         <View style={styles.meta}>
           <AppText style={styles.railStoreName} numberOfLines={1}>{storeName}</AppText>
@@ -63,11 +56,6 @@ const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', w
       <View style={styles.vendorCoverWrap}>
         <Image source={{ uri: store.coverImage }} style={styles.cover} />
         <View style={[styles.gradientOverlay, { backgroundColor: tokens.accent }]} />
-        {showAdLabel && (
-          <View style={styles.adLabelWrap}>
-            <AdLabelBadge size="md" />
-          </View>
-        )}
         <View style={styles.emojiCircle}>
           <AppText style={{ fontSize: ms(20) }}>{store.emoji}</AppText>
         </View>
@@ -149,8 +137,6 @@ const styles = StyleSheet.create({
   },
   vegDot: { width: ms(6), height: ms(6), borderRadius: ms(3) },
   vegText: { fontSize: ms(8), fontWeight: '900', color: '#ffffff' },
-  adLabelWrap: { position: 'absolute', bottom: vs(4), right: hs(4) },
-  railAdLabelWrap: { position: 'absolute', bottom: vs(4), right: hs(4) },
   railStoreName: { fontSize: ms(14), fontWeight: '900', color: '#0f172a', marginBottom: vs(6) },
   meta: { padding: hs(12) },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(4) },

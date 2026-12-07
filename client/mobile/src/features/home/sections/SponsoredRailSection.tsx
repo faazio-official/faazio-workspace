@@ -64,7 +64,6 @@ function SponsoredRailSection({ placement = 'HOME_TOP', onProductClick, onAddOpe
           variant="rail"
           width={railWidth}
           imageAspect={1}
-          showAdLabel
           showAddButton
           quantity={h.quantity}
           isAdded={h.isAdded}

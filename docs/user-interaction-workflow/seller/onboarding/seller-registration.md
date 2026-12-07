@@ -102,7 +102,13 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
    first pinned shop's reverse-geocoded district and is **required** (`400 district is required`).
 7. `GET /sellers/me` returns the newest application linked by `user_id` (`404` = none), including the
    `vendorCount`/`vendorApps` rollup from `directory.stores`, so the "Shops" row survives a
-   cross-session reload (the create response carries the same rollup). The admin detail
+   cross-session reload (the create response carries the same rollup). When the account has no linked
+   application, the handler claims one: a landing-page submission (`source = 'web'`) is written with
+   `user_id` NULL, so a row whose owner phone matches the verified phone on the caller's token
+   (`auth.Phone`, trailing-10-digit compare) is bound to the account (`user_id` + `otp_verified = true`,
+   audited as `SELLER_CLAIM`, migration `0197`) and returned. That is what makes "applied on the
+   website, then installed the app and signed in with the same number" a single application instead of
+   a blank form. A row that already belongs to another account is never re-claimed. The admin detail
    (`GET /sellers/{id}`) returns each vendor's stored name, app, fee, licences, **address, phone,
    hours, latitude/longitude** and its **AVIF shop-photo CDN URLs**, so the review page can show every
    shop's pin and gallery (not just its fee).
@@ -192,7 +198,13 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
   - `401 otp_unverified` — the bearer token's phone claim does not match `contactPhone`.
   - `409 email_taken` — the lower-cased `contactEmail` already belongs to another application
     (`sellers_contact_email_lower_uniq`, 0068); surfaced on both `POST /sellers` and
-    `POST /sellers/{id}/edit`.
+    `POST /sellers/{id}/edit`. Since `0197` the handler answers `application_already_exists` first, so
+    this is the database-level backstop (a race between two submits).
+  - `409 application_already_exists` — the same merchant already holds a `PENDING_REVIEW`, `ACTIVE` or
+    `SUSPENDED` application, matched on the normalised owner phone (trailing 10 digits) or the contact
+    email (`0197`). The body carries `{ status, businessName, maskedPhone }` and no row is written; the
+    screen replaces the form with the "Application already submitted" card that names the shop and the
+    number to sign in with. A `REJECTED` row is promoted back to `PENDING_REVIEW` instead.
   - `409 compliance_failed` — an admin tried to activate an application whose format/checksum
     compliance status is `FAILED`.
   - `50x media_unavailable` — the AVIF converter or the media registry/storage is temporarily busy

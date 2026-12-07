@@ -581,6 +581,143 @@ func (r *Repo) GetByUserID(ctx context.Context, userID string) (Seller, bool, er
 	return s, true, nil
 }
 
+// GetByPhone returns the application whose owner phone matches the normalised number, preferring a
+// live application over a rejected one. It is the phone-side twin of GetByUserID: a landing-page
+// submission is written with user_id NULL, so the number is the only handle on it until the merchant
+// signs in with that phone and ClaimByPhone binds the row.
+func (r *Repo) GetByPhone(ctx context.Context, q contracts.Querier, phone string) (Seller, bool, error) {
+	key := phoneMatchKey(phone)
+	if key == "" {
+		return Seller{}, false, nil
+	}
+	s, err := scanSellerWithVendors(q.QueryRow(ctx, sellerSelectWithVendors+`
+		where right(regexp_replace(coalesce(s.phone,''), '\D', '', 'g'), 10) = $1
+		order by case s.status
+		           when 'ACTIVE' then 0
+		           when 'PENDING_REVIEW' then 1
+		           when 'SUSPENDED' then 2
+		           when 'REJECTED' then 3
+		           else 4
+		         end,
+		         s.updated_at desc nulls last
+		limit 1`, key))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Seller{}, false, nil
+		}
+		return Seller{}, false, err
+	}
+	return s, true, nil
+}
+
+// ClaimByPhone binds an application that was filed without an account (a landing-page submission, or
+// a legacy enquiry) to the authenticated shopper, when the stored owner phone and the phone verified
+// on the caller's token are the same number. It only ever touches a row with user_id NULL, so a second
+// account can never take over an application that already belongs to someone; otp_verified is set
+// because the claim itself proves the phone. Returns ok=false when there is nothing to claim.
+func (r *Repo) ClaimByPhone(ctx context.Context, userID, phone string) (Seller, bool, error) {
+	if r.pool == nil {
+		return Seller{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	if userID == "" || phoneMatchKey(phone) == "" {
+		return Seller{}, false, nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	candidate, ok, err := r.GetByPhone(ctx, tx, phone)
+	if err != nil || !ok {
+		return Seller{}, false, err
+	}
+	// Lock the row and read its owner: the binding below must only ever fill an empty user_id, so an
+	// application that already belongs to an account is never taken over by a second sign-in.
+	var owner string
+	if err := tx.QueryRow(ctx, `
+		select coalesce(user_id,'') from sellers.sellers where seller_id = $1 for update`,
+		candidate.SellerID).Scan(&owner); err != nil {
+		return Seller{}, false, err
+	}
+	if owner != "" {
+		return Seller{}, false, nil
+	}
+	// The user_id IS NULL guard makes the claim atomic: a concurrent sign-in from a second device
+	// updates the row first and this statement reports no rows instead of stealing the binding.
+	tag, err := tx.Exec(ctx, `
+		update sellers.sellers
+		   set user_id = $2,
+		       otp_verified = true,
+		       otp_verified_at = coalesce(otp_verified_at, now()),
+		       updated_at = now()
+		 where seller_id = $1
+		   and user_id is null
+		   and status::text <> 'PENDING_DELETION'`, candidate.SellerID, userID)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Seller{}, false, nil
+	}
+	s, err := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, candidate.SellerID))
+	if err != nil {
+		return Seller{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Seller{}, false, err
+	}
+	return s, true, nil
+}
+
+// ExistingApplication is the application a merchant already holds, as needed by the duplicate guard:
+// enough to tell the applicant where to look without exposing the account behind it.
+type ExistingApplication struct {
+	SellerID  string
+	UserID    string
+	OwnerName string
+	// BusinessName is the account's display name — its first shop, falling back to the owner's name —
+	// so the duplicate response can say "your application for <shop>" rather than naming a form field.
+	BusinessName string
+	Phone        string
+	Status       string
+}
+
+// FindActiveByPhoneOrEmail returns the merchant's live application (PENDING_REVIEW, ACTIVE or
+// SUSPENDED) matching the normalised owner phone or the contact email. A new submission for the same
+// merchant is a second row on the reviewer's queue, so the handler answers 409 with this record
+// instead of inserting. REJECTED and PENDING_DELETION rows are excluded: those are resubmitted
+// through the normal promote path, not blocked.
+func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string) (ExistingApplication, bool, error) {
+	if r.pool == nil {
+		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	key := phoneMatchKey(phone)
+	mail := strings.ToLower(strings.TrimSpace(email))
+	if key == "" && mail == "" {
+		return ExistingApplication{}, false, nil
+	}
+	var out ExistingApplication
+	err := r.pool.QueryRow(ctx, `
+		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
+		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
+		                  order by st.created_at limit 1), owner_name)
+		  from sellers.sellers s
+		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
+		   and (($1 <> '' and right(coalesce(phone,''), 10) = $1)
+		     or ($2 <> '' and lower(contact_email) = $2))
+		 order by updated_at desc nulls last
+		 limit 1`, key, mail).
+		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status, &out.BusinessName)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ExistingApplication{}, false, nil
+		}
+		return ExistingApplication{}, false, err
+	}
+	return out, true, nil
+}
+
 // UserID returns the auth user_id that owns this seller application (the applicant's identity), or
 // "" when unlinked. Used to target an onboarding status notification at the applicant.
 func (r *Repo) UserID(ctx context.Context, sellerID string) (string, error) {
@@ -775,6 +912,9 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	if r.pool == nil {
 		return Seller{}, fmt.Errorf("sellers: database not configured")
 	}
+	// Every application write stores the canonical merchant identity, so the landing page, the app and
+	// the phone lookups below all compare the same value (0197).
+	s.ContactPhone = normalizeIndianPhone(s.ContactPhone)
 	stage = "begin"
 	var otpAt any
 	if s.OTPVerified != nil && *s.OTPVerified {
@@ -902,8 +1042,8 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   contract_tier, rate_card_version, commission_pct, settlement_terms,
 			   compliance_status, compliance_note, validated_at, validated_by, status, source)
 			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
-			        'PENDING_REVIEW'::seller_status)
+			        $16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
+			        'PENDING_REVIEW'::seller_status, $32)
 			returning `+sellerColumns,
 			s.SellerID, nullIfEmpty(userID), s.OwnerName, s.GSTIN, s.PAN, s.BusinessAddress,
 			nullIfEmpty(s.ContactPhone), s.ContactEmail, s.StateCode, nullIfEmpty(s.DistrictCode),
@@ -2277,7 +2417,11 @@ func (p ProfilePatch) apply(s Seller) Seller {
 		s.BusinessAddress = *p.BusinessAddress
 	}
 	if p.ContactPhone != nil {
-		s.ContactPhone = *p.ContactPhone
+		// A profile edit is another write of the merchant identity, so it is canonicalised the same way
+		// the registration path does (0197). An unparseable value leaves the stored number untouched.
+		if next := normalizeIndianPhone(*p.ContactPhone); next != "" {
+			s.ContactPhone = next
+		}
 	}
 	return s
 }

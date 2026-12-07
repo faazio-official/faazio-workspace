@@ -2,7 +2,6 @@ import React, { memo } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import type { Product } from '@data/types';
-import AdLabelBadge from '@/components/shared/AdLabelBadge';
 import AddToCartControl from '@/components/shared/AddToCartControl';
 import MartImage from '@/features/ecommerce/components/mart-home/MartImage';
 import AppText from '@/components/AppText';
@@ -24,10 +23,10 @@ interface AdProductCardProps {
 
 /**
  * Minimal, presentational ad product card sharing `ProductCardBase`'s anatomy: a square
- * image carrying the 'AD' pill (top-right), the pack/unit pill on its bottom-left edge
- * and the Add/stepper straddling its bottom-right edge — then price, slashed MRP, % off
- * and a 2-line title. No badge, no rating. Stretches to fill its row (`flex: 1`) unless
- * a fixed `width` is supplied.
+ * image carrying the pack/unit pill on its bottom-left edge and the Add/stepper
+ * straddling its bottom-right edge — then a stacked price block (struck MRP above the
+ * selling price, only when an MRP exists) and a 2-line title. No ad label, no badge, no
+ * rating. Stretches to fill its row (`flex: 1`) unless a fixed `width` is supplied.
  */
 const AdProductCard = memo(function AdProductCard({
   product,
@@ -47,9 +46,6 @@ const AdProductCard = memo(function AdProductCard({
     (product.netQty !== undefined && product.netUnit ? `${product.netQty} ${product.netUnit}` : '');
   const hasDiscount =
     product.originalPrice !== undefined && product.originalPrice > product.price;
-  const discountPct = hasDiscount
-    ? Math.round(((product.originalPrice! - product.price) / product.originalPrice!) * 100)
-    : null;
 
   return (
     <TouchableOpacity
@@ -65,9 +61,6 @@ const AdProductCard = memo(function AdProductCard({
           style={closed ? [styles.image, styles.imageClosed] : styles.image}
           contentFit="cover"
         />
-        <View style={styles.adLabelWrap}>
-          <AdLabelBadge />
-        </View>
         {unitText.length > 0 ? (
           <View style={styles.imageUnitPill}>
             <AppText style={styles.imageUnitText} numberOfLines={1}>
@@ -98,19 +91,14 @@ const AdProductCard = memo(function AdProductCard({
 
       <View style={styles.body}>
         <View style={styles.priceRow}>
-          <AppText numberOfLines={1} style={styles.price}>
-            ₹{product.price}
-          </AppText>
           {hasDiscount ? (
             <AppText numberOfLines={1} style={styles.originalPrice}>
               ₹{product.originalPrice}
             </AppText>
           ) : null}
-          {discountPct !== null ? (
-            <View style={styles.discountBadge}>
-              <AppText style={styles.discountBadgeText}>{discountPct}% off</AppText>
-            </View>
-          ) : null}
+          <AppText numberOfLines={1} style={styles.price}>
+            ₹{product.price}
+          </AppText>
         </View>
         <AppText style={styles.name} numberOfLines={2}>
           {name}
@@ -146,11 +134,6 @@ const styles = StyleSheet.create({
     borderRadius: ms(12),
   },
   imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
-  adLabelWrap: {
-    position: 'absolute',
-    top: vs(6),
-    right: hs(6),
-  },
   /** Pack/unit pill on the image's bottom-left corner. */
   imageUnitPill: {
     position: 'absolute',
@@ -176,9 +159,8 @@ const styles = StyleSheet.create({
     paddingBottom: hs(2),
   },
   priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'nowrap',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     marginBottom: vs(2),
   },
   price: {
@@ -188,21 +170,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   originalPrice: {
-    fontSize: ms(11),
+    fontSize: ms(10.5),
     fontWeight: '600',
     color: '#94a3b8',
     textDecorationLine: 'line-through',
-    marginLeft: hs(4),
     flexShrink: 1,
   },
-  discountBadge: {
-    marginLeft: hs(4),
-    backgroundColor: semanticTint.success,
-    borderRadius: ms(4),
-    paddingHorizontal: hs(4),
-    paddingVertical: vs(1),
-  },
-  discountBadgeText: { fontSize: ms(9.5), fontWeight: '700', color: PRICE_COLOR },
   name: {
     fontSize: ms(12),
     fontWeight: '700',

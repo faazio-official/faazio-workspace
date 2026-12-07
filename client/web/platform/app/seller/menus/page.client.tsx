@@ -1148,6 +1148,9 @@ function SellerMenus() {
             <AvailabilitySlotsEditor
               slots={form.availabilitySlots}
               onChange={(next) => setForm({ ...form, availabilitySlots: next })}
+              storeWindow={
+                activeStore ? { openTime: activeStore.openTime, closeTime: activeStore.closeTime } : undefined
+              }
               showErrors={false}
             />
           </div>

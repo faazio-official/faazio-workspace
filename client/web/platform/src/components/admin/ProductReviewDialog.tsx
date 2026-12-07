@@ -42,8 +42,8 @@ function rowsFrom(packs: SellerProductRow[]): PackRowValue[] {
     qty: p.netQty ? String(p.netQty) : "",
     unit: (p.netUnit ?? "") as NetUnit | "",
     price: p.price ? String(p.price) : "",
-    mrp: p.mrpPaisa ? String(Math.round(p.mrpPaisa / 100)) : "",
-    sameAsPrice: !p.mrpPaisa || Math.round(p.mrpPaisa / 100) === p.price,
+    mrp: p.mrp && p.mrp > 0 ? String(p.mrp) : "",
+    sameAsPrice: !p.mrp || p.mrp <= p.price,
     inStock: p.inStock !== false,
   }));
 }
@@ -378,6 +378,14 @@ export function ProductReviewDialog({
                 <span className="text-muted-foreground">Listed price</span>
                 <span className="num font-medium">{formatINR(base.price * 100)}</span>
               </div>
+              {base.mrp && base.mrp > base.price ? (
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">MRP</span>
+                  <span className="num font-medium text-muted-foreground line-through">
+                    {formatINR(base.mrp * 100)}
+                  </span>
+                </div>
+              ) : null}
             </div>
 
             {!decided ? (

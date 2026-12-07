@@ -9,6 +9,7 @@ import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
 import { useStoreClosed } from '@/state/storeHoursStore';
 import { localizedDishName } from '@/lib/localizedText';
+import { isOutsideWindow } from '@/lib/availability';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms, vs } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
@@ -45,6 +46,8 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
   // Active hours (0155): a dish from a closed restaurant greys its photo, and its Add reads black
   // and disabled. Venue windows are registered by the venue reads (restaurant feed, menu).
   const closed = useStoreClosed(dish.restaurantId);
+  // Item window (0195): decided by the gateway on this read; the card never evaluates a slot itself.
+  const outsideWindow = isOutsideWindow(dish);
 
   // Leaf subscription: this card repaints on its own line only, never the result list behind it.
   const quantity = useCartLineQuantity(dish.id);
@@ -119,6 +122,8 @@ const SearchDishCard = memo(function SearchDishCard({ dish, onPress, oldPrice, r
             variant="solid"
             compact
             closed={closed}
+            unavailable={outsideWindow}
+            unavailableAt={dish.nextAvailableAt}
             label={dishName}
           />
         </View>

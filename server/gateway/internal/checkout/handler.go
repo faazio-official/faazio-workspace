@@ -236,6 +236,34 @@ func (h *Handler) Register(r chi.Router) {
 	r.Post("/webhooks/razorpay/payments", h.razorpayPaymentWebhook)
 }
 
+// itemUnavailableMessage is copy the shopper can act on: which line closed and when it reopens.
+func itemUnavailableMessage(err error) string {
+	var closed *ItemUnavailableError
+	if !errors.As(err, &closed) || closed.Name == "" {
+		return "an item in this cart is not available right now"
+	}
+	if closed.NextAt == "" {
+		return closed.Name + " is not available right now — remove it to place the order"
+	}
+	return closed.Name + " is not available right now — it reopens " + closed.NextAt
+}
+
+// itemUnavailableDetails is the same information in machine form so the app can localise the copy.
+func itemUnavailableDetails(err error) map[string]string {
+	var closed *ItemUnavailableError
+	if !errors.As(err, &closed) {
+		return nil
+	}
+	out := map[string]string{"productId": closed.ProductID}
+	if closed.Name != "" {
+		out["itemName"] = closed.Name
+	}
+	if closed.NextAt != "" {
+		out["nextAvailableAt"] = closed.NextAt
+	}
+	return out
+}
+
 func (h *Handler) getOrders(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserID(r.Context())
 	var cached []Order
@@ -572,7 +600,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrStoreClosed):
 		httpx.Fail(w, http.StatusConflict, "store_closed", "this store is closed right now")
 	case errors.Is(err, ErrItemUnavailable):
-		httpx.Fail(w, http.StatusConflict, "item_unavailable", "an item in this cart is not available right now")
+		httpx.FailDetails(w, http.StatusConflict, "item_unavailable",
+			itemUnavailableMessage(err), itemUnavailableDetails(err))
 	case errors.Is(err, ErrUnserviceableDistrict):
 		httpx.Fail(w, http.StatusConflict, "unserviceable_district", "this address is outside the delivery area for these stores")
 	case errors.Is(err, contracts.ErrSellerDeleting):

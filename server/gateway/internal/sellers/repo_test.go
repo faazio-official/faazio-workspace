@@ -114,7 +114,9 @@ func TestProfilePatchMergeAndKYCChange(t *testing.T) {
 	if merged.GSTIN != before.GSTIN {
 		t.Fatalf("partial patch must leave untouched fields unchanged: %+v", merged)
 	}
-	if merged.ContactPhone != "+91 9111111111" {
+	// 0197: a profile edit writes the canonical merchant phone, so the stored value is the E.164 form
+	// without the display spaces.
+	if merged.ContactPhone != "+919111111111" {
 		t.Fatalf("contact phone not applied: %q", merged.ContactPhone)
 	}
 	if kycChanged(before, merged) {

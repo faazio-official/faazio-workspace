@@ -785,9 +785,12 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		       coalesce(p.variant_order, 0),
 		       coalesce(p.in_stock, true)
 		         and coalesce(s.available, true)
-		         and (s.expiry_date is null or s.expiry_date >= current_date)
+		         and (s.expiry_date is null or s.expiry_date >= current_date),
+		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(p.availability_slots, '[]'::jsonb)
 		  from catalog.products p
 		  left join inventory.stock s on s.product_id = p.id
+		  left join directory.stores st on st.id = p.store_id
 		 where p.variant_group_id = $1 and p.status = 'ACTIVE' and p.deleted_at is null
 		 order by coalesce(p.variant_order,0) asc, p.price_paisa asc`, groupID)
 	if err != nil {
@@ -800,8 +803,12 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 			v        contracts.ProductVariant
 			mrpPaisa *int64
 			price    int64
+			openTime string
+			closeAt  string
+			slotsRaw []byte
 		)
-		if err := rows.Scan(&v.ID, &v.Label, &price, &mrpPaisa, &v.Unit, &v.Order, &v.Available); err != nil {
+		if err := rows.Scan(&v.ID, &v.Label, &price, &mrpPaisa, &v.Unit, &v.Order, &v.Available,
+			&openTime, &closeAt, &slotsRaw); err != nil {
 			return nil, err
 		}
 		v.Price = price / 100
@@ -809,6 +816,12 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		if v.Label == "" {
 			v.Label = v.Unit
 		}
+		// Per-pack window (0195): the option sheet must grey the same pack the server would refuse.
+		var slots []storehours.TimeSlot
+		if len(slotsRaw) > 0 {
+			_ = json.Unmarshal(slotsRaw, &slots)
+		}
+		v.IsAvailableNow, v.NextAvailableAt = storehours.IsItemAvailable(openTime, closeAt, slots, time.Now())
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -1793,9 +1806,14 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
-			update catalog.products
+			update catalog.products s
 			   set availability_slots = $2::jsonb
-			 where id = $1`, id, slots); err != nil {
+			 where s.id = $1
+			    or (s.deleted_at is null
+			        and s.variant_group_id is not null
+			        and s.variant_group_id = (select p.variant_group_id
+			                                    from catalog.products p
+			                                   where p.id = $1))`, id, slots); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -1992,7 +2010,7 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			       image_key = b.image_key, image_asset_id = b.image_asset_id,
 			       gallery_keys = b.gallery_keys, attributes = b.attributes,
 			       phonetic_aliases = b.phonetic_aliases, status = b.status,
-			       submitted_at = b.submitted_at
+			       submitted_at = b.submitted_at, availability_slots = b.availability_slots
 			  from catalog.products b
 			 where b.id = $1 and s.variant_group_id = $2 and s.id <> b.id and s.deleted_at is null`,
 			baseID, group); err != nil {

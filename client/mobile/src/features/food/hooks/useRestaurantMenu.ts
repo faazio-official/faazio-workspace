@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SpecialDish } from '@data/types';
 import { gateway, type MenuDish } from '@/services/api/GatewayClient';
 import type { FoodRestaurant } from '../types';
+import { availabilityFields } from '@/lib/availability';
 
 /** Map one durable `directory.menus` dish onto the app's `SpecialDish` card shape. */
 function toSpecialDish(dish: MenuDish, restaurantId: string, restaurantName: string): SpecialDish {
@@ -19,6 +20,7 @@ function toSpecialDish(dish: MenuDish, restaurantId: string, restaurantName: str
     description: dish.description ?? '',
     cuisine: dish.cuisine,
     rating: dish.rating,
+    ...availabilityFields(dish),
   };
 }
 

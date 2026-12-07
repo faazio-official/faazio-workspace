@@ -17,7 +17,6 @@ export const essentialToProduct = (item: MartEssential): Product => ({
   emoji: item.emoji,
   rating: item.rating ?? 4.5,
   desc: `${item.brand} · ${item.size}`,
-  badge: item.discountTag,
   badgeBg: '#F25C3D',
   image: item.imageUrl,
 });
@@ -35,8 +34,6 @@ function dealFromProduct(p: ProductView): MartDeal {
   const original = p.originalPrice && p.originalPrice > p.price ? p.originalPrice : p.price;
   const brand = p.shop ?? (typeof p.attributes?.brand === 'string' ? p.attributes.brand : '');
   const size = p.unit ?? (typeof p.attributes?.packSize === 'string' ? p.attributes.packSize : '');
-  const discountTag =
-    p.badge ?? (original > p.price ? `${Math.round((1 - p.price / original) * 100)}% OFF` : '');
   return {
     id: p.id,
     ...(p.storeId ? { storeId: p.storeId } : {}),
@@ -46,7 +43,7 @@ function dealFromProduct(p: ProductView): MartDeal {
     size,
     price: p.price,
     originalPrice: original,
-    discountTag,
+    discountTag: p.badge ?? '',
     rating: p.rating,
     imageUrl: p.image,
     emoji: p.emoji,
@@ -62,8 +59,6 @@ function essentialFromProduct(p: ProductView): MartEssential {
   const original = p.originalPrice && p.originalPrice > p.price ? p.originalPrice : p.price;
   const brand = p.shop ?? (typeof p.attributes?.brand === 'string' ? p.attributes.brand : '');
   const size = p.unit ?? (typeof p.attributes?.packSize === 'string' ? p.attributes.packSize : '');
-  const discountTag =
-    p.badge ?? (original > p.price ? `${Math.round((1 - p.price / original) * 100)}% OFF` : '');
   return {
     id: p.id,
     ...(p.storeId ? { storeId: p.storeId } : {}),
@@ -73,7 +68,7 @@ function essentialFromProduct(p: ProductView): MartEssential {
     size,
     price: p.price,
     originalPrice: original,
-    discountTag,
+    discountTag: p.badge ?? '',
     rating: p.rating,
     imageUrl: p.image,
     emoji: p.emoji,

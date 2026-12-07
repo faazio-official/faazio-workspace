@@ -14,7 +14,7 @@
  * See data/DATA_CONTROL.md, docs/architecture/data-layer-sdui.md,
  * docs/architecture/mvp-backend.md §3, docs/architecture/monolith-breakdown.md.
  */
-import type { AccountNavGroup, AppBrand, CategoryApp, PickupPoint, SavedAddress, UserDetailsData } from '@data/types';
+import type { AccountNavGroup, AppBrand, AvailabilitySlot, CategoryApp, PickupPoint, SavedAddress, UserDetailsData } from '@data/types';
 import type { CatalogEntry } from '@data/catalog/products';
 import type { StoreRecord } from '@data/directory/stores';
 import type { ReviewRow } from '@data/reviews/reviews';
@@ -127,6 +127,8 @@ export class GatewayHttpError extends Error {
     public readonly status: number,
     public readonly code?: string,
     message?: string,
+    /** Machine-readable context from the error envelope (for example which item closed). */
+    public readonly details?: Record<string, string>,
   ) {
     super(message ?? `gateway ${status}`);
     this.name = 'GatewayHttpError';
@@ -450,6 +452,13 @@ export interface MenuDish {
   image?: string;
   description?: string;
   emoji?: string;
+  /** The dish's own IST selling windows (0195) and their evaluation on this read. */
+  availabilitySlots?: AvailabilitySlot[];
+  isAvailableNow?: boolean;
+  nextAvailableAt?: string;
+  /** The venue's IST hours, so a cached rail card can re-evaluate the flag when served. */
+  openTime?: string;
+  closeTime?: string;
 }
 
 /** One approved add-on linked to a dish (customer-facing, whole rupees). */
@@ -520,6 +529,13 @@ export interface DishCard {
   isVeg?: boolean;
   rating?: number;
   inStock: boolean;
+  /**
+   * The dish's own IST selling windows (0195) and their evaluation as of this read. `false` means the
+   * dish is outside every window right now; `nextAvailableAt` names the next opening ("Today, 4:00 PM").
+   */
+  availabilitySlots?: AvailabilitySlot[];
+  isAvailableNow?: boolean;
+  nextAvailableAt?: string;
 }
 
 /** One Food cuisine/category pill of the district (`contracts.CuisinePill`). */
@@ -1364,17 +1380,23 @@ export class GatewayClient {
       // caller can map codes to precise copy; a non-JSON/empty body degrades to the status.
       let code: string | undefined;
       let message: string | undefined;
+      let details: Record<string, string> | undefined;
       try {
         const text = await res.text();
         if (text) {
-          const body = JSON.parse(text) as { code?: string; error?: string };
+          const body = JSON.parse(text) as {
+            code?: string;
+            error?: string;
+            details?: Record<string, string>;
+          };
           code = body.code;
           message = body.error;
+          details = body.details;
         }
       } catch {
         // non-JSON error body — fall through to the status-only error
       }
-      throw new GatewayHttpError(res.status, code, message);
+      throw new GatewayHttpError(res.status, code, message, details);
     }
     if (res.status === 204 || res.status === 205) return undefined as T;
     const body = await res.text();

@@ -118,7 +118,15 @@ export default function SellerLedgerPage() {
       try {
         const next = await requestSellerDocument(id, docType, "", storeId);
         if (next) setDetail(next);
-        toast.success(`Asked the seller to re-upload the ${docType.replace(/_/g, " ").toLowerCase()}`);
+        // A landing-page application has no app account yet (0197), so there is no push to send: say
+        // plainly that the request is queued and will appear when the seller signs in with their phone,
+        // rather than implying the merchant has already been reached.
+        const unclaimed = next?.documentRequestDelivery === "queued_unclaimed";
+        toast.success(`Asked the seller to re-upload the ${docType.replace(/_/g, " ").toLowerCase()}`, {
+          description: unclaimed
+            ? `No app account is linked yet — this request appears in Sell with us as soon as the seller signs in with ${next?.documentRequestPhone || "their phone"}.`
+            : undefined,
+        });
       } catch (err) {
         toast.error("Could not send the document request", {
           description: err instanceof Error ? err.message : undefined,

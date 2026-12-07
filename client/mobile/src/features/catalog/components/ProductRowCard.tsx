@@ -7,19 +7,14 @@ import { brandTokens } from '@/theme/brandTokens';
 import type { Product, AppBrand } from '@data/types';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { availabilityLabel, isOutsideWindow } from '@/lib/availability';
 
 const IMG_SIZE = 96;
-const GREEN = '#16A34A';
 
 interface ProductRowCardProps {
   product: Product;
   appBrand: AppBrand;
   onPress: (product: Product) => void;
-}
-
-function getDiscountPct(price: number, originalPrice?: number): number | null {
-  if (!originalPrice || originalPrice <= price) return null;
-  return Math.round((1 - price / originalPrice) * 100);
 }
 
 /**
@@ -38,7 +33,9 @@ const ProductRowCard = memo(function ProductRowCard({
   const language = useLanguageStore((s) => s.language);
   const displayName = localizedName(product, language);
   const displayDesc = localizedDesc(product, language);
-  const discountPct = getDiscountPct(product.price, product.originalPrice);
+  // Item window (0195): browse-only row, so the pill is the whole signal — the detail page owns the
+  // disabled Add and cart/checkout refuse the line regardless.
+  const outsideWindow = isOutsideWindow(product);
 
   return (
     <TouchableOpacity
@@ -63,19 +60,21 @@ const ProductRowCard = memo(function ProductRowCard({
         {displayDesc ? (
           <AppText style={styles.desc} numberOfLines={1}>{displayDesc}</AppText>
         ) : null}
+        {outsideWindow ? (
+          <AppText style={styles.windowPill} numberOfLines={1}>
+            {availabilityLabel(product.nextAvailableAt)}
+          </AppText>
+        ) : null}
 
         <View style={styles.priceRow}>
-          <AppText style={[styles.price, { color: tokens.priceColor }]}>
-            ₹{product.price.toLocaleString('en-IN')}
-          </AppText>
           {product.originalPrice !== undefined && product.originalPrice > product.price && (
             <AppText style={styles.originalPrice}>
               ₹{product.originalPrice.toLocaleString('en-IN')}
             </AppText>
           )}
-          {discountPct !== null && (
-            <AppText style={styles.discount}>{discountPct}% off</AppText>
-          )}
+          <AppText style={[styles.price, { color: tokens.priceColor }]}>
+            ₹{product.price.toLocaleString('en-IN')}
+          </AppText>
         </View>
       </View>
     </TouchableOpacity>
@@ -120,11 +119,20 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#94a3b8',
   },
+  windowPill: {
+    alignSelf: 'flex-start',
+    marginTop: vs(3),
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(1),
+    borderRadius: ms(5),
+    backgroundColor: 'rgba(17,24,39,0.08)',
+    fontSize: ms(10),
+    fontWeight: '700',
+    color: '#374151',
+  },
   priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: hs(6),
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     marginTop: vs(2),
   },
   price: {
@@ -132,14 +140,10 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   originalPrice: {
-    fontSize: ms(11),
+    fontSize: ms(10.5),
     fontWeight: '600',
     color: '#94a3b8',
     textDecorationLine: 'line-through',
-  },
-  discount: {
-    fontSize: ms(11),
-    fontWeight: '700',
-    color: GREEN,
+    marginBottom: vs(1),
   },
 });

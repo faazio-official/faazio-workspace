@@ -7,6 +7,7 @@ import AddToCartControl from '@/components/shared/AddToCartControl';
 import { useCartLineQuantity } from '@/components/shared/hooks';
 import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishDesc, localizedDishName } from '@/lib/localizedText';
+import { availabilityLabel, isOutsideWindow } from '@/lib/availability';
 import { useLanguageStore } from '@/state/languageStore';
 import { hs, ms } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
@@ -43,6 +44,8 @@ const MenuItemRow = memo(function MenuItemRow({
   const language = useLanguageStore((s) => s.language);
   const dishName = localizedDishName(dish, language);
   const dishDesc = localizedDishDesc(dish, language);
+  // Item window (0195): the gateway evaluated the dish's IST slots on this read; the row only renders.
+  const outsideWindow = isOutsideWindow(dish);
 
   return (
     <View style={styles.listCard}>
@@ -67,11 +70,16 @@ const MenuItemRow = memo(function MenuItemRow({
           {dishDesc}
         </AppText>
         <View style={styles.listPriceRow}>
-          <AppText style={styles.listPrice}>₹{dish.price}</AppText>
           {dish.mrp !== undefined && dish.mrp > dish.price ? (
             <AppText style={styles.listMrp}>₹{dish.mrp}</AppText>
           ) : null}
+          <AppText style={styles.listPrice}>₹{dish.price}</AppText>
         </View>
+        {outsideWindow ? (
+          <AppText style={styles.listWindow} numberOfLines={1}>
+            {availabilityLabel(dish.nextAvailableAt)}
+          </AppText>
+        ) : null}
       </TouchableOpacity>
       <View style={styles.listImageWrapper}>
         <RemoteImage
@@ -88,6 +96,8 @@ const MenuItemRow = memo(function MenuItemRow({
           onAccent={ADD_CONTROL.text}
           variant="solid"
           closed={closed}
+          unavailable={outsideWindow}
+          unavailableAt={dish.nextAvailableAt}
           label={dishName}
           style={styles.addControl}
         />
@@ -113,13 +123,25 @@ const styles = StyleSheet.create({
   listTitle: { flexShrink: 1, fontSize: ms(16), fontWeight: '600', color: foodTheme.textPrimary, marginBottom: 4 },
   listDesc: { fontSize: ms(13), color: foodTheme.textSecondary, lineHeight: 18, marginBottom: 8 },
   listRestaurant: { fontSize: ms(11), color: foodTheme.textSecondary, marginBottom: 4 },
-  listPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6) },
+  listPriceRow: { flexDirection: 'column', alignItems: 'flex-start' },
   listPrice: { fontSize: ms(13), fontWeight: 'bold', color: PRICE_COLOR },
+  listWindow: {
+    marginTop: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 5,
+    backgroundColor: 'rgba(17,24,39,0.08)',
+    fontSize: ms(10),
+    fontWeight: '700',
+    color: '#374151',
+  },
   listMrp: {
-    fontSize: ms(12),
+    fontSize: ms(11),
     fontWeight: '600',
     color: '#999999',
     textDecorationLine: 'line-through',
+    marginBottom: 1,
   },
   listImageWrapper: { alignItems: 'center' },
   listImage: { width: 110, height: 110, borderRadius: 16, backgroundColor: '#F3F4F6' },

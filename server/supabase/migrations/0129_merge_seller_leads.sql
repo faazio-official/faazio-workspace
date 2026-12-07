@@ -5,9 +5,14 @@
 -- Why: 0111–0113 created a parallel sellers.seller_leads table with its own lifecycle
 -- (NEW/CONTACTED/APPROVED/REJECTED), its own admin queue and its own portal pages. A landing-page
 -- enquiry and an app application are the same merchant at two different depths of the same funnel, so
--- they now share ONE row: a web submission creates sellers.sellers with status = INQUIRY and
--- source = 'web'; the merchant completing onboarding in the app (POST /sellers, matched on contact
--- phone/email) promotes that same row to PENDING_REVIEW with source = 'app'.
+-- they now share ONE row.
+--
+-- NOTE (superseded by 0197): the funnel no longer stops at INQUIRY. The landing page submits the full
+-- application, so a web submission is written directly as status = PENDING_REVIEW with source = 'web'
+-- and user_id NULL; INQUIRY survives only for legacy rows. Because a PENDING_REVIEW row is not
+-- "promoted" by the app any more, the merchant is identified by the canonical owner phone
+-- (+91XXXXXXXXXX) and GET /sellers/me claims the unclaimed row on sign-in (user_id + otp_verified,
+-- audited SELLER_CLAIM). See docs/architecture/db-schema.md §12 sellers.
 --
 -- Additive except the drop of the superseded lead table (its rows become INQUIRY seller rows first,
 -- so no enquiry is lost).

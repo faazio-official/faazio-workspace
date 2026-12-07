@@ -75,7 +75,8 @@ vendor drill-in, whose inventory is served by the gateway
 map). The local `catalogIndex`/`getCatalogEntriesByStore` mirror is the offline fallback. The vendor
 drill-in's **"Discounted Products" rail** lists the vendor's own on-offer products (authored MRP or
 an active festival opt-in) and is **unlabelled** — it is organic merchandising, not paid placement
-(only genuinely sponsored surfaces carry the shared 'AD' pill via `showAdLabel`). The **"All
+(no card carries an 'AD' pill since the `AdLabelBadge` primitive and its `showAdLabel` plumbing were
+retired; sponsored billing/tracking is unchanged). The **"All
 Products"** grid below is a
 viewable `FlatList`, so its cards emit passive `view` impressions (deduped per session by
 `trackProductView`), the same as the Mart feed rails and search grid. The vendor header **trust
@@ -144,8 +145,12 @@ name on **two lines** and suppresses both the product rating and the badge/tag l
 Seller", "40% OFF", the green "Lowest price in 30 days" note): `MartProductCard` defaults to
 `nameLines={2}`, `showRating={false}`, `showBadge={false}`, the Mart home rails (`MartDealCard`)
 carry only image/name/price, the Mart search row (`SearchMartProductCard`) passes `nameLines={2}`,
-and the PDP "Recommended" grid hides ratings/badges for Mart rows (Pharma rows keep them). The
-required **AD disclosure pill on paid placements is not a product label and stays**. "View All"
+and the PDP "Recommended" grid hides ratings/badges for Mart rows (Pharma rows keep them). Paid
+placements carry **no `Ad`/`Sponsored` pill** either (the visual label was removed from every
+Mart/Food card); sponsored billing and analytics (`useSponsoredAds`, `reportClick`, `onItemView`)
+are unchanged. When an item has an MRP above its selling price, every Mart/Food card stacks the
+struck-through MRP **above** the selling price (no `% off` pill); with no MRP only the selling
+price renders. "View All"
 opens `DealsLanding`: the `martEssentials` mode now mirrors the dense Mart grid (**4-up**, square
 images, 2-line names, no rating/badge, card-level add/stepper), while `martDeals` keeps
 its 2-up shopping grid with the add/stepper control. Store/vendor ratings (vendor header,
@@ -208,9 +213,9 @@ container card. Each carousel item is a white
 `BrandCampaignCard` (`features/home/cards/BrandCampaignCard.tsx`) — a bold **vendor-name title**
 with a "View all →" action, a computed **"Up to X% off"** discount label below (derived from the
 campaign products' max discount — no `offerTag`/EMI text), and a 3-product row of bigger minimal ad
-cards (`features/home/cards/AdProductCard.tsx`: a large **square** image with an `AdLabelBadge`
-'AD' pill bottom-right, a bigger 2-line title, slashed grey MRP + bold black price — no
-plus/badge/rating; laid out flexibly to fill the row). Carousels auto-play every ~4.5s (pattern lifted from `AdBannerSection`) with
+cards (`features/home/cards/AdProductCard.tsx`: a large **square** image, a bigger 2-line title,
+and a stacked price block — struck grey MRP above the bold price, MRP line only when one exists —
+no ad label/plus/badge/rating; laid out flexibly to fill the row). Carousels auto-play every ~4.5s (pattern lifted from `AdBannerSection`) with
 paging dots, manually swipeable; timers clear on unmount and re-anchor on `width`. The campaign
 defs are now **server-owned (W50)**: the super-admin SDUI editor publishes the ID-only
 `{id,storeId,productIds,carousel}` list on the `hotBrandDeals.campaigns[]` leaf, `HomeView` threads
@@ -253,8 +258,8 @@ unit (left) + **Add** (right) under the image, price below, name last.
 `sponsoredRail`, titled "Sponsored picks", placed after `dealsOfDay`): a **paid, separately-labelled**
 rail fed by the ad-server (`GatewayClient.getSponsoredProducts('HOME_TOP')` → `getLiveAds` +
 `getProductsByIds` catalog join) — deliberately not the editorial `BrandCampaignsSection`, so paid and
-organic never share a ranked shelf. Renders a horizontal `UniversalFeedCard variant="rail"` with the
-shared `showAdLabel` AD pill and the shared Add button; the header is a plain title (the old leading dot
+organic never share a ranked shelf. Renders a horizontal `UniversalFeedCard variant="rail"` with
+the shared Add button (no ad label — `AdLabelBadge` was retired); the header is a plain title (the old leading dot
 and "Why sponsored?" info sheet were removed on 2026-11-29). Fill-rate
 contract: no LIVE rows, offline, or error → renders `null` (the feed collapses seamlessly), never an
 empty shelf. Editorial `hotBrandDeals` is served from the SDUI doc (`campaigns[]`, W50) with the
@@ -1990,8 +1995,9 @@ cart pill are unchanged.
 The **"Recommended & Offers"** rail/page shows only dishes actually on offer — an authored
 `SpecialDish.mrp` above the selling price (`getOfferDishes` in `features/food/utils/menu.ts`, shared by
 `RestaurantProfileScreen` and `RestaurantOffersScreen`) — and the rail is hidden when there is nothing
-on offer. Organic dishes no longer appear under the offers title and no longer carry the misleading
-`AdLabelBadge` (the rail is unpaid; the `RestaurantOffersScreen` "View All" page never had a pill).
+on offer. Organic dishes no longer appear under the offers title and no longer carry a misleading 'AD' pill
+(the rail is unpaid; the `RestaurantOffersScreen` "View All" page never had one, and the
+`AdLabelBadge` primitive was afterwards deleted outright).
 The profile offer slot shows the **authoritative live Food coupon** (`useBestCoupon('FOOD')` →
 `GET /coupons?app=FOOD`, strict) as `CODE · value/min-order`; tapping opens the restaurant-scoped cart
 with the code **pre-loaded** (`Cart` route param `couponCode` → `CartView` auto-applies once the coupon
@@ -2063,8 +2069,9 @@ stay direct everywhere. Food home promo/Top-of-Week add buttons were already dir
 
 The **RestaurantProfile "Recommended & Offers" rail** (`features/food/screens/RestaurantProfileScreen.tsx`)
 is **organic (unpaid)**: it lists only the venue's MRP-struck dishes (`getOfferDishes`) and carries
-**no** `AdLabelBadge` — the old 'AD' pill on every own dish was a false disclosure and was removed
-(W45). The "View All" page (`RestaurantOffersScreen`) shares `getOfferDishes` and is likewise
+**no** ad pill — the old 'AD' pill on every own dish was a false disclosure and was removed
+(W45), and the `AdLabelBadge` primitive itself was later deleted. The "View All" page
+(`RestaurantOffersScreen`) shares `getOfferDishes` and is likewise
 unlabelled, so the rail and page can't disagree.
 
 ## Restaurant-isolated cart (one cart, scoped by ownership)

@@ -829,7 +829,7 @@ export default function CartView({
         );
       } catch (err) {
         const message = err instanceof GatewayHttpError
-          ? checkoutErrorMessage(err.status, err.code)
+          ? checkoutErrorMessage(err.status, err.code, err.message, err.details?.itemName)
           : 'You appear to be offline. Check your connection and try again.';
         setPaymentError(message);
       } finally {

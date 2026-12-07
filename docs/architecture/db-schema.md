@@ -4016,3 +4016,50 @@ receipt/tax audit. `0193_seller_drain_and_purge.sql` does that in two phases:
   ads, media rows, KYC document requests, portal users/sessions, the seller row itself, then the
   owner's `checkout.users` row is reset to a plain customer.
 - Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.
+
+### 12.58 Seller phone identity — one merchant, one live application (migration `0197`)
+
+**Authority:** `monolith-breakdown.md` §1 (sellers row), `server-gateway-plan.md` §sellers,
+`user-interaction-workflow/seller/onboarding/seller-web-intake.md`.
+
+A landing-page application is written with `sellers.sellers.user_id = NULL`, so before `0197` the owner
+phone was stored as typed (`9876543210`, `+91 98765 43210`, `098765-43210`) and the same merchant could
+file the same application twice, or file it once and never find it again after installing the app.
+`0197_seller_phone_identity.sql` makes the number the merchant identity:
+
+- **Canonical value.** Every row's `sellers.sellers.phone` is rewritten to `+91XXXXXXXXXX` for a valid
+  10-digit Indian national number; anything else keeps only its digits. The gateway now writes the
+  same shape — `normalizeIndianPhone` (`server/gateway/internal/sellers/shared.go`) is applied on every
+  seller write path (app, landing page, admin edit, shop add), so a value outside that rule cannot be
+  stored by the server.
+- **One active application per number.** Partial unique index `sellers_phone_active_uniq` on
+  `right(phone, 10)` where `phone is not null and length(phone) >= 10` and
+  `status not in ('REJECTED', 'PENDING_DELETION')`. It keys on the trailing ten characters rather than
+  a normalising expression because `regexp_replace` is not `IMMUTABLE` and cannot appear in an index
+  (only running this on a real Postgres surfaced that); after the canonicalisation pass every value is
+  either `+91XXXXXXXXXX` or digits-only, so the trailing ten are the number the gateway matches on.
+  A rejected or parked merchant may keep a row; a live one cannot be duplicated.
+- **Dedupe before the index.** The migration first collapses existing collisions among non-`REJECTED`,
+  non-`PENDING_DELETION` rows, keeping the row furthest through review (`ACTIVE` > `SUSPENDED` >
+  `PENDING_REVIEW`, then most recently updated) and clearing `phone` on the losers, so the index
+  applies on an existing database instead of aborting. The loser row, its shops, KYC rows and audit
+  trail stay; the merchant is reached through the survivor.
+- **Claim by phone.** `GET /sellers/me` (and the document-request routes) first try
+  `user_id`; with no row, `Repo.ClaimByPhone` binds an application whose normalised phone equals the
+  **verified** phone on the caller's Firebase token, and only when its `user_id IS NULL` (guarded in the
+  `UPDATE`, so a second account can never take over a bound application). The claim sets
+  `user_id`, `otp_verified = true` and `otp_verified_at`, and is audited as `SELLER_CLAIM`. A
+  `PENDING_DELETION` row is never claimed.
+- **Duplicate guard.** `POST /sellers` and `POST /public/sellers` both call
+  `Repo.FindActiveByPhoneOrEmail`; a matching `PENDING_REVIEW` / `ACTIVE` / `SUSPENDED` row answers
+  `409 application_already_exists` with `{status, businessName, maskedPhone}` and writes nothing. A
+  `REJECTED` row is not blocked — the resubmission promotes it back to `PENDING_REVIEW` in place. The
+  email uniqueness check (`contact_email`) is unchanged and runs independently of the phone index.
+- **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
+  persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
+  the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the
+  row has no account yet (audited `SELLER_DOC_REQUEST_UNCLAIMED`, with the masked phone and `source`).
+  A queued request is shown the moment the merchant signs in with that phone and the row is claimed.
+- Note: `otp_verified` is NULL for a web submission and `true` after a claim; there is no separate
+  phone-verification table.
+- Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.

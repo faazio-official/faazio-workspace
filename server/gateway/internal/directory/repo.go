@@ -408,6 +408,9 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		// The venue window travels with the card so the SDUI rail can re-evaluate the flag when the
+		// five-minute cached feed is served.
+		d.OpenTime, d.CloseTime = openTime, closeTime
 		d.Price = price / 100
 		if mrp != nil && *mrp > price {
 			orig := *mrp / 100

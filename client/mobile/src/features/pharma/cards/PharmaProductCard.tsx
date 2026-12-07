@@ -16,7 +16,6 @@ interface Props {
   onFavorite?: () => void;
   variant?: Extract<CardVariant, 'grid2' | 'rail' | 'stack' | 'tile' | 'detail-row' | 'flash'>;
   roundedImageBottom?: boolean;
-  showAdLabel?: boolean;
   showDescription?: boolean;
   originalPrice?: number;
   width?: number;
@@ -33,7 +32,6 @@ interface Props {
 const PharmaProductCard = memo(function PharmaProductCard({
   variant = 'grid2',
   roundedImageBottom = true,
-  showAdLabel = false,
   showDescription = false,
   imageAspect = 1,
   showHeart = true,
@@ -48,7 +46,6 @@ const PharmaProductCard = memo(function PharmaProductCard({
        variant={variant}
        showHeart={showHeart}
        roundedImageBottom={roundedImageBottom}
-       showAdLabel={showAdLabel}
        showDescription={showDescription}
        imageAspect={imageAspect}
        priceLabel="Price on prescription"

@@ -106,8 +106,41 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusConflict, "seller_deleting", "this seller is no longer available")
 			return
 		}
+		if errors.Is(err, ErrItemUnavailable) {
+			httpx.FailDetails(w, http.StatusConflict, "item_unavailable",
+				unavailableMessage(err), unavailableDetails(err))
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "cart_unavailable", "cart unavailable")
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// unavailableMessage writes copy that stands on its own: which line closed and when it reopens.
+func unavailableMessage(err error) string {
+	var win *ItemWindowError
+	if !errors.As(err, &win) || win.Name == "" {
+		return "this item is not available right now"
+	}
+	if win.NextAt == "" {
+		return win.Name + " is not available right now"
+	}
+	return win.Name + " is not available right now — available " + win.NextAt
+}
+
+// unavailableDetails is the same information in machine form, for client copy.
+func unavailableDetails(err error) map[string]string {
+	var win *ItemWindowError
+	if !errors.As(err, &win) {
+		return nil
+	}
+	out := map[string]string{"productId": win.ProductID}
+	if win.Name != "" {
+		out["itemName"] = win.Name
+	}
+	if win.NextAt != "" {
+		out["nextAvailableAt"] = win.NextAt
+	}
+	return out
 }

@@ -85,6 +85,12 @@ export interface ProductVariant {
   unit?: string;
   available: boolean;
   order: number;
+  /**
+   * This pack's own IST selling window (0195), evaluated by the gateway on the read. `false` means the
+   * pack is outside its window even if a sibling is open; `nextAvailableAt` names the next opening.
+   */
+  isAvailableNow?: boolean;
+  nextAvailableAt?: string;
 }
 
 export interface MartProduct extends Product {
@@ -420,6 +426,14 @@ export interface SpecialDish {
   cuisine?: string;
   rating?: number;
   deliveryTime?: string;
+  /**
+   * Server-computed IST selling window for the dish (0195). `false` means the dish is outside every
+   * window right now and `nextAvailableAt` names the next opening ("Today, 4:00 PM"). Absent = the
+   * dish inherits its venue's open/close window.
+   */
+  availabilitySlots?: AvailabilitySlot[];
+  isAvailableNow?: boolean;
+  nextAvailableAt?: string;
 }
 
 /** Top-of-week dish rail entry (owner: features/food). */

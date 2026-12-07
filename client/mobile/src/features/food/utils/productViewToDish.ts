@@ -1,6 +1,7 @@
 import type { ProductView } from '@/services/api/GatewayClient';
 import { getProductById } from '@data/catalog/products';
 import type { SpecialDish } from '../types';
+import { availabilityFields } from '@/lib/availability';
 
 /**
  * Map a server catalog/FTS row (app=FOOD) onto the Food dish card shape. The catalog projection
@@ -35,5 +36,6 @@ export function productViewToDish(p: ProductView): SpecialDish {
     description: p.desc,
     cuisine: p.category,
     rating: p.rating,
+    ...availabilityFields(p),
   };
 }

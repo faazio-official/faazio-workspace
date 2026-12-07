@@ -17,7 +17,6 @@ interface UniversalFeedCardProps {
   onFavorite?: () => void;
   variant?: Extract<CardVariant, 'grid2' | 'rail' | 'stack' | 'tile' | 'detail-row' | 'flash'>;
   roundedImageBottom?: boolean;
-  showAdLabel?: boolean;
   showDescription?: boolean;
   originalPrice?: number;
   width?: number;

@@ -23,8 +23,12 @@
    types (GSTIN / PAN / BANK_PROOF / SHOP_LICENSE / PASSBOOK / FSSAI) are listed as **cards** under
    "Request a missing document" — no dropdown and no admin-side upload. A request writes a `PENDING`
    `sellers.document_requests` row (one per seller+docType, so repeat taps refresh rather than
-   duplicate) and notifies the applicant (`SELLER_DOC_REQUEST`, with `screen=SellWithUs` in the push
-   data). While a request is open the row/card shows **Requested**.
+   duplicate). Delivery depends on whether the merchant has an account: a seller who owns one is
+   pushed (`SELLER_DOC_REQUEST`, with `screen=SellWithUs`); a landing-page application has `user_id`
+   NULL (`0197`), so the request is persisted and audited as `SELLER_DOC_REQUEST_UNCLAIMED` and the
+   response reports `documentRequestDelivery: "queued_unclaimed"` — the portal toast then says the
+   request appears as soon as the seller signs in with their phone, instead of implying it was
+   delivered. While a request is open the row/card shows **Requested**.
 6. **Applicant fulfils from the app:** tapping the push or the in-app notification routes the customer
    to the **Sell with us** screen (the push handler and `NotificationsScreen` both send
    `SELLER_DOC_REQUEST` to `SellWithUs`). That screen reads `GET /sellers/me/document-requests` and

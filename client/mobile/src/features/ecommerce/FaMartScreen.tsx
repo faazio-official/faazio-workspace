@@ -341,7 +341,6 @@ export function FaMartScreen({
             width={grid.itemWidth}
             variant="grid2"
             imageAspect={1}
-            showAdLabel
             quantity={h.quantity}
             isAdded={h.isAdded}
             onPress={h.onPress}

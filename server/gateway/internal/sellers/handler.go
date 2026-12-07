@@ -354,8 +354,40 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // me returns the authenticated shopper's latest seller application, or 404 when none exists.
+// callerSeller resolves the application that belongs to the authenticated caller. When the account
+// has none, it claims a submission that was filed without an account — a landing-page ("sell with
+// us") application is written with user_id NULL, so the verified phone on the token is the only thing
+// that identifies it (0197). The claim binds user_id + otp_verified, writes a SELLER_CLAIM audit entry
+// and returns the row, so the app immediately shows "Registration under review" (or "Rejected") and
+// loads the document requests Super Admin queued while the row was unclaimed.
+func (h *Handler) callerSeller(r *http.Request) (Seller, bool, error) {
+	ctx := r.Context()
+	userID := auth.UserID(ctx)
+	s, ok, err := h.repo.GetByUserID(ctx, userID)
+	if err != nil || ok {
+		return s, ok, err
+	}
+	phone := strings.TrimSpace(auth.Phone(ctx))
+	if userID == "" || phone == "" {
+		return Seller{}, false, nil
+	}
+	claimed, claimedOK, cerr := h.repo.ClaimByPhone(ctx, userID, phone)
+	if cerr != nil {
+		return Seller{}, false, cerr
+	}
+	if !claimedOK {
+		return Seller{}, false, nil
+	}
+	h.log(r, "SELLER_CLAIM", claimed.SellerID, nil, map[string]string{
+		"status": claimed.Status,
+		"source": claimed.Source,
+		"phone":  maskPhone(claimed.ContactPhone),
+	})
+	return claimed, true, nil
+}
+
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
-	s, ok, err := h.repo.GetByUserID(r.Context(), auth.UserID(r.Context()))
+	s, ok, err := h.callerSeller(r)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
 		return
@@ -521,6 +553,13 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 	req.GSTIN = strings.ToUpper(strings.TrimSpace(req.GSTIN))
 	req.PAN = strings.ToUpper(strings.TrimSpace(req.PAN))
 	req.ContactEmail = strings.TrimSpace(req.ContactEmail)
+	// The owner phone is the merchant identity across the landing page, the app token and the phone
+	// lookups (0197): write one canonical form (+91XXXXXXXXXX) so a "+91 98765 43210" submission and a
+	// later "9876543210" sign-in are the same merchant. An unparseable number is rejected by the
+	// per-source phone validation below.
+	if normalized := normalizeIndianPhone(req.ContactPhone); normalized != "" {
+		req.ContactPhone = normalized
+	}
 	req.Source = strings.TrimSpace(req.Source)
 	if public {
 		req.Source = "web"
@@ -771,6 +810,35 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 	if !tierOK {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_contract_tier", "select a valid contract tier")
 		return
+	}
+	// One merchant, one live application (0197). A second submission for a number or email that is
+	// already PENDING_REVIEW / ACTIVE / SUSPENDED is the same merchant, not a new one: answer with the
+	// application they already hold so the owner is told where to look (the app, with their phone) and
+	// the reviewer never sees the same merchant twice. A REJECTED row is not blocked — CreateExtended
+	// promotes it back to PENDING_REVIEW in place, with the newly claimed KYC and shop media.
+	if !addShopOnly {
+		existingApp, found, ferr := h.repo.FindActiveByPhoneOrEmail(r.Context(), req.ContactPhone, req.ContactEmail)
+		if ferr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+			return
+		}
+		if found && (public || existingApp.UserID != accountID) {
+			h.log(r, "SELLER_APPLICATION_EXISTS", existingApp.SellerID, nil, map[string]string{
+				"status": existingApp.Status,
+				"source": req.Source,
+			})
+			httpx.JSON(w, http.StatusConflict, map[string]any{
+				"error": map[string]string{
+					"code":    "application_already_exists",
+					"message": "a seller application for this phone number or email already exists",
+				},
+				"code":         "application_already_exists",
+				"status":       existingApp.Status,
+				"businessName": existingApp.BusinessName,
+				"maskedPhone":  maskPhone(existingApp.Phone),
+			})
+			return
+		}
 	}
 	// Account-level bank + passbook are re-submitted only with a first application; an added shop rides
 	// on the reviewed account (it is written before these values are ever used).
@@ -2287,10 +2355,21 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log(r, "DOCUMENT_REQUEST", s.SellerID, nil, map[string]string{"docType": docType})
-	// Tell the applicant in-app if we can reach them; the request itself is the source of truth.
-	if h.notifier != nil {
-		if userID, uerr := h.repo.UserID(r.Context(), s.SellerID); uerr == nil && userID != "" {
-			_ = h.notifier.Enqueue(r.Context(), userID, "SELLER_DOC_REQUEST",
+	// The request row is the source of truth and is persisted either way. Delivery differs: a seller
+	// with an account gets an in-app push now; a landing-page submission has no user_id yet (0197), so
+	// the request waits in sellers.document_requests and the app shows it the moment the merchant signs
+	// in with their phone — GET /sellers/me claims the row (callerSeller). Record that state so Super
+	// Admin sees the queue is waiting on a sign-in rather than silently "sent".
+	delivery := "queued_unclaimed"
+	userID, uerr := h.repo.UserID(r.Context(), s.SellerID)
+	if uerr != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "document_request_failed", "could not request document")
+		return
+	}
+	if userID != "" {
+		delivery = "pushed"
+		if h.notifier != nil {
+			if err := h.notifier.Enqueue(r.Context(), userID, "SELLER_DOC_REQUEST",
 				"Faazio has requested a document",
 				"Please upload your "+documentLabel(docType)+" in Sell with us.",
 				map[string]any{
@@ -2299,17 +2378,32 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 					"docType":   docType,
 					"requestId": created.RequestID,
 					"sellerId":  s.SellerID,
-				})
+				}); err != nil {
+				delivery = "push_failed"
+			}
 		}
+	} else {
+		h.log(r, "SELLER_DOC_REQUEST_UNCLAIMED", s.SellerID, nil, map[string]string{
+			"docType":   docType,
+			"requestId": created.RequestID,
+			"phone":     maskPhone(s.ContactPhone),
+			"source":    s.Source,
+		})
 	}
 	detail, _, _ := h.repo.DetailByID(r.Context(), s.SellerID)
-	httpx.JSON(w, http.StatusCreated, detail)
+	// documentRequestDelivery tells the portal whether the merchant can already see the request
+	// ("pushed") or will see it after signing in with their phone ("queued_unclaimed").
+	httpx.JSON(w, http.StatusCreated, struct {
+		Detail
+		DocumentRequestDelivery string `json:"documentRequestDelivery"`
+		DocumentRequestPhone    string `json:"documentRequestPhone,omitempty"`
+	}{Detail: detail, DocumentRequestDelivery: delivery, DocumentRequestPhone: maskPhone(s.ContactPhone)})
 }
 
 // myDocumentRequests lists the signed-in applicant's still-open document requests. An account with no
 // application gets an empty list (not a 404) so the screen can stay simple.
 func (h *Handler) myDocumentRequests(w http.ResponseWriter, r *http.Request) {
-	s, ok, err := h.repo.GetByUserID(r.Context(), auth.UserID(r.Context()))
+	s, ok, err := h.callerSeller(r)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "document_requests_unavailable", "document requests unavailable")
 		return
@@ -2333,7 +2427,7 @@ type fulfillDocumentRequestBody struct {
 
 // fulfillDocumentRequest consumes one of the applicant's pending requests with the file they uploaded.
 func (h *Handler) fulfillDocumentRequest(w http.ResponseWriter, r *http.Request) {
-	s, ok, err := h.repo.GetByUserID(r.Context(), auth.UserID(r.Context()))
+	s, ok, err := h.callerSeller(r)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
 		return

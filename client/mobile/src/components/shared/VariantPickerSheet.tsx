@@ -7,6 +7,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { neutral } from '@/theme/brandTokens';
 import type { ProductVariant } from '@data/types';
+import { availabilityLabel } from '@/lib/availability';
 
 /** One chosen sibling SKU and how many of it the shopper wants. */
 export interface VariantSelection {
@@ -84,14 +85,23 @@ const VariantPickerSheet = memo(function VariantPickerSheet({
 
       {variants.map((variant) => {
         const quantity = quantities[variant.id] ?? 0;
+        // Stock AND window: a pack outside its own IST slots is refused by the gateway even when a
+        // sibling pack is open, so its row is disabled with the reopening time instead of a bare Add.
+        const outsideWindow = variant.isAvailableNow === false;
+        const selectable = variant.available && !outsideWindow;
         return (
           <View
             key={variant.id}
-            style={[styles.row, !variant.available && styles.rowDisabled]}
+            style={[styles.row, !selectable && styles.rowDisabled]}
           >
             <View style={styles.rowText}>
               <AppText style={styles.rowName}>{variant.label}</AppText>
               {variant.unit ? <AppText style={styles.rowUnit}>{variant.unit}</AppText> : null}
+              {outsideWindow ? (
+                <AppText style={styles.rowWindow} numberOfLines={1}>
+                  {availabilityLabel(variant.nextAvailableAt)}
+                </AppText>
+              ) : null}
             </View>
 
             <View style={styles.rowPrices}>
@@ -116,7 +126,7 @@ const VariantPickerSheet = memo(function VariantPickerSheet({
                   <AppText style={styles.stepValue}>{quantity}</AppText>
                   <TouchableOpacity
                     onPress={() => setQuantity(variant.id, quantity + 1)}
-                    disabled={!variant.available}
+                    disabled={!selectable}
                     style={styles.stepBtn}
                     hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
                     accessibilityRole="button"
@@ -128,12 +138,12 @@ const VariantPickerSheet = memo(function VariantPickerSheet({
               ) : (
                 <TouchableOpacity
                   onPress={() => setQuantity(variant.id, 1)}
-                  disabled={!variant.available}
+                  disabled={!selectable}
                   style={styles.addBtn}
                   activeOpacity={0.85}
                   hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                   accessibilityRole="button"
-                  accessibilityState={{ disabled: !variant.available }}
+                  accessibilityState={{ disabled: !selectable }}
                   accessibilityLabel={`Add ${variant.label} to cart`}
                 >
                   <AppText style={styles.addText}>Add</AppText>
@@ -196,6 +206,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, marginRight: hs(8) },
   rowName: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   rowUnit: { marginTop: vs(1), fontSize: ms(11), color: neutral.inkMuted },
+  rowWindow: { marginTop: vs(2), fontSize: ms(10.5), fontWeight: '700', color: neutral.inkMuted },
   rowPrices: { alignItems: 'flex-end', minWidth: ms(50) },
   rowPrice: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   rowStrike: {

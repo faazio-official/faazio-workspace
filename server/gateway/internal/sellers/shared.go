@@ -54,6 +54,65 @@ func validInquiryTransition(status string) bool {
 	return status == "PENDING_REVIEW" || status == "REJECTED"
 }
 
+// normalizeIndianPhone returns the canonical Indian mobile number for an owner-phone input:
+// "+91XXXXXXXXXX" for any 10-digit national number, with or without a +91 / 0 prefix, spaces, dashes
+// or brackets. It returns "" when the value cannot be a 10-digit Indian number, so callers can treat
+// that as "no phone" instead of persisting a half-typed number. Every write of sellers.sellers.phone
+// goes through it (0197), which is what makes a landing-page submission and an app login with the
+// same number compare equal.
+func normalizeIndianPhone(raw string) string {
+	digits := phoneDigits(raw)
+	switch {
+	case len(digits) == 10:
+		return "+91" + digits
+	case len(digits) == 11 && strings.HasPrefix(digits, "0"):
+		return "+91" + digits[1:]
+	case len(digits) == 12 && strings.HasPrefix(digits, "91"):
+		return "+91" + digits[2:]
+	case len(digits) == 13 && strings.HasPrefix(digits, "091"):
+		return "+91" + digits[3:]
+	default:
+		return ""
+	}
+}
+
+// phoneMatchKey is the trailing-10-digit identity the database lookups compare: the same expression as
+// the sellers_phone_active_uniq index (right(regexp_replace(phone, '\D', '', 'g'), 10)), so a lookup by
+// key can use that index. It returns "" when the value holds fewer than 10 digits.
+func phoneMatchKey(raw string) string {
+	digits := phoneDigits(raw)
+	if len(digits) < 10 {
+		return ""
+	}
+	return digits[len(digits)-10:]
+}
+
+// samePhone reports whether two phone strings identify the same Indian number.
+func samePhone(a, b string) bool {
+	ka, kb := phoneMatchKey(a), phoneMatchKey(b)
+	return ka != "" && ka == kb
+}
+
+// maskPhone renders a merchant phone for a merchant-facing message or an audit entry: "+91 98****3210".
+func maskPhone(raw string) string {
+	key := phoneMatchKey(raw)
+	if key == "" {
+		return ""
+	}
+	return "+91 " + key[:2] + "****" + key[6:]
+}
+
+// phoneDigits keeps only the decimal digits of a phone string.
+func phoneDigits(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // claimShopPhotos promotes the submitted drafts to ACTIVE and records them on the seller row. It is
 // shared by the registration and add-shop paths so both attach photos the same way.
 func claimShopPhotos(ctx context.Context, q contracts.Querier, claimer contracts.PhotoClaimer, ids []string, sellerID string) ([]string, error) {

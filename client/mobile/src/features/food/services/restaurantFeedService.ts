@@ -3,6 +3,7 @@ import type { StoreRecord } from '@data/directory/stores';
 import type { SduiSection } from '@data/home/sdui';
 import type { FoodType, FoodRestaurant } from '../types';
 import type { SpecialDish } from '@data/types';
+import { availabilityFields } from '@/lib/availability';
 
 export interface RestaurantFeed {
   specials: SpecialDish[];
@@ -48,6 +49,7 @@ function productToDish(p: ProductView): SpecialDish {
     isVeg: !/non-?veg/i.test(dietary),
     description: p.desc,
     rating: p.rating,
+    ...availabilityFields(p),
   };
 }
 
@@ -136,6 +138,7 @@ function dishCardToDish(d: DishCard): SpecialDish {
     isVeg: d.isVeg ?? true,
     description: '',
     ...(d.rating ? { rating: d.rating } : {}),
+    ...availabilityFields(d),
   };
 }
 
