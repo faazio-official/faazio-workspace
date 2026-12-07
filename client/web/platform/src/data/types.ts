@@ -381,6 +381,8 @@ export interface ProductRecord {
   attributes?: ProductAttributes;
   isVeg: boolean;
   isPrescription: boolean;
+  /** The seller's In stock / Out of stock toggle (`catalog.products.in_stock`). */
+  inStock?: boolean | undefined;
   status: ProductStatus;
   /** Admin moderation note when status is REJECTED (migration 0087). */
   reviewReason?: string | undefined;

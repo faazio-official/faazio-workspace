@@ -1819,16 +1819,23 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 	}
 	resubmitted := false
 	if e.Resubmit && (curStatus == "CHANGES_REQUESTED" || curStatus == "REJECTED" || curStatus == "DRAFT") {
-		// The seller resubmits the exact same row: status flips back into the review queue and
-		// submitted_at is stamped in the same transaction, but id / variant_group_id / review history
-		// stay put so Super Admin sees the updated listing inside the same review item. The old note
-		// is kept on the row until the next decision overwrites it — the reviewer should still see
-		// what was asked the last time.
+		// The seller resubmits the whole option group, not just the row they edited: one listing is one
+		// review item, so every live sibling sharing this variant_group_id flips back into the queue and
+		// clears its previous reviewer note in the same statement. The cascade predicate is the same one
+		// SetProductStatus uses for approve/reject, so both directions cover the same set of packs.
 		if _, err := tx.Exec(ctx, `
-			update catalog.products
+			with target as (
+			    select p.id, p.variant_group_id
+			      from catalog.products p
+			     where p.id = $1
+			)
+			update catalog.products p
 			   set status = 'PENDING_REVIEW'::product_status,
+			       review_reason = null,
 			       submitted_at = now()
-			 where id = $1`, id); err != nil {
+			  from target t
+			 where p.deleted_at is null
+			   and (p.id = t.id or (t.variant_group_id is not null and p.variant_group_id = t.variant_group_id))`, id); err != nil {
 			return SellerProduct{}, false, err
 		}
 		resubmitted = true
@@ -2045,6 +2052,61 @@ func (r *Repo) SoftDeleteProduct(ctx context.Context, id, sellerID, district, re
 		return SellerProduct{}, false, nil
 	}
 	return r.sellerProductByID(ctx, id)
+}
+
+// DeleteProductGroup soft-deletes every live option of one variant group in a single statement, so
+// removing a product removes all of its packs rather than resurrecting the leftover sibling as a
+// singleton. Scope matches SoftDeleteProduct: seller_id for a seller, strict district for a district
+// admin, neither for a super admin. The cascade predicate is the same one SetProductStatus uses.
+// Returns the number of rows moved (0 = absent, already deleted, or out of scope) and the store the
+// group belonged to, for cache purges.
+func (r *Repo) DeleteProductGroup(ctx context.Context, groupID, sellerID, district, reason string) (int, string, error) {
+	if r.pool == nil {
+		return 0, "", fmt.Errorf("catalog: database not configured")
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return 0, "", fmt.Errorf("catalog: variant group is required")
+	}
+	rows, err := r.pool.Query(ctx, `
+		with target as (
+		    select p.id, p.store_id, p.variant_group_id
+		      from catalog.products p
+		      join directory.stores st on st.id = p.store_id
+		     where p.variant_group_id = $1 and p.deleted_at is null and (
+		           ($2 <> '' and st.seller_id = $2) or
+		           ($3 <> '' and exists (
+		              select 1 from sellers.sellers se
+		               where se.seller_id = st.seller_id and se.district_code = $3)) or
+		           ($2 = '' and $3 = ''))
+		)
+		update catalog.products p
+		   set deleted_at = now(),
+		       delete_reason = $4
+		  from target t
+		 where p.deleted_at is null
+		   and p.store_id = t.store_id
+		   and (p.id = t.id or (t.variant_group_id is not null and p.variant_group_id = t.variant_group_id))
+		returning p.store_id`, groupID, sellerID, district, strings.TrimSpace(reason))
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+
+	count := 0
+	storeID := ""
+	for rows.Next() {
+		var movedStoreID string
+		if err := rows.Scan(&movedStoreID); err != nil {
+			return 0, "", err
+		}
+		storeID = movedStoreID
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", err
+	}
+	return count, storeID, nil
 }
 
 // RestoreProduct clears a soft delete so the listing returns to its previous status/lifecycle.

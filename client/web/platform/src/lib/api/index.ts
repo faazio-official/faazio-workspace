@@ -7,6 +7,7 @@ import { ApiError, remote, toCamel, writeAwaited } from "@/lib/api/http";
 import { clearLiveCache } from "@/lib/api/live";
 import { mutate as mutateSWRCache } from "swr";
 import { toast } from "sonner";
+import { groupKeyOf } from "@/lib/variants/group";
 import {
   armProactiveRefresh,
   cancelProactiveRefresh,
@@ -1057,19 +1058,41 @@ export function filterProducts(
   stores: StoreRecord[] = [],
 ): ProductRecord[] {
   const storeByProduct = new Map(stores.map((st) => [st.storeId, st]));
-  return products.filter((p) => {
+  const scoped = products.filter((p) => {
     if (filter.sellerId && p.sellerId !== filter.sellerId) return false;
     if (filter.storeId && p.storeId !== filter.storeId) return false;
     if (filter.stateCode && storeByProduct.get(p.storeId)?.stateCode !== filter.stateCode)
       return false;
     if (filter.sector && filter.sector !== "ALL" && p.sector !== filter.sector) return false;
-    if (filter.status && filter.status !== "ALL" && p.status !== filter.status) return false;
-    if (filter.query) {
-      const q = filter.query.toLowerCase();
-      if (!p.name.toLowerCase().includes(q) && !p.productId.includes(q)) return false;
-    }
     return true;
   });
+  const q = filter.query?.trim().toLowerCase() ?? "";
+  const wantsStatus = Boolean(filter.status && filter.status !== "ALL");
+  if (!q && !wantsStatus) return scoped;
+  // A match on one option keeps the whole product: a query for "250g" must keep the 500 g pack
+  // beside it, and a status hit (one pack REJECTED, its sibling still ACTIVE) must not shrink the
+  // folded card to the rows that happen to match — the console renders one aggregated status.
+  const matched = new Set(
+    scoped
+      .filter(
+        (p) =>
+          (!wantsStatus || p.status === filter.status) && (!q || productMatchesQuery(p, q)),
+      )
+      .map((p) => groupKeyOf(p)),
+  );
+  return scoped.filter((p) => matched.has(groupKeyOf(p)));
+}
+
+/** True when one option row matches the search box: name, id, or its pack label/size. */
+function productMatchesQuery(p: ProductRecord, q: string): boolean {
+  if (p.name.toLowerCase().includes(q) || p.productId.toLowerCase().includes(q)) return true;
+  if (p.variantLabel?.toLowerCase().includes(q)) return true;
+  if (p.packType?.toLowerCase().includes(q)) return true;
+  if (typeof p.netQty === "number" && p.netUnit) {
+    if (`${p.netQty}${p.netUnit}`.toLowerCase().includes(q)) return true;
+    if (`${p.netQty} ${p.netUnit}`.toLowerCase().includes(q)) return true;
+  }
+  return false;
 }
 
 export function listProducts(filter: ProductFilter = {}): ProductRecord[] {
@@ -1466,6 +1489,42 @@ export function deleteProduct(productId: string, reason: string): void {
     action: "PRODUCT_DELETE",
     entity: "catalog.products",
     entityId: productId,
+    before,
+    after: { reason },
+  });
+}
+
+/**
+ * Soft-deletes every live option of one product (DELETE /seller/products/group/{variantGroupId}).
+ * A card on the seller list is one product with N packs, so removing it must remove all of them in
+ * one gateway write — leaving a sibling behind would resurrect the product as a singleton. The
+ * optimistic removal is rolled back if the server rejects the delete.
+ */
+export async function deleteProductGroup(variantGroupId: string, reason = ""): Promise<void> {
+  const group = variantGroupId.trim();
+  if (!group) throw new Error("variant group is required");
+  const before = state().products.filter((p) => groupKeyOf(p) === group);
+  state().set((s) => ({ products: s.products.filter((p) => groupKeyOf(p) !== group) }));
+  const note = reason.trim();
+  try {
+    await writeAwaited(
+      "delete",
+      `/seller/products/group/${encodeURIComponent(group)}${
+        note ? `?reason=${encodeURIComponent(note)}` : ""
+      }`,
+    );
+  } catch (err) {
+    // A concurrent refresh may already have re-read the rows; keep one copy of each.
+    state().set((s) => {
+      const present = new Set(s.products.map((p) => p.productId));
+      return { products: [...before.filter((p) => !present.has(p.productId)), ...s.products] };
+    });
+    throw err;
+  }
+  audit({
+    action: "PRODUCT_GROUP_DELETE",
+    entity: "catalog.products",
+    entityId: group,
     before,
     after: { reason },
   });

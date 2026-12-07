@@ -59,6 +59,8 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/seller/products", h.sellerProducts)
 		g.Get("/seller/products/trash", h.sellerTrash)
 		g.Get("/seller/products/{id}", h.getSellerProduct)
+		// One product card = one variant group: the delete removes every live option at once.
+		g.Delete("/seller/products/group/{variantGroupId}", h.deleteProductGroup)
 		g.Delete("/seller/products/{id}", h.deleteProduct)
 		g.Delete("/seller/products/{id}/permanent", h.permanentDeleteProduct)
 		g.Post("/seller/products/{id}/restore", h.restoreProduct)
@@ -435,6 +437,46 @@ func (h *Handler) deleteProduct(w http.ResponseWriter, r *http.Request) {
 	h.purgeNearbyProductTiles(r, p.StoreID)
 	h.log(r, "PRODUCT_DELETE", id, map[string]any{"reason": reason})
 	httpx.JSON(w, http.StatusOK, p)
+}
+
+// deleteProductGroup soft-deletes every live option of one product
+// (DELETE /seller/products/group/{variantGroupId}?reason=...). A seller list card is one product with
+// N packs, so deleting it must move the whole variant_group_id to the trash — leaving a sibling live
+// would resurrect the listing as a singleton. Scope is identical to deleteProduct.
+func (h *Handler) deleteProductGroup(w http.ResponseWriter, r *http.Request) {
+	groupID := chi.URLParam(r, "variantGroupId")
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	if len(reason) > 500 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "delete reason is too long")
+		return
+	}
+	sellerID, district, scopeOK := managementScope(r)
+	if !scopeOK {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+		return
+	}
+	count, storeID, err := h.repo.DeleteProductGroup(r.Context(), groupID, sellerID, district, reason)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return
+	}
+	if count == 0 {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product group not found")
+		return
+	}
+	// The group's option rows are soft deleted, not removed, so the id list still resolves and every
+	// cached detail read (each embeds its siblings) is dropped.
+	if ids, err := h.repo.VariantGroupIDs(r.Context(), groupID); err == nil {
+		for _, id := range ids {
+			h.cache.Del(r.Context(), cache.Product(id), cache.Stock(id))
+		}
+	}
+	if storeID != "" {
+		h.cache.Del(r.Context(), cache.StoreProducts(storeID))
+	}
+	h.purgeNearbyProductTiles(r, storeID)
+	h.log(r, "PRODUCT_GROUP_DELETE", groupID, map[string]any{"options": count, "reason": reason})
+	httpx.JSON(w, http.StatusOK, map[string]any{"deleted": count, "storeId": storeID})
 }
 
 // sellerTrash lists the caller-scoped soft-deleted listings (GET /seller/products/trash). It runs the

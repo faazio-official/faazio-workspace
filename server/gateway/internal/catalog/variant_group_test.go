@@ -36,7 +36,7 @@ func seedStore(t *testing.T, store, seller string) {
 func gheeOption(label string, price int64) ProductOption {
 	qty := map[string]float64{"250 g": 250, "500 g": 500}[label]
 	return ProductOption{
-		PackType:     "PACK",
+		PackType:     "PACKET",
 		NetQty:       &qty,
 		NetUnit:      "g",
 		VariantLabel: label,
@@ -272,7 +272,7 @@ func TestSingleOptionCreateAssignsGroup(t *testing.T) {
 	second := gheeOption("500 g", 480)
 	if _, _, err := repo.UpdateProduct(ctx, p.ID, seller, "", ProductEdit{
 		Options: &[]ProductOption{
-			{PackType: "PACK", NetQty: ptrFloat(250), NetUnit: "g", VariantLabel: "250 g", Price: 245},
+			{ID: p.ID, PackType: "PACKET", NetQty: ptrFloat(250), NetUnit: "g", VariantLabel: "250 g", Price: 245},
 			second,
 		},
 	}); err != nil {
@@ -287,6 +287,81 @@ func TestSingleOptionCreateAssignsGroup(t *testing.T) {
 	}
 	if sameGroup != 2 {
 		t.Fatalf("group members = %d, want 2", sameGroup)
+	}
+}
+
+// TestGroupResubmitAndDeleteCascade covers the two group-wide lifecycle writes behind the seller
+// Products list: a resubmission flips every live sibling back into the review queue (clearing the old
+// reviewer note), and a product delete moves the whole variant_group_id to the trash at once.
+func TestGroupResubmitAndDeleteCascade(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	seller := "sel-rg-" + manageID("")
+	store := "store-rg-" + manageID("")
+	otherSeller := "sel-rg-other-" + manageID("")
+	otherStore := "store-rg-other-" + manageID("")
+	seedStore(t, store, seller)
+	seedStore(t, otherStore, otherSeller)
+
+	created, ok, err := repo.CreateProduct(ctx, seller, "", ProductCreateInput{
+		StoreID: store, Name: "Ghee", Category: "Oil & Ghee", Desc: "Cow ghee",
+		Price: 245, Unit: "250 g",
+		Options: []ProductOption{gheeOption("250 g", 245), gheeOption("500 g", 480)},
+	})
+	if err != nil || !ok {
+		t.Fatalf("create: ok=%v err=%v", ok, err)
+	}
+	var first, second string
+	if err := pool.QueryRow(ctx, `
+		select (array_agg(id order by variant_order, id))[1], (array_agg(id order by variant_order, id))[2]
+		  from catalog.products where variant_group_id = $1 and deleted_at is null`,
+		created.VariantGroupID).Scan(&first, &second); err != nil {
+		t.Fatalf("read option ids: %v", err)
+	}
+
+	// Reviewer asks for changes on the group (status + note land on both packs).
+	if _, moved, err := repo.SetProductStatus(ctx, first, "", "", "CHANGES_REQUESTED", "Add FSSAI number"); err != nil || moved != 2 {
+		t.Fatalf("request changes: moved=%d err=%v (want 2)", moved, err)
+	}
+
+	// The seller fixes one pack and resubmits: both packs return to the queue and the old note clears.
+	if _, found, err := repo.UpdateProduct(ctx, first, seller, "", ProductEdit{Resubmit: true}); err != nil || !found {
+		t.Fatalf("resubmit: found=%v err=%v", found, err)
+	}
+	var pending, staleNote int
+	if err := pool.QueryRow(ctx, `
+		select count(*) filter (where status = 'PENDING_REVIEW' and submitted_at is not null),
+		       count(*) filter (where review_reason is not null)
+		  from catalog.products
+		 where variant_group_id = $1 and deleted_at is null`, created.VariantGroupID).Scan(&pending, &staleNote); err != nil {
+		t.Fatalf("read resubmitted group: %v", err)
+	}
+	if pending != 2 || staleNote != 0 {
+		t.Fatalf("after resubmit: pending=%d stale_notes=%d, want 2/0", pending, staleNote)
+	}
+
+	// Another seller cannot delete the group by id; the owner's delete moves every option to trash.
+	if moved, _, err := repo.DeleteProductGroup(ctx, created.VariantGroupID, otherSeller, "", "nope"); err != nil || moved != 0 {
+		t.Fatalf("foreign group delete: moved=%d err=%v (want 0)", moved, err)
+	}
+	moved, storeID, err := repo.DeleteProductGroup(ctx, created.VariantGroupID, seller, "", "Discontinued")
+	if err != nil || moved != 2 || storeID != store {
+		t.Fatalf("group delete: moved=%d store=%q err=%v (want 2, %q)", moved, storeID, err, store)
+	}
+	var deleted int
+	if err := pool.QueryRow(ctx, `
+		select count(*) from catalog.products
+		 where variant_group_id = $1 and deleted_at is not null and delete_reason = 'Discontinued'`,
+		created.VariantGroupID).Scan(&deleted); err != nil {
+		t.Fatalf("count deleted: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("deleted options = %d, want 2", deleted)
+	}
+	if again, _, err := repo.DeleteProductGroup(ctx, created.VariantGroupID, seller, "", ""); err != nil || again != 0 {
+		t.Fatalf("second delete: moved=%d err=%v (want 0)", again, err)
 	}
 }
 

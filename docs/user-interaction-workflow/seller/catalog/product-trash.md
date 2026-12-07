@@ -19,11 +19,16 @@
 
 ## Delete (soft delete)
 
-1. Delete opens a confirm sheet and calls `DELETE /seller/products/{id}?reason=…`.
-2. The gateway sets `catalog.products.deleted_at = now()` and `delete_reason`, and purges the
-   product's cache keys + geo tiles. The row leaves every shopper read (`deleted_at is null`) and
-   the seller's active list immediately.
-3. It remains restorable from the trash for **7 days**. After that
+1. Delete opens a confirm sheet (optional reason) on the product card.
+2. A product with several options (one `variant_group_id`) calls
+   `DELETE /seller/products/group/{variantGroupId}?reason=…`, which soft-deletes **every** live row
+   sharing the group in one statement (scope-matched to the seller / district / super admin) and
+   purges the group's product + stock caches and the store's nearby-product tiles — a leftover pack
+   can never resurrect the listing as a singleton. A single-option product calls
+   `DELETE /seller/products/{id}?reason=…`.
+3. The gateway sets `catalog.products.deleted_at = now()` and `delete_reason`; the rows leave every
+   shopper read (`deleted_at is null`) and the seller's active list immediately.
+4. It remains restorable from the trash for **7 days**. After that
    `catalog.purge_deleted_products` (pg_cron hourly, or the gateway sweep run on each trash read)
    permanently removes the product and its `inventory.stock` row. Order history is preserved.
 
@@ -48,6 +53,8 @@
 
 - `PUT /seller/products/{id}` → `catalog.products` (name/description/category/isVeg/isPrescription).
 - `DELETE /seller/products/{id}` → `catalog.products.deleted_at` / `delete_reason` (`0089`).
+- `DELETE /seller/products/group/{variantGroupId}` → the same soft delete for every live row of one
+  variant group in a single write (the grouped seller card's Delete).
 - `POST /seller/products/{id}/restore` → clears the soft delete.
 - `GET /seller/products/trash` → `catalog.products where deleted_at is not null`.
 - `DELETE /seller/products/{id}/permanent` → immediate hard delete of one trashed, in-scope listing +
