@@ -237,6 +237,30 @@ When using LLMs to write code or deploy scripts, never just ask for "working cod
 - Once `explore` returns its summary, implement the full solution in one clean pass with zero
   placeholders, `TODO`s, or partial stubs.
 
+## Context Economy, Graphify & Scratchpad Rule
+
+Long audits and multi-step builds fail on context, not on ability. These four rules are mandatory for
+every agent harness (opencode, Claude Code, Cline, or any other) doing multi-file work in this repo.
+
+1. **Graphify before bulk reads.** For any dependency, caller, importer or "where is this used"
+   question, ask the knowledge graph first (`graphify def|callers|callees|importers|chain|query`,
+   capped — see "graphify" below). Open source files only for the lines a graph lookup points at.
+   Never open a large file set to discover structure a graph query already answers.
+2. **Keep `.opencode/scratchpad.md` during multi-file audits and multi-step implementations.**
+   After every batch of file reads — not at the end — append the verified facts to it as
+   `file:line` bullets: endpoint/route names, component contracts, page status
+   (PASS/BROKEN, CLEAN/RAW), edge cases, and the remaining checklist. Unverified guesses are
+   labelled as such; only facts that were actually read are written.
+3. **Compaction recovery.** If the context is compacted, truncated, or a session is resumed
+   mid-task, immediately read `.opencode/scratchpad.md` before any other file or tool call and
+   continue from its checklist. Never restart an audit from zero while the scratchpad exists.
+4. **Reset the scratchpad when the task truly ends.** Once the thread's work is complete *and*
+   verified (report delivered, checks run, no open items), empty `.opencode/scratchpad.md`. A
+   scratchpad is working memory, never a deliverable: nothing else in the repo may depend on it.
+
+`.opencode/scratchpad.md` is a working file only — never cite it as evidence in a report, never
+ship it as output, and never let it substitute for the docs listed in "Update docs by default".
+
 ## graphify
 
 This project has a local knowledge graph at `graphify-out/` (gitignored) with god nodes, community structure, and cross-file relationships. Build/refresh it from the repo root with `graphify extract . --code-only` (full, ~20s) or `graphify update .` (incremental, AST-only, no LLM/API cost). The install is `pipx install "graphifyy[mcp,sql]"` (command: `graphify`); `scripts/graphify-refresh.sh` wraps the rebuild. Scan scope is controlled by the committed `.graphifyignore`.
