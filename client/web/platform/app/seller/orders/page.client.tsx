@@ -2,17 +2,16 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ClipboardList, Clock, Receipt } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
+import { ClipboardList, Clock, Copy, Receipt } from "lucide-react";
 import { OrdersHeaderIcons, OrdersTopBar } from "@/components/sellers/shells";
 import { EmptyState, PillTabs, RadioRow, SectorBadge, Sheet } from "@/components/sellers/kit";
 import {
   acceptOrder,
   advanceOrder,
-  fetchSellerPickupQr,
+  fetchSellerPickupOtp,
   packOrder,
   rejectOrder,
-  type SellerPickupQr,
+  type SellerPickupOtp,
 } from "@/lib/api";
 import { useOrders, useSellerScope } from "@/lib/api/hooks";
 import { useSellerUi } from "@/lib/sellerUi";
@@ -33,6 +32,16 @@ const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
   PACKED: { to: "SHIPPED", label: "Handed over" },
   SHIPPED: { to: "DELIVERED", label: "Mark delivered" },
 };
+
+/** Countdown line under the pickup code; the code is dead once the expiry passes. */
+function pickupOtpRemaining(expiresAt: string, now: number): string {
+  const ms = new Date(expiresAt).getTime() - now;
+  if (!Number.isFinite(ms)) return "Read this code to the rider at pickup.";
+  if (ms <= 0) return "This code has expired. Tap the pickup icon again for a fresh one.";
+  const mins = Math.floor(ms / 60000);
+  const secs = Math.floor((ms % 60000) / 1000);
+  return `Valid for ${mins}:${String(secs).padStart(2, "0")} — share only with the rider at the counter.`;
+}
 
 /** Tab → the order statuses it shows. `PACKED` covers the accepted-awaiting-pack step too. */
 const TAB_STATUSES: Record<TabKey, OrderStatus[]> = {
@@ -56,11 +65,11 @@ function slaLeft(iso: string): string {
 function OrderCard({
   o,
   onReject,
-  onShowQr,
+  onShowOtp,
 }: {
   o: OrderRecord;
   onReject: () => void;
-  onShowQr: () => void;
+  onShowOtp: () => void;
 }) {
   const next = NEXT[o.status];
   return (
@@ -121,10 +130,10 @@ function OrderCard({
             <div className="flex items-center gap-2">
               {o.status === "PACKED" ? (
                 <button
-                  onClick={onShowQr}
+                  onClick={onShowOtp}
                   className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold"
                 >
-                  Pickup QR
+                  Pickup OTP
                 </button>
               ) : null}
               <button
@@ -152,27 +161,41 @@ function SellerOrders() {
   const orders = useOrders({ sellerId, storeId });
   const [tab, setTab] = useState<TabKey>("NEW");
   const [search, setSearch] = useState(false);
-  const [qrFor, setQrFor] = useState<OrderRecord | null>(null);
-  const [qr, setQr] = useState<SellerPickupQr | null>(null);
-  const [qrLoading, setQrLoading] = useState(false);
-  const [qrError, setQrError] = useState<string | null>(null);
+  const [otpFor, setOtpFor] = useState<OrderRecord | null>(null);
+  const [pickupOtp, setPickupOtp] = useState<SellerPickupOtp | null>(null);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [q, setQ] = useState("");
   const [rejecting, setRejecting] = useState<OrderRecord | null>(null);
   const rejectReasons = REJECT_BY_SECTOR[sector ?? "DEFAULT"] ?? REJECT_BY_SECTOR["DEFAULT"]!;
   const [reason, setReason] = useState<string>(rejectReasons[0]!);
 
-  const openPickupQr = async (order: OrderRecord) => {
-    setQrFor(order);
-    setQr(null);
-    setQrError(null);
-    setQrLoading(true);
+  const openPickupOtp = async (order: OrderRecord) => {
+    setOtpFor(order);
+    setPickupOtp(null);
+    setOtpError(null);
+    setOtpLoading(true);
     try {
-      setQr(await fetchSellerPickupQr(order.orderId));
+      setPickupOtp(await fetchSellerPickupOtp(order.orderId));
     } catch (err) {
-      setQrError(err instanceof Error ? err.message : "Could not load the pickup QR.");
+      setOtpError(err instanceof Error ? err.message : "Could not load the pickup OTP.");
     } finally {
-      setQrLoading(false);
+      setOtpLoading(false);
     }
+  };
+
+  // Live countdown on the visible code; the interval only runs while the sheet is open.
+  useEffect(() => {
+    if (otpFor === null) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [otpFor]);
+
+  const closePickupOtp = () => {
+    setOtpFor(null);
+    setPickupOtp(null);
+    setOtpError(null);
   };
 
   // The active shop can change under this page (StoreSwitcher in the header); reset the selected
@@ -202,7 +225,7 @@ function SellerOrders() {
             onSearch={() => setSearch(true)}
             onScan={() => {
               const packed = sorted.find((o) => o.status === "PACKED");
-              if (packed) void openPickupQr(packed);
+              if (packed) void openPickupOtp(packed);
               else toast.info("No packed orders ready for pickup");
             }}
           />
@@ -237,7 +260,7 @@ function SellerOrders() {
                 key={o.orderId}
                 o={o}
                 onReject={() => setRejecting(o)}
-                onShowQr={() => void openPickupQr(o)}
+                onShowOtp={() => void openPickupOtp(o)}
               />
             ))}
           </div>
@@ -314,36 +337,56 @@ function SellerOrders() {
         </div>
       </Sheet>
 
-      <Sheet
-        open={qrFor !== null}
-        onClose={() => {
-          setQrFor(null);
-          setQr(null);
-          setQrError(null);
-        }}
-        title="Pickup QR"
-      >
+      <Sheet open={otpFor !== null} onClose={closePickupOtp} title="Pickup OTP">
         <div className="pb-4">
           <p className="mb-3 text-center text-xs text-muted-foreground">
-            {qrFor ? `Order #${qrFor.orderId}` : ""} — ask the delivery partner to scan this code at
-            pickup.
+            {otpFor ? `Order #${otpFor.orderId}` : ""} — read this 4-digit code to the delivery partner
+            at pickup.
           </p>
-          {qrLoading ? (
-            <div className="mx-auto my-4 h-56 w-56 animate-pulse rounded-2xl bg-muted" />
-          ) : qr ? (
-            <div className="mx-auto my-2 flex w-fit rounded-2xl bg-white p-4">
-              <QRCodeSVG value={qr.token} size={208} level="M" marginSize={2} />
+          {otpLoading ? (
+            <div className="mx-auto my-4 flex justify-center gap-2">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="h-20 w-16 animate-pulse rounded-2xl bg-muted" />
+              ))}
             </div>
+          ) : pickupOtp ? (
+            <>
+              <div
+                className="mx-auto flex justify-center gap-2"
+                aria-label={`Pickup OTP ${pickupOtp.otp.split("").join(" ")}`}
+              >
+                {pickupOtp.otp.split("").map((digit, i) => (
+                  <span
+                    key={i}
+                    className="flex h-20 w-16 items-center justify-center rounded-2xl border border-border bg-card text-4xl font-semibold tabular-nums text-foreground"
+                  >
+                    {digit}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-4 flex items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(pickupOtp.otp)
+                      .then(() => toast.success("Pickup OTP copied"))
+                      .catch(() => toast.error("Could not copy the pickup OTP"));
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy code
+                </button>
+              </div>
+              <p className="mt-3 text-center text-[11px] text-muted-foreground">
+                {pickupOtpRemaining(pickupOtp.expiresAt, now)}
+              </p>
+            </>
           ) : (
-            <div className="mx-auto my-4 flex aspect-square w-56 items-center justify-center rounded-2xl border-2 border-dashed border-border px-4 text-center text-xs text-muted-foreground">
-              {qrError ?? "This order has no active pickup yet."}
+            <div className="mx-auto my-4 flex w-full items-center justify-center rounded-2xl border-2 border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+              {otpError ?? "This order has no active pickup yet."}
             </div>
           )}
-          {qr ? (
-            <p className="mt-2 text-center text-[11px] text-muted-foreground">
-              Expires {formatDateTime(qr.expiresAt)}
-            </p>
-          ) : null}
         </div>
       </Sheet>
 

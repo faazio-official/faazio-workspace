@@ -23,7 +23,7 @@ Flags: `--scenario` (`full-trip`, `fleet-cascade`, `stacked-orders`, `chaos-guar
 `--env-file`. Exit code is 1 on any failed check.
 
 ## Scenarios
-- **full-trip**: COD order → seller NEW→ACCEPTED→PACKED → auto-dispatch → rider accept → pickup QR
+- **full-trip**: COD order → seller NEW→ACCEPTED→PACKED → auto-dispatch → rider accept → pickup OTP
   → AT_CUSTOMER → OTP from the customer inbox → DELIVERED → payout row. The rider beats at the
   stop's own coordinates before each geofenced transition (pickup, handover).
 - **fleet-cascade**: riders staggered 250 m apart with 10 s heartbeats; nearest wins, each rejection

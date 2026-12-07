@@ -120,6 +120,28 @@ function OrderDetail() {
         </Card>
 
         <Card>
+          <p className="mb-3 text-sm font-bold">Items to pack</p>
+          {order.lineItems && order.lineItems.length > 0 ? (
+            <ul className="space-y-1.5 text-sm">
+              {order.lineItems.map((line, i) => (
+                <li key={`${line.name}-${line.variant ?? ""}-${i}`} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">
+                    {line.name}
+                    {line.variant ? ` · ${line.variant}` : ""}
+                  </span>
+                  <span className="num shrink-0 text-xs text-muted-foreground">× {line.qty}</span>
+                  <span className="num shrink-0 text-xs">{formatINR(line.unitPrice * 100)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Line items appear once the order is fetched from the server.
+            </p>
+          )}
+        </Card>
+
+        <Card>
           <p className="mb-3 text-sm font-bold">Timeline</p>
           <ol className="space-y-3">
             {FLOW.map((stage, index) => (

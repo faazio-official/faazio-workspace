@@ -320,6 +320,18 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 		  and p.status = 'ACTIVE'
 		  and p.deleted_at is null
 		  and exists (select 1 from directory.stores d where d.id = p.store_id and d.is_live)
+		  -- One card per product: a multi-pack listing shows its primary pack (lowest variant_order)
+		  -- and carries the rest in variants[] for the "Choose an option" sheet. Filtering in SQL
+		  -- rather than collapsing the page keeps the keyset cursor exact across pages.
+		  and (p.variant_group_id is null or p.id = (
+		        select v.id
+		          from catalog.products v
+		         where v.variant_group_id = p.variant_group_id
+		           and v.store_id = p.store_id
+		           and v.deleted_at is null
+		           and v.status = 'ACTIVE'
+		         order by coalesce(v.variant_order, 0) asc, v.id asc
+		         limit 1))
 		  and (not $2::bool or p.rating < $3::float8 or (p.rating = $3::float8 and p.id > $4))
 		order by p.rating desc, p.id asc
 		limit $5`, storeID, hasCursor, cursorRating, cursorID, limit)
@@ -327,7 +339,12 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProducts(rows, r.cdnBase)
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	// Safety net for a legacy group whose rows slipped through the primary-pack filter.
+	return contracts.CollapseVariants(products), nil
 }
 
 // Search runs the Postgres FTS query (tsvector + pg_trgm), optionally app- and district-scoped.
@@ -349,11 +366,14 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 		rows pgx.Rows
 		err  error
 	)
+	// Multi-pack siblings collapse to one card (primary pack) instead of repeating the product per size,
+	// so the read over-fetches and cuts back to limit — same rule as BrowseByCategory and Nearby.
+	fetch := limit * 3
 	if q == "" {
 		rows, err = r.pool.Query(ctx, productListSelect+
 			` where p.deleted_at is null and p.status = 'ACTIVE' and ($1 = '' or p.app::text = $1)
 			    and ($3 = '' or d.district_code = $3)
-			  order by p.created_at desc, p.id desc limit $2`, app, limit, district)
+			  order by p.created_at desc, p.id desc limit $2`, app, fetch, district)
 	} else {
 		// FTS only: the pg_trgm `%` fallback was dropped with products_name_trgm_idx (0005) so the
 		// planner stays on products_search_vec_idx instead of seq-scanning the OR.
@@ -365,13 +385,21 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 			  and ($4 = '' or d.district_code = $4)
 			order by ts_rank(p.search_vec, websearch_to_tsquery('simple', catalog.immutable_unaccent($1))) desc,
 			         p.rating desc
-			limit $3`, q, app, limit, district)
+			limit $3`, q, app, fetch, district)
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProducts(rows, r.cdnBase)
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	products = contracts.CollapseVariants(products)
+	if len(products) > limit {
+		products = products[:limit]
+	}
+	return products, nil
 }
 
 // BrowseByCategory is the id-based category drill-in behind `?category_id=` / `?subcategory_id=`
@@ -949,40 +977,146 @@ func (r *Repo) SellerProducts(ctx context.Context, sellerID, district, status st
 // SetProductStatus transitions a product's status. The write is scoped to the caller's seller_id or
 // district (strict). Passing neither is the super-admin all-products case. reason is the admin's
 // moderation note; it is stored only for REJECTED and cleared on any other transition.
-func (r *Repo) SetProductStatus(ctx context.Context, id, sellerID, district, status, reason string) (SellerProduct, bool, error) {
+// SetProductStatus records the review decision and moves the whole product with it: every live option
+// sharing the target row's variant_group_id moves to `status` in the same transaction, so approving a
+// 3-pack submission can never leave two packs behind in PENDING_REVIEW (which would also hide them from
+// the "Choose an option" sheet, since siblings are read ACTIVE-only). The returned count is the number
+// of option rows moved — 0 means the id does not exist in the caller's scope.
+func (r *Repo) SetProductStatus(ctx context.Context, id, sellerID, district, status, reason string) (SellerProduct, int, error) {
 	if r.pool == nil {
-		return SellerProduct{}, false, fmt.Errorf("catalog: database not configured")
+		return SellerProduct{}, 0, fmt.Errorf("catalog: database not configured")
 	}
-	var (
-		p         SellerProduct
-		updatedAt time.Time
-	)
-	err := r.pool.QueryRow(ctx, `
-		update catalog.products p set status = $4::product_status,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return SellerProduct{}, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var moved int
+	rows, err := tx.Query(ctx, `
+		with target as (
+		    select p.id, p.store_id, p.variant_group_id
+		      from catalog.products p
+		      join directory.stores st on st.id = p.store_id
+		     where p.id = $1 and p.deleted_at is null and (
+		           ($2 <> '' and st.seller_id = $2) or
+		           ($3 <> '' and exists (
+		              select 1 from sellers.sellers se
+		               where se.seller_id = st.seller_id and se.district_code = $3)) or
+		           ($2 = '' and $3 = ''))
+		)
+		update catalog.products p set
+		       status = $4::product_status,
 		       review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED') then nullif($5, '') else null end,
 		       submitted_at = case when $4 = 'PENDING_REVIEW' then now() else p.submitted_at end,
 		       approved_at = case when $4 = 'ACTIVE' then now() else p.approved_at end
-		 from directory.stores st
-		 where p.id = $1 and st.id = p.store_id and p.deleted_at is null and (
-		       ($2 <> '' and st.seller_id = $2) or
-		       ($3 <> '' and exists (
-		          select 1 from sellers.sellers se
-		           where se.seller_id = st.seller_id and se.district_code = $3)) or
-		       ($2 = '' and $3 = ''))
-		 returning p.id, p.name, p.app::text, p.category, p.status::text,
-		           coalesce(st.seller_id,''), coalesce(p.store_id,''), p.price_paisa,
-		           coalesce(p.review_reason,''), p.updated_at`,
-		id, sellerID, district, status, reason).
-		Scan(&p.ID, &p.Name, &p.App, &p.Category, &p.Status, &p.SellerID, &p.StoreID, &p.Price, &p.ReviewReason, &updatedAt)
+		  from target t
+		 where p.deleted_at is null
+		   and p.store_id = t.store_id
+		   and (p.id = t.id or (t.variant_group_id is not null and p.variant_group_id = t.variant_group_id))
+		returning p.id`, id, sellerID, district, status, reason)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return SellerProduct{}, false, nil
-		}
-		return SellerProduct{}, false, err
+		return SellerProduct{}, 0, err
 	}
-	p.Price /= 100
-	p.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
-	return p, true, nil
+	for rows.Next() {
+		var movedID string
+		if err := rows.Scan(&movedID); err != nil {
+			rows.Close()
+			return SellerProduct{}, 0, err
+		}
+		moved++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return SellerProduct{}, 0, err
+	}
+	rows.Close()
+
+	if moved == 0 {
+		return SellerProduct{}, 0, nil
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return SellerProduct{}, 0, err
+	}
+	p, ok, err := r.sellerProductByID(ctx, id)
+	if err != nil {
+		return SellerProduct{}, 0, err
+	}
+	if !ok {
+		return SellerProduct{}, 0, nil
+	}
+	return p, moved, nil
+}
+
+// SetGroupStock flips the stock switch for every live option of one product at once. A seller toggling
+// "Ghee" off must not leave the 500 g pack orderable, so both facts that gate a card
+// (catalog.products.in_stock and inventory.stock.available) move together for the whole
+// variant_group_id, inside the caller's store scope. Returns the number of options updated.
+func (r *Repo) SetGroupStock(ctx context.Context, groupID, sellerID, district string, inStock bool) (int, string, error) {
+	if r.pool == nil {
+		return 0, "", fmt.Errorf("catalog: database not configured")
+	}
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" {
+		return 0, "", fmt.Errorf("catalog: variant group is required")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var moved int
+	var storeID string
+	rows, err := tx.Query(ctx, `
+		with target as (
+		    select p.store_id
+		      from catalog.products p
+		      join directory.stores st on st.id = p.store_id
+		     where p.variant_group_id = $1 and p.deleted_at is null and (
+		           ($2 <> '' and st.seller_id = $2) or
+		           ($3 <> '' and exists (
+		              select 1 from sellers.sellers se
+		               where se.seller_id = st.seller_id and se.district_code = $3)) or
+		           ($2 = '' and $3 = ''))
+		     limit 1
+		)
+		update catalog.products p set in_stock = $4
+		  from target t
+		 where p.variant_group_id = $1 and p.store_id = t.store_id and p.deleted_at is null
+		returning p.id, p.store_id`, groupID, sellerID, district, inStock)
+	if err != nil {
+		return 0, "", err
+	}
+	for rows.Next() {
+		var updatedID string
+		if err := rows.Scan(&updatedID, &storeID); err != nil {
+			rows.Close()
+			return 0, "", err
+		}
+		moved++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, "", err
+	}
+	rows.Close()
+	if moved == 0 {
+		return 0, "", nil
+	}
+
+	if _, err := tx.Exec(ctx, `
+		update inventory.stock s
+		   set available = $2, updated_at = now()
+		  from catalog.products p
+		 where p.id = s.product_id and p.variant_group_id = $1 and p.deleted_at is null`,
+		groupID, inStock); err != nil {
+		return 0, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, "", err
+	}
+	return moved, storeID, nil
 }
 
 // ProductCreateInput is the seller create-product payload. Money is whole rupees on the wire (the
@@ -1248,8 +1382,10 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	}
 	// 2+ options are one variant group: a single shared id and sequential variant_order, all rows
 	// inserted in this transaction so a half-built group can never be committed.
+	// Every listing carries a group id, even a single option: a one-pack product is a group of one, so
+	// adding a second pack later and grouping the stock/approval consoles are never special cases.
 	groupID := strings.TrimSpace(e.VariantGroupID)
-	if len(options) >= 2 && groupID == "" {
+	if groupID == "" {
 		groupID = newVariantGroupID()
 	}
 
@@ -1722,14 +1858,16 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 // so every pack of one product reads the same in the storefront and the review queue.
 func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupID, app string, options []ProductOption) error {
 	group := strings.TrimSpace(groupID)
-	if len(options) >= 2 && group == "" {
+	if group == "" {
 		group = newVariantGroupID()
-		if _, err := tx.Exec(ctx, `
-			update catalog.products
-			   set variant_group_id = $2
-			 where id = $1 and variant_group_id is null`, baseID, group); err != nil {
-			return err
-		}
+	}
+	// The base row joins the group before its siblings are written, so a listing created before groups
+	// existed (or a first pack added to a single-option product) is adopted rather than orphaned.
+	if _, err := tx.Exec(ctx, `
+		update catalog.products
+		   set variant_group_id = $2
+		 where id = $1 and variant_group_id is null`, baseID, group); err != nil {
+		return err
 	}
 	keep := make([]string, 0, len(options)+1)
 	keep = append(keep, baseID)
@@ -1796,10 +1934,12 @@ func (r *Repo) syncProductOptions(ctx context.Context, tx pgx.Tx, baseID, groupI
 			if tag.RowsAffected() == 0 {
 				return fmt.Errorf("catalog: unknown pack option")
 			}
+			// The stock row follows the option's own switch: saving a pack that the seller marked out of
+			// stock must not silently make it orderable again (availability is in_stock AND available).
 			if _, err := tx.Exec(ctx, `
 				update inventory.stock
-				   set price_paisa = $2, available = true, updated_at = now()
-				 where product_id = $1`, rowID, pricePaisa); err != nil {
+				   set price_paisa = $2, available = $3, updated_at = now()
+				 where product_id = $1`, rowID, pricePaisa, inStock); err != nil {
 				return err
 			}
 			keep = append(keep, rowID)

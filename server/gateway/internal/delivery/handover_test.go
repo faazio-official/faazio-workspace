@@ -1,51 +1,50 @@
 package delivery
 
 import (
-	"context"
-	"errors"
-	"strings"
+	"strconv"
 	"testing"
-	"time"
 )
 
-func TestPickupTokenRoundTrip(t *testing.T) {
-	h := (&Handler{}).WithHandoverSecret("test-secret")
-	expires := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	token := h.signPickupToken("stop-abc", expires)
-
-	if err := h.verifyPickupToken("stop-abc", token); err != nil {
-		t.Fatalf("valid token rejected: %v", err)
+func TestNewPickupOTPIsFourDigitsInRange(t *testing.T) {
+	seen := make(map[string]struct{}, 64)
+	for i := 0; i < 64; i++ {
+		otp, err := newPickupOTP()
+		if err != nil {
+			t.Fatalf("mint: %v", err)
+		}
+		if len(otp) != 4 {
+			t.Fatalf("otp %q is not 4 digits", otp)
+		}
+		n, err := strconv.Atoi(otp)
+		if err != nil {
+			t.Fatalf("otp %q is not numeric: %v", otp, err)
+		}
+		if n < pickupOTPMin || n > pickupOTPMax {
+			t.Fatalf("otp %q outside %d-%d", otp, pickupOTPMin, pickupOTPMax)
+		}
+		seen[otp] = struct{}{}
 	}
-	if err := h.verifyPickupToken("stop-other", token); !errors.Is(err, ErrInvalidPickupToken) {
-		t.Fatalf("mismatched stop: got %v", err)
-	}
-}
-
-func TestPickupTokenRejectsForgeryAndExpiry(t *testing.T) {
-	h := (&Handler{}).WithHandoverSecret("test-secret")
-
-	expired := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
-	if err := h.verifyPickupToken("stop-abc", h.signPickupToken("stop-abc", expired)); !errors.Is(err, ErrPickupTokenExpired) {
-		t.Fatalf("expired token: got %v", err)
-	}
-
-	other := (&Handler{}).WithHandoverSecret("another-secret")
-	valid := h.signPickupToken("stop-abc", time.Now().UTC().Add(time.Hour).Truncate(time.Second))
-	forged := other.signPickupToken("stop-abc", time.Now().UTC().Add(time.Hour).Truncate(time.Second))
-	if err := h.verifyPickupToken("stop-abc", forged); !errors.Is(err, ErrInvalidPickupToken) {
-		t.Fatalf("forged token: got %v", err)
-	}
-	// Tampering with any segment must fail.
-	parts := strings.Split(valid, ".")
-	parts[1] = "9999999999"
-	if err := h.verifyPickupToken("stop-abc", strings.Join(parts, ".")); !errors.Is(err, ErrInvalidPickupToken) {
-		t.Fatalf("tampered expiry: got %v", err)
+	// 64 draws from 9000 values colliding every time would mean the generator is not random.
+	if len(seen) == 1 {
+		t.Fatal("every pickup OTP was identical")
 	}
 }
 
-func TestPickupTokenDisabledWithoutSecret(t *testing.T) {
-	h := &Handler{}
-	if _, err := h.IssuePickupHandover(context.Background(), "ord-1"); err == nil {
-		t.Fatal("expected an error when the signing secret is unset")
+// The stored hash is bound to the stop, so a code issued for one stop can never verify another.
+func TestPickupOTPHashBindsStop(t *testing.T) {
+	if hashOTP("1234", "stop-a") == hashOTP("1234", "stop-b") {
+		t.Fatal("same code hashed identically for two stops")
+	}
+	if hashOTP("1234", "stop-a") == hashOTP("4321", "stop-a") {
+		t.Fatal("different codes hashed identically for one stop")
+	}
+}
+
+func TestStoreLabelFallback(t *testing.T) {
+	if got := storeLabel("  "); got != "the store" {
+		t.Fatalf("blank label = %q", got)
+	}
+	if got := storeLabel("Faazio Mart"); got != "Faazio Mart" {
+		t.Fatalf("label = %q", got)
 	}
 }

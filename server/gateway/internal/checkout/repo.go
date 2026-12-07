@@ -61,13 +61,13 @@ type OrderLineAddon struct {
 
 // OrderLineItem is one order_items row, JSON shaped for OrderLineItem.
 type OrderLineItem struct {
-	LineID    string           `json:"lineId"`
-	ProductID string           `json:"productId,omitempty"`
-	Name      string           `json:"name"`
-	Variant   string           `json:"variant,omitempty"`
-	Qty       int64            `json:"qty"`
-	UnitPrice int64            `json:"unitPrice"` // rupees
-	StoreID   string           `json:"storeId,omitempty"`
+	LineID    string `json:"lineId"`
+	ProductID string `json:"productId,omitempty"`
+	Name      string `json:"name"`
+	Variant   string `json:"variant,omitempty"`
+	Qty       int64  `json:"qty"`
+	UnitPrice int64  `json:"unitPrice"` // rupees
+	StoreID   string `json:"storeId,omitempty"`
 	// ImageURL is the picture frozen on the line at checkout, so a receipt still renders after the
 	// seller (and their catalogue) is purged (0193).
 	ImageURL string `json:"imageUrl,omitempty"`
@@ -1179,6 +1179,10 @@ type ProductSnapshot struct {
 	VenueID string
 	// IsMenuDish marks a `directory.menus` fallback row (no inventory.stock row to decrement).
 	IsMenuDish bool
+	// VariantLabel is the pack label of this exact option row ("250 g", "500 g", "1 L"). Each option is
+	// its own catalog.products row, so the ordered id is already the option; the label is what the
+	// seller's packing list and the rider's route need to tell two packs of the same product apart.
+	VariantLabel string
 }
 
 // ProductSnapshots reads catalog.products rows for the given ids.
@@ -1192,7 +1196,8 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 	}
 	rows, err := r.pool.Query(ctx, `
 		select p.id, p.name, p.app::text, p.category, p.price_paisa,
-		       coalesce(s.seller_id, ''), p.store_id, coalesce(p.taxonomy_category_id, '')
+		       coalesce(s.seller_id, ''), p.store_id, coalesce(p.taxonomy_category_id, ''),
+		       coalesce(nullif(btrim(p.variant_label), ''), p.unit, '')
 		  from catalog.products p
 		  left join directory.stores s on s.id = p.store_id
 		 where p.id = any($1)`, ids)
@@ -1203,7 +1208,7 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 	for rows.Next() {
 		var s ProductSnapshot
 		if err := rows.Scan(&s.ID, &s.Name, &s.App, &s.Category, &s.PricePaisa, &s.SellerID,
-			&s.StoreID, &s.TaxonomyCategoryID); err != nil {
+			&s.StoreID, &s.TaxonomyCategoryID, &s.VariantLabel); err != nil {
 			return nil, err
 		}
 		s.VenueID = derefStr(s.StoreID)
@@ -1829,7 +1834,7 @@ func (r *Repo) OrderTotalForUser(ctx context.Context, orderID, userID string) (i
 	return total, true, nil
 }
 
-// OrderAppForUser returns the order's app_brand ('' when unknown) if it belongs to the caller.
+// OrderAppForUser returns the order's app_brand (” when unknown) if it belongs to the caller.
 func (r *Repo) OrderAppForUser(ctx context.Context, orderID, userID string) (string, bool, error) {
 	if r.pool == nil {
 		return "", false, fmt.Errorf("checkout: database not configured")

@@ -46,9 +46,12 @@ type Handler struct {
 	// rxQuotes resolves an owner-scoped prescription quote so the customer can accept it as a real
 	// checkout order (0086). nil disables POST /prescriptions/{id}/checkout.
 	rxQuotes contracts.PrescriptionQuoteReader
-	// pickup mints the seller pickup QR for an active delivery job. nil disables
-	// GET /seller/orders/{orderID}/pickup-qr.
+	// pickup mints (or re-shows) the seller pickup OTP for an active delivery job. nil disables
+	// GET /seller/orders/{orderID}/pickup-otp (and its /pickup-qr alias).
 	pickup contracts.PickupHandoverIssuer
+	// jobs follows an order cancellation into the delivery context (0194): before pickup the job is
+	// cancelled, after pickup it becomes a Return-to-Origin. nil leaves the job untouched.
+	jobs contracts.DeliveryCanceller
 	// sellerPurge completes a queued seller deletion the moment its last live order reaches a
 	// terminal state. nil leaves completion to the background drainer.
 	sellerPurge contracts.SellerDeletionDrainer
@@ -82,6 +85,13 @@ func (h *Handler) WithRxQuotes(reader contracts.PrescriptionQuoteReader) *Handle
 // WithPickupHandover enables the seller pickup QR endpoint (0088). nil leaves it returning 503.
 func (h *Handler) WithPickupHandover(issuer contracts.PickupHandoverIssuer) *Handler {
 	h.pickup = issuer
+	return h
+}
+
+// WithDeliveryCanceller wires the delivery-context cancellation/RTO hook (0194). Without it a status
+// change to CANCELLED leaves the rider's job running.
+func (h *Handler) WithDeliveryCanceller(canceller contracts.DeliveryCanceller) *Handler {
+	h.jobs = canceller
 	return h
 }
 
@@ -199,7 +209,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSeller))
 		g.Get("/seller/orders", h.sellerOrders)
 		g.Get("/seller/orders/{orderID}", h.sellerOrderDetail)
-		g.Get("/seller/orders/{orderID}/pickup-qr", h.sellerPickupQr)
+		g.Get("/seller/orders/{orderID}/pickup-otp", h.sellerPickupOtp)
+		// Deprecated alias: the rider app and older seller builds still call /pickup-qr. It now
+		// returns the same pickup-OTP payload (0194).
+		g.Get("/seller/orders/{orderID}/pickup-qr", h.sellerPickupOtp)
 		g.Put("/seller/orders/{orderID}/accept", h.acceptSellerOrder)
 		g.Put("/seller/orders/{orderID}/pack", h.packSellerOrder)
 		g.Put("/seller/orders/{orderID}/reject", h.rejectSellerOrder)
@@ -1273,10 +1286,10 @@ func (h *Handler) sellerOrderDetail(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, order)
 }
 
-// sellerPickupQr mints the short-lived handover QR the rider scans at pickup. It reuses the seller
-// order scope, so a seller can only display QRs for their own orders. The delivery context owns the
-// token; checkout never touches the delivery repo.
-func (h *Handler) sellerPickupQr(w http.ResponseWriter, r *http.Request) {
+// sellerPickupOtp mints (or re-shows) the 4-digit pickup code the rider types at the store. It reuses
+// the seller order scope, so a seller can only display codes for their own orders. The delivery
+// context owns the code; checkout never touches the delivery repo.
+func (h *Handler) sellerPickupOtp(w http.ResponseWriter, r *http.Request) {
 	orderID := chi.URLParam(r, "orderID")
 	_, ok, err := h.repo.SellerOrderByID(r.Context(), orderID, sellerScope(r))
 	if err != nil {
@@ -1288,16 +1301,12 @@ func (h *Handler) sellerPickupQr(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.pickup == nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "pickup_qr_unavailable", "pickup QR is not available")
+		httpx.Fail(w, http.StatusServiceUnavailable, "pickup_otp_unavailable", "pickup OTP is not available")
 		return
 	}
 	handover, err := h.pickup.IssuePickupHandover(r.Context(), orderID)
-	switch {
-	case errors.Is(err, contracts.ErrPickupHandoverUnavailable):
-		httpx.Fail(w, http.StatusServiceUnavailable, "pickup_qr_unavailable", "pickup QR is not configured")
-		return
-	case err != nil:
-		httpx.Fail(w, http.StatusConflict, "pickup_qr_unavailable",
+	if err != nil {
+		httpx.Fail(w, http.StatusConflict, "pickup_otp_unavailable",
 			"this order has no active delivery pickup yet")
 		return
 	}
@@ -1438,7 +1447,23 @@ func (h *Handler) rejectSellerOrder(w http.ResponseWriter, r *http.Request) {
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_REJECTED", orderID)
 	h.notifyStatus(r, updated, "REJECTED")
+	// A rejected order can already hold a dispatched rider job: close it (0194).
+	if err := h.closeDelivery(r.Context(), orderID, reason); err != nil {
+		h.log(r, "ORDER_REJECT_DELIVERY_FAILED", orderID)
+		httpx.Fail(w, http.StatusInternalServerError, "delivery_cancel_failed",
+			"the order was rejected but the rider's job could not be closed; retry this action")
+		return
+	}
 	httpx.JSON(w, http.StatusOK, updated)
+}
+
+// closeDelivery runs the delivery-context cancellation hook (0194). A nil canceller (unit tests,
+// unconfigured deployments) leaves the delivery job alone.
+func (h *Handler) closeDelivery(ctx context.Context, orderID, reason string) error {
+	if h.jobs == nil {
+		return nil
+	}
+	return h.jobs.CancelForCustomerOrder(ctx, orderID, reason)
 }
 
 func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
@@ -1490,6 +1515,22 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	order, ok, err := h.repo.SetOrderStatus(r.Context(), orderID, sellerScope(r), canonicalOrderStatus(status))
 	if err != nil {
 		if errors.Is(err, ErrOrderStatusConflict) {
+			// Repeating a cancellation is a no-op status-wise, but the idempotent delivery hook still
+			// runs so a rider job stranded by an earlier hook failure can be closed by retrying.
+			if status == "CANCELLED" || status == "REJECTED" {
+				if current, ok, getErr := h.repo.SellerOrderByID(r.Context(), orderID, sellerScope(r)); getErr == nil && ok &&
+					canonicalOrderStatus(current.Status) == canonicalOrderStatus(status) {
+					if hookErr := h.closeDelivery(r.Context(), orderID, status); hookErr != nil {
+						h.log(r, "ORDER_CANCEL_DELIVERY_FAILED", orderID)
+						httpx.Fail(w, http.StatusInternalServerError, "delivery_cancel_failed",
+							"the rider's job could not be closed; retry this action")
+						return
+					}
+					current.Status = portalStatus(current.Status)
+					httpx.JSON(w, http.StatusOK, current)
+					return
+				}
+			}
 			httpx.Fail(w, http.StatusConflict, "invalid_transition", "that status change is not allowed")
 			return
 		}
@@ -1504,6 +1545,16 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	order.Status = portalStatus(order.Status)
 	h.log(r, "ORDER_"+status, orderID)
 	h.notifyStatus(r, order, status)
+	// Cancellation hook (0194): the rider's job follows the order — cancelled before pickup, or a
+	// Return-to-Origin once the goods are already on the bike.
+	if status == "CANCELLED" || status == "REJECTED" {
+		if err := h.closeDelivery(r.Context(), orderID, status); err != nil {
+			h.log(r, "ORDER_CANCEL_DELIVERY_FAILED", orderID)
+			httpx.Fail(w, http.StatusInternalServerError, "delivery_cancel_failed",
+				"the order was updated but the rider's job could not be closed; retry this action")
+			return
+		}
+	}
 	if status == "PACKED" {
 		h.autoDispatch(r.Context(), orderID)
 	}

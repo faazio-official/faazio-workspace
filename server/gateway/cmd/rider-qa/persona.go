@@ -197,18 +197,18 @@ func (a *app) sellerPack(ctx context.Context, token, orderID string) error {
 	return errOf(a.client.put(ctx, "/seller/orders/"+q(orderID)+"/pack", token, nil, nil))
 }
 
-func (a *app) pickupHandover(ctx context.Context, token, orderID string) (stopID, qrToken string, err error) {
+func (a *app) pickupHandover(ctx context.Context, token, orderID string) (stopID, otp string, err error) {
 	var out struct {
 		StopID string `json:"stopId"`
-		Token  string `json:"token"`
+		Code   string `json:"code"`
 	}
-	if e := a.client.get(ctx, "/seller/orders/"+q(orderID)+"/pickup-qr", token, &out); e != nil {
+	if e := a.client.get(ctx, "/seller/orders/"+q(orderID)+"/pickup-otp", token, &out); e != nil {
 		return "", "", e
 	}
-	if out.StopID == "" || out.Token == "" {
-		return "", "", fmt.Errorf("pickup handover returned no token")
+	if out.StopID == "" || out.Code == "" {
+		return "", "", fmt.Errorf("pickup handover returned no OTP")
 	}
-	return out.StopID, out.Token, nil
+	return out.StopID, out.Code, nil
 }
 
 func (a *app) riderAccept(ctx context.Context, token, deliveryID string) error {
@@ -219,8 +219,8 @@ func (a *app) riderReject(ctx context.Context, token, deliveryID string) error {
 	return errOf(a.client.post(ctx, "/delivery/"+q(deliveryID)+"/reject", token, map[string]any{}, nil))
 }
 
-func (a *app) verifyPickup(ctx context.Context, token, stopID, qr string) error {
-	return errOf(a.client.post(ctx, "/delivery/pickup/verify", token, map[string]string{"stopId": stopID, "token": qr}, nil))
+func (a *app) verifyPickup(ctx context.Context, token, stopID, otp string) error {
+	return errOf(a.client.post(ctx, "/delivery/pickup/verify", token, map[string]string{"stopId": stopID, "otp": otp}, nil))
 }
 
 func (a *app) setStopStatus(ctx context.Context, token, stopID, status string) error {

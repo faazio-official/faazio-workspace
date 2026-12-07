@@ -69,6 +69,8 @@ func (h *Handler) Register(r chi.Router) {
 		// Inventory + pricing are first-class seller surfaces over the same catalog/stock row.
 		g.Get("/seller/inventory", h.sellerInventory)
 		g.Put("/seller/inventory/{productId}", h.setSellerInventory)
+		// One switch for every option of a product (variant group): all packs in or out of stock.
+		g.Put("/seller/inventory/group/{groupID}", h.setGroupStock)
 		g.Get("/seller/pricing", h.sellerPricing)
 		g.Put("/seller/pricing/{productId}", h.setSellerPricing)
 		// Add-on catalogue + dish links (DRAFT → PENDING_REVIEW → ACTIVE moderation).
@@ -905,6 +907,15 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		"storeId": p.StoreID, "status": p.Status, "price": p.Price,
 	})
 	h.notifySuperAdmins(r, p, "PRODUCT_SUBMITTED", "New product submitted: "+p.Name)
+	// The portal needs every created option's id (not just the first) to apply its per-pack ETA and to
+	// show the submission as one product with N packs.
+	if options, found, err := h.repo.ProductWithSiblings(r.Context(), p.ID, sellerID, district); err == nil && found {
+		httpx.JSON(w, http.StatusCreated, struct {
+			SellerProduct
+			Options []SellerProduct `json:"options"`
+		}{SellerProduct: p, Options: options})
+		return
+	}
 	httpx.JSON(w, http.StatusCreated, p)
 }
 
@@ -934,6 +945,64 @@ func (h *Handler) sellerInventory(w http.ResponseWriter, r *http.Request) {
 // setSellerInventory updates one listing's availability and ETA (PUT /seller/inventory/{productId}).
 // Body: {inStock? (In stock toggle), etaMinutes?}. Seller-scoped; writes catalog+inventory in one
 // transaction.
+// setGroupStock flips every live option of one product at once (PUT /seller/inventory/group/{groupID}).
+// Body {inStock: bool}. The per-option endpoint below stays the way to move a single pack.
+func (h *Handler) setGroupStock(w http.ResponseWriter, r *http.Request) {
+	groupID := strings.TrimSpace(chi.URLParam(r, "groupID"))
+	if groupID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "variant group is required")
+		return
+	}
+	sellerID, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+		return
+	}
+	var body struct {
+		InStock *bool `json:"inStock"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
+		return
+	}
+	if body.InStock == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "nothing to update")
+		return
+	}
+	moved, storeID, err := h.repo.SetGroupStock(r.Context(), groupID, sellerID, district, *body.InStock)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return
+	}
+	if moved == 0 {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
+		return
+	}
+	h.purgeGroupCaches(r.Context(), groupID, storeID)
+	h.purgeNearbyProductTiles(r, storeID)
+	h.log(r, "PRODUCT_GROUP_STOCK", groupID, map[string]any{"inStock": *body.InStock, "options": moved})
+	httpx.JSON(w, http.StatusOK, struct {
+		VariantGroupID string `json:"variantGroupId"`
+		InStock        bool   `json:"inStock"`
+		OptionsUpdated int    `json:"optionsUpdated"`
+	}{VariantGroupID: groupID, InStock: *body.InStock, OptionsUpdated: moved})
+}
+
+// purgeGroupCaches drops every cached read that a group-wide stock change can stale: the store product
+// page and each option's product + stock entry.
+func (h *Handler) purgeGroupCaches(ctx context.Context, groupID, storeID string) {
+	if storeID != "" {
+		h.cache.Del(ctx, cache.StoreProducts(storeID))
+	}
+	ids, err := h.repo.VariantGroupIDs(ctx, groupID)
+	if err != nil {
+		return
+	}
+	for _, id := range ids {
+		h.cache.Del(ctx, cache.Product(id), cache.Stock(id))
+	}
+}
+
 func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "productId")
 	var body struct {
@@ -1117,12 +1186,12 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
 		return
 	}
-	p, ok, err := h.repo.SetProductStatus(r.Context(), id, sellerID, district, status, reason)
+	p, optionsUpdated, err := h.repo.SetProductStatus(r.Context(), id, sellerID, district, status, reason)
 	if err != nil {
 		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}
-	if !ok {
+	if optionsUpdated == 0 {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
 		return
 	}
@@ -1136,7 +1205,11 @@ func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log(r, "PRODUCT_"+status, id, after)
 	h.notifyModeration(r, p, status, reason)
-	httpx.JSON(w, http.StatusOK, p)
+	httpx.JSON(w, http.StatusOK, struct {
+		SellerProduct
+		// OptionsUpdated is how many option rows the decision moved (the whole variant group).
+		OptionsUpdated int `json:"optionsUpdated"`
+	}{SellerProduct: p, OptionsUpdated: optionsUpdated})
 }
 
 // notifyModeration tells the owning seller portal about an admin accept/reject decision. It is

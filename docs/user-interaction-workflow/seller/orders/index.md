@@ -1,6 +1,6 @@
 # Seller orders — domain index
 
-**Status:** Shipped (seller pickup QR + order lifecycle)
+**Status:** Shipped (seller pickup OTP + order lifecycle)
 **Routes:** portal `/seller/orders`, `/seller/orders/[id]`, `/seller/order-history`, `/seller/returns`,
 `/seller/payments`
 **Trigger:** New-order notification, seller console, or order board.
@@ -21,7 +21,8 @@
 
 - `GET /seller/orders`, `GET /seller/orders/{id}` → `checkout.orders`, `checkout.order_items`.
 - `PUT /seller/orders/{id}/accept|reject`, `PUT /orders/{id}/status`.
-- `GET /seller/orders/{id}/pickup-qr` → `delivery.delivery_stops` (mints the rider-scanned token).
+- `GET /seller/orders/{id}/pickup-otp` → `delivery.delivery_stops.pickup_otp_*` (`0194`; returns the
+  unexpired 4-digit code or mints one, 2 h TTL, hashed at rest). `/pickup-qr` is an alias.
 - `GET /seller/payments`, `GET /seller/payments/{cycleId}`, `GET /seller/payout-invoices/{payoutId}`
   → `payments.*`.
 
@@ -33,8 +34,8 @@
 
 ## Known gaps
 
-- None specific. The pickup QR needs an active delivery job; unallocated orders show
-  `409 pickup_qr_unavailable` until a rider is assigned.
+- None specific. The pickup OTP needs an active delivery job; unallocated orders show
+  `409 pickup_otp_unavailable` until a rider is assigned.
 
 ## Linked docs
 

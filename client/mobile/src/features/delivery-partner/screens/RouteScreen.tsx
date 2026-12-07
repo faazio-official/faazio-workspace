@@ -27,7 +27,7 @@ import {
   type DeliveryStopStatus,
 } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
-import { PickupScanModal } from './PickupScanModal';
+import { PickupOtpSheet } from './PickupOtpSheet';
 import { hs, ms, vs } from '@/utils/responsive';
 import { headlineRupees, formatNumber } from '../format';
 import { isStopDone } from '../order';
@@ -85,6 +85,7 @@ export function RouteScreen({ navigation }: Props) {
   const [failureReason, setFailureReason] = useState('');
   const [qrUrl, setQrUrl] = useState('');
   const [scanStop, setScanStop] = useState<DeliveryStop | null>(null);
+  const [pickupError, setPickupError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,19 +203,17 @@ export function RouteScreen({ navigation }: Props) {
   );
 
   const verifyPickup = useCallback(
-    async (stop: DeliveryStop, token: string) => {
+    async (stop: DeliveryStop, code: string) => {
       setBusy(true);
-      setError(null);
+      setPickupError(null);
       try {
         await refreshDeliveryHeartbeat();
-        const updated = await gateway.verifyDeliveryPickup(stop.stopId, token);
+        const updated = await gateway.verifyDeliveryPickup(stop.stopId, code);
         setScanStop(null);
         finishIfEmpty(updated, await refresh());
       } catch (err) {
-        // Close the scanner so a failed token never leaves it stuck on the "already handled" guard;
-        // the rider can retry from the stop card.
-        setScanStop(null);
-        setError(err instanceof Error ? err.message : 'Could not verify the pickup QR.');
+        // Keep the sheet open on a wrong code so the rider can retype without leaving the stop.
+        setPickupError(err instanceof Error ? err.message : 'Could not verify the pickup OTP.');
       } finally {
         setBusy(false);
       }
@@ -417,6 +416,16 @@ export function RouteScreen({ navigation }: Props) {
               </View>
             </View>
 
+            {dropOrder?.items && dropOrder.items.length > 0 ? (
+              <View style={styles.items}>
+                {dropOrder.items.map((item, i) => (
+                  <AppText key={`${stop.stopId}-item-${i}`} style={styles.itemLine}>
+                    {item.variant ? `${item.name} · ${item.variant}` : item.name} × {item.qty}
+                  </AppText>
+                ))}
+              </View>
+            ) : null}
+
             {awaitingPayment ? (
               <>
                 {qrUrl ? (
@@ -460,9 +469,9 @@ export function RouteScreen({ navigation }: Props) {
               </>
             ) : stop.stopType === 'PICKUP' && stop.status === 'AT_PICKUP' ? (
               <DPButton
-                label="Scan seller QR & pick up"
+                label="Enter seller pickup OTP"
                 onPress={() => {
-                  setError(null);
+                  setPickupError(null);
                   setScanStop(stop);
                 }}
                 loading={busy}
@@ -523,11 +532,15 @@ export function RouteScreen({ navigation }: Props) {
         <DPButton label="Back to home" onPress={() => resetToTab(navigation, 'Dashboard')} />
       ) : null}
 
-      <PickupScanModal
+      <PickupOtpSheet
         visible={!!scanStop}
-        onClose={() => setScanStop(null)}
-        onScanned={(token) => {
-          if (scanStop) void verifyPickup(scanStop, token);
+        busy={busy}
+        error={pickupError}
+        onClose={() => {
+          if (!busy) setScanStop(null);
+        }}
+        onSubmit={(code) => {
+          if (scanStop) void verifyPickup(scanStop, code);
         }}
       />
     </DPPage>
@@ -571,6 +584,13 @@ const styles = StyleSheet.create({
   },
   navigateText: { ...DP_TYPE.label, color: DELIVERY.brand },
   failText: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(4) },
+  items: {
+    marginTop: vs(8),
+    paddingTop: vs(8),
+    borderTopWidth: 1,
+    borderTopColor: DELIVERY.border,
+  },
+  itemLine: { ...DP_TYPE.caption, color: DELIVERY.ink, marginTop: vs(2) },
   qr: {
     width: '62%',
     aspectRatio: 1,

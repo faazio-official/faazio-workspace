@@ -420,6 +420,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 			LineID:    fmt.Sprintf("%s-l%d", newOrderID(), i+1),
 			ProductID: it.ProductID,
 			Name:      snap.Name,
+			// The option label rides on the line so seller packing and the rider's route show
+			// "Ghee · 250 g" for each pack, instead of the same name twice at two prices.
+			Variant:   snap.VariantLabel,
 			Qty:       qty,
 			UnitPrice: unit,
 			Addons:    lineAddons,

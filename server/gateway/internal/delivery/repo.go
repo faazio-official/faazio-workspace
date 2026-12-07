@@ -789,7 +789,7 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 		select s.delivery_order_id, s.stop_type::text, s.status::text, s.pickup_verified_at
 		  from delivery.delivery_stops s
 		  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
-		 where s.stop_id=$1 and o.rider_id=$2 and o.status='ACCEPTED'`, stopID, riderID).
+		 where s.stop_id=$1 and o.rider_id=$2 and o.status in ('ACCEPTED','RTO')`, stopID, riderID).
 		Scan(&orderID, &stopType, &current, &pickupVerified); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Order{}, ErrNotFound
@@ -1100,7 +1100,7 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		return Order{}, err
 	}
 	var o Order
-	var accepted, expires, completed, payReceived *time.Time
+	var accepted, expires, completed, payReceived, rtoAt *time.Time
 	var assigned, created time.Time
 	var excluded []byte
 	err := r.pool.QueryRow(ctx, `
@@ -1111,7 +1111,7 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		       assigned_at, accepted_at, expires_at, completed_at, created_at,
 		       dispatch_attempts, excluded_rider_ids,
 		       coalesce(payment_method,''), coalesce(payment_status,''), payment_required,
-		       payment_received, payment_received_at
+		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,'')
 		  from delivery.delivery_orders
 		 where order_id=$1 and ($2 = '' or rider_id=$2)`, orderID, riderID).
 		Scan(&o.OrderID, &o.CustomerOrderID, &o.StoreID, &o.RiderID, &o.Status, &o.RouteSequence,
@@ -1120,7 +1120,8 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 			&o.CalculatedFarePaisa, &o.FareOverrideReason,
 			&assigned, &accepted, &expires, &completed, &created,
 			&o.DispatchAttempts, &excluded,
-			&o.PaymentMethod, &o.PaymentStatus, &o.PaymentRequired, &o.PaymentReceived, &payReceived)
+			&o.PaymentMethod, &o.PaymentStatus, &o.PaymentRequired, &o.PaymentReceived, &payReceived,
+			&rtoAt, &o.RTOReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrNotFound
 	}
@@ -1136,12 +1137,13 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 	o.CompletedAt = iso(completed)
 	o.CreatedAt = created.UTC().Format(time.RFC3339)
 	o.PaymentReceivedAt = iso(payReceived)
+	o.RTOAt = iso(rtoAt)
 	rows, err := r.pool.Query(ctx, `
-		select stop_id, delivery_order_id, sequence, stop_type::text, status::text, label, address,
-		       latitude, longitude, customer_name,
-		       (customer_otp_hash is not null) as requires_otp, coalesce(failure_reason,''),
-		       arrived_at, completed_at, pickup_verified_at
-		  from delivery.delivery_stops where delivery_order_id=$1 order by sequence`, orderID)
+			select stop_id, delivery_order_id, sequence, stop_type::text, status::text, label, address,
+			       latitude, longitude, customer_name,
+			       (customer_otp_hash is not null) as requires_otp, coalesce(failure_reason,''),
+			       arrived_at, completed_at, pickup_verified_at
+			  from delivery.delivery_stops where delivery_order_id=$1 order by sequence`, orderID)
 	if err != nil {
 		return Order{}, err
 	}
@@ -1160,18 +1162,54 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		s.PickupVerifiedAt = iso(pickupVerified)
 		o.Stops = append(o.Stops, s)
 	}
-	return o, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Order{}, err
+	}
+	items, err := r.orderItems(ctx, o.CustomerOrderID)
+	if err != nil {
+		return Order{}, err
+	}
+	o.Items = items
+	return o, nil
 }
 
-// ActiveOrders returns the rider's in-flight jobs (ASSIGNED offer + ACCEPTED multi-stop routes)
-// newest first. The partner app renders the combined stop list from this projection.
+// orderItems projects the packed lines of a customer order for the rider's stop card. The option label
+// comes from checkout.order_items.variant (populated at checkout from the ordered row's variant_label),
+// so a two-pack order reads "Ghee · 250 g" / "Ghee · 500 g" instead of "Ghee" twice.
+func (r *Repo) orderItems(ctx context.Context, customerOrderID string) ([]OrderItem, error) {
+	items := []OrderItem{}
+	if customerOrderID == "" {
+		return items, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select name, coalesce(nullif(btrim(variant), ''), ''), qty
+		  from checkout.order_items
+		 where order_id = $1 and coalesce(item_removed, false) = false
+		 order by line_id`, customerOrderID)
+	if err != nil {
+		return items, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it OrderItem
+		if err := rows.Scan(&it.Name, &it.Variant, &it.Qty); err != nil {
+			return items, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
+}
+
+// ActiveOrders returns the rider's in-flight jobs (ASSIGNED offer, ACCEPTED multi-stop routes, and
+// RTO routes the rider still has to hand back) newest first. The partner app renders the combined
+// stop list from this projection.
 func (r *Repo) ActiveOrders(ctx context.Context, riderID string) ([]Order, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
 		select o.order_id from delivery.delivery_orders o
-		 where o.rider_id=$1 and o.status in ('ASSIGNED','ACCEPTED')
+		 where o.rider_id=$1 and o.status in ('ASSIGNED','ACCEPTED','RTO')
 		 order by coalesce((select min(s.sequence) from delivery.delivery_stops s
 		                     where s.delivery_order_id = o.order_id), 9999), o.created_at`, riderID)
 	if err != nil {
@@ -1454,6 +1492,247 @@ func (r *Repo) ConsumeOTPAttempt(ctx context.Context, riderID, stopID string) (b
 		return false, err
 	}
 	return attempts <= maxOTPAttempts, nil
+}
+
+// EnsurePickupOTP stores a pickup code on the stop and returns what the seller should display. A code
+// that is still inside its window wins, so reopening the seller console never rotates live digits; a
+// fresh code resets the failed-attempt counter (0194).
+func (r *Repo) EnsurePickupOTP(ctx context.Context, stopID, candidate string, expires time.Time) (string, time.Time, error) {
+	if err := r.ready(); err != nil {
+		return "", time.Time{}, err
+	}
+	var (
+		code string
+		exp  time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		update delivery.delivery_stops
+		   set pickup_otp_code = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
+		                              then pickup_otp_code else $2 end,
+		       pickup_otp_hash = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
+		                              then pickup_otp_hash else $3 end,
+		       pickup_otp_expires_at = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
+		                                    then pickup_otp_expires_at else $4 end,
+		       pickup_otp_attempts = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
+		                                  then pickup_otp_attempts else 0 end
+		 where stop_id=$1 and stop_type='PICKUP' and status in ('PENDING','AT_PICKUP')
+		returning pickup_otp_code, pickup_otp_expires_at`,
+		stopID, candidate, hashOTP(candidate, stopID), expires).Scan(&code, &exp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return code, exp, nil
+}
+
+// PickupOTPTarget returns the pickup code hash + expiry for the rider's accept-scoped stop.
+func (r *Repo) PickupOTPTarget(ctx context.Context, riderID, stopID string) (hash string, expires *time.Time, err error) {
+	if err := r.ready(); err != nil {
+		return "", nil, err
+	}
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(s.pickup_otp_hash,''), s.pickup_otp_expires_at
+		  from delivery.delivery_stops s
+		  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
+		 where s.stop_id=$1 and o.rider_id=$2 and o.status='ACCEPTED' and s.stop_type='PICKUP'`,
+		stopID, riderID).Scan(&hash, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	return hash, expires, err
+}
+
+// ConsumePickupOTPAttempt atomically increments the pickup code's failure counter and reports whether
+// another guess is allowed. Shares maxOTPAttempts with the customer handover OTP.
+func (r *Repo) ConsumePickupOTPAttempt(ctx context.Context, riderID, stopID string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	var attempts int
+	err := r.pool.QueryRow(ctx, `
+		update delivery.delivery_stops s
+		   set pickup_otp_attempts = s.pickup_otp_attempts + 1
+		  from delivery.delivery_orders o
+		 where s.stop_id=$1 and o.order_id=s.delivery_order_id
+		   and o.rider_id=$2 and o.status='ACCEPTED'
+		returning s.pickup_otp_attempts`, stopID, riderID).Scan(&attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return attempts <= maxOTPAttempts, nil
+}
+
+// Cancellation modes reported by CancelForCustomerOrder.
+const (
+	// CancelModeCancelled means the job ended before the goods left the store.
+	CancelModeCancelled = "CANCELLED"
+	// CancelModeRTO means the goods are already with the rider and must go back to the store.
+	CancelModeRTO = "RTO"
+)
+
+// CancelOutcome describes what a cancellation did to the delivery job. Found=false means there was
+// no live job to touch (an order cancelled before dispatch, or a repeated cancellation).
+type CancelOutcome struct {
+	Found       bool
+	OrderID     string
+	RiderID     string
+	RiderUserID string
+	Store       string
+	Mode        string
+}
+
+// CancelForCustomerOrder applies a customer/seller/admin cancellation to the order's live delivery
+// job (0194). Before pickup the job is CANCELLED, open stops close as FAILED and the rider's capacity
+// is released immediately; after pickup the job becomes RTO, open drops close as FAILED and the rider
+// keeps the trip (and capacity) until they acknowledge the return at the store. Idempotent.
+func (r *Repo) CancelForCustomerOrder(ctx context.Context, customerOrderID, reason string) (CancelOutcome, error) {
+	if err := r.ready(); err != nil {
+		return CancelOutcome{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "order cancelled"
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return CancelOutcome{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var out CancelOutcome
+	var status string
+	err = tx.QueryRow(ctx, `
+		select o.order_id, o.rider_id, o.status::text,
+		       coalesce(b.user_id, ''),
+		       coalesce((select s.label from delivery.delivery_stops s
+		                  where s.delivery_order_id = o.order_id and s.stop_type='PICKUP'), '')
+		  from delivery.delivery_orders o
+		  left join delivery.delivery_boys b on b.rider_id = o.rider_id
+		 where o.customer_order_id=$1 and o.status in ('ASSIGNED','ACCEPTED')
+		 order by o.created_at desc
+		 limit 1
+		   for update of o`, customerOrderID).
+		Scan(&out.OrderID, &out.RiderID, &status, &out.RiderUserID, &out.Store)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CancelOutcome{}, nil
+	}
+	if err != nil {
+		return CancelOutcome{}, err
+	}
+	out.Found = true
+	out.Mode = CancelModeCancelled
+
+	if status == OrderAccepted {
+		var pickup string
+		err = tx.QueryRow(ctx, `
+			select status::text from delivery.delivery_stops
+			 where delivery_order_id=$1 and stop_type='PICKUP'`, out.OrderID).Scan(&pickup)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return CancelOutcome{}, err
+		}
+		if pickup == StopPickedUp {
+			out.Mode = CancelModeRTO
+		}
+	}
+
+	if out.Mode == CancelModeRTO {
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_orders
+			   set status='RTO', rto_at=now(), rto_reason=$2, updated_at=now()
+			 where order_id=$1`, out.OrderID, reason); err != nil {
+			return CancelOutcome{}, err
+		}
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_stops
+			   set status='FAILED', failure_reason='order cancelled — return items to the store',
+			       completed_at=coalesce(completed_at, now())
+			 where delivery_order_id=$1 and stop_type='DROP' and status not in ('DELIVERED','FAILED')`,
+			out.OrderID); err != nil {
+			return CancelOutcome{}, err
+		}
+	} else {
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_orders
+			   set status='CANCELLED', completed_at=coalesce(completed_at, now()), updated_at=now()
+			 where order_id=$1`, out.OrderID); err != nil {
+			return CancelOutcome{}, err
+		}
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_stops
+			   set status='FAILED', failure_reason=$2, completed_at=coalesce(completed_at, now())
+			 where delivery_order_id=$1 and status not in ('DELIVERED','FAILED')`,
+			out.OrderID, reason); err != nil {
+			return CancelOutcome{}, err
+		}
+		if status == OrderAccepted {
+			if _, err = tx.Exec(ctx, `
+				update delivery.delivery_boys
+				   set current_load = greatest(current_load - 1, 0), updated_at=now()
+				 where rider_id=$1`, out.RiderID); err != nil {
+				return CancelOutcome{}, err
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CancelOutcome{}, err
+	}
+	return out, nil
+}
+
+// CompleteRTO closes an RTO job once the rider has handed the parcel back at the store: the job moves
+// to CANCELLED, any still-open stop closes, and the rider's capacity is released.
+func (r *Repo) CompleteRTO(ctx context.Context, riderID, orderID string) (Order, error) {
+	if err := r.ready(); err != nil {
+		return Order{}, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Order{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	err = tx.QueryRow(ctx, `
+		select status::text from delivery.delivery_orders
+		 where order_id=$1 and rider_id=$2
+		   for update`, orderID, riderID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Order{}, ErrNotFound
+	}
+	if err != nil {
+		return Order{}, err
+	}
+	if status != OrderRTO {
+		return Order{}, fmt.Errorf("%w: this job is not awaiting a return to store", ErrConflict)
+	}
+	if _, err = tx.Exec(ctx, `
+		update delivery.delivery_orders
+		   set status='CANCELLED', completed_at=coalesce(completed_at, now()), updated_at=now()
+		 where order_id=$1`, orderID); err != nil {
+		return Order{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		update delivery.delivery_stops
+		   set status='FAILED', failure_reason=coalesce(nullif(failure_reason,''), 'returned to store'),
+		       completed_at=coalesce(completed_at, now())
+		 where delivery_order_id=$1 and status not in ('DELIVERED','FAILED')`, orderID); err != nil {
+		return Order{}, err
+	}
+	if _, err = tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set current_load = greatest(current_load - 1, 0), updated_at=now()
+		 where rider_id=$1`, riderID); err != nil {
+		return Order{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Order{}, err
+	}
+	return r.Route(ctx, riderID, orderID)
 }
 
 // Rate inserts the post-delivery rating and refreshes the rider aggregate.

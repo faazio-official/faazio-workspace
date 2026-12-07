@@ -32,9 +32,6 @@ type Handler struct {
 	matrix              RoadMatrix
 	orders              contracts.OrderOwnership
 	maxDispatchAttempts int
-	// handoverKey signs the seller→rider pickup QR tokens (0088). Nil disables the flow (503)
-	// rather than issuing an unsigned capability.
-	handoverKey []byte
 	// calls holds the server-side telephony config (0104). Zero value disables calling (503).
 	calls CallConfig
 	// nudger wakes the push worker so a ring is delivered immediately, not on the next 30s tick.
@@ -78,6 +75,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/delivery/{orderId}/reject", h.rejectOrder)
 		g.Put("/delivery/stop/{stopId}/status", h.updateStop)
 		g.Post("/delivery/pickup/verify", h.verifyPickup)
+		g.Post("/delivery/{orderId}/rto/returned", h.completeRTO)
 		g.Post("/delivery/{orderId}/stop/{stopId}/payment-received", h.markPaymentReceived)
 		g.Get("/delivery/route/{deliveryId}", h.getRoute)
 		g.Post("/delivery/otp/verify", h.verifyOTP)
@@ -1445,10 +1443,15 @@ func (h *Handler) updateStop(w http.ResponseWriter, r *http.Request) {
 
 type pickupVerifyRequest struct {
 	StopID string `json:"stopId"`
-	Token  string `json:"token"`
+	OTP    string `json:"otp"`
+	// Token is the retired QR capability (0088). It is decoded only so a stale rider build reaches
+	// the pickup_otp_required answer instead of a body error; it is never accepted.
+	Token string `json:"token,omitempty"`
 }
 
-// verifyPickup validates the seller's pickup QR and advances the PICKUP stop to PICKED_UP.
+// verifyPickup validates the seller's 4-digit pickup OTP and advances the PICKUP stop to PICKED_UP.
+// Same shape as verifyOTP: geofence, then issue/expiry, then one consumed attempt, then the compare,
+// so a wrong code burns an attempt and the sixth guess is locked out.
 func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 	var req pickupVerifyRequest
 	if err := httpx.Decode(r, &req); err != nil {
@@ -1456,9 +1459,9 @@ func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.StopID = strings.TrimSpace(req.StopID)
-	req.Token = strings.TrimSpace(req.Token)
-	if req.StopID == "" || req.Token == "" {
-		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "stop id and token are required")
+	otp := digitsOnly(req.OTP)
+	if req.StopID == "" || len(otp) != 4 {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "stop id and a 4-digit pickup OTP are required")
 		return
 	}
 	rider, err := h.currentRider(r.Context())
@@ -1466,12 +1469,35 @@ func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	if err := h.verifyPickupToken(req.StopID, req.Token); err != nil {
+	if err := h.checkGeofence(r.Context(), rider.RiderID, req.StopID); err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	if err := h.checkGeofence(r.Context(), rider.RiderID, req.StopID); err != nil {
+	hash, expires, err := h.repo.PickupOTPTarget(r.Context(), rider.RiderID, req.StopID)
+	if err != nil {
 		h.writeErr(w, err)
+		return
+	}
+	if hash == "" {
+		h.writeErr(w, ErrPickupOTPRequired)
+		return
+	}
+	if expires == nil || time.Now().After(*expires) {
+		h.writeErr(w, ErrPickupOTPExpired)
+		return
+	}
+	allowed, err := h.repo.ConsumePickupOTPAttempt(r.Context(), rider.RiderID, req.StopID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !allowed {
+		h.writeErr(w, ErrPickupOTPLocked)
+		return
+	}
+	want := hashOTP(otp, req.StopID)
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(want)) != 1 {
+		h.writeErr(w, ErrInvalidPickupOTP)
 		return
 	}
 	order, err := h.repo.VerifyPickup(r.Context(), rider.RiderID, req.StopID)
@@ -1480,7 +1506,57 @@ func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auditEvent(r.Context(), "DELIVERY_BOY_PICKUP", order.OrderID, nil, map[string]any{
-		"stopId": req.StopID, "qr": true,
+		"stopId": req.StopID, "pickupOtp": true,
+	})
+	httpx.JSON(w, http.StatusOK, order)
+}
+
+// CancelForCustomerOrder implements contracts.DeliveryCanceller. Checkout calls it after an order is
+// cancelled or rejected so the delivery job follows immediately (0194): before pickup the job is
+// cancelled and the rider freed; after pickup it becomes RTO and the rider is told to bring the goods
+// back to the store. Idempotent — a repeated cancellation finds no live job and does nothing.
+func (h *Handler) CancelForCustomerOrder(ctx context.Context, customerOrderID, reason string) error {
+	outcome, err := h.repo.CancelForCustomerOrder(ctx, customerOrderID, reason)
+	if err != nil {
+		return err
+	}
+	if !outcome.Found {
+		return nil
+	}
+	h.auditEvent(ctx, "DELIVERY_JOB_"+outcome.Mode, outcome.OrderID, nil, map[string]any{
+		"customerOrderId": customerOrderID,
+		"reason":          reason,
+	})
+	if h.notifier == nil || outcome.RiderUserID == "" {
+		return nil
+	}
+	title, body := "Order cancelled",
+		"This order was cancelled. You do not need to pick it up."
+	if outcome.Mode == CancelModeRTO {
+		title = "Return to store"
+		body = "This order was cancelled after pickup. Bring the items back to " +
+			storeLabel(outcome.Store) + "."
+	}
+	_ = h.notifier.Enqueue(ctx, outcome.RiderUserID, "ORDER_CANCELLED", title, body,
+		map[string]any{"orderId": outcome.OrderID, "customerOrderId": customerOrderID, "mode": outcome.Mode})
+	return nil
+}
+
+// completeRTO closes an RTO job once the rider has handed the parcel back at the store.
+func (h *Handler) completeRTO(w http.ResponseWriter, r *http.Request) {
+	rider, err := h.currentRider(r.Context())
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	orderID := chi.URLParam(r, "orderId")
+	order, err := h.repo.CompleteRTO(r.Context(), rider.RiderID, orderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_RTO_RETURN", orderID, nil, map[string]any{
+		"riderId": rider.RiderID,
 	})
 	httpx.JSON(w, http.StatusOK, order)
 }
@@ -1695,14 +1771,20 @@ func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 		httpx.Fail(w, http.StatusConflict, "payment_not_received",
 			"confirm 'Payment received' before marking this order delivered")
 	case errors.Is(err, ErrPickupUnverified):
-		httpx.Fail(w, http.StatusConflict, "pickup_scan_required",
-			"scan the seller's pickup QR to complete this pickup")
-	case errors.Is(err, ErrInvalidPickupToken):
-		httpx.Fail(w, http.StatusUnauthorized, "invalid_pickup_qr", "this pickup QR is not valid for the selected stop")
-	case errors.Is(err, ErrPickupTokenExpired):
-		httpx.Fail(w, http.StatusConflict, "pickup_qr_expired", "this pickup QR has expired; ask the seller to refresh it")
-	case errors.Is(err, ErrHandoverUnconfigured):
-		httpx.Fail(w, http.StatusServiceUnavailable, "pickup_qr_unavailable", "pickup QR verification is not configured")
+		httpx.Fail(w, http.StatusConflict, "pickup_otp_required",
+			"enter the seller's pickup OTP to complete this pickup")
+	case errors.Is(err, ErrPickupOTPRequired):
+		httpx.Fail(w, http.StatusConflict, "pickup_otp_required",
+			"ask the seller to open the pickup OTP for this order")
+	case errors.Is(err, ErrInvalidPickupOTP):
+		httpx.Fail(w, http.StatusUnauthorized, "invalid_pickup_otp",
+			"that pickup OTP is not correct for this stop")
+	case errors.Is(err, ErrPickupOTPExpired):
+		httpx.Fail(w, http.StatusConflict, "pickup_otp_expired",
+			"this pickup OTP has expired; ask the seller to refresh it")
+	case errors.Is(err, ErrPickupOTPLocked):
+		httpx.Fail(w, http.StatusTooManyRequests, "pickup_otp_locked",
+			"too many incorrect pickup OTP attempts; ask the seller to refresh the code")
 	case errors.Is(err, ErrCallingUnavailable):
 		httpx.Fail(w, http.StatusServiceUnavailable, "calling_unavailable", "delivery calling is not configured")
 	default:

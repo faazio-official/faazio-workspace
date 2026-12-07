@@ -40,6 +40,7 @@ import {
   purgeDeletedProduct,
   restoreDeletedProduct,
   setProductStatus,
+  setProductStatusNow,
   type TrashProduct,
 } from "@/lib/api";
 import { useLiveProducts } from "@/lib/api/hooks";
@@ -63,11 +64,13 @@ function RequestCard({
   selected,
   onToggle,
   onReview,
+  onApprove,
 }: {
   group: ProductRecord[];
   selected: boolean;
   onToggle: () => void;
   onReview: () => void;
+  onApprove: () => void;
 }) {
   const lead = group[0];
   if (!lead) return null;
@@ -79,6 +82,9 @@ function RequestCard({
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 truncate text-sm font-medium">{lead.name}</p>
           <StatusPill status={lead.status} />
+          <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">
+            {group.length} option{group.length === 1 ? "" : "s"}
+          </span>
         </div>
         <p className="text-[11px] text-muted-foreground">
           {lead.sellerId} · {lead.sector} · {lead.category || "No category"} ·{" "}
@@ -90,14 +96,24 @@ function RequestCard({
               key={pack.productId}
               className="num rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
             >
-              {pack.unit || "unit"} · {formatINR(pack.pricePaisa)}
+              {pack.variantLabel || pack.unit || "unit"} · {formatINR(pack.pricePaisa)}
+              {pack.mrpPaisa && pack.mrpPaisa > pack.pricePaisa
+                ? ` · MRP ${formatINR(pack.mrpPaisa)}`
+                : ""}
             </span>
           ))}
         </div>
       </div>
-      <Button size="sm" onClick={onReview}>
-        Review
-      </Button>
+      <div className="flex items-center gap-1.5">
+        {lead.status !== "ACTIVE" && (
+          <Button size="sm" variant="outline" onClick={onApprove}>
+            Approve {group.length > 1 ? `all ${group.length}` : ""}
+          </Button>
+        )}
+        <Button size="sm" onClick={onReview}>
+          Review
+        </Button>
+      </div>
     </div>
   );
 }
@@ -129,6 +145,17 @@ function SuperProducts() {
   const loading = all.loading && all.data.length === 0;
   const activeCount = all.data.filter((p) => p.status === "ACTIVE").length;
   const pendingCount = all.data.filter((p) => p.status === "PENDING_REVIEW").length;
+  // A submission is one product, however many packs it carries: the queue shows products, and the
+  // option count is what the reviewer needs to see (approving moves every pack of the group).
+  const pendingGroups = useMemo(
+    () =>
+      new Set(
+        all.data
+          .filter((p) => p.status === "PENDING_REVIEW")
+          .map((p) => p.variantGroupId || p.productId),
+      ).size,
+    [all.data],
+  );
   const needsChangesCount = all.data.filter((p) => p.status === "CHANGES_REQUESTED").length;
   const products = useMemo(
     () =>
@@ -190,6 +217,35 @@ function SuperProducts() {
     );
   }
 
+  // Approving any option of a product approves the whole variant group server-side, so one call per
+  // product is enough; the toast reports the option rows the reviewer actually approved.
+  function approveGroup(group: ProductRecord[]) {
+    const lead = group[0];
+    if (!lead) return;
+    setProductStatusNow(lead.productId, "ACTIVE", "Approved from review card")
+      .then(() => {
+        toast.success(`Approved ${group.length} option${group.length === 1 ? "" : "s"}`);
+        all.refresh();
+      })
+      .catch((err) => {
+        toast.error("Could not approve the product", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      });
+  }
+
+  const selectedGroups = useCallback(() => {
+    const byGroup = new Map<string, ProductRecord[]>();
+    for (const p of all.data) {
+      if (!selected.includes(p.productId)) continue;
+      const key = p.variantGroupId || p.productId;
+      const rows = byGroup.get(key);
+      if (rows) rows.push(p);
+      else byGroup.set(key, [p]);
+    }
+    return [...byGroup.values()];
+  }, [all.data, selected]);
+
   function deleteMany(ids: string[]) {
     ids.forEach((id) => deleteProduct(id, "Bulk removal by super admin"));
     setSelected([]);
@@ -241,7 +297,8 @@ function SuperProducts() {
       <KpiStrip
         items={[
           { label: "Active listings", value: formatNumber(activeCount) },
-          { label: "Pending review", value: formatNumber(pendingCount) },
+          { label: "Pending review", value: formatNumber(pendingGroups) },
+          { label: "Pending options", value: formatNumber(pendingCount) },
           { label: "Needs changes", value: formatNumber(needsChangesCount) },
           {
             label: "Showing",
@@ -315,9 +372,15 @@ function SuperProducts() {
                   <Button
                     size="sm"
                     onClick={() => {
-                      const ids = [...selected];
-                      ids.forEach((id) => setProductStatus(id, "ACTIVE", "Bulk approved"));
-                      toast.success(`${ids.length} listings approved`);
+                      const groups = selectedGroups();
+                      const options = groups.reduce((n, rows) => n + rows.length, 0);
+                      groups.forEach((rows) => {
+                        const lead = rows[0];
+                        if (lead) setProductStatus(lead.productId, "ACTIVE", "Bulk approved");
+                      });
+                      toast.success(
+                        `Approved ${options} option${options === 1 ? "" : "s"} across ${groups.length} product${groups.length === 1 ? "" : "s"}`,
+                      );
                       setSelected([]);
                       all.refresh();
                     }}
@@ -470,6 +533,7 @@ function SuperProducts() {
                     selected={group.every((p) => selected.includes(p.productId))}
                     onToggle={() => toggleGroup(group.map((p) => p.productId))}
                     onReview={() => setReviewId(first.productId)}
+                    onApprove={() => approveGroup(group)}
                   />
                 );
               })}

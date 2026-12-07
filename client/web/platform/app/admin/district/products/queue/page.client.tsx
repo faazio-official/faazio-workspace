@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
@@ -32,19 +32,49 @@ import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 const MAX_REASON = 500;
 
+type QueueProduct = ReturnType<typeof useProducts>[number];
+
 function ListingQueue() {
   const loading = usePortalLoading();
   const pending = useProducts({ status: "PENDING_REVIEW" });
-  const [rejecting, setRejecting] = useState<{ id: string; name: string } | null>(null);
+  const [rejecting, setRejecting] = useState<{
+    id: string;
+    name: string;
+    options: number;
+  } | null>(null);
   // mode "REJECTED" is terminal-for-the-draft; "CHANGES_REQUESTED" keeps the listing editable so the
   // seller can fix the flagged details and resubmit without re-entering everything.
   const [mode, setMode] = useState<"REJECTED" | "CHANGES_REQUESTED">("REJECTED");
   const [reason, setReason] = useState("");
 
-  function openReview(product: { productId: string; name: string }, next: "REJECTED" | "CHANGES_REQUESTED") {
+  // One row per product: every pack of a multi-option submission (its sibling catalog.products rows)
+  // is reviewed together, because the decision moves the whole variant group server-side.
+  const groups = useMemo(() => {
+    const buckets = new Map<string, QueueProduct[]>();
+    for (const product of pending) {
+      const key = product.variantGroupId || product.productId;
+      const rows = buckets.get(key);
+      if (rows) rows.push(product);
+      else buckets.set(key, [product]);
+    }
+    return [...buckets.values()].map((rows) =>
+      rows.sort((a, b) => (a.variantOrder ?? 0) - (b.variantOrder ?? 0)),
+    );
+  }, [pending]);
+
+  function openReview(
+    product: { productId: string; name: string },
+    options: number,
+    next: "REJECTED" | "CHANGES_REQUESTED",
+  ) {
     setMode(next);
-    setRejecting({ id: product.productId, name: product.name });
+    setRejecting({ id: product.productId, name: product.name, options });
     setReason("");
+  }
+
+  function approve(product: QueueProduct, options: number) {
+    setProductStatus(product.productId, "ACTIVE");
+    toast.success(`Approved ${options} option${options === 1 ? "" : "s"}`);
   }
 
   function confirmReview() {
@@ -55,9 +85,12 @@ function ListingQueue() {
       return;
     }
     setProductStatus(rejecting.id, mode, message);
-    toast.success(mode === "REJECTED" ? "Listing rejected" : "Changes requested", {
-      description: "The seller will see your note.",
-    });
+    toast.success(
+      mode === "REJECTED"
+        ? `Listing rejected (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`
+        : `Changes requested (${rejecting.options} option${rejecting.options === 1 ? "" : "s"})`,
+      { description: "The seller will see your note." },
+    );
     setRejecting(null);
     setReason("");
   }
@@ -98,48 +131,65 @@ function ListingQueue() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {pending.map((product) => (
-                <TableRow key={product.productId} className="h-12">
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <ProductThumb product={product} />
-                      <span className="min-w-0">
-                        <span className="block text-[13px] font-medium">{product.name}</span>
-                        {!product.mrpPaisa ? (
-                          <span className="block text-[10px] font-semibold text-warning">
-                            Missing MRP
+              {groups.map((group) => {
+                const lead = group[0];
+                if (!lead) return null;
+                return (
+                  <TableRow key={lead.variantGroupId || lead.productId} className="h-12">
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <ProductThumb product={lead} />
+                        <span className="min-w-0">
+                          <span className="block text-[13px] font-medium">{lead.name}</span>
+                          <span className="block text-[10px] text-muted-foreground">
+                            {group.length} option{group.length === 1 ? "" : "s"} ·{" "}
+                            {group
+                              .map(
+                                (p) =>
+                                  `${p.variantLabel || p.unit || "unit"} ${formatINR(p.pricePaisa)}`,
+                              )
+                              .join(" · ")}
                           </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <SectorPill sector={product.sector} />
-                  </TableCell>
-                  <TableCell className="num text-[12px] text-muted-foreground">{product.sellerId}</TableCell>
-                  <TableCell className="num text-right">{formatINR(product.pricePaisa)}</TableCell>
-                  <TableCell className="num text-[12px]">{formatDate(product.createdAt)}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setProductStatus(product.productId, "ACTIVE");
-                          toast.success("Listing approved");
-                        }}
-                      >
-                        Approve
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => openReview(product, "CHANGES_REQUESTED")}>
-                        Request changes
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => openReview(product, "REJECTED")}>
-                        Reject
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                          {!lead.mrpPaisa ? (
+                            <span className="block text-[10px] font-semibold text-warning">
+                              Missing MRP
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <SectorPill sector={lead.sector} />
+                    </TableCell>
+                    <TableCell className="num text-[12px] text-muted-foreground">
+                      {lead.sellerId}
+                    </TableCell>
+                    <TableCell className="num text-right">{formatINR(lead.pricePaisa)}</TableCell>
+                    <TableCell className="num text-[12px]">{formatDate(lead.createdAt)}</TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" onClick={() => approve(lead, group.length)}>
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openReview(lead, group.length, "CHANGES_REQUESTED")}
+                        >
+                          Request changes
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openReview(lead, group.length, "REJECTED")}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </DataShell>

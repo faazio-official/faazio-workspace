@@ -87,19 +87,19 @@ func (a *app) fullTrip(ctx context.Context, rep *Report, target *riderSession) {
 	}
 
 	stopID, qr, err := a.pickupHandover(ctx, sellTok, orderID)
-	if !a.check(rep, "seller issues a pickup QR", err) {
+	if !a.check(rep, "seller issues a pickup OTP", err) {
 		return
 	}
 	if stopID == pickupStop.StopID {
-		rep.pass("pickup QR targets the pickup stop", stopID)
+		rep.pass("pickup OTP targets the pickup stop", stopID)
 	} else {
-		rep.fail("pickup QR targets the pickup stop", "qr stop="+stopID+" pickup="+pickupStop.StopID)
+		rep.fail("pickup OTP targets the pickup stop", "otp stop="+stopID+" pickup="+pickupStop.StopID)
 	}
 
 	// Place the rider where the stop actually is before each geofenced transition: the gateway
 	// compares the live heartbeat with the stop coordinates (DELIVERY_GEOFENCE_MAX_METERS).
 	a.check(rep, "rider rides to the store", a.moveTo(ctx, target, pickupStop.point(a.cfg.StorePoint())))
-	a.check(rep, "rider verifies pickup with the QR", a.verifyPickup(ctx, target.Token, stopID, qr))
+	a.check(rep, "rider verifies pickup with the OTP", a.verifyPickup(ctx, target.Token, stopID, qr))
 	del, _ = a.waitOrder(ctx, adminTok, orderID, 10*time.Second, func(o orderView) bool { return true })
 	if s, ok := del.stop("PICKUP"); ok && strings.EqualFold(s.Status, "PICKED_UP") {
 		rep.pass("pickup stop is PICKED_UP", s.Status)
@@ -449,7 +449,7 @@ func (a *app) chaosGuards(ctx context.Context, rep *Report, target *riderSession
 	a.check(rep, "rider rides back to the store", a.moveTo(ctx, target, pick.point(a.cfg.StorePoint())))
 
 	stopID, qr, err := a.pickupHandover(ctx, sellTok, order.ID)
-	if a.check(rep, "pickup QR issued", err) {
+	if a.check(rep, "pickup OTP issued", err) {
 		a.check(rep, "pickup verified", a.verifyPickup(ctx, target.Token, stopID, qr))
 		dropAt := drop.point(point{Lat: a.cfg.DropLat, Lng: a.cfg.DropLng})
 		a.check(rep, "rider rides to the customer", a.moveTo(ctx, target, dropAt))

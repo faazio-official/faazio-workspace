@@ -751,6 +751,17 @@ export function mapSellerOrderRow(
     status: mappedStatus,
     placedAt,
     slaDueAt: Number.isFinite(placed) ? new Date(placed + 4 * 60 * 60 * 1000).toISOString() : placedAt,
+    // The line's `variant` is the option label the customer actually bought (checkout.order_items.variant),
+    // so the packing list can tell 250 g from 500 g.
+    lineItems: lineItems.map((line) => {
+      const item = line as Raw;
+      return {
+        name: str(item["name"]),
+        variant: str(item["variant"]) || undefined,
+        qty: num(item["qty"], 1),
+        unitPrice: num(item["unitPrice"]),
+      };
+    }),
   };
 }
 

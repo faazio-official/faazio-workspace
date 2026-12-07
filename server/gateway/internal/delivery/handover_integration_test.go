@@ -31,7 +31,7 @@ func newDeliveryRouter(t *testing.T) (http.Handler, *pgxpool.Pool, *cache.Cache,
 	pool := testenv.Pool(t)
 	c := testenv.Cache(t)
 	repo := New(pool)
-	h := NewHandler(repo, c, nil, nil, nil, nil, 5).WithHandoverSecret("it-handover-secret")
+	h := NewHandler(repo, c, nil, nil, nil, nil, 5)
 	r := chi.NewRouter()
 	r.Use(authtest.Middleware())
 	h.Register(r)
@@ -52,7 +52,7 @@ type deliverySeed struct {
 }
 
 type riderFixture struct {
-	riderID, phone, orderID, pickupStopID, dropStopID string
+	riderID, phone, customerOrderID, orderID, pickupStopID, dropStopID string
 }
 
 func seedDelivery(t *testing.T, pool *pgxpool.Pool, s deliverySeed) riderFixture {
@@ -69,11 +69,12 @@ func seedDelivery(t *testing.T, pool *pgxpool.Pool, s deliverySeed) riderFixture
 	}
 	sfx := fmt.Sprintf("%d", time.Now().UnixNano())
 	f := riderFixture{
-		riderID:      "rider-it-" + sfx,
-		phone:        "+9190000" + sfx[len(sfx)-5:],
-		orderID:      "dlv-it-" + sfx,
-		pickupStopID: "stop-p-" + sfx,
-		dropStopID:   "stop-d-" + sfx,
+		riderID:         "rider-it-" + sfx,
+		phone:           "+9190000" + sfx[len(sfx)-5:],
+		customerOrderID: "co-" + sfx,
+		orderID:         "dlv-it-" + sfx,
+		pickupStopID:    "stop-p-" + sfx,
+		dropStopID:      "stop-d-" + sfx,
 	}
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.delivery_boys
@@ -88,7 +89,7 @@ func seedDelivery(t *testing.T, pool *pgxpool.Pool, s deliverySeed) riderFixture
 		  (order_id, customer_order_id, store_id, rider_id, status, route_sequence,
 		   payment_method, payment_required, payment_received)
 		values ($1,$2,'store-it',$3,$4::delivery_order_status,'[]'::jsonb,'COD',$5,$6)`,
-		f.orderID, "co-"+sfx, f.riderID, s.status, s.paymentRequired, s.paymentReceived); err != nil {
+		f.orderID, f.customerOrderID, f.riderID, s.status, s.paymentRequired, s.paymentReceived); err != nil {
 		pool.Exec(ctx, `delete from delivery.delivery_boys where rider_id=$1`, f.riderID)
 		t.Fatalf("seed delivery order: %v", err)
 	}
@@ -143,9 +144,20 @@ func riderCall(t *testing.T, h http.Handler, method, path, body, phone string) *
 	return rec
 }
 
-func validPickupToken(h *Handler, stopID string) string {
-	return h.signPickupToken(stopID, time.Now().UTC().Add(2*time.Hour).Truncate(time.Second))
+// seedPickupOTP writes the seller pickup code the way IssuePickupHandover does: plaintext for the
+// seller console, stop-bound hash for verification, and a fresh attempt counter.
+func seedPickupOTP(t *testing.T, pool *pgxpool.Pool, stopID, code string, expires time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `
+		update delivery.delivery_stops
+		   set pickup_otp_code=$2, pickup_otp_hash=$3, pickup_otp_expires_at=$4, pickup_otp_attempts=0
+		 where stop_id=$1`, stopID, code, hashOTP(code, stopID), expires); err != nil {
+		t.Fatalf("seed pickup otp: %v", err)
+	}
 }
+
+// freshPickupExpiry is inside the 2-hour pickup window.
+func freshPickupExpiry() time.Time { return time.Now().UTC().Add(90 * time.Minute) }
 
 func orderStatus(t *testing.T, pool *pgxpool.Pool, orderID string) string {
 	t.Helper()
@@ -155,6 +167,26 @@ func orderStatus(t *testing.T, pool *pgxpool.Pool, orderID string) string {
 		t.Fatalf("read order status: %v", err)
 	}
 	return s
+}
+
+func stopStatus(t *testing.T, pool *pgxpool.Pool, stopID string) string {
+	t.Helper()
+	var s string
+	if err := pool.QueryRow(context.Background(),
+		`select status::text from delivery.delivery_stops where stop_id=$1`, stopID).Scan(&s); err != nil {
+		t.Fatalf("read stop status: %v", err)
+	}
+	return s
+}
+
+func riderLoad(t *testing.T, pool *pgxpool.Pool, riderID string) int {
+	t.Helper()
+	var load int
+	if err := pool.QueryRow(context.Background(),
+		`select current_load from delivery.delivery_boys where rider_id=$1`, riderID).Scan(&load); err != nil {
+		t.Fatalf("read rider load: %v", err)
+	}
+	return load
 }
 
 // --- Workflow 2: offer accept / reject -------------------------------------
@@ -207,14 +239,15 @@ func TestDeliveryRejectOrder(t *testing.T) {
 	}
 }
 
-// --- Workflow 3: seller QR scan --------------------------------------------
+// --- Workflow 3: seller pickup OTP -----------------------------------------
 
 func TestDeliveryVerifyPickupValid(t *testing.T) {
-	h, pool, _, hh := newDeliveryRouter(t)
+	h, pool, _, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
+	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
 
 	rec := riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f.pickupStopID, validPickupToken(hh, f.pickupStopID)), f.phone)
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -228,70 +261,108 @@ func TestDeliveryVerifyPickupValid(t *testing.T) {
 	}
 }
 
-func TestDeliveryVerifyPickupRejectsBadTokens(t *testing.T) {
-	h, pool, _, hh := newDeliveryRouter(t)
+func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
 
-	// Forged: correct subject, bogus signature.
-	forged := fmt.Sprintf("%s.9999999999.xxxxxxxx", f.pickupStopID)
+	// No code issued yet: the seller has not opened the pickup OTP for this order.
 	rec := riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f.pickupStopID, forged), f.phone)
-	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_pickup_qr") {
-		t.Fatalf("forged: status = %d body=%s, want 401 invalid_pickup_qr", rec.Code, rec.Body.String())
+		fmt.Sprintf(`{"stopId":%q,"otp":"1111"}`, f.pickupStopID), f.phone)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_otp_required") {
+		t.Fatalf("missing code: status = %d body=%s, want 409 pickup_otp_required", rec.Code, rec.Body.String())
 	}
 
-	// Wrong stop: a token signed for a different subject.
+	// Wrong code for the stop.
+	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f.pickupStopID, validPickupToken(hh, "stop-other")), f.phone)
+		fmt.Sprintf(`{"stopId":%q,"otp":"1111"}`, f.pickupStopID), f.phone)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_pickup_otp") {
+		t.Fatalf("wrong code: status = %d body=%s, want 401 invalid_pickup_otp", rec.Code, rec.Body.String())
+	}
+
+	// A code minted for a different stop never verifies here.
+	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
+	if _, err := pool.Exec(context.Background(), `
+		update delivery.delivery_stops set pickup_otp_hash=$2 where stop_id=$1`,
+		f.pickupStopID, hashOTP("4821", "stop-other")); err != nil {
+		t.Fatalf("rebind hash: %v", err)
+	}
+	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong stop: status = %d, want 401", rec.Code)
+		t.Fatalf("foreign binding: status = %d body=%s, want 401", rec.Code, rec.Body.String())
 	}
 
-	// Expired: correctly signed but past its window.
-	expired := hh.signPickupToken(f.pickupStopID, time.Now().UTC().Add(-time.Minute).Truncate(time.Second))
+	// Expired code.
+	f2 := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
+	seedPickupOTP(t, pool, f2.pickupStopID, "4821", time.Now().UTC().Add(-time.Minute))
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f.pickupStopID, expired), f.phone)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_qr_expired") {
-		t.Fatalf("expired: status = %d body=%s, want 409 pickup_qr_expired", rec.Code, rec.Body.String())
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f2.pickupStopID), f2.phone)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_otp_expired") {
+		t.Fatalf("expired: status = %d body=%s, want 409 pickup_otp_expired", rec.Code, rec.Body.String())
 	}
 
-	// Valid token but the stop has not arrived yet (still PENDING).
-	f2 := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopPending})
+	// Valid code but the rider has not arrived at the store yet (still PENDING).
+	f3 := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopPending})
+	seedPickupOTP(t, pool, f3.pickupStopID, "4821", freshPickupExpiry())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f2.pickupStopID, validPickupToken(hh, f2.pickupStopID)), f2.phone)
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f3.pickupStopID), f3.phone)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("before arrival: status = %d body=%s, want 409", rec.Code, rec.Body.String())
 	}
 }
 
-// --- Workflow 4: plain status may not complete a pickup without a scan -----
+func TestDeliveryVerifyPickupLockout(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
+	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
 
-func TestDeliveryPlainStatusRefusesPickedUpWithoutScan(t *testing.T) {
+	// maxOTPAttempts = 5: five wrong guesses are consumed, the sixth locks out — even the right code.
+	for i := 0; i < maxOTPAttempts; i++ {
+		rec := riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
+			fmt.Sprintf(`{"stopId":%q,"otp":"1111"}`, f.pickupStopID), f.phone)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d body=%s, want 401", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	rec := riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "pickup_otp_locked") {
+		t.Fatalf("locked: status = %d body=%s, want 429 pickup_otp_locked", rec.Code, rec.Body.String())
+	}
+	// The stop state never advanced while guesses were failing.
+	if s := stopStatus(t, pool, f.pickupStopID); s != StopAtPickup {
+		t.Fatalf("stop status = %q, want AT_PICKUP", s)
+	}
+}
+
+// --- Workflow 4: plain status may not complete a pickup without the OTP -----
+
+func TestDeliveryPlainStatusRefusesPickedUpWithoutOtp(t *testing.T) {
 	h, pool, _, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
 
 	rec := riderCall(t, h, http.MethodPut, "/delivery/stop/"+f.pickupStopID+"/status", `{"status":"PICKED_UP"}`, f.phone)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_scan_required") {
-		t.Fatalf("status = %d body=%s, want 409 pickup_scan_required", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_otp_required") {
+		t.Fatalf("status = %d body=%s, want 409 pickup_otp_required", rec.Code, rec.Body.String())
 	}
 }
 
 func TestDeliveryPickupAdvancesAtPickupThenPickedUp(t *testing.T) {
-	h, pool, _, hh := newDeliveryRouter(t)
+	h, pool, _, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopPending})
 
 	rec := riderCall(t, h, http.MethodPut, "/delivery/stop/"+f.pickupStopID+"/status", `{"status":"AT_PICKUP"}`, f.phone)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("arrive status = %d body=%s", rec.Code, rec.Body.String())
 	}
+	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
-		fmt.Sprintf(`{"stopId":%q,"token":%q}`, f.pickupStopID, validPickupToken(hh, f.pickupStopID)), f.phone)
+		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	var s string
-	pool.QueryRow(context.Background(), `select status::text from delivery.delivery_stops where stop_id=$1`, f.pickupStopID).Scan(&s)
-	if s != StopPickedUp {
+	if s := stopStatus(t, pool, f.pickupStopID); s != StopPickedUp {
 		t.Fatalf("pickup status = %q, want PICKED_UP", s)
 	}
 }
@@ -437,5 +508,120 @@ func TestDeliveryOtpLockout(t *testing.T) {
 		fmt.Sprintf(`{"stopId":%q,"otp":"1234"}`, f.dropStopID), f.phone)
 	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "otp_locked") {
 		t.Fatalf("status = %d body=%s, want 429 otp_locked", rec.Code, rec.Body.String())
+	}
+}
+
+// --- Workflow 7: order cancellation → CANCELLED / RTO (0194) ----------------
+
+func TestCancelForCustomerOrderBeforePickup(t *testing.T) {
+	_, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, riderLoad: 1,
+		pickupStatus: StopAtPickup, dropStatus: StopPending,
+	})
+
+	out, err := New(pool).CancelForCustomerOrder(context.Background(), f.customerOrderID, "customer cancelled")
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if !out.Found || out.Mode != CancelModeCancelled {
+		t.Fatalf("outcome = %+v, want CANCELLED", out)
+	}
+	if got := orderStatus(t, pool, f.orderID); got != OrderCancelled {
+		t.Fatalf("job status = %q, want CANCELLED", got)
+	}
+	for _, stop := range []string{f.pickupStopID, f.dropStopID} {
+		if got := stopStatus(t, pool, stop); got != StopFailed {
+			t.Fatalf("stop %s = %q, want FAILED", stop, got)
+		}
+	}
+	if got := riderLoad(t, pool, f.riderID); got != 0 {
+		t.Fatalf("rider load = %d, want 0", got)
+	}
+	// Idempotent: the job is terminal now, a repeat is a no-op.
+	again, err := New(pool).CancelForCustomerOrder(context.Background(), f.customerOrderID, "customer cancelled")
+	if err != nil || again.Found {
+		t.Fatalf("repeat = (%+v, %v), want not-found/no-error", again, err)
+	}
+}
+
+func TestCancelForCustomerOrderAfterPickupBecomesRTO(t *testing.T) {
+	_, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, riderLoad: 1,
+		pickupStatus: StopPickedUp, pickupVerified: true, dropStatus: StopAtCustomer,
+	})
+
+	out, err := New(pool).CancelForCustomerOrder(context.Background(), f.customerOrderID, "customer cancelled")
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if !out.Found || out.Mode != CancelModeRTO {
+		t.Fatalf("outcome = %+v, want RTO", out)
+	}
+	if out.RiderUserID == "" {
+		t.Fatal("RTO outcome carries no rider user id for the notification")
+	}
+	if got := orderStatus(t, pool, f.orderID); got != OrderRTO {
+		t.Fatalf("job status = %q, want RTO", got)
+	}
+	if got := stopStatus(t, pool, f.pickupStopID); got != StopPickedUp {
+		t.Fatalf("pickup stop = %q, want PICKED_UP (goods are with the rider)", got)
+	}
+	if got := stopStatus(t, pool, f.dropStopID); got != StopFailed {
+		t.Fatalf("drop stop = %q, want FAILED (return to store)", got)
+	}
+	// The rider still holds the goods: capacity is not released until the return.
+	if got := riderLoad(t, pool, f.riderID); got != 1 {
+		t.Fatalf("rider load = %d, want 1", got)
+	}
+	// The RTO trip stays visible in the rider's active list.
+	orders, err := New(pool).ActiveOrders(context.Background(), f.riderID)
+	if err != nil {
+		t.Fatalf("active orders: %v", err)
+	}
+	found := false
+	for _, o := range orders {
+		if o.OrderID == f.orderID {
+			found = true
+			if o.RTOAt == "" {
+				t.Fatal("RTO job has no rtoAt on the wire")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("RTO job missing from the rider's active orders")
+	}
+}
+
+func TestCompleteRTOClosesJobAndFreesRider(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, riderLoad: 1,
+		pickupStatus: StopPickedUp, pickupVerified: true, dropStatus: StopAtCustomer,
+	})
+	// A non-RTO job refuses the return action.
+	rec := riderCall(t, h, http.MethodPost, "/delivery/"+f.orderID+"/rto/returned", "", f.phone)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("non-RTO return: status = %d body=%s, want 409", rec.Code, rec.Body.String())
+	}
+
+	if _, err := New(pool).CancelForCustomerOrder(context.Background(), f.customerOrderID, "customer cancelled"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	rec = riderCall(t, h, http.MethodPost, "/delivery/"+f.orderID+"/rto/returned", "", f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("return: status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := orderStatus(t, pool, f.orderID); got != OrderCancelled {
+		t.Fatalf("job status = %q, want CANCELLED", got)
+	}
+	if got := riderLoad(t, pool, f.riderID); got != 0 {
+		t.Fatalf("rider load = %d, want 0", got)
+	}
+	// Returning twice is refused, not silently accepted.
+	rec = riderCall(t, h, http.MethodPost, "/delivery/"+f.orderID+"/rto/returned", "", f.phone)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second return: status = %d body=%s, want 409", rec.Code, rec.Body.String())
 	}
 }

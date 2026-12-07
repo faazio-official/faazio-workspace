@@ -1120,7 +1120,13 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
     if (image.startsWith("data:")) {
       throw new Error("Photo upload did not reach the media service. Please retry the upload.");
     }
-    const created = await remote.post<{ id: string; status?: ProductStatus }>("/seller/products", {
+    const created = await remote.post<{
+      id: string;
+      status?: ProductStatus;
+      // Every option row the gateway created (its own product id, label and stock switch), so the
+      // per-pack ETA/stock is written for all packs — not just the first one.
+      options?: { id: string; variantLabel?: string; inStock?: boolean }[];
+    }>("/seller/products", {
       storeId: dto.storeId,
       name: dto.name,
       category: dto.category,
@@ -1168,10 +1174,19 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
     });
     record.productId = created.id;
     record.status = created.status ?? "PENDING_REVIEW";
+    // Apply the submitted stock + ETA to every option row the gateway created (250 g, 500 g, 1 L …),
+    // so a pack the seller marked out of stock is not left orderable after the first write.
+    const createdOptions = created.options ?? [];
+    for (const [i, opt] of createdOptions.entries()) {
+      if (!opt.id) continue;
+      const dtoOption = dto.options?.[i];
+      updateStock(opt.id, opt.inStock ?? dtoOption?.inStock ?? true, 30);
+    }
   }
   state().set((s) => ({
     products: [record, ...s.products],
     stock: [
+      // Offline seed mode has no server ids to fan out; the local row keeps its single stock line.
       { productId: record.productId, inStock: dto.inStock ?? true, etaMinutes: 30, updatedAt: nowIso() },
       ...s.stock,
     ],
@@ -1598,6 +1613,49 @@ export function updateStock(
   audit({ action: "STOCK_UPDATE", entity: "inventory.stock", entityId: productId, after: { inStock, etaMinutes: eta, ...lot } });
 }
 
+/**
+ * Flips every option of one product (one `variantGroupId`) in one call — the master switch on the
+ * grouped stock row. Each option keeps its own toggle via `updateStock`; this only exists so "Ghee"
+ * can be turned off without leaving its 500 g pack orderable.
+ */
+export function updateGroupStock(variantGroupId: string, inStock: boolean, etaMinutes?: number): void {
+  const s = state();
+  const optionIds = new Set(
+    s.products.filter((p) => p.variantGroupId === variantGroupId).map((p) => p.productId),
+  );
+  const before = s.stock.filter((row) => optionIds.has(row.productId));
+  const beforeProducts = s.products.filter((p) => optionIds.has(p.productId));
+  const eta = etaMinutes === undefined ? undefined : Math.max(0, Math.min(600, Math.round(etaMinutes)));
+  state().set((st) => ({
+    stock: st.stock.map((row) =>
+      optionIds.has(row.productId)
+        ? { ...row, inStock, ...(eta === undefined ? {} : { etaMinutes: eta }), updatedAt: nowIso() }
+        : row,
+    ),
+    products: st.products.map((p) =>
+      optionIds.has(p.productId) ? { ...p, inStock } : p,
+    ),
+  }));
+  pushWrite(
+    "Group stock update",
+    "put",
+    `/seller/inventory/group/${encodeURIComponent(variantGroupId)}`,
+    { inStock, ...(eta === undefined ? {} : { etaMinutes: eta }) },
+    () => {
+      state().set((st) => ({
+        stock: st.stock.map((row) => before.find((b) => b.productId === row.productId) ?? row),
+        products: st.products.map((p) => beforeProducts.find((b) => b.productId === p.productId) ?? p),
+      }));
+    },
+  );
+  audit({
+    action: "STOCK_GROUP_UPDATE",
+    entity: "catalog.products",
+    entityId: variantGroupId,
+    after: { inStock, options: optionIds.size },
+  });
+}
+
 /* ------------------- seller console (live gateway reads) ------------------ */
 
 /**
@@ -1691,16 +1749,19 @@ export function getOrder(orderId: string) {
   return state().orders.find((o) => o.orderId === orderId);
 }
 
-/** Seller-side pickup handover QR: the short-lived token the rider scans at the store (0088). */
-export interface SellerPickupQr {
+/**
+ * Seller-side pickup handover OTP (0194): the 4-digit code the seller reads out and the rider types at
+ * the store. Reopening inside the 2-hour window returns the same code.
+ */
+export interface SellerPickupOtp {
   customerOrderId: string;
   stopId: string;
-  token: string;
+  otp: string;
   expiresAt: string;
 }
 
-export async function fetchSellerPickupQr(orderId: string): Promise<SellerPickupQr> {
-  return remote.get<SellerPickupQr>(`/seller/orders/${encodeURIComponent(orderId)}/pickup-qr`);
+export async function fetchSellerPickupOtp(orderId: string): Promise<SellerPickupOtp> {
+  return remote.get<SellerPickupOtp>(`/seller/orders/${encodeURIComponent(orderId)}/pickup-otp`);
 }
 
 export function advanceOrder(orderId: string, status: OrderStatus): void {

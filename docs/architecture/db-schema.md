@@ -228,7 +228,17 @@ CREATE TABLE catalog.products (
 > appliance capacities (`5L air fryer`, `35L backpack`) stay `1 piece`. Count-only rows (capsules,
 > sachets, lozenges) carry the display `unit` but no partial `net_qty`. Sellers can refine any row
 > through the portal's Pack size step.
-| `variant_group_id` / `variant_label` / `variant_order` | TEXT / TEXT / INT | var | grouped sibling SKUs (`0137`); siblings stay independent rows with their own price/stock | partial (`variant_group_id IS NOT NULL`) |
+| `variant_group_id` / `variant_label` / `variant_order` | TEXT / TEXT / INT | var | grouped sibling SKUs (`0137`); siblings stay independent rows with their own price/stock | partial (`variant_group_id IS NOT NULL`); unique per `(variant_group_id, lower(btrim(variant_label)))` (`0196`) |
+
+> **Option integrity (`0196`).** `0196_product_variant_group_integrity.sql` backfills
+> `variant_group_id = id` for every live row that had none, so a single-option listing is already its
+> own group and a later second pack joins it instead of being a special case. It then adds the
+> partial unique index `catalog.products_variant_group_label_uidx` on
+> `(variant_group_id, lower(btrim(variant_label)))` where the group and label are set and
+> `deleted_at is null` — one option per pack label per product, so the "Choose an option" sheet can
+> never render duplicate chips and order lines stay distinguishable. The migration aborts with a
+> named `duplicate option label …` error if live data already repeats a label in one group, rather
+> than renaming a customer-visible label silently.
 
 > **Option coverage (`0171`–`0176`, live DB 2 Dec 2026):** only the three demo groups existed (milk,
 > biryani, paracetamol — `seed/variant_demo_data.sql`), so the PDP option chips almost never showed.

@@ -54,6 +54,9 @@ const (
 	OrderRejected      = "REJECTED"
 	OrderRouteComplete = "ROUTE_COMPLETE"
 	OrderCancelled     = "CANCELLED"
+	// OrderRTO is a job whose order was cancelled after pickup: the rider still holds the goods and
+	// keeps the trip until they hand them back at the store (0194).
+	OrderRTO = "RTO"
 )
 
 // Payout modes mirror delivery_payout_mode (0055). The mode is chosen by an admin at allocation
@@ -124,13 +127,9 @@ var ErrConflict = errors.New("delivery: state conflict")
 // "Payment received" (migration 0077).
 var ErrPaymentRequired = errors.New("delivery: payment not received")
 
-// ErrPickupUnverified is returned when a PICKUP stop is advanced to PICKED_UP without a valid
-// seller-QR scan (migration 0088).
-var ErrPickupUnverified = errors.New("delivery: pickup QR not verified")
-
-// ErrHandoverUnconfigured is returned when the pickup-QR signing secret is not set. The flow fails
-// closed rather than issuing an unsigned token.
-var ErrHandoverUnconfigured = errors.New("delivery: pickup handover not configured")
+// ErrPickupUnverified is returned when a PICKUP stop is advanced to PICKED_UP without a verified
+// seller pickup OTP (0194; previously the 0088 QR scan).
+var ErrPickupUnverified = errors.New("delivery: pickup OTP not verified")
 
 // Rider is one delivery.delivery_boys row. Phone is PII and only projected to auth-scoped callers.
 type Rider struct {
@@ -254,7 +253,13 @@ type Order struct {
 	PaymentRequired   bool   `json:"paymentRequired"`
 	PaymentReceived   bool   `json:"paymentReceived"`
 	PaymentReceivedAt string `json:"paymentReceivedAt,omitempty"`
-	Stops             []Stop `json:"stops"`
+	// RTO is the Return-to-Origin marker (0194): set when the order was cancelled after pickup and
+	// the rider still has to hand the goods back at the store.
+	RTOAt     string `json:"rtoAt,omitempty"`
+	RTOReason string `json:"rtoReason,omitempty"`
+	Stops     []Stop `json:"stops"`
+	// Items are the packed lines for the drop, with the option label per line (see OrderItem).
+	Items []OrderItem `json:"items"`
 	// Polyline is the Google-encoded line through the ordered stop coordinates. The rider route
 	// endpoint computes it on read; it is not persisted.
 	Polyline string `json:"polyline,omitempty"`
@@ -262,6 +267,14 @@ type Order struct {
 	// already declined this job from being selected again. Internal-only (never in JSON).
 	DispatchAttempts int      `json:"-"`
 	ExcludedRiderIDs []string `json:"-"`
+}
+
+// OrderItem is one packed line the rider hands over. Variant is the option label ("250 g") so two
+// packs of the same product are distinguishable at the door.
+type OrderItem struct {
+	Name    string `json:"name"`
+	Variant string `json:"variant,omitempty"`
+	Qty     int64  `json:"qty"`
 }
 
 // AdminOrder is the district-scoped allocation-board projection. OrderID is the delivery job id

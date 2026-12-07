@@ -918,24 +918,28 @@ type DeliveryDispatcher interface {
 	DispatchOrder(ctx context.Context, req DeliveryDispatchRequest) (assigned bool, err error)
 }
 
-// PickupHandover is the seller-facing pickup QR payload. The token is a short-lived HMAC-signed
-// capability the rider scans at the store; the seller console only renders it. Implemented by
+// PickupHandover is the seller-facing pickup code payload (0194). OTP is the 4-digit code the seller
+// reads out and the rider types at the store; the seller console only renders it. Implemented by
 // delivery.Handler so checkout never imports the delivery repo.
 type PickupHandover struct {
 	CustomerOrderID string    `json:"customerOrderId"`
 	StopID          string    `json:"stopId"`
-	Token           string    `json:"token"`
+	OTP             string    `json:"otp"`
 	ExpiresAt       time.Time `json:"expiresAt"`
 }
 
-// PickupHandoverIssuer mints the seller pickup QR for an active delivery job. Implemented by
-// delivery.Handler; checkout maps ErrPickupHandoverUnavailable to 503 and everything else to 409.
+// PickupHandoverIssuer mints (or re-shows) the seller pickup code for an active delivery job.
+// Implemented by delivery.Handler; checkout maps a missing/closed pickup stop to 409.
 type PickupHandoverIssuer interface {
 	IssuePickupHandover(ctx context.Context, customerOrderID string) (PickupHandover, error)
 }
 
-// ErrPickupHandoverUnavailable marks a disabled/unconfigured pickup-QR signer.
-var ErrPickupHandoverUnavailable = errors.New("pickup handover unavailable")
+// DeliveryCanceller follows an order cancellation into the delivery context (0194). Checkout calls it
+// after committing CANCELLED/REJECTED so the rider's live job is cancelled before pickup or turned
+// into a Return-to-Origin after pickup. Implemented by delivery.Handler.
+type DeliveryCanceller interface {
+	CancelForCustomerOrder(ctx context.Context, customerOrderID, reason string) error
+}
 
 // ErrSellerDeleting is returned when a customer adds to cart or places an order with a seller whose
 // Super Admin deletion is queued (status PENDING_DELETION). The seller is already hidden; this stops

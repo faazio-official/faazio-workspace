@@ -3072,12 +3072,12 @@ export class GatewayClient {
     });
   }
 
-  /** Rider scans the seller's pickup QR at the store; completes the PICKUP stop. */
-  async verifyDeliveryPickup(stopId: string, token: string): Promise<DeliveryOrder> {
+  /** Rider enters the seller's 4-digit pickup OTP; completes the PICKUP stop. */
+  async verifyDeliveryPickup(stopId: string, otp: string): Promise<DeliveryOrder> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryOrder>('/delivery/pickup/verify', {
       method: 'POST',
-      body: JSON.stringify({ stopId, token }),
+      body: JSON.stringify({ stopId, otp }),
     });
   }
 
@@ -3463,6 +3463,8 @@ export interface DeliveryOrder {
   paymentReceived?: boolean;
   paymentReceivedAt?: string;
   stops: DeliveryStop[];
+  /** Packed lines for the drop, each carrying its option label ("Ghee · 250 g"). */
+  items?: { name: string; variant?: string; qty: number }[];
   polyline?: string;
 }
 

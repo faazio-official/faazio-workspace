@@ -146,7 +146,7 @@ func NewRouter(d Deps) http.Handler {
 	deliveryRepo := delivery.New(d.Pool)
 	deliveryMatrix := delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
-		d.Config.DeliveryMaxDispatchAttempts).WithHandoverSecret(d.Config.PickupHandoverSecret).
+		d.Config.DeliveryMaxDispatchAttempts).
 		WithGeofenceMaxMeters(float64(d.Config.DeliveryGeofenceMaxMeters)).
 		WithCalling(delivery.CallConfig{
 			VirtualNumber:        d.Config.DeliveryCallVirtualNumber,
@@ -240,7 +240,8 @@ func NewRouter(d Deps) http.Handler {
 	blood.NewHandler(bloodRepo, d.Cache, adminsRepo, notificationsRepo).Register(r)
 	checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
-		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithSellerDeletionDrainer(sellersRepo).Register(r)
+		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
+		WithSellerDeletionDrainer(sellersRepo).Register(r)
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).Register(r)

@@ -7,7 +7,7 @@ import { Check, Search } from "lucide-react";
 import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
-import { createProduct, updateStock, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
+import { createProduct, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
 import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
 import { useCategoryTree, useProduct, useSellerScope } from "@/lib/api/hooks";
 import { resolveLiveProductStoreId } from "@/lib/productStoreScope";
@@ -356,7 +356,7 @@ export function ProductFormView({
     setSubmitting(true);
     try {
       const variantGroupId = variantOf ? sourceProduct?.variantGroupId || variantOf : undefined;
-      const created = await createProduct({
+      await createProduct({
         sellerId,
         storeId,
         name: name.trim(),
@@ -414,7 +414,7 @@ export function ProductFormView({
         ...(slots.length > 0 ? { availabilitySlots: slots } : {}),
         status: "PENDING_REVIEW",
       });
-      updateStock(created.productId, mainRow.inStock, 30);
+      // Per-pack stock + ETA is written by createProduct for every created option row.
       toast.success("Product submitted for review");
       router.push("/seller/products");
     } catch (error) {

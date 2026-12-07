@@ -27,6 +27,13 @@
    - Turning a row **off** opens the ETA sheet (2h / 4h / next business day / custom date+time /
      manual) and writes `updateStock(productId, false, etaMinutes)`; turning it **on** writes
      `updateStock(productId, true, restockEta)` — the placement ETA only, no quantity.
+   - **Option groups (0196):** rows sharing a `variant_group_id` collapse into one **grouped console**
+     — one header card per group carrying a master **In stock / Out of stock** toggle and the number
+     of options, with each option's own pill underneath. The master toggle writes
+     `PUT /seller/inventory/group/{groupID}` (`updateGroupStock`), which flips every live option in one
+     transaction and returns the affected count, so a multi-pack listing can never end up half in
+     stock. Single-option listings carry their own group id (backfilled by `0196`) and behave the
+     same way.
    - **Batch & expiry** (0123): a **Lot** button on each row opens a sheet for `batchNo` +
      `expiryDate`, written through the same `PUT /seller/inventory/{productId}`. The lot renders under
      the row; an expiry in the past makes the row read **Out of stock** and greys the toggle,
@@ -52,6 +59,8 @@
   `directory.menu_addon_links`.
 - Retail: `GET /seller/inventory` → `inventory.stock` (+ `catalog.products.in_stock`);
   `PUT /seller/inventory/{productId}` writes `inStock` + ETA (gateway clamps ETA to 0..600 min) and,
+  `PUT /seller/inventory/group/{groupID}` flips `in_stock` + the `inventory.stock.available` count of
+  every live option in one transaction (`0196`), and,
   optionally, `batchNo` / `expiryDate` (`YYYY-MM-DD`; an explicit empty string clears the column).
   `PATCH /seller/products/{productId}/stock` flips one listing's toggle from the product list.
 - Availability is *effective* availability: every product/stock read computes

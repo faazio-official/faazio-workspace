@@ -431,6 +431,19 @@ export interface OrderRecord {
   statusDate?: string | undefined;
   slaDueAt: string;
   fulfillment?: string | undefined;
+  /**
+   * Ordered lines (seller board). `variant` is the pack label of the option the customer picked
+   * ("250 g"), so a multi-pack order reads "Ghee · 250 g" per line instead of "Ghee" twice.
+   */
+  lineItems?: OrderLineSummary[] | undefined;
+}
+
+export interface OrderLineSummary {
+  name: string;
+  variant?: string | undefined;
+  qty: number;
+  /** Whole rupees per unit, as the seller wire sends it. */
+  unitPrice: number;
 }
 
 /** payments.settlement_ledger */

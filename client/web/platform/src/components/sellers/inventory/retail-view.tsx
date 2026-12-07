@@ -9,7 +9,7 @@ import { BookOpen, ImageOff, Search, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { OrdersTopBar } from "@/components/sellers/shells";
 import { EmptyState, RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
-import { updateStock } from "@/lib/api";
+import { updateGroupStock, updateStock } from "@/lib/api";
 import { useStock } from "@/lib/api/hooks";
 import { formatINR } from "@/lib/format";
 import { productImage } from "@/lib/media/productImages";
@@ -224,12 +224,12 @@ export function RetailStockInventoryView({
   const [onlyLow, setOnlyLow] = useState(false);
   const [oos, setOos] = useState<OosItem>(null);
   const [lot, setLot] = useState<LotItem>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [jump, setJump] = useState(false);
   const ql = q.toLowerCase();
   const restockEtaValue = FALLBACK_RESTOCK_ETA;
 
   const usable = (r: (typeof rows)[number]) => r.inStock && !isExpired(r.expiryDate);
-  const outCount = rows.filter((r) => !usable(r)).length;
 
   const categories = Array.from(
     new Map(
@@ -246,18 +246,58 @@ export function RetailStockInventoryView({
     )
     .sort();
 
+  // Rows are one per option (one catalog.products row each). The console shows one row per product,
+  // keyed by variantGroupId, with its packs folded underneath — Ghee appears once, not twice.
+  const groupKeyOf = (r: (typeof rows)[number]) => r.product.variantGroupId || r.productId;
+  const packLabelOf = (r: (typeof rows)[number]) =>
+    r.product.variantLabel || r.product.unit || "Pack";
+  const foldGroups = (list: typeof rows) => {
+    const map = new Map<string, typeof rows>();
+    for (const r of list) {
+      const key = groupKeyOf(r);
+      const at = map.get(key);
+      if (at) at.push(r);
+      else map.set(key, [r]);
+    }
+    return Array.from(map.entries()).map(([key, options]) => {
+      const sorted = options
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.product.variantOrder ?? 0) - (b.product.variantOrder ?? 0) ||
+            packLabelOf(a).localeCompare(packLabelOf(b)),
+        );
+      return {
+        key,
+        options: sorted,
+        primary: sorted[0] as (typeof rows)[number],
+        multi: sorted.length > 1,
+        inStock: sorted.every((r) => usable(r)),
+      };
+    });
+  };
+
+  // One "listing" is now one product: a product is out of stock when any of its packs is.
+  const outCount = foldGroups(rows).filter((g) => !g.inStock).length;
+
   const grouped = categories
-    .map((category) => ({
-      category,
-      items: rows.filter(
+    .map((category) => {
+      const list = rows.filter(
         (r) =>
           r.product.category === category &&
           (!q || r.product.name.toLowerCase().includes(ql)) &&
           (!onlyLow || !usable(r)),
-      ),
-      out: rows.filter((r) => r.product.category === category && !usable(r)).length,
-    }))
-    .filter((g) => g.items.length > 0);
+      );
+      const groups = foldGroups(list).filter((g) => !onlyLow || !g.inStock);
+      return {
+        category,
+        groups,
+        out: foldGroups(rows.filter((r) => r.product.category === category)).filter(
+          (g) => !g.inStock,
+        ).length,
+      };
+    })
+    .filter((g) => g.groups.length > 0);
 
   return (
     <>
@@ -317,92 +357,165 @@ export function RetailStockInventoryView({
               <div>
                 <p className="font-bold">
                   {g.category}{" "}
-                  <span className="ml-1 rounded bg-muted px-1.5 text-[10px]">{g.items.length}</span>
+                  <span className="ml-1 rounded bg-muted px-1.5 text-[10px]">{g.groups.length}</span>
                 </p>
                 <p className="text-[10px] text-muted-foreground">
                   {g.out > 0
-                    ? `${g.out} of ${g.items.length} items are out of stock`
-                    : "All items in stock"}
+                    ? `${g.out} of ${g.groups.length} products are out of stock`
+                    : "All products in stock"}
                 </p>
               </div>
             </div>
             <div className="mt-2">
-              {g.items.map((r) => {
+              {g.groups.map((grp) => {
+                const r = grp.primary;
                 const image = productImage(r.product);
+                const isOpen = !!expanded[grp.key];
                 return (
-                  <div key={r.productId} className="flex items-center gap-3 py-2.5">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg">
-                      {image ? (
-                        <img
-                          src={image}
-                          alt={r.product.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : r.product.emoji ? (
-                        r.product.emoji
-                      ) : (
-                        <ImageOff className="h-4 w-4 text-muted-foreground" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <p className="min-w-0 truncate text-sm">{r.product.name}</p>
-                        <StockPill inStock={usable(r)} />
-                        {sector === "PHARMA" && r.product.isPrescription && (
-                          <span className="shrink-0 rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-info">
-                            Rx
-                          </span>
+                  <div key={grp.key} className="border-b border-border/60 py-2.5 last:border-0">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-lg">
+                        {image ? (
+                          <img
+                            src={image}
+                            alt={r.product.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : r.product.emoji ? (
+                          r.product.emoji
+                        ) : (
+                          <ImageOff className="h-4 w-4 text-muted-foreground" />
                         )}
                       </div>
-                      <p
-                        className={cn(
-                          "text-[10px]",
-                          usable(r) ? "text-muted-foreground" : "text-brand",
-                        )}
-                      >
-                        {stockLabel(usable(r), r.etaMinutes)} · {formatINR(r.product.pricePaisa)}
-                      </p>
-                      {(r.batchNo || r.expiryDate) && (
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <p className="min-w-0 truncate text-sm">{r.product.name}</p>
+                          <StockPill inStock={grp.inStock} />
+                          {grp.multi && (
+                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase">
+                              {grp.options.length} packs
+                            </span>
+                          )}
+                          {sector === "PHARMA" && r.product.isPrescription && (
+                            <span className="shrink-0 rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold uppercase text-info">
+                              Rx
+                            </span>
+                          )}
+                        </div>
                         <p
                           className={cn(
                             "text-[10px]",
-                            isExpired(r.expiryDate)
-                              ? "font-semibold text-brand"
-                              : "text-muted-foreground",
+                            grp.inStock ? "text-muted-foreground" : "text-brand",
                           )}
                         >
-                          {r.batchNo ? `Batch ${r.batchNo}` : "No batch"}
-                          {r.expiryDate ? ` · Exp ${r.expiryDate}` : ""}
-                          {isExpired(r.expiryDate) ? " · expired" : ""}
+                          {grp.multi
+                            ? `${grp.options.map(packLabelOf).join(" · ")} · ${formatINR(
+                                r.product.pricePaisa,
+                              )} onwards`
+                            : `${stockLabel(usable(r), r.etaMinutes)} · ${formatINR(
+                                r.product.pricePaisa,
+                              )}`}
                         </p>
-                      )}
+                        {!grp.multi && (r.batchNo || r.expiryDate) && (
+                          <p
+                            className={cn(
+                              "text-[10px]",
+                              isExpired(r.expiryDate)
+                                ? "font-semibold text-brand"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            {r.batchNo ? `Batch ${r.batchNo}` : "No batch"}
+                            {r.expiryDate ? ` · Exp ${r.expiryDate}` : ""}
+                            {isExpired(r.expiryDate) ? " · expired" : ""}
+                          </p>
+                        )}
+                      </div>
+                      <Link
+                        href={`/seller/products/${encodeURIComponent(r.productId)}/edit`}
+                        className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
+                      >
+                        Edit
+                      </Link>
+                      <Toggle
+                        label={grp.multi ? `All packs of ${r.product.name}` : r.product.name}
+                        checked={grp.inStock}
+                        onChange={(v) => {
+                          if (!grp.multi) {
+                            if (v) {
+                              updateStock(r.productId, true, restockEtaValue);
+                              toast.success(`${r.product.name} is back in stock`);
+                            } else {
+                              setOos({ productId: r.productId, name: r.product.name });
+                            }
+                            return;
+                          }
+                          updateGroupStock(grp.key, v, v ? restockEtaValue : undefined);
+                          toast.success(
+                            v
+                              ? `${r.product.name}: all ${grp.options.length} packs are in stock`
+                              : `${r.product.name}: all ${grp.options.length} packs are out of stock`,
+                          );
+                        }}
+                      />
                     </div>
-                    <button
-                      aria-label={`Batch and expiry for ${r.product.name}`}
-                      onClick={() =>
-                        setLot({
-                          productId: r.productId,
-                          name: r.product.name,
-                          batchNo: r.batchNo ?? "",
-                          expiryDate: r.expiryDate ?? "",
-                        })
-                      }
-                      className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
-                    >
-                      Lot
-                    </button>
-                    <Toggle
-                      label={r.product.name}
-                      checked={usable(r)}
-                      onChange={(v) => {
-                        if (v) {
-                          updateStock(r.productId, true, restockEtaValue);
-                          toast.success(`${r.product.name} is back in stock`);
-                        } else {
-                          setOos({ productId: r.productId, name: r.product.name });
-                        }
-                      }}
-                    />
+                    {grp.multi && (
+                      <div className="mt-1">
+                        <button
+                          onClick={() => setExpanded((e) => ({ ...e, [grp.key]: !e[grp.key] }))}
+                          className="ml-14 text-[10px] font-semibold text-info"
+                        >
+                          {isOpen ? "Hide packs" : `Show ${grp.options.length} packs`}
+                        </button>
+                        {isOpen && (
+                          <div className="mt-1 space-y-1">
+                            {grp.options.map((o) => (
+                              <div key={o.productId} className="flex items-center gap-2 pl-14">
+                                <span
+                                  className={cn(
+                                    "min-w-0 flex-1 truncate text-[11px]",
+                                    usable(o) ? "text-muted-foreground" : "text-brand",
+                                  )}
+                                >
+                                  {packLabelOf(o)} · {formatINR(o.product.pricePaisa)}
+                                </span>
+                                <button
+                                  aria-label={`Batch and expiry for ${r.product.name} ${packLabelOf(o)}`}
+                                  onClick={() =>
+                                    setLot({
+                                      productId: o.productId,
+                                      name: `${r.product.name} ${packLabelOf(o)}`,
+                                      batchNo: o.batchNo ?? "",
+                                      expiryDate: o.expiryDate ?? "",
+                                    })
+                                  }
+                                  className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
+                                >
+                                  Lot
+                                </button>
+                                <Toggle
+                                  label={`${r.product.name} ${packLabelOf(o)}`}
+                                  checked={usable(o)}
+                                  onChange={(v) => {
+                                    if (v) {
+                                      updateStock(o.productId, true, restockEtaValue);
+                                      toast.success(
+                                        `${r.product.name} ${packLabelOf(o)} is back in stock`,
+                                      );
+                                    } else {
+                                      setOos({
+                                        productId: o.productId,
+                                        name: `${r.product.name} ${packLabelOf(o)}`,
+                                      });
+                                    }
+                                  }}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -443,7 +556,7 @@ export function RetailStockInventoryView({
             className="flex w-full justify-between border-b border-border py-3 text-sm last:border-0"
           >
             <span>{g.category}</span>
-            <span className="text-muted-foreground">{g.items.length}</span>
+            <span className="text-muted-foreground">{g.groups.length}</span>
           </button>
         ))}
       </Sheet>

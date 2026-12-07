@@ -2,55 +2,45 @@ package delivery
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
+	"crypto/rand"
 	"errors"
-	"strconv"
+	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 )
 
-// Pickup handover tokens are stateless: the seller console asks the gateway to mint one for an
-// active delivery job, renders it as a QR, and the rider scans it. The gateway recomputes the HMAC
-// on verify — no token is ever stored, only the verification timestamp (0088).
+// The seller→rider pickup handover is a 4-digit code (0194), not a QR: the seller reads it out at the
+// counter and the rider types it on the route screen. The code is bound to the pickup stop, stored
+// hashed for verification plus plaintext for re-display, and reuses the same 5-attempt cap as the
+// customer handover OTP.
 
 const (
-	pickupTokenVersion = "v1"
-	pickupTokenTTL     = 2 * time.Hour
-	// handoverKeyLabel domain-separates the pickup key from the portal JWT secret when the two
-	// intentionally share one configured value.
-	handoverKeyLabel = "faazio/pickup-handover/v1"
+	// pickupOTPTTL is how long a seller's pickup code stays valid. Reopening the console inside the
+	// window shows the same digits; after it, a fresh code is minted.
+	pickupOTPTTL = 2 * time.Hour
+	// pickupOTPMin keeps the code in 1000-9999 so it is always four visible digits.
+	pickupOTPMin = 1000
+	pickupOTPMax = 9999
 )
 
 var (
-	// ErrInvalidPickupToken is returned for a malformed, mismatched or forged QR token.
-	ErrInvalidPickupToken = errors.New("delivery: invalid pickup token")
-	// ErrPickupTokenExpired is returned when a valid QR token is past its expiry.
-	ErrPickupTokenExpired = errors.New("delivery: pickup token expired")
+	// ErrPickupOTPRequired means no code has been issued for the stop yet (or it was already used).
+	ErrPickupOTPRequired = errors.New("delivery: pickup OTP not issued")
+	// ErrInvalidPickupOTP is a wrong code for the stop.
+	ErrInvalidPickupOTP = errors.New("delivery: invalid pickup OTP")
+	// ErrPickupOTPExpired is a code past its 2-hour window.
+	ErrPickupOTPExpired = errors.New("delivery: pickup OTP expired")
+	// ErrPickupOTPLocked is the 5-attempt cap for the stop.
+	ErrPickupOTPLocked = errors.New("delivery: pickup OTP locked")
 )
 
-// WithHandoverSecret configures the pickup-QR signer. An empty secret leaves the flow disabled.
-func (h *Handler) WithHandoverSecret(secret string) *Handler {
-	secret = strings.TrimSpace(secret)
-	if secret == "" {
-		h.handoverKey = nil
-		return h
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(handoverKeyLabel))
-	h.handoverKey = mac.Sum(nil)
-	return h
-}
-
-// IssuePickupHandover mints the seller pickup QR for the customer order's active delivery job.
+// IssuePickupHandover returns the seller's pickup code for the order's active delivery job. An
+// unexpired code is returned unchanged so reopening the console shows the same digits; otherwise a
+// fresh code is minted, persisted and the attempt counter reset.
 func (h *Handler) IssuePickupHandover(ctx context.Context, customerOrderID string) (contracts.PickupHandover, error) {
-	if len(h.handoverKey) == 0 {
-		return contracts.PickupHandover{}, contracts.ErrPickupHandoverUnavailable
-	}
 	customerOrderID = strings.TrimSpace(customerOrderID)
 	if customerOrderID == "" {
 		return contracts.PickupHandover{}, ErrNotFound
@@ -59,43 +49,36 @@ func (h *Handler) IssuePickupHandover(ctx context.Context, customerOrderID strin
 	if err != nil {
 		return contracts.PickupHandover{}, err
 	}
-	expires := time.Now().UTC().Add(pickupTokenTTL).Truncate(time.Second)
+	expires := time.Now().UTC().Add(pickupOTPTTL).Truncate(time.Second)
+	code, err := newPickupOTP()
+	if err != nil {
+		return contracts.PickupHandover{}, err
+	}
+	code, exp, err := h.repo.EnsurePickupOTP(ctx, stopID, code, expires)
+	if err != nil {
+		return contracts.PickupHandover{}, err
+	}
 	return contracts.PickupHandover{
 		CustomerOrderID: customerOrderID,
 		StopID:          stopID,
-		Token:           h.signPickupToken(stopID, expires),
-		ExpiresAt:       expires,
+		OTP:             code,
+		ExpiresAt:       exp.UTC(),
 	}, nil
 }
 
-// signPickupToken produces "<stopID>.<unixExpiry>.<hmac>". The stop id is the capability subject;
-// the signature binds it to the expiry so a leaked QR cannot be replayed indefinitely.
-func (h *Handler) signPickupToken(stopID string, expires time.Time) string {
-	exp := strconv.FormatInt(expires.Unix(), 10)
-	mac := hmac.New(sha256.New, h.handoverKey)
-	mac.Write([]byte(pickupTokenVersion + "|" + stopID + "|" + exp))
-	return stopID + "." + exp + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+// newPickupOTP returns a crypto-random 4-digit code in 1000-9999.
+func newPickupOTP() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(pickupOTPMax-pickupOTPMin+1))
+	if err != nil {
+		return "", fmt.Errorf("delivery: pickup otp entropy: %w", err)
+	}
+	return fmt.Sprintf("%d", n.Int64()+pickupOTPMin), nil
 }
 
-// verifyPickupToken validates the scanned token against the stop the rider selected.
-func (h *Handler) verifyPickupToken(stopID, token string) error {
-	if len(h.handoverKey) == 0 {
-		return ErrHandoverUnconfigured
+// storeLabel is the store name a rider message can use; empty labels fall back to plain words.
+func storeLabel(store string) string {
+	if strings.TrimSpace(store) == "" {
+		return "the store"
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 || parts[0] != stopID {
-		return ErrInvalidPickupToken
-	}
-	exp, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || exp <= 0 {
-		return ErrInvalidPickupToken
-	}
-	if time.Now().UTC().Unix() > exp {
-		return ErrPickupTokenExpired
-	}
-	want := h.signPickupToken(stopID, time.Unix(exp, 0).UTC())
-	if subtle.ConstantTimeCompare([]byte(want), []byte(token)) != 1 {
-		return ErrInvalidPickupToken
-	}
-	return nil
+	return store
 }

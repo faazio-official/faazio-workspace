@@ -31,11 +31,7 @@ type Config struct {
 	// invite email and the response keeps the copyable one-time link.
 	PortalInviteEmailURL    string
 	PortalInviteEmailSecret string
-	// PickupHandoverSecret signs the seller→rider pickup QR tokens (0088). It defaults to
-	// PortalJWTSecret (domain-separated in the delivery handler) so no extra secret is required;
-	// set it explicitly to rotate the handover capability independently. Empty disables the flow.
-	PickupHandoverSecret string
-	FirebaseProjectID    string
+	FirebaseProjectID       string
 	// GoogleRoutesAPIKey backs the road-aware dispatch matrix (Routes API, server-side only).
 	// The mobile Maps SDK key is a separate, app-restricted client key. Empty is a hard config error:
 	// dispatch fails closed instead of estimating a straight-line leg.
@@ -143,7 +139,6 @@ func Load() Config {
 		PortalPublicURL:             env("PORTAL_PUBLIC_URL", ""),
 		PortalInviteEmailURL:        env("PORTAL_INVITE_EMAIL_URL", ""),
 		PortalInviteEmailSecret:     env("PORTAL_INVITE_EMAIL_SECRET", ""),
-		PickupHandoverSecret:        env("PICKUP_HANDOVER_SECRET", env("PORTAL_JWT_SECRET", "")),
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
 		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),
 		DeliveryMaxDispatchAttempts: envInt("DELIVERY_MAX_DISPATCH_ATTEMPTS", 5),
