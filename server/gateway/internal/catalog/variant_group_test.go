@@ -36,7 +36,7 @@ func seedStore(t *testing.T, store, seller string) {
 func gheeOption(label string, price int64) ProductOption {
 	qty := map[string]float64{"250 g": 250, "500 g": 500}[label]
 	return ProductOption{
-		PackType:     "PACK",
+		PackType:     "PACKET",
 		NetQty:       &qty,
 		NetUnit:      "g",
 		VariantLabel: label,
@@ -272,7 +272,7 @@ func TestSingleOptionCreateAssignsGroup(t *testing.T) {
 	second := gheeOption("500 g", 480)
 	if _, _, err := repo.UpdateProduct(ctx, p.ID, seller, "", ProductEdit{
 		Options: &[]ProductOption{
-			{PackType: "PACK", NetQty: ptrFloat(250), NetUnit: "g", VariantLabel: "250 g", Price: 245},
+			{ID: p.ID, PackType: "PACKET", NetQty: ptrFloat(250), NetUnit: "g", VariantLabel: "250 g", Price: 245},
 			second,
 		},
 	}); err != nil {

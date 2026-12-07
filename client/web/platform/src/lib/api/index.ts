@@ -2,6 +2,7 @@
 // GatewayClient pattern: the only door between pages and data.
 // When a real backend arrives, only the internals of this module change.
 import { usePortalStore, type PortalState } from "@/lib/api/store";
+import { groupKeyOf } from "@/lib/variants/group";
 import { remoteConfigured } from "@/lib/config";
 import { ApiError, remote, toCamel, writeAwaited } from "@/lib/api/http";
 import { clearLiveCache } from "@/lib/api/live";
@@ -1083,19 +1084,26 @@ export function filterProducts(
   stores: StoreRecord[] = [],
 ): ProductRecord[] {
   const storeByProduct = new Map(stores.map((st) => [st.storeId, st]));
-  return products.filter((p) => {
+  const scoped = products.filter((p) => {
     if (filter.sellerId && p.sellerId !== filter.sellerId) return false;
     if (filter.storeId && p.storeId !== filter.storeId) return false;
     if (filter.stateCode && storeByProduct.get(p.storeId)?.stateCode !== filter.stateCode)
       return false;
     if (filter.sector && filter.sector !== "ALL" && p.sector !== filter.sector) return false;
-    if (filter.status && filter.status !== "ALL" && p.status !== filter.status) return false;
-    if (filter.query) {
-      const q = filter.query.trim().toLowerCase();
-      if (q && !matchesProductQuery(p, q)) return false;
-    }
     return true;
   });
+  const q = filter.query?.trim().toLowerCase() ?? "";
+  const wantsStatus = Boolean(filter.status && filter.status !== "ALL");
+  // A card is a whole group: when any option matches the search or status, keep every sibling so
+  // the folded row can never show a truncated product ("Ghee" without its 500 g pack).
+  if (!q && !wantsStatus) return scoped;
+  const matchedGroups = new Set<string>();
+  for (const p of scoped) {
+    if (wantsStatus && p.status !== filter.status) continue;
+    if (q && !matchesProductQuery(p, q)) continue;
+    matchedGroups.add(groupKeyOf(p));
+  }
+  return scoped.filter((p) => matchedGroups.has(groupKeyOf(p)));
 }
 
 export function listProducts(filter: ProductFilter = {}): ProductRecord[] {
