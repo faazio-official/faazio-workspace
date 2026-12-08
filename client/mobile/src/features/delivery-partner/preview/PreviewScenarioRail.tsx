@@ -122,15 +122,19 @@ export function PreviewScenarioRail() {
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Open preview controls"
-        onPress={() => setOpen(true)}
-        style={styles.pill}
-      >
-        <Eye size={ms(14)} color={DELIVERY.onBrand} strokeWidth={2.4} />
-        <AppText style={styles.pillLabel}>Preview</AppText>
-      </Pressable>
+      {/* The pill is a host-level child, so it paints above the overlays; step aside while one is
+          open instead of covering the sheet's own buttons. */}
+      {open || sheet ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open preview controls"
+          onPress={() => setOpen(true)}
+          style={styles.pill}
+        >
+          <Eye size={ms(14)} color={DELIVERY.onBrand} strokeWidth={2.4} />
+          <AppText style={styles.pillLabel}>Preview</AppText>
+        </Pressable>
+      )}
 
       {/* In-tree overlay, never RN `<Modal>`: modal surfaces crash RN 0.86.3 natively (see
           docs/RUNBOOKS/TROUBLESHOOTING.md), and this rail lives inside the app root's host. */}
