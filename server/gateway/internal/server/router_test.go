@@ -422,8 +422,8 @@ func TestStoreProductsEndpoint(t *testing.T) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, rating, seller_id)
-		values ($1,'MART','Store Products E2E', 4.2, $2)`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, rating, seller_id, approval_status)
+		values ($1,'MART','Store Products E2E', 4.2, $2, 'ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

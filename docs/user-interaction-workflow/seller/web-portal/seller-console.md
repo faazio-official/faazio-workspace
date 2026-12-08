@@ -137,8 +137,13 @@ table:
 (typing transliterates English into Tamil with a suggestion dropdown), description/Tamil description,
 open/close times, pin, live/veg flags and licences. The **platform fee %** and **Pure vegetarian**
 controls are FOOD-only — MART and PHARMA cards never render them (the fee stays in the DB because
-settlement still uses it). Under the **Vendor live in the app** toggle the page explains the state
-("Visible to customers" / "Hidden from customers") and shows the derived **Open/Closed** badge plus
+settlement still uses it). The **Vendor live in the app** toggle is **locked** (`disabled`, aria-disabled,
+dimmed) while `approvalStatus !== 'ACTIVE'` and the shop is not already live, with the line "Locked
+until Super Admin verifies your store details." — the database CHECK
+`stores_live_requires_active_approval` (`0201`) refuses the write even if the UI were bypassed, and the
+gateway answers `403 store_not_approved`. Once approved the toggle explains the state ("On — customers
+can see this shop and its items." / "Off — this shop is hidden from customers.") and shows the derived
+**Open/Closed** badge plus
 the open–close window, which is enforced at order time (`CreateOrder` → `409 store_closed`). FOOD
 vendors additionally set **Instant delivery** and **Schedule / pre-order** availability (`0142`): a
 minimum-notice minutes field and optional HH:MM time slots. Saving calls `PUT /seller/stores/{id}`;

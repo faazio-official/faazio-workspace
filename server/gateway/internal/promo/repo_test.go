@@ -359,8 +359,8 @@ func TestProductInSellerStoreSectorGuard(t *testing.T) {
 	martID := "store-mart-" + shortID()
 	foodID := "store-food-" + shortID()
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Guard Mart',$3,'TN'), ($2,'FOOD','Guard Food',$4,'TN')`,
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Guard Mart',$3,'TN','ACTIVE'), ($2,'FOOD','Guard Food',$4,'TN','ACTIVE')`,
 		martID, foodID, sellerID, foodSellerID); err != nil {
 		t.Fatalf("seed stores: %v", err)
 	}
@@ -423,8 +423,8 @@ func TestCampaignSectorGuard(t *testing.T) {
 	}
 	storeID := "store-cmp-" + shortID()
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Campaign Mart',$2,'TN')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Campaign Mart',$2,'TN','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	productID := "pd-cmp-" + shortID()

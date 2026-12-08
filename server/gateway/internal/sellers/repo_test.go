@@ -301,8 +301,8 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
 	})
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, platform_fee_pct)
-		values ($1, 'FOOD'::app_brand, 'Fee Test Kitchen', $2, 8)`, storeID, s.SellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status)
+		values ($1, 'FOOD'::app_brand, 'Fee Test Kitchen', $2, 8, 'ACTIVE')`, storeID, s.SellerID); err != nil {
 		t.Fatalf("insert store: %v", err)
 	}
 

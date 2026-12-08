@@ -19,8 +19,8 @@ func seedStore(t *testing.T, store, seller string) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, latitude, longitude)
-		values ($1,'MART','Options Store',$2,'TN',true,17.44,78.38)`, store, seller); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
+		values ($1,'MART','Options Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, store, seller); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

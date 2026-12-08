@@ -254,7 +254,7 @@ func NewRouter(d Deps) http.Handler {
 		edgePurger = p
 	}
 	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).
-		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districts.NewRepo(d.Pool)).Register(r)
+		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districtCodes{districts.NewRepo(d.Pool)}).Register(r)
 	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,
@@ -626,4 +626,21 @@ func (a railAds) Live(ctx context.Context, placement, district string) ([]contra
 		out = append(out, contracts.SponsoredAd{SlotID: ad.SlotID, ProductID: ad.ProductID, Placement: ad.Placement})
 	}
 	return out, nil
+}
+
+// districtCodes adapts the districts repo to the sdui feed purger's code-only view: the SDUI publish
+// path purges the edge copy of every district feed, and keeping the adapter here means sdui never
+// imports the districts context.
+type districtCodes struct{ repo *districts.Repo }
+
+func (d districtCodes) List(ctx context.Context, stateCode string) ([]string, error) {
+	rows, err := d.repo.List(ctx, stateCode)
+	if err != nil {
+		return nil, err
+	}
+	codes := make([]string, 0, len(rows))
+	for _, row := range rows {
+		codes = append(codes, row.DistrictCode)
+	}
+	return codes, nil
 }

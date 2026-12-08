@@ -351,7 +351,7 @@ func TestAdminOrderRowsExposeDistrictNotCity(t *testing.T) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`insert into directory.stores (id, app, name, seller_id) values ('store-test-dist', 'MART', 'Test Store', $1)`,
+		`insert into directory.stores (id, app, name, seller_id, approval_status) values ('store-test-dist', 'MART', 'Test Store', $1, 'ACTIVE')`,
 		sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}

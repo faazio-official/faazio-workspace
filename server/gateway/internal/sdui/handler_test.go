@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
-	"github.com/faazio/server/gateway/internal/districts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/authtest"
 	"github.com/faazio/server/gateway/internal/platform/cache"
@@ -938,8 +937,8 @@ func TestControlRollbackPurgesEdge(t *testing.T) {
 // the admin route can be read back by the shopper feed inside one test.
 type fakeDistrictLister struct{}
 
-func (fakeDistrictLister) List(context.Context, string) ([]districts.PickerDistrict, error) {
-	return []districts.PickerDistrict{{DistrictCode: "TRICHY"}, {DistrictCode: "CHENNAI"}}, nil
+func (fakeDistrictLister) List(context.Context, string) ([]string, error) {
+	return []string{"TRICHY", "CHENNAI"}, nil
 }
 
 type scopedLayouts struct {

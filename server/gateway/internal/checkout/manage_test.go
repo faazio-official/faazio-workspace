@@ -30,8 +30,8 @@ func TestSellerOrderLifecycle(t *testing.T) {
 
 	storeID := "store-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Order Store',$2,'KA')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Order Store',$2,'KA','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, storeID) })
@@ -127,8 +127,8 @@ func TestSellerOrderDistrictScope(t *testing.T) {
 
 	storeID := "store-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Scope Store',$2,'KA')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Scope Store',$2,'KA','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, storeID) })

@@ -17,10 +17,13 @@ export function Toggle({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: string;
+  /** A locked switch stays visible but refuses the click (e.g. going live before approval). */
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -28,6 +31,8 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-disabled={disabled || undefined}
+      disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
         onChange(!checked);
@@ -35,6 +40,7 @@ export function Toggle({
       className={cn(
         "group relative h-6 w-10 shrink-0 rounded-full transition-colors",
         checked ? "bg-success" : "bg-border",
+        disabled && "cursor-not-allowed opacity-50",
       )}
     >
       <span

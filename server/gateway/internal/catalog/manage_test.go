@@ -38,8 +38,8 @@ func TestCreateProduct(t *testing.T) {
 	storeB := "store-cat-" + manageID("")
 	for id, seller := range map[string]string{storeA: sellerA, storeB: sellerB} {
 		if _, err := pool.Exec(ctx, `
-			insert into directory.stores (id, app, name, seller_id, state_code, is_live, latitude, longitude)
-			values ($1,'MART','Create Store',$2,'TN',true,17.44,78.38)`, id, seller); err != nil {
+			insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
+			values ($1,'MART','Create Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, id, seller); err != nil {
 			t.Fatalf("seed store: %v", err)
 		}
 	}
@@ -102,8 +102,8 @@ func TestSellerProductManagement(t *testing.T) {
 
 	storeID := "store-cat-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Catalog Store',$2,'TN')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Catalog Store',$2,'TN','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, storeID) })
@@ -178,8 +178,8 @@ func TestSellerInventoryAndPricing(t *testing.T) {
 
 	storeID := "store-inv-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, latitude, longitude)
-		values ($1,'MART','Inventory Store',$2,'TN',true,17.44,78.38)`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
+		values ($1,'MART','Inventory Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -248,8 +248,8 @@ func TestProductEditAndTrash(t *testing.T) {
 
 	storeID := "store-trash-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, latitude, longitude)
-		values ($1,'MART','Trash Store',$2,'TN',true,17.44,78.38)`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
+		values ($1,'MART','Trash Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -350,8 +350,8 @@ func TestStockExpiryHidesProduct(t *testing.T) {
 	}
 	storeID := "store-exp-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'PHARMA','Expiry Pharmacy',$2,'TN')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'PHARMA','Expiry Pharmacy',$2,'TN','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	productID := "pd-exp-" + manageID("")
@@ -424,8 +424,8 @@ func TestUpdateExistingPackOption(t *testing.T) {
 	}
 	storeID := "store-opt-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code)
-		values ($1,'MART','Option Store',$2,'TN')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'MART','Option Store',$2,'TN','ACTIVE')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	productID := "ma-opt-" + manageID("")

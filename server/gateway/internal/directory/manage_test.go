@@ -76,9 +76,16 @@ func TestStoreLiveModeration(t *testing.T) {
 		}
 	}
 
-	// Cross-seller write denied; owner can go live; public list then includes it.
+	// Cross-seller write denied; an unapproved store cannot go live at all (0201); once an admin
+	// approves it the owner can, and the public list then includes it.
 	if _, ok, err := repo.SetStoreLive(ctx, storeID, "sel-other", "", true); err != nil || ok {
 		t.Fatalf("cross-seller live write must be denied: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := repo.SetStoreLive(ctx, storeID, sellerID, "", true); err == nil || ok {
+		t.Fatalf("unapproved go-live must be refused by the database: ok=%v err=%v", ok, err)
+	}
+	if _, err := pool.Exec(ctx, `update directory.stores set approval_status='ACTIVE' where id=$1`, storeID); err != nil {
+		t.Fatalf("approve store: %v", err)
 	}
 	if s, ok, err := repo.SetStoreLive(ctx, storeID, sellerID, "", true); err != nil || !ok || !s.IsLive {
 		t.Fatalf("owner go-live: ok=%v err=%v live=%v", ok, err, s.IsLive)
@@ -142,8 +149,8 @@ func TestMenuLifecycle(t *testing.T) {
 	dishID := "dish-" + manageID("")
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.menus where venue_id=$1`, venueID) })
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'FOOD','Menu Venue',$2,'TN', true)`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'FOOD','Menu Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, venueID) })
@@ -290,8 +297,8 @@ func TestMenuInsertRequiresVenueOwnership(t *testing.T) {
 
 	venueID := "venue-own-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'FOOD','Owned Venue',$2,'TN', true)`, venueID, ownerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'FOOD','Owned Venue',$2,'TN', true, 'ACTIVE')`, venueID, ownerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -327,8 +334,8 @@ func TestMenuWritesRequireFoodSector(t *testing.T) {
 
 	martID := "store-mart-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'MART','Sector Mart',$2,'TN', true)`, martID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'MART','Sector Mart',$2,'TN', true, 'ACTIVE')`, martID, sellerID); err != nil {
 		t.Fatalf("seed mart store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -375,8 +382,8 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 
 	venueID := "venue-leaf-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'FOOD','Leaf Venue',$2,'TN', true)`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'FOOD','Leaf Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -477,8 +484,8 @@ func TestSellerOwnsVenue(t *testing.T) {
 
 	venueID := "venue-ownprobe-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'FOOD','Own Probe Venue',$2,'TN', true)`, venueID, ownerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'FOOD','Own Probe Venue',$2,'TN', true, 'ACTIVE')`, venueID, ownerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, venueID) })

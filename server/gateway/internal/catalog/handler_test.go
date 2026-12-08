@@ -54,8 +54,8 @@ func seedSellerAndStore(t *testing.T, pool *pgxpool.Pool, district string) (sell
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, latitude, longitude)
-		values ($1,'MART','Handler Store',$2,'TN',true,17.44,78.38)`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
+		values ($1,'MART','Handler Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

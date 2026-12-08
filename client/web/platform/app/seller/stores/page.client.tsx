@@ -210,14 +210,21 @@ function SellerStores() {
                       <Toggle
                         label="Vendor live"
                         checked={store.isLive}
+                        disabled={store.approvalStatus !== "ACTIVE" && !store.isLive}
                         onChange={(v) => void save(store.storeId, { isLive: v })}
                       />
                     </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {store.isLive
-                        ? "On — customers can see this shop and its items."
-                        : "Off — this shop is hidden from customers."}
-                    </p>
+                    {store.approvalStatus !== "ACTIVE" && !store.isLive ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Locked until Super Admin verifies your store details.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {store.isLive
+                          ? "On — customers can see this shop and its items."
+                          : "Off — this shop is hidden from customers."}
+                      </p>
+                    )}
                     <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px]">
                       <span
                         className={store.isOpen ? "font-semibold text-success" : "font-semibold text-muted-foreground"}

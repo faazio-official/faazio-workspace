@@ -172,7 +172,8 @@ func (r *Repo) Live(ctx context.Context, placement, district string) ([]LiveAd, 
 		  join ads.wallets w on w.seller_id = i.seller_id
 		  join catalog.products p on p.id = i.product_id
 		                          and p.status = 'ACTIVE' and p.deleted_at is null
-		  join directory.stores st on st.id = p.store_id and st.is_live
+		  join directory.stores st on st.id = p.store_id
+		                          and st.is_live and st.approval_status = 'ACTIVE'
 		 where o.status = 'ACTIVE'
 		   and w.balance_paisa >= i.cpc_paisa
 		   and o.spent_paisa + i.cpc_paisa <= o.budget_paisa

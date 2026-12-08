@@ -439,7 +439,7 @@ func (r *Repo) ListProductAddonsPublic(ctx context.Context, productID string) ([
 		   and a.status = 'ACTIVE'::product_status
 		   and not exists (
 		         select 1 from directory.stores st
-		          where st.id = l.venue_id and not st.is_live)
+		          where st.id = l.venue_id and (not st.is_live or st.approval_status <> 'ACTIVE'))
 		 order by a.group_name asc, a.name asc`, productID)
 	if err != nil {
 		return nil, err
@@ -472,7 +472,7 @@ func (r *Repo) ListDishAddons(ctx context.Context, venueID, dishID string) ([]Pu
 		   and a.status = 'ACTIVE'::product_status
 		   and not exists (
 		         select 1 from directory.stores st
-		          where st.id = l.venue_id and not st.is_live)
+		          where st.id = l.venue_id and (not st.is_live or st.approval_status <> 'ACTIVE'))
 		 order by a.group_name asc, a.name asc`, venueID, dishID)
 	if err != nil {
 		return nil, err

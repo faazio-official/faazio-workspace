@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
-	"github.com/faazio/server/gateway/internal/districts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
@@ -22,15 +21,20 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// DistrictLister is the read-only district list the feed edge purger expands over. It yields bare
+// district codes so sdui never imports the districts context (monolith-breakdown §2); the
+// composition root adapts the repo in internal/server.
+type DistrictLister interface {
+	List(ctx context.Context, stateCode string) ([]string, error)
+}
+
 // Handler serves the compiled Home feed plus the super-admin Home-layout editor.
 type Handler struct {
-	service   *Service
-	audit     contracts.AuditWriter
-	signer    *r2.Signer
-	edge      EdgePurger
-	districts interface {
-		List(context.Context, string) ([]districts.PickerDistrict, error)
-	}
+	service       *Service
+	audit         contracts.AuditWriter
+	signer        *r2.Signer
+	edge          EdgePurger
+	districts     DistrictLister
 	publicBaseURL string
 }
 
@@ -52,9 +56,7 @@ func (h *Handler) WithEdge(purger EdgePurger, publicBaseURL string) *Handler {
 	return h
 }
 
-func (h *Handler) WithDistricts(lister interface {
-	List(context.Context, string) ([]districts.PickerDistrict, error)
-}) *Handler {
+func (h *Handler) WithDistricts(lister DistrictLister) *Handler {
 	h.districts = lister
 	return h
 }
@@ -355,8 +357,8 @@ func (h *Handler) feedEdgeURLs(ctx context.Context, district string) []string {
 	}
 	if h.districts != nil {
 		if rows, err := h.districts.List(ctx, ""); err == nil {
-			for _, row := range rows {
-				codes = append(codes, contracts.CanonicalDistrict(row.DistrictCode))
+			for _, code := range rows {
+				codes = append(codes, contracts.CanonicalDistrict(code))
 			}
 		} else {
 			slog.WarnContext(ctx, "sdui: feed purge district list unavailable", "err", err)

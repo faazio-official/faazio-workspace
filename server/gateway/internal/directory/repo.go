@@ -90,6 +90,7 @@ func (r *Repo) ByAppPage(ctx context.Context, app, district string, limit int, c
 		where ($1 = '' or app::text = $1)
 		  and ($6 = '' or district_code = $6)
 		  and is_live
+		  and approval_status = 'ACTIVE'
 		  and (not $2::bool or rating < $3::float8 or (rating = $3::float8 and id > $4))
 		order by rating desc, id asc
 		limit $5`, app, hasCursor, cursorRating, cursorID, limit, district)
@@ -125,6 +126,7 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDish
 		where ($1 = '' or app::text = $1)
 		  and ($2 = '' or district_code = $2)
 		  and is_live
+		  and approval_status = 'ACTIVE'
 		  and (not $3::bool or (select count(*) from directory.menus m
 		                         where m.venue_id = directory.stores.id
 		                           and m.status = 'ACTIVE'::product_status) >= $4)
@@ -197,6 +199,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       show_seller_name, show_address
 		from directory.stores
 		where is_live
+		  and approval_status = 'ACTIVE'
 		  and latitude is not null and longitude is not null
 		  and latitude between $3 and $4
 		  and longitude between $5 and $6
@@ -227,7 +230,7 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Store, erro
 	if len(ids) == 0 {
 		return []contracts.Store{}, nil
 	}
-	rows, err := r.pool.Query(ctx, storeListSelect+` where id = any($1) and is_live`, ids)
+	rows, err := r.pool.Query(ctx, storeListSelect+` where id = any($1) and is_live and approval_status = 'ACTIVE'`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +309,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		 where m.venue_id = $1 and m.status = 'ACTIVE'::product_status
 		   and not exists (
 		         select 1 from directory.stores st
-		          where st.id = $1 and not st.is_live)
+		          where st.id = $1 and (not st.is_live or st.approval_status <> 'ACTIVE'))
 		 order by coalesce(sec.sort_order, 0) asc, coalesce(sub.sort_order, 0) asc, m.rating desc nulls last, m.name asc`, venueID)
 	if err != nil {
 		return nil, err
@@ -380,6 +383,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		  join directory.stores st on st.id = m.venue_id
 		 where m.status = 'ACTIVE'::product_status
 		   and st.is_live
+		   and st.approval_status = 'ACTIVE'
 		   and coalesce(m.in_stock, true)
 		   and ($1 = '' or st.district_code = $1)
 		   and ($2::text[] is null or m.sub_category_id = any($2::text[]))
@@ -440,6 +444,7 @@ func (r *Repo) CuisinePills(ctx context.Context, district string, limit int) ([]
 		  join directory.stores st on st.id = m.venue_id
 		 where m.status = 'ACTIVE'::product_status
 		   and st.is_live
+		   and st.approval_status = 'ACTIVE'
 		   and coalesce(m.cuisine, '') <> ''
 		   and ($1 = '' or st.district_code = $1)
 		 group by 1
@@ -820,6 +825,7 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 		var (
 			s         SellerStore
 			updatedAt time.Time
+			rushUntil *time.Time
 		)
 		if err := rows.Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode, &s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
 			&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
@@ -829,13 +835,18 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.OpenTime, &s.CloseTime,
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 			&s.ShowSellerName, &s.ShowAddress,
+			&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
 			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName, &s.ApprovalStatus); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10
 		s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		s.Hours = s.OpenTime + " – " + s.CloseTime
-		s.IsOpen = StoreOpenNow(s.OpenTime, s.CloseTime, time.Now())
+		now := time.Now()
+		if rushUntil != nil {
+			s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+		}
+		s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -1092,10 +1103,10 @@ func (r *Repo) CreateStore(ctx context.Context, sellerID, stateCode string, in V
 	if fee == 0 {
 		fee = 10
 	}
-	live := true
-	if in.IsLive != nil {
-		live = *in.IsLive
-	}
+	// A new store is born PENDING_REVIEW — approval is an admin verdict given later — and 0201's
+	// stores_live_requires_active_approval refuses is_live without it, so a create is never live
+	// whatever the caller asked for. IsLive stays meaningful on the update path only.
+	live := false
 	veg := false
 	if in.IsVeg != nil {
 		veg = *in.IsVeg
@@ -1298,6 +1309,30 @@ func (r *Repo) StoreApp(ctx context.Context, id, sellerID, district string) (str
 		return "", false, err
 	}
 	return app, true, nil
+}
+
+// StoreApprovalStatus returns the store's approval verdict ('PENDING_REVIEW', 'ACTIVE', ...) under
+// the caller's ownership scope. It gates going live (0201): is_live is only legal on an ACTIVE row.
+func (r *Repo) StoreApprovalStatus(ctx context.Context, id, sellerID, district string) (string, bool, error) {
+	if r.pool == nil {
+		return "", false, fmt.Errorf("directory: database not configured")
+	}
+	var status string
+	err := r.pool.QueryRow(ctx, `
+		select s.approval_status::text from directory.stores s
+		 where s.id = $1 and (
+		       ($2 <> '' and s.seller_id = $2) or
+		       ($3 <> '' and exists (
+		          select 1 from sellers.sellers se
+		           where se.seller_id = s.seller_id and se.district_code = $3)) or
+		       ($2 = '' and $3 = ''))`, id, sellerID, district).Scan(&status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return status, true, nil
 }
 
 // SetStoreFee sets a vendor's platform fee, scoped like SetStoreLive. The fee is per shop (0069).

@@ -58,6 +58,8 @@ func main() {
 		{"0197 one active seller per phone", `select (count(*)=0)::text from (select right(phone,10) from sellers.sellers where phone is not null and length(phone)>=10 and status not in ('REJECTED','PENDING_DELETION') group by 1 having count(*)>1) d`, "true"},
 		{"0198 kyc_doc_type DRUG_LICENSE", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='kyc_doc_type' and e.enumlabel='DRUG_LICENSE'`, "true"},
 		{"0198 stores drug licence cert cols", `select (count(*)=2)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name in ('drug_license_cert_key','drug_license_cert_asset_id')`, "true"},
+		{"0201 stores_live_requires_active_approval", `select (count(*)=1)::text from pg_constraint where conname='stores_live_requires_active_approval' and conrelid='directory.stores'::regclass`, "true"},
+		{"0201 no live store without ACTIVE", `select (count(*)=0)::text from directory.stores where is_live and approval_status <> 'ACTIVE'`, "true"},
 	}
 	for _, p := range probes {
 		var got string

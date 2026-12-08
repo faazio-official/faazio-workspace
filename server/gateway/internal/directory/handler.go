@@ -681,6 +681,10 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 0201: the edit may not put an unapproved store online. Turning it off stays allowed.
+	if req.IsLive != nil && *req.IsLive && !h.storeApproved(w, r, id, sellerID, district) {
+		return
+	}
 	// Capture the current pin before the write so a move flushes the tile the shop is leaving, not
 	// only the one it lands in.
 	prevLat, prevLng, _, pinErr := h.repo.StorePin(r.Context(), id, sellerID, district)
@@ -819,6 +823,26 @@ func validLatLngPtr(lat, lng *float64) bool {
 	return *lat >= -90 && *lat <= 90 && *lng >= -180 && *lng <= 180
 }
 
+// storeApproved answers true when the store may legally be live, and otherwise writes the response:
+// 404 when the store is outside the caller's scope, 403 store_not_approved when its approval status
+// is anything but ACTIVE (0201). Callers use it before any write that sets is_live = true.
+func (h *Handler) storeApproved(w http.ResponseWriter, r *http.Request, id, sellerID, district string) bool {
+	status, found, err := h.repo.StoreApprovalStatus(r.Context(), id, sellerID, district)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return false
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return false
+	}
+	if status != "ACTIVE" {
+		httpx.Fail(w, http.StatusForbidden, "store_not_approved", "Store must be approved before going live")
+		return false
+	}
+	return true
+}
+
 func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
@@ -842,6 +866,11 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if !auth.CanAccessVertical(r.Context(), app) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	// 0201: is_live is only legal on an ACTIVE approval. A store waiting for (or denied) admin
+	// verification cannot be put online by its seller.
+	if *body.Live && !h.storeApproved(w, r, id, sellerID, district) {
 		return
 	}
 	store, ok, err := h.repo.SetStoreLive(r.Context(), id, sellerID, district, *body.Live)

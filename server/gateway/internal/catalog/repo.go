@@ -168,6 +168,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
 		  and d.is_live
+		  and d.approval_status = 'ACTIVE'
 		  and d.latitude is not null and d.longitude is not null
 		  and d.latitude between $3 and $4
 		  and d.longitude between $5 and $6
@@ -336,7 +337,8 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 		where p.store_id = $1
 		  and p.status = 'ACTIVE'
 		  and p.deleted_at is null
-		  and exists (select 1 from directory.stores d where d.id = p.store_id and d.is_live)
+		  and exists (select 1 from directory.stores d
+		               where d.id = p.store_id and d.is_live and d.approval_status = 'ACTIVE')
 		  -- One card per product: a multi-pack listing shows its primary pack (lowest variant_order)
 		  -- and carries the rest in variants[] for the "Choose an option" sheet. Filtering in SQL
 		  -- rather than collapsing the page keeps the keyset cursor exact across pages.
@@ -536,6 +538,7 @@ func (r *Repo) SalesCounts(ctx context.Context, productIDs []string) (map[string
 	}
 	return out, rows.Err()
 }
+
 const voiceSearchText = `lower(coalesce(p.name, '') || ' ' ||
           coalesce(p.name_ta, '') || ' ' ||
           coalesce(p.name_ml, '') || ' ' ||
@@ -1536,7 +1539,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		storeCategoryNm string
 	)
 	if err := tx.QueryRow(ctx, `
-		select s.app::text, coalesce(s.seller_id, ''), s.is_live, coalesce(se.district_code, ''),
+		select s.app::text, coalesce(s.seller_id, ''), (s.is_live and s.approval_status = 'ACTIVE'), coalesce(se.district_code, ''),
 		       coalesce(s.seller_category_id, ''), coalesce(sc.name, '')
 		  from directory.stores s
 		  left join sellers.sellers se on se.seller_id = s.seller_id

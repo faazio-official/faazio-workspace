@@ -155,8 +155,8 @@ func TestMenuIncludesDisplayFields(t *testing.T) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live)
-		values ($1,'FOOD','Display Venue',$2,'TN', true)`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'FOOD','Display Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -285,5 +285,59 @@ func TestNearbyStoresRequiresLatLng(t *testing.T) {
 	}
 	if rec.Code == http.StatusOK {
 		t.Skip("database unconfigured")
+	}
+}
+
+// TestStoreLiveRequiresApproval pins 0201 at the HTTP boundary: a seller cannot put a store online
+// while its approval_status is PENDING_REVIEW, and can once an admin approves it.
+func TestStoreLiveRequiresApproval(t *testing.T) {
+	pool := testenv.Pool(t)
+	ctx := context.Background()
+
+	sellerID := "sel-live-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into sellers.sellers (seller_id, owner_name, state_code, district_code)
+		values ($1,'O','TN','TCH')`, sellerID); err != nil {
+		t.Fatalf("seed seller: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from sellers.sellers where seller_id=$1`, sellerID)
+	})
+
+	storeID := "store-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1,'MART','Unapproved Live',$2,'TN', false, 'PENDING_REVIEW')`, storeID, sellerID); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `delete from directory.stores where id=$1`, storeID) })
+
+	live := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/seller/stores/"+storeID+"/live", strings.NewReader(`{"live":true}`))
+		req.Header.Set("X-Dev-Role", "SELLER")
+		req.Header.Set("X-Dev-Seller", sellerID)
+		req.Header.Set("X-Dev-District", "TCH")
+		rec := httptest.NewRecorder()
+		testRouter(t, pool, true).ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := live()
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "store_not_approved") {
+		t.Fatalf("unapproved go-live: status = %d body = %s, want 403 store_not_approved", rec.Code, rec.Body.String())
+	}
+	var still bool
+	if err := pool.QueryRow(ctx, `select is_live from directory.stores where id=$1`, storeID).Scan(&still); err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if still {
+		t.Fatal("refused go-live must leave is_live false")
+	}
+
+	if _, err := pool.Exec(ctx, `update directory.stores set approval_status='ACTIVE' where id=$1`, storeID); err != nil {
+		t.Fatalf("approve store: %v", err)
+	}
+	if rec := live(); rec.Code != http.StatusOK {
+		t.Fatalf("approved go-live: status = %d body = %s, want 200", rec.Code, rec.Body.String())
 	}
 }
