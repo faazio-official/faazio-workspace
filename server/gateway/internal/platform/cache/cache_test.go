@@ -43,6 +43,18 @@ func TestKeyBuildersFreeze(t *testing.T) {
 	}
 }
 
+func TestSduiDistrictAliasesShareCacheKey(t *testing.T) {
+	want := SduiHome("en", "")
+	for _, district := range []string{"", "global", " GLOBAL ", "all", "PAN_INDIA", "panindia", "india"} {
+		if got := SduiHome("en", district); got != want {
+			t.Errorf("SduiHome district %q = %q, want %q", district, got, want)
+		}
+	}
+	if got := SduiHome("en", "trichy"); got != SduiHome("en", "TRICHY") {
+		t.Errorf("district cache keys differ by casing: %q != %q", got, SduiHome("en", "TRICHY"))
+	}
+}
+
 func TestTTLMatrixFreeze(t *testing.T) {
 	cases := []struct {
 		got, want time.Duration

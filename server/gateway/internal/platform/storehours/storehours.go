@@ -13,8 +13,8 @@ import (
 // TimeSlot is one IST selling window of an item. Both clocks are HH:MM; an end earlier than the
 // start is an overnight window (22:00–02:00).
 type TimeSlot struct {
-	Start string `json:"start"`
-	End   string `json:"end"`
+	Start string `json:"start" bson:"start"`
+	End   string `json:"end" bson:"end"`
 }
 
 // NormalizeSlots validates a seller's IST selling windows (migration 0195): at most 8, HH:MM clocks,

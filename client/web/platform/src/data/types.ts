@@ -889,6 +889,8 @@ export interface SduiCampaign {
 export interface SduiLayout {
   layoutId: string;
   locale: string;
+  districtId?: string | undefined;
+  scopeKey?: string | undefined;
   version: number;
   sections: SduiSection[];
   updatedAt: string;

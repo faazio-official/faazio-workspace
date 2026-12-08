@@ -608,12 +608,14 @@ shown in portal lists (the Tamil name renders as a secondary line once authored)
 ### Home SDUI publish (`admin/super/sdui`)
 
 The **App layout** page is the control surface for the customer app's section rails. It hydrates the
-raw ID-only layout from `GET /admin/sdui/home` (super-admin only) and publishes edits through
-`saveSduiLayoutHome` → `PUT /admin/sdui/home` (`pushWrite`, optimistic with rollback). The gateway
-(`internal/sdui` → `reco.Repo.SaveHome`) bumps `sdui_layouts.version`, purges the compiled-feed
-cache and audits `SDUI_PUBLISH`, so the mobile `GET /sdui/home` recompiles on its next poll with no
-app release. The page edits section titles and `productIds` (id-only refs to `catalog.products`) and
-the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. It deliberately holds
+raw ID-only layout from `GET /admin/sdui/home` (super-admin only, no-store) and publishes edits through
+`saveSduiHomeSections` → `PUT /admin/sdui/home` followed by
+`POST /admin/sdui/layouts/publish` for the widget plane. The gateway (`internal/sdui` → `reco.Repo.SaveHomeFor`)
+bumps the Mongo document version and reads it back so every editor field round-trips; the Postgres
+control plane increments its pointer epoch. Both writes purge compiled Valkey namespaces and
+Cloudflare feed/layout URLs. The UI single-flights publish and leaves edits dirty with an explicit
+error banner/toast on any failed write. The page edits section titles and `productIds` (id-only refs to
+`catalog.products`) and the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. It deliberately holds
 **no** poster editor: every customer hero banner is authored on `admin/super/banners`
 (`HERO_PROMO_BANNER` on the SDUI control plane), so a poster has one owner and one pipeline. The
 portal's `SduiSection`/`SduiBanner`/`SduiLayout` types mirror the gateway `contracts` doc so a

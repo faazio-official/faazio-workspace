@@ -98,6 +98,7 @@ func (s *Service) LayoutFor(ctx context.Context, district string) ([]contracts.S
 // Both the admin editor and the compiled feed go through it, so a district publish reaches
 // GET /sdui/home on the next recompile.
 func (s *Service) layoutSections(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
+	district = contracts.CanonicalDistrict(district)
 	if district == "" {
 		return s.layouts.Home(ctx)
 	}
@@ -117,6 +118,7 @@ func (s *Service) SaveHome(ctx context.Context, sections []contracts.SduiSection
 // SaveHomeFor publishes one scope (empty district = the global layout) and purges every compiled
 // projection, because each district keeps its own cached feed.
 func (s *Service) SaveHomeFor(ctx context.Context, district string, sections []contracts.SduiSection) (int64, error) {
+	district = contracts.CanonicalDistrict(district)
 	var (
 		version int64
 		err     error
@@ -337,6 +339,7 @@ func taxonomyPinsDropped(section contracts.SduiSection) bool {
 // Home returns the compiled Home feed (ID-only sections + joined products) and the layout version.
 // district scopes every auto-filled rail to the shopper's active district; empty means nationwide.
 func (s *Service) Home(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
+	district = contracts.CanonicalDistrict(district)
 	return s.compile(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil)
 }
 

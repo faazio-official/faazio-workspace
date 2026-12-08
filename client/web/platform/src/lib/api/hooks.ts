@@ -1287,7 +1287,7 @@ export function useBloodRequests(
 }
 
 export function useSduiLayouts(
-  filter: { layoutId?: string | undefined } = {},
+  filter: { layoutId?: string | undefined; districtId?: string | undefined } = {},
 ) {
   const sduiLayouts = usePortalStore((s) => s.sduiLayouts);
   const key = JSON.stringify(filter);

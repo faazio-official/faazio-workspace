@@ -101,13 +101,16 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(0, "offline", "Gateway is not configured");
   }
   let res = await attempt(path, options);
-  if (res.status === 503) {
+  const method = (options.method ?? "GET").toUpperCase();
+  const idempotent = method === "GET" || method === "HEAD";
+  if (res.status === 503 && idempotent) {
     // One delayed retry: a gateway cold-start / deploy blip must read as transient, never a
-    // signed-out. The same-origin proxy keeps the HttpOnly refresh cookie, so a second attempt is
-    // cheap and idempotent for the route handlers that may rotate on the first failure.
+    // signed-out. Only reads are replayed — replaying a PUT/POST would publish twice.
     await new Promise((resolve) => setTimeout(resolve, 1000));
     res = await attempt(path, options);
     if (res.status === 503) reconnectingToast();
+  } else if (res.status === 503) {
+    reconnectingToast();
   }
 
   if (options.allow404 && res.status === 404) return null as T;

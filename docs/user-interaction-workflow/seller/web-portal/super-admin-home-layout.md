@@ -16,8 +16,7 @@ names + **Edit districts**) so it never dominates the pane. A district selector 
 document. **Header & tiles** opens the
 widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
 Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
-Live** always writes the section plane and then the widget plane (every hero slide plus the header),
-then purges the compiled feed caches. **Reset to shipped** restores `default_layout.json`.
+Live** writes the Mongo-backed section plane and then the Postgres-backed widget plane (every hero slide plus the header), guarded against concurrent clicks. Each read is `no-store`; successful writes purge compiled Valkey keys and Cloudflare feed/layout URLs. A confirmed PUT response is read back from Mongo and only a completed two-plane publish clears the dirty state; failures show an explicit banner and toast. **Reset to shipped** restores `default_layout.json`.
 **Trigger:** SUPER_ADMIN opens **Growth → App layout** in the Partner Portal.
 
 ## Steps
@@ -103,11 +102,11 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    poster guard exists on the client. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
-   exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,
-   `[sdui] POST /admin/sdui/layouts/publish`); the sections echo is applied to the Studio state and
-   clears `dirty`. Any 4xx/5xx surfaces the gateway's HTTP status and error body in a toast
-   (`Section save failed (HTTP 422) — …` / `Layout publish failed (HTTP 502) — …`) and leaves `dirty`
-   set, so a failed publish never looks saved.
+    exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,
+    `[sdui] POST /admin/sdui/layouts/publish`); the PUT returns the persisted Mongo document and is
+    applied to Studio state. Only completion of both writes clears `dirty`. A single-flight guard
+    blocks duplicate clicks. Any 4xx/5xx preserves `dirty` and surfaces the status/body in both a
+    persistent error banner and toast, so a failed publish never looks saved.
    `POST /admin/sdui/home/reset-default` restores the embedded shipped layout (Tamil headlines,
    see-all copy and per-section sort included).
 9. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a

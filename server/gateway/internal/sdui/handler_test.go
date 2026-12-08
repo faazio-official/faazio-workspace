@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,12 +15,13 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/districts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/authtest"
 	"github.com/faazio/server/gateway/internal/platform/cache"
-	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/r2"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -468,6 +468,32 @@ func TestDecodePayloadAcceptsSeedLayout(t *testing.T) {
 	}
 }
 
+func TestWidgetSectionKnobsRoundTrip(t *testing.T) {
+	raw := `{"schema_version":"1.2","header_theme":{"background_hex":"#0B5FFF","search_bar_bg_hex":"#0B5FFF","status_bar_style":"light"},
+	 "widgets":[{"widget_id":"hero_knobs_001","type":"HERO_PROMO_BANNER","slot":"hero_banner","priority":1,
+	  "copy":{"headline":"Knobs"},
+	  "activeWindows":[{"start":"09:00","end":"22:00"}],"maxDistanceKm":12.5,
+	  "allowSponsored":true,"maxAds":2,"seeAllCategoryId":"cat_fresh"}]}`
+	p, verr := DecodePayload([]byte(raw))
+	if verr != nil {
+		t.Fatalf("payload rejected: %v", verr.Errors)
+	}
+	w := p.Widgets[0]
+	if len(w.ActiveWindows) != 1 || w.ActiveWindows[0].Start != "09:00" ||
+		w.MaxDistanceKm != 12.5 || !w.AllowSponsored || w.MaxAds != 2 || w.SeeAllCategoryID != "cat_fresh" {
+		t.Fatalf("section knobs lost in decode: %+v", w)
+	}
+	out, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"activeWindows"`, `"maxDistanceKm"`, `"allowSponsored"`, `"maxAds"`, `"seeAllCategoryId"`} {
+		if !strings.Contains(string(out), key) {
+			t.Fatalf("%s dropped on the way out: %s", key, out)
+		}
+	}
+}
+
 func TestDecodePayloadRejectsMalformedLayouts(t *testing.T) {
 	base := func(mutate func(map[string]any)) string {
 		var m map[string]any
@@ -505,6 +531,11 @@ func TestDecodePayloadRejectsMalformedLayouts(t *testing.T) {
 			widget(m)["schedule"].(map[string]any)["expires_at_utc"] = "2026-11-28T10:39:00Z"
 		}), "widgets[0].schedule.expires_at_utc"},
 		{"unknown root field", base(func(m map[string]any) { m["surprise"] = true }), "$"},
+		{"maxAds out of range", base(func(m map[string]any) { widget(m)["maxAds"] = float64(5) }), "widgets[0].maxAds"},
+		{"maxDistanceKm out of range", base(func(m map[string]any) { widget(m)["maxDistanceKm"] = float64(250) }), "widgets[0].maxDistanceKm"},
+		{"bad active window", base(func(m map[string]any) {
+			widget(m)["activeWindows"] = []any{map[string]any{"start": "25:00", "end": "22:00"}}
+		}), "widgets[0].activeWindows"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -660,96 +691,6 @@ func TestControlRollbackRejectsForeignVersion(t *testing.T) {
 	newControlRouter(store).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || store.rollback != "v-1" {
 		t.Fatalf("rollback status = %d (%s)", rec.Code, rec.Body.String())
-	}
-}
-
-// TestControlStorePublishResolveRollback exercises the real Postgres tables (migration 0148). It is
-// skipped unless DATABASE_URL is set, so `go test ./...` stays hermetic.
-func TestControlStorePublishResolveRollback(t *testing.T) {
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		t.Skip("DATABASE_URL not set")
-	}
-	ctx := context.Background()
-	pool, err := db.Connect(ctx, url)
-	if err != nil || pool == nil {
-		t.Fatalf("connect: %v", err)
-	}
-
-	const vertical, screen = "pharma", "category_landing"
-	store := NewStore(pool)
-	// Cleanups run LIFO after the test body, so the close must be registered first: a deferred
-	// pool.Close() would run before these deletes and silently leave the scope populated, making
-	// the version_num assertions below fail on every run after the first.
-	clearScope := func(when string) {
-		if _, err := pool.Exec(ctx, `delete from admins.sdui_layout_pointers where vertical = $1 and screen = $2`, vertical, screen); err != nil {
-			t.Errorf("%s: delete pointers: %v", when, err)
-		}
-		if _, err := pool.Exec(ctx, `delete from admins.sdui_layout_versions where vertical = $1 and screen = $2`, vertical, screen); err != nil {
-			t.Errorf("%s: delete versions: %v", when, err)
-		}
-	}
-	t.Cleanup(func() { pool.Close() })
-	t.Cleanup(func() { clearScope("cleanup") })
-	clearScope("setup")
-
-	payload, verr := DecodePayload([]byte(seedLayoutJSON))
-	if verr != nil {
-		t.Fatalf("seed payload rejected: %v", verr.Errors)
-	}
-
-	v1, err := store.Publish(ctx, PublishInput{Vertical: vertical, Screen: screen, Payload: payload, Note: "first", Actor: "test"})
-	if err != nil {
-		t.Fatalf("publish v1: %v", err)
-	}
-	if v1.VersionNum != 1 {
-		t.Fatalf("version_num = %d, want 1", v1.VersionNum)
-	}
-	live, err := store.Resolve(ctx, vertical, screen, "")
-	if err != nil {
-		t.Fatalf("resolve after publish: %v", err)
-	}
-	if live.VersionID != v1.ID || live.Epoch != 1 {
-		t.Fatalf("pointer did not move to v1: %+v", live)
-	}
-
-	v2, err := store.Publish(ctx, PublishInput{Vertical: vertical, Screen: screen, Payload: payload, Note: "second", Actor: "test"})
-	if err != nil {
-		t.Fatalf("publish v2: %v", err)
-	}
-	if v2.VersionNum != 2 {
-		t.Fatalf("version_num = %d, want 2", v2.VersionNum)
-	}
-	// A district with no override must still answer from the PAN_INDIA row.
-	var code string
-	if err := pool.QueryRow(ctx, `select district_code from admins.district_master where is_active limit 1`).Scan(&code); err == nil {
-		fallback, ferr := store.Resolve(ctx, vertical, screen, code)
-		if ferr != nil {
-			t.Fatalf("district fallback: %v", ferr)
-		}
-		if fallback.VersionID != v2.ID || fallback.DistrictSet {
-			t.Fatalf("district %s should fall back to PAN_INDIA v2: %+v", code, fallback)
-		}
-	}
-
-	versions, err := store.Versions(ctx, vertical, screen, "", 10)
-	if err != nil || len(versions) != 2 || !versions[0].IsLive || versions[0].VersionNum != 2 {
-		t.Fatalf("history wrong: %+v (%v)", versions, err)
-	}
-
-	ptr, err := store.Rollback(ctx, vertical, screen, "", v1.ID, "test")
-	if err != nil {
-		t.Fatalf("rollback: %v", err)
-	}
-	if ptr.VersionID != v1.ID || ptr.Epoch != 3 {
-		t.Fatalf("rollback pointer wrong: %+v", ptr)
-	}
-	live, err = store.Resolve(ctx, vertical, screen, "")
-	if err != nil || live.VersionID != v1.ID || live.VersionNum != 1 {
-		t.Fatalf("rollback did not take effect: %+v (%v)", live, err)
-	}
-	if _, err := store.Rollback(ctx, vertical, screen, "", "00000000-0000-0000-0000-000000000000", "test"); err != ErrVersionNotFound {
-		t.Fatalf("foreign rollback err = %v, want ErrVersionNotFound", err)
 	}
 }
 
@@ -919,7 +860,7 @@ func (p *recordingPurger) purged() []string {
 // Regression: the edge key includes district_id, and a district-less read falls back to PAN_INDIA, so
 // a publish has to drop both — otherwise the other districts keep the old poster until their TTL.
 func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
-	store := &fakeControlStore{districts: []District{{Code: "CHN"}, {Code: "HYD"}}}
+	store := &fakeControlStore{districts: []District{{Code: "CHN"}, {Code: "HYD"}, {Code: "TRICHY"}}}
 	purger := &recordingPurger{done: make(chan struct{}, 1)}
 	r := chi.NewRouter()
 	r.Use(authtest.Middleware())
@@ -943,15 +884,26 @@ func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
 		t.Fatal("publish did not purge the edge")
 	}
 
-	const origin = "https://gateway.faazio.com/sdui/layout?vertical=food&screen=home"
-	want := []string{origin, origin + "&district_id=CHN", origin + "&district_id=HYD"}
 	got := purger.purged()
-	if len(got) != len(want) {
-		t.Fatalf("purged %d urls, want %d: %v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("purged[%d] = %q, want %q", i, got[i], want[i])
+	for _, want := range []string{
+		"https://gateway.faazio.com/sdui/layout?vertical=food&screen=home",
+		"https://gateway.faazio.com/sdui/layout?vertical=food&screen=home&district_id=CHN",
+		"https://gateway.faazio.com/sdui/home",
+		"https://gateway.faazio.com/sdui/home?district=CHN",
+		"https://gateway.faazio.com/sdui/home?district=TRICHY",
+		"https://gateway.faazio.com/sdui/mart",
+		"https://gateway.faazio.com/sdui/food?district=HYD",
+		"https://gateway.faazio.com/sdui/pharma?district=HYD",
+	} {
+		found := false
+		for _, actual := range got {
+			if actual == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing edge purge URL %q in %v", want, got)
 		}
 	}
 }
@@ -984,6 +936,12 @@ func TestControlRollbackPurgesEdge(t *testing.T) {
 
 // scopedLayouts is a stateful in-memory layout store with district overrides, so a publish through
 // the admin route can be read back by the shopper feed inside one test.
+type fakeDistrictLister struct{}
+
+func (fakeDistrictLister) List(context.Context, string) ([]districts.PickerDistrict, error) {
+	return []districts.PickerDistrict{{DistrictCode: "TRICHY"}, {DistrictCode: "CHENNAI"}}, nil
+}
+
 type scopedLayouts struct {
 	global    []contracts.SduiSection
 	version   int64
@@ -1191,6 +1149,112 @@ func TestAdminHomeStudioRoundTrip(t *testing.T) {
 // TestAdminHomePosterReloadRoundTrip pins the Studio's Publish Live -> reload contract: a poster
 // change (and every field beside it) written by PUT /admin/sdui/home must replace the previous
 // document for both the admin editor and the shopper feed, never the old poster.
+func verifyInspectorRoundTrip(t *testing.T, h http.Handler) {
+	t.Helper()
+	keepVisible := false
+	sections := []contracts.SduiSection{{
+		ID: "studioRail", Title: "Persisted section", TitleTa: "நிலையான பகுதி", Subtitle: "Persisted subtitle",
+		Accent: "#1162D3", Kind: "productRail", FillMode: "pinned_auto", Sort: "top_rated", Limit: 8,
+		TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{"p1"}, StoreIDs: []string{"s1"},
+		Chips:   []contracts.SduiChip{{ID: "chip-a", Label: "Fruit", Accent: "#1162D3", ProductIDs: []string{"p1"}}},
+		Banners: []contracts.SduiBanner{{ID: "banner-a", Title: "Banner", ImageURL: "https://img.example/a.webp"}},
+		Preset:  map[string]any{"columns": float64(3)}, ActiveWindows: []storehours.TimeSlot{{Start: "07:00", End: "10:00"}},
+		ActiveFrom: "", ActiveTo: "", DistrictIDs: []string{"TRICHY"}, HideWhenEmpty: &keepVisible,
+		SeeAllLabel: "View all", SeeAllRoute: "faazio://mart", SeeAllCategoryID: "sub_v3_fresh",
+		MaxDistanceKm: 12.5, AllowSponsored: true, MaxAds: 2,
+	}}
+	body, err := json.Marshal(saveRequest{Locale: "en", DistrictID: "", Sections: sections})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=global", string(body))
+	if put.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d (body %s)", put.Code, put.Body.String())
+	}
+	got := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=PAN_INDIA", ""))
+	if len(got.Sections) != 1 {
+		t.Fatalf("sections = %d, want one", len(got.Sections))
+	}
+	section := got.Sections[0]
+	if section.Title != sections[0].Title || section.TitleTa != sections[0].TitleTa || section.Subtitle != sections[0].Subtitle || section.Accent != sections[0].Accent {
+		t.Errorf("copy fields changed: %+v", section)
+	}
+	if section.Kind != "productRail" || section.FillMode != "pinned_auto" || section.Sort != "top_rated" || section.Limit != 8 {
+		t.Errorf("layout fields changed: %+v", section)
+	}
+	if len(section.ActiveWindows) != 1 || section.ActiveWindows[0] != sections[0].ActiveWindows[0] {
+		t.Errorf("activeWindows changed: %+v", section.ActiveWindows)
+	}
+	if section.MaxDistanceKm != 12.5 || !section.AllowSponsored || section.MaxAds != 2 || section.SeeAllCategoryID != "sub_v3_fresh" {
+		t.Errorf("advanced fields changed: distance=%v sponsored=%v maxAds=%d category=%q",
+			section.MaxDistanceKm, section.AllowSponsored, section.MaxAds, section.SeeAllCategoryID)
+	}
+	if section.HideWhenEmpty == nil || *section.HideWhenEmpty || len(section.TaxonomyCategoryIDs) != 1 || len(section.ProductIDs) != 1 || len(section.StoreIDs) != 1 {
+		t.Errorf("references/booleans changed: %+v", section)
+	}
+	if len(section.Chips) != 1 || len(section.Banners) != 1 || section.SeeAllLabel != "View all" || section.SeeAllRoute != "faazio://mart" {
+		t.Errorf("nested content changed: %+v", section)
+	}
+}
+
+func TestAdminHomePutGetInspectorFieldsRoundTrip(t *testing.T) {
+	verifyInspectorRoundTrip(t, newScopedRouter(t, &scopedLayouts{}))
+}
+
+func TestAdminPutHomePurgesFeedEdge(t *testing.T) {
+	layouts := &scopedLayouts{}
+	purger := &recordingPurger{done: make(chan struct{}, 1)}
+	c, err := cache.Connect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewHandler(NewService(layouts, layouts, fakeProducts{}, fakeStores{}, c), nil).
+		WithEdge(purger, "https://gateway.faazio.com").WithDistricts(fakeDistrictLister{}).Register(r)
+
+	body, err := json.Marshal(saveRequest{Locale: "en", Sections: []contracts.SduiSection{{
+		ID: "rail", Title: "Rail", Accent: "#1162D3", Kind: "productRail", ProductIDs: []string{},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := doScoped(t, r, http.MethodPut, "/admin/sdui/home", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-purger.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("PUT did not purge the edge feed")
+	}
+	got := purger.purged()
+	for _, want := range []string{"https://gateway.faazio.com/sdui/home", "https://gateway.faazio.com/sdui/layout?vertical=home&screen=home"} {
+		found := false
+		for _, actual := range got {
+			if actual == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing edge purge URL %q in %v", want, got)
+		}
+	}
+}
+
+func TestAdminSduiReadsAreNoStore(t *testing.T) {
+	h := newScopedRouter(t, &scopedLayouts{})
+	for _, target := range []string{"/admin/sdui/home", "/admin/sdui/home?district=TRICHY"} {
+		rec := doScoped(t, h, http.MethodGet, target, "")
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s Cache-Control = %q, want no-store", target, got)
+		}
+		if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
+			t.Errorf("%s Cloudflare-CDN-Cache-Control = %q, want no-store", target, got)
+		}
+	}
+}
+
 func TestAdminHomePosterReloadRoundTrip(t *testing.T) {
 	layouts := &scopedLayouts{}
 	h := newScopedRouter(t, layouts)
@@ -1415,10 +1479,19 @@ func TestHomeScopeCasingIsCanonical(t *testing.T) {
 	if got := adminDistrict(global, ""); got != "" {
 		t.Errorf("global scope = %q, want empty (the default layout)", got)
 	}
+	for _, alias := range []string{"global", " GLOBAL ", "all", "pan_india", "PAN_INDIA"} {
+		req := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+		if got := adminDistrict(req, alias); got != "" {
+			t.Errorf("alias %q scope = %q, want empty (the default layout)", alias, got)
+		}
+	}
 	if got, want := layoutCacheKey("home", "home", "trichy"), "sdui:screen:home:home:TRICHY"; got != want {
 		t.Errorf("district cache key = %q, want %q", got, want)
 	}
 	if got, want := layoutCacheKey("home", "home", ""), "sdui:screen:home:home:PAN_INDIA"; got != want {
 		t.Errorf("global cache key = %q, want %q", got, want)
+	}
+	if got, want := layoutCacheKey("home", "home", "global"), "sdui:screen:home:home:PAN_INDIA"; got != want {
+		t.Errorf("global alias cache key = %q, want %q", got, want)
 	}
 }

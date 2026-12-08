@@ -12,6 +12,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/authtest"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -52,12 +53,25 @@ func TestTrackValidatesInput(t *testing.T) {
 // sectionDoc/bannerDoc with bson and HomeFor decodes them back; any field a Studio publish writes
 // but the document omits silently disappears on the next page load. This mirrors the driver's
 // encode -> store -> decode path without needing a live Mongo.
+func TestLayoutDistrictAliasesUseSameDocumentID(t *testing.T) {
+	for _, alias := range []string{"", "global", " GLOBAL ", "all", "PAN_INDIA", "panindia", "india"} {
+		if got := layoutID(alias); got != "home" {
+			t.Errorf("layoutID(%q) = %q, want home", alias, got)
+		}
+	}
+	if got := layoutID(" trichy "); got != "home:TRICHY" {
+		t.Errorf("layoutID(trichy) = %q, want home:TRICHY", got)
+	}
+}
+
 func TestHomeLayoutDocumentRoundTrip(t *testing.T) {
 	keepVisible := false
 	in := []contracts.SduiSection{{
 		ID: "mainHero", Title: "Highlights", Subtitle: "Today", Accent: "#111827",
 		Kind: "heroCarousel", TitleTa: "சிறப்பு", SeeAllLabel: "See all", SeeAllRoute: "/search",
 		Sort: "newest", ActiveFrom: "00:00", ActiveTo: "23:59",
+		ActiveWindows: []storehours.TimeSlot{{Start: "07:00", End: "10:00"}, {Start: "17:00", End: "21:00"}},
+		MaxDistanceKm: 12.5, AllowSponsored: true, MaxAds: 2, SeeAllCategoryID: "sub_v3_fresh",
 		DistrictIDs:   []string{"trichy", "chennai"},
 		Preset:        map[string]any{"ratio": "7:2"},
 		HideWhenEmpty: &keepVisible,
@@ -91,6 +105,13 @@ func TestHomeLayoutDocumentRoundTrip(t *testing.T) {
 	}
 	if got.Sort != "newest" || got.ActiveFrom != "00:00" || got.ActiveTo != "23:59" {
 		t.Errorf("schedule lost: sort %q window %q-%q", got.Sort, got.ActiveFrom, got.ActiveTo)
+	}
+	if len(got.ActiveWindows) != 2 || got.ActiveWindows[1].Start != "17:00" || got.ActiveWindows[1].End != "21:00" {
+		t.Errorf("activeWindows lost: %+v", got.ActiveWindows)
+	}
+	if got.MaxDistanceKm != 12.5 || !got.AllowSponsored || got.MaxAds != 2 || got.SeeAllCategoryID != "sub_v3_fresh" {
+		t.Errorf("rail knobs lost: distance %v sponsored %v ads %d category %q",
+			got.MaxDistanceKm, got.AllowSponsored, got.MaxAds, got.SeeAllCategoryID)
 	}
 	if len(got.DistrictIDs) != 2 || got.DistrictIDs[0] != "trichy" {
 		t.Errorf("districtIds lost: %v", got.DistrictIDs)

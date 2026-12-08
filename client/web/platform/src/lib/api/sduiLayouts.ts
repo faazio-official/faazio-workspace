@@ -48,8 +48,9 @@ export async function listSduiVersions(scope: Scope): Promise<SduiLayoutVersion[
     query: {
       vertical: scope.vertical,
       screen: scope.screen,
-      district_id: scope.districtId ?? "",
+      district_id: canonicalDistrict(scope.districtId),
     },
+    cache: "no-store",
   });
   return (res.versions ?? []).map((version) => ({
     ...version,
@@ -61,13 +62,20 @@ export async function listSduiVersions(scope: Scope): Promise<SduiLayoutVersion[
 
 export async function listSduiPointers(scope: Scope): Promise<SduiPointer[]> {
   const res = await remote.get<{ pointers: SduiPointer[] | null }>("/admin/sdui/layouts", {
-    query: { vertical: scope.vertical, screen: scope.screen },
+    query: {
+      vertical: scope.vertical,
+      screen: scope.screen,
+      district_id: canonicalDistrict(scope.districtId),
+    },
+    cache: "no-store",
   });
   return res.pointers ?? [];
 }
 
 export async function listSduiDistricts(): Promise<SduiDistrict[]> {
-  const res = await remote.get<{ districts: SduiDistrict[] | null }>("/admin/sdui/districts");
+  const res = await remote.get<{ districts: SduiDistrict[] | null }>("/admin/sdui/districts", {
+    cache: "no-store",
+  });
   return res.districts ?? [];
 }
 
@@ -81,7 +89,7 @@ export async function publishSduiLayout(input: {
   return remote.post<SduiLayoutVersion>("/admin/sdui/layouts/publish", {
     vertical: input.vertical,
     screen: input.screen,
-    district_id: input.districtId,
+    district_id: canonicalDistrict(input.districtId),
     note: input.note,
     payload: input.payload,
   });
@@ -164,7 +172,8 @@ export interface SduiLiveLayout {
 export async function fetchSduiLiveLayout(
   scope: Scope,
   options: { fresh?: boolean } = {},
-): Promise<SduiLiveLayout> {  const res = await remote.get<{
+): Promise<SduiLiveLayout> {
+  const res = await remote.get<{
     schema_version: string;
     server_timestamp_utc: string;
     ttl_seconds: number;
@@ -175,7 +184,7 @@ export async function fetchSduiLiveLayout(
     widgets: SduiLayoutPayload["widgets"];
   }>("/sdui/layout", {
     query: { vertical: scope.vertical, screen: scope.screen, district_id: scope.districtId ?? "" },
-    ...(options.fresh ? { cache: "no-store" as const } : {}),
+    cache: "no-store",
   });
   return {
     schemaVersion: res.schema_version,
@@ -218,6 +227,11 @@ export interface SduiFeedSection {
   sort?: string | undefined;
   activeFrom?: string | undefined;
   activeTo?: string | undefined;
+  activeWindows?: { start: string; end: string }[] | undefined;
+  maxDistanceKm?: number | undefined;
+  allowSponsored?: boolean | undefined;
+  maxAds?: number | undefined;
+  seeAllCategoryId?: string | undefined;
   districtIds?: string[] | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
@@ -246,8 +260,14 @@ export interface SduiFeedSection {
   }[] | undefined;
 }
 
+function canonicalDistrict(district?: string | undefined): string {
+  const value = (district ?? "").trim().toUpperCase();
+  return ["", "GLOBAL", "ALL", "PAN_INDIA", "PANINDIA", "INDIA"].includes(value) ? "" : value;
+}
+
 function homeQuery(district?: string | undefined): { district?: string | undefined } {
-  return district ? { district } : {};
+  const value = canonicalDistrict(district);
+  return value ? { district: value } : {};
 }
 
 /** Raw sections of one scope: the district override when published, else the global document. */
@@ -258,7 +278,7 @@ export async function fetchSduiHomeSections(district?: string | undefined): Prom
     districtId?: string;
     version: number;
     sections: SduiFeedSection[];
-  }>("/admin/sdui/home", { query: homeQuery(district) });
+  }>("/admin/sdui/home", { query: homeQuery(district), cache: "no-store" });
   return { ...res, sections: res.sections ?? [] };
 }
 
@@ -275,8 +295,8 @@ export async function saveSduiHomeSections(
     sections: SduiFeedSection[];
   }>(
     "/admin/sdui/home",
-    { locale: opts.locale ?? "en", districtId: opts.district ?? "", sections },
-    { query: homeQuery(opts.district) },
+    { locale: opts.locale ?? "en", districtId: canonicalDistrict(opts.district), sections },
+    { query: homeQuery(opts.district), cache: "no-store" },
   );
   return { ...res, sections: res.sections ?? [] };
 }
@@ -289,7 +309,7 @@ export async function resetSduiHomeSections(district?: string | undefined): Prom
     districtId?: string;
     version: number;
     sections: SduiFeedSection[];
-  }>("/admin/sdui/home/reset-default", undefined, { query: homeQuery(district) });
+  }>("/admin/sdui/home/reset-default", undefined, { query: homeQuery(district), cache: "no-store" });
   return { ...res, sections: res.sections ?? [] };
 }
 
@@ -350,8 +370,8 @@ export async function previewSduiSections(
 ): Promise<SduiPreview> {
   const res = await remote.post<SduiPreview>(
     "/admin/sdui/preview",
-    { locale: opts.locale ?? "en", districtId: opts.district ?? "", sections },
-    { query: homeQuery(opts.district) },
+    { locale: opts.locale ?? "en", districtId: canonicalDistrict(opts.district), sections },
+    { query: homeQuery(opts.district), cache: "no-store" },
   );
   return { ...res, sections: res.sections ?? [] };
 }

@@ -1,15 +1,19 @@
 package sdui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/districts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
@@ -20,9 +24,14 @@ import (
 
 // Handler serves the compiled Home feed plus the super-admin Home-layout editor.
 type Handler struct {
-	service *Service
-	audit   contracts.AuditWriter
-	signer  *r2.Signer
+	service   *Service
+	audit     contracts.AuditWriter
+	signer    *r2.Signer
+	edge      EdgePurger
+	districts interface {
+		List(context.Context, string) ([]districts.PickerDistrict, error)
+	}
+	publicBaseURL string
 }
 
 // NewHandler builds the sdui handler.
@@ -34,6 +43,19 @@ func NewHandler(service *Service, audit contracts.AuditWriter) *Handler {
 // hero slide saved before the custom domain existed resolves without a republish.
 func (h *Handler) WithSigner(s *r2.Signer) *Handler {
 	h.signer = s
+	return h
+}
+
+func (h *Handler) WithEdge(purger EdgePurger, publicBaseURL string) *Handler {
+	h.edge = purger
+	h.publicBaseURL = publicBaseURL
+	return h
+}
+
+func (h *Handler) WithDistricts(lister interface {
+	List(context.Context, string) ([]districts.PickerDistrict, error)
+}) *Handler {
+	h.districts = lister
 	return h
 }
 
@@ -49,6 +71,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.Get("/home/campaigns", h.campaigns)
 	r.Get("/home/campaigns/{id}", h.campaign)
 	r.Group(func(g chi.Router) {
+		g.Use(noStoreAdmin)
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/sdui/home", h.adminGetHome)
 		g.Put("/admin/sdui/home", h.adminPutHome)
@@ -63,9 +86,9 @@ func (h *Handler) Register(r chi.Router) {
 // portal preview. Empty means unresolved and the feed falls back to the nationwide newest set.
 func districtOf(r *http.Request) string {
 	if d := strings.TrimSpace(r.URL.Query().Get("district")); d != "" {
-		return strings.ToUpper(d)
+		return contracts.CanonicalDistrict(d)
 	}
-	return strings.ToUpper(strings.TrimSpace(r.Header.Get("X-District-Code")))
+	return contracts.CanonicalDistrict(r.Header.Get("X-District-Code"))
 }
 
 // geoOf reads the shopper's coordinate from ?lat=&lng=. Both must parse and fall inside the valid
@@ -294,12 +317,76 @@ func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
 // silently fell back to the global layout.
 func adminDistrict(r *http.Request, body string) string {
 	if q := strings.TrimSpace(r.URL.Query().Get("district")); q != "" {
-		return strings.ToUpper(q)
+		return contracts.CanonicalDistrict(q)
 	}
 	if h := strings.TrimSpace(r.Header.Get("X-District-Code")); h != "" {
-		return strings.ToUpper(h)
+		return contracts.CanonicalDistrict(h)
 	}
-	return strings.ToUpper(strings.TrimSpace(body))
+	return contracts.CanonicalDistrict(body)
+}
+
+func noStoreAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		edgecache.NoStore(w)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) purgeFeedEdge(ctx context.Context, district string) {
+	if h.edge == nil || !h.edge.Enabled() || h.publicBaseURL == "" {
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	go func() {
+		ctx, cancel := context.WithTimeout(base, 10*time.Second)
+		defer cancel()
+		urls := h.feedEdgeURLs(ctx, district)
+		if err := h.edge.PurgeURLs(ctx, urls); err != nil {
+			slog.WarnContext(ctx, "sdui: feed edge purge failed", "district", district, "urls", len(urls), "err", err)
+		}
+	}()
+}
+
+func (h *Handler) feedEdgeURLs(ctx context.Context, district string) []string {
+	base := strings.TrimSuffix(h.publicBaseURL, "/")
+	codes := []string{""}
+	if d := contracts.CanonicalDistrict(district); d != "" {
+		codes = append(codes, d)
+	}
+	if h.districts != nil {
+		if rows, err := h.districts.List(ctx, ""); err == nil {
+			for _, row := range rows {
+				codes = append(codes, contracts.CanonicalDistrict(row.DistrictCode))
+			}
+		} else {
+			slog.WarnContext(ctx, "sdui: feed purge district list unavailable", "err", err)
+		}
+	}
+	surfaces := []string{"home", "mart", "food", "pharma"}
+	out := make([]string, 0, len(codes)*(len(surfaces)+1))
+	seen := make(map[string]struct{})
+	add := func(value string) {
+		if _, exists := seen[value]; exists {
+			return
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	for _, code := range codes {
+		layout := base + "/sdui/layout?vertical=home&screen=home"
+		if code != "" {
+			layout += "&district_id=" + url.QueryEscape(code)
+		}
+		add(layout)
+		for _, screen := range surfaces {
+			u := base + "/sdui/" + screen
+			if code != "" {
+				u += "?district=" + url.QueryEscape(code)
+			}
+			add(u)
+		}
+	}
+	return out
 }
 
 type saveRequest struct {
@@ -330,9 +417,18 @@ func (h *Handler) adminPutHome(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not publish home layout")
 		return
 	}
+	sections, _, err := h.service.LayoutFor(r.Context(), district)
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout saved but could not be read back")
+		return
+	}
+	if sections == nil {
+		sections = []contracts.SduiSection{}
+	}
 	h.logFor(r, version, district)
+	h.purgeFeedEdge(r.Context(), district)
 	httpx.JSON(w, http.StatusOK, layoutResponse{
-		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: req.Sections,
+		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
 	})
 }
 
@@ -351,9 +447,18 @@ func (h *Handler) adminResetHome(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not reset home layout")
 		return
 	}
+	persisted, _, err := h.service.LayoutFor(r.Context(), district)
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout saved but could not be read back")
+		return
+	}
+	if persisted == nil {
+		persisted = []contracts.SduiSection{}
+	}
 	h.logFor(r, version, district)
+	h.purgeFeedEdge(r.Context(), district)
 	httpx.JSON(w, http.StatusOK, layoutResponse{
-		LayoutID: "home", Locale: "en", DistrictID: district, Version: version, Sections: sections,
+		LayoutID: "home", Locale: "en", DistrictID: district, Version: version, Sections: persisted,
 	})
 }
 
@@ -426,6 +531,20 @@ func validSections(sections []contracts.SduiSection) bool {
 			return false
 		}
 		if !validPreset(s.Preset) || !validRefs(s.TaxonomyCategoryIDs) || len(s.TaxonomyCategoryIDs) > maxTaxonomyRefs {
+			return false
+		}
+		if len(s.ActiveWindows) > 8 {
+			return false
+		}
+		for _, w := range s.ActiveWindows {
+			if !validWindow(w.Start, w.End) {
+				return false
+			}
+		}
+		if s.MaxDistanceKm < 0 || s.MaxDistanceKm > 100 || s.MaxAds < 0 || s.MaxAds > 2 {
+			return false
+		}
+		if len(s.SeeAllCategoryID) > maxRefLen {
 			return false
 		}
 		if !validRefs(s.ProductIDs) || !validRefs(s.StoreIDs) {

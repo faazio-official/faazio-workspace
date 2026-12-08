@@ -324,7 +324,7 @@ export async function hydrateFromGateway(): Promise<boolean> {
       safe(() => remote.get<Raw[]>("/blood-requests").then(toCamel)),
       safe(() =>
         role === "SUPER_ADMIN"
-          ? remote.get<Raw>("/admin/sdui/home").then(toCamel)
+          ? remote.get<Raw>("/admin/sdui/home", { cache: "no-store" }).then(toCamel)
           : Promise.resolve<Raw | undefined>(undefined),
       ),
       // Partner-completion (0017). Tickets are an admin surface; menus/rates are partner-wide.
@@ -565,11 +565,16 @@ export async function hydrateFromGateway(): Promise<boolean> {
     const layout: SduiLayout = {
       layoutId: str(sdui["layoutId"], "home"),
       locale: str(sdui["locale"], "en"),
+      districtId: str(sdui["districtId"]),
+      scopeKey: `${str(sdui["layoutId"], "home")}:${str(sdui["districtId"]).toUpperCase() || "GLOBAL"}`,
       version: num(sdui["version"]),
       sections: (Array.isArray(sdui["sections"]) ? sdui["sections"] : []) as SduiLayout["sections"],
       updatedAt: str(sdui["updatedAt"], new Date().toISOString()),
     };
-    patch["sduiLayouts"] = [layout];
+    patch["sduiLayouts"] = [
+      layout,
+      ...usePortalStore.getState().sduiLayouts.filter((existing: SduiLayout) => existing.scopeKey !== layout.scopeKey),
+    ];
     touched = true;
   }
   if (hasSlice(menus)) {

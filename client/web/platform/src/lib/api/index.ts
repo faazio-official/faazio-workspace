@@ -4516,9 +4516,13 @@ export function removeBloodRequest(requestId: string): void {
 /* ---------------------------------- sdui --------------------------------- */
 
 export function listSduiLayouts(
-  filter: { layoutId?: string | undefined } = {},
+  filter: { layoutId?: string | undefined; districtId?: string | undefined } = {},
 ) {
-  return state().sduiLayouts.filter((l) => !filter.layoutId || l.layoutId === filter.layoutId);
+  return state().sduiLayouts.filter(
+    (l) =>
+      (!filter.layoutId || l.layoutId === filter.layoutId) &&
+      (filter.districtId === undefined || (l.districtId ?? "").toUpperCase() === filter.districtId.toUpperCase()),
+  );
 }
 
 /**
@@ -4529,13 +4533,15 @@ export function listSduiLayouts(
 export function recordSduiLayoutHome(layout: {
   layoutId: string;
   locale: string;
+  districtId?: string | undefined;
   version: number;
   sections: SduiSection[];
 }): void {
+  const scopeKey = `${layout.layoutId}:${(layout.districtId ?? "").trim().toUpperCase() || "GLOBAL"}`;
   state().set((current) => ({
     sduiLayouts: [
-      { ...layout, updatedAt: new Date().toISOString() },
-      ...current.sduiLayouts.filter((l) => l.layoutId !== layout.layoutId),
+      { ...layout, updatedAt: new Date().toISOString(), scopeKey },
+      ...current.sduiLayouts.filter((l) => (l.scopeKey ?? `${l.layoutId}:GLOBAL`) !== scopeKey),
     ],
   }));
 }

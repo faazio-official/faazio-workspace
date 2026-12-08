@@ -132,11 +132,6 @@ function canonicalHeroSections(sections: SduiSection[]): SduiSection[] {
 }
 
 export default function SuperSduiStudio() {
-  const storedLayouts = useSduiLayouts({ layoutId: "home" });
-  const storedSections = useMemo(
-    () => storedLayouts[0]?.sections ?? [],
-    [storedLayouts],
-  );
   const districts = useDistricts();
   const leaves = useCategoryTree("MART");
   const liveProducts = useLiveProducts({});
@@ -163,11 +158,14 @@ export default function SuperSduiStudio() {
 
   const [screen, setScreen] = useState<StudioScreen>("home");
   const [district, setDistrict] = useState("");
+  const storedLayouts = useSduiLayouts({ layoutId: "home", districtId: district });
+  const storedSections = useMemo(() => storedLayouts[0]?.sections ?? [], [storedLayouts]);
   const [sections, setSections] = useState<SduiSection[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [publishErrorMsg, setPublishErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -176,6 +174,7 @@ export default function SuperSduiStudio() {
   const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
   const themeScope = useRef("");
+  const publishing = useRef(false);
 
   /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
   const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
@@ -206,11 +205,13 @@ export default function SuperSduiStudio() {
         recordSduiLayoutHome({
           layoutId: res.layoutId,
           locale: res.locale,
+          districtId: res.districtId,
           version: res.version,
           sections: res.sections as SduiSection[],
         });
         setHiddenIds(new Set());
         setDirty(false);
+        setPublishErrorMsg(null);
       } catch (cause) {
         toast.error(cause instanceof Error ? cause.message : "Could not load the layout");
       } finally {
@@ -222,12 +223,14 @@ export default function SuperSduiStudio() {
 
   // Every page load/reload reads the section plane and the live widget plane, so a publish can never
   // be undone by a stale portal-store snapshot. The store only supplies the first frame meanwhile.
+  // The mount reads the scope the operator is on, not always the global one: a publish into the
+  // selected district must come back as that district's document, not the global fallback.
   useEffect(() => {
     if (hydrated.current) return;
     hydrated.current = true;
     if (storedSections.length > 0) setSections(storedSections);
-    void load("");
-  }, [load, storedSections]);
+    void load(district);
+  }, [district, load, storedSections]);
 
   const changeDistrict = useCallback(
     (value: string) => {
@@ -555,11 +558,14 @@ export default function SuperSduiStudio() {
   );
 
   const publish = useCallback(async () => {
+    if (publishing.current) return;
     if (sections.length === 0) {
       toast.error("Nothing to publish");
       return;
     }
+    publishing.current = true;
     setBusy(true);
+    setPublishErrorMsg(null);
     try {
       // Canonical URLs and no seed artwork: both planes (sections + widgets) must agree on the slides.
       const publishable = canonicalHeroSections(sections.filter((section) => !hiddenIds.has(section.id)));
@@ -577,8 +583,10 @@ export default function SuperSduiStudio() {
           sections: (res.sections as SduiSection[]).length,
         });
       } catch (cause) {
-        // The gateway's status and error body go straight to the toast: no silent, generic failure.
-        toast.error(publishError("Section save failed", cause));
+        // The gateway's status and error body go straight to the banner and toast: no silent failure.
+        const message = publishError("Section save failed", cause);
+        setPublishErrorMsg(message);
+        toast.error(message);
         return;
       }
       const saved = res.sections as SduiSection[];
@@ -586,6 +594,7 @@ export default function SuperSduiStudio() {
       recordSduiLayoutHome({
         layoutId: res.layoutId,
         locale: res.locale,
+        districtId: res.districtId,
         version: res.version,
         sections: saved,
       });
@@ -601,17 +610,24 @@ export default function SuperSduiStudio() {
           widgets: published.payload?.widgets.length ?? null,
         });
       } catch (cause) {
-        toast.error(publishError("Layout publish failed", cause));
+        const message = publishError("Layout publish failed", cause);
+        setPublishErrorMsg(message);
+        toast.error(message);
         return;
       }
       setDirty(false);
+      setPublishErrorMsg(null);
+      // Re-read the scope we just wrote: the canvas must show the document the gateway now serves,
+      // not the request we sent. This is the check that a publish actually stuck.
+      await load(district);
       toast.success(
         `Published ${publishable.length} sections · v${res.version} · layout v${published.versionNum}${district ? ` · ${district}` : ""}`,
       );
     } finally {
+      publishing.current = false;
       setBusy(false);
     }
-  }, [district, hiddenIds, publishLayout, sections]);
+  }, [district, hiddenIds, load, publishLayout, sections]);
 
   const reset = useCallback(async () => {
     setBusy(true);
@@ -622,6 +638,7 @@ export default function SuperSduiStudio() {
       recordSduiLayoutHome({
         layoutId: res.layoutId,
         locale: res.locale,
+        districtId: res.districtId,
         version: res.version,
         sections: restored,
       });
@@ -694,12 +711,17 @@ export default function SuperSduiStudio() {
         </Button>
 
         <div className="ml-auto flex items-center gap-2">
+          {publishErrorMsg ? (
+            <p role="alert" className="max-w-md text-xs text-destructive">
+              {publishErrorMsg}
+            </p>
+          ) : null}
           {dirty ? (
             <span className="text-xs font-medium text-amber-600">Unpublished changes</span>
           ) : (
             <span className="text-xs text-muted-foreground">In sync</span>
           )}
-          <Button type="button" onClick={() => void publish()} disabled={busy || loading}>
+          <Button type="button" onClick={() => void publish()} disabled={busy || loading || publishing.current}>
             {busy ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             ) : (

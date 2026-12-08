@@ -87,7 +87,7 @@ caller) and are event-purged on store live toggle and product edit/status change
   `PUT /vendors/:id/rating`, `POST /events`,
   `POST /errors` (client crash/error sink, optional-auth, non-PII, capped + throttle-limited, best-effort
   `ops.error_events` insert — migration 0062 — and always a structured `error_event` log line),
-  `PUT /admin/sdui/home` (super-admin, publishes the Home layout: version bump + cache purge),
+  `PUT /admin/sdui/home` (super-admin, persists Mongo sections + version bump, confirms read-back, and purges SDUI Valkey + Cloudflare feed/layout URLs),
   `POST /admin/sdui/preview` (super-admin, read-only compile of an unsaved section draft through the
   live catalog/store join — no layout write, no cache write, so the Studio canvas shows real rows),
   seller order decisions `PUT /seller/orders/:id/accept` (NEW→PACKED) and

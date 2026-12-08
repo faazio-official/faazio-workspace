@@ -221,9 +221,10 @@ same event, not by racing TTLs. The two SDUI planes share one document, so the p
 Home layout publish (`POST /admin/sdui/layouts/publish` → `ControlHandler.flush`) purges the whole
 compiled-layout namespace (`DelPrefix(sdui:screen:)` — every vertical, screen and district, because a
 district read falls back to PAN_INDIA and a global publish reorders every district's projection) plus
-`faazio:v1:gateway:sdui:*` and the campaigns namespace, while a Home section publish
-(`PUT /admin/sdui/home` → `Service.SaveHomeFor`) purges the same compiled-layout namespace. Either
-way the header and the feed can never be served from different versions of the same layout. A cold Valkey key under load compiles once via `singleflight`
+`faazio:v1:gateway:sdui:*` and the campaigns namespace. Both publish paths also purge Cloudflare
+URLs for `/sdui/layout` and the four customer feed routes (`/sdui/home|mart|food|pharma`) across the
+global and active-district scopes: POST via `ControlHandler.flush`, PUT via `Handler.purgeFeedEdge`.
+Thus a feed edge copy cannot survive a confirmed publish. A cold Valkey key under load compiles once via `singleflight`
 (waiters share one Postgres compile; the flight runs on a cancellation-detached context), and Valkey
 expiries carry a 25 % random spread so flushed layouts do not re-miss together. The app additionally
 persists the last validated layout per scope (`services/api/sduiLayoutCache.ts`, 24 h max age) and

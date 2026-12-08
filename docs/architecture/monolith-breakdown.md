@@ -231,18 +231,19 @@ neither can encode AVIF itself.
 
 The Home
 SDUI editor is super-admin-only: `GET`/`PUT /admin/sdui/home` (`internal/sdui`) reads/writes the
-raw `sdui_layouts` doc and publishes a version bump the app picks up on its next poll. The doc is
-ID-only except for optional editorial `banners[]` (`adBanner`, `martHero`, `foodHero`, `pharmaHero`) and
-`campaigns[]` (the `hotBrandDeals` vendor campaigns) on a section; the editor
-adds no new
-endpoint/table/cache key of its own. The schema-1.2 control plane (`GET /sdui/layout`, `POST
+raw Mongo `sdui_layouts` doc and returns the persisted layout after a publish. District aliases for
+global (`""`, `global`, `all`, `PAN_INDIA`) normalize to one scope. Section data includes all
+inspector fields (`activeWindows`, distance/sponsored settings, and see-all category); a section save
+purges Valkey and Cloudflare feed/layout URLs. Admin SDUI reads are no-store. The doc is ID-only except
+for optional editorial `banners[]` (`adBanner`, `martHero`, `foodHero`, `pharmaHero`) and `campaigns[]`
+(the `hotBrandDeals` vendor campaigns) on a section; the editor adds no new endpoint/table/cache key. The schema-1.2 control plane (`GET /sdui/layout`, `POST
 /admin/sdui/layouts/publish`, `POST /admin/sdui/layouts/rollback`) serves district-scoped compiled
 layouts through a three-tier path — Valkey (60 s + 25 % expiry jitter, cold-miss reads collapsed by
 `singleflight`), Cloudflare edge (`internal/platform/edgecache`: device `no-cache` + ETag/304, edge
 `Cloudflare-CDN-Cache-Control` 30 s + SWR 30 s + stale-if-error 24 h; 304s and errors are edge
 `no-store`) and a device-persisted last layout (`sduiLayoutCache.ts`) — flushed together on every
 publish/rollback (`DelPrefix` + Cloudflare URL purge across PAN_INDIA + all active districts, via
-`ControlOptions.Edge`). The hero frame is a single server constant (`HeroAspectRatio` = `7:2`):
+`ControlOptions.Edge`); the purge covers `/sdui/layout` plus the four customer feed URLs for global and active-district scopes. The hero frame is a single server constant (`HeroAspectRatio` = `7:2`):
 publish rejects any other `media.aspect_ratio` and the compiled read rewrites it to `7:2`, so Home,
 Mart, Food and Pharma bands cannot end up different heights. The public `GET /sdui/mart` read
 (`internal/sdui`, cache

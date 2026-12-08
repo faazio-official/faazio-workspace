@@ -197,7 +197,9 @@ const SduiPrefix = "faazio:v1:gateway:sdui:"
 // without it one shopper's district would leak into everyone's feed through the shared cache. An
 // unresolved address caches under "all" (the nationwide fallback the compile pass builds).
 func sduiKey(locale, screen, district string) string {
-	if district == "" {
+	district = strings.ToUpper(strings.TrimSpace(district))
+	switch district {
+	case "", "GLOBAL", "ALL", "PAN_INDIA", "PANINDIA", "INDIA":
 		district = "all"
 	}
 	return fmt.Sprintf("%s%s/%s:%s", SduiPrefix, locale, screen, district)

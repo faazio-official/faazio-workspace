@@ -155,6 +155,9 @@ export const sduiCopySchema = z
   })
   .strict();
 
+/** `HH:MM` in IST. Empty means "no window". */
+export const DAYPART_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export const sduiWidgetSchema = z
   .object({
     widget_id: widgetId,
@@ -165,6 +168,21 @@ export const sduiWidgetSchema = z
     schedule: sduiScheduleSchema.optional(),
     action: sduiActionSchema.optional(),
     copy: sduiCopySchema.optional(),
+    // Section knobs mirrored from the feed plane, so a widget that names one round-trips through
+    // publish instead of being rejected by this strict object. Bounds match the gateway.
+    activeWindows: z
+      .array(
+        z.object({
+          start: z.string().regex(DAYPART_RE, "Use HH:MM"),
+          end: z.string().regex(DAYPART_RE, "Use HH:MM"),
+        }),
+      )
+      .max(8)
+      .optional(),
+    maxDistanceKm: z.number().min(0).max(100).optional(),
+    allowSponsored: z.boolean().optional(),
+    maxAds: z.number().int().min(0).max(2).optional(),
+    seeAllCategoryId: z.string().max(64).optional(),
   })
   .strict();
 
@@ -259,9 +277,6 @@ export function isValidSduiRoute(route: string): boolean {
   const value = route.trim();
   return value.length > 0 && value.length <= 256 && SDUI_ROUTE_RE.test(value);
 }
-
-/** `HH:MM` in IST. Empty means "no window". */
-const DAYPART_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const SDUI_SECTION_KINDS = [
   "heroCarousel",

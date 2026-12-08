@@ -76,6 +76,7 @@ func (h *ControlHandler) Register(r chi.Router) {
 	r.Get("/sdui/layout", h.publicLayout)
 	r.Get("/sdui/epoch", h.publicEpoch)
 	r.Group(func(g chi.Router) {
+		g.Use(noStoreAdmin)
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/sdui/layouts", h.pointers)
 		g.Get("/admin/sdui/versions", h.versions)
@@ -111,7 +112,7 @@ type LayoutResponse struct {
 const controlLayoutAllPrefix = "sdui:screen:"
 
 func layoutCacheKey(vertical, screen, district string) string {
-	district = strings.ToUpper(strings.TrimSpace(district))
+	district = contracts.CanonicalDistrict(district)
 	if district == "" {
 		district = "PAN_INDIA"
 	}
@@ -121,7 +122,7 @@ func layoutCacheKey(vertical, screen, district string) string {
 func scopeParams(r *http.Request) (vertical, screen, district string, ok bool) {
 	vertical = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("vertical")))
 	screen = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("screen")))
-	district = strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district_id")))
+	district = contracts.CanonicalDistrict(r.URL.Query().Get("district_id"))
 	if screen == "" {
 		screen = "home"
 	}
@@ -313,7 +314,7 @@ func (h *ControlHandler) publicEpoch(w http.ResponseWriter, r *http.Request) {
 func adminScope(r *http.Request) (vertical, screen, district string, ok bool) {
 	vertical = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("vertical")))
 	screen = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("screen")))
-	district = strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district_id")))
+	district = contracts.CanonicalDistrict(r.URL.Query().Get("district_id"))
 	if screen == "" {
 		screen = "home"
 	}
@@ -380,7 +381,7 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 	}
 	vertical := strings.ToLower(strings.TrimSpace(req.Vertical))
 	screen := strings.ToLower(strings.TrimSpace(req.Screen))
-	district := strings.ToUpper(strings.TrimSpace(req.DistrictID))
+	district := contracts.CanonicalDistrict(req.DistrictID)
 	if screen == "" {
 		screen = "home"
 	}
@@ -431,7 +432,7 @@ func (h *ControlHandler) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	vertical := strings.ToLower(strings.TrimSpace(req.Vertical))
 	screen := strings.ToLower(strings.TrimSpace(req.Screen))
-	district := strings.ToUpper(strings.TrimSpace(req.DistrictID))
+	district := contracts.CanonicalDistrict(req.DistrictID)
 	versionID := strings.TrimSpace(req.VersionID)
 	if screen == "" {
 		screen = "home"
@@ -507,15 +508,24 @@ func (h *ControlHandler) edgeLayoutURLs(ctx context.Context, vertical, screen, d
 	} else {
 		slog.WarnContext(ctx, "sdui: edge purge district list unavailable", "vertical", vertical, "screen", screen, "err", err)
 	}
-	seen := make(map[string]struct{}, len(codes))
-	urls := make([]string, 0, len(codes))
-	for _, code := range codes {
-		u := h.edgeLayoutURL(vertical, screen, code)
+	seen := make(map[string]struct{}, len(codes)*5)
+	urls := make([]string, 0, len(codes)*5)
+	add := func(u string) {
 		if _, dup := seen[u]; dup {
-			continue
+			return
 		}
 		seen[u] = struct{}{}
 		urls = append(urls, u)
+	}
+	for _, code := range codes {
+		add(h.edgeLayoutURL(vertical, screen, code))
+		for _, surface := range []string{"home", "mart", "food", "pharma"} {
+			u := fmt.Sprintf("%s/sdui/%s", strings.TrimSuffix(h.opts.PublicBaseURL, "/"), surface)
+			if code != "" {
+				u += "?district=" + url.QueryEscape(code)
+			}
+			add(u)
+		}
 	}
 	return urls
 }

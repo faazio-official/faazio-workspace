@@ -246,7 +246,6 @@ func NewRouter(d Deps) http.Handler {
 		WithSellerDeletionDrainer(sellersRepo).Register(r)
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
-	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.
 	// A publish flushes Valkey and purges the matching Cloudflare URLs (purge disabled when the CF
 	// zone credentials are unset), so the edge copy can never outlive a publish.
@@ -254,6 +253,8 @@ func NewRouter(d Deps) http.Handler {
 	if p := cloudflare.New(cloudflare.Config{ZoneID: d.Config.CFZoneID, APIToken: d.Config.CFAPIToken}); p != nil {
 		edgePurger = p
 	}
+	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).
+		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districts.NewRepo(d.Pool)).Register(r)
 	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,

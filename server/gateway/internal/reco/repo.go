@@ -9,10 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -35,28 +35,33 @@ type layoutDoc struct {
 }
 
 type sectionDoc struct {
-	ID          string         `bson:"id"`
-	Title       string         `bson:"title"`
-	Subtitle    string         `bson:"subtitle"`
-	Accent      string         `bson:"accent"`
-	Kind        string         `bson:"kind,omitempty"`
-	FillMode    string         `bson:"fillMode,omitempty"`
-	Limit       int            `bson:"limit,omitempty"`
-	Preset      map[string]any `bson:"preset,omitempty"`
-	Taxonomy    []string       `bson:"taxonomyCategoryIds,omitempty"`
-	HideEmpty   *bool          `bson:"hideWhenEmpty,omitempty"`
-	TitleTa     string         `bson:"titleTa,omitempty"`
-	SeeAllLabel string         `bson:"seeAllLabel,omitempty"`
-	SeeAllRoute string         `bson:"seeAllRoute,omitempty"`
-	Sort        string         `bson:"sort,omitempty"`
-	ActiveFrom  string         `bson:"activeFrom,omitempty"`
-	ActiveTo    string         `bson:"activeTo,omitempty"`
-	DistrictIDs []string       `bson:"districtIds,omitempty"`
-	ProductIDs  []string       `bson:"productIds"`
-	StoreIDs    []string       `bson:"storeIds"`
-	Chips       []chipDoc      `bson:"chips"`
-	Banners     []bannerDoc    `bson:"banners"`
-	Campaigns   []campaignDoc  `bson:"campaigns"`
+	ID               string                `bson:"id"`
+	Title            string                `bson:"title"`
+	Subtitle         string                `bson:"subtitle"`
+	Accent           string                `bson:"accent"`
+	Kind             string                `bson:"kind,omitempty"`
+	FillMode         string                `bson:"fillMode,omitempty"`
+	Limit            int                   `bson:"limit,omitempty"`
+	Preset           map[string]any        `bson:"preset,omitempty"`
+	Taxonomy         []string              `bson:"taxonomyCategoryIds,omitempty"`
+	HideEmpty        *bool                 `bson:"hideWhenEmpty,omitempty"`
+	TitleTa          string                `bson:"titleTa,omitempty"`
+	SeeAllLabel      string                `bson:"seeAllLabel,omitempty"`
+	SeeAllRoute      string                `bson:"seeAllRoute,omitempty"`
+	Sort             string                `bson:"sort,omitempty"`
+	ActiveFrom       string                `bson:"activeFrom,omitempty"`
+	ActiveTo         string                `bson:"activeTo,omitempty"`
+	ActiveWindows    []storehours.TimeSlot `bson:"activeWindows,omitempty"`
+	MaxDistanceKm    float64               `bson:"maxDistanceKm,omitempty"`
+	AllowSponsored   bool                  `bson:"allowSponsored,omitempty"`
+	MaxAds           int                   `bson:"maxAds,omitempty"`
+	SeeAllCategoryID string                `bson:"seeAllCategoryId,omitempty"`
+	DistrictIDs      []string              `bson:"districtIds,omitempty"`
+	ProductIDs       []string              `bson:"productIds"`
+	StoreIDs         []string              `bson:"storeIds"`
+	Chips            []chipDoc             `bson:"chips"`
+	Banners          []bannerDoc           `bson:"banners"`
+	Campaigns        []campaignDoc         `bson:"campaigns"`
 }
 
 type chipDoc struct {
@@ -95,7 +100,7 @@ type bannerDoc struct {
 // otherwise write and read separate documents — a district override that never applied, or edits that
 // vanished.
 func layoutID(district string) string {
-	district = strings.ToUpper(strings.TrimSpace(district))
+	district = contracts.CanonicalDistrict(district)
 	if district == "" {
 		return "home"
 	}
@@ -109,6 +114,7 @@ func (r *Repo) Home(ctx context.Context) ([]contracts.SduiSection, int64, error)
 
 // HomeFor reads the district override when one is published, otherwise the global document.
 func (r *Repo) HomeFor(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
+	district = contracts.CanonicalDistrict(district)
 	if r.db == nil {
 		return nil, 0, fmt.Errorf("reco: mongo not configured")
 	}
@@ -149,6 +155,11 @@ func sectionsFromDoc(doc layoutDoc) []contracts.SduiSection {
 			Sort:                s.Sort,
 			ActiveFrom:          s.ActiveFrom,
 			ActiveTo:            s.ActiveTo,
+			ActiveWindows:       s.ActiveWindows,
+			MaxDistanceKm:       s.MaxDistanceKm,
+			AllowSponsored:      s.AllowSponsored,
+			MaxAds:              s.MaxAds,
+			SeeAllCategoryID:    s.SeeAllCategoryID,
 			DistrictIDs:         s.DistrictIDs,
 			ProductIDs:          emptyIfNil(s.ProductIDs),
 			StoreIDs:            s.StoreIDs,
@@ -182,8 +193,11 @@ func sectionsToDoc(sections []contracts.SduiSection) []sectionDoc {
 			Kind: s.Kind, FillMode: s.FillMode, Limit: s.Limit, Preset: s.Preset,
 			Taxonomy: s.TaxonomyCategoryIDs, HideEmpty: s.HideWhenEmpty,
 			TitleTa: s.TitleTa, SeeAllLabel: s.SeeAllLabel, SeeAllRoute: s.SeeAllRoute,
-			Sort: s.Sort, ActiveFrom: s.ActiveFrom, ActiveTo: s.ActiveTo, DistrictIDs: s.DistrictIDs,
-			ProductIDs: emptyIfNil(s.ProductIDs), StoreIDs: emptyIfNil(s.StoreIDs),
+			Sort: s.Sort, ActiveFrom: s.ActiveFrom, ActiveTo: s.ActiveTo,
+			ActiveWindows: s.ActiveWindows, MaxDistanceKm: s.MaxDistanceKm,
+			AllowSponsored: s.AllowSponsored, MaxAds: s.MaxAds, SeeAllCategoryID: s.SeeAllCategoryID,
+			DistrictIDs: s.DistrictIDs,
+			ProductIDs:  emptyIfNil(s.ProductIDs), StoreIDs: emptyIfNil(s.StoreIDs),
 		}
 		for _, c := range s.Chips {
 			sec.Chips = append(sec.Chips, chipDoc{
@@ -215,6 +229,7 @@ func (r *Repo) SaveHome(ctx context.Context, sections []contracts.SduiSection) (
 // The ID-only shape is preserved (no embedded docs, ID refs only) and the atomic `$inc` guarantees a
 // monotonic version for the ETag / cache purge.
 func (r *Repo) SaveHomeFor(ctx context.Context, district string, sections []contracts.SduiSection) (int64, error) {
+	district = contracts.CanonicalDistrict(district)
 	if r.db == nil {
 		return 0, fmt.Errorf("reco: mongo not configured")
 	}

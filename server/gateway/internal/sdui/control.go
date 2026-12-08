@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
 // SDUI layout control plane (schema 1.2).
@@ -144,6 +146,14 @@ type Widget struct {
 	Schedule *WidgetSchedule `json:"schedule,omitempty"`
 	Action   *WidgetAction   `json:"action,omitempty"`
 	Copy     *WidgetCopy     `json:"copy,omitempty"`
+	// Section knobs mirrored from the feed plane (`contracts.SduiSection`) on the unit the section
+	// publishes as. They are optional, carry no money, and are never evaluated by this plane: keeping
+	// them here means a publish round-trips what the Studio authored instead of silently dropping it.
+	ActiveWindows    []storehours.TimeSlot `json:"activeWindows,omitempty"`
+	MaxDistanceKm    float64               `json:"maxDistanceKm,omitempty"`
+	AllowSponsored   bool                  `json:"allowSponsored,omitempty"`
+	MaxAds           int                   `json:"maxAds,omitempty"`
+	SeeAllCategoryID string                `json:"seeAllCategoryId,omitempty"`
 }
 
 // Payload is the stored/validated layout body (everything except server-injected envelope fields).
@@ -359,6 +369,20 @@ func (p *Payload) Validate() *ValidationError {
 		// widget with neither has nothing to render.
 		if w.Type == "HERO_PROMO_BANNER" && (w.Media == nil || w.Media.URL == "") && w.Copy == nil {
 			add(base+".media", "HERO_PROMO_BANNER needs a poster image or copy")
+		}
+		// Same bounds the portal's schema enforces, so the widget plane never stores a knob the app
+		// would have to clamp at render time.
+		if w.MaxDistanceKm < 0 || w.MaxDistanceKm > 100 {
+			add(base+".maxDistanceKm", "must be between 0 and 100")
+		}
+		if w.MaxAds < 0 || w.MaxAds > 2 {
+			add(base+".maxAds", "must be between 0 and 2")
+		}
+		if len(w.SeeAllCategoryID) > 64 {
+			add(base+".seeAllCategoryId", "must be 64 characters or fewer")
+		}
+		if _, err := storehours.NormalizeSlots(&w.ActiveWindows); err != nil {
+			add(base+".activeWindows", err.Error())
 		}
 	}
 
