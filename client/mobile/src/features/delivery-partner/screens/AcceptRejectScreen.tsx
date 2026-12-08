@@ -4,7 +4,6 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import {
   DPPage,
-  DPPageHeader,
   DPButton,
   DPSectionCard,
   DPTimer,
@@ -21,6 +20,8 @@ import { headlineRupees } from '../format';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { resetToTab } from '../navigationRoutes';
 import { DeliveryHeader } from '../components/DeliveryHeader';
+import { DeliveryMap, type MapStop } from '../components/DeliveryMap';
+import { formatEta, formatKm } from '../routeGeometry';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'AcceptReject'>;
 
@@ -40,6 +41,10 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
   const [busy, setBusy] = useState<'accept' | 'reject' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [windowSeconds, setWindowSeconds] = useState(DEFAULT_WINDOW_SECONDS);
+  // Synchronous claim on the offer. State (`busy`) is a render behind, so a Reject and an Accept
+  // tapped in the same frame would both pass a state check; only this ref is written before the
+  // first await from either handler.
   const settled = useRef(false);
 
   const load = useCallback(async () => {
@@ -71,6 +76,7 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
           ? linkDeadline
           : Date.now() + DEFAULT_WINDOW_SECONDS * 1000;
       setDeadline(next);
+      setWindowSeconds(Math.max(1, Math.round((next - Date.now()) / 1000)));
       setNow(Date.now());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this offer.');
@@ -120,13 +126,18 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
 
   const accept = useCallback(async () => {
     if (settled.current) return;
+    // Claim first: the expiry effect and the Reject handler both test this ref, so from here on the
+    // offer can only be settled once, whatever the user taps next.
+    settled.current = true;
     setBusy('accept');
     setError(null);
     try {
       await gateway.acceptDeliveryOrder(orderId);
-      settled.current = true;
       navigation.replace('Route');
     } catch (err) {
+      // The accept did not stick (taken by another rider / expired) — release the claim so the
+      // screen can still be rejected or expire normally.
+      settled.current = false;
       setError(err instanceof Error ? err.message : 'Could not accept this offer.');
       setBusy(null);
     }
@@ -137,17 +148,68 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
   const live = order?.status === 'ASSIGNED';
   const expired = live && seconds === 0;
 
+  const previewPins: MapStop[] = order
+    ? [pickup, drop].flatMap((stop, index) =>
+        stop && typeof stop.latitude === 'number' && typeof stop.longitude === 'number'
+          ? [
+              {
+                id: stop.stopId,
+                latitude: stop.latitude,
+                longitude: stop.longitude,
+                order: index + 1,
+                kind: stop.stopType === 'PICKUP' ? ('pickup' as const) : ('drop' as const),
+                title: stop.label || stop.stopType,
+                subtitle: stop.address,
+              },
+            ]
+          : [],
+      )
+    : [];
+  const previewPath = previewPins.map((pin) => ({ latitude: pin.latitude, longitude: pin.longitude }));
+
   return (
     <DPPage header={<DeliveryHeader />}>
-      <DPPageHeader
-        title={expired ? 'Offer expired' : 'Accept before the timer ends'}
-        actions={<DPTimer seconds={seconds} />}
-      />
+      <View style={styles.headRow}>
+        <View style={styles.flex}>
+          <AppText style={styles.kicker}>
+            {expired ? 'OFFER EXPIRED' : 'NEW OFFER'}
+          </AppText>
+          <AppText style={styles.headline}>
+            {order ? headlineRupees(order.payoutAmountPaisa) : '—'}
+          </AppText>
+          {order ? (
+            <AppText style={styles.headMeta}>
+              {formatKm(order.totalDistanceMeters)} · {formatEta(order.estimatedDurationSeconds)}
+              {order.paymentRequired ? ' · Cash at door' : ' · Prepaid'}
+            </AppText>
+          ) : null}
+        </View>
+        <DPTimer seconds={seconds} />
+      </View>
+
+      <View style={styles.countdownTrack}>
+        <View
+          style={[styles.countdownFill, { width: `${Math.round(Math.min(1, seconds / windowSeconds) * 100)}%` }]}
+        />
+      </View>
 
       {error ? <AppText style={styles.error}>{error}</AppText> : null}
 
       {order ? (
         <>
+          {previewPins.length > 0 ? (
+            <View style={styles.mapWrap}>
+              <DeliveryMap
+                style={styles.map}
+                stops={previewPins}
+                routes={previewPath.length > 1 ? [previewPath] : []}
+                interactive={false}
+                placeholderTitle="Map unavailable"
+                placeholderBody="The addresses below are still accurate."
+              />
+            </View>
+          ) : null}
+
           <DPSectionCard style={styles.card}>
             <View style={styles.stopHead}>
               <AppText style={styles.section}>Pickup</AppText>
@@ -242,6 +304,33 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
+  headRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: hs(10),
+  },
+  flex: { flex: 1 },
+  kicker: { ...DP_TYPE.micro, color: DELIVERY.inkMuted, letterSpacing: 0.6 },
+  headline: { ...DP_TYPE.display, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
+  headMeta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
+  countdownTrack: {
+    height: vs(4),
+    borderRadius: DELIVERY.radius.pill,
+    backgroundColor: DELIVERY.surfaceAlt,
+    overflow: 'hidden',
+    marginTop: vs(10),
+    marginBottom: vs(12),
+  },
+  countdownFill: { height: '100%', borderRadius: DELIVERY.radius.pill, backgroundColor: DELIVERY.brand },
+  mapWrap: {
+    height: vs(160),
+    borderRadius: DELIVERY.radius.lg,
+    overflow: 'hidden',
+    marginBottom: vs(12),
+    backgroundColor: DELIVERY.surfaceAlt,
+  },
+  map: { flex: 1 },
   card: { marginBottom: vs(12) },
   stopHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
   section: { ...DP_TYPE.micro, color: DELIVERY.inkMuted },

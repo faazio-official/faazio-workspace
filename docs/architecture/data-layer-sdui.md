@@ -170,7 +170,26 @@ out-of-window / out-of-district sections and banners, ranks resolved rows by `so
 auto rail authored with `sort: "discount"` (no id-keyed recipe) from the **discounted** feeder
 (`mrp` above `price`) rather than ranking newest approved rows;
 `default_layout.json` ships the Tamil headlines, see-all copy and per-section sort
-(`applyDefaultMeta`). `GET/PUT
+(`applyDefaultMeta`).
+
+**Legacy kinds are server-side, in all three layers.** `sdui.LegacySectionKinds`
+(`server/gateway/internal/sdui/legacy.go`) maps a pre-`kind` section id to its widget — including the
+Mart/Food/Pharma rails (`martHero`/`martDeals`/`martEssentials`, `foodHero`/`foodSpecials`,
+`mostRatedVenues`, `pharmaHero`/`pharmaPopular`/`pharmaEssentials`) that were never part of the shipped
+`MAIN_HOME` document and so travelled with an absent `kind`. `NormalizeKinds` keeps an authored kind
+that is a known preset, otherwise stamps the id's kind, so `/sdui/{home,mart,food,pharma}` always ships
+an explicit `kind` and a row with no kind can only be one no table knows. The same table is mirrored in
+`client/mobile/src/features/home/HomeView.tsx` (`LEGACY_KIND`) and
+`client/web/platform/src/lib/sdui/studio.ts` (`LEGACY_SECTION_KIND`) — keep the three identical; a
+section the phone cannot dispatch on is reported once per id in a dev build instead of vanishing
+silently (`warnUnrenderedSection`).
+
+**Feed reads carry the shopper's scope.** `GET /sdui/{home,mart,food,pharma}` accept
+`?district=` → `X-District-Code` → `X-District` (in that precedence; SDUI reads the header),
+`?lat=&lng=` (the section distance filter; the compiled document is cached per locale+district, so a
+coordinate never splits a cache) and `?locale=` (`en`/`ta`, default `en`). `GatewayClient` sends the
+settled origin and the selected language on every feed read; omitting them silently disabled every
+`maxDistanceKm` section and compiled for the default locale. `GET/PUT
 /admin/sdui/home?district=<code>` scope an override document (`home:<code>`, global `home` as the
 fallback); `POST /admin/sdui/home/reset-default` restores the embedded `default_layout.json`.
 
@@ -181,7 +200,10 @@ image + copy), `martDeals` and `martEssentials` (real `catalog` product ids). Be
 ignores unknown section ids, one doc drives both feeds. `martService.fetchMartFeed` reads them through
 `gateway.getMartFeed()`; there is no bundled Mart feed fixture, so an offline/disabled read renders
 the rails empty. A section present-but-empty renders empty (a portal typo is visible, not masked) and
-an absent section renders the same honest empty. `banners` is the only non-ID leaf in the doc — it carries display copy + an image
+an absent section renders the same honest empty. The read's *outcome* rides on the result
+(`feedAuthoritative`/`feedErrorCode`): when `GET /sdui/mart` itself fails the screen says so and offers
+a retry instead of showing two blank rails, and the copy keys on the gateway code (`sdui_unavailable`
+is a server outage, not the shopper's connection). `banners` is the only non-ID leaf in the doc — it carries display copy + an image
 URL, **never money** (prices are always joined from `catalog.products`), so the ID-only rule holds and
 no per-rail SQL table is needed. Note (W41/W43, revised `0153`): the Mart hero is the SDUI
 `hero_mart` banner widget (`components/sdui/SduiHeroBand` → `GET /sdui/layout?vertical=mart`), which
@@ -195,7 +217,10 @@ but the app no longer renders them.
 cache/ETag. `foodHero` is the Food house-hero fallback (`foodHero.banners`, same non-interactive
 editorial contract as `martHero`, unrendered by the app since the fallback removal):
 `restaurantFeedService.fetchRestaurantFeed` drops it. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
-dish rail (ID-only, money joined from `catalog.products`). The Food home no longer renders a Top Rated
+dish rail (ID-only, money joined from `catalog.products`). Like Mart, the Food service reports each
+failed leg (`feedAuthoritative`/`feedErrorCode`, `vendorsAuthoritative`/`vendorsErrorCode`), so an
+empty specials rail caused by a failed feed renders a retry instead of "No specials available right
+now". The Food home no longer renders a Top Rated
 rail — the SDUI `hero_food` banner (`SduiHeroBand`) sits directly below `FoodHeader` — so
 `mostRatedVenues` is retained only as the venue-id catalogue served on `GET /sdui/food`. It is
 **venue-scoped** (`directory.dining_venues` ids) and is distinct from Home's `mostRatedDining`, which

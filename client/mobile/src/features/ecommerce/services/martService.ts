@@ -1,5 +1,11 @@
 import { dealToProduct } from '@data/mart/deals';
-import { gateway, type ActiveDiscount, type ProductView } from '@/services/api/GatewayClient';
+import {
+  gateway,
+  GatewayHttpError,
+  GatewayOfflineError,
+  type ActiveDiscount,
+  type ProductView,
+} from '@/services/api/GatewayClient';
 import { applyActiveDiscount } from '@/services/pricing';
 import type { Coordinates } from '@/services/location';
 import { formatDistanceKm } from '@/utils/distance';
@@ -25,6 +31,14 @@ export interface MartFeed {
   deals: MartDeal[];
   dailyEssentials: MartEssential[];
   localVendors: StoreProfile[];
+  /**
+   * True when `GET /sdui/mart` answered. False means the merchandising document itself failed to
+   * load — the two rails are empty because there is nothing to join, not because the admin
+   * published an empty rail — so the screen must offer a retry instead of an honest "nothing here".
+   */
+  feedAuthoritative: boolean;
+  /** `GatewayHttpError.code` of the failed feed read (e.g. `sdui_unavailable`), for the retry copy. */
+  feedErrorCode: string | null;
 }
 
 /** Project one catalog row onto a Mart deal card when no authored `md-*` copy exists (a portal
@@ -119,9 +133,11 @@ export function priceEssentials(
  * portal-editable without a release. The Mart hero is only the published `hero_mart` widget: no
  * house banner stands in for a missing promo. There are no bundled store/deal fixtures: a failed leg or an absent
  * section leaves that rail empty (a portal typo is visible, not masked).
- * Each leg (feed doc, vendor directory) degrades independently via
- * `Promise.allSettled`, so one failing route never discards a successful response or blanks the
- * feed; the caller never sees a rejected promise (fixes skeleton-forever).
+ * Each leg (feed doc, vendor directory) settles independently via `Promise.allSettled`, so one
+ * failing route never discards a successful response; the caller never sees a rejected promise
+ * (fixes skeleton-forever). The feed leg's outcome — and its error code — travels on the result as
+ * `feedAuthoritative`/`feedErrorCode`, so a failed document surfaces as a retry state on screen
+ * rather than two blank rails.
  */
 export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFeed> {
   const [feedResult, storesResult, nearbyResult] = await Promise.allSettled([
@@ -134,6 +150,11 @@ export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFe
       : Promise.resolve(null),
   ]);
   const feed = feedResult.status === 'fulfilled' ? feedResult.value : [];
+  // A rejected `/sdui/mart` is reported, never flattened into "the admin's rails are empty". The
+  // rails still read as absent below (there is no bundled fallback and none is invented); the flag
+  // is what lets FaMartScreen render the retry state instead of two silent blank shelves.
+  const feedAuthoritative = feedResult.status === 'fulfilled';
+  const feedErrorCode = feedResult.status === 'rejected' ? gatewayErrorCode(feedResult.reason) : null;
   const nearby = nearbyResult.status === 'fulfilled' ? nearbyResult.value : null;
   // Prefer the live nearby list when a fix existed (even if empty, so we never show a distance-less
   // directory as if it were nearby). Without a fix or when the directory leg fails, the rail is
@@ -161,5 +182,17 @@ export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFe
     deals,
     dailyEssentials,
     localVendors,
+    feedAuthoritative,
+    feedErrorCode,
   };
+}
+
+/**
+ * The envelope code a rejected leg carries — `sdui_unavailable` for a 503, `offline` when the
+ * gateway is disabled — or null for a transport error the phone never got an answer for.
+ */
+function gatewayErrorCode(reason: unknown): string | null {
+  if (reason instanceof GatewayHttpError) return reason.code ?? `http_${reason.status}`;
+  if (reason instanceof GatewayOfflineError) return 'offline';
+  return null;
 }

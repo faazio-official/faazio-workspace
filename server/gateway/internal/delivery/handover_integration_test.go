@@ -426,6 +426,88 @@ func TestDeliveryDeliveredGateAndRouteComplete(t *testing.T) {
 
 // --- Workflow 6: customer OTP delivery -------------------------------------
 
+// TestMarkingDropAtCustomerRearmsHandoverOTP pins the handover dead-end fix: a code that expired
+// while the rider was still on the road must be re-armed when the DROP stop reaches AT_CUSTOMER, so
+// the customer can hand over the parcel without the rider having to chase a resend.
+func TestMarkingDropAtCustomerRearmsHandoverOTP(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, otp: "1234", otpExpired: true,
+		pickupStatus: StopPickedUp, pickupVerified: true, dropStatus: StopPending,
+	})
+
+	rec := riderCall(t, h, http.MethodPut, "/delivery/stop/"+f.dropStopID+"/status", `{"status":"AT_CUSTOMER"}`, f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("at_customer status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var expires time.Time
+	if err := pool.QueryRow(context.Background(),
+		`select otp_expires_at from delivery.delivery_stops where stop_id=$1`, f.dropStopID).Scan(&expires); err != nil {
+		t.Fatalf("read expiry: %v", err)
+	}
+	if time.Until(expires) < 25*time.Minute {
+		t.Fatalf("expiry = %s, want a fresh 30-minute window", expires)
+	}
+	rec = riderCall(t, h, http.MethodPost, "/delivery/otp/verify",
+		fmt.Sprintf(`{"stopId":%q,"otp":"1234"}`, f.dropStopID), f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verify after re-arm: status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestDeliveryOtpResendRearmsExpiry covers the rider's escape hatch when the code expired or locked:
+// /otp/resend mints a fresh code with a new 30-minute window and resets the attempt counter.
+func TestDeliveryOtpResendRearmsExpiry(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, otp: "1234", otpExpired: true,
+		pickupStatus: StopPickedUp, pickupVerified: true, dropStatus: StopAtCustomer,
+	})
+
+	rec := riderCall(t, h, http.MethodPost, "/delivery/"+f.orderID+"/otp/resend",
+		fmt.Sprintf(`{"stopId":%q}`, f.dropStopID), f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var expires time.Time
+	var attempts int
+	if err := pool.QueryRow(context.Background(),
+		`select otp_expires_at, otp_attempts from delivery.delivery_stops where stop_id=$1`,
+		f.dropStopID).Scan(&expires, &attempts); err != nil {
+		t.Fatalf("read expiry: %v", err)
+	}
+	if time.Until(expires) < 25*time.Minute {
+		t.Fatalf("expiry = %s, want a fresh 30-minute window", expires)
+	}
+	if attempts != 0 {
+		t.Fatalf("otp_attempts = %d, want 0 after the resend", attempts)
+	}
+}
+
+// TestDeliveryOtpDuplicateSubmitIsIdempotent pins the flaky-network replay: submitting the code that
+// already completed the handover answers 200 with the terminal order instead of failing or burning
+// another attempt.
+func TestDeliveryOtpDuplicateSubmitIsIdempotent(t *testing.T) {
+	h, pool, _, _ := newDeliveryRouter(t)
+	f := seedDelivery(t, pool, deliverySeed{
+		status: OrderAccepted, otp: "1234",
+		pickupStatus: StopPickedUp, pickupVerified: true, dropStatus: StopAtCustomer,
+	})
+
+	body := fmt.Sprintf(`{"stopId":%q,"otp":"1234"}`, f.dropStopID)
+	rec := riderCall(t, h, http.MethodPost, "/delivery/otp/verify", body, f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first verify: status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = riderCall(t, h, http.MethodPost, "/delivery/otp/verify", body, f.phone)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("duplicate verify: status = %d body=%s, want idempotent 200", rec.Code, rec.Body.String())
+	}
+	if got := orderStatus(t, pool, f.orderID); got != OrderRouteComplete {
+		t.Fatalf("order status = %q, want ROUTE_COMPLETE", got)
+	}
+}
+
 func TestDeliveryOtpVerifySuccess(t *testing.T) {
 	h, pool, _, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{

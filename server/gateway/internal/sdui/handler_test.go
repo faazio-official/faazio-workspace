@@ -352,6 +352,9 @@ func TestCampaignsEndpointServesCompiledList(t *testing.T) {
 func TestFeedEdgeCacheBoundedToOriginTTL(t *testing.T) {
 	layouts := &fakeLayouts{version: 3, sections: []contracts.SduiSection{
 		{ID: "martEssentials", Title: "Daily Essentials", ProductIDs: []string{"gr-p3"}},
+		// The Home feed stays home-owned (mart rails are withheld), so it needs its own live row for
+		// the hasVariants assertion below.
+		{ID: "dealsOfDay", Title: "Deals of the day", ProductIDs: []string{"gr-p3"}},
 	}}
 	products := fakeProducts{
 		byID: map[string]contracts.Product{

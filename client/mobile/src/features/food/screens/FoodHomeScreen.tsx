@@ -1,5 +1,11 @@
 import React, { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { View, StyleSheet, type NativeSyntheticEvent, type NativeScrollEvent } from 'react-native';
+import {
+  View,
+  StyleSheet,
+  TouchableOpacity,
+  type NativeSyntheticEvent,
+  type NativeScrollEvent,
+} from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSharedValue } from 'react-native-reanimated';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -280,9 +286,29 @@ export function FoodHomeScreen({ navigation }: Props) {
                 onDecrement={decrementDish}
               />
             ) : feed.specials.length === 0 ? (
-              <View style={styles.sectionEmpty}>
-                <AppText style={styles.emptySub}>No specials available right now.</AppText>
-              </View>
+              feed.feedAuthoritative ? (
+                <View style={styles.sectionEmpty}>
+                  <AppText style={styles.emptySub}>No specials available right now.</AppText>
+                </View>
+              ) : (
+                // The Food document itself failed: the rail is empty because nothing loaded, so it
+                // says that and offers the retry instead of claiming the district has no dishes.
+                <View style={styles.sectionEmpty}>
+                  <AppText style={styles.emptySub}>
+                    {feed.feedErrorCode === 'offline'
+                      ? 'You are offline. Connect to load dishes near you.'
+                      : "Could not load today's dishes. Check your connection and try again."}
+                  </AppText>
+                  <TouchableOpacity
+                    style={styles.sectionRetryBtn}
+                    onPress={reload}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry Food feed"
+                  >
+                    <AppText style={styles.sectionRetryText}>Try again</AppText>
+                  </TouchableOpacity>
+                </View>
+              )
             ) : (
               <DietEmptyNote />
             )}
@@ -435,6 +461,21 @@ const styles = StyleSheet.create({
   sectionEmpty: {
     paddingHorizontal: hs(12),
     paddingVertical: 12,
+  },
+  sectionRetryBtn: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    marginTop: 8,
+    paddingHorizontal: hs(18),
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: foodTheme.primary,
+  },
+  sectionRetryText: {
+    fontSize: ms(13),
+    fontWeight: '600',
+    color: foodTheme.primary,
   },
   emptyState: {
     paddingHorizontal: hs(24),

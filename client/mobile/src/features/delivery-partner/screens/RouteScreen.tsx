@@ -1,50 +1,56 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Image, StyleSheet, TouchableOpacity, View } from 'react-native';
-import MapView, { Marker, Polyline } from 'react-native-maps';
+import {
+  Alert,
+  Image,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { RotateCcw } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
 import {
-  DPPage,
-  DPPageHeader,
   DPBackLink,
   DPButton,
+  DPEmptyState,
+  DPErrorState,
   DPField,
+  DPRouteRail,
   DPSectionCard,
+  DPSkeleton,
   DPStat,
   DPStatStrip,
   DPStatusPill,
-  DPEmptyState,
-  DPErrorState,
-  DPSkeleton,
-  DPRouteRail,
 } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
-import {
-  gateway,
-  type DeliveryOrder,
-  type DeliveryStop,
-  type DeliveryStopStatus,
-} from '@/services/api/GatewayClient';
+import { gateway, type DeliveryOrder, type DeliveryStop, type DeliveryStopStatus } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
-import { PickupOtpSheet } from './PickupOtpSheet';
 import { hs, ms, vs } from '@/utils/responsive';
-import { headlineRupees, formatNumber } from '../format';
+import { headlineRupees } from '../format';
 import { isStopDone } from '../order';
+import { activeOrderFrom } from '../activeOrder';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { resetToTab } from '../navigationRoutes';
-import { activeOrderFrom } from '../activeOrder';
 import { refreshDeliveryHeartbeat } from '../availability';
-import { DeliveryHeader } from '../components/DeliveryHeader';
 import { CallCustomerButton } from '../components/CallCustomerButton';
+import { DeliveryHeader } from '../components/DeliveryHeader';
+import { DeliveryMap, type MapStop } from '../components/DeliveryMap';
 import { navigateToStop } from '../components/navigateToStop';
+import { PickupOtpSheet } from './PickupOtpSheet';
+import { useRoutePolylines } from '../useRoutePolylines';
+import { formatKm, type LatLng } from '../routeGeometry';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Route'>;
 
 function nextAction(stop: DeliveryStop): { label: string; status: DeliveryStopStatus } | null {
   if (stop.status === 'DELIVERED' || stop.status === 'FAILED') return null;
   if (stop.stopType === 'PICKUP') {
-    // AT_PICKUP → PICKED_UP is gated on a seller-QR scan (0088), rendered separately.
+    // AT_PICKUP → PICKED_UP completes in PickupOtpSheet with the seller's 4-digit pickup code
+    // (the same handover check as the customer OTP). There is no QR scan on this screen.
     if (stop.status === 'PENDING') return { label: 'Arrived at store', status: 'AT_PICKUP' };
     return null;
   }
@@ -72,15 +78,21 @@ function mergeRoute(orders: DeliveryOrder[]): DeliveryStop[] {
     );
 }
 
-const acceptedOnly = (orders: DeliveryOrder[]) => orders.filter((o) => o.status === 'ACCEPTED');
+/** Jobs the rider is still carrying: an accepted route, or a cancelled one to hand back (RTO). */
+const carriedOrders = (orders: DeliveryOrder[]) =>
+  orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'RTO');
 
 export function RouteScreen({ navigation }: Props) {
+  const insets = useSafeAreaInsets();
   const setActiveOrder = useDeliveryPartnerStore((s) => s.setActiveOrder);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [returning, setReturning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [otpByStop, setOtpByStop] = useState<Record<string, string>>({});
+  const [otpNotice, setOtpNotice] = useState<Record<string, string>>({});
+  const [resendingStop, setResendingStop] = useState<string | null>(null);
   const [failureFor, setFailureFor] = useState<DeliveryStop | null>(null);
   const [failureReason, setFailureReason] = useState('');
   const [qrUrl, setQrUrl] = useState('');
@@ -91,9 +103,9 @@ export function RouteScreen({ navigation }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const accepted = acceptedOnly(await gateway.getActiveDeliveryOrders());
-      setOrders(accepted);
-      setActiveOrder(activeOrderFrom(accepted));
+      const carried = carriedOrders(await gateway.getActiveDeliveryOrders());
+      setOrders(carried);
+      setActiveOrder(activeOrderFrom(carried));
       const qr = await gateway.getDeliveryUpipQr();
       setQrUrl(qr.qrUrl ?? '');
     } catch (err) {
@@ -110,9 +122,10 @@ export function RouteScreen({ navigation }: Props) {
   );
 
   const stops = useMemo(() => mergeRoute(orders), [orders]);
+  const rtoOrder = useMemo(() => orders.find((o) => o.status === 'RTO'), [orders]);
   const orderByStopId = useMemo(() => {
     const map = new Map<string, DeliveryOrder>();
-    for (const order of acceptedOnly(orders)) {
+    for (const order of carriedOrders(orders)) {
       for (const stop of order.stops) map.set(stop.stopId, order);
     }
     return map;
@@ -126,29 +139,49 @@ export function RouteScreen({ navigation }: Props) {
     }
     return done;
   }, [stops]);
-  const points = useMemo(
-    () =>
-      stops
-        .filter((s) => typeof s.latitude === 'number' && typeof s.longitude === 'number')
-        .map((s) => ({ latitude: s.latitude as number, longitude: s.longitude as number })),
-    [stops],
-  );
   const payout = useMemo(
-    () => acceptedOnly(orders).reduce((sum, o) => sum + o.payoutAmountPaisa, 0),
+    () => carriedOrders(orders).reduce((sum, o) => sum + o.payoutAmountPaisa, 0),
     [orders],
   );
   const distance = useMemo(
-    () => acceptedOnly(orders).reduce((sum, o) => sum + o.totalDistanceMeters, 0),
+    () => carriedOrders(orders).reduce((sum, o) => sum + o.totalDistanceMeters, 0),
     [orders],
   );
-  const acceptedCount = useMemo(() => acceptedOnly(orders).length, [orders]);
+  const acceptedCount = useMemo(
+    () => orders.filter((o) => o.status === 'ACCEPTED').length,
+    [orders],
+  );
   const railActiveIndex = useMemo(() => {
     const idx = stops.findIndex((s) => s.status !== 'DELIVERED' && s.status !== 'FAILED');
     return idx === -1 ? stops.length : idx;
   }, [stops]);
 
+  const pins: MapStop[] = useMemo(() => {
+    const open = stops.filter(
+      (s) => !isStopDone(s.status) && typeof s.latitude === 'number' && typeof s.longitude === 'number',
+    );
+    const source = open.length > 0 ? open : stops.filter((s) => typeof s.latitude === 'number');
+    return source.map((s, index) => ({
+      id: s.stopId,
+      latitude: s.latitude as number,
+      longitude: s.longitude as number,
+      order: index + 1,
+      kind: s.stopType === 'PICKUP' ? 'pickup' : 'drop',
+      done: isStopDone(s.status),
+      title: s.label || s.stopType,
+      subtitle: s.address,
+    }));
+  }, [stops]);
+
+  const stopPath: LatLng[] = useMemo(
+    () => pins.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+    [pins],
+  );
+  const routeLines = useRoutePolylines(orders.filter((o) => o.status === 'ACCEPTED').map((o) => o.orderId));
+  const routes = routeLines.length > 0 ? routeLines : stopPath.length > 1 ? [stopPath] : [];
+
   const refresh = useCallback(async () => {
-    const fresh = acceptedOnly(await gateway.getActiveDeliveryOrders());
+    const fresh = carriedOrders(await gateway.getActiveDeliveryOrders());
     setOrders(fresh);
     setActiveOrder(activeOrderFrom(fresh));
     return fresh;
@@ -279,258 +312,351 @@ export function RouteScreen({ navigation }: Props) {
     [finishIfEmpty, orderByStopId, otpByStop, refresh],
   );
 
-  return (
-    <DPPage header={<DeliveryHeader />}>
-      <DPBackLink onPress={() => navigation.goBack()} />
-      <DPPageHeader title="Route" />
-      {stops.length > 0 ? (
-        <DPSectionCard style={styles.summary}>
-          <DPStatStrip>
-            <DPStat style={styles.summaryPrimary} label="Payout on completion" value={headlineRupees(payout)} />
-            <DPStat size="label" style={styles.summaryStat} label="Stops" value={String(stops.length)} />
-            <DPStat size="label" style={styles.summaryStat} label="Orders" value={String(acceptedCount)} />
-            <DPStat
-              size="label"
-              style={styles.summaryStat}
-              label="Distance"
-              value={`${formatNumber(Math.round(distance / 1000))} km`}
-            />
-          </DPStatStrip>
-          <DPRouteRail
-            style={styles.rail}
-            activeIndex={railActiveIndex}
-            stops={stops.map((s) => ({
-              label: s.label || s.stopType,
-              done: isStopDone(s.status),
-              kind: s.stopType === 'PICKUP' ? 'pickup' : s.stopType === 'DROP' ? 'drop' : 'stop',
-            }))}
-          />
-        </DPSectionCard>
-      ) : null}
+  /** 'I did not get the code' — re-issues and re-sends the handover OTP for this stop. */
+  const resendOtp = useCallback(
+    async (stop: DeliveryStop) => {
+      const order = orderByStopId.get(stop.stopId);
+      if (!order) return;
+      setResendingStop(stop.stopId);
+      setError(null);
+      try {
+        const result = await gateway.resendDeliveryOtp(order.orderId, stop.stopId);
+        setOtpNotice((prev) => ({
+          ...prev,
+          [stop.stopId]: result.notified
+            ? 'New code sent to the customer.'
+            : 'New code issued — read it to the customer over the call.',
+        }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not resend the code.');
+      } finally {
+        setResendingStop(null);
+      }
+    },
+    [orderByStopId],
+  );
 
-      {points.length >= 2 ? (
-        <View style={styles.mapWrap}>
-          <MapView
-            style={styles.map}
-            initialRegion={{
-              latitude: points[0].latitude,
-              longitude: points[0].longitude,
-              latitudeDelta: 0.06,
-              longitudeDelta: 0.06,
-            }}
-            showsUserLocation
-          >
-            <Polyline coordinates={points} strokeColor={DELIVERY.brand} strokeWidth={4} />
-            {stops.map((stop, index) =>
-              typeof stop.latitude === 'number' && typeof stop.longitude === 'number' ? (
-                <Marker
-                  key={stop.stopId}
-                  coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
-                  title={`${index + 1}. ${stop.label || stop.stopType}`}
-                  description={stop.address}
-                  pinColor={
-                    stop.status === 'DELIVERED'
-                      ? DELIVERY.success
-                      : stop.stopType === 'PICKUP'
-                        ? DELIVERY.warning
-                        : DELIVERY.brand
+  /** RTO: hand the cancelled parcel back at the store and close the job. */
+  const returnParcel = useCallback(
+    (order: DeliveryOrder) => {
+      Alert.alert(
+        'Hand the parcel back?',
+        'Confirm only after the store has taken the parcel back. This closes the job.',
+        [
+          { text: 'Not yet', style: 'cancel' },
+          {
+            text: 'Returned to store',
+            onPress: () => {
+              setReturning(true);
+              setError(null);
+              void gateway
+                .completeDeliveryRTO(order.orderId)
+                .then(async () => {
+                  const fresh = await refresh();
+                  if (fresh.length === 0) {
+                    Alert.alert('Parcel returned', 'Your capacity is free again.', [
+                      { text: 'Back to home', onPress: () => resetToTab(navigation, 'Dashboard') },
+                    ]);
                   }
-                />
-              ) : null,
-            )}
-          </MapView>
+                })
+                .catch((err: unknown) => {
+                  setError(err instanceof Error ? err.message : 'Could not close this RTO job.');
+                })
+                .finally(() => setReturning(false));
+            },
+          },
+        ],
+      );
+    },
+    [navigation, refresh],
+  );
+
+  const rtoStore = rtoOrder?.stops.find((s) => s.stopType === 'PICKUP');
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      <DeliveryHeader />
+      <View style={styles.titleRow}>
+        <DPBackLink onPress={() => navigation.goBack()} />
+        <AppText style={styles.title}>Route</AppText>
+      </View>
+
+      {stops.length > 0 || rtoOrder ? (
+        <View style={styles.mapWrap}>
+          <DeliveryMap
+            style={styles.map}
+            stops={pins}
+            routes={routes}
+            showsUserLocation
+            placeholderTitle="Map unavailable"
+            placeholderBody="Use Navigate on the next stop to open your maps app."
+          />
         </View>
       ) : null}
 
-      {loading && stops.length === 0 ? (
-        <DPSkeleton lines={6} />
-      ) : error && stops.length === 0 ? (
-        <DPErrorState description={error} onRetry={() => void load()} />
-      ) : (
-        <>
-          {error ? <AppText style={styles.error}>{error}</AppText> : null}
-          {stops.length === 0 ? (
-            <DPEmptyState
-              title="No active deliveries"
-              description="Accepted orders appear here as a route to run."
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
+      >
+        {stops.length > 0 ? (
+          <DPSectionCard style={styles.summary}>
+            <DPStatStrip>
+              <DPStat
+                style={styles.summaryPrimary}
+                label="Payout on completion"
+                value={headlineRupees(payout)}
+              />
+              <DPStat size="label" style={styles.summaryStat} label="Stops" value={String(stops.length)} />
+              <DPStat size="label" style={styles.summaryStat} label="Orders" value={String(acceptedCount)} />
+              <DPStat size="label" style={styles.summaryStat} label="Distance" value={formatKm(distance)} />
+            </DPStatStrip>
+            <DPRouteRail
+              style={styles.rail}
+              activeIndex={railActiveIndex}
+              stops={stops.map((s) => ({
+                label: s.label || s.stopType,
+                done: isStopDone(s.status),
+                kind: s.stopType === 'PICKUP' ? 'pickup' : s.stopType === 'DROP' ? 'drop' : 'stop',
+              }))}
             />
-          ) : null}
-        </>
-      )}
+          </DPSectionCard>
+        ) : null}
 
-      {stops.map((stop, index) => {
-        const action = nextAction(stop);
-        const done = isStopDone(stop.status);
-        const blockedDrop =
-          stop.stopType === 'DROP' &&
-          stop.status === 'PENDING' &&
-          !pickedUpOrders.has(stop.deliveryOrderId);
-        const otpDrop =
-          stop.stopType === 'DROP' && stop.status === 'AT_CUSTOMER' && stop.requiresOtp;
-        const dropOrder = orderByStopId.get(stop.stopId);
-        const paymentRequired = !!dropOrder?.paymentRequired;
-        const paymentReceived = !!dropOrder?.paymentReceived;
-        // COD must be collected before the OTP can complete the drop, so the payment controls
-        // render first — otherwise the OTP branch would hide the "Payment received" button and
-        // the order could never be completed.
-        const awaitingPayment =
-          stop.stopType === 'DROP' &&
-          stop.status === 'AT_CUSTOMER' &&
-          paymentRequired &&
-          !paymentReceived;
-        return (
-          <DPSectionCard key={stop.stopId} style={[styles.stop, done && styles.stopDone]}>
-            <View style={styles.stopHead}>
-              <View style={[styles.seq, done && styles.seqDone]}>
-                <AppText style={styles.seqText}>{index + 1}</AppText>
+        {rtoOrder ? (
+          <View style={styles.rtoCard}>
+            <View style={styles.rtoHead}>
+              <View style={styles.rtoIcon}>
+                <RotateCcw size={ms(16)} color={DELIVERY.danger} strokeWidth={1.8} />
               </View>
               <View style={styles.flex}>
-                <View style={styles.stopTypeRow}>
-                  <AppText style={styles.stopType}>
-                    {stop.stopType === 'PICKUP' ? 'Pickup' : 'Drop'}
-                  </AppText>
-                  <DPStatusPill status={stop.status} />
-                </View>
-                <AppText style={styles.stopLabel}>{stop.label || 'Stop'}</AppText>
-                <AppText style={styles.stopAddress}>{stop.address}</AppText>
-                {!done ? (
-                  <TouchableOpacity
-                    onPress={() => navigateToStop(stop)}
-                    style={styles.navigateAction}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Navigate to ${stop.label || 'stop'}`}
-                  >
-                    <AppText style={styles.navigateText}>Navigate</AppText>
-                  </TouchableOpacity>
-                ) : null}
-                {stop.stopType === 'DROP' && !done ? (
-                  <CallCustomerButton
-                    orderId={stop.deliveryOrderId}
-                    showPstn
-                    style={styles.callAction}
-                  />
-                ) : null}
-                {stop.failureReason ? (
-                  <AppText style={styles.failText}>{stop.failureReason}</AppText>
-                ) : null}
+                <AppText style={styles.rtoKicker}>RETURN PARCEL TO STORE (RTO)</AppText>
+                <AppText style={styles.rtoTitle}>{rtoStore?.label || 'Store'}</AppText>
               </View>
             </View>
+            <AppText style={styles.rtoAddress}>
+              {rtoStore?.address || 'Hand the parcel back at the store counter.'}
+            </AppText>
+            <AppText style={styles.rtoNote}>
+              {rtoOrder.rtoReason
+                ? `Cancelled after pickup (${rtoOrder.rtoReason}). Hand it back to close the job.`
+                : 'Cancelled after pickup. Hand it back to close the job.'}
+            </AppText>
+            <DPButton
+              label="Return parcel to store"
+              onPress={() => returnParcel(rtoOrder)}
+              loading={returning}
+              style={styles.actionGap}
+            />
+            <DPButton
+              label="Navigate to store"
+              variant="outline"
+              onPress={() => navigateToStop(rtoStore)}
+              style={styles.actionGap}
+            />
+          </View>
+        ) : null}
 
-            {dropOrder?.items && dropOrder.items.length > 0 ? (
-              <View style={styles.items}>
-                {dropOrder.items.map((item, i) => (
-                  <AppText key={`${stop.stopId}-item-${i}`} style={styles.itemLine}>
-                    {item.variant ? `${item.name} · ${item.variant}` : item.name} × {item.qty}
-                  </AppText>
-                ))}
+        {loading && stops.length === 0 ? (
+          <DPSkeleton lines={6} />
+        ) : error && stops.length === 0 ? (
+          <DPErrorState description={error} onRetry={() => void load()} />
+        ) : (
+          <>
+            {error ? <AppText style={styles.error}>{error}</AppText> : null}
+            {stops.length === 0 && !rtoOrder ? (
+              <DPEmptyState
+                title="No active deliveries"
+                description="Accepted orders appear here as a route to run."
+              />
+            ) : null}
+          </>
+        )}
+
+        {stops.map((stop, index) => {
+          const action = nextAction(stop);
+          const done = isStopDone(stop.status);
+          const blockedDrop =
+            stop.stopType === 'DROP' &&
+            stop.status === 'PENDING' &&
+            !pickedUpOrders.has(stop.deliveryOrderId);
+          const otpDrop =
+            stop.stopType === 'DROP' && stop.status === 'AT_CUSTOMER' && stop.requiresOtp;
+          const dropOrder = orderByStopId.get(stop.stopId);
+          const paymentRequired = !!dropOrder?.paymentRequired;
+          const paymentReceived = !!dropOrder?.paymentReceived;
+          // COD must be collected before the OTP can complete the drop, so the payment controls
+          // render first — otherwise the OTP branch would hide the "Payment received" button and
+          // the order could never be completed.
+          const awaitingPayment =
+            stop.stopType === 'DROP' &&
+            stop.status === 'AT_CUSTOMER' &&
+            paymentRequired &&
+            !paymentReceived;
+          return (
+            <DPSectionCard key={stop.stopId} style={[styles.stop, done && styles.stopDone]}>
+              <View style={styles.stopHead}>
+                <View style={[styles.seq, done && styles.seqDone]}>
+                  <AppText style={styles.seqText}>{index + 1}</AppText>
+                </View>
+                <View style={styles.flex}>
+                  <View style={styles.stopTypeRow}>
+                    <AppText style={styles.stopType}>
+                      {stop.stopType === 'PICKUP' ? 'Pickup' : 'Drop'}
+                    </AppText>
+                    <DPStatusPill status={stop.status} />
+                  </View>
+                  <AppText style={styles.stopLabel}>{stop.label || 'Stop'}</AppText>
+                  <AppText style={styles.stopAddress}>{stop.address}</AppText>
+                  {!done ? (
+                    <TouchableOpacity
+                      onPress={() => navigateToStop(stop)}
+                      style={styles.navigateAction}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Navigate to ${stop.label || 'stop'}`}
+                    >
+                      <AppText style={styles.navigateText}>Navigate</AppText>
+                    </TouchableOpacity>
+                  ) : null}
+                  {stop.stopType === 'DROP' && !done ? (
+                    <CallCustomerButton
+                      orderId={stop.deliveryOrderId}
+                      showPstn
+                      style={styles.callAction}
+                    />
+                  ) : null}
+                  {stop.failureReason ? (
+                    <AppText style={styles.failText}>{stop.failureReason}</AppText>
+                  ) : null}
+                </View>
               </View>
-            ) : null}
 
-            {awaitingPayment ? (
-              <>
-                {qrUrl ? (
-                  <Image
-                    source={{ uri: qrUrl }}
-                    style={styles.qr}
-                    resizeMode="contain"
-                    resizeMethod="resize"
+              {awaitingPayment ? (
+                <>
+                  {qrUrl ? (
+                    <Image
+                      source={{ uri: qrUrl }}
+                      style={styles.qr}
+                      resizeMode="contain"
+                      resizeMethod="resize"
+                    />
+                  ) : null}
+                  <AppText style={styles.payHint}>
+                    COD · collect cash or ask the customer to scan the QR, then confirm.
+                  </AppText>
+                  <DPButton
+                    label="Payment received"
+                    onPress={() => void confirmPayment(stop)}
+                    loading={busy}
                   />
-                ) : null}
-                <AppText style={styles.payHint}>
-                  COD · collect cash or ask the customer to scan the QR, then confirm.
-                </AppText>
+                </>
+              ) : otpDrop ? (
+                <>
+                  <DPField
+                    label="Customer OTP"
+                    value={otpByStop[stop.stopId] ?? ''}
+                    onChangeText={(v) =>
+                      setOtpByStop((prev) => ({
+                        ...prev,
+                        [stop.stopId]: v.replace(/\D/g, '').slice(0, 4),
+                      }))
+                    }
+                    keyboardType="number-pad"
+                    placeholder="4-digit code"
+                    maxLength={4}
+                    returnKeyType="done"
+                    onSubmitEditing={() => void deliverWithOtp(stop)}
+                    containerStyle={styles.actionGap}
+                  />
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Resend the customer OTP"
+                    disabled={resendingStop === stop.stopId}
+                    onPress={() => void resendOtp(stop)}
+                    style={styles.resendRow}
+                  >
+                    <AppText style={styles.resendText}>
+                      {resendingStop === stop.stopId ? 'Sending…' : 'Didn’t get the code? Resend'}
+                    </AppText>
+                  </TouchableOpacity>
+                  {otpNotice[stop.stopId] ? (
+                    <AppText style={styles.otpNotice}>{otpNotice[stop.stopId]}</AppText>
+                  ) : null}
+                  <DPButton
+                    label="Verify & deliver"
+                    onPress={() => void deliverWithOtp(stop)}
+                    loading={busy}
+                  />
+                </>
+              ) : stop.stopType === 'PICKUP' && stop.status === 'AT_PICKUP' ? (
                 <DPButton
-                  label="Payment received"
-                  onPress={() => void confirmPayment(stop)}
-                  loading={busy}
-                />
-              </>
-            ) : otpDrop ? (
-              <>
-                <DPField
-                  label="Customer OTP"
-                  value={otpByStop[stop.stopId] ?? ''}
-                  onChangeText={(v) =>
-                    setOtpByStop((prev) => ({
-                      ...prev,
-                      [stop.stopId]: v.replace(/\D/g, '').slice(0, 4),
-                    }))
-                  }
-                  keyboardType="number-pad"
-                  placeholder="4-digit code"
-                  maxLength={4}
-                  containerStyle={styles.actionGap}
-                />
-                <DPButton
-                  label="Verify & deliver"
-                  onPress={() => void deliverWithOtp(stop)}
-                  loading={busy}
-                />
-              </>
-            ) : stop.stopType === 'PICKUP' && stop.status === 'AT_PICKUP' ? (
-              <DPButton
-                label="Enter seller pickup OTP"
-                onPress={() => {
-                  setPickupError(null);
-                  setScanStop(stop);
-                }}
-                loading={busy}
-                style={styles.actionGap}
-              />
-            ) : action && !blockedDrop ? (
-              <DPButton
-                label={action.label}
-                onPress={() => void advance(stop, action.status)}
-                loading={busy}
-                style={styles.actionGap}
-              />
-            ) : stop.stopType === 'DROP' && stop.status === 'AT_CUSTOMER' ? (
-              <DPButton
-                label="Mark delivered"
-                onPress={() => void advance(stop, 'DELIVERED')}
-                loading={busy}
-                style={styles.actionGap}
-              />
-            ) : null}
-
-            {failureFor?.stopId === stop.stopId ? (
-              <View style={styles.failureBox}>
-                <DPField
-                  label="What went wrong?"
-                  value={failureReason}
-                  onChangeText={setFailureReason}
-                  placeholder="e.g. customer unreachable"
-                />
-                <DPButton
-                  label="Submit failure"
-                  variant="danger"
-                  onPress={() => void advance(stop, 'FAILED', failureReason.trim())}
-                  loading={busy}
-                  disabled={failureReason.trim().length < 3}
-                />
-                <TouchableOpacity
+                  label="Enter seller pickup OTP"
                   onPress={() => {
-                    setFailureFor(null);
-                    setFailureReason('');
+                    setPickupError(null);
+                    setScanStop(stop);
                   }}
+                  loading={busy}
+                  style={styles.actionGap}
+                />
+              ) : action && !blockedDrop ? (
+                <DPButton
+                  label={action.label}
+                  onPress={() => void advance(stop, action.status)}
+                  loading={busy}
+                  style={styles.actionGap}
+                />
+              ) : stop.stopType === 'DROP' && stop.status === 'AT_CUSTOMER' ? (
+                <DPButton
+                  label="Mark delivered"
+                  onPress={() => void advance(stop, 'DELIVERED')}
+                  loading={busy}
+                  style={styles.actionGap}
+                />
+              ) : null}
+
+              {failureFor?.stopId === stop.stopId ? (
+                <View style={styles.failureBox}>
+                  <DPField
+                    label="What went wrong?"
+                    value={failureReason}
+                    onChangeText={setFailureReason}
+                    placeholder="e.g. customer unreachable"
+                  />
+                  <DPButton
+                    label="Submit failure"
+                    variant="danger"
+                    onPress={() => void advance(stop, 'FAILED', failureReason.trim())}
+                    loading={busy}
+                    disabled={failureReason.trim().length < 3}
+                  />
+                  <TouchableOpacity
+                    onPress={() => {
+                      setFailureFor(null);
+                      setFailureReason('');
+                    }}
+                    style={styles.failButton}
+                    accessibilityRole="button"
+                  >
+                    <AppText style={styles.cancelText}>Cancel</AppText>
+                  </TouchableOpacity>
+                </View>
+              ) : !done && canFail(stop, pickedUpOrders) ? (
+                <TouchableOpacity
+                  onPress={() => startFailure(stop)}
                   style={styles.failButton}
                   accessibilityRole="button"
                 >
-                  <AppText style={styles.cancelText}>Cancel</AppText>
+                  <AppText style={styles.failButtonText}>Report a problem</AppText>
                 </TouchableOpacity>
-              </View>
-            ) : !done && canFail(stop, pickedUpOrders) ? (
-              <TouchableOpacity onPress={() => startFailure(stop)} style={styles.failButton} accessibilityRole="button">
-                <AppText style={styles.failButtonText}>Report a problem</AppText>
-              </TouchableOpacity>
-            ) : null}
-          </DPSectionCard>
-        );
-      })}
+              ) : null}
+            </DPSectionCard>
+          );
+        })}
 
-      {stops.length > 0 && stops.every((s) => s.status === 'DELIVERED' || s.status === 'FAILED') ? (
-        <DPButton label="Back to home" onPress={() => resetToTab(navigation, 'Dashboard')} />
-      ) : null}
+        {stops.length > 0 && stops.every((s) => s.status === 'DELIVERED' || s.status === 'FAILED') ? (
+          <DPButton label="Back to home" onPress={() => resetToTab(navigation, 'Dashboard')} />
+        ) : null}
+      </ScrollView>
 
       <PickupOtpSheet
         visible={!!scanStop}
@@ -543,16 +669,30 @@ export function RouteScreen({ navigation }: Props) {
           if (scanStop) void verifyPickup(scanStop, code);
         }}
       />
-    </DPPage>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: DELIVERY.surface },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
+    paddingHorizontal: hs(16),
+    paddingBottom: vs(8),
+  },
+  title: { ...DP_TYPE.title, color: DELIVERY.ink },
+  content: {
+    paddingHorizontal: hs(16),
+    paddingTop: vs(12),
+    paddingBottom: DELIVERY.space.LIST_BOTTOM,
+  },
   summary: { marginBottom: vs(12) },
   summaryPrimary: { flex: 1.6 },
   summaryStat: { flex: 1 },
   rail: { marginTop: vs(14) },
-  mapWrap: { height: vs(200), borderRadius: DELIVERY.radius.lg, overflow: 'hidden', marginBottom: vs(12) },
+  mapWrap: { height: vs(230), overflow: 'hidden', backgroundColor: DELIVERY.surfaceAlt },
   map: { flex: 1 },
   stop: { marginBottom: vs(10) },
   stopDone: { opacity: 0.7 },
@@ -584,13 +724,6 @@ const styles = StyleSheet.create({
   },
   navigateText: { ...DP_TYPE.label, color: DELIVERY.brand },
   failText: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(4) },
-  items: {
-    marginTop: vs(8),
-    paddingTop: vs(8),
-    borderTopWidth: 1,
-    borderTopColor: DELIVERY.border,
-  },
-  itemLine: { ...DP_TYPE.caption, color: DELIVERY.ink, marginTop: vs(2) },
   qr: {
     width: '62%',
     aspectRatio: 1,
@@ -601,11 +734,52 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: DELIVERY.border,
   },
-  payHint: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(8), marginBottom: vs(8), textAlign: 'center' },
+  payHint: {
+    ...DP_TYPE.caption,
+    color: DELIVERY.inkMuted,
+    marginTop: vs(8),
+    marginBottom: vs(8),
+    textAlign: 'center',
+  },
   actionGap: { marginTop: vs(12) },
-  failButton: { alignItems: 'center', minHeight: DELIVERY.touch.min, justifyContent: 'center', marginTop: vs(6) },
+  resendRow: { alignSelf: 'center', minHeight: DELIVERY.touch.min, justifyContent: 'center' },
+  resendText: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
+  otpNotice: { ...DP_TYPE.caption, color: DELIVERY.success, textAlign: 'center', marginBottom: vs(8) },
+  failButton: {
+    alignItems: 'center',
+    minHeight: DELIVERY.touch.min,
+    justifyContent: 'center',
+    marginTop: vs(6),
+  },
   failButtonText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.danger },
-  failureBox: { marginTop: vs(12), paddingTop: vs(10), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: DELIVERY.border },
+  failureBox: {
+    marginTop: vs(12),
+    paddingTop: vs(10),
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: DELIVERY.border,
+  },
   cancelText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.inkMuted },
   error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
+  rtoCard: {
+    padding: hs(16),
+    borderRadius: DELIVERY.radius.lg,
+    backgroundColor: DELIVERY.dangerTint,
+    borderWidth: 1,
+    borderColor: DELIVERY.danger,
+    marginBottom: vs(12),
+    gap: vs(6),
+  },
+  rtoHead: { flexDirection: 'row', alignItems: 'center', gap: hs(10) },
+  rtoIcon: {
+    width: ms(34),
+    height: ms(34),
+    borderRadius: ms(17),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: DELIVERY.card,
+  },
+  rtoKicker: { ...DP_TYPE.micro, color: DELIVERY.danger, fontWeight: '600', letterSpacing: 0.4 },
+  rtoTitle: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
+  rtoAddress: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
+  rtoNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
 });

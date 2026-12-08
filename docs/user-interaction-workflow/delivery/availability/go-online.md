@@ -3,11 +3,13 @@
 **App / route:** delivery · `Dashboard` (`DashboardScreen.tsx`)
 **Status:** Shipped
 **Trigger:** Rider toggles availability.
-**Visual layer:** the toggle is the `DPUtilityBar` presence pill (an `accessibilityRole="switch"`
-control showing **Online/Offline**) at the end of the pinned shift bar (`DeliveryHeader`, rendered on
-every authenticated page) — Faazio logo, alerts, presence. It is the only availability signal: no
-second status chip and no separate page header. Behaviour (permission gate, heartbeat, availability
-write) is unchanged.
+**Visual layer:** the toggle is the duty pill in the compact `DeliveryHeader` (rendered on every
+authenticated page) — an `accessibilityRole="switch"` control reading **ONLINE** on emerald with a
+live dot and **OFFLINE** on slate. It sits next to the Faazio logo, the `Delivery` title with the
+hub/zone subtitle, and the single unread-alerts bell. It is the only availability signal: no second
+status chip and no separate page header. The pill also flips the Dashboard sheet between the idle
+radar (online) and the shift-totals + **Go online** card (offline). Behaviour (permission gate,
+heartbeat, availability write) is unchanged.
 
 ## Steps
 

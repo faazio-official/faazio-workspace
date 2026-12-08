@@ -1135,35 +1135,52 @@ DeliveryPartnerNavigator (native stack, no customer screens)
 ├── Register     — KYC application: profile, live Aadhaar/selfie/PAN + motor DL/RC/insurance capture,
 │                  vehicle-capped capacity, bank details (private R2 uploads → POST /delivery/register)
 ├── SubmissionSuccess — applied / pending / verified / rejected / suspended state + rejection reason
-├── AcceptReject — deep-link/push offer or a Dashboard offer card: store/customer, payout, route
-│                  context, 45 s countdown, Accept / Reject (expiry = implicit reject) → Route
+├── AcceptReject — deep-link/push offer or a Dashboard offer card, as a modal: route-preview map,
+│                  prominent payout + distance header, 45 s countdown bar, store/customer context,
+│                  Accept / Decline kept visually separate (expiry = implicit reject) → Route; one
+│                  synchronous `settled` guard stops an accept firing after the offer expired
 ├── Main         — persistent bottom-tab shell (`DeliveryTabs`, `@react-navigation/bottom-tabs`)
-│   ├── Dashboard (Home) — rider-first shift home: pinned `DeliveryHeader` (`DPUtilityBar`:
-│   │                  Faazio logo, alerts, online switch) — pinned on every authenticated page too —
-│   │                  This-shift summary (rider record + `GET /delivery/shift-summary`
-│   │                  earnings/online), offers with `DPRouteRail` + 45 s
-│   │                  timer, Your-route rail cards; Go Online (PUT /delivery/availability) + Valkey
-│   │                  heartbeat every 120 s (foreground + Android foreground-service headless task);
-│   │                  first-load skeleton, error+retry, duty-aware empty states
-│   ├── Payouts (Earnings) — earnings history from GET /delivery/payouts: pending/paid totals and each job's
-│   │                  distance, base/extra-km, surge reason and settlement status (manual mark-paid
-│   │                  amounts + PARTIAL since `0077`; no Razorpay Route); rows open EarningsDetail
+│   ├── Dashboard (Home) — map-first rider cockpit: compact `DeliveryHeader` (duty toggle ONLINE/OFFLINE,
+│   │                  active hub zone, live GPS warning when permission is revoked mid-shift, alert
+│   │                  bell fed by the single `GET /notifications/unread-count` count). Upper ~52 %
+│   │                  of the body is a `DeliveryMap` mounted **outside** the ScrollView (rider
+│   │                  position + demand zones when idle, route polyline + stop pins when active,
+│   │                  static fallback card without a Maps key). The lower sheet is state-driven:
+│   │                  Offline → today's shift summary + full-width Go Online; Online & idle →
+│   │                  pulsing "searching for nearby orders" radar + 3-metric shift strip; Active
+│   │                  order/RTO → dark-navy task card with stop pill (`PICKUP 1/2`, `DROP 2/2`,
+│   │                  `RTO RETURN`), stacked store/customer names + addresses, decimal distance,
+│   │                  `CallCustomerButton` and "Open Route" (the waiting-for-offers card is hidden).
+│   │                  Heartbeat every 120 s while online (foreground + Android foreground-service
+│   │                  headless task); first-load skeleton, error+retry, duty-aware empty states
+│   ├── Payouts (Earnings) — earnings history from GET /delivery/payouts: pending/paid totals, COD
+│   │                  cash in hand (`codCollectedPaisa` from GET /delivery/payouts/summary) and each
+│   │                  job's distance, base/extra-km, surge reason and settlement status (manual
+│   │                  mark-paid amounts + PARTIAL since `0077`; no Razorpay Route); rows open
+│   │                  EarningsDetail. Both surfaces share `components/PayoutBreakdownCard`
 │   ├── OrderHistory (Orders) — completed-payout ledger re-presented per order (GET /delivery/payouts; no
-│   │                  dedicated rider order-history endpoint exists — no fabricated history); All/Paid/Pending filter
+│   │                  dedicated rider order-history endpoint exists — no fabricated history); All/Paid/Pending
+│   │                  filter, newest-first by `paidAt` falling back to `createdAt`
 │   ├── Notifications (Alerts) — durable in-app alerts inbox (GET /notifications + mark-read/all-read)
 │   └── RiderProfile (Profile) — hub from GET /delivery/me (identity incl. email, vehicle,
 │                  capacity, hub zone) + Services/Help links and sign out; My profile opens the editor
-├── Route        — one merged route across all ACCEPTED jobs: stops sorted by the server's global
-│                  sequence, one polyline, Arrived/Picked Up/Delivered transitions. **Pickup QR
-│                  gate (`0088`):** at a PICKUP stop the rider taps "Scan seller QR & pick up",
-│                  `PickupScanModal` scans the seller's QR (`useCodeScanner`, QR only) and calls
-│                  `POST /delivery/pickup/verify`; the PICKUP stop cannot reach PICKED_UP without
-│                  a valid scanned token (`409 pickup_scan_required`). **COD payment
+├── Route        — one merged route across all ACCEPTED and RTO jobs: stops sorted by the server's
+│                  global sequence, one polyline, Arrived/Picked Up/Delivered transitions. The
+│                  `DeliveryMap` is pinned above the ScrollView (height `vs(230)`) and fitted to the
+│                  decoded `GET /delivery/route/{id}` polyline; `LIST_BOTTOM` padding clears the
+│                  raised tab-bar CTA. **Pickup OTP gate:** at a PICKUP stop `PickupOtpSheet` takes
+│                  the seller's 4-digit code (`returnKeyType="done"`/`onSubmitEditing`, sticky footer
+│                  submit) and calls `POST /delivery/pickup/verify`; the stop cannot reach PICKED_UP
+│                  without it (`409 pickup_otp_required`, `429 pickup_otp_locked` after 5 misses).
+│                  **COD payment
 │                  gate (`0077`):** DROP stops show the delivery UPI QR (fetched from the public
 │                  `GET /app-config/delivery-upi-qr`) with a "Payment received" confirm
 │                  (`POST /delivery/{orderId}/stop/{stopId}/payment-received`) before the stop may
 │                  reach DELIVERED — otherwise `409 payment_not_received`. Customer-OTP
-│                  handover (document re-upload is admin-side; the app has no re-upload screen)
+│                  handover: `POST /delivery/otp/verify`, re-send via `POST /delivery/{orderId}/otp/resend`
+│                  (document re-upload is admin-side; the app has no re-upload screen). An `RTO`
+│                  job shows a "Return parcel to store (RTO)" card that closes via
+│                  `POST /delivery/{orderId}/rto/returned`
 ├── ActiveCall   — full-screen masked call surface shared with the customer app (`features/call/`):
 │                  server-chosen VOIP (100ms) or PSTN_BRIDGING (masked landline), timer,
 │                  mute/speaker/Bluetooth, "Switch to phone call", Accept/Decline, End. No raw
@@ -1199,9 +1216,7 @@ primitives in `src/components/shared/dp/` (`DPPage`, `DPPageHeader`, `DPBackLink
 `DPEmpty/Error/Skeleton` — the skeleton settles once instead of looping), `DPButton`, `DPField`,
 `DPToggle/Switch`, `DPTimer`, `DPBottomNav`, `DPKeyValueRow`, `DPListRow`, `DPAvatar`, plus the
 rider-first additions `DPRouteRail` (the signature pickup → drop → ...N rail with a stop icon per
-node), `DPUtilityBar`
-(the pinned shift row: Faazio logo, alerts, presence switch — rendered by `DeliveryHeader` on every
-authenticated page; profile lives in the bottom nav), `DPOrderCard`, `DPTabStrip`, `DPFadeIn` entrance + `DPFadeOut` exit (all on
+node), `DPOrderCard`, `DPTabStrip`, `DPFadeIn` entrance + `DPFadeOut` exit (all on
 `theme/motion.ts` tokens; exit = 80% of entrance, disabled under Reduce Motion; timed 120 ms press via
 `usePressScale`). `DPPageHeader` and `DPSectionCard` are title-only — no kicker/eyebrow label above
 a title. Delivery screens carry no raw hex or local font sizes — colours resolve through
@@ -2256,7 +2271,8 @@ by `scripts/configure.js`) and `GOOGLE_MAPS_API_KEY_IOS`; no key ⇒ the map ren
 
 The native `MapView` is mounted by exactly two products: the **customer** app (`SellerLocationPicker`,
 the "Sell with us" flow, wired in `AppNavigator.tsx`) and the **delivery** app
-(`features/delivery-partner/screens/RouteScreen.tsx`). The **seller** app is a WebView shell and mounts
+(`features/delivery-partner/components/DeliveryMap.tsx`, used by `DashboardScreen.tsx` for the
+map-first cockpit and by `RouteScreen.tsx` for the active route). The **seller** app is a WebView shell and mounts
 no map, so it must not carry the key: all three flavors share one native shell, so `configure.js` still
 writes the key into `src/main`, but the seller flavor removes the `com.google.android.geo.API_KEY`
 meta-data (`tools:node="remove"` in `android/app/src/seller/AndroidManifest.xml`) and overrides

@@ -11,6 +11,12 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { type DeliveryPartnerStackParamList } from '../navigation';
 
 /** Five tabs for the rider's core surfaces: shift home, earnings, order history, alerts and profile. */
+/**
+ * Height the raised active-order CTA adds above the tab bar (in normal flow, so the navigator already
+ * insets tab content by it). Screens with their own docked overlays use it to stay clear of the CTA.
+ */
+export const DELIVERY_CTA_HEIGHT = vs(48) + vs(16);
+
 export const DELIVERY_TABS: DPBottomNavTab[] = [
   { key: 'Dashboard', label: 'Home', icon: House },
   { key: 'Payouts', label: 'Earnings', icon: Wallet },

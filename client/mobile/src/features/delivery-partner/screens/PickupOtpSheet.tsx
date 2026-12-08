@@ -49,21 +49,30 @@ export function PickupOtpSheet({ visible, busy = false, error = null, onClose, o
           error={error}
           hint="Five wrong codes lock this pickup until the seller raises a new one."
           inputStyle={styles.input}
+          returnKeyType="done"
+          onSubmitEditing={() => {
+            if (ready) onSubmit(otp);
+          }}
         />
-        <DPButton
-          label="Verify & pick up"
-          onPress={() => onSubmit(otp)}
-          loading={busy}
-          disabled={!ready}
-        />
-        <DPButton label="Cancel" variant="ghost" disabled={busy} onPress={onClose} />
+        {/* Footer: stays at the bottom of the sheet above the keyboard, so "Verify" is always
+            reachable even when the keyboard covers the field. */}
+        <View style={styles.footer}>
+          <DPButton
+            label="Verify & pick up"
+            onPress={() => onSubmit(otp)}
+            loading={busy}
+            disabled={!ready}
+          />
+          <DPButton label="Cancel" variant="ghost" disabled={busy} onPress={onClose} />
+        </View>
       </View>
     </SlideUpSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  body: { width: '100%', paddingBottom: vs(4) },
+  body: { width: '100%', minHeight: vs(300), paddingBottom: vs(4) },
+  footer: { marginTop: 'auto', paddingTop: vs(12), gap: vs(8) },
   title: { ...DP_TYPE.title, color: DELIVERY.ink, marginBottom: vs(4) },
   subtitle: { ...DP_TYPE.body, color: DELIVERY.inkMuted, marginBottom: vs(16) },
   input: { fontSize: ms(22), letterSpacing: hs(8), fontVariant: ['tabular-nums'] },

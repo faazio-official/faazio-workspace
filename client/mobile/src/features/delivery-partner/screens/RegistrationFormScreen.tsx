@@ -279,7 +279,9 @@ export function RegistrationFormScreen({ navigation }: Props) {
                   {busy ? (
                     <DPStatusPill status="PENDING" label="Uploading…" />
                   ) : captured ? (
-                    <DPStatusPill status="VERIFIED" label="Captured & uploaded" />
+                    // Captured is not reviewed: the pill must not claim VERIFIED before an admin
+                    // approves the KYC packet.
+                    <DPStatusPill status="PENDING" label="Uploaded · awaiting review" />
                   ) : (
                     <DPStatusPill status="PENDING" label="Required" />
                   )}

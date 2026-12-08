@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import {
-  DPButton,
   DPPage,
   DPPageHeader,
   DPSectionCard,
@@ -17,7 +16,9 @@ import {
   DPErrorState,
   DPSkeleton,
 } from '@/components/shared/dp';
+import { ChevronRight } from 'lucide-react-native';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { ms } from '@/utils/responsive';
 import {
   gateway,
   type PayoutSettings,
@@ -86,7 +87,7 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<DeliveryPartnerStackParamList>
 >;
 
-export function PayoutScreen({ navigation }: Props) {
+export function PayoutScreen(_props: Props) {
   const [payouts, setPayouts] = useState<RiderPayout[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -152,6 +153,20 @@ export function PayoutScreen({ navigation }: Props) {
               <DPKpiCard label="Paid out" value={headlineRupees(paid)} />
             </DPKpiStrip>
 
+            {summary && summary.codCollectedPaisa > 0 ? (
+              <View style={styles.codRow}>
+                <View style={styles.flex}>
+                  <AppText style={styles.codLabel}>COD cash collected</AppText>
+                  <AppText style={styles.codNote}>
+                    Held for the hub at settlement — not part of your payout.
+                  </AppText>
+                </View>
+                <AppText style={styles.codValue}>
+                  {headlineRupees(summary.codCollectedPaisa)}
+                </AppText>
+              </View>
+            ) : null}
+
             <AppText style={styles.note}>{rateCardNote(rateCard)}</AppText>
 
             {error ? <AppText style={styles.error}>{error}</AppText> : null}
@@ -170,12 +185,12 @@ export function PayoutScreen({ navigation }: Props) {
               payouts.map((p) => {
                 const orderRef = orderRefs.get(p.orderId) ?? p.orderId.slice(-6);
                 return (
-                  <TouchableOpacity
+                  <Pressable
                     key={p.payoutId ?? p.orderId}
-                    onPress={() => navigation.navigate('EarningsDetail', { orderId: p.orderId })}
-                    activeOpacity={0.85}
+                    onPress={() => setSelectedPayout(p)}
+                    style={({ pressed }) => (pressed ? styles.rowPressed : undefined)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Order ${orderRef}, ${headlineRupees(p.totalPaisa)}, ${p.status}. Opens full breakdown.`}
+                    accessibilityLabel={`Order ${orderRef}, ${headlineRupees(p.totalPaisa)}, ${p.status}. Opens the full payout breakdown.`}
                   >
                     <DPSectionCard style={styles.row}>
                       <View style={styles.rowTop}>
@@ -187,17 +202,11 @@ export function PayoutScreen({ navigation }: Props) {
                         <AppText style={styles.rowTotal}>{headlineRupees(p.totalPaisa)}</AppText>
                       </View>
                       <View style={styles.rowFooter}>
-                        <DPButton
-                          label="View breakdown"
-                          variant="outline"
-                          size="sm"
-                          fullWidth={false}
-                          onPress={() => setSelectedPayout(p)}
-                          accessibilityLabel={`View breakdown for order ${orderRef}`}
-                        />
+                        <AppText style={styles.rowAction}>View breakdown</AppText>
+                        <ChevronRight size={ms(16)} color={DELIVERY.brand} strokeWidth={1.5} />
                       </View>
                     </DPSectionCard>
-                  </TouchableOpacity>
+                  </Pressable>
                 );
               })
             )}
@@ -219,7 +228,19 @@ export function PayoutScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   summaryRow: { marginBottom: vs(10) },
+  codRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
+    padding: hs(14),
+    borderRadius: DELIVERY.radius.lg,
+    backgroundColor: DELIVERY.warningTint,
+  },
+  codLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
+  codNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
+  codValue: { ...DP_TYPE.title, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
   note: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(10) },
   error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(10) },
   section: { marginTop: DELIVERY.space.SECTION },
@@ -235,5 +256,13 @@ const styles = StyleSheet.create({
   },
   rowTotalLabel: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
   rowTotal: { ...DP_TYPE.title, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
-  rowFooter: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: vs(10) },
+  rowPressed: { opacity: 0.85 },
+  rowFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: hs(2),
+    marginTop: vs(10),
+  },
+  rowAction: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
 });

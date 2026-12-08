@@ -40,7 +40,10 @@ type RiderPayout struct {
 	CalculatedFarePaisa *int64   `json:"calculatedFarePaisa,omitempty"`
 	FareOverrideReason  string   `json:"fareOverrideReason,omitempty"`
 	Status              string   `json:"status"`
-	PaidAt              string   `json:"paidAt,omitempty"`
+	// CreatedAt is when the payout row was written (the job completing), so history lists can sort
+	// pending rows that have no PaidAt yet.
+	CreatedAt string `json:"createdAt,omitempty"`
+	PaidAt    string `json:"paidAt,omitempty"`
 	// PaidAmountPaisa accumulates manual "Mark as Paid" entries so the unpaid balance
 	// (TotalPaisa-PaidAmountPaisa) carries forward (migration 0077). PaidBy is the actor id.
 	PaidAmountPaisa int64  `json:"paidAmountPaisa,omitempty"`

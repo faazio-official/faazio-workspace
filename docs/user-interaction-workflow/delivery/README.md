@@ -24,19 +24,26 @@ with a raised active-order CTA), then upgraded to a rider-first system in W93:
   accent (Faazio Blue `#1627E9`), green only for online/delivered/cash-in-hand.
 - **Signature:** the `DPRouteRail` (pickup → drop → …N line with an icon per stop) on the
   offer card, active-route card and Route screen.
-- **All authenticated pages:** a pinned `DPUtilityBar` shift bar (`DeliveryHeader`) — Faazio logo,
-  alerts with unread badge, presence switch — so availability and alerts are reachable everywhere.
-  Onboarding/auth pages (`PhoneEntry`, `OtpVerify`, `Register`, `SubmissionSuccess`) have no bar.
-- **Home:** the pinned shift bar plus a **This shift** summary, an always-present **Offers**
-  section with honest waiting copy, and **Your route** as `DPOrderCard`s.
+- **All authenticated pages:** the compact `DeliveryHeader` — Faazio logo, `Delivery` + hub/zone
+  subtitle, ONLINE/OFFLINE duty toggle, one unread-alerts bell, and a GPS-permission warning strip
+  when location is blocked — so availability and alerts are reachable everywhere. Onboarding/auth
+  pages (`PhoneEntry`, `OtpVerify`, `Register`, `SubmissionSuccess`) have no bar.
+- **Home (map-first cockpit):** a ~52 %-height map zone outside the scroll (`DeliveryMap`: numbered
+  stop pins, decoded polylines, hub coverage ring, static fallback card) with a state-driven sheet
+  over it — off duty shift totals, idle searching radar, or the dark-navy active-task card (step
+  pill, stacked pickup/drop, distance + payout, **Open route** / **Navigate** / call customer) — plus
+  offer cards with the server countdown and a three-number shift strip with honest waiting copy.
+- **Route:** the same map pinned above the scrolling stop list, with per-order polylines, an OTP
+  **Resend code** action at `AT_CUSTOMER`, and an RTO **Return to store** card.
 - **Reference used as vocabulary, not a blueprint:** no Active/History split on the Home tab and no
   Gigs/Bazaar/Offers-matrix tabs — the Orders/Earnings/Alerts tabs own those and Gigs/Bazaar have no
   gateway. No invented data.
 - **Tokens/primitives:** `client/mobile/src/theme/deliveryTokens.ts` (anchored on `parentRamp`;
   text roles via `DP_TYPE`, including `micro` and the OTP `code` role — **no `kicker`/eyebrow role**)
-  and `client/mobile/src/components/shared/dp/` (`DPRouteRail`, `DPUtilityBar`, `DPOrderCard`,
-  `DPTabStrip`, `DPFadeIn`, `DPKpiCard`, `DPStat`/`DPStatStrip`, `DPSectionHeader`, `DPBackLink`,
-  `DPButton`, ...). Headers are title-only: `DPPageHeader`/`DPSectionCard` carry **no kicker/eyebrow
+  and `client/mobile/src/components/shared/dp/` (`DPRouteRail`, `DPOrderCard`, `DPTabStrip`,
+  `DPFadeIn`, `DPKpiCard`, `DPStat`/`DPStatStrip`, `DPSectionHeader`, `DPBackLink`, `DPButton`, ...).
+  Feature-level shared pieces live in `features/delivery-partner/components/` (`DeliveryHeader`,
+  `DeliveryTabBar`, `DeliveryMap`, `PayoutBreakdownCard`, `CallCustomerButton`). Headers are title-only: `DPPageHeader`/`DPSectionCard` carry **no kicker/eyebrow
   label above a title**. Delivery screens carry **no raw hex and no local font sizes** — colours
   resolve through `DELIVERY`/`DP_TONE`, text through `DP_TYPE`; shared order helpers live in
   `features/delivery-partner/order.ts` and money formatting in `features/delivery-partner/format.ts`.

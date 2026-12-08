@@ -103,7 +103,8 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 			{ID: "deals", Title: "Deals", ProductIDs: []string{"md-1", "md-2"}},
 			{ID: "empty", Title: "Empty", ProductIDs: []string{}},
 			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
-			{ID: "martHero", Title: "Highlights", Banners: []contracts.SduiBanner{
+			// A home-owned hero id: `martHero` belongs to /sdui/mart, not to the Main Home feed.
+			{ID: "heroHome", Title: "Highlights", Banners: []contracts.SduiBanner{
 				{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", ImageURL: "https://img.example/hb1.jpg"},
 			}},
 		}},
@@ -141,7 +142,33 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 		t.Fatalf("dining stores = %+v", sections[2].Stores)
 	}
 	if len(sections[3].Banners) != 1 || sections[3].Banners[0].ID != "hb-1" {
-		t.Fatalf("martHero banners = %+v", sections[3].Banners)
+		t.Fatalf("heroHome banners = %+v", sections[3].Banners)
+	}
+}
+
+// The Mart/Food/Pharma rails share the layout document with Main Home; a section id that names a
+// vertical (or a Studio-created one prefixed with it) must never reach the Home feed.
+func TestHomeFeedWithholdsVerticalSections(t *testing.T) {
+	got := homeFeed([]contracts.HomeSection{
+		{SduiSection: contracts.SduiSection{ID: "adBanner"}},
+		{SduiSection: contracts.SduiSection{ID: "martHero"}},
+		{SduiSection: contracts.SduiSection{ID: "martDeals"}},
+		{SduiSection: contracts.SduiSection{ID: "martEssentials"}},
+		{SduiSection: contracts.SduiSection{ID: "foodHero"}},
+		{SduiSection: contracts.SduiSection{ID: "foodSpecials"}},
+		{SduiSection: contracts.SduiSection{ID: "pharmaHero"}},
+		{SduiSection: contracts.SduiSection{ID: "mart_studio_new"}},
+		{SduiSection: contracts.SduiSection{ID: "dealsOfDay"}},
+		{SduiSection: contracts.SduiSection{ID: "diningSpecials"}},
+	})
+	want := []string{"adBanner", "dealsOfDay", "diningSpecials"}
+	if len(got) != len(want) {
+		t.Fatalf("home feed = %d sections (%+v), want %d", len(got), got, len(want))
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("home feed[%d] = %q, want %q", i, got[i].ID, id)
+		}
 	}
 }
 

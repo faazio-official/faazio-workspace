@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { gateway, type HomeFeedSection } from '@/services/api/GatewayClient';
+import {
+  gateway,
+  GatewayHttpError,
+  GatewayOfflineError,
+  type HomeFeedSection,
+} from '@/services/api/GatewayClient';
 import { readHomeFeed, warmFeedIsFresh } from '@/services/startupWarmup';
 import { useBootCache } from '@/state/bootCacheStore';
 import { useRefreshStore } from '@/state/refreshStore';
@@ -15,6 +20,13 @@ export interface HomeFeedState {
   feed: HomeFeedSection[] | null;
   loading: boolean;
   error: boolean;
+  /**
+   * The gateway code behind `error` — `sdui_unavailable` when the feed compiled to a 503,
+   * `http_<status>` for any other envelope, `offline` when the gateway is disabled — or null when
+   * the failure carried no answer (a dropped radio). The retry copy keys on it so a server outage is
+   * not described as the shopper's connection.
+   */
+  errorCode: string | null;
   /** True while a manual pull-to-refresh is in flight (the initial load shows the skeleton). */
   refreshing: boolean;
   /** Re-fetch the feed and signal the sibling header rail to re-fetch too. No-op while in flight. */
@@ -40,6 +52,7 @@ export function useHomeFeed(): HomeFeedState {
   const [feed, setFeed] = useState<HomeFeedSection[] | null>(warmFeed);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const homeTick = useRefreshStore((s) => s.home);
   const bump = useRefreshStore((s) => s.bump);
@@ -58,6 +71,9 @@ export function useHomeFeed(): HomeFeedState {
     if (!districtCode || lastDistrict.current === districtCode) return;
     const changed = lastDistrict.current !== null;
     lastDistrict.current = districtCode;
+    // A district change also invalidates the warm copy: it was compiled for the district we just
+    // left, so serving it under the new one would show another district's rails on first paint.
+    if (changed) useBootCache.getState().clear();
     if (changed) bump('home');
   }, [districtCode, bump]);
 
@@ -72,16 +88,22 @@ export function useHomeFeed(): HomeFeedState {
     const servedByWarm = homeTick === 0 && warmFeedIsFresh() && useBootCache.getState().homeFeed !== null;
     let active = true;
     setError(false);
+    setErrorCode(null);
     if (!servedByWarm) setLoading(true);
     readHomeFeed(homeTick > 0)
       .then((sections) => {
         if (!active) return;
         setFeed(sections);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!active) return;
-        // Keep the previously loaded rows so a failed pull never blanks the page.
+        // Keep the previously loaded rows so a failed pull never blanks the page; say why it failed.
         setError(true);
+        setErrorCode(gatewayErrorCode(err));
+        // A warm copy rebuilt from an older document must not outlive the read that failed: clear
+        // its freshness stamp (the rows stay on screen for this failure, but the next mount re-reads
+        // instead of serving a 60s-old feed that masks a 503).
+        useBootCache.setState({ homeFeedAt: 0 });
       })
       .finally(() => {
         if (!active) return;
@@ -101,5 +123,12 @@ export function useHomeFeed(): HomeFeedState {
 
   const reload = useCallback(() => bump('home'), [bump]);
 
-  return { feed, loading, error, refreshing, refresh, reload };
+  return { feed, loading, error, errorCode, refreshing, refresh, reload };
+}
+
+/** The envelope code a failed read carries (`sdui_unavailable`, `offline`), or null when unanswered. */
+function gatewayErrorCode(reason: unknown): string | null {
+  if (reason instanceof GatewayHttpError) return reason.code ?? `http_${reason.status}`;
+  if (reason instanceof GatewayOfflineError) return 'offline';
+  return null;
 }

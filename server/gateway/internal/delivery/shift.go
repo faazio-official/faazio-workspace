@@ -29,6 +29,9 @@ type shiftSummaryResponse struct {
 	ShiftDate          string `json:"shiftDate"`
 	ShiftEarningsPaisa int    `json:"shiftEarningsPaisa"`
 	OnlineSecondsToday int    `json:"onlineSecondsToday"`
+	// DeliveriesToday counts the DROP stops finished today (IST) — the shift figure the dashboard
+	// shows. It is never the lifetime delivery_boys.completed_orders counter.
+	DeliveriesToday int `json:"deliveriesToday"`
 }
 
 // shiftSummary returns today's server-derived earnings and worked time for the signed-in rider.
@@ -53,10 +56,16 @@ func (h *Handler) shiftSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	deliveries, err := h.repo.DeliveriesCompletedSince(ctx, rider.RiderID, startOfISTDay(now))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, shiftSummaryResponse{
 		ShiftDate:          today.Format("2006-01-02"),
 		ShiftEarningsPaisa: earnings,
 		OnlineSecondsToday: h.shiftOnlineSeconds(ctx, rider.RiderID, now),
+		DeliveriesToday:    deliveries,
 	})
 }
 

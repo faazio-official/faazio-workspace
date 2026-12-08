@@ -314,8 +314,10 @@ export default function SuperSduiStudio() {
             id: product.id,
             name: product.name,
             imageUrl: resolveImage(product.image ?? undefined) ?? null,
-            pricePaisa: product.price,
-            mrpPaisa: product.originalPrice ?? null,
+            // The compiled product carries `price`/`originalPrice` in rupees; the canvas formats paisa.
+            pricePaisa: Math.round(product.price * 100),
+            mrpPaisa:
+              product.originalPrice == null ? null : Math.round(product.originalPrice * 100),
             unit: [product.netQty, product.netUnit].filter(Boolean).join(" ") || null,
           })),
           stores: (live.stores ?? []).map((store) => ({

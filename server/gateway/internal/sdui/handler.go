@@ -131,6 +131,8 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 	geo := geoOf(r)
 	sections, version, err := h.service.HomeGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "sdui: home feed compile failed",
+			"err", err, "district", districtOf(r), "locale", locale)
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home feed unavailable")
 		return
 	}
@@ -144,6 +146,8 @@ func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 	geo := geoOf(r)
 	sections, version, err := h.service.MartGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "sdui: mart feed compile failed",
+			"err", err, "district", districtOf(r), "locale", locale)
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "mart feed unavailable")
 		return
 	}
@@ -157,6 +161,8 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	geo := geoOf(r)
 	sections, version, err := h.service.FoodGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "sdui: food feed compile failed",
+			"err", err, "district", districtOf(r), "locale", locale)
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "food feed unavailable")
 		return
 	}

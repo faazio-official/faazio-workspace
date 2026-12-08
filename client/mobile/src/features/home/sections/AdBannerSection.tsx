@@ -20,6 +20,12 @@ interface AdBannerSectionProps extends SectionProps {
    * (`GET /sdui/layout`) is the only source. No editorial stand-in.
    */
   banners?: SduiBanner[];
+  /**
+   * Whether this section may fall back to the layout-plane hero (`GET /sdui/layout`). Only the
+   * canonical Main Home hero owns that poster; any other hero section that arrives without real
+   * banners renders nothing instead of repainting the same "Feast On Your Cravings" band twice.
+   */
+  allowLayoutHero?: boolean;
 }
 
 /** Solid Faazio blue behind the poster, then a smooth fade into the white feed. */
@@ -69,6 +75,7 @@ function bannerWidget(banner: SduiBanner, index: number): SduiWidget {
  */
 function AdBannerSection({
   banners,
+  allowLayoutHero,
   onLaunchSubApp,
   onProductClick,
   onStoreClick,
@@ -136,6 +143,8 @@ function AdBannerSection({
       </ScrollView>
     );
   }
+
+  if (!allowLayoutHero) return null;
 
   return (
     <SduiHeroBand

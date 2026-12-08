@@ -117,8 +117,12 @@ export function parseScreenLayout(input: unknown): SduiScreenLayout | null {
   const body = input as Record<string, unknown>;
   const theme = body.header_theme as Record<string, unknown> | undefined;
   if (!theme || typeof theme.background_hex !== 'string' || !Array.isArray(body.widgets)) return null;
+  // A published document with no (valid) widget still carries the header theme and the schedule
+  // epoch. Dropping it wholesale made the header fall back to the built-in default on every
+  // publish-with-no-widget and reported a perfectly valid payload as `layout_payload_invalid`;
+  // callers decide what an empty widget plane means (Home renders no hero, the header theme
+  // still applies). Only a payload with no usable theme is rejected above.
   const widgets = body.widgets.filter(isWidget);
-  if (widgets.length === 0) return null;
   return {
     schema_version: typeof body.schema_version === 'string' ? body.schema_version : '1.2',
     server_timestamp_utc: typeof body.server_timestamp_utc === 'string' ? body.server_timestamp_utc : '',

@@ -196,7 +196,7 @@ func TestSectionDistrictScoping(t *testing.T) {
 func TestBannerSchedulesAndTapTargets(t *testing.T) {
 	svc := NewService(
 		&fakeLayouts{sections: []contracts.SduiSection{
-			{ID: "martHero", Title: "Highlights", Banners: []contracts.SduiBanner{
+			{ID: "heroHome", Title: "Highlights", Banners: []contracts.SduiBanner{
 				{ID: "hb-live", Title: "Live", ImageURL: "https://img.example/live.jpg", Route: "faazio://mart/category/dairy", CouponCode: "MILK40"},
 				{ID: "hb-night", Title: "Night", ImageURL: "https://img.example/night.jpg", ActiveFrom: "22:00", ActiveTo: "02:00"},
 				{ID: "hb-morning", Title: "Morning", ImageURL: "https://img.example/morning.jpg", ActiveFrom: "09:00", ActiveTo: "11:00"},

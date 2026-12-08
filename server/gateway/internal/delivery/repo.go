@@ -847,9 +847,20 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 		       arrived_at=coalesce($4, arrived_at),
 		       completed_at=coalesce($5, completed_at),
 		       customer_otp_hash=case when $2::delivery_stop_status='DELIVERED' then null else customer_otp_hash end,
-		       otp_expires_at=case when $2::delivery_stop_status='DELIVERED' then null else otp_expires_at end,
-		       otp_attempts=case when $2::delivery_stop_status='DELIVERED' then 0 else otp_attempts end
-		 where stop_id=$1`, stopID, status, nullString(failureReason), arrived, completed); err != nil {
+		       -- The handover code is re-armed the moment the rider reaches the door: a trip slower
+		       -- than the original window can never strand the delivery on an expired code.
+		       otp_expires_at=case
+		         when $2::delivery_stop_status='DELIVERED' then null
+		         when $2::delivery_stop_status='AT_CUSTOMER' and stop_type='DROP'
+		           then now() + make_interval(secs => $6::int)
+		         else otp_expires_at end,
+		       otp_attempts=case
+		         when $2::delivery_stop_status='DELIVERED' then 0
+		         when $2::delivery_stop_status='AT_CUSTOMER' and stop_type='DROP' then 0
+		         else otp_attempts end
+		 where stop_id=$1`,
+		stopID, status, nullString(failureReason), arrived, completed,
+		int(handoverOTPTTL/time.Second)); err != nil {
 		return Order{}, err
 	}
 	// Credit the shift total exactly once, when the order's drop is delivered. Money is durable in
@@ -891,6 +902,12 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 			 where rider_id=$1`, riderID); err != nil {
 			return Order{}, err
 		}
+		// The customer order leaves its pre-delivery status with the job in the same transaction,
+		// otherwise the shopper keeps tracking a delivery that no longer exists.
+		if err := syncCheckoutLifecycle(ctx, tx, orderID, "Cancelled",
+			"Processing", "NEW", "ACCEPTED", "PACKED", "Shipped", "OUT_FOR_DELIVERY"); err != nil {
+			return Order{}, err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return Order{}, err
 		}
@@ -911,10 +928,12 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 				 where order_id=$1`, orderID); err != nil {
 				return Order{}, err
 			}
-			var failed int
+			var failed, delivered int
 			if err := tx.QueryRow(ctx, `
-				select count(*) from delivery.delivery_stops
-				 where delivery_order_id=$1 and stop_type='DROP' and status='FAILED'`, orderID).Scan(&failed); err != nil {
+				select count(*) filter (where status='FAILED'),
+				       count(*) filter (where status='DELIVERED')
+				  from delivery.delivery_stops
+				 where delivery_order_id=$1 and stop_type='DROP'`, orderID).Scan(&failed, &delivered); err != nil {
 				return Order{}, err
 			}
 			// Availability stays owned by the rider's explicit toggle, so completion only releases
@@ -940,6 +959,13 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 				// The customer order becomes Delivered here — the only place it can, keeping
 				// checkout.orders terminal state in lockstep with the rider's last drop.
 				if err := syncCheckoutLifecycle(ctx, tx, orderID, "Delivered", "OUT_FOR_DELIVERY", "PACKED", "Shipped"); err != nil {
+					return Order{}, err
+				}
+			} else if delivered == 0 {
+				// A route whose only drop failed is terminal for the rider but unresolved for the
+				// shopper: close the customer order instead of leaving it "out for delivery".
+				if err := syncCheckoutLifecycle(ctx, tx, orderID, "Cancelled",
+					"Processing", "NEW", "ACCEPTED", "PACKED", "Shipped", "OUT_FOR_DELIVERY"); err != nil {
 					return Order{}, err
 				}
 			}
@@ -1465,6 +1491,83 @@ func (r *Repo) OTPTarget(ctx context.Context, riderID, stopID string) (orderID, 
 		return "", "", nil, ErrNotFound
 	}
 	return orderID, hash, expires, err
+}
+
+// DeliveriesCompletedSince counts the rider's DROP stops finished at or after `since` — the shift
+// dashboard's "deliveries today" figure, which must never be confused with the lifetime counter.
+func (r *Repo) DeliveriesCompletedSince(ctx context.Context, riderID string, since time.Time) (int, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	var count int
+	err := r.pool.QueryRow(ctx, `
+		select count(*)
+		  from delivery.delivery_stops s
+		  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
+		 where o.rider_id=$1 and s.stop_type='DROP' and s.status='DELIVERED'
+		   and s.completed_at >= $2`, riderID, since).Scan(&count)
+	return count, err
+}
+
+// HandoverDelivered reports whether the rider's DROP stop has already been delivered, returning the
+// terminal order so a replayed verify call can answer with idempotent success. A stop that exists but
+// is not delivered returns (Order{}, false, nil); an unknown stop is ErrNotFound.
+func (r *Repo) HandoverDelivered(ctx context.Context, riderID, stopID string) (Order, bool, error) {
+	if err := r.ready(); err != nil {
+		return Order{}, false, err
+	}
+	var (
+		orderID string
+		status  string
+	)
+	err := r.pool.QueryRow(ctx, `
+		select s.delivery_order_id, s.status::text
+		  from delivery.delivery_stops s
+		  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
+		 where s.stop_id=$1 and o.rider_id=$2 and s.stop_type='DROP'`, stopID, riderID).
+		Scan(&orderID, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Order{}, false, ErrNotFound
+	}
+	if err != nil {
+		return Order{}, false, err
+	}
+	if status != StopDelivered {
+		return Order{}, false, nil
+	}
+	order, err := r.Route(ctx, riderID, orderID)
+	if err != nil {
+		return Order{}, false, err
+	}
+	return order, true, nil
+}
+
+// IssueHandoverOTP stores a freshly minted customer handover code on the rider's arrived DROP stop,
+// re-arming the expiry window and resetting the attempt counter. Only the accepted rider may re-mint,
+// and only once the stop is AT_CUSTOMER — the code exists to be read at the door.
+func (r *Repo) IssueHandoverOTP(ctx context.Context, riderID, stopID, hash string, expires time.Time) (Order, error) {
+	if err := r.ready(); err != nil {
+		return Order{}, err
+	}
+	var orderID string
+	err := r.pool.QueryRow(ctx, `
+		update delivery.delivery_stops s
+		   set customer_otp_hash=$3, otp_expires_at=$4, otp_attempts=0
+		  from delivery.delivery_orders o
+		 where s.stop_id=$1
+		   and o.order_id=s.delivery_order_id
+		   and o.rider_id=$2
+		   and o.status='ACCEPTED'
+		   and s.stop_type='DROP'
+		   and s.status='AT_CUSTOMER'
+		returning s.delivery_order_id`, stopID, riderID, hash, expires).Scan(&orderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Order{}, ErrNotFound
+	}
+	if err != nil {
+		return Order{}, err
+	}
+	return r.Route(ctx, riderID, orderID)
 }
 
 // maxOTPAttempts bounds verification guesses; the code space is only 10,000.

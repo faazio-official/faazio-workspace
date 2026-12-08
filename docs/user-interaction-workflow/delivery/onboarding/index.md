@@ -7,8 +7,8 @@
 **Trigger:** First launch of the delivery app, sign-out, or an expired session.
 **Visual layer:** `PhoneEntry` and `OtpVerify` open on the shared `DpAuthHero`
 (`features/delivery-partner/components/DpAuthHero.tsx`) — the blue Faazio welcome wordmark
-(`FaazioLogo` `variant="welcome"`, as on the customer welcome screen, the website and the pinned
-`DPUtilityBar`), a sentence-case headline and, on the OTP step, a supporting description. The entry
+(`FaazioLogo` `variant="welcome"`, as on the customer welcome screen and the website), a
+sentence-case headline and, on the OTP step, a supporting description. The entry
 step is intentionally minimal: no legal/independent-contractor paragraph and no "continue with the
 signed-in account" link (an existing session is resumed automatically). The field, button and cards
 come from the DP primitives (tokens in `theme/deliveryTokens.ts`, components in

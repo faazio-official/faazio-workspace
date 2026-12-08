@@ -9,7 +9,8 @@ contract is covered by `pickupOtpSheet.test.tsx`. The old camera scanner (`Picku
 
 ## Steps
 
-1. The route lists PICKUP stops first in sequence.
+1. `Route` pins the route map above the scrolling stop list (decoded polylines for every carried
+   order, numbered stop pins, `fitToCoordinates`); the PICKUP stops come first in sequence.
 2. Rider taps **Arrived at store** → `gateway.updateDeliveryStop(stopId, 'AT_PICKUP')`
    (`PUT /delivery/stop/{stopId}/status`).
 3. The seller opens the order in `/seller/orders` → **Pickup OTP** (or the copy icon), which calls
@@ -56,7 +57,8 @@ The plain status endpoint refuses `PICKED_UP` without a verified OTP
   new code); pickup attempted before arrival → `409 pickup_otp_required`; heartbeat farther than
   `DELIVERY_GEOFENCE_MAX_METERS` → `422 geofence_too_far`, naming the distance, and neither the
   stop nor the pickup advances.
-- **Empty:** no pickup stop → not reachable.
+- **Empty:** no pickup stop on the carried orders → the pickup card is not rendered at all (the
+  active-route screen only lists the stops the rider still has to serve).
 
 ## Known gaps
 

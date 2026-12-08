@@ -16,6 +16,7 @@ export const STUDIO_SCREENS: { key: StudioScreen; label: string }[] = [
 /** The locked section kinds the Go compiler and the React Native renderer both know. */
 export const SECTION_KINDS = [
   "heroCarousel",
+  "adShelves",
   "promoPair",
   "productRail",
   "adRail",
@@ -36,10 +37,21 @@ export type SectionKind = (typeof SECTION_KINDS)[number];
 export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
   adBanner: "heroCarousel",
   diningSpecials: "productRail",
-  hotBrandDeals: "productRail",
+  hotBrandDeals: "adShelves",
   coinsPromo: "promoPair",
   dealsOfDay: "productRail",
   sponsoredRail: "adRail",
+  // Mart / Food / Pharma verticals: the published hero is a banner carousel and the rails are
+  // product rails; the rated venues are the store rail.
+  martHero: "heroCarousel",
+  martDeals: "productRail",
+  martEssentials: "productRail",
+  foodHero: "heroCarousel",
+  foodSpecials: "productRail",
+  mostRatedVenues: "storeRail",
+  pharmaHero: "heroCarousel",
+  pharmaPopular: "productRail",
+  pharmaEssentials: "productRail",
   mostRatedDining: "storeRail",
   recentlyViewedMart: "recentRail",
   recentlyViewedFood: "recentRail",
@@ -55,6 +67,7 @@ export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
 /** Human names for the inspector header and the canvas row title. */
 export const KIND_LABELS: Record<SectionKind, string> = {
   heroCarousel: "Hero Banner Carousel",
+  adShelves: "Sponsored Product Shelves",
   promoPair: "Promo Banner Pair",
   productRail: "Product Rail",
   adRail: "Sponsored Ad Rail",

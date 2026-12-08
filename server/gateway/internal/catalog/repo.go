@@ -605,6 +605,29 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app, distri
 	return products, nil
 }
 
+// mediaURL is the displayable URL for a product image: a media-registry key wins over the legacy
+// image_url whenever a media base is configured, so a row that stored only the key still renders.
+func mediaURL(base, imageURL string, key *string) string {
+	if key != nil && *key != "" && base != "" {
+		return base + "/" + *key
+	}
+	if imageURL != "" {
+		return imageURL
+	}
+	return ""
+}
+
+// imageURLForWrite is the value persisted into catalog.products.image_url. A key is resolved against
+// the media base at write time so every stored row stays self-describing for readers that have no
+// media configuration of their own (mobile, exports, ops SQL).
+func imageURLForWrite(base, imageURL, key string) string {
+	imageURL = strings.TrimSpace(imageURL)
+	if imageURL != "" || strings.TrimSpace(key) == "" || base == "" {
+		return imageURL
+	}
+	return base + "/" + strings.TrimSpace(key)
+}
+
 func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 	out := []contracts.Product{}
 	for rows.Next() {
@@ -646,10 +669,9 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		); err != nil {
 			return nil, err
 		}
-		// A media-registry key wins over the legacy image_url once R2 owns the image.
-		if imageKey != nil && *imageKey != "" && cdnBase != "" {
-			p.Image = cdnBase + "/" + *imageKey
-		}
+		// A media-registry key wins over the legacy image_url once R2 owns the image; a row written
+		// before image_url was persisted still resolves through the key.
+		p.Image = mediaURL(cdnBase, p.Image, imageKey)
 		// rating is stored as real (float4); round to the 1-decimal domain precision so the JSON
 		// number is exact (e.g. 4.9, not 4.900000095367432). Keep the raw value for the keyset cursor.
 		p.RatingRaw = rating
@@ -1685,7 +1707,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb, now())`,
 			row.rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), row.pricePaisa,
-			strings.TrimSpace(e.Emoji), strings.TrimSpace(e.ImageURL), e.ImageKey, e.ImageAssetID,
+			strings.TrimSpace(e.Emoji), imageURLForWrite(r.cdnBase, e.ImageURL, deref(e.ImageKey)), e.ImageKey, e.ImageAssetID,
 			strings.TrimSpace(e.Desc), row.pack.Unit, storeID, e.IsPrescription, e.IsVeg,
 			attrJSON, taxonomyPtr, nameTA, descTA,
 			row.mrpRupees*100, nullIfEmpty(row.pack.PackType), row.pack.NetQty,
@@ -2017,11 +2039,17 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 		}
 	}
 	if e.ImageKey != nil || e.ImageAssetID != nil {
+		// A replacement key also rewrites image_url, so the persisted row never depends on the
+		// reader having a media base of its own.
 		if _, err := tx.Exec(ctx, `
 			update catalog.products
 			   set image_key      = coalesce($2, image_key),
-			       image_asset_id = coalesce($3, image_asset_id)
-			 where id = $1`, id, e.ImageKey, e.ImageAssetID); err != nil {
+			       image_asset_id = coalesce($3, image_asset_id),
+			       image_url      = case
+			           when $2::text is not null and $4 <> '' then $4 || '/' || $2::text
+			           else image_url
+			       end
+			 where id = $1`, id, e.ImageKey, e.ImageAssetID, r.cdnBase); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -2631,8 +2659,10 @@ func scanSellerProduct(row sellerProductScanner, cdnBase string) (SellerProduct,
 	// The stored row keeps image_key as the source of truth; only the response projection becomes a
 	// displayable URL, so <img src> never receives a bare `r2:`/storage key. ImageKey stays intact for
 	// the edit round-trip (the portal sends it back on update).
-	if p.ImageURL == "" && p.ImageKey != "" && cdnBase != "" {
-		p.ImageURL = cdnBase + "/" + p.ImageKey
+	// An explicit legacy URL is the seller's own choice and survives a key; without one, the key
+	// resolves against the media base.
+	if p.ImageURL == "" {
+		p.ImageURL = mediaURL(cdnBase, p.ImageURL, &p.ImageKey)
 	}
 	p.Price /= 100
 	p.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)

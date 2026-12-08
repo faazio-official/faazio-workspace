@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Eye, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
@@ -51,6 +52,7 @@ const JUMPS: Jump[] = [
   { key: 'dashboard', label: 'Dashboard', tab: 'Dashboard' },
   { key: 'offer', label: 'Offer sheet', route: 'AcceptReject', params: { orderId: 'preview-offer-single' } },
   { key: 'route', label: 'Active route', route: 'Route' },
+  { key: 'rto', label: 'RTO return', route: 'Route' },
   { key: 'pickup-otp', label: 'Pickup OTP sheet', sheet: 'pickup-otp' },
   { key: 'payouts', label: 'Payouts', tab: 'Payouts' },
   { key: 'breakdown', label: 'Payout breakdown', sheet: 'payout-breakdown' },
@@ -71,6 +73,7 @@ function navigate(name: StackRoute, params?: object) {
 }
 
 export function PreviewScenarioRail() {
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<PreviewState>(() => getPreviewState());
   const [sheet, setSheet] = useState<Jump['sheet']>(undefined);
@@ -129,7 +132,7 @@ export function PreviewScenarioRail() {
           accessibilityRole="button"
           accessibilityLabel="Open preview controls"
           onPress={() => setOpen(true)}
-          style={styles.pill}
+          style={[styles.pill, { top: insets.top + 56 }]}
         >
           <Eye size={ms(14)} color={DELIVERY.onBrand} strokeWidth={2.4} />
           <AppText style={styles.pillLabel}>Preview</AppText>
@@ -256,8 +259,7 @@ export function PreviewScenarioRail() {
 const styles = StyleSheet.create({
   pill: {
     position: 'absolute',
-    right: hs(16),
-    bottom: vs(96),
+    right: hs(12),
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(6),
@@ -267,7 +269,7 @@ const styles = StyleSheet.create({
     backgroundColor: DELIVERY.ink,
     zIndex: 40,
     elevation: 12,
-    shadowColor: '#000',
+    shadowColor: DELIVERY.shadow,
     shadowOpacity: 0.24,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },

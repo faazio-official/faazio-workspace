@@ -76,6 +76,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/delivery/stop/{stopId}/status", h.updateStop)
 		g.Post("/delivery/pickup/verify", h.verifyPickup)
 		g.Post("/delivery/{orderId}/rto/returned", h.completeRTO)
+		// Re-mint + re-send the customer handover code for an arrived DROP (the code is the
+		// customer's secret: the rider triggers it, the customer receives it).
+		g.Post("/delivery/{orderId}/otp/resend", h.resendHandoverOTP)
 		g.Post("/delivery/{orderId}/stop/{stopId}/payment-received", h.markPaymentReceived)
 		g.Get("/delivery/route/{deliveryId}", h.getRoute)
 		g.Post("/delivery/otp/verify", h.verifyOTP)
@@ -1089,7 +1092,9 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 	if req.RequireOTP {
 		otp = newOTP()
 		otpHash = hashOTP(otp, dropID)
-		exp := time.Now().Add(10 * time.Minute)
+		// Issue with the full handover window; Repo.UpdateStop re-arms it when the rider reaches
+		// the door, so the code is always live at the moment the customer is asked for it.
+		exp := time.Now().Add(handoverOTPTTL)
 		otpExpires = &exp
 	}
 	created, err := h.repo.CreateOrder(ctx, order, stops, otpHash, otpExpires, &expires, false)
@@ -1162,6 +1167,141 @@ func (h *Handler) notifyOrderDelivered(ctx context.Context, order Order) {
 		"Your order has been delivered",
 		"Your order "+order.CustomerOrderID+" has been delivered. Tap to view it.",
 		map[string]any{"orderId": order.CustomerOrderID, "status": "DELIVERED"})
+}
+
+// notifyDeliveryFailed fans a failed PICKUP/DROP terminal state out to both sides of the order: the
+// shopper (their delivery will not arrive) and the seller (their parcel did not leave the store or did
+// not land). Best-effort: the stop state is already committed and a notification hiccup must never
+// fail the rider's action.
+func (h *Handler) notifyDeliveryFailed(ctx context.Context, order Order) {
+	if h.notifier == nil || order.CustomerOrderID == "" {
+		return
+	}
+	failedPickup := order.Status == OrderCancelled
+	failedDrop := false
+	reason := ""
+	for i := range order.Stops {
+		if order.Stops[i].Status != StopFailed {
+			continue
+		}
+		if order.Stops[i].StopType == "DROP" && order.Status == OrderRouteComplete {
+			failedDrop = true
+		}
+		if reason == "" && order.Stops[i].FailureReason != "" {
+			reason = order.Stops[i].FailureReason
+		}
+	}
+	if !failedPickup && !failedDrop {
+		return
+	}
+	data := map[string]any{"orderId": order.CustomerOrderID, "status": order.Status}
+	customerTitle := "Your delivery could not be completed"
+	if failedPickup {
+		customerTitle = "Your delivery was cancelled"
+	}
+	customerBody := "Order " + order.CustomerOrderID + " was not delivered"
+	if reason != "" {
+		customerBody += " (" + reason + ")"
+	}
+	customerBody += ". We are arranging your refund or a replacement with the store."
+	if h.orders != nil {
+		if userID, err := h.orders.CustomerUserID(ctx, order.CustomerOrderID); err == nil && userID != "" {
+			_ = h.notifier.Enqueue(ctx, userID, "ORDER_DELIVERY_FAILED", customerTitle, customerBody, data)
+		}
+	}
+	if order.StoreID != "" {
+		sellerTitle := "Delivery failed"
+		if failedPickup {
+			sellerTitle = "Pickup failed — delivery cancelled"
+		}
+		sellerBody := "Order " + order.CustomerOrderID + " "
+		if failedPickup {
+			sellerBody += "was not picked up and has been cancelled."
+		} else {
+			sellerBody += "could not be handed over at the door; the parcel is on its way back."
+		}
+		if reason != "" {
+			sellerBody += " Reason: " + reason
+		}
+		_ = h.notifier.EnqueueSeller(ctx, []string{order.StoreID}, "SELLER_DELIVERY_FAILED", sellerTitle, sellerBody, data)
+	}
+}
+
+// handoverResendRequest names the arrived DROP stop whose customer code should be re-minted.
+type handoverResendRequest struct {
+	StopID string `json:"stopId"`
+}
+
+// handoverResendResponse confirms a fresh handover code was minted. The digits are never returned to
+// the rider — they are pushed to the customer's inbox/push channel.
+type handoverResendResponse struct {
+	OrderID   string `json:"orderId"`
+	StopID    string `json:"stopId"`
+	ExpiresAt string `json:"expiresAt"`
+	// Notified is true when the customer inbox accepted the new code.
+	Notified bool `json:"notified"`
+}
+
+// resendHandoverOTP mints a new customer handover code for an arrived DROP stop, resets the attempt
+// counter and delivers the digits to the customer. It is the rider's escape hatch when the customer
+// lost the SMS/inbox entry or the previous code expired/locked.
+func (h *Handler) resendHandoverOTP(w http.ResponseWriter, r *http.Request) {
+	var req handoverResendRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid resend payload")
+		return
+	}
+	req.StopID = strings.TrimSpace(req.StopID)
+	if req.StopID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "stop id is required")
+		return
+	}
+	rider, err := h.currentRider(r.Context())
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	order, err := h.repo.orderByID(r.Context(), rider.RiderID, chi.URLParam(r, "orderId"))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	var target *Stop
+	for i := range order.Stops {
+		if order.Stops[i].StopID == req.StopID {
+			target = &order.Stops[i]
+			break
+		}
+	}
+	if target == nil || target.StopType != "DROP" {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "that drop stop is not on this order")
+		return
+	}
+	if target.Status != StopAtCustomer {
+		httpx.Fail(w, http.StatusConflict, "not_at_customer", "mark the drop as arrived before resending the OTP")
+		return
+	}
+	otp := newOTP()
+	expires := time.Now().Add(handoverOTPTTL)
+	updated, err := h.repo.IssueHandoverOTP(r.Context(), rider.RiderID, req.StopID, hashOTP(otp, req.StopID), expires)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	notified := false
+	if h.orders != nil && updated.CustomerOrderID != "" {
+		if userID, err := h.orders.CustomerUserID(r.Context(), updated.CustomerOrderID); err == nil && userID != "" {
+			h.notifyCustomerOTP(r.Context(), userID, updated.CustomerOrderID, otp)
+			notified = true
+		}
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_OTP_RESEND", updated.OrderID, nil, map[string]any{"stopId": req.StopID})
+	httpx.JSON(w, http.StatusOK, handoverResendResponse{
+		OrderID:   updated.OrderID,
+		StopID:    req.StopID,
+		ExpiresAt: expires.UTC().Format(time.RFC3339),
+		Notified:  notified,
+	})
 }
 
 func (h *Handler) acceptOrder(w http.ResponseWriter, r *http.Request) {
@@ -1405,6 +1545,8 @@ func (h *Handler) updateStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stopID := chi.URLParam(r, "stopId")
+	// Marking a DROP AT_CUSTOMER re-arms its handover OTP window inside Repo.UpdateStop, so the code
+	// is always live at the door no matter how slow the trip was.
 	if status == StopAtPickup || status == StopDelivered {
 		if err := h.checkGeofence(r.Context(), rider.RiderID, stopID); err != nil {
 			h.writeErr(w, err)
@@ -1437,6 +1579,9 @@ func (h *Handler) updateStop(w http.ResponseWriter, r *http.Request) {
 	h.auditEvent(r.Context(), action, order.OrderID, nil, map[string]any{"stopId": chi.URLParam(r, "stopId")})
 	if status == StopDelivered {
 		h.notifyOrderDelivered(r.Context(), order)
+	}
+	if status == StopFailed {
+		h.notifyDeliveryFailed(r.Context(), order)
 	}
 	httpx.JSON(w, http.StatusOK, order)
 }
@@ -1614,6 +1759,16 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	rider, err := h.currentRider(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
+		return
+	}
+	// Idempotent replay: the stop is already delivered (same code, retried on a flaky network, or a
+	// double tap), so answer with the terminal order instead of burning an attempt or 404ing on an
+	// order that has left ACCEPTED.
+	if order, done, err := h.repo.HandoverDelivered(r.Context(), rider.RiderID, req.StopID); err != nil {
+		h.writeErr(w, err)
+		return
+	} else if done {
+		httpx.JSON(w, http.StatusOK, order)
 		return
 	}
 	if err := h.checkGeofence(r.Context(), rider.RiderID, req.StopID); err != nil {

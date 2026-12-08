@@ -48,6 +48,12 @@ export const PREVIEW_PAYOUTS: RiderPayout[] = [
   payout('FZ-2608-118944', 3.4, { paisa: 0 }, 'PENDING'),
 ];
 
+/**
+ * COD cash the rider took at the door today and still holds for the hub — tracked beside the earnings
+ * totals so collected cash is never read as payout.
+ */
+export const PREVIEW_COD_COLLECTED_PAISA = 79_500;
+
 /** `GET /delivery/payouts/summary` — derived from the ledger so the numbers can never disagree. */
 export function previewPayoutSummary(payouts: RiderPayout[] = PREVIEW_PAYOUTS): PayoutSummary {
   return payouts.reduce<PayoutSummary>(
@@ -59,7 +65,7 @@ export function previewPayoutSummary(payouts: RiderPayout[] = PREVIEW_PAYOUTS): 
       }
       return acc;
     },
-    { pendingPaisa: 0, paidPaisa: 0 },
+    { pendingPaisa: 0, paidPaisa: 0, codCollectedPaisa: PREVIEW_COD_COLLECTED_PAISA },
   );
 }
 

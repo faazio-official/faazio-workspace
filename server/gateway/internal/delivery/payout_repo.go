@@ -241,19 +241,20 @@ func (r *Repo) PayoutByOrder(ctx context.Context, orderID string) (RiderPayout, 
 
 func payoutByOrder(ctx context.Context, q payoutQuerier, orderID string) (RiderPayout, bool, error) {
 	var (
-		p      RiderPayout
-		paidAt *time.Time
+		p         RiderPayout
+		paidAt    *time.Time
+		createdAt *time.Time
 	)
 	err := q.QueryRow(ctx, `
 		select payout_id, order_id, rider_id, distance_km::float8, base_rate_paisa,
-		       extra_km_charge_paisa, surge_paisa, surge_reason, total_paisa, status::text, paid_at,
+		       extra_km_charge_paisa, surge_paisa, surge_reason, total_paisa, status::text, paid_at, created_at,
 		       payout_mode::text, manual_distance_km::float8, manual_fare_paisa,
 		       calculated_fare_paisa, coalesce(fare_override_reason,''),
 		       coalesce(paid_amount_paisa,0), coalesce(paid_by,''),
 		       case when status='PAID' then 0 else greatest(0, total_paisa - paid_amount_paisa) end
 		  from delivery.delivery_payouts where order_id=$1`, orderID).
 		Scan(&p.PayoutID, &p.OrderID, &p.RiderID, &p.DistanceKm, &p.BaseRatePaisa,
-			&p.ExtraKmChargePaisa, &p.SurgePaisa, &p.SurgeReason, &p.TotalPaisa, &p.Status, &paidAt,
+			&p.ExtraKmChargePaisa, &p.SurgePaisa, &p.SurgeReason, &p.TotalPaisa, &p.Status, &paidAt, &createdAt,
 			&p.PayoutMode, &p.ManualDistanceKm, &p.ManualFarePaisa, &p.CalculatedFarePaisa,
 			&p.FareOverrideReason, &p.PaidAmountPaisa, &p.PaidBy, &p.BalancePaisa)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -263,6 +264,7 @@ func payoutByOrder(ctx context.Context, q payoutQuerier, orderID string) (RiderP
 		return RiderPayout{}, false, err
 	}
 	p.PaidAt = isoTime(paidAt)
+	p.CreatedAt = isoTime(createdAt)
 	return p, true, nil
 }
 
@@ -276,7 +278,7 @@ func (r *Repo) PayoutsByRider(ctx context.Context, riderID string, limit int) ([
 	}
 	rows, err := r.pool.Query(ctx, `
 		select payout_id, order_id, rider_id, distance_km::float8, base_rate_paisa,
-		       extra_km_charge_paisa, surge_paisa, surge_reason, total_paisa, status::text, paid_at,
+		       extra_km_charge_paisa, surge_paisa, surge_reason, total_paisa, status::text, paid_at, created_at,
 		       payout_mode::text, manual_distance_km::float8, manual_fare_paisa,
 		       calculated_fare_paisa, coalesce(fare_override_reason,''),
 		       coalesce(paid_amount_paisa,0), coalesce(paid_by,''),
@@ -290,16 +292,18 @@ func (r *Repo) PayoutsByRider(ctx context.Context, riderID string, limit int) ([
 	out := []RiderPayout{}
 	for rows.Next() {
 		var (
-			p      RiderPayout
-			paidAt *time.Time
+			p         RiderPayout
+			paidAt    *time.Time
+			createdAt *time.Time
 		)
 		if err := rows.Scan(&p.PayoutID, &p.OrderID, &p.RiderID, &p.DistanceKm, &p.BaseRatePaisa,
-			&p.ExtraKmChargePaisa, &p.SurgePaisa, &p.SurgeReason, &p.TotalPaisa, &p.Status, &paidAt,
+			&p.ExtraKmChargePaisa, &p.SurgePaisa, &p.SurgeReason, &p.TotalPaisa, &p.Status, &paidAt, &createdAt,
 			&p.PayoutMode, &p.ManualDistanceKm, &p.ManualFarePaisa, &p.CalculatedFarePaisa,
 			&p.FareOverrideReason, &p.PaidAmountPaisa, &p.PaidBy, &p.BalancePaisa); err != nil {
 			return nil, err
 		}
 		p.PaidAt = isoTime(paidAt)
+		p.CreatedAt = isoTime(createdAt)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -307,9 +311,9 @@ func (r *Repo) PayoutsByRider(ctx context.Context, riderID string, limit int) ([
 
 // PayoutSummary returns the rider's lifetime pending/paid totals across every payout row (not just
 // the rows in a limited list page). A legacy PAID row with no recorded paid_amount counts as settled.
-func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa, paidPaisa int64, err error) {
+func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa, paidPaisa, codCollectedPaisa int64, err error) {
 	if err := r.ready(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	err = r.pool.QueryRow(ctx, `
 		select coalesce(sum(case when status='PAID' then 0
@@ -318,7 +322,18 @@ func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa,
 		                         else least(total_paisa, paid_amount_paisa) end), 0)
 		  from delivery.delivery_payouts where rider_id=$1`, riderID).
 		Scan(&pendingPaisa, &paidPaisa)
-	return pendingPaisa, paidPaisa, err
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	// Cash-in-hand: the shopper money the rider collected at the door and still owes the hub. The
+	// amount lives on the checkout order (cross-context read by id), never on the payout row.
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(sum(co.total_paisa), 0)
+		  from delivery.delivery_orders d
+		  join checkout.orders co on co.order_id = d.customer_order_id
+		 where d.rider_id=$1 and d.payment_required and d.payment_received`, riderID).
+		Scan(&codCollectedPaisa)
+	return pendingPaisa, paidPaisa, codCollectedPaisa, err
 }
 
 // UpdatePayoutSettings writes the singleton rider rate card.

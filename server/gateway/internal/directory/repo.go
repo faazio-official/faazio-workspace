@@ -388,7 +388,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		   and ($1 = '' or st.district_code = $1)
 		   and ($2::text[] is null or m.sub_category_id = any($2::text[]))
 		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
-		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.created_at desc, m.dish_id asc
+		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.dish_id asc
 		 limit $3`, district, subCategoryIDs, limit)
 	if err != nil {
 		return nil, err
@@ -517,7 +517,7 @@ func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Ve
 	}
 	rows, err := r.pool.Query(ctx, venueListSelect+`
 		where ($1 = '' or app::text = $1)
-		  and ($3 = '' or directory.dining_venues.district_code = $3)
+		  and ($2 = '' or directory.dining_venues.district_code = $2)
 		order by rating desc nulls last, name asc`, app, district)
 	if err != nil {
 		return nil, err

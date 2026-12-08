@@ -58,6 +58,7 @@ export const PREVIEW_SHIFT_SUMMARY: DeliveryShiftSummary = {
   shiftDate: istToday(),
   shiftEarningsPaisa: 148_000,
   onlineSecondsToday: 5 * 3600 + 42 * 60,
+  deliveriesToday: 6,
 };
 
 export const PREVIEW_BANK_ACCOUNT: DeliveryBankAccount = {

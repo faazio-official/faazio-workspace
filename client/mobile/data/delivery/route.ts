@@ -166,10 +166,17 @@ export function buildPodRoute(): DeliveryOrder {
   });
 }
 
-/** Drop failed: customer unreachable and the address could not be found — RTO path. */
-export function buildRtoRoute(): DeliveryOrder {
+/**
+ * Drop failed: customer unreachable and the address could not be found — RTO path. `status: 'RTO'`
+ * is the leg after dispatch has marked the job return-to-origin (the rider still holds the parcel
+ * until it is back at the store).
+ */
+export function buildRtoRoute(status: DeliveryOrder['status'] = 'ACCEPTED'): DeliveryOrder {
   const orderId = 'preview-route-rto';
   return base(orderId, {
+    status,
+    rtoAt: status === 'RTO' ? minutesAgo(10) : undefined,
+    rtoReason: status === 'RTO' ? 'Drop failed — customer unreachable. Return the parcel to Annapoorna Hotel.' : undefined,
     customerOrderId: 'FZ-2608-RT33',
     totalDistanceMeters: 6_700,
     estimatedDurationSeconds: 2_040,

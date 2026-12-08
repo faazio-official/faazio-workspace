@@ -98,6 +98,12 @@ export const SCENARIOS: PreviewScenarioDefinition[] = [
     orders: () => [buildRtoRoute()],
   },
   {
+    id: 'rto-return',
+    label: 'RTO return to hub',
+    hint: 'Dashboard + Route: failed drop already returned to origin — tap "Returned to store" to close the job.',
+    orders: () => [buildRtoRoute('RTO')],
+  },
+  {
     id: 'kyc-applied',
     label: 'KYC · applied',
     hint: 'SubmissionSuccess: APPLICATION RECEIVED with half-uploaded documents.',
@@ -140,6 +146,12 @@ export const SCENARIOS: PreviewScenarioDefinition[] = [
     orders: () => [],
   },
   {
+    id: 'kyc-states',
+    label: 'All KYC states',
+    hint: 'Registration + status: draft pills (required / uploaded / verified), rider in PENDING_REVIEW.',
+    orders: () => [],
+  },
+  {
     id: 'earnings-day',
     label: 'Earnings day',
     hint: 'Payouts, breakdown modal and earnings history with settled + pending rows.',
@@ -167,6 +179,8 @@ const KYC_BY_SCENARIO: Partial<Record<PreviewScenarioId, KycKey>> = {
   'kyc-suspended': 'suspended',
   'kyc-blacklisted': 'blacklisted',
   'kyc-rejected': 'rejected',
+  // The form draft and the review state in one scenario: captured documents stay PENDING.
+  'kyc-states': 'pending',
 };
 
 /** Marks a route order as fully delivered (used by the earnings scenario). */
@@ -209,6 +223,7 @@ function initialState(id: PreviewScenarioId): PreviewState {
       shiftDate: istToday(),
       shiftEarningsPaisa: id === 'earnings-day' ? 148_000 : 148_000,
       onlineSecondsToday: 5 * 3600 + 42 * 60,
+      deliveriesToday: id === 'earnings-day' ? 11 : 6,
     },
     rateCard: { ...PREVIEW_RATE_CARD },
     call: previewCallFixture('RINGING').call,
@@ -259,9 +274,11 @@ export function setScenario(id: PreviewScenarioId) {
 }
 
 export function setKycStatus(status: DeliveryPartnerStatus) {
-  const key = (Object.keys(KYC_BY_SCENARIO) as PreviewScenarioId[]).find(
-    (scenarioId) => KYC_BY_SCENARIO[scenarioId] === kycKeyForStatus(status),
-  );
+  // The form-draft scenario also seeds PENDING_REVIEW; it must not hijack a status switch made from
+  // the rail, so the review scenarios are preferred.
+  const key = (Object.keys(KYC_BY_SCENARIO) as PreviewScenarioId[])
+    .filter((scenarioId) => scenarioId !== 'kyc-states')
+    .find((scenarioId) => KYC_BY_SCENARIO[scenarioId] === kycKeyForStatus(status));
   const profile = seedKyc(kycKeyForStatus(status));
   commit({ kycKey: kycKeyForStatus(status), profile, scenario: key ?? state.scenario });
 }
@@ -488,6 +505,44 @@ export function markPaymentReceived(orderId: string): DeliveryOrder {
 
 export function updateStop(stopId: string, status: DeliveryStopStatus, failureReason?: string): DeliveryOrder {
   return setStopStatus(stopId, status, failureReason);
+}
+
+/**
+ * "I didn't get the code" — the preview has no SMS channel, so the re-issue keeps the same fixture
+ * code and reports `notified: false`, which is the copy the real gateway falls back to when the
+ * customer has no push token either.
+ */
+export function resendOtp(stopId: string): { expiresAt: string; notified: boolean } {
+  const order = state.orders.find((row) => row.stops.some((stop) => stop.stopId === stopId));
+  const stop = order?.stops.find((row) => row.stopId === stopId);
+  if (!order || !stop) throw new Error('Preview: that stop is no longer on your route.');
+  if (stop.status !== 'AT_CUSTOMER') throw new Error('You are not at the customer address yet.');
+  return { expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(), notified: false };
+}
+
+/**
+ * RTO: the parcel is back at the store. Mirrors `POST /delivery/{orderId}/rto/returned` — the job
+ * leaves the active list and the rider's capacity frees up.
+ */
+export function completeRto(orderId: string): DeliveryOrder {
+  const order = state.orders.find((row) => row.orderId === orderId);
+  if (!order) throw new Error('Preview: that order is no longer on your route.');
+  if (order.status !== 'RTO') throw new Error('Preview: this job is not a return-to-origin.');
+  const updated: DeliveryOrder = {
+    ...order,
+    status: 'ROUTE_COMPLETE',
+    completedAt: new Date().toISOString(),
+  };
+  commit({
+    orders: state.orders.filter((row) => row.orderId !== orderId),
+    profile: {
+      ...state.profile,
+      currentLoad: 0,
+      // The journey still earned its distance; only the delivery itself failed.
+      completedOrders: state.profile.completedOrders + 1,
+    },
+  });
+  return updated;
 }
 
 export function markNotificationRead(id: string) {

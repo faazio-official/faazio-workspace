@@ -54,6 +54,9 @@ func (h *Handler) riderPayouts(w http.ResponseWriter, r *http.Request) {
 type payoutSummaryResponse struct {
 	PendingPaisa int64 `json:"pendingPaisa"`
 	PaidPaisa    int64 `json:"paidPaisa"`
+	// CodCollectedPaisa is the cash the rider took at the door and still holds for the hub — tracked
+	// beside the earnings totals so a rider never mistakes collected cash for their own payout.
+	CodCollectedPaisa int64 `json:"codCollectedPaisa"`
 }
 
 // riderPayoutSummary returns the rider's lifetime pending/paid totals for the KPI strip, so the
@@ -65,12 +68,16 @@ func (h *Handler) riderPayoutSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.healCompletedPayouts(r, rider.RiderID)
-	pending, paid, err := h.repo.PayoutSummary(r.Context(), rider.RiderID)
+	pending, paid, cod, err := h.repo.PayoutSummary(r.Context(), rider.RiderID)
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, payoutSummaryResponse{PendingPaisa: pending, PaidPaisa: paid})
+	httpx.JSON(w, http.StatusOK, payoutSummaryResponse{
+		PendingPaisa:      pending,
+		PaidPaisa:         paid,
+		CodCollectedPaisa: cod,
+	})
 }
 
 // healCompletedPayouts materialises payout rows for completed jobs that predate completion-time

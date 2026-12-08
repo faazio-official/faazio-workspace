@@ -3,7 +3,17 @@ package delivery
 import (
 	"strconv"
 	"testing"
+	"time"
 )
+
+// TestHandoverOTPTTLCoversFullTrip pins the dead-end fix: the handover code is re-armed at
+// AT_CUSTOMER, so its window must outlast a normal delivery trip rather than the old 10 minutes
+// counted from dispatch.
+func TestHandoverOTPTTLCoversFullTrip(t *testing.T) {
+	if handoverOTPTTL < 30*time.Minute {
+		t.Fatalf("handoverOTPTTL = %s, want at least 30m so a late arrival still verifies", handoverOTPTTL)
+	}
+}
 
 func TestNewPickupOTPIsFourDigitsInRange(t *testing.T) {
 	seen := make(map[string]struct{}, 64)

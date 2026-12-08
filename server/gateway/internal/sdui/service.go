@@ -4,6 +4,8 @@ package sdui
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -97,14 +99,30 @@ func (s *Service) LayoutFor(ctx context.Context, district string) ([]contracts.S
 // layoutSections reads the district override when one is published, otherwise the global document.
 // Both the admin editor and the compiled feed go through it, so a district publish reaches
 // GET /sdui/home on the next recompile.
+//
+// The fallback is enforced here as well, not only inside the source: a scoped read that answers
+// "not found" (or an empty document) must still serve the shipped layout. Otherwise one district
+// without an override document turns GET /sdui/home into a blanket 503 for the shoppers in it, which
+// is exactly what "no district layout row" used to do to the Food and Home feeds. A genuine read
+// failure — a broken sidecar — still returns the error so the endpoint can log it.
 func (s *Service) layoutSections(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
 	district = contracts.CanonicalDistrict(district)
 	if district == "" {
 		return s.layouts.Home(ctx)
 	}
-	if src, ok := s.layouts.(contracts.DistrictLayoutSource); ok {
-		return src.HomeFor(ctx, district)
+	src, ok := s.layouts.(contracts.DistrictLayoutSource)
+	if !ok {
+		return s.layouts.Home(ctx)
 	}
+	sections, version, err := src.HomeFor(ctx, district)
+	if err == nil && len(sections) > 0 {
+		return sections, version, nil
+	}
+	if err != nil && !errors.Is(err, contracts.ErrLayoutNotFound) {
+		return nil, 0, err
+	}
+	slog.WarnContext(ctx, "sdui: no district layout, serving the global document",
+		"district", district, "err", err)
 	return s.layouts.Home(ctx)
 }
 
@@ -336,11 +354,51 @@ func taxonomyPinsDropped(section contracts.SduiSection) bool {
 	return replacePins[section.ID]
 }
 
+// verticalSectionIDs is the union of the Mart, Food and Pharma allowlists. Those rails live in the
+// same layout document as the Main Home feed but belong to their own endpoints, so the Home feed must
+// never serve them: that is what painted the Mart/Food hero and rails on top of Main Home.
+var verticalSectionIDs = func() map[string]struct{} {
+	out := make(map[string]struct{}, len(martSectionIDs)+len(foodSectionIDs)+len(pharmaSectionIDs))
+	for _, set := range []map[string]struct{}{martSectionIDs, foodSectionIDs, pharmaSectionIDs} {
+		for id := range set {
+			out[id] = struct{}{}
+		}
+	}
+	return out
+}()
+
+// verticalOwned reports whether a section belongs to a vertical feed rather than Main Home. A
+// Studio-created section inherits its vertical from the id prefix, exactly as sectionApp decides the
+// app it fills from.
+func verticalOwned(id string) bool {
+	if _, ok := verticalSectionIDs[id]; ok {
+		return true
+	}
+	return strings.HasPrefix(id, "mart") || strings.HasPrefix(id, "food") || strings.HasPrefix(id, "pharma")
+}
+
+// homeFeed is the compiled layout minus every vertical-owned section.
+func homeFeed(sections []contracts.HomeSection) []contracts.HomeSection {
+	out := make([]contracts.HomeSection, 0, len(sections))
+	for _, section := range sections {
+		if verticalOwned(section.ID) {
+			continue
+		}
+		out = append(out, section)
+	}
+	return out
+}
+
 // Home returns the compiled Home feed (ID-only sections + joined products) and the layout version.
 // district scopes every auto-filled rail to the shopper's active district; empty means nationwide.
+// Mart/Food/Pharma sections stay out of it even though they share the layout document.
 func (s *Service) Home(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
 	district = contracts.CanonicalDistrict(district)
-	return s.compile(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil)
+	sections, version, err := s.compile(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	return homeFeed(sections), version, nil
 }
 
 // Mart returns only the compiled Mart sections (martHero/martDeals/martEssentials) joined to the
@@ -359,7 +417,11 @@ func (s *Service) Food(ctx context.Context, locale, district string) ([]contract
 // the shopper's coordinate applies every section's MaxDistanceKm server-side. The cache is still shared
 // per locale+district — the coordinate is never part of a cache key.
 func (s *Service) HomeGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
-	return s.compileWith(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil, geo)
+	sections, version, err := s.compileWith(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil, geo)
+	if err != nil {
+		return nil, 0, err
+	}
+	return homeFeed(sections), version, nil
 }
 
 func (s *Service) MartGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {

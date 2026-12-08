@@ -19,7 +19,6 @@ export type { DPBottomNavTab } from './DPBottomNav';
 export { DPKeyValueRow, DPListRow, DPAvatar } from './DPData';
 export { DPRouteRail } from './DPRouteRail';
 export type { DPRouteRailStop } from './DPRouteRail';
-export { DPUtilityBar } from './DPUtilityBar';
 export { DPTabStrip } from './DPTabStrip';
 export type { DPTabStripItem } from './DPTabStrip';
 export { DPOrderCard } from './DPOrderCard';

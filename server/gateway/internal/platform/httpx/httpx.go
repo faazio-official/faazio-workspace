@@ -133,12 +133,18 @@ func MaxBytes(limit int64) func(http.Handler) http.Handler {
 	}
 }
 
-// DistrictParam reads the caller's customer district, if it scopes one. The mobile app sends
-// `?district=TCH` (or the `X-District` header) once the shopper's location resolves; portal callers
-// rely on the token's own scope instead. An unknown code is ignored rather than rejected, so a stale
-// cached app build cannot break browsing. Returns "" when unscoped.
+// DistrictParam reads the caller's customer district, if it scopes one. The mobile app's shared
+// `GatewayClient` attaches `X-District-Code` to *every* request — the SDUI feeds read that same header
+// (`sdui.districtOf`) — so this endpoint family must honour it too, or a district-scoped app would get
+// a nationwide directory list from one screen and a district feed from the next. `?district=` wins,
+// then `X-District-Code`, then the older `X-District`; portal callers rely on the token's own scope
+// instead. An unknown code is ignored rather than rejected, so a stale cached app build cannot break
+// browsing. Returns "" when unscoped.
 func DistrictParam(r *http.Request) string {
 	raw := strings.TrimSpace(r.URL.Query().Get("district"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.Header.Get("X-District-Code"))
+	}
 	if raw == "" {
 		raw = strings.TrimSpace(r.Header.Get("X-District"))
 	}

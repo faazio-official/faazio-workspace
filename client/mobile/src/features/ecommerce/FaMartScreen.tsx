@@ -479,6 +479,48 @@ export function FaMartScreen({
     return <MartHomeSkeleton />;
   }
 
+  // The merchandising document itself failed (`GET /sdui/mart` rejected): both organic rails are
+  // empty because there is nothing to render, not because the admin published nothing. Say so and
+  // offer the retry, instead of two silent blank shelves (the paid showcase above stays whatever the
+  // ad server serves, and the vendor footer stays whatever the directory returned).
+  if (!feed.feedAuthoritative) {
+    return (
+      <FlatList
+        data={MART_FEED_SECTION_IDS.filter((id) => id === 'sponsoredShowcase').map((id) => ({
+          id,
+          component: sectionNodes[id],
+        }))}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => <>{item.component}</>}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.feedContent,
+          { paddingBottom: SPACE.LIST_BOTTOM + contentBottomInset },
+        ]}
+        refreshing={refreshing}
+        onRefresh={withRefreshToing(refresh)}
+        ListEmptyComponent={
+          <View style={styles.emptyWrap}>
+            <AppText style={styles.emptyText}>
+              Could not load today's deals and essentials. Check your connection and try again.
+            </AppText>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={refresh}
+              accessibilityRole="button"
+              accessibilityLabel="Retry Mart feed"
+            >
+              <AppText style={styles.retryText}>Try again</AppText>
+            </TouchableOpacity>
+          </View>
+        }
+        ListFooterComponent={
+          <LocalVendorRail vendors={feed.localVendors} onVendorPress={handleVendorPress} />
+        }
+      />
+    );
+  }
+
   return (
     <FlatList
       data={feedSectionsData}

@@ -102,9 +102,23 @@ interface HomeRow {
 }
 
 /**
- * Legacy section id → widget kind. The compiler always ships `kind`; this map only keeps pre-`kind`
- * layout documents rendering while they age out of Mongo.
+ * Legacy section id → widget kind. The compiler always ships `kind` (`sdui.legacy.go` stamps any
+ * known id whose document omits one); this map mirrors `NormalizeKinds` so a row that still arrives
+ * without a kind — an older cached body, a hand-written document from before `kind` existed —
+ * renders its real widget instead of vanishing.
+ *
+ * Keep in step with `server/gateway/internal/sdui/legacy.go` (`LegacySectionKinds`) and
+ * `client/web/platform/src/lib/sdui/studio.ts` (`LEGACY_SECTION_KIND`).
  */
+/**
+ * A Mart/Food/Pharma section belongs to its own screen, never to Main Home. The gateway already
+ * withholds them from `GET /sdui/home`; this is the client-side guard for a cached or older body, and
+ * it keeps a vertical hero from repainting the home hero a second time.
+ */
+const VERTICAL_SECTION_ID = /^(mart|food|pharma)/;
+
+const isVerticalSection = (id: string) => VERTICAL_SECTION_ID.test(id);
+
 const LEGACY_KIND: Record<string, string> = {
   adBanner: 'heroCarousel',
   hotBrandDeals: 'adShelves',
@@ -113,6 +127,18 @@ const LEGACY_KIND: Record<string, string> = {
   /** Dining specials are a second product rail on the legacy Home document. */
   diningSpecials: 'productRail',
   sponsoredRail: 'adRail',
+  /** Mart vertical: the published hero is a banner carousel, its two rails are product rails. */
+  martHero: 'heroCarousel',
+  martDeals: 'productRail',
+  martEssentials: 'productRail',
+  /** Food vertical: hero carousel, the dish rail, and the rated-venue store rail. */
+  foodHero: 'heroCarousel',
+  foodSpecials: 'productRail',
+  mostRatedVenues: 'storeRail',
+  /** Pharma vertical. */
+  pharmaHero: 'heroCarousel',
+  pharmaPopular: 'productRail',
+  pharmaEssentials: 'productRail',
   mostRatedDining: 'storeRail',
   recentlyViewedMart: 'recentRail',
   recentlyViewedFood: 'recentRail',
@@ -125,6 +151,19 @@ const LEGACY_KIND: Record<string, string> = {
   filterFeed: 'chipGrid',
   feedLoading: 'feedLoading',
 };
+
+/** Ids already reported by `warnUnrenderedSection`, so a re-render never re-logs the same miss. */
+const warnedSections = new Set<string>();
+
+/** One dev-only warning per unrenderable section id (no logging in a release build). */
+function warnUnrenderedSection(id: string, kind: string | undefined) {
+  if (warnedSections.has(id)) return;
+  warnedSections.add(id);
+  console.warn(
+    `[sdui] home section "${id}" has no widget renderer (kind=${kind ?? 'missing'})` +
+      ' — add the kind to HomeView.LEGACY_KIND and its renderer, or fix the published document.',
+  );
+}
 
 const RECENT_BRAND: Record<string, { appBrand: 'MART' | 'FOOD' | 'PHARMA'; accent: string }> = {
   recentlyViewedMart: { appBrand: 'MART', accent: brandRamp.MART.base },
@@ -197,7 +236,7 @@ function HomeView({
   // Server-driven SDUI: section order, kind and joined rows all come from the gateway document.
   // The static registry is used only when the gateway is disabled (offline shell), and it carries
   // shell widgets only — never authored product rows.
-  const { feed, loading, error, reload, refreshing, refresh } = useHomeFeed();
+  const { feed, loading, error, errorCode, reload, refreshing, refresh } = useHomeFeed();
   const offline = !gateway.remoteEnabled;
   // The hub pill dock overlays the feed, so the scroll tail must clear it.
   const tabBarClearance = useTabBarClearance();
@@ -215,11 +254,11 @@ function HomeView({
       // wait for the feed: rendering it here puts the published poster on the first frame while the
       // rails are still loading. When the feed lands, the server row order takes over.
       if (!loading) return [];
-      const skeleton = cachedFeed ?? [];
+      const skeleton = (cachedFeed ?? []).filter((s) => !isVerticalSection(s.id));
       if (skeleton.length === 0) return [{ id: 'adBanner' }, { id: 'feedLoading' }];
       return skeleton.map((s): HomeRow => ({ id: s.id, kind: s.kind, preset: s.preset }));
     }
-    return feed.map((s): HomeRow => ({
+    return feed.filter((s) => !isVerticalSection(s.id)).map((s): HomeRow => ({
       id: s.id,
       kind: s.kind,
       title: s.title,
@@ -331,7 +370,14 @@ function HomeView({
         case 'feedLoading':
           return <HomeFeedSkeleton />;
         case 'heroCarousel':
-          return <AdBannerSection {...sectionProps} {...authored} banners={row.banners} />;
+          return (
+            <AdBannerSection
+              {...sectionProps}
+              {...authored}
+              banners={row.banners}
+              allowLayoutHero={id === 'adBanner' || id === 'hero_home'}
+            />
+          );
         case 'adShelves':
           return (
             <SponsoredAdsSection
@@ -393,6 +439,12 @@ function HomeView({
             />
           );
         default:
+          // A section with no widget kind has no renderer. Saying so once per id keeps a publisher's
+          // typo (or a kind added to the server without a client widget) visible in dev instead of a
+          // silently missing rail; production renders nothing rather than guessing a widget.
+          if (__DEV__) {
+            warnUnrenderedSection(id, kind);
+          }
           return null;
       }
     },
@@ -409,7 +461,14 @@ function HomeView({
   ) : error ? (
     <View style={styles.emptyWrap}>
       <AppText style={styles.emptyTitle}>Could not load your feed</AppText>
-      <AppText style={styles.emptySub}>Check your connection and try again.</AppText>
+      {/* A server-side compile failure is not the shopper's connection: name the real cause. */}
+      <AppText style={styles.emptySub}>
+        {errorCode === 'sdui_unavailable'
+          ? 'The feed is temporarily unavailable. Please try again in a moment.'
+          : errorCode === 'offline'
+            ? 'You are offline. Connect to the internet and try again.'
+            : 'Check your connection and try again.'}
+      </AppText>
       <TouchableOpacity style={styles.retryBtn} onPress={reload} activeOpacity={0.8} accessibilityRole="button">
         <AppText style={styles.retryText}>Try again</AppText>
       </TouchableOpacity>

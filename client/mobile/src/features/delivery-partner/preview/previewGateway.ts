@@ -19,12 +19,14 @@ import {
   acceptOffer,
   activeOrders,
   assertPreviewOnline,
+  completeRto,
   getPreviewState,
   heartbeat,
   markNotificationRead,
   markPaymentReceived,
   payoutSummary,
   rejectOffer,
+  resendOtp,
   resetScenario,
   setCallStatus,
   setOnline,
@@ -214,6 +216,17 @@ export function installPreviewGateway(): void {
     async markDeliveryPaymentReceived(orderId: string) {
       assertPreviewOnline();
       const order = markPaymentReceived(orderId);
+      syncStores();
+      return order;
+    },
+    async resendDeliveryOtp(orderId: string, stopId: string) {
+      assertPreviewOnline();
+      const reissued = resendOtp(stopId);
+      return { orderId, stopId, expiresAt: reissued.expiresAt, notified: reissued.notified };
+    },
+    async completeDeliveryRTO(orderId: string) {
+      assertPreviewOnline();
+      const order = completeRto(orderId);
       syncStores();
       return order;
     },

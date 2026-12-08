@@ -40,6 +40,7 @@ export type PreviewScenarioId =
   | 'route-cod'
   | 'route-pod-photo'
   | 'rto-failed'
+  | 'rto-return'
   | 'kyc-applied'
   | 'kyc-pending'
   | 'kyc-verified'
@@ -47,6 +48,7 @@ export type PreviewScenarioId =
   | 'kyc-suspended'
   | 'kyc-blacklisted'
   | 'kyc-rejected'
+  | 'kyc-states'
   | 'earnings-day'
   | 'notifications'
   | 'shift-offline';

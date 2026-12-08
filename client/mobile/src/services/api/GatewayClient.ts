@@ -33,6 +33,8 @@ import {
 import { refreshIdToken } from '../firebaseAuth';
 import { registerHoursFromPayload, registerStoreHours } from '@/state/storeHoursStore';
 import { useAuthStore } from '@/state/authStore';
+import { useLanguageStore } from '@/state/languageStore';
+import { selectOrigin, useLocationStore } from '@/state/locationStore';
 import { APP_VERSION, DEV_USER, GATEWAY_URL, STRICT, USE_GATEWAY } from '../../lib/config';
 import { APP_VARIANT } from '../../lib/appVariant';
 import type { DeliveryFeeBreakdown } from '@/features/cart/utils';
@@ -683,6 +685,8 @@ export interface RiderPayout {
   surgeReason?: string;
   totalPaisa: number;
   status: string;
+  /** When the payout row was written (job completion) — the history sort key for pending rows. */
+  createdAt?: string;
   paidAt?: string;
   /** Manual payout progress (0077): paidAmountPaisa accumulates partial "Mark as Paid" entries. */
   paidAmountPaisa?: number;
@@ -700,10 +704,15 @@ export interface PayoutSettings {
   festivalSurgePaisa: number;
 }
 
-/** The rider's lifetime pending/paid totals (`GET /delivery/payouts/summary`). */
+/**
+ * The rider's lifetime pending/paid totals (`GET /delivery/payouts/summary`) plus the COD cash they
+ * have collected at the door and still hold for the hub — tracked separately so collected cash is
+ * never mistaken for earnings.
+ */
 export interface PayoutSummary {
   pendingPaisa: number;
   paidPaisa: number;
+  codCollectedPaisa: number;
 }
 
 /** One notifications.outbox row (user-facing copy only). */
@@ -1126,6 +1135,30 @@ export class GatewayClient {
   /** The district header the district-scoped reads send (empty when coverage is unknown). */
   private districtHeader(): Record<string, string> {
     return this.activeDistrictCode ? { 'X-District-Code': this.activeDistrictCode } : {};
+  }
+
+  /**
+   * The read-side scope every feed accepts alongside the district header: `lat`/`lng` from the
+   * shopper's settled origin (`locationStore`) and `locale` from the selected language.
+   *
+   * The server keys nothing on the coordinate (sections are cached per locale+district and the
+   * distance filter is applied per request), so sending it can never split a cache — but *not*
+   * sending it silently disables every `maxDistanceKm` section and compiles the feed for the
+   * default locale only. A missing fix is simply omitted: the gateway treats a half pair as "no
+   * location", and a Null Island placeholder must never travel. The chosen UI language is
+   * `en`/`ta`; the server compiles those two and falls back to `en` for anything else.
+   */
+  private feedQuery(): string {
+    // `selectOrigin` is the one owner of "is there a usable fix": it refuses a half pair, a
+    // non-ready location and the Null Island placeholder, so this read can never send a scope the
+    // screen itself is not showing.
+    const origin = selectOrigin(useLocationStore.getState());
+    const parts: string[] = [];
+    if (origin) {
+      parts.push(`lat=${origin.latitude.toFixed(6)}`, `lng=${origin.longitude.toFixed(6)}`);
+    }
+    parts.push(`locale=${useLanguageStore.getState().language === 'ta' ? 'ta' : 'en'}`);
+    return `?${parts.join('&')}`;
   }
 
   /** True when the client can reach the gateway; reads/writes never fall back to fixtures. */
@@ -2297,7 +2330,7 @@ export class GatewayClient {
   /** Resolve the Home SDUI doc tree into rendered sections with joined data. */
   async getHomeFeed(): Promise<HomeFeedSection[]> {
     return this.serverOnly(() =>
-      this.http<HomeFeedSection[]>('/sdui/home', { headers: this.districtHeader() }),
+      this.http<HomeFeedSection[]>(`/sdui/home${this.feedQuery()}`, { headers: this.districtHeader() }),
     );
   }
 
@@ -2307,9 +2340,10 @@ export class GatewayClient {
    */
   async getMartFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
     return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/mart', {
-        headers: this.districtHeader(),
-      }),
+      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>(
+        `/sdui/mart${this.feedQuery()}`,
+        { headers: this.districtHeader() },
+      ),
     );
   }
 
@@ -2319,7 +2353,7 @@ export class GatewayClient {
    */
   async getFoodFeed(): Promise<HomeFeedSection[]> {
     return this.serverOnly(() =>
-      this.http<HomeFeedSection[]>('/sdui/food', { headers: this.districtHeader() }),
+      this.http<HomeFeedSection[]>(`/sdui/food${this.feedQuery()}`, { headers: this.districtHeader() }),
     );
   }
 
@@ -3111,6 +3145,32 @@ export class GatewayClient {
     return this.http<{ qrUrl: string; assetId?: string }>('/app-config/delivery-upi-qr');
   }
 
+  /**
+   * Rider re-sends the customer handover code for an arrived DROP (the customer's inbox/push gets a
+   * fresh 4-digit code; the digits never reach the rider). Recovers a lost, expired or locked code.
+   */
+  async resendDeliveryOtp(
+    orderId: string,
+    stopId: string,
+  ): Promise<{ orderId: string; stopId: string; expiresAt: string; notified: boolean }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ orderId: string; stopId: string; expiresAt: string; notified: boolean }>(
+      `/delivery/${encodeURIComponent(orderId)}/otp/resend`,
+      { method: 'POST', body: JSON.stringify({ stopId }) },
+    );
+  }
+
+  /**
+   * Rider hands the parcel back at the store for a cancelled-after-pickup job (RTO). Only then is the
+   * job closed and the rider's capacity released.
+   */
+  async completeDeliveryRTO(orderId: string): Promise<DeliveryOrder> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryOrder>(`/delivery/${encodeURIComponent(orderId)}/rto/returned`, {
+      method: 'POST',
+    });
+  }
+
   /** Rider confirms "Payment received" for a COD-UPI/cash DROP before marking it delivered. */
   async markDeliveryPaymentReceived(orderId: string, stopId: string): Promise<DeliveryOrder> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
@@ -3415,6 +3475,8 @@ export interface DeliveryShiftSummary {
   shiftEarningsPaisa: number;
   /** Worked seconds online today (Valkey-counted, live-adjusted). */
   onlineSecondsToday: number;
+  /** DROP stops finished today (IST) — the shift's delivery count, not the lifetime total. */
+  deliveriesToday: number;
 }
 
 export interface DeliveryPartnerDocument {
@@ -3489,7 +3551,11 @@ export interface DeliveryOrder {
   stops: DeliveryStop[];
   /** Packed lines for the drop, each carrying its option label ("Ghee · 250 g"). */
   items?: { name: string; variant?: string; qty: number }[];
+  /** Google-encoded road polyline for the whole route (0194 scheduling engine). */
   polyline?: string;
+  /** Set when the order was cancelled after pickup and the rider must return the goods (RTO). */
+  rtoAt?: string;
+  rtoReason?: string;
 }
 
 /** Server-decided call transport. The app never chooses; it renders what the gateway returns. */

@@ -24,10 +24,10 @@ func TestAdsEngineEndToEnd(t *testing.T) {
 		values ($1,'Advertiser','TN','TTC')`, sellerID)
 	mustExec(t, pool, ctx, `insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
 		values ($1,'MART','Ad Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, storeID, sellerID)
-	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status)
-		values ($1,'MART','Snacks & Beverages','E2E Chips',5000,$2,'ACTIVE')`, productID, storeID)
+	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status, variant_group_id)
+		values ($1,'MART','Snacks & Beverages','E2E Chips',5000,$2,'ACTIVE',$1)`, productID, storeID)
 	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, price_paisa, eta)
-		values ($1,true,10,5000,'30 min')`, productID)
+		values ($1,true,5000,'30 min')`, productID)
 
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from ads.ad_orders where seller_id=$1`, sellerID)
@@ -142,10 +142,10 @@ func TestAdsDistrictTargeting(t *testing.T) {
 		values ($1,'District Advertiser','TN','TTC')`, sellerID)
 	mustExec(t, pool, ctx, `insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, latitude, longitude)
 		values ($1,'MART','District Ad Store',$2,'TN',true,'ACTIVE',17.44,78.38)`, storeID, sellerID)
-	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status)
-		values ($1,'MART','Snacks & Beverages','District Chips',5000,$2,'ACTIVE')`, productID, storeID)
+	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status, variant_group_id)
+		values ($1,'MART','Snacks & Beverages','District Chips',5000,$2,'ACTIVE',$1)`, productID, storeID)
 	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, price_paisa, eta)
-		values ($1,true,10,5000,'30 min')`, productID)
+		values ($1,true,5000,'30 min')`, productID)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from ads.ad_orders where seller_id=$1`, sellerID)
 		_, _ = pool.Exec(ctx, `delete from ads.wallet_ledger where seller_id=$1`, sellerID)

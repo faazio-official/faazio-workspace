@@ -1,4 +1,12 @@
-import { gateway, type CuisinePill, type DishCard, type Venue, type ProductView } from '@/services/api/GatewayClient';
+import {
+  gateway,
+  GatewayHttpError,
+  GatewayOfflineError,
+  type CuisinePill,
+  type DishCard,
+  type Venue,
+  type ProductView,
+} from '@/services/api/GatewayClient';
 import type { StoreRecord } from '@data/directory/stores';
 import type { SduiSection } from '@data/home/sdui';
 import type { FoodType, FoodRestaurant } from '../types';
@@ -21,6 +29,15 @@ export interface RestaurantFeed {
   vendorsAuthoritative: boolean;
   /** True when the Food SDUI feed answered, so an empty `specials`/`topFoods` rail is authoritative. */
   feedAuthoritative: boolean;
+  /**
+   * The gateway code of the failed `GET /sdui/food` (`sdui_unavailable` for a 503, `offline` when
+   * the gateway is disabled), or null when the feed answered or the leg failed without an answer.
+   * It is what turns an empty "Today's Special Near You" into a retry state instead of a claim that
+   * the district has no specials.
+   */
+  feedErrorCode: string | null;
+  /** The gateway code of a failed vendor directory read (stores + venues), null when it answered. */
+  vendorsErrorCode: string | null;
 }
 
 /** One compiled Food SDUI section (ID-only leaf + joined rows). */
@@ -202,16 +219,24 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
       cuisines: [],
       vendorsAuthoritative: false,
       feedAuthoritative: false,
+      feedErrorCode: 'offline',
+      vendorsErrorCode: 'offline',
     };
   }
 
-  // Independent legs — one failing route never blanks the whole feed (Mart W43 pattern).
-  const foodLeg = gateway.getFoodFeed().catch(() => null);
+  // Independent legs — one failing route never blanks the whole feed (Mart W43 pattern). A failed
+  // leg keeps its gateway code so the screen can say *why* a rail is empty and offer the retry.
+  const foodLeg = gateway
+    .getFoodFeed()
+    .then((rows) => ({ rows, code: null as string | null }))
+    .catch((err: unknown) => ({ rows: null, code: gatewayErrorCode(err) }));
 
   let stores: StoreRecord[] = [];
   let venues: Venue[] = [];
   let storesAuthoritative = false;
   let venuesAuthoritative = false;
+  let storesErrorCode: string | null = null;
+  let venuesErrorCode: string | null = null;
   await Promise.all([
     gateway
       .fetchStores('FOOD')
@@ -219,8 +244,9 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
         stores = rows;
         storesAuthoritative = true;
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         // Server-only read failed: drop the store half, never a stale fixture.
+        storesErrorCode = gatewayErrorCode(err);
       }),
     gateway
       .fetchVenues('FOOD')
@@ -228,14 +254,15 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
         venues = rows;
         venuesAuthoritative = true;
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         // Server-only read failed: drop the venue half, never a stale fixture.
+        venuesErrorCode = gatewayErrorCode(err);
       }),
   ]);
 
   const food = await foodLeg;
-  const feedAuthoritative = food !== null;
-  const foodFeed = food ?? [];
+  const feedAuthoritative = food.rows !== null;
+  const foodFeed = food.rows ?? [];
 
   const specials = foodFeed.find((s) => (s.id as string) === 'foodSpecials');
 
@@ -274,5 +301,17 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
     topFoods: feedAuthoritative ? mindFoods(specials?.dishes ?? []) : [],
     vendorsAuthoritative: storesAuthoritative && venuesAuthoritative,
     feedAuthoritative,
+    feedErrorCode: food.code,
+    vendorsErrorCode: storesErrorCode ?? venuesErrorCode,
   };
+}
+
+/**
+ * The envelope code a rejected leg carries — `sdui_unavailable` for a 503, `offline` when the
+ * gateway is disabled — or null for a transport error the phone never got an answer for.
+ */
+function gatewayErrorCode(reason: unknown): string | null {
+  if (reason instanceof GatewayHttpError) return reason.code ?? `http_${reason.status}`;
+  if (reason instanceof GatewayOfflineError) return 'offline';
+  return null;
 }

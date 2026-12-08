@@ -58,8 +58,10 @@ export function OrderHistoryScreen({ navigation }: Props) {
   const sorted = useMemo(
     () =>
       [...payouts].sort((a, b) => {
-        const aTime = a.paidAt ? new Date(a.paidAt).getTime() : 0;
-        const bTime = b.paidAt ? new Date(b.paidAt).getTime() : 0;
+        // Pending rows have no paidAt yet, so fall back to when the job was created; otherwise they
+        // all collapse to epoch 0 and sink to the bottom of the list in arbitrary order.
+        const aTime = new Date(a.paidAt || a.createdAt || 0).getTime();
+        const bTime = new Date(b.paidAt || b.createdAt || 0).getTime();
         return bTime - aTime;
       }),
     [payouts],

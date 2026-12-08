@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -205,6 +206,8 @@ func TestStoresKeysetPagination(t *testing.T) {
 	pool := testenv.Pool(t)
 	router := testRouter(t, pool, false)
 
+	// The three discovery lists clamp a small limit up to minDiscoveryLimit so a rail is never left
+	// near-empty, so limit=5 is served as that floor — assert it and paginate from there.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stores?limit=5", nil))
 	if rec.Code != http.StatusOK {
@@ -214,8 +217,8 @@ func TestStoresKeysetPagination(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &page1); err != nil {
 		t.Fatalf("decode page1: %v", err)
 	}
-	if len(page1) != 5 {
-		t.Fatalf("page1 len = %d, want 5", len(page1))
+	if len(page1) != minDiscoveryLimit {
+		t.Fatalf("page1 len = %d, want the discovery floor %d", len(page1), minDiscoveryLimit)
 	}
 	cursor := rec.Header().Get("X-Next-Cursor")
 	if cursor == "" {
@@ -223,7 +226,7 @@ func TestStoresKeysetPagination(t *testing.T) {
 	}
 
 	rec2 := httptest.NewRecorder()
-	router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/stores?limit=5&cursor="+cursor, nil))
+	router.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/stores?limit=%d&cursor=%s", minDiscoveryLimit, cursor), nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("page 2 status = %d", rec2.Code)
 	}

@@ -493,13 +493,19 @@ Rider endpoints authenticate with the Firebase phone ID token and resolve the ri
 (rider-editable profile — contact email, vehicle, capacity, hub zone), `GET /delivery/shift-summary`,
 `PUT /delivery/availability`, `POST /delivery/heartbeat`, `GET /delivery/active`,
 `GET /delivery/route/{id}`, `POST /delivery/{id}/accept|reject`, `PUT /delivery/stop/{id}/status`,
-`POST /delivery/pickup/verify` (seller-QR pickup handover), `POST /delivery/otp/verify`
-and `POST /delivery/{orderId}/rate`. `GET /delivery/shift-summary` returns today's IST shift
+`POST /delivery/pickup/verify` (seller→rider 4-digit pickup OTP), `POST /delivery/otp/verify`
+(customer handover OTP), `POST /delivery/{orderId}/otp/resend` (re-mints and re-sends the handover
+code once the DROP is `AT_CUSTOMER`), `POST /delivery/{orderId}/rto/returned` (closes an `RTO` job),
+`POST /delivery/{orderId}/rate`
+and the masked-call group (`POST /delivery/{orderId}/call`, `GET /delivery/calls/active`, …).
+`GET /delivery/shift-summary` returns today's IST shift
 totals — `shiftEarningsPaisa` (durable, credited on DROP → DELIVERED) and `onlineSecondsToday`
-(live from Valkey, rolled up into `delivery.rider_shift_days` at the day boundary). The seller
-console mints the scanned token with
-`GET /seller/orders/{orderId}/pickup-qr` (`contracts.PickupHandoverIssuer`; token is a stateless
-HMAC bound to the stop id + expiry, never persisted). Admin endpoints are
+(live from Valkey, rolled up into `delivery.rider_shift_days` at the day boundary);
+`GET /delivery/payouts/summary` returns lifetime `pendingPaisa`/`paidPaisa` plus `codCollectedPaisa`
+(cash in hand: summed `total_paisa` of the rider's `payment_required` + `payment_received` orders).
+The seller console mints the 2-hour pickup code with
+`GET /seller/orders/{orderId}/pickup-otp` (`contracts.PickupHandoverIssuer`; stored hashed on the
+stop, never returned to the rider). Admin endpoints are
 `DISTRICT_ADMIN`/`SUPER_ADMIN` gated and
 district-scoped: `GET /delivery/register/pending`, `GET /delivery/register/{id}`,
 `PUT /delivery/register/{id}/verify|reject`, `PUT /delivery/register/{id}/documents/{docType}/reupload`
@@ -611,14 +617,18 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
   is limited to pre-activation states (`ACTIVE` riders are suspended/blacklisted instead);
   suspend/blacklist requires a reason. Riders must be online to accept an offer.
 - A high-risk/prepaid order may set `require_otp`; the 4-digit code is generated server-side, stored
-  as SHA-256(code + stop id), and never returned in the rider projection. Only
+  as SHA-256(code + stop id) with a 30-minute expiry, and never returned in the rider projection. Only
   `/delivery/otp/verify` can mark that stop delivered. Attempts are bounded at 5 (`429 otp_locked`,
-  migration `0045`); the hash/expiry are cleared on delivery so a code cannot be replayed.
-- Pickup is seller-QR verified (`0088`): the seller console mints a 2-hour HMAC token for the active
-  PICKUP stop and renders it as a QR; the rider scans it and `POST /delivery/pickup/verify` checks
-  the signature/expiry and rider ownership before `AT_PICKUP → PICKED_UP`. The plain status endpoint
-  rejects `PICKED_UP` without `pickup_verified_at` (`409 pickup_scan_required`). The flow is disabled
-  (`503 pickup_qr_unavailable`) when no signing secret is configured.
+  migration `0045`); the expiry is re-armed to `now + 30m` when the rider marks the DROP `AT_CUSTOMER`
+  and on `/delivery/{orderId}/otp/resend`, so the code cannot go stale mid-handover, and the
+  hash/expiry are cleared on delivery so a code cannot be replayed. A repeat submission of the code
+  that already verified the stop is an idempotent success (no extra attempt consumed).
+- Pickup is seller-OTP verified: the seller console mints a 2-hour 4-digit code (`0194`) for the
+  active PICKUP stop and reads it at `GET /seller/orders/{orderId}/pickup-otp`; the rider enters it
+  and `POST /delivery/pickup/verify` checks the hash/expiry and rider ownership before
+  `AT_PICKUP → PICKED_UP`. The plain status endpoint rejects `PICKED_UP` without
+  `pickup_verified_at` (`409 pickup_otp_required`); 5 wrong guesses lock the stop
+  (`429 pickup_otp_locked`).
 - Every mutation writes an `admins.audit_logs` row through `contracts.AuditWriter`.
 - **Money-adjacent authority:** coin redemption is validated against the server-held balance
   (`contracts.RewardsReader`; `400 insufficient_coins`) on both order placement and payment recording,

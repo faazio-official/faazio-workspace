@@ -106,8 +106,16 @@ func NewRouter(d Deps) http.Handler {
 		r.Use(requestLogger())
 	}
 
-	catalogRepo := catalog.New(d.Pool, d.Signer.MediaBase())
-	directoryRepo := directory.New(d.Pool, d.Signer.MediaBase())
+	// One media origin for every reader. MediaBase() already prefers the CDN custom domain and falls
+	// back to the gateway's /assets route; the extra step covers a deploy with neither set, so a
+	// product that stored only image_key still hands its clients an absolute URL.
+	mediaBase := d.Signer.MediaBase()
+	if mediaBase == "" && d.Config.PublicBaseURL != "" {
+		mediaBase = strings.TrimRight(d.Config.PublicBaseURL, "/") + "/assets"
+	}
+
+	catalogRepo := catalog.New(d.Pool, mediaBase)
+	directoryRepo := directory.New(d.Pool, mediaBase)
 	cartRepo := cartstock.New(d.Pool)
 	favouritesRepo := favourites.New(d.Pool)
 	checkoutRepo := checkout.NewWithCache(d.Pool, d.Cache)

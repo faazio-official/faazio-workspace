@@ -26,6 +26,11 @@ const (
 	pickupOTPMax = 9999
 )
 
+// handoverOTPTTL is the customer handover code's life. It is re-armed every time the rider marks the
+// DROP stop AT_CUSTOMER (the moment the code is actually needed) and by the rider's explicit
+// "resend" call, so a slow trip can never strand a delivery on an expired code.
+const handoverOTPTTL = 30 * time.Minute
+
 var (
 	// ErrPickupOTPRequired means no code has been issued for the stop yet (or it was already used).
 	ErrPickupOTPRequired = errors.New("delivery: pickup OTP not issued")
