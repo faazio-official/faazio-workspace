@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { AppRegistry, View } from 'react-native';
+import { AppRegistry } from 'react-native';
 import { installPreviewGateway } from './src/features/delivery-partner/preview/previewGateway';
 
 // Must run before DeliveryPartnerApp is evaluated: its module graph boots the auth store and the
@@ -26,13 +26,12 @@ const { PreviewScenarioRail } = require('./src/features/delivery-partner/preview
 registerDeliveryHeartbeatTask();
 registerDeliveryCallBackgroundHandler();
 
+// The rail rides *inside* the app root, which owns the only `SafeAreaProvider` and `OverlayHost`.
+// Mounted as a sibling, the sheets it renders (PickupOtpSheet -> SlideUpSheet) would read the
+// safe-area context with no provider above them and crash the app on the first render with
+// "No safe area value available".
 function DeliveryPartnerPreviewApp() {
-  return React.createElement(
-    View,
-    { style: { flex: 1 } },
-    React.createElement(DeliveryPartnerApp),
-    React.createElement(PreviewScenarioRail),
-  );
+  return React.createElement(DeliveryPartnerApp, null, React.createElement(PreviewScenarioRail));
 }
 
 AppRegistry.registerComponent('main', () => DeliveryPartnerPreviewApp);

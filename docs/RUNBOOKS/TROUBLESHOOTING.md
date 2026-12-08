@@ -54,6 +54,14 @@ adb devices            # must show "<id>  device"
 - **Crashes with no error shown** → release builds strip `console.*`; unhandled JS/render errors now
   surface via the global `ErrorUtils` handler (`[Faazio:global-error]` in dev). Add remote
   telemetry (Sentry/Crashlytics) for production visibility — tracked in `PENDING_WORK.md`.
+- **Delivery preview APK dies on launch with `No safe area value available`** → the
+  `PreviewScenarioRail` used to be mounted as a *sibling* of `DeliveryPartnerApp`, so the sheets it
+  mounts (`PickupOtpSheet` → `SlideUpSheet`) rendered outside the app root's `SafeAreaProvider` and
+  the first render threw (unhandled render error = process exit; see `adb logcat -s ReactNativeJS`).
+  The rail is now passed to `DeliveryPartnerApp` as `children`, i.e. inside the root's single
+  `SafeAreaProvider` + `OverlayHost` — never mount a preview overlay *next to* an app root. Jest
+  cannot catch this class: `jest.setup.js` mocks `react-native-safe-area-context`, so the invariant
+  only fails on a device build.
 - **Native SIGSEGV on `mqt_v_js` right after a sheet opens** → this was **RN 0.86.3 Fabric crashing
   when a `<Modal>` surface was created and torn down in quick succession**. It is not catchable from
   JS (no `ErrorBoundary` can intercept a SIGSEGV). Symptom in the tombstone (`adb logcat -b crash -d`):

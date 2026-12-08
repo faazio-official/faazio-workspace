@@ -7,9 +7,10 @@
  * with fixture props instead of faking a navigation target for them.
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Eye, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import OverlaySurface from '@/components/shared/OverlaySurface';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import { hs, ms, vs } from '@/utils/responsive';
 import { deliveryNavigationRef } from '../navigationRef';
@@ -131,7 +132,9 @@ export function PreviewScenarioRail() {
         <AppText style={styles.pillLabel}>Preview</AppText>
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+      {/* In-tree overlay, never RN `<Modal>`: modal surfaces crash RN 0.86.3 natively (see
+          docs/RUNBOOKS/TROUBLESHOOTING.md), and this rail lives inside the app root's host. */}
+      <OverlaySurface visible={open} onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)} />
         <View style={styles.sheet}>
           <View style={styles.sheetHeader}>
@@ -223,7 +226,7 @@ export function PreviewScenarioRail() {
             </Pressable>
           </ScrollView>
         </View>
-      </Modal>
+      </OverlaySurface>
 
       <PickupOtpSheet
         visible={sheet === 'pickup-otp'}

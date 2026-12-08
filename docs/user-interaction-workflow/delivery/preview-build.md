@@ -4,7 +4,7 @@
 **Flavor:** `deliveryPreview` · `applicationId` `com.faazio.deliverypartner.preview` ·
 `versionName <delivery version>-preview` · label "Faazio Delivery Preview".
 **Entry:** `client/mobile/index.delivery.preview.js` → `installPreviewGateway()` →
-`src/DeliveryPartnerApp.tsx` + `PreviewScenarioRail`.
+`src/DeliveryPartnerApp.tsx`, which renders `PreviewScenarioRail` as its `children` overlay.
 
 The preview APK exists so every delivery screen, sheet and edge state can be reviewed on a phone
 without a store release, a live gateway, GPS or a camera. It is a **sideload-only CI artifact** —
@@ -28,9 +28,14 @@ never published to Play, never signed with a production-only key (it reuses `rel
    signed in (`authStore` is patched so the keychain guard never drops to `PhoneEntry`), seeds
    `deliveryPartnerStore` + `callStore`, and replaces the delivery methods on the `gateway`
    singleton with the in-memory `data/delivery/previewController`.
-3. `PreviewScenarioRail` floats above the tab bar (bottom-right **Preview** pill). It opens a sheet
-   with a network-error switch, a duty switch, 16 scenarios and 18 screen jumps; `PickupOtpSheet`
-   and `PayoutBreakdownModal` are mounted by the rail because they are not routes.
+3. `PreviewScenarioRail` floats above the tab bar (bottom-right **Preview** pill). It is passed to
+   `DeliveryPartnerApp` as host-level `children`, so it renders inside the app root's single
+   `SafeAreaProvider` + `OverlayHost`: its panel and the sheets it opens portal like any app-level
+   surface, and the panel itself is an `OverlaySurface` (never RN `<Modal>`). Mounting the rail as a
+   *sibling* of the app put `PickupOtpSheet` → `SlideUpSheet` outside every safe-area provider and
+   crashed the APK on launch ("No safe area value available"). It opens a sheet with a network-error
+   switch, a duty switch, 16 scenarios and 18 screen jumps; `PickupOtpSheet` and
+   `PayoutBreakdownModal` are mounted by the rail because they are not routes.
 4. Interactive transitions run in memory: accepting an offer moves it into the active route, pickup
    code **4829** advances a stop to `PICKED_UP`, drop code **6241** delivers, and a delivered drop
    credits the order's payout to `shiftSummary.shiftEarningsPaisa`. `0000` returns the locked copy,

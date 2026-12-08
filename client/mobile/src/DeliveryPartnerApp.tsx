@@ -42,11 +42,19 @@ function Layout({ children }: { children: React.ReactNode }) {
   return <View style={[styles.container, { paddingBottom: bottomInset }]}>{children}</View>;
 }
 
+interface Props {
+  /**
+   * App-level overlays that must live inside this root's `SafeAreaProvider` + `OverlayHost` (the
+   * deliveryPreview rail). Always undefined for the production entry.
+   */
+  children?: React.ReactNode;
+}
+
 /**
  * Dedicated Delivery Partner root. Built as its own JS entry (`APP_VARIANT=delivery`) so the
  * customer navigator, stores and screens are never mounted in the partner experience.
  */
-export default function DeliveryPartnerApp() {
+export default function DeliveryPartnerApp({ children }: Props) {
   const [fontsLoaded] = useAppFonts();
   // Online presence: one owner for the heartbeat + tracking, so dispatch can find this rider from
   // any page (the offer screen is not always mounted).
@@ -103,6 +111,8 @@ export default function DeliveryPartnerApp() {
             <DeliveryPartnerNavigator />
           </NavigationContainer>
         </Layout>
+        {/* Host-level children portal through this `OverlayHost` and read this `SafeAreaProvider`. */}
+        {children}
       </OverlayHost>
     </SafeAreaProvider>
   );
