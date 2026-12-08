@@ -108,7 +108,10 @@ export async function rollbackSduiLayout(input: {
  */
 const POSTER_CONTENT_TYPES = new Set(["image/webp", "image/jpeg", "image/png"]);
 
-export async function uploadSduiPoster(file: File): Promise<string> {
+export async function uploadSduiPoster(
+  file: File,
+  folder?: "categories",
+): Promise<string> {
   // The gateway keys the object by Content-Type, so an empty or guessed type would be rejected
   // upstream with a message that never reaches the operator. Refuse here, with the reason.
   const contentType = (file.type || "").trim().toLowerCase();
@@ -117,7 +120,10 @@ export async function uploadSduiPoster(file: File): Promise<string> {
     console.error("[sdui] poster upload rejected before send", { name: file.name, type: file.type, size: file.size });
     throw new Error(message);
   }
-  const res = await fetch("/api/gateway/admin/sdui/media", {
+  // folder=categories writes category rail art under categories/image/ instead of the hero-poster
+  // prefix, so an R2 lifecycle rule or purge can target one surface without touching the other.
+  const query = folder ? `?folder=${encodeURIComponent(folder)}` : "";
+  const res = await fetch(`/api/gateway/admin/sdui/media${query}`, {
     method: "POST",
     headers: { "Content-Type": contentType, Accept: "application/json" },
     body: file,

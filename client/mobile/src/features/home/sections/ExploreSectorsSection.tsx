@@ -2,10 +2,9 @@ import React, { memo, useMemo } from 'react';
 import { View, TouchableOpacity, Image, Linking, StyleSheet } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { hs, vs, ms } from '@/utils/responsive';
-import { portalSectors } from '@data/home/rails';
 import { subAppIdFor } from './common';
 import type { SectionProps } from './common';
-import { SECTOR_ART } from '@/theme/sectorArt';
+import { DEFAULT_SECTOR_TILES, SECTOR_ART } from '@/theme/sectorArt';
 import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { parentRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
@@ -27,11 +26,19 @@ interface ExploreSectorsProps extends SectionProps {
   artProgress?: SharedValue<number>;
   /** The header theme's tiles; null/empty keeps the app's own three. */
   tiles?: SduiSectorTile[] | null;
-  /** True only in the offline shell (no live layout): the only case the bundled sectors stand in. */
-  offline?: boolean;
 }
 
-function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles, offline }: ExploreSectorsProps) {
+interface SectorItem {
+  key: string;
+  label: string;
+  app: AppBrand;
+  route: string | null;
+  accentHex: string | null;
+  badge: string | null;
+  imageUri: string | null;
+}
+
+function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles }: ExploreSectorsProps) {
   // Transform + opacity only (both run on the UI thread, no layout). `artProgress` is a latched,
   // time-animated 0→1 toggle (see `HomeTabScreen`), so the art collapses once on a deliberate scroll
   // instead of tracking every pixel — a slight/held scroll cannot make the images flicker. The label
@@ -49,9 +56,11 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles, offline }: 
     return { transform: [{ translateY: -SECTOR_ART_H * p }] };
   });
 
-  // Server tiles win. The bundled `portalSectors` are the offline shell only: with a live gateway
-  // (or a reachable one that simply published no tiles) they must never stand in for Admin's tiles.
-  const items = useMemo(() => {
+  // Published header tiles win. When the theme carries none (or is unset), the app's own three
+  // sectors stand in from `DEFAULT_SECTOR_TILES` with their bundled art — no `@data/*` fixture and no
+  // hardcoded array at the call site. A published tile with no drawable `image_url` also lands on its
+  // own `SECTOR_ART` instead of a blank box.
+  const items = useMemo<SectorItem[]>(() => {
     const published = (tiles ?? []).filter((tile) => tile.enabled);
     if (published.length > 0) {
       return published.map((tile) => ({
@@ -59,22 +68,21 @@ function ExploreSectorsSection({ onLaunchSubApp, artProgress, tiles, offline }: 
         label: tile.label,
         app: (tile.app === 'mart' ? 'MART' : tile.app === 'food' ? 'FOOD' : 'PHARMA') as AppBrand,
         route: tile.route ?? null,
-        accentHex: tile.accent_hex,
+        accentHex: tile.accent_hex ?? null,
         badge: tile.badge ?? null,
         imageUri: resolveTileImage(tile.image_url),
       }));
     }
-    if (!offline) return [];
-    return portalSectors.map((sector) => ({
-      key: sector.name,
-      label: sector.name,
-      app: sector.app,
+    return DEFAULT_SECTOR_TILES.map((tile) => ({
+      key: tile.id,
+      label: tile.label,
+      app: tile.app,
       route: null,
       accentHex: null,
       badge: null,
       imageUri: null,
     }));
-  }, [tiles, offline]);
+  }, [tiles]);
 
   return (
     <View style={styles.row}>

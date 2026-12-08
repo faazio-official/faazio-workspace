@@ -151,6 +151,9 @@ type Product struct {
 	Stock        *Stock         `json:"stock,omitempty"`
 	// IsPrescription is the product-level Rx flag (stock mirrors it for availability reads).
 	IsPrescription bool `json:"isPrescription,omitempty"`
+	// IsSponsored marks a paid rail placement the compile pass promoted into this rail (ads placement
+	// SECTOR_RAIL). Only ever set server-side, so the phone's "Ad" badge cannot be faked by a seller.
+	IsSponsored bool `json:"isSponsored,omitempty"`
 	// Variants is populated on the product-detail read only: sibling SKUs in the same variant group
 	// (sizes/shades). Empty for a single-SKU listing.
 	Variants []ProductVariant `json:"variants,omitempty"`
@@ -448,6 +451,24 @@ type SduiSection struct {
 	// omitted from the feed. Both empty means always live; one set means open-ended on that side.
 	ActiveFrom string `json:"activeFrom,omitempty"`
 	ActiveTo   string `json:"activeTo,omitempty"`
+	// ActiveWindows are the section's IST selling windows (migration 0195 slot semantics). Empty
+	// means the section is live all day, 00:00–23:59; non-empty means it is live while the current
+	// IST time is inside ANY one window, so a breakfast + dinner section is one row, not two copies
+	// of the same title and CTA. When set, it replaces ActiveFrom/ActiveTo for liveness.
+	ActiveWindows []storehours.TimeSlot `json:"activeWindows,omitempty"`
+	// MaxDistanceKm bounds the section to rows whose store is within that straight-line band of the
+	// shopper's lat/lng. Zero means unbounded. Evaluated only when the request carries both coords,
+	// and only on sections that declare a limit — the phone never filters these client-side.
+	MaxDistanceKm float64 `json:"maxDistanceKm,omitempty"`
+	// AllowSponsored promotes up to MaxAds paid rail placements (ads placement SECTOR_RAIL) that
+	// already belong to this section's own sector/category pool into slots 2 and 5, flagged
+	// IsSponsored. It never invents a row outside the rail's taxonomy.
+	AllowSponsored bool `json:"allowSponsored,omitempty"`
+	MaxAds         int   `json:"maxAds,omitempty"`
+	// SeeAllCategoryID is the taxonomy.categories id (root category or leaf sub-category) the
+	// "View all >" CTA opens, bounded by MaxDistanceKm. Explicit by design: the Studio never writes
+	// "auto", so a rail's drill-in target is authored, never guessed from the rail's pins.
+	SeeAllCategoryID string `json:"seeAllCategoryId,omitempty"`
 	// DistrictIDs restricts the section to those district codes. Empty means every district.
 	DistrictIDs []string       `json:"districtIds,omitempty"`
 	ProductIDs  []string       `json:"productIds"`
@@ -572,10 +593,31 @@ type ProductFeeder interface {
 // StoreFeeder is the optional district-scoped store read the dining rails use to drop their pinned
 // venue ids and rank the district's live restaurants. A reader that does not implement it keeps the
 // pinned-only behaviour.
+// StoreFeeder ranks a district's stores for the auto-filled dining rails.
 type StoreFeeder interface {
 	// TopRatedStores lists live stores of one app in the district ordered by rating then recency,
 	// keeping only those with at least minDishes ACTIVE dishes on file.
 	TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]Store, error)
+}
+
+// SponsoredSource lists the servable paid rail items for one ads placement in a district
+// (implemented by internal/ads over ads.slots + the wallet/click gates).
+type SponsoredSource interface {
+	Live(ctx context.Context, placement, district string) ([]SponsoredAd, error)
+}
+
+// SponsoredAd is one servable paid rail item: the slot it was bought through and the product it
+// serves. Placement is the ads placement the seller bought (HOME_TOP, SPONSORED_SHOWCASE, SECTOR_RAIL).
+type SponsoredAd struct {
+	SlotID    string
+	ProductID string
+	Placement string
+}
+
+// ProductSalesRanker returns recent paid-order unit volume per product id (implemented by
+// catalog.Repo over checkout.order_items). Backs the "most_bought" rail sort.
+type ProductSalesRanker interface {
+	SalesCounts(ctx context.Context, productIDs []string) (map[string]int64, error)
 }
 
 // DishReader reads directory menus (implemented by internal/directory). It is optional on the SDUI

@@ -141,6 +141,15 @@ export function SectionInspector({
   const kind = section ? kindOf(section) : null;
   const leavesById = useMemo(() => new Map(leaves.map((row) => [row.id, row])), [leaves]);
   const pickedLeaves = section?.taxonomyCategoryIds ?? [];
+  // IST selling windows. ActiveWindows replaces the single ActiveFrom/ActiveTo pair; a section authored
+  // with the old pair opens as one window, so the first edit never loses its schedule.
+  const windows: { start: string; end: string }[] = section?.activeWindows?.length
+    ? section.activeWindows
+    : section?.activeFrom || section?.activeTo
+      ? [{ start: section?.activeFrom || "00:00", end: section?.activeTo || "23:59" }]
+      : [];
+  const patchWindows = (next: { start: string; end: string }[]) =>
+    onPatch({ activeWindows: next, activeFrom: "", activeTo: "" });
   const banners = section?.banners ?? [];
 
   const patchBanners = useCallback(
@@ -675,14 +684,10 @@ export function SectionInspector({
                 </div>
               ) : null}
 
-              {mode === "pinned" || mode === "pinned_auto" ? (
+              {mode === "pinned" ? (
                 <div className="space-y-2">
                   <Label>
-                    {storeRail
-                      ? "Pinned stores"
-                      : mode === "pinned_auto"
-                        ? "Pinned first, then auto-fill"
-                        : "Pinned products"}
+                    {storeRail ? "Pinned stores" : "Pinned products"}
                   </Label>
                   {storeRail ? (
                     <StorePicker
@@ -695,9 +700,7 @@ export function SectionInspector({
                     <>
                       <p className="text-xs text-muted-foreground">
                         {section.productIds.length === 0
-                          ? mode === "pinned_auto"
-                            ? "No pins yet — the rail fills entirely from live rows."
-                            : "No ids pinned — this section will publish empty and collapse."
+                          ? "No ids pinned — this section will publish empty and collapse."
                           : `${section.productIds.length} ids pinned, in this order.`}
                       </p>
                       <ProductPicker
@@ -733,6 +736,63 @@ export function SectionInspector({
                 <p className="text-xs text-muted-foreground">
                   {SORT_MODES.find((entry) => entry.key === (section.sort ?? "newest"))?.hint}
                 </p>
+              </div>
+
+              <div className="space-y-2 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="studio-distance">Max distance (km)</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Applied server-side from the shopper's location. 0 means unbounded.
+                    </p>
+                  </div>
+                  <Input
+                    id="studio-distance"
+                    type="number"
+                    min={0}
+                    max={100}
+                    className="w-24"
+                    value={section.maxDistanceKm ?? 0}
+                    onChange={(event) =>
+                      onPatch({
+                        maxDistanceKm: Math.max(0, Math.min(100, Number(event.target.value) || 0)),
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="studio-sponsored">Inline sponsored ads</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Promotes paid sector-rail placements from this rail's own category pool to slots
+                      2 and 5.
+                    </p>
+                  </div>
+                  <Switch
+                    id="studio-sponsored"
+                    checked={section.allowSponsored ?? false}
+                    onCheckedChange={(checked) =>
+                      onPatch({ allowSponsored: checked, maxAds: checked ? (section.maxAds ?? 1) : 0 })
+                    }
+                  />
+                </div>
+                {section.allowSponsored ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="studio-max-ads">Max ad slots</Label>
+                    <Select
+                      value={String(section.maxAds ?? 1)}
+                      onValueChange={(value) => onPatch({ maxAds: Number(value) })}
+                    >
+                      <SelectTrigger id="studio-max-ads" className="w-24">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1">1</SelectItem>
+                        <SelectItem value="2">2</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-between gap-3">
@@ -782,6 +842,21 @@ export function SectionInspector({
                       maxLength={40}
                       onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
                     />
+                    <Select
+                      value={section.seeAllCategoryId ?? undefined}
+                      onValueChange={(value) => onPatch({ seeAllCategoryId: value })}
+                    >
+                      <SelectTrigger aria-label="View all target category">
+                        <SelectValue placeholder="Choose a category or sub-category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {leafOptions.map((row) => (
+                          <SelectItem key={row.id} value={row.id}>
+                            {row.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Select
                       value={routePreset ?? "custom"}
                       onValueChange={(value) => {
@@ -942,7 +1017,7 @@ export function SectionInspector({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <Label htmlFor="studio-ad-limit">
-                    {kind === "adShelves" ? "Max slides" : "Max items"}
+                    Max items
                   </Label>
                   <p className="text-xs text-muted-foreground">Live ads only, in sponsored order.</p>
                 </div>
@@ -972,34 +1047,86 @@ export function SectionInspector({
 
           {/* Scheduling & scoping — every widget kind. */}
           <div className="space-y-2 rounded-md border p-3">
-            <Label>IST dayparting</Label>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="studio-active-from" className="text-xs">
-                  From
-                </Label>
-                <Input
-                  id="studio-active-from"
-                  type="time"
-                  value={clockValue(section.activeFrom)}
-                  onChange={(event) => onPatch({ activeFrom: event.target.value })}
-                />
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <Label htmlFor="studio-full-day">Full Day (12:00 AM – 11:59 PM)</Label>
+                <p className="text-xs text-muted-foreground">
+                  Live all day. Turn it off to sell this section only inside the windows you add.
+                </p>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="studio-active-to" className="text-xs">
-                  To
-                </Label>
-                <Input
-                  id="studio-active-to"
-                  type="time"
-                  value={clockValue(section.activeTo)}
-                  onChange={(event) => onPatch({ activeTo: event.target.value })}
-                />
-              </div>
+              <Switch
+                id="studio-full-day"
+                checked={windows.length === 0}
+                onCheckedChange={(on) =>
+                  patchWindows(on ? [] : [{ start: "07:00", end: "10:30" }])
+                }
+              />
             </div>
-            <p className="text-xs text-muted-foreground">
-              The gateway omits a section outside this window. Empty on both sides means always live.
-            </p>
+            {windows.length > 0 ? (
+              <div className="space-y-2">
+                {windows.map((window, index) => (
+                  <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor={`studio-window-start-${index}`} className="text-xs">
+                        From
+                      </Label>
+                      <Input
+                        id={`studio-window-start-${index}`}
+                        type="time"
+                        value={clockValue(window.start)}
+                        onChange={(event) =>
+                          patchWindows(
+                            windows.map((row, at) =>
+                              at === index ? { ...row, start: event.target.value } : row,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor={`studio-window-end-${index}`} className="text-xs">
+                        To
+                      </Label>
+                      <Input
+                        id={`studio-window-end-${index}`}
+                        type="time"
+                        value={clockValue(window.end)}
+                        onChange={(event) =>
+                          patchWindows(
+                            windows.map((row, at) =>
+                              at === index ? { ...row, end: event.target.value } : row,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => patchWindows(windows.filter((_, at) => at !== index))}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={windows.length >= 8}
+                  onClick={() => patchWindows([...windows, { start: "19:00", end: "22:00" }])}
+                >
+                  Add time window
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Live inside any one window, IST. Up to 8 — so breakfast and dinner can share one
+                  section.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Always live.</p>
+            )}
           </div>
 
           <details className="group rounded-md border">

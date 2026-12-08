@@ -53,7 +53,8 @@ export function CategoryRailImageField({
     setUploading(true);
     onBusyChange?.(true);
     try {
-      const url = await uploadSduiPoster(cropped);
+      // Category art lives under categories/image/ — never the shared hero-poster prefix.
+        const url = await uploadSduiPoster(cropped, "categories");
       onChange(url);
       revoke();
     } catch (err) {

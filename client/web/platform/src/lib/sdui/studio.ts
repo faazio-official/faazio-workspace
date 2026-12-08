@@ -16,7 +16,6 @@ export const STUDIO_SCREENS: { key: StudioScreen; label: string }[] = [
 /** The locked section kinds the Go compiler and the React Native renderer both know. */
 export const SECTION_KINDS = [
   "heroCarousel",
-  "adShelves",
   "promoPair",
   "productRail",
   "adRail",
@@ -37,7 +36,7 @@ export type SectionKind = (typeof SECTION_KINDS)[number];
 export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
   adBanner: "heroCarousel",
   diningSpecials: "productRail",
-  hotBrandDeals: "adShelves",
+  hotBrandDeals: "productRail",
   coinsPromo: "promoPair",
   dealsOfDay: "productRail",
   sponsoredRail: "adRail",
@@ -56,7 +55,6 @@ export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
 /** Human names for the inspector header and the canvas row title. */
 export const KIND_LABELS: Record<SectionKind, string> = {
   heroCarousel: "Hero Banner Carousel",
-  adShelves: "Sponsored Ad Shelves",
   promoPair: "Promo Banner Pair",
   productRail: "Product Rail",
   adRail: "Sponsored Ad Rail",
@@ -82,6 +80,11 @@ export const SORT_MODES = [
   { key: "discount", label: "Highest discount", hint: "Biggest markdown off MRP first." },
   { key: "top_rated", label: "Top rated", hint: "Highest rating first." },
   { key: "price_asc", label: "Price low–high", hint: "Cheapest first." },
+  {
+    key: "most_bought",
+    label: "Most bought",
+    hint: "Recent paid-order unit volume (last 90 days) first.",
+  },
 ] as const;
 
 export type SortMode = (typeof SORT_MODES)[number]["key"];
@@ -160,15 +163,6 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     wireframe: { glyph: "store", ratio: [16, 9], cards: 2, footer: true },
   },
   {
-    key: "adShelves",
-    label: "Sponsored Ad Shelves",
-    hint: "Two shelves of three paid cells, ads context supplies the rows.",
-    idPrefix: "ads",
-    title: "Sponsored",
-    preset: { shelves: 2, perSlide: 3, autoAdvanceMs: 4500, placement: "HOME_TOP" },
-    wireframe: { glyph: "shelves", shelves: 2, cells: 3 },
-  },
-  {
     key: "geoRail",
     label: "Nearby Offers Geo-Rail",
     hint: "Radius-scoped product rail for the shopper's location.",
@@ -231,7 +225,7 @@ export function isStoreRail(section: Pick<SduiSection, "id" | "kind">): boolean 
 /** true when the widget is a sponsored ad plane (placement + slide cap + empty collapse). */
 export function isAdPlane(section: Pick<SduiSection, "id" | "kind">): boolean {
   const kind = kindOf(section);
-  return kind === "adShelves" || kind === "adRail";
+  return kind === "adRail";
 }
 
 /** true when the widget paints image-only posters: no title copy, accent or see-all CTA. */
@@ -273,7 +267,7 @@ export function geometryLabel(section: SduiSection): string {
     return `${columns}-col grid`;
   }
   if (kind === "productRail") return "rail · 3.15 peek";
-  if (kind === "adShelves") return "2 shelves × 3 cells";
+
   if (kind === "geoRail") {
     const radius = typeof preset["radiusKm"] === "number" ? preset["radiusKm"] : 25;
     return `rail · ${radius} km`;
@@ -379,11 +373,6 @@ export function appendForScreen(sections: SduiSection[], section: SduiSection): 
 
 export const DATA_SOURCE_MODES = [
   { key: "auto", label: "Auto-Fill", hint: "Live rows from the picked taxonomy leaves." },
-  {
-    key: "pinned_auto",
-    label: "Pinned + Auto-Fill",
-    hint: "Your pins first, then live rows until the cap.",
-  },
   { key: "discounted", label: "Auto Discounted", hint: "Live rows with an active markdown." },
   { key: "newest", label: "Auto Newest", hint: "Newest approved rows in the shopper's district." },
   { key: "pinned", label: "Curated Pins", hint: "Exactly the ids you pin, in this order." },
@@ -393,7 +382,6 @@ export type DataSourceMode = (typeof DATA_SOURCE_MODES)[number]["key"];
 
 /** The mode is stored as the contract's `fillMode` plus `sort`, so the gateway applies it as-is. */
 export function modeOf(section: SduiSection): DataSourceMode {
-  if (section.fillMode === "pinned_auto") return "pinned_auto";
   if (section.fillMode === "pinned") return "pinned";
   if (section.sort === "discount") return "discounted";
   if (section.sort === "newest") return "newest";
@@ -404,8 +392,6 @@ export function withMode(section: SduiSection, mode: DataSourceMode): Partial<Sd
   switch (mode) {
     case "pinned":
       return { fillMode: "pinned", taxonomyCategoryIds: [], sort: undefined };
-    case "pinned_auto":
-      return { fillMode: "pinned_auto", taxonomyCategoryIds: [], sort: undefined };
     case "discounted":
       return { fillMode: "auto", taxonomyCategoryIds: [], sort: "discount" };
     case "newest":

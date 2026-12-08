@@ -416,3 +416,13 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
   change**.
 - The **Upstash Redis** supersession is recorded here and in `server/README.md` /
   `server-gateway-plan.md`; the old mentions stay as history notes, not active config.
+
+## Feed ETag now varies with the shopper's coordinate (2026-12-08)
+
+`GET /sdui/home|mart|food` accept optional `lat`/`lng` and apply each section's `maxDistanceKm` after
+the cache read. The cache key is unchanged (`SduiHome/SduiMart/SduiFood(locale, district)`, `TTLSdui`
+= 300s) — a shopper's coordinate must never key the cache. The **ETag** gains a `-@lat,lng` suffix
+(`internal/sdui/handler.go` `geoTag`, rounded to 4dp) so an `If-None-Match` from a located request can
+never be answered with the unlocated body, or the reverse. Dayparting is re-evaluated on every cached
+read (`revalidateCached`), which is what makes a section appear or disappear at the exact minute its
+window opens or closes rather than up to `TTLSdui` later.

@@ -78,10 +78,14 @@
     'home', districtCode)` supplies `header_theme` — the surface tint (`HubGradient` background), the
     search-bar tint (ink flips for contrast), the status-bar style, up to 6 rotating search hints (one
     every 4 s when at least two are authored) and the authored Mart / Food / Pharma sector tiles.
-    With an absent theme — or a published theme that ships no tiles — the app draws no tiles at all: the bundled
-    Mart / Food / Pharma sectors are the offline shell, never a stand-in. The read is scoped to the
-    shopper's resolved district. A tile that carries `image_url` draws that artwork; without it the
-    tile keeps its own sector art.
+    With an absent theme — or a published theme that ships no enabled tile — the section falls back
+    to `DEFAULT_SECTOR_TILES` (`src/theme/sectorArt.ts`), the app's own three core sectors **Mart**,
+    **Food** and **Pharma**, each drawn with its local `SECTOR_ART` PNG, so the 3-column strip is
+    always present in the blue header. That default is the app's own definition, not a `@data/*`
+    fixture: `ExploreSectorsSection` imports no `@data/home/rails` and the call site carries no
+    fallback array. The read is scoped to the shopper's resolved district. A published tile that
+    carries a drawable `https://` `image_url` draws that artwork; without one it keeps its own
+    `SECTOR_ART[app]` rather than a blank box.
     The compiled feed also drops
     sections (and hero slides) outside their IST `activeFrom`/`activeTo` window or outside the
     shopper's district scope, orders resolved rows by the section `sort`, prefers the Tamil `titleTa`

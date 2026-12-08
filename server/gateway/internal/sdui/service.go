@@ -31,6 +31,10 @@ type Service struct {
 	// pre-auto-fill behaviour), so a deployment without these readers keeps working.
 	feeder contracts.ProductFeeder
 	dishes contracts.DishReader
+	// sponsored and sales are optional paid/ranking sources. Nil means a section that asks for
+	// sponsored slots or "most_bought" simply serves its organic order — never an invented one.
+	sponsored contracts.SponsoredSource
+	sales     contracts.ProductSalesRanker
 	// now is the clock the IST dayparting window is evaluated against. Nil means time.Now; tests
 	// pin it so a scheduled section's liveness is deterministic.
 	now func() time.Time
@@ -61,6 +65,20 @@ func NewService(layouts contracts.LayoutSource, writer contracts.LayoutWriter, p
 func (s *Service) WithAutoFill(feeder contracts.ProductFeeder, dishes contracts.DishReader) *Service {
 	s.feeder = feeder
 	s.dishes = dishes
+	return s
+}
+
+// WithSponsored attaches the paid-rail source the compile pass promotes into a section that sets
+// AllowSponsored. Nil (or an empty district) leaves every rail organic.
+func (s *Service) WithSponsored(source contracts.SponsoredSource) *Service {
+	s.sponsored = source
+	return s
+}
+
+// WithSalesRanker attaches the order-volume source behind sort "most_bought". Nil keeps the
+// feeder's newest-first order instead of guessing a ranking.
+func (s *Service) WithSalesRanker(ranker contracts.ProductSalesRanker) *Service {
+	s.sales = ranker
 	return s
 }
 
@@ -333,6 +351,21 @@ func (s *Service) Food(ctx context.Context, locale, district string) ([]contract
 	return s.compile(ctx, locale, district, cache.SduiFood(localeOrDefault(locale), district), foodSectionIDs)
 }
 
+// HomeGeo / MartGeo / FoodGeo are the located variants of Home / Mart / Food: a request that carries
+// the shopper's coordinate applies every section's MaxDistanceKm server-side. The cache is still shared
+// per locale+district — the coordinate is never part of a cache key.
+func (s *Service) HomeGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil, geo)
+}
+
+func (s *Service) MartGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, locale, district, cache.SduiMart(localeOrDefault(locale), district), martSectionIDs, geo)
+}
+
+func (s *Service) FoodGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, locale, district, cache.SduiFood(localeOrDefault(locale), district), foodSectionIDs, geo)
+}
+
 // Pharma returns only the compiled Pharma sections (pharmaHero/pharmaPopular/pharmaEssentials)
 // joined to the catalog, and the layout version. Cached separately from the Home feed.
 func (s *Service) Pharma(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
@@ -480,19 +513,46 @@ func localeOrDefault(locale string) string {
 // non-nil, keeps just the allow-listed section ids (the Mart projection); the layout version and
 // ETag semantics are shared with the full Home feed.
 func (s *Service) compile(ctx context.Context, locale, district, cacheKey string, only map[string]struct{}) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, locale, district, cacheKey, only, nil)
+}
+
+// GeoPoint is the shopper's coordinate for distance-bounded rails. Both zero (or nil) means the
+// request carries no location, so no MaxDistanceKm is applied and nothing is guessed.
+type GeoPoint struct {
+	Lat float64
+	Lng float64
+}
+
+// compileWith is compile plus the optional shopper location. The layout is cached per locale+district
+// (a shopper's coordinate must never key the cache), so a located request re-filters the cached feed
+// per request: one stores batch read, no catalog join.
+func (s *Service) compileWith(ctx context.Context, locale, district, cacheKey string, only map[string]struct{}, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
 	if locale == "" {
 		locale = "en"
 	}
+	now := s.clock()
 	var cached cachedHome
 	if s.cache.GetJSON(ctx, cacheKey, &cached) {
-		restampAvailability(cached.Sections, s.clock())
-		return cached.Sections, cached.Version, nil
+		// The cached feed was filtered against the clock at write time, but liveness is a property of
+		// the clock, not the catalog. Re-deciding it here makes a section appear and disappear on the
+		// exact minute its IST window (or ActiveWindows set) opens or closes, instead of up to TTLSdui
+		// (300s) late.
+		out := revalidateCached(cached.Sections, district, now)
+		if geo != nil {
+			filtered, err := s.applyDistance(ctx, out, *geo)
+			if err != nil {
+				return nil, 0, err
+			}
+			out = filtered
+		}
+		restampAvailability(out, now)
+		return out, cached.Version, nil
 	}
 	sections, version, err := s.layoutSections(ctx, district)
 	if err != nil {
 		return nil, 0, err
 	}
-	out, err := s.compileDraft(ctx, sections, district, only)
+	out, err := s.compileDraftWith(ctx, sections, district, only, geo)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -500,11 +560,252 @@ func (s *Service) compile(ctx context.Context, locale, district, cacheKey string
 	return out, version, nil
 }
 
+// revalidateCached re-applies IST liveness to a cached feed. It filters sections and their banner
+// slides only: the join is already done, so this is an in-memory pass.
+func revalidateCached(sections []contracts.HomeSection, district string, now time.Time) []contracts.HomeSection {
+	out := make([]contracts.HomeSection, 0, len(sections))
+	for _, section := range sections {
+		if !SectionLive(section.SduiSection, district, now) {
+			continue
+		}
+		if len(section.Banners) > 0 {
+			section.Banners = liveBanners(section.Banners, now)
+		}
+		out = append(out, section)
+	}
+	return out
+}
+
+// applyDistance keeps, on every section that declares MaxDistanceKm, only the products and stores
+// whose store is within that straight-line band of the shopper. A row whose store coordinates are
+// unknown is dropped: an unverifiable row is not "probably close enough", and a rail that empties
+// collapses (HideWhenEmpty) rather than showing rows outside the author's threshold.
+func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSection, geo GeoPoint) ([]contracts.HomeSection, error) {
+	if s.stores == nil {
+		return sections, nil
+	}
+	ids := make([]string, 0, 32)
+	seen := make(map[string]struct{}, 32)
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	needed := false
+	for _, section := range sections {
+		if section.MaxDistanceKm <= 0 {
+			continue
+		}
+		needed = true
+		for _, p := range section.Products {
+			add(p.StoreID)
+		}
+		for _, st := range section.Stores {
+			add(st.ID)
+		}
+	}
+	if !needed || len(ids) == 0 {
+		return sections, nil
+	}
+	stores, err := s.stores.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	distance := make(map[string]float64, len(stores))
+	for _, store := range stores {
+		if store.Latitude == nil || store.Longitude == nil {
+			continue
+		}
+		distance[store.ID] = haversineKm(geo.Lat, geo.Lng, *store.Latitude, *store.Longitude)
+	}
+	out := make([]contracts.HomeSection, len(sections))
+	copy(out, sections)
+	for i := range out {
+		limit := out[i].MaxDistanceKm
+		if limit <= 0 {
+			continue
+		}
+		products := make([]contracts.Product, 0, len(out[i].Products))
+		for _, p := range out[i].Products {
+			if d, ok := distance[p.StoreID]; ok && d <= limit {
+				products = append(products, p)
+			}
+		}
+		stores := make([]contracts.Store, 0, len(out[i].Stores))
+		for _, st := range out[i].Stores {
+			if d, ok := distance[st.ID]; ok && d <= limit {
+				stores = append(stores, st)
+			}
+		}
+		out[i].Products = products
+		out[i].Stores = stores
+	}
+	return out, nil
+}
+
+// applySponsored promotes up to MaxAds paid rail placements (ads placement SECTOR_RAIL) into the
+// sections that allow them. Only a product already in the section's own fill pool is promoted, so the
+// paid row is in the rail's sector/category by construction, and only when it is purchasable now
+// (Stock.Available and inside its IST window). Promoted rows sit at slot 2 and slot 5, flagged
+// IsSponsored so the phone renders the "Ad" badge from the server's word, not the card's.
+func (s *Service) applySponsored(ctx context.Context, sections []contracts.HomeSection, district string) ([]contracts.HomeSection, error) {
+	if s.sponsored == nil {
+		return sections, nil
+	}
+	wanted := false
+	for _, section := range sections {
+		if section.AllowSponsored && section.MaxAds > 0 {
+			wanted = true
+			break
+		}
+	}
+	if !wanted {
+		return sections, nil
+	}
+	ads, err := s.sponsored.Live(ctx, "SECTOR_RAIL", district)
+	if err != nil {
+		return nil, err
+	}
+	if len(ads) == 0 {
+		return sections, nil
+	}
+	out := make([]contracts.HomeSection, len(sections))
+	copy(out, sections)
+	for i := range out {
+		section := &out[i]
+		if !section.AllowSponsored || section.MaxAds <= 0 || len(section.Products) == 0 {
+			continue
+		}
+		slots := section.MaxAds
+		if slots > 2 {
+			slots = 2
+		}
+		chosen := make([]contracts.Product, 0, slots)
+		for _, ad := range ads {
+			if len(chosen) >= slots {
+				break
+			}
+			if containsProduct(chosen, ad.ProductID) {
+				continue
+			}
+			for _, p := range section.Products {
+				if p.ID != ad.ProductID {
+					continue
+				}
+				if !p.IsAvailableNow || p.Stock == nil || !p.Stock.Available {
+					continue
+				}
+				chosen = append(chosen, p)
+				break
+			}
+		}
+		if len(chosen) == 0 {
+			continue
+		}
+		section.Products = promoteSponsored(section.Products, chosen)
+	}
+	return out, nil
+}
+
+// containsProduct reports whether id is already in rows.
+func containsProduct(rows []contracts.Product, id string) bool {
+	for _, p := range rows {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// promoteSponsored interleaves the chosen paid rows into slot 2 (index 1) and slot 5 (index 4) of the
+// organic order, keeping every organic row and its relative order. A rail shorter than the slot is
+// clamped to its own length.
+func promoteSponsored(rows, chosen []contracts.Product) []contracts.Product {
+	promoted := make(map[string]struct{}, len(chosen))
+	for _, p := range chosen {
+		promoted[p.ID] = struct{}{}
+	}
+	organic := make([]contracts.Product, 0, len(rows))
+	for _, p := range rows {
+		if _, ok := promoted[p.ID]; ok {
+			continue
+		}
+		organic = append(organic, p)
+	}
+	out := make([]contracts.Product, 0, len(rows))
+	organicAt, chosenAt := 0, 0
+	for len(out) < len(rows) {
+		if chosenAt < len(chosen) {
+			slot := 1
+			if chosenAt == 1 {
+				slot = 4
+			}
+			if slot > len(rows)-1 {
+				slot = len(out)
+			}
+			if len(out) == slot {
+				ad := chosen[chosenAt]
+				ad.IsSponsored = true
+				out = append(out, ad)
+				chosenAt++
+				continue
+			}
+		}
+		if organicAt < len(organic) {
+			out = append(out, organic[organicAt])
+			organicAt++
+			continue
+		}
+		if chosenAt < len(chosen) {
+			ad := chosen[chosenAt]
+			ad.IsSponsored = true
+			out = append(out, ad)
+			chosenAt++
+		}
+	}
+	return out
+}
+
+// rankBySales orders a rail's rows by recent paid-order unit volume. The copy keeps the shared fill
+// pool (sliced by other rails) untouched.
+func (s *Service) rankBySales(ctx context.Context, rows []contracts.Product) ([]contracts.Product, error) {
+	if s.sales == nil || len(rows) < 2 {
+		return rows, nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, p := range rows {
+		ids = append(ids, p.ID)
+	}
+	counts, err := s.sales.SalesCounts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	sorted := append([]contracts.Product(nil), rows...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ci, cj := counts[sorted[i].ID], counts[sorted[j].ID]
+		if ci != cj {
+			return ci > cj
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	return sorted, nil
+}
+
 // compileDraft runs the compile pass over an in-memory section document: the same normalize, IST
 // window / district filter, batch join and fill-source cascade the live feed uses, with no cache
 // read and no cache write. The Studio's preview endpoint calls it with an unsaved draft, so a super
 // admin sees what the app would render for `fillMode: "auto"` before anything is published.
 func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSection, district string, only map[string]struct{}) ([]contracts.HomeSection, error) {
+	return s.compileDraftWith(ctx, sections, district, only, nil)
+}
+
+// compileDraftWith is compileDraft plus the optional shopper location (distance thresholds).
+func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.SduiSection, district string, only map[string]struct{}, geo *GeoPoint) ([]contracts.HomeSection, error) {
 	// Legacy documents predate the kind field; normalize here so the feed (and the Studio) always
 	// reads an explicit kind, then drop the sections outside their IST window / district scope.
 	sections = NormalizeKinds(sections)
@@ -594,6 +895,14 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 				rendered.Chips = chips
 			}
 		}
+		// A "most_bought" rail ranks its whole pool by recent paid-order volume before the variant fold
+		// and the row cap, so the cap keeps the genuinely best-selling rows rather than the newest ones.
+		if section.Sort == "most_bought" {
+			products, err = s.rankBySales(ctx, products)
+			if err != nil {
+				return nil, err
+			}
+		}
 		// One card per variant group on every section, filled or pinned: a rail, grid, feed or
 		// "recently viewed" row never repeats one product once per pack, and every surviving card
 		// carries HasVariants so its Add reads its options. Folding before the limit means siblings
@@ -627,6 +936,17 @@ func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSec
 		rendered.Products = products
 		rendered.Stores = stores
 		out = append(out, rendered)
+	}
+	// Distance first (an out-of-range row must not consume a paid slot), then the paid promotion.
+	if geo != nil {
+		out, err = s.applyDistance(ctx, out, *geo)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out, err = s.applySponsored(ctx, out, district)
+	if err != nil {
+		return nil, err
 	}
 	restampAvailability(out, now)
 	return out, nil

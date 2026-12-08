@@ -1633,7 +1633,7 @@ export function CategoriesPage() {
                   />
                 </div>
               </div>
-              {isSubMode || formApp === "FOOD" ? null : (
+              {isSubMode ? null : (
                 <CategoryRailImageField
                   value={formRailImageUrl}
                   onChange={setFormRailImageUrl}

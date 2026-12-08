@@ -3,9 +3,11 @@ package sdui
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
 type fakeLayouts struct {
@@ -432,5 +434,55 @@ func TestAutoDiscountedReadsDiscountedPool(t *testing.T) {
 	}
 	if got := sections[1].Products; len(got) != 1 || got[0].ID != "md-new" {
 		t.Fatalf("auto-newest products = %+v, want [md-new]", got)
+	}
+}
+
+// TestCachedFeedReevaluatesDayparting pins the cache-boundary bug: the compiled feed is cached under a
+// key with no time bucket for TTLSdui (300s), so a window that closed after the write must be re-decided
+// on the cached read — otherwise a breakfast rail lingers through dinner, or appears minutes late.
+func TestCachedFeedReevaluatesDayparting(t *testing.T) {
+	now := time.Date(2026, 12, 8, 21, 0, 0, 0, istZone)
+	cached := []contracts.HomeSection{
+		{SduiSection: contracts.SduiSection{ID: "breakfast", ActiveFrom: "07:00", ActiveTo: "10:30"}},
+		{SduiSection: contracts.SduiSection{ID: "dinner", ActiveWindows: []storehours.TimeSlot{{Start: "19:00", End: "23:00"}}}},
+		{SduiSection: contracts.SduiSection{ID: "always"}},
+	}
+	got := revalidateCached(cached, "", now)
+	if len(got) != 2 {
+		t.Fatalf("revalidated sections = %d (%v), want 2", len(got), got)
+	}
+	if got[0].ID != "dinner" || got[1].ID != "always" {
+		t.Fatalf("revalidated order = [%s %s], want [dinner always]", got[0].ID, got[1].ID)
+	}
+}
+
+// TestSectionLiveActiveWindows: one section row can carry a breakfast and a dinner window; it is live
+// inside any one of them and dark between them, without duplicating the section's title and CTA.
+func TestSectionLiveActiveWindows(t *testing.T) {
+	section := contracts.SduiSection{
+		ID: "specials",
+		ActiveWindows: []storehours.TimeSlot{
+			{Start: "07:00", End: "10:30"},
+			{Start: "19:00", End: "23:00"},
+		},
+	}
+	cases := map[string]struct {
+		at   int
+		live bool
+	}{
+		"breakfast": {8, true},
+		"afternoon": {15, false},
+		"dinner":    {20, true},
+		"late":      {23, false},
+	}
+	for name, c := range cases {
+		at := time.Date(2026, 12, 8, c.at, 0, 0, 0, istZone)
+		if got := SectionLive(section, "", at); got != c.live {
+			t.Fatalf("%s at %02d:00 live = %v, want %v", name, c.at, got, c.live)
+		}
+	}
+	// No windows authored means all day, never "off".
+	if !SectionLive(contracts.SduiSection{ID: "all-day"}, "", time.Date(2026, 12, 8, 3, 0, 0, 0, istZone)) {
+		t.Fatal("a section with no windows must be live all day")
 	}
 }

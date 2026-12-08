@@ -496,3 +496,26 @@ func TestWriteErrorMapping(t *testing.T) {
 // fmtDuplicate returns the sentinel wrapped the way the repo returns it, so the mapping is checked
 // against errors.Is rather than a bare equality.
 func fmtDuplicate() error { return fmt.Errorf("create category: %w", ErrSiblingNameTaken) }
+
+// TestImageURLError: the rail/icon value is stored verbatim and rendered by the phone, so only an
+// empty string or an absolute https URL gets through — never //, javascript:, a relative path, or a
+// payload longer than 512 chars.
+func TestImageURLError(t *testing.T) {
+	for _, ok := range []string{"", "   ", "https://cdn.faazio.com/categories/image/171-poster.webp"} {
+		if msg := imageURLError("railImageUrl", ok); msg != "" {
+			t.Fatalf("imageURLError(%q) = %q, want accepted", ok, msg)
+		}
+	}
+	for _, bad := range []string{
+		"http://cdn.faazio.com/x.webp",
+		"javascript:alert(1)",
+		"/relative.png",
+		"cdn.faazio.com/x.webp",
+		"https://",
+		"https://cdn.faazio.com/" + strings.Repeat("x", 512),
+	} {
+		if msg := imageURLError("railImageUrl", bad); msg == "" {
+			t.Fatalf("imageURLError(%q) accepted, want rejected", bad)
+		}
+	}
+}

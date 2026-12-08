@@ -457,9 +457,85 @@ func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategor
 	return products, nil
 }
 
-// voiceSearchText is the exact expression the products_voice_search_trgm_idx index
-// covers (0161). Keep it byte-for-byte in sync with the migration or the planner
-// falls back to a sequential scan.
+// BrowseByCategoryNear is the distance-bounded drill-in behind
+// GET /categories/{id}/products?lat&lng&radiusKm — the "View all >" screen. It keeps the member of
+// each variant group that BrowseByCategory would pick, and adds three conditions: the product is ACTIVE
+// and in stock, and its store's own coordinates are inside radiusKm of the shopper. A store without
+// coordinates cannot be proven in range, so its rows are excluded rather than assumed close; an empty
+// result is the screen's empty state, not a fallback list.
+func (r *Repo) BrowseByCategoryNear(ctx context.Context, app, categoryID, subcategoryID, district string, lat, lng, radiusKm float64, limit int) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	rows, err := r.pool.Query(ctx, productListSelect+`
+ where p.deleted_at is null and p.status = 'ACTIVE'
+   and coalesce(p.in_stock, true) and s.available
+   and ($1::text = '' or p.app::text = $1)
+   and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
+   and ($3::text = '' or p.taxonomy_category_id = $3)
+   and ($5::text = '' or d.district_code = $5)
+   and d.latitude is not null and d.longitude is not null
+   and 2 * 6371.0088 * asin(sqrt(
+         power(sin(radians(d.latitude - $6::float8) / 2), 2) +
+         cos(radians($6::float8)) * cos(radians(d.latitude)) *
+         power(sin(radians(d.longitude - $7::float8) / 2), 2))) <= $8::float8
+ order by coalesce(p.variant_order, 0) asc,
+          p.approved_at desc nulls last, p.created_at desc, p.id asc
+ limit $4`, app, categoryID, subcategoryID, limit*3, district, lat, lng, radiusKm)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	products, err := scanProducts(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
+	}
+	products = contracts.CollapseVariants(products)
+	if len(products) > limit {
+		products = products[:limit]
+	}
+	return products, nil
+}
+
+// SalesCounts returns each product's unit volume over the last 90 days, the window the "most_bought"
+// rail sort ranks on. Only orders that were actually fulfilled or are in flight count: Cancelled is
+// excluded, so a refunded spike cannot outrank a genuine bestseller. A product with no recent volume
+// is simply absent from the map (zero), never an error.
+func (r *Repo) SalesCounts(ctx context.Context, productIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(productIDs))
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if len(productIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+ select oi.product_id, sum(oi.qty)::bigint
+   from checkout.order_items oi
+   join checkout.orders o on o.order_id = oi.order_id
+  where oi.product_id = any($1::text[])
+    and o.status in ('Processing', 'Shipped', 'Delivered')
+    and o.created_at >= now() - interval '90 days'
+  group by oi.product_id`, productIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			productID string
+			qty       int64
+		)
+		if err := rows.Scan(&productID, &qty); err != nil {
+			return nil, err
+		}
+		out[productID] = qty
+	}
+	return out, rows.Err()
+}
 const voiceSearchText = `lower(coalesce(p.name, '') || ' ' ||
           coalesce(p.name_ta, '') || ' ' ||
           coalesce(p.name_ml, '') || ' ' ||

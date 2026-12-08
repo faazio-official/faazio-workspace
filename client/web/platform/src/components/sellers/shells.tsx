@@ -14,9 +14,9 @@ import {
   Boxes,
   ChevronRight,
   ClipboardList,
-  LayoutGrid,
   Menu as MenuIcon,
   MessageSquareText,
+  Package,
   ScanLine,
   Search,
   TrendingUp,
@@ -53,11 +53,12 @@ function ordersNav(sector?: Sector | null): NavItem[] {
   ];
 }
 
-/** Hub-mode tab bar (reference HubShell). Home is the seller analytics surface (the former
- *  /seller/hub is gone); Ads/Payments map onto the platform's routes. */
+/** Hub-mode tab bar (reference HubShell). Products anchors the bar; Ads/Payments map onto the
+ *  platform's routes. There is no Home tab — /seller/hub is gone and seller analytics is not a
+ *  nav destination. */
 function hubNav(sector?: Sector | null): NavItem[] {
   return [
-    { to: "/seller/analytics", label: "Home", icon: LayoutGrid },
+    { to: "/seller/products", label: "Products", icon: Package },
     { to: "/seller/ads", label: "Ads", icon: TrendingUp },
     sector === "FOOD"
       ? { to: "/seller/menus", label: "Menu", icon: BookOpen }
@@ -88,16 +89,16 @@ export function sellerNavMode(pathname: string): "orders" | "hub" {
   return HUB_MODE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ? "hub" : "orders";
 }
 
-/** Full-screen transition shown while switching between the Orders and Hub modes (reference pattern).
- *  The copy matches the tab each mode lands on: hub mode opens Home (/seller/analytics), orders mode
- *  opens Orders (/seller/orders). */
+/** Full-screen transition shown while switching between the Orders and Shop modes (reference pattern).
+ *  The copy matches the tab each mode lands on: shop mode opens Products (/seller/products), orders
+ *  mode opens Orders (/seller/orders). */
 export function SwitchingOverlay({ to }: { to: "hub" | "orders" }) {
   return (
     <div className="fixed inset-0 z-[60] flex animate-fade flex-col items-center justify-center bg-card px-10 text-center font-seller">
       <div className="mb-4 flex h-12 w-12 animate-pulse items-center justify-center rounded-full bg-foreground text-background">
         <ArrowLeftRight className="h-5 w-5" />
       </div>
-      <p className="text-lg font-bold">Opening {to === "hub" ? "Home" : "Orders"}</p>
+      <p className="text-lg font-bold">Opening {to === "hub" ? "Shop" : "Orders"}</p>
       <p className="mt-1 text-xs text-muted-foreground">Loading your shop…</p>
     </div>
   );
@@ -121,12 +122,12 @@ export function SellerBottomNav({
   const pathname = usePathname();
   const items = mode === "orders" ? ordersNav(sector) : hubNav(sector);
   // Single short word on the switch button: the arrow icon already says "switch".
-  const switchLabel = mode === "orders" ? "Home" : "Orders";
+  const switchLabel = mode === "orders" ? "Shop" : "Orders";
   const switchLeft = mode === "hub";
   const sw = (
     <button
       onClick={onSwitch}
-      aria-label={mode === "orders" ? "Switch to Home" : "Switch to Orders"}
+      aria-label={mode === "orders" ? "Switch to Shop" : "Switch to Orders"}
       className="flex h-[var(--seller-nav-h)] w-[var(--seller-nav-h)] shrink-0 flex-col items-center justify-center gap-1 rounded-full bg-nav text-[11px] font-semibold leading-none text-nav-foreground shadow-lg"
     >
       <ArrowLeftRight className="h-4 w-4" />
@@ -380,7 +381,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
   const go = (to: "hub" | "orders") => {
     setSwitching(to);
     setTimeout(() => {
-      router.push(to === "hub" ? "/seller/analytics" : "/seller/orders");
+      router.push(to === "hub" ? "/seller/products" : "/seller/orders");
       setSwitching(null);
     }, 900);
   };

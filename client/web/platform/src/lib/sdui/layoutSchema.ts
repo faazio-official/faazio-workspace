@@ -292,12 +292,30 @@ export const sduiSectionSchema = z.object({
   kind: z.enum(SDUI_SECTION_KINDS).or(z.literal("")).optional(),
   fillMode: z.enum(["pinned", "pinned_auto", "auto"]).optional(),
   limit: z.number().int().min(0).max(100).optional(),
-  sort: z.enum(["newest", "discount", "top_rated", "price_asc"]).optional(),
+  sort: z.enum(["newest", "discount", "top_rated", "price_asc", "most_bought"]).optional(),
   hideWhenEmpty: z.boolean().optional(),
   productIds: z.array(ref).max(100),
   storeIds: z.array(ref).max(100).optional(),
   taxonomyCategoryIds: z.array(ref).max(40).optional(),
   districtIds: z.array(ref).max(60).optional(),
+  // IST selling windows (migration 0195 semantics). Empty means all day, 00:00–23:59; non-empty means
+  // live inside any one window, so a breakfast and a dinner slot share one section row.
+  activeWindows: z
+    .array(
+      z.object({
+        start: z.string().regex(DAYPART_RE, "Use HH:MM"),
+        end: z.string().regex(DAYPART_RE, "Use HH:MM"),
+      }),
+    )
+    .max(8)
+    .optional(),
+  // Straight-line band from the shopper's fix; 0 means unbounded. Applied server-side per request.
+  maxDistanceKm: z.number().min(0).max(100).optional(),
+  // Promote up to maxAds paid SECTOR_RAIL placements already in this rail's own taxonomy pool.
+  allowSponsored: z.boolean().optional(),
+  maxAds: z.number().int().min(0).max(2).optional(),
+  // Explicit "View all >" target: a taxonomy.categories id (category or sub-category). Never "auto".
+  seeAllCategoryId: z.string().max(64).optional(),
   seeAllLabel: z.string().max(40).optional(),
   seeAllRoute: z
     .string()

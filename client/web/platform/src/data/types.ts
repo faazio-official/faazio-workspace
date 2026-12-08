@@ -854,10 +854,20 @@ export interface SduiSection {
   seeAllLabel?: string | undefined;
   seeAllRoute?: string | undefined;
   /** Row order the compile pass applies to the resolved rows. */
-  sort?: "newest" | "discount" | "top_rated" | "price_asc" | undefined;
+  sort?: "newest" | "discount" | "top_rated" | "price_asc" | "most_bought" | undefined;
   /** IST dayparting window ("HH:MM"); the section is omitted outside it. */
   activeFrom?: string | undefined;
   activeTo?: string | undefined;
+  /** IST selling windows ("HH:MM" pairs). Empty = all day; non-empty = live inside any one window.
+   * Replaces activeFrom/activeTo for liveness when present. Mirrors contracts.SduiSection. */
+  activeWindows?: { start: string; end: string }[] | undefined;
+  /** Straight-line band (km) from the shopper's lat/lng; 0/absent means unbounded. */
+  maxDistanceKm?: number | undefined;
+  /** Promote up to maxAds live SECTOR_RAIL placements already in this rail's taxonomy pool. */
+  allowSponsored?: boolean | undefined;
+  maxAds?: number | undefined;
+  /** Explicit "View all >" target category/sub-category id — authored, never "auto". */
+  seeAllCategoryId?: string | undefined;
   /** District codes the section is restricted to; empty means every district. */
   districtIds?: string[] | undefined;
   productIds: string[];

@@ -1,6 +1,7 @@
 package sdui
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,7 +111,7 @@ func LiveInWindow(from, to string, now time.Time) bool {
 // names districts, the shopper's district is one of them. A district-scoped section is omitted while
 // the shopper's district is unresolved — the feed never guesses a location.
 func SectionLive(section contracts.SduiSection, district string, now time.Time) bool {
-	if !LiveInWindow(section.ActiveFrom, section.ActiveTo, now) {
+	if !sectionWindowLive(section, now) {
 		return false
 	}
 	if len(section.DistrictIDs) == 0 {
@@ -123,6 +124,34 @@ func SectionLive(section contracts.SduiSection, district string, now time.Time) 
 		}
 	}
 	return false
+}
+
+// sectionWindowLive decides the section's IST liveness. ActiveWindows, when authored, replaces the
+// single ActiveFrom/ActiveTo pair: the section is live inside ANY one of them, each with the same
+// wrap-midnight and open-ended rules as a daypart. Empty means all day, never "off".
+func sectionWindowLive(section contracts.SduiSection, now time.Time) bool {
+	if len(section.ActiveWindows) == 0 {
+		return LiveInWindow(section.ActiveFrom, section.ActiveTo, now)
+	}
+	for _, window := range section.ActiveWindows {
+		if LiveInWindow(window.Start, window.End, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// haversineKm is the great-circle distance between two coordinates in kilometres. Distance thresholds
+// are straight-line, matching distanceKm on the nearby read: a road-network radius is not available
+// offline, and inventing one would silently exclude shoppers the author never meant to exclude.
+func haversineKm(lat1, lng1, lat2, lng2 float64) float64 {
+	const earthRadiusKm = 6371.0088
+	rad := func(deg float64) float64 { return deg * 3.141592653589793 / 180 }
+	dLat := rad(lat2 - lat1)
+	dLng := rad(lng2 - lng1)
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(rad(lat1))*math.Cos(rad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
+	return 2 * earthRadiusKm * math.Asin(math.Sqrt(a))
 }
 
 // liveBanners drops the slides outside their IST window, preserving the authored order.
@@ -139,8 +168,9 @@ func liveBanners(banners []contracts.SduiBanner, now time.Time) []contracts.Sdui
 	return out
 }
 
-// SortModes are the accepted row orders for a section.
-var SortModes = []string{"newest", "discount", "top_rated", "price_asc"}
+// SortModes are the accepted row orders for a section. "most_bought" ranks by recent paid-order unit
+// volume (ProductSalesRanker); it is applied by the compile pass, which has the ranker.
+var SortModes = []string{"newest", "discount", "top_rated", "price_asc", "most_bought"}
 
 // discountPercent is the card's discount, derived only from an authored MRP above the price.
 func discountPercent(p contracts.Product) int64 {

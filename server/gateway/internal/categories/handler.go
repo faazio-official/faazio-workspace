@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/platform/auth"
@@ -184,6 +185,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
+	if msg := imageURLError("railImageUrl", req.RailImageURL); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
+	if msg := imageURLError("iconUrl", req.IconURL); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
 	// Strict two-level taxonomy: a top-level row is a container (identity + children only) and a
 	// sub-category is the only leaf level that may carry a GST slab, pack vocabulary and products.
 	if req.ParentID == nil {
@@ -253,6 +262,14 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if msg := homeRailError(req.App, req.ShowOnHomeRail); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
+	if msg := imageURLError("railImageUrl", req.RailImageURL); msg != "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
+		return
+	}
+	if msg := imageURLError("iconUrl", req.IconURL); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
@@ -524,6 +541,28 @@ func headerLabelError(app string, labels *[]string) string {
 				return "FOOD categories cannot be tagged MAIN_APP_HEADER"
 			}
 		}
+	}
+	return ""
+}
+
+// imageURLError validates an authored category image (rail art or icon). The gateway stores the value
+// verbatim and the phone renders it in <Image>, so it must be empty or an absolute https URL — the R2
+// public asset host — never javascript:, a bare relative path, or a payload. 512 chars is the ceiling
+// a signed R2 object URL needs; anything longer is a mistake, not a longer path.
+func imageURLError(label, raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	if len(value) > 512 {
+		return label + " must be at most 512 characters"
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return label + " must be an https URL"
+	}
+	if parsed.Host == "" || strings.ContainsAny(value, " \t\r\n") {
+		return label + " must be a single https URL"
 	}
 	return ""
 }

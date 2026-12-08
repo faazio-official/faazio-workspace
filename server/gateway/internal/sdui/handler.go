@@ -3,7 +3,9 @@ package sdui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,38 +68,74 @@ func districtOf(r *http.Request) string {
 	return strings.ToUpper(strings.TrimSpace(r.Header.Get("X-District-Code")))
 }
 
+// geoOf reads the shopper's coordinate from ?lat=&lng=. Both must parse and fall inside the valid
+// range; anything else means "no location", so a malformed or half-supplied pair applies no distance
+// threshold rather than a wrong one. The pair is rounded to ~1m in the ETag below.
+func geoOf(r *http.Request) *GeoPoint {
+	rawLat := strings.TrimSpace(r.URL.Query().Get("lat"))
+	rawLng := strings.TrimSpace(r.URL.Query().Get("lng"))
+	if rawLat == "" || rawLng == "" {
+		return nil
+	}
+	lat, err := strconv.ParseFloat(rawLat, 64)
+	if err != nil || lat < -90 || lat > 90 {
+		return nil
+	}
+	lng, err := strconv.ParseFloat(rawLng, 64)
+	if err != nil || lng < -180 || lng > 180 {
+		return nil
+	}
+	if math.Abs(lat) < 0.000001 && math.Abs(lng) < 0.000001 {
+		// Null Island is the client's "no fix" placeholder, not a shopper in the Gulf of Guinea.
+		return nil
+	}
+	return &GeoPoint{Lat: lat, Lng: lng}
+}
+
+// geoTag keys the ETag by the applied coordinate, so a located shopper is never answered with a 304
+// carrying the unlocated body (and vice versa). Empty when no location was applied.
+func geoTag(geo *GeoPoint) string {
+	if geo == nil {
+		return ""
+	}
+	return fmt.Sprintf("-@%.4f,%.4f", geo.Lat, geo.Lng)
+}
+
 func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Home(r.Context(), locale, districtOf(r))
+	geo := geoOf(r)
+	sections, version, err := h.service.HomeGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "home", sections, version)
+	h.writeFeed(w, r, "home", sections, version, geo)
 }
 
 // mart serves only the Mart rails (martHero/martDeals/martEssentials), so the Mart screen gets a
 // small payload and its own ETag instead of downloading the whole Home feed.
 func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Mart(r.Context(), locale, districtOf(r))
+	geo := geoOf(r)
+	sections, version, err := h.service.MartGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "mart feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "mart", sections, version)
+	h.writeFeed(w, r, "mart", sections, version, geo)
 }
 
 // food serves only the Food rails (foodHero/foodSpecials/mostRatedVenues), so the Food screen gets
 // a small payload and its own ETag instead of downloading the whole Home feed.
 func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Food(r.Context(), locale, districtOf(r))
+	geo := geoOf(r)
+	sections, version, err := h.service.FoodGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "food feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "food", sections, version)
+	h.writeFeed(w, r, "food", sections, version, geo)
 }
 
 // writeFeed emits the compiled feed with the layout version in its ETag (writeJSON) and answers
@@ -109,9 +147,9 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 // same product showed a caret in "View all" and none on the rail. A bare DB backfill (an owner or a
 // sibling SKU added without a publish) still leaves the version alone, so the bound TTL — not the
 // ETag — is what bounds that staleness.
-func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64) {
+func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64, geo *GeoPoint) {
 	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
-	h.writeJSON(w, r, tag, h.cdnSections(sections), version)
+	h.writeJSON(w, r, tag+geoTag(geo), h.cdnSections(sections), version)
 }
 
 // cdnSections rewrites stored legacy gateway /assets banner media onto the CDN origin on read. The
@@ -147,7 +185,7 @@ func (h *Handler) pharma(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "pharma feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "pharma", sections, version)
+	h.writeFeed(w, r, "pharma", sections, version, nil)
 }
 
 // campaigns serves the compiled anon editorial-campaign list (display-only projection).

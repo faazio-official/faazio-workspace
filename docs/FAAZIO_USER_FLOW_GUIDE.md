@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.164 |
+| Version | 1.167 |
 | Date | 8 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
@@ -336,7 +336,9 @@ toggle (collapses after a small scroll, returns only at the top, each edge anima
 The header band, search bar tint, status-bar ink, rotating search hints and the Mart / Food / Pharma
 tiles are **server-owned** by the published widget plane (Super Admin → **App layout** → **Header &
 tiles**), scoped to your district. A tile draws its authored `image_url` art when one is published
-and its own sector art otherwise; a theme that ships no tiles draws none. Every section's title,
+and its own sector art otherwise; a theme that ships no enabled tile falls back to the app's three
+core sectors — **Mart**, **Food**, **Pharma** — with their bundled sector art, so the strip is
+always there. Every section's title,
 subtitle, row limit and **See all** CTA come from the published document — no screen invents a
 default title or a "View all". Banners are **image-only posters**: the poster opens its authored
 `faazio://` route and nothing is drawn over the artwork. Feed sections and hero slides outside their
@@ -1629,7 +1631,8 @@ flowchart LR
 > `/seller/analytics`, `/seller/inventory`, `/seller/promotions`, `/seller/stores` and
 > `/seller/fee-change-request` still render when opened by URL (the **Stock** tab in the mobile tab bar
 > and in-page shortcuts still reach some of them). The separate Business Hub page (`/seller/hub`) is
-> removed — hub-mode **Home** is `/seller/analytics`, and `/seller/hub` permanently redirects there.
+> removed; the mobile tab bar has no Home/Analytics tab — hub mode anchors on **Products**
+> (`/seller/products`), and `/seller/hub` permanently redirects to `/seller/analytics`.
 
 ## 5.3 District admin — every sidebar page
 
@@ -1715,6 +1718,8 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.167 | 8 Dec 2026 | **The seller console's mobile tab bar and sidebar drop the removed Home/Analytics entry.** Hub mode now anchors on **Products** (`/seller/products`) with tabs Products / Ads / Menu|Offers / Payments, and the round mode switch reads **Shop** / **Orders** (it opens `/seller/products`, not `/seller/analytics`); the switching overlay says "Opening Shop". The desktop sidebar already had no Home/Analytics row and is unchanged. `/seller/analytics` still renders when opened by URL or from the Reviews page shortcut. No route was added or removed. |
+| 1.166 | 8 Dec 2026 | **The Home header keeps its Mart / Food / Pharma strip when no tiles are authored.** `ExploreSectorsSection` no longer reads the `@data/home/rails` fixture at runtime: the theme's enabled `header_theme.sector_tiles` still win, and when it publishes none the section draws the app's own `DEFAULT_SECTOR_TILES` (Mart, Food, Pharma) with their bundled `SECTOR_ART` PNGs, so the 3-column strip is always present in the blue header. A published tile with no drawable `image_url` also lands on its own sector art instead of a blank box; the tile's `offline` prop (whose only job was gating that fixture) is gone. No route was added or removed. |
 | 1.165 | 8 Dec 2026 | **The SDUI Studio shows which widget is selected and authors the preset knobs the app reads.** The left palette highlights the card of the widget kind selected on the canvas (primary border + ring + `Selected` badge) and its wireframes now carry structural cues — banner image glyph and dots, price pills on rail/grid cards, filter chips above a grid, a rating badge on a store cover, an `Ad` badge on a sponsored shelf. A 2-column `audienceGrid` previews 2-up (the canvas reads `preset.columns`) and slices to the authored `limit` instead of 6. The inspector replaces the read-only geometry line with a **Columns** toggle (2/3) and a **Radius (km)** input (1–100, default 25, `preset.liveGeo` kept true), exposes **Pinned + Auto-Fill** (`pinned_auto`) alongside Auto-Fill / Curated Pins / Auto Discounted / Auto Newest, gives a `storeRail` a searchable **Store Picker** with ↑↓ ordering, hides copy/accent/see-all on image-only `heroCarousel`/`promoPair`, and collapses district targeting and the section JSON behind disclosures. Server: a section authored with `sort: "discount"` and no id-keyed recipe now fills from the discounted pool (`mrp` above `price`) instead of ranking newest rows. No route was added or removed. |
 | 1.164 | 8 Dec 2026 | **Seller console: one clearance owner, no placeholder actions, one offers surface.** A page that renders `SellerPageFrame` no longer also inherits the shell `<main>` bottom padding (`has-[[data-seller-frame]]:pb-0`), so converted pages get the frame's clearance exactly once and legacy pages keep the shell padding. The order detail's print button — which only fired a "KOT sent to printer" toast with no rail behind it — is removed. `/seller/promotions` now server-redirects to `/seller/offers` instead of rendering a second festival opt-in page (same component, one owner). `/seller/inventory?tab=addons` opens the add-on tab, and **Settings → Bank** carries an optional **UPI ID** written with the rest of the payout account. Docs: `seller-console.md` gains the page-frame section. No route was added or removed. |
  Every converted `/seller/**` page renders `SellerPageFrame`, which owns the sticky header (with back), the body gutter and the bottom clearance math (`nav gap + nav height + 1.5rem + safe-area + action bar`), so no page guesses a `pb-*` offset; `StickyActionBar` keeps primary buttons above the floating navbar. `/seller/restaurant-status` replaces the localStorage `sellerUi` store: the "Accepting orders" toggle writes `PUT /seller/stores/{id}/availability` (`manualClosed` + reason from a reason sheet) and `/seller/rush-hour` writes `rushMinutes` (0 ends, omitted leaves untouched), both read back from `GET /seller/stores` — the same `manual_closed` / `rush_until` columns the customer app and the checkout gate read, so closing a shop stops orders on both surfaces. `/seller/reviews` is server-backed (`GET /seller/reviews`, `PUT /seller/reviews/{id}/reply`) with a complaints tab, rating chips, name search and a reply sheet that refetches after posting; the local "flag" action is gone (moderation is super-admin). `src/lib/sellerUi.ts` was deleted. Routes `/seller/restaurant-status` and `/seller/rush-hour` are unchanged; no route was added or removed. |

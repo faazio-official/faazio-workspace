@@ -493,7 +493,6 @@ export function HomeTabScreen({ navigation }: Props) {
                 onLaunchSubApp={handleLaunchSubApp}
                 artProgress={sectorArtProgress}
                 tiles={headerTheme?.sector_tiles ?? null}
-                offline={!gateway.remoteEnabled}
               />
             </View>
           </View>

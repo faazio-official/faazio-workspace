@@ -612,7 +612,18 @@ func (h *ControlHandler) uploadPoster(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "poster is empty")
 		return
 	}
-	key := fmt.Sprintf("sdui/image/%d-poster%s", time.Now().UTC().UnixNano(), ext)
+	// folder=categories writes category rail art under its own prefix instead of the hero-poster one,
+	// so R2 lifecycle rules, cache purges and audits can target one surface. Anything else is rejected
+	// rather than silently landing in sdui/image/ — a mis-typed folder must not split an asset set.
+	prefix := "sdui/image/"
+	if folder := strings.TrimSpace(r.URL.Query().Get("folder")); folder != "" {
+		if folder != "categories" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "folder must be categories")
+			return
+		}
+		prefix = "categories/image/"
+	}
+	key := fmt.Sprintf("%s%d-poster%s", prefix, time.Now().UTC().UnixNano(), ext)
 	if err := h.signer.PutObject(r.Context(), h.signer.PublicBucket(), key, ct, body); err != nil {
 		// Never swallow the storage rejection: the operator needs the upstream status (401/403 = the
 		// R2 token or bucket is wrong, 404 = the bucket is gone, 0 = transport/DNS) and the admin

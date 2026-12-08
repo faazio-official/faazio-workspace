@@ -217,7 +217,9 @@ func NewRouter(d Deps) http.Handler {
 		deliveryHandler, weatherChecker, festivalRepo)
 	reviewsService := reviews.NewService(reviewsRepo, checkoutRepo, checkoutRepo, d.Cache)
 	sduiService := sdui.NewService(recoRepo, recoRepo, catalogRepo, directoryRepo, d.Cache).
-		WithAutoFill(catalogRepo, directoryRepo)
+		WithAutoFill(catalogRepo, directoryRepo).
+		WithSponsored(railAds{repo: adsRepo}).
+		WithSalesRanker(catalogRepo)
 	recoService := reco.NewService(recoRepo, catalogRepo, d.Cache)
 
 	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).Register(r)
@@ -606,4 +608,21 @@ func corsMiddleware(origins []string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// railAds adapts the ads context to contracts.SponsoredSource: the SDUI compile pass promotes live
+// SECTOR_RAIL placements into the rails that allow sponsored slots. Keeping the adapter here (the
+// composition root) means neither context imports the other's types.
+type railAds struct{ repo *ads.Repo }
+
+func (a railAds) Live(ctx context.Context, placement, district string) ([]contracts.SponsoredAd, error) {
+	rows, err := a.repo.Live(ctx, placement, district)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]contracts.SponsoredAd, 0, len(rows))
+	for _, ad := range rows {
+		out = append(out, contracts.SponsoredAd{SlotID: ad.SlotID, ProductID: ad.ProductID, Placement: ad.Placement})
+	}
+	return out, nil
 }

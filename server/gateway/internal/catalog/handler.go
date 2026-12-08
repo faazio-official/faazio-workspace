@@ -48,6 +48,8 @@ func (h *Handler) Register(r chi.Router) {
 	// Customer-app view telemetry (seller + superadmin view-vs-order reporting, 0151).
 	r.Post("/product/{id}/view", h.recordView)
 	r.Get("/products/nearby", h.nearby)
+	// Distance-bounded "View all >" category listing (customer app rail drill-in).
+	r.Get("/categories/{id}/products", h.categoryProducts)
 	r.Post("/products/batch", h.batch)
 	r.Get("/stores/{id}/products", h.storeProducts)
 	// Dish add-ons (extras) are published only once an admin approves the add-on (ACTIVE).
@@ -103,6 +105,48 @@ func (h *Handler) Register(r chi.Router) {
 // nearby serves ACTIVE products sold by live stores, nearest to the caller's foreground fix.
 // The cache is stale-while-revalidate (same as GET /stores/nearby): a lapsed TTL serves the
 // previous list and refreshes in the background instead of blanking the grid.
+// categoryProducts is the distance-bounded "View all >" listing behind
+// GET /categories/{id}/products?lat&lng&radiusKm. The id may be a root category (its active leaves are
+// included) or a leaf sub-category. Only ACTIVE, in-stock rows from a store whose own coordinates are
+// within radiusKm of the shopper are returned, so the screen shows exactly the rail's threshold and an
+// honest empty state when nothing is in range.
+func (h *Handler) categoryProducts(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "category id is required")
+		return
+	}
+	lat, lng, ok := parseNearbyLatLng(r)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "lat and lng are required")
+		return
+	}
+	radius := 25.0
+	if raw := strings.TrimSpace(r.URL.Query().Get("radiusKm")); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || v <= 0 || v > 100 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "radiusKm must be between 0 and 100")
+			return
+		}
+		radius = v
+	}
+	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
+	if app != "" && app != "MART" && app != "FOOD" && app != "PHARMA" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app must be MART, FOOD or PHARMA")
+		return
+	}
+	limit := httpx.LimitParam(r, 40, maxStoreProductLimit)
+	products, err := h.repo.BrowseByCategoryNear(r.Context(), app, id, "", httpx.DistrictParam(r), lat, lng, radius, limit)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return
+	}
+	if products == nil {
+		products = []contracts.Product{}
+	}
+	httpx.JSON(w, http.StatusOK, products)
+}
+
 func (h *Handler) nearby(w http.ResponseWriter, r *http.Request) {
 	lat, lng, ok := parseNearbyLatLng(r)
 	if !ok {

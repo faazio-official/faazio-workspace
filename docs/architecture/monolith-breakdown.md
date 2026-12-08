@@ -486,3 +486,18 @@ Extract the **first** context (search) as the reference. The others repeat the s
   built** — the monolith is the only running backend. `contracts/` is Go interfaces, not `.proto` yet.
 - The extraction playbook is **documented, not rehearsed** — no shadow deployment exists.
 - Boundary enforcement is by `go vet` + import-lint; it is not a compiler-enforced module system.
+
+## SDUI authoring and distance reads (2026-12-08)
+
+`internal/sdui` (Home/Mart/Food projections in one package) and `internal/catalog` (catalog context).
+No new package, so no extraction decision changes.
+
+| Surface | Endpoint / contract | Owner |
+|---|---|---|
+| Feed | `GET /sdui/home`, `/sdui/mart`, `/sdui/food` accept optional `lat`/`lng`; each section's `maxDistanceKm` is applied server-side after the cache read (`Service.compileWith` → `applyDistance`). The cache key stays locale+district; the ETag gains `-@lat,lng` so a located 304 can never replay an unlocated body | `internal/sdui` |
+| Feed | `SduiSection.activeWindows` (≤8 IST windows, live inside any one) replaces `activeFrom`/`activeTo` for liveness; `SectionLive` is re-run on every cached read (`revalidateCached`), so a window boundary takes effect on the minute, not after `TTLSdui` (300s) | `internal/sdui` |
+| Feed | `allowSponsored` + `maxAds` promote live `SECTOR_RAIL` ads already inside the rail's own taxonomy pool into slots 2 and 5 with `Product.isSponsored` (`Service.applySponsored`, source adapted in `internal/server/router.go` `railAds`) | `internal/sdui` + `internal/ads` |
+| Feed | `sort=most_bought` ranks by 90-day paid-order unit volume (`catalog.Repo.SalesCounts` → `contracts.ProductSalesRanker`) | `internal/catalog` → `internal/sdui` |
+| Catalog | `GET /categories/{id}/products?lat&lng&radiusKm` (root id includes its leaves; ACTIVE + in-stock + store coordinate inside radius; variants folded) | `internal/catalog` (`BrowseByCategoryNear`) |
+| Media | `POST /admin/sdui/media?folder=categories` writes `categories/image/<nano>-poster<ext>`; the shared `sdui/image/` prefix stays the default and any other folder is a 400 | `internal/sdui` (`control_handler.go`) |
+| Taxonomy | `railImageUrl` / `iconUrl` must be empty or an absolute `https://` URL ≤512 chars on create and update (`imageURLError`) | `internal/categories` |
