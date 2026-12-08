@@ -12,6 +12,21 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }) => children,
 }));
 
+// react-native-maps is a native TurboModule with no JS fallback under Jest. A minimal stub keeps
+// the map-first screens (Dashboard, Route, offer sheet) renderable in unit tests.
+jest.mock('react-native-maps', () => {
+  const React = require('react');
+  const MapView = (props) => React.createElement('MapView', props, props.children);
+  MapView.Animated = MapView;
+  MapView.UrlTile = (props) => React.createElement('UrlTile', props);
+  MapView.Marker = (props) => React.createElement('Marker', props, props.children);
+  MapView.Circle = (props) => React.createElement('Circle', props);
+  MapView.Polyline = (props) => React.createElement('Polyline', props);
+  MapView.ProviderPropType = 'string';
+  return { __esModule: true, default: MapView, MapView, Animated: MapView };
+});
+
+
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
 // AsyncStorage is a native module with no JS fallback under Jest. Its own official mock keeps the

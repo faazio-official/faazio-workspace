@@ -348,6 +348,9 @@ export function DashboardScreen({ navigation }: Props) {
     <RefreshControl refreshing={loading} onRefresh={() => void refresh()} />
   );
 
+  // Above the `booting` early return: a hook below it changes the hook count once the boot resolves.
+  const routeLines = useRoutePolylines(activeOrders.map((o) => o.orderId));
+
   if (booting) {
     return (
       <DPPage refreshControl={refreshControl} header={<DeliveryHeader />}>
@@ -382,7 +385,6 @@ export function DashboardScreen({ navigation }: Props) {
     return pins;
   })();
 
-  const routeLines = useRoutePolylines(activeOrders.map((o) => o.orderId));
   const routes =
     routeLines.length > 0
       ? routeLines

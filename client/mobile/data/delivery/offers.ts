@@ -74,10 +74,7 @@ export function buildSingleOffer(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [
-      { name: 'Mutton Biryani', variant: 'Full plate', qty: 1 },
-      { name: 'Chicken 65', variant: '250 g', qty: 1 },
-    ],
+    items: [],
     polyline: LALGUDI_TRICHY_POLYLINE,
   };
 }
@@ -141,11 +138,7 @@ export function buildStackedOffer(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [
-      { name: 'Sunflower Oil', variant: '1 L', qty: 2 },
-      { name: 'Ponni Rice', variant: '5 kg', qty: 1 },
-      { name: 'Paracetamol 500 mg', variant: 'Strip of 10', qty: 2 },
-    ],
+    items: [],
     polyline: LALGUDI_TRICHY_POLYLINE,
   };
 }
