@@ -1867,17 +1867,21 @@ export async function fetchSellerPickupOtp(orderId: string): Promise<SellerPicku
   return remote.get<SellerPickupOtp>(`/seller/orders/${encodeURIComponent(orderId)}/pickup-otp`);
 }
 
-export function advanceOrder(orderId: string, status: OrderStatus): void {
+export async function advanceOrder(orderId: string, status: OrderStatus): Promise<void> {
   const before = getOrder(orderId);
   state().set((s) => ({
     orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status } : o)),
   }));
-  pushWrite("Order status", "put", `/orders/${encodeURIComponent(orderId)}/status`, { status }, () => {
-    if (!before) return;
-    state().set((s) => ({
-      orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
-    }));
-  });
+  try {
+    await writeAwaited("put", `/orders/${encodeURIComponent(orderId)}/status`, { status });
+  } catch (err) {
+    if (before) {
+      state().set((s) => ({
+        orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
+      }));
+    }
+    throw err;
+  }
   audit({
     action: "ORDER_STATUS",
     entity: "checkout.orders",
@@ -1888,18 +1892,23 @@ export function advanceOrder(orderId: string, status: OrderStatus): void {
 }
 
 /** Seller NEW → ACCEPTED. Packing is a separate step (`packOrder`), so auto-dispatch only runs
- *  once the store says the order is actually ready. Optimistic with rollback. */
-export function acceptOrder(orderId: string): void {
+ *  once the store says the order is actually ready. Optimistic with rollback; awaited so the
+ *  caller only reports success once Postgres has the new status. */
+export async function acceptOrder(orderId: string): Promise<void> {
   const before = getOrder(orderId);
   state().set((s) => ({
     orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "ACCEPTED" } : o)),
   }));
-  pushWrite("Accept order", "put", `/seller/orders/${encodeURIComponent(orderId)}/accept`, undefined, () => {
-    if (!before) return;
-    state().set((s) => ({
-      orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
-    }));
-  });
+  try {
+    await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/accept`);
+  } catch (err) {
+    if (before) {
+      state().set((s) => ({
+        orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
+      }));
+    }
+    throw err;
+  }
   audit({
     action: "ORDER_ACCEPTED",
     entity: "checkout.orders",
@@ -1910,17 +1919,21 @@ export function acceptOrder(orderId: string): void {
 }
 
 /** Seller ACCEPTED → PACKED ("Mark packed"). This is the step that dispatches a rider. */
-export function packOrder(orderId: string): void {
+export async function packOrder(orderId: string): Promise<void> {
   const before = getOrder(orderId);
   state().set((s) => ({
     orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "PACKED" } : o)),
   }));
-  pushWrite("Pack order", "put", `/seller/orders/${encodeURIComponent(orderId)}/pack`, undefined, () => {
-    if (!before) return;
-    state().set((s) => ({
-      orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
-    }));
-  });
+  try {
+    await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/pack`);
+  } catch (err) {
+    if (before) {
+      state().set((s) => ({
+        orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
+      }));
+    }
+    throw err;
+  }
   audit({
     action: "ORDER_STATUS",
     entity: "checkout.orders",
@@ -1931,23 +1944,21 @@ export function packOrder(orderId: string): void {
 }
 
 /** Seller NEW → REJECTED + captured-payment refund. The portal vocabulary shows it as CANCELLED. */
-export function rejectOrder(orderId: string, reason: string): void {
+export async function rejectOrder(orderId: string, reason: string): Promise<void> {
   const before = getOrder(orderId);
   state().set((s) => ({
     orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "CANCELLED" } : o)),
   }));
-  pushWrite(
-    "Reject order",
-    "put",
-    `/seller/orders/${encodeURIComponent(orderId)}/reject`,
-    { reason },
-    () => {
-      if (!before) return;
+  try {
+    await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/reject`, { reason });
+  } catch (err) {
+    if (before) {
       state().set((s) => ({
         orders: s.orders.map((o) => (o.orderId === orderId ? before : o)),
       }));
-    },
-  );
+    }
+    throw err;
+  }
   audit({
     action: "ORDER_REJECTED",
     entity: "checkout.orders",
@@ -2245,6 +2256,7 @@ export async function upsertBankAccount(sellerId: string, input: BankAccountInpu
     accountNumberMasked,
     ifsc,
     beneficiaryName: input.beneficiaryName,
+    upiId: input.upiId?.trim() || undefined,
   };
   state().set((s) => ({
     bankAccounts: [...s.bankAccounts.filter((b) => b.sellerId !== sellerId), optimistic],
@@ -2255,6 +2267,7 @@ export async function upsertBankAccount(sellerId: string, input: BankAccountInpu
       accountNumberMasked,
       ifsc,
       beneficiaryName: input.beneficiaryName,
+      upiId: optimistic.upiId ?? "",
     });
   } catch (err) {
     state().set((s) => ({
@@ -2862,6 +2875,11 @@ export interface SellerStoreSummary {
   closeTime: string;
   /** Whether that window is open right now (computed server-side). */
   isOpen: boolean;
+  /** Manual open/close switch (0199) — the seller's authority over the scheduled window. */
+  manualClosed: boolean;
+  manualCloseReason?: string;
+  /** Rush window end (0199); a future instant keeps the shop orderable outside its hours. */
+  rushUntil?: string;
 }
 
 /**
@@ -2905,6 +2923,9 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
       openTime?: string;
       closeTime?: string;
       isOpen?: boolean;
+      manualClosed?: boolean;
+      manualCloseReason?: string;
+      rushUntil?: string;
     }[]
   >("/seller/stores");
   return rows.map((row) => ({
@@ -2940,7 +2961,73 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
     openTime: row.openTime ?? "09:00",
     closeTime: row.closeTime ?? "21:00",
     isOpen: row.isOpen !== false,
+    manualClosed: row.manualClosed === true,
+    ...(row.manualCloseReason ? { manualCloseReason: row.manualCloseReason } : {}),
+    ...(row.rushUntil ? { rushUntil: row.rushUntil } : {}),
   }));
+}
+
+/**
+ * Seller open/close + rush hour (0199). Awaitable: the UI flips only after the gateway has written
+ * the row, and checkout/directory read the same columns. rushMinutes: 0 clears the rush window, a
+ * positive number starts it, and omitting it leaves the window untouched.
+ */
+export async function setStoreAvailability(
+  storeId: string,
+  input: { manualClosed: boolean; reason?: string; rushMinutes?: number },
+): Promise<SellerStoreSummary> {
+  const row = await remote.put<{
+    id: string;
+    name: string;
+    app: string;
+    nameTa?: string;
+    descTa?: string;
+    address?: string;
+    phone?: string;
+    hours?: string;
+    deliveryTime?: string;
+    instantDelivery?: boolean;
+    acceptsScheduledOrders?: boolean;
+    scheduleLeadTimeMinutes?: number;
+    scheduleSlots?: string[];
+    isVeg?: boolean;
+    isLive?: boolean;
+    platformFeePct?: number;
+    openTime?: string;
+    closeTime?: string;
+    isOpen?: boolean;
+    manualClosed?: boolean;
+    manualCloseReason?: string;
+    rushUntil?: string;
+  }>(`/seller/stores/${encodeURIComponent(storeId)}/availability`, {
+    manualClosed: input.manualClosed,
+    reason: input.reason ?? "",
+    ...(input.rushMinutes !== undefined ? { rushMinutes: input.rushMinutes } : {}),
+  });
+  return {
+    storeId: row.id,
+    name: row.name,
+    sector: row.app as Sector,
+    ...(row.nameTa ? { nameTa: row.nameTa } : {}),
+    ...(row.descTa ? { descTa: row.descTa } : {}),
+    ...(row.address ? { address: row.address } : {}),
+    ...(row.phone ? { phone: row.phone } : {}),
+    ...(row.hours ? { hours: row.hours } : {}),
+    ...(row.deliveryTime ? { deliveryTime: row.deliveryTime } : {}),
+    instantDelivery: row.instantDelivery ?? true,
+    acceptsScheduledOrders: row.acceptsScheduledOrders ?? false,
+    scheduleLeadTimeMinutes: row.scheduleLeadTimeMinutes ?? 60,
+    scheduleSlots: row.scheduleSlots ?? [],
+    isVeg: row.isVeg === true,
+    isLive: row.isLive === true,
+    platformFeePct: row.platformFeePct ?? 0,
+    openTime: row.openTime ?? "09:00",
+    closeTime: row.closeTime ?? "21:00",
+    isOpen: row.isOpen !== false,
+    manualClosed: row.manualClosed === true,
+    ...(row.manualCloseReason ? { manualCloseReason: row.manualCloseReason } : {}),
+    ...(row.rushUntil ? { rushUntil: row.rushUntil } : {}),
+  };
 }
 
 /* ------------------------------ notifications ---------------------------- */
@@ -3167,6 +3254,8 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
     openTime: row.openTime ?? "09:00",
     closeTime: row.closeTime ?? "21:00",
     isOpen: row.isOpen !== false,
+    // A freshly created store always starts with the manual switch off.
+    manualClosed: false,
   };
 }
 
@@ -4117,6 +4206,92 @@ export function flagReview(reviewId: string): void {
     reviews: s.reviews.map((r) => (r.reviewId === reviewId ? { ...r, flagged: true } : r)),
   }));
   audit({ action: "REVIEW_FLAG", entity: "reviews.reviews", entityId: reviewId, after: { flagged: true } });
+}
+
+/** One store review as the gateway returns it (`GET /seller/reviews`). */
+export interface SellerReviewRow {
+  id: string;
+  vendorId: string;
+  storeName: string;
+  app: string;
+  userName: string;
+  rating: number;
+  comment: string;
+  date: string;
+  createdAt: string;
+  reply: string;
+  repliedAt?: string;
+  hidden: boolean;
+}
+
+export async function fetchSellerReviews(limit?: number): Promise<SellerReviewRow[]> {
+  const query = limit ? `?limit=${limit}` : "";
+  const out = await remote.get<{ reviews: SellerReviewRow[] }>(`/seller/reviews${query}`);
+  return out.reviews ?? [];
+}
+
+export async function replyToSellerReview(reviewId: string, reply: string): Promise<{ id: string; reply: string }> {
+  return remote.put<{ id: string; reply: string }>(
+    `/seller/reviews/${encodeURIComponent(reviewId)}/reply`,
+    { reply: reply.trim() },
+  );
+}
+
+/* ---------------------------- seller support ----------------------------- */
+
+export type SellerTicketStatus = "OPEN" | "PENDING" | "CLOSED";
+
+export interface SellerSupportTicket {
+  ticketId: string;
+  subject: string;
+  body: string;
+  status: SellerTicketStatus;
+  createdAt: string;
+}
+
+/** The signed-in seller's own support queue (the gateway scopes by token, never by query). */
+export async function fetchSellerSupportTickets(): Promise<SellerSupportTicket[]> {
+  const items = await remote.get<SellerSupportTicket[]>("/support/tickets");
+  return items ?? [];
+}
+
+export async function createSellerSupportTicket(input: {
+  subject: string;
+  body: string;
+}): Promise<SellerSupportTicket> {
+  return remote.post<SellerSupportTicket>("/support/tickets", {
+    subject: input.subject.trim(),
+    body: input.body.trim(),
+  });
+}
+
+/* ---------------------------- seller returns ----------------------------- */
+
+export type SellerReturnStatus = "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED";
+
+export interface SellerReturnRow {
+  returnId: string;
+  orderId: string;
+  reason: string;
+  status: SellerReturnStatus;
+  createdAt: string;
+}
+
+/** Returns raised against this seller's orders, newest first. */
+export async function fetchSellerReturns(): Promise<SellerReturnRow[]> {
+  const items = await remote.get<SellerReturnRow[]>("/returns");
+  return items ?? [];
+}
+
+/**
+ * Approve or decline a return. Approval also moves the order to RETURNED server-side, so the
+ * customer app reflects it; the response is the updated return.
+ */
+export async function decideSellerReturn(
+  returnId: string,
+  status: Extract<SellerReturnStatus, "APPROVED" | "REJECTED">,
+): Promise<SellerReturnRow> {
+  return remote.put<SellerReturnRow>(`/returns/${encodeURIComponent(returnId)}`, { status });
 }
 
 /* -------------------------------- analytics ------------------------------ */

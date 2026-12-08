@@ -297,7 +297,7 @@ func NewRouter(d Deps) http.Handler {
 	}).Register(r)
 	reference.NewHandler(reference.NewRepo(d.Pool)).Register(r)
 	analytics.NewHandler(analytics.NewRepo(d.Pool)).Register(r)
-	support.NewHandler(supportRepo, adminsRepo).Register(r)
+	support.NewHandler(supportRepo, adminsRepo).WithNotifier(notificationsRepo).Register(r)
 	deliveryHandler.Register(r)
 	weather.NewHandler(weatherChecker, adminsRepo).Register(r)
 	festival.NewHandler(festivalRepo, adminsRepo).Register(r)

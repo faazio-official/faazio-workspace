@@ -1,112 +1,113 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { CheckCircle2, Zap } from "lucide-react";
-import { toast } from "sonner";
-import { PageHeader, RadioRow, EmptyState, FixedActionBar } from "@/components/sellers/kit";
-import { useSellerUi } from "@/lib/sellerUi";
+import { useEffect, useState } from "react";
+import { Zap } from "lucide-react";
+import { SellerPageFrame } from "@/components/sellers/frame";
+import { Card, SectionTitle } from "@/components/sellers/kit";
+import { setStoreAvailability } from "@/lib/api";
+import type { SellerStoreSummary } from "@/lib/api";
 import { useSellerScope } from "@/lib/api/hooks";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
 
-const DURATIONS = ["30 minutes", "1 hour", "2 hours", "3 hours"];
+const PRESETS = [30, 60, 90, 120] as const;
 
-function rushMinutes(label: string): number {
-  const parts = label.match(/(\d+)\s*(?:hours?|minutes?)/);
-  if (!parts) return 0;
-  return label.includes("hour") ? Number(parts[1]) * 60 : Number(parts[1]);
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 }
 
-function RushHour() {
-  const router = useRouter();
-  const rush = useSellerUi((s) => s.rush);
+export function RushHour() {
   const { activeStore } = useSellerScope();
-  const [sel, setSel] = useState<string | null>(null);
+  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
+  useEffect(() => setRow(activeStore), [activeStore]);
 
-  if (activeStore && activeStore.sector !== "FOOD") {
-    return (
-      <>
-        <PageHeader title="Rush mode" />
-        <div className="space-y-3 px-4 pt-3 pb-8">
-          <EmptyState
-            text="Rush (peak-busy) mode is a Food-outlet feature. It tells the platform your outlet is unusually busy so delivery times stay accurate."
-          />
-          <Link
-            href="/seller/stores"
-            className="block rounded-xl bg-info-soft px-4 py-2.5 text-center text-xs font-semibold text-info"
-          >
-            View your stores →
-          </Link>
-        </div>
-      </>
-    );
+  const storeId = row?.storeId ?? "";
+  const [minutes, setMinutes] = useState<number>(60);
+  const rush = row?.rushUntil ? new Date(row.rushUntil) : null;
+  const live = rush ? rush.getTime() > Date.now() : false;
+
+  const save = useSellerMutation(setStoreAvailability, {
+    success: (result: SellerStoreSummary) =>
+      result.rushUntil && new Date(result.rushUntil).getTime() > Date.now()
+        ? `Rush on until ${clock(result.rushUntil)}`
+        : "Rush mode off",
+    errorTitle: "Could not change rush mode",
+    onSuccess: setRow,
+  });
+
+  function start(mins: number) {
+    if (!storeId) return;
+    void save.run(storeId, { manualClosed: false, rushMinutes: mins });
   }
 
   return (
-    <>
-      <PageHeader title="Rush in kitchen" />
-      <div className="p-4 pb-36">
-        <div className="flex gap-3 rounded-2xl bg-info-soft p-4">
-          <Zap className="h-6 w-6 shrink-0 text-info" />
-          <p className="text-sm font-semibold">
-            Inform us when your kitchen is in rush and you need more time to manage orders
+    <SellerPageFrame title="Rush hour" back>
+      <Card
+        className={`flex items-center gap-4 ${live ? "border-brand/40 bg-brand-soft" : ""}`}
+      >
+        <span
+          className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${
+            live ? "bg-brand text-white" : "bg-muted text-muted-foreground"
+          }`}
+        >
+          <Zap className="h-6 w-6" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-bold">
+            {live && rush ? `Rush mode on until ${clock(rush.toISOString())}` : "Rush mode is off"}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {live
+              ? "You take orders outside your normal hours until it ends."
+              : "Turn it on when you can handle extra orders outside your hours."}
           </p>
         </div>
-        {rush.on ? (
-          <div className="mt-6 text-center">
-            <p className="text-lg font-bold">Rush mode is ON</p>
-            <p className="text-sm text-muted-foreground">{rush.until ? `Until ${rush.until}` : "While the toggle stays on"}</p>
-          </div>
-        ) : (
-          <>
-            <p className="mt-5 text-sm font-bold">How this helps you</p>
-            {[
-              "Get more time to prepare food",
-              "Show correct delivery time to customers",
-              "Avoid crowding of riders at your outlet",
-            ].map((t) => (
-              <p key={t} className="mt-2 flex items-center gap-2 text-xs">
-                <CheckCircle2 className="h-4 w-4 text-success" />
-                {t}
-              </p>
-            ))}
-            <p className="mt-5 text-sm font-bold">How long do you expect the rush at your outlet?</p>
-            {DURATIONS.map((d) => (
-              <RadioRow key={d} label={d} checked={sel === d} onClick={() => setSel(d)} />
-            ))}
-          </>
-        )}
+      </Card>
+
+      <SectionTitle>Start a rush window</SectionTitle>
+      <div className="grid grid-cols-4 gap-2">
+        {PRESETS.map((m) => (
+          <button
+            key={m}
+            onClick={() => setMinutes(m)}
+            className={`min-h-11 rounded-xl border text-sm font-semibold tabular-nums transition-colors ${
+              minutes === m
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-card"
+            }`}
+          >
+            {m < 60 ? `${m}m` : `${m / 60}h`}
+          </button>
+        ))}
       </div>
-      <FixedActionBar>
-        {rush.on ? (
-          <button
-            onClick={() => {
-              useSellerUi.getState().setRush({ on: false });
-              toast.success("Rush mode turned off");
-            }}
-            className="w-full rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
-          >
-            Turn off rush mode
-          </button>
-        ) : (
-          <button
-            disabled={!sel}
-            onClick={() => {
-              if (!sel) return;
-              const until = new Date(Date.now() + rushMinutes(sel) * 60000).toLocaleTimeString("en-IN", {
-                hour: "numeric",
-                minute: "2-digit",
-              });
-              useSellerUi.getState().setRush({ on: true, until });
-              toast.success(`Rush mode on until ${until}`);
-              router.push("/seller/explore");
-            }}
-            className="w-full rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-          >
-            Confirm
-          </button>
-        )}
-      </FixedActionBar>
-    </>
+
+      <button
+        disabled={!storeId || save.pending}
+        onClick={() => start(minutes)}
+        className="mt-3 min-h-12 w-full rounded-xl bg-brand px-4 text-sm font-semibold text-white disabled:opacity-40"
+      >
+        {save.pending ? "Starting…" : live ? `Extend rush by ${minutes} min` : `Start ${minutes} min rush`}
+      </button>
+
+      {live && (
+        <button
+          disabled={!storeId || save.pending}
+          onClick={() => start(0)}
+          className="mt-2 min-h-11 w-full rounded-xl border border-border bg-card px-4 text-sm font-semibold disabled:opacity-40"
+        >
+          End rush now
+        </button>
+      )}
+
+      {!storeId && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Pick a shop in the header to change its rush window.
+        </p>
+      )}
+
+      <p className="mt-6 text-xs leading-relaxed text-muted-foreground">
+        The window is stored on the shop, so the customer app starts and stops accepting orders at the
+        same moment the console does.
+      </p>
+    </SellerPageFrame>
   );
 }
 

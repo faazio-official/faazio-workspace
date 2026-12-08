@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -48,6 +49,62 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.Require)
 		g.Put("/reviews/{id}/moderate", h.moderate)
 	})
+	// Seller console: one seller's own store reviews + their replies (0199). auth.Require supplies
+	// the seller scope; a non-seller caller has no stores and gets an empty list.
+	r.Group(func(g chi.Router) {
+		g.Use(auth.Require)
+		g.Get("/seller/reviews", h.sellerReviews)
+		g.Put("/seller/reviews/{id}/reply", h.replySellerReview)
+	})
+}
+
+// sellerReviews lists the reviews of the caller's stores, newest first.
+func (h *Handler) sellerReviews(w http.ResponseWriter, r *http.Request) {
+	sellerID := auth.SellerID(r.Context())
+	if sellerID == "" {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "seller scope missing")
+		return
+	}
+	limit := httpx.LimitParam(r, defaultReviewLimit, maxReviewLimit)
+	out, err := h.repo.SellerReviews(r.Context(), sellerID, limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "reviews_unavailable", "reviews unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"reviews": out})
+}
+
+// replySellerReview writes (or clears, on an empty reply) the seller's reply to a store review.
+func (h *Handler) replySellerReview(w http.ResponseWriter, r *http.Request) {
+	sellerID := auth.SellerID(r.Context())
+	if sellerID == "" {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "seller scope missing")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	var body struct {
+		Reply string `json:"reply"`
+	}
+	if err := httpx.Decode(r, &body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
+		return
+	}
+	reply := strings.TrimSpace(body.Reply)
+	if len(reply) > 2000 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "reply must be 2000 characters or fewer")
+		return
+	}
+	ok, err := h.repo.SetSellerReply(r.Context(), id, sellerID, reply)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "reviews_unavailable", "reviews unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "review not found")
+		return
+	}
+	// The v1 public vendor-review projection does not embed replies, so no cache entry changes.
+	httpx.JSON(w, http.StatusOK, map[string]any{"id": id, "reply": reply})
 }
 
 // moderate hides or restores a vendor review (never a hard DELETE; vendor_summary is trigger-owned).

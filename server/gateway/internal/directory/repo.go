@@ -315,18 +315,18 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 	out := []contracts.MenuDish{}
 	for rows.Next() {
 		var (
-			d        contracts.MenuDish
-			mrp      *int64
-			isVeg    *bool
-			cuisine  *string
-			rating   *float64
-			desc     *string
-			emoji    *string
-			delivery *string
-			imageKey *string
-			openTime string
+			d         contracts.MenuDish
+			mrp       *int64
+			isVeg     *bool
+			cuisine   *string
+			rating    *float64
+			desc      *string
+			emoji     *string
+			delivery  *string
+			imageKey  *string
+			openTime  string
 			closeTime string
-			slotsRaw []byte
+			slotsRaw  []byte
 		)
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
@@ -393,15 +393,15 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 	out := []contracts.DishCard{}
 	for rows.Next() {
 		var (
-			d        contracts.DishCard
-			price    int64
-			mrp      *int64
-			imageKey string
-			isVeg    *bool
-			rating   *float64
-			openTime string
+			d         contracts.DishCard
+			price     int64
+			mrp       *int64
+			imageKey  string
+			isVeg     *bool
+			rating    *float64
+			openTime  string
 			closeTime string
-			slotsRaw []byte
+			slotsRaw  []byte
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
 			&price, &mrp, &imageKey, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
@@ -717,8 +717,8 @@ type SellerStore struct {
 	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
 	// ApprovalStatus is the per-shop review verdict (0192): a shop added by an approved seller waits
 	// as PENDING_REVIEW while that seller's live shops keep selling.
-	ApprovalStatus string `json:"approvalStatus,omitempty"`
-	FSSAINumber    string `json:"fssaiNumber,omitempty"`
+	ApprovalStatus   string `json:"approvalStatus,omitempty"`
+	FSSAINumber      string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey     string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID string `json:"fssaiCertAssetId,omitempty"`
 	// PHARMA drug-selling licence (0076): mirrors FSSAI — the licence belongs to the shop, not the
@@ -739,6 +739,21 @@ type SellerStore struct {
 	// IsOpen is computed from the window at read time (IST). The portal shows it under the live
 	// toggle so a seller can see whether customers can actually order right now.
 	IsOpen bool `json:"isOpen"`
+	// Manual open/close + rush hour (0199). The seller's manual switch outranks the scheduled
+	// window: a manually closed shop is closed everywhere (directory cards, cart, checkout), and
+	// an active rush window keeps it orderable outside its scheduled hours.
+	ManualClosed      bool   `json:"manualClosed"`
+	ManualCloseReason string `json:"manualCloseReason,omitempty"`
+	RushUntil         string `json:"rushUntil,omitempty"`
+}
+
+// rushActive reports whether the seller's rush window (0199) is still running at now.
+func (s SellerStore) rushActive(now time.Time) bool {
+	if s.RushUntil == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, s.RushUntil)
+	return err == nil && t.After(now)
 }
 
 // MenuOrVenueSeller resolves the seller that owns a menu row's venue. Ownership derives through the
@@ -859,6 +874,73 @@ func (r *Repo) SetStoreLive(ctx context.Context, id, sellerID, district string, 
 	return s, true, nil
 }
 
+// SetStoreAvailability writes the seller's manual open/close switch and rush window (0199), scoped
+// to the caller's seller_id or district (strict). Closed writes both the flag and the reason;
+// opening clears the reason. rushMinutes > 0 starts (or refreshes) a rush window, 0 clears it, and
+// -1 leaves it untouched.
+func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district string, manualClosed bool, reason string, rushMinutes int) (SellerStore, bool, error) {
+	if r.pool == nil {
+		return SellerStore{}, false, fmt.Errorf("directory: database not configured")
+	}
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	if manualClosed && reason == "" {
+		reason = "Closed by the seller"
+	}
+	if !manualClosed {
+		reason = ""
+	}
+	var (
+		s         SellerStore
+		updatedAt time.Time
+		rushUntil *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		update directory.stores s
+		   set manual_closed = $3,
+		       manual_close_reason = $4,
+		       rush_until = case
+		           when $5 = -1 then s.rush_until
+		           when $5 = 0 then null
+		           else now() + make_interval(mins => $5)
+		       end,
+		       updated_at = now()
+		 where s.id = $1 and (
+		       ($2 <> '' and s.seller_id = $2) or
+		       ($6 <> '' and exists (
+		          select 1 from sellers.sellers se
+		           where se.seller_id = s.seller_id and se.district_code = $6)) or
+		       ($2 = '' and $6 = ''))
+		 returning `+sellerStoreColumns,
+		id, sellerID, manualClosed, reason, rushMinutes, district).
+		Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode,
+			&s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
+			&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
+			&s.FSSAINumber, &s.FSSAICertKey, &s.FSSAICertAssetID,
+			&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
+			&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
+			&s.OpenTime, &s.CloseTime,
+			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
+			&s.ShowSellerName, &s.ShowAddress,
+			&s.ManualClosed, &s.ManualCloseReason, &rushUntil)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerStore{}, false, nil
+		}
+		return SellerStore{}, false, err
+	}
+	s.Rating = math.Round(s.Rating*10) / 10
+	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	s.Hours = s.OpenTime + " – " + s.CloseTime
+	now := time.Now()
+	if rushUntil != nil {
+		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+	}
+	s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
+	return s, true, nil
+}
+
 // SetStoreCover links a confirmed media asset as the store cover, scoped to the caller's seller_id
 // or district (strict). key/assetID may be empty to clear the cover.
 func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, assetID string) (SellerStore, bool, error) {
@@ -909,12 +991,14 @@ const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''),
 	coalesce(s.name_ta,''), coalesce(s.desc_text_ta,''), s.latitude, s.longitude,
 	coalesce(s.open_time,'09:00'), coalesce(s.close_time,'21:00'),
 	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
-	s.show_seller_name, s.show_address`
+	s.show_seller_name, s.show_address,
+	s.manual_closed, coalesce(s.manual_close_reason,''), s.rush_until`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
 	var (
 		s         SellerStore
 		updatedAt time.Time
+		rushUntil *time.Time
 	)
 	if err := row.Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode, &s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
 		&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
@@ -923,13 +1007,20 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
 		&s.OpenTime, &s.CloseTime,
 		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
-		&s.ShowSellerName, &s.ShowAddress); err != nil {
+		&s.ShowSellerName, &s.ShowAddress,
+		&s.ManualClosed, &s.ManualCloseReason, &rushUntil); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	s.Hours = s.OpenTime + " – " + s.CloseTime
-	s.IsOpen = StoreOpenNow(s.OpenTime, s.CloseTime, time.Now())
+	now := time.Now()
+	if rushUntil != nil {
+		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+	}
+	// The manual switch wins over the schedule (0199): closed means closed everywhere, while a
+	// running rush window keeps the shop orderable outside its scheduled hours.
+	s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
 	return s, nil
 }
 

@@ -243,11 +243,13 @@ function SellerSettings() {
     }
   };
 
-  const startBankEdit = () => {    setBankDraft({
+  const startBankEdit = () => {
+    setBankDraft({
       bankName: bank?.bankName ?? "",
       accountNumber: bank?.accountNumberMasked ?? "",
       ifsc: bank?.ifsc ?? "",
       beneficiaryName: bank?.beneficiaryName ?? "",
+      upiId: bank?.upiId ?? "",
     });
   };
 
@@ -554,6 +556,12 @@ function SellerSettings() {
                     value={bankDraft.bankName ?? ""}
                     onChange={(v) => setBankDraft({ ...bankDraft, bankName: v })}
                   />
+                  <TextField
+                    label="UPI ID (optional)"
+                    value={bankDraft.upiId ?? ""}
+                    onChange={(v) => setBankDraft({ ...bankDraft, upiId: v })}
+                    placeholder="shop@okhdfcbank"
+                  />
                   <div className="mt-3 flex gap-2">
                     <PrimaryButton
                       variant="outline"
@@ -584,6 +592,7 @@ function SellerSettings() {
                   <Row label="Account number" value={bank.accountNumberMasked} />
                   <Row label="IFSC" value={bank.ifsc} />
                   {bank.bankName ? <Row label="Bank" value={bank.bankName} /> : null}
+                  {bank.upiId ? <Row label="UPI ID" value={bank.upiId} /> : null}
                   <PrimaryButton className="mt-4 w-full" onClick={startBankEdit}>
                     Change account
                   </PrimaryButton>

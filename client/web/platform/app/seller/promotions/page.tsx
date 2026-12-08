@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Promotions", "Festival opt-in per product, validated against the admin discount cap for your sector.");
-
+// Promotions and Offers are one surface (festival opt-ins per product). Keep the old route
+// working by forwarding to the single owner instead of rendering a duplicate page.
 export default function Page() {
-  return <PageClient />;
+  redirect("/seller/offers");
 }

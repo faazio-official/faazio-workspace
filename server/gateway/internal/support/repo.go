@@ -143,27 +143,34 @@ func (r *Repo) TicketScope(ctx context.Context, id string) (string, bool, error)
 	return state, true, nil
 }
 
-// ReturnScope returns the parent state of a return's order (used to authorize an admin mutation).
-func (r *Repo) ReturnScope(ctx context.Context, id string) (string, bool, error) {
+// ReturnScope resolves who may decide a return: the owning seller (explicit seller_id, else the
+// order's vendor seller) and the order's state for district-admin scoping.
+func (r *Repo) ReturnScope(ctx context.Context, id string) (sellerID, stateCode string, found bool, err error) {
 	if r.pool == nil {
-		return "", false, fmt.Errorf("support: database not configured")
+		return "", "", false, fmt.Errorf("support: database not configured")
 	}
-	var state string
-	err := r.pool.QueryRow(ctx, `
-		select coalesce((
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(nullif(ret.seller_id,''), (
+		         select v.seller_id
+		           from checkout.orders o
+		           cross join lateral unnest(o.vendor_store_ids) as vid
+		           join directory.stores v on v.id = vid
+		          where o.order_id = ret.order_id
+		          limit 1), ''),
+		       coalesce((
 			select s.state_code
 			  from checkout.orders o
 			  join directory.stores s on s.id = any(o.vendor_store_ids)
 			 where o.order_id = ret.order_id and coalesce(s.state_code,'') <> ''
 			 limit 1), '')
-		  from checkout.returns ret where ret.return_id = $1`, id).Scan(&state)
+		  from checkout.returns ret where ret.return_id = $1`, id).Scan(&sellerID, &stateCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, nil
+			return "", "", false, nil
 		}
-		return "", false, err
+		return "", "", false, err
 	}
-	return state, true, nil
+	return sellerID, stateCode, true, nil
 }
 
 // OrderReturnScope verifies the caller owns the order and returns its vendor seller + state. Used by
@@ -277,16 +284,23 @@ func (r *Repo) CreateReturn(ctx context.Context, ret Return) (Return, error) {
 	return ret, nil
 }
 
-// SetReturnStatus updates a return's status.
+// SetReturnStatus updates a return's status. Approving a return also moves the parent order to
+// RETURNED in the same transaction, so the customer app shows the return against that order.
 func (r *Repo) SetReturnStatus(ctx context.Context, id, status string) (Return, bool, error) {
 	if r.pool == nil {
 		return Return{}, false, fmt.Errorf("support: database not configured")
 	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Return{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var (
 		ret       Return
 		createdAt time.Time
 	)
-	err := r.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		update checkout.returns set status = $2::return_status
 		 where return_id = $1
 		 returning return_id, order_id, user_id, coalesce(seller_id,''), reason, status::text, created_at`,
@@ -296,6 +310,27 @@ func (r *Repo) SetReturnStatus(ctx context.Context, id, status string) (Return, 
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Return{}, false, nil
 		}
+		return Return{}, false, err
+	}
+	if status == "APPROVED" {
+		// Terminal states stay put: a cancelled or already-returned order is not re-opened by an
+		// approval that lands late.
+		if _, err := tx.Exec(ctx, `
+			update checkout.orders set status = 'RETURNED', status_date = now()
+			 where order_id = $1 and status not in ('Cancelled', 'RETURNED', 'REJECTED')`,
+			ret.OrderID); err != nil {
+			return Return{}, false, err
+		}
+		if ret.SellerID == "" {
+			_ = tx.QueryRow(ctx, `
+				select coalesce(v.seller_id, '')
+				  from checkout.orders o
+				  cross join lateral unnest(o.vendor_store_ids) as vid
+				  join directory.stores v on v.id = vid
+				 where o.order_id = $1 limit 1`, ret.OrderID).Scan(&ret.SellerID)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return Return{}, false, err
 	}
 	ret.CreatedAt = createdAt.UTC().Format(time.RFC3339)

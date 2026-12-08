@@ -1443,6 +1443,10 @@ type StoreFeeProfile struct {
 	// authority, not the UI that greyed the cards out.
 	OpenTime  string
 	CloseTime string
+	// Manual open/close + rush window (0199). A manually closed shop refuses every order even
+	// inside its window; a running rush window keeps it orderable outside the window.
+	ManualClosed bool
+	RushUntil    *time.Time
 }
 
 // ItemSlots returns the per-item IST selling windows (0195) keyed by "venueID/productID" for menu
@@ -1520,7 +1524,8 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	}
 	rows, err := r.pool.Query(ctx, `
 		select id, seller_id, platform_fee_pct,
-		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00')
+		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'),
+		       manual_closed, rush_until
 		  from directory.stores
 		 where id = any($1) and seller_id is not null and seller_id <> ''`, storeIDs)
 	if err != nil {
@@ -1529,7 +1534,8 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	defer rows.Close()
 	for rows.Next() {
 		var p StoreFeeProfile
-		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct, &p.OpenTime, &p.CloseTime); err != nil {
+		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct, &p.OpenTime, &p.CloseTime,
+			&p.ManualClosed, &p.RushUntil); err != nil {
 			return nil, err
 		}
 		out[p.StoreID] = p

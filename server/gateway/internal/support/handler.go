@@ -14,13 +14,20 @@ import (
 // Handler serves support tickets + order returns. Customers raise their own; sellers see their own;
 // state/super admins handle. Every status change is audited.
 type Handler struct {
-	repo  *Repo
-	audit contracts.AuditWriter
+	repo     *Repo
+	audit    contracts.AuditWriter
+	notifier contracts.Notifier
 }
 
 // NewHandler builds the support handler.
 func NewHandler(repo *Repo, audit contracts.AuditWriter) *Handler {
 	return &Handler{repo: repo, audit: audit}
+}
+
+// WithNotifier wires customer notifications for return decisions.
+func (h *Handler) WithNotifier(n contracts.Notifier) *Handler {
+	h.notifier = n
+	return h
 }
 
 // Register mounts the support routes.
@@ -219,13 +226,22 @@ func (h *Handler) setReturnStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid return status")
 		return
 	}
-	// Scope before mutating: a district admin may only touch returns whose order is in their state.
-	stateCode, found, err := h.repo.ReturnScope(r.Context(), id)
+	// Scope before mutating: an admin may only touch returns whose order is in their state, and a
+	// seller only returns for their own store.
+	returnSeller, stateCode, found, err := h.repo.ReturnScope(r.Context(), id)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "returns_unavailable", "returns unavailable")
 		return
 	}
-	if !found || !auth.CanActForState(r.Context(), stateCode) {
+	allowed := false
+	switch auth.Role(r.Context()) {
+	case auth.RoleSeller:
+		sellerID := auth.SellerID(r.Context())
+		allowed = sellerID != "" && returnSeller == sellerID
+	default:
+		allowed = auth.CanActForState(r.Context(), stateCode)
+	}
+	if !found || !allowed {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "return not found")
 		return
 	}
@@ -238,8 +254,30 @@ func (h *Handler) setReturnStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "return not found")
 		return
 	}
+	h.notifyReturn(r, ret)
 	h.log(r, "RETURN_"+req.Status, "checkout.returns", id, nil, map[string]string{"status": ret.Status})
 	httpx.JSON(w, http.StatusOK, ret)
+}
+
+// notifyReturn tells the customer their return was decided. Best-effort: the decision is committed,
+// so a notification hiccup must not fail the seller's action.
+func (h *Handler) notifyReturn(r *http.Request, ret Return) {
+	if h.notifier == nil || ret.UserID == "" {
+		return
+	}
+	title, body := "", ""
+	switch ret.Status {
+	case "APPROVED":
+		title = "Return approved"
+		body = "Your return for order " + ret.OrderID + " was approved."
+	case "REJECTED":
+		title = "Return declined"
+		body = "Your return for order " + ret.OrderID + " was declined by the seller."
+	default:
+		return
+	}
+	_ = h.notifier.Enqueue(r.Context(), ret.UserID, "RETURN_"+ret.Status, title, body,
+		map[string]any{"orderId": ret.OrderID, "returnId": ret.ReturnID, "status": ret.Status})
 }
 
 func (h *Handler) log(r *http.Request, action, entity, entityID string, before, after any) {

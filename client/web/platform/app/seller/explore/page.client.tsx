@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/sellers/kit";
 import { signOut } from "@/lib/api";
-import { useSellerUi } from "@/lib/sellerUi";
 import { useSession } from "@/lib/hooks/useSession";
 import { useSellerScope } from "@/lib/api/hooks";
 
@@ -77,8 +76,8 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
 function Explore() {
   const session = useSession();
   const router = useRouter();
-  const rush = useSellerUi((s) => s.rush);
   const { activeStore } = useSellerScope();
+  const rushOn = activeStore?.rushUntil ? new Date(activeStore.rushUntil).getTime() > Date.now() : false;
   const sector = activeStore?.sector;
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
@@ -89,7 +88,7 @@ function Explore() {
   const filtered = SECTIONS.map((s) => ({
     ...s,
     tiles: s.tiles
-      .map((t) => (t.label === "Rush hour" ? { ...t, badge: rush.on ? "ON" : "OFF" } : t))
+      .map((t) => (t.label === "Rush hour" ? { ...t, badge: rushOn ? "ON" : "OFF" } : t))
       .filter((t) => sector == null || sector === "FOOD" || (t.label !== "Restaurant status" && t.label !== "Rush hour"))
       .filter((t) => sector == null || sector === "PHARMA" || t.label !== "Prescriptions")
       .filter((t) => sector == null || sector === "FOOD" || t.label !== "Menu")

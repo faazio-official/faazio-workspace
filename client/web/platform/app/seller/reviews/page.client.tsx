@@ -1,78 +1,82 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
-import { Star } from "lucide-react";
-import { toast } from "sonner";
-import { HubHeader } from "@/components/sellers/shells";
-import { PillTabs, EmptyState, Sheet } from "@/components/sellers/kit";
-import { usePortalLoading, useReviews, useSellerScope } from "@/lib/api/hooks";
-import { flagReview, replyToReview } from "@/lib/api";
+import { useMemo, useState } from "react";
+import { MessageSquare, Star } from "lucide-react";
+import { SellerPageFrame } from "@/components/sellers/frame";
+import { EmptyState, PillTabs, Sheet } from "@/components/sellers/kit";
+import { replyToSellerReview } from "@/lib/api";
+import type { SellerReviewRow } from "@/lib/api";
+import { useSellerReviews } from "@/lib/api/hooks";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { ReviewRecord } from "@/data/types";
 
 type Tab = "reviews" | "complaints";
 
-function SellerReviews() {
-  const { sellerId } = useSellerScope();
-  const loading = usePortalLoading();
-  const reviews = useReviews({ sellerId });
+export function SellerReviews() {
+  const { reviews, loading, reload } = useSellerReviews();
   const [tab, setTab] = useState<Tab>("reviews");
   const [q, setQ] = useState("");
   const [stars, setStars] = useState<number | null>(null);
-  const [replyFor, setReplyFor] = useState<ReviewRecord | null>(null);
+  const [target, setTarget] = useState<SellerReviewRow | null>(null);
   const [reply, setReply] = useState("");
 
+  const replySave = useSellerMutation(
+    (_id: string, text: string) => replyToSellerReview(target!.id, text),
+    {
+      success: "Reply published",
+      errorTitle: "Could not publish the reply",
+      onSuccess: () => {
+        setTarget(null);
+        reload();
+      },
+    },
+  );
+
   const average = reviews.length ? reviews.reduce((t, r) => t + r.rating, 0) / reviews.length : 0;
-  const list = reviews
+  const complaints = useMemo(() => reviews.filter((r) => r.rating <= 2), [reviews]);
+  const pool = tab === "complaints" ? complaints : reviews;
+  const list = pool
     .filter((r) => !stars || r.rating === stars)
-    .filter((r) => r.customerName.toLowerCase().includes(q.toLowerCase()));
+    .filter((r) => r.userName.toLowerCase().includes(q.trim().toLowerCase()));
   const breakdown = [5, 4, 3, 2, 1].map((star) => ({
     star,
     count: reviews.filter((r) => r.rating === star).length,
   }));
 
   return (
-    <>
-      <HubHeader
-        sticky={
-          <PillTabs
-            tabs={[
-              { key: "reviews", label: "Reviews", count: reviews.length },
-              { key: "complaints", label: "Complaints" },
-            ]}
-            value={tab}
-            onChange={setTab}
-          />
-        }
+    <SellerPageFrame title="Reviews" back>
+      <PillTabs
+        tabs={[
+          { key: "reviews", label: "Reviews", count: reviews.length },
+          { key: "complaints", label: "Complaints", count: complaints.length },
+        ]}
+        value={tab}
+        onChange={setTab}
       />
 
-      {tab === "complaints" ? (
-        <div className="px-4 pt-8">
-          <EmptyState
-            icon={<Star className="h-12 w-12" strokeWidth={1.2} />}
-            text="No complaints. Keep up the great service!"
-          />
+      {tab === "complaints" && complaints.length === 0 ? (
+        <div className="pt-8">
+          <EmptyState icon={<Star className="h-12 w-12" strokeWidth={1.2} />} text="No low-rated reviews yet." />
         </div>
       ) : (
-        <div className="space-y-3 px-4 pt-3 pb-8">
-          <Link
-            href="/seller/analytics"
-            className="flex items-center gap-3 rounded-xl border border-border bg-card p-3"
-          >
-            <span className="rounded-md bg-success px-1.5 py-0.5 text-xs font-bold text-primary-foreground">
-              {average.toFixed(1)}★
+        <div className="space-y-3 pt-3">
+          <Link href="/seller/analytics" className="flex items-center gap-3 rounded-xl border border-border bg-card p-3">
+            <span className="rounded-md bg-success px-1.5 py-0.5 text-xs font-bold tabular-nums text-primary-foreground">
+              {reviews.length ? `${average.toFixed(1)}★` : "—"}
             </span>
             <span className="min-w-0 flex-1 text-xs">
               <b>
-                {average.toFixed(1)} average {reviews.length > 0 && `• ${reviews.length} ratings`}
+                {reviews.length
+                  ? `${average.toFixed(1)} average · ${reviews.length} ratings`
+                  : "No ratings yet"}
               </b>
               <br />
               <span className="text-muted-foreground">From shop ratings and reviews</span>
             </span>
             <span className="hidden shrink-0 items-center gap-1 text-[10px] text-muted-foreground min-[400px]:flex">
               {breakdown.map((row) => (
-                <span key={row.star} className="flex items-center gap-0.5">
+                <span key={row.star} className="flex items-center gap-0.5 tabular-nums">
                   {row.star}
                   <Star className="h-2.5 w-2.5 fill-warning text-warning" />
                 </span>
@@ -80,14 +84,12 @@ function SellerReviews() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search reviews"
-              className="w-full bg-transparent text-sm outline-none"
-            />
-          </div>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search by customer name"
+            className="min-h-11 w-full rounded-xl border border-border bg-card px-3 text-sm outline-none focus:border-info"
+          />
 
           <div className="no-scrollbar flex gap-2 overflow-x-auto">
             {[5, 4, 3, 2, 1].map((n) => (
@@ -95,7 +97,7 @@ function SellerReviews() {
                 key={n}
                 onClick={() => setStars(stars === n ? null : n)}
                 className={cn(
-                  "flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs",
+                  "flex min-h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs tabular-nums",
                   stars === n ? "border-foreground bg-foreground text-background" : "border-border bg-card",
                 )}
               >
@@ -106,6 +108,7 @@ function SellerReviews() {
           </div>
 
           <p className="pt-1 text-sm font-bold">Reviews ({list.length})</p>
+
           {loading && reviews.length === 0 ? (
             <div className="space-y-3">
               {[0, 1].map((i) => (
@@ -113,56 +116,53 @@ function SellerReviews() {
               ))}
             </div>
           ) : list.length === 0 ? (
-            <EmptyState text="No reviews found" />
+            <EmptyState text={q || stars ? "No reviews match that filter" : "No reviews yet"} />
           ) : (
             list.map((rv) => (
-              <div key={rv.reviewId} className="rounded-2xl border border-border bg-card p-4">
+              <div key={rv.id} className="rounded-2xl border border-border bg-card p-4">
                 <div className="flex items-center gap-2">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-bold">
-                    {rv.customerName.slice(0, 1).toUpperCase()}
+                    {(rv.userName || "?").slice(0, 1).toUpperCase()}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold">{rv.customerName}</p>
-                    <p className="text-[10px] text-muted-foreground">{formatDateTime(rv.createdAt)}</p>
+                    <p className="truncate text-sm font-bold">{rv.userName || "Customer"}</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      {formatDateTime(rv.createdAt)} · {rv.storeName}
+                    </p>
                   </div>
                   <span
                     className={cn(
-                      "rounded px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground",
+                      "rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-primary-foreground",
                       rv.rating >= 4 ? "bg-success" : "bg-warning",
                     )}
                   >
                     {rv.rating}★
                   </span>
                 </div>
-                {rv.body && <p className="mt-2 text-sm">{rv.body}</p>}
-                {rv.flagged && (
-                  <p className="mt-2 text-[10px] font-semibold text-brand">Sent to admin for review</p>
-                )}
-                {rv.sellerReply ? (
+
+                {rv.hidden ? (
+                  <p className="mt-2 text-[10px] font-semibold text-brand">Hidden by admin moderation</p>
+                ) : rv.comment ? (
+                  <p className="mt-2 text-sm">{rv.comment}</p>
+                ) : null}
+
+                {rv.reply ? (
                   <p className="mt-2 rounded-lg bg-muted p-2 text-xs">
-                    <b>Your reply:</b> {rv.sellerReply}
+                    <b>Your reply:</b> {rv.reply}
+                    {rv.repliedAt ? (
+                      <span className="ml-1 text-[10px] text-muted-foreground">{formatDateTime(rv.repliedAt)}</span>
+                    ) : null}
                   </p>
                 ) : (
-                  <div className="mt-2 flex items-center gap-3 text-xs font-semibold">
-                    <button
-                      onClick={() => {
-                        setReplyFor(rv);
-                        setReply("");
-                      }}
-                      className="text-info"
-                    >
-                      Reply
-                    </button>
-                    <button
-                      onClick={() => {
-                        flagReview(rv.reviewId);
-                        toast.success("Sent to admin for moderation");
-                      }}
-                      className="text-brand"
-                    >
-                      Flag to admin
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => {
+                      setTarget(rv);
+                      setReply("");
+                    }}
+                    className="mt-2 inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-info"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" /> Reply
+                  </button>
                 )}
               </div>
             ))
@@ -171,34 +171,32 @@ function SellerReviews() {
       )}
 
       <Sheet
-        open={replyFor !== null}
-        onClose={() => setReplyFor(null)}
+        open={target !== null}
+        onClose={() => setTarget(null)}
         title="Reply to review"
         footer={
           <button
-            disabled={!reply.trim()}
+            disabled={!reply.trim() || replySave.pending}
             onClick={() => {
-              if (!replyFor) return;
-              replyToReview(replyFor.reviewId, reply.trim());
-              toast.success("Reply published");
-              setReplyFor(null);
+              if (!target || !reply.trim()) return;
+              void replySave.run(target.id, reply.trim());
             }}
-            className="w-full rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
+            className="min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
           >
-            Post reply
+            {replySave.pending ? "Publishing…" : "Post reply"}
           </button>
         }
       >
+        {target && <p className="mb-2 rounded-lg bg-muted p-2 text-xs">{target.comment || `${target.rating}★ rating`}</p>}
         <textarea
-          autoFocus
           value={reply}
           onChange={(e) => setReply(e.target.value)}
           rows={4}
-          placeholder="Thank the shopper…"
+          placeholder="Thank the shopper, or say what you will fix…"
           className="w-full rounded-xl border border-border p-3 text-sm outline-none focus:border-info"
         />
       </Sheet>
-    </>
+    </SellerPageFrame>
   );
 }
 

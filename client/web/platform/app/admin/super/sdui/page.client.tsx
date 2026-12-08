@@ -12,7 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Loader2,
   Palette,
-  Plus,
   RefreshCw,
   Save,
   Undo2,
@@ -30,7 +29,7 @@ import {
 } from "@/components/sdui/studio/CanvasSections";
 import { HeaderThemeEditor } from "@/components/sdui/studio/HeaderThemeEditor";
 import { SectionInspector } from "@/components/sdui/studio/SectionInspector";
-import { WidgetThumbnail } from "@/components/sdui/studio/WidgetThumbnail";
+import { WidgetPalette } from "@/components/sdui/studio/WidgetPalette";
 import { VersionDrawer } from "@/components/sdui/studio/VersionDrawer";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,7 +49,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useCategoryTree, useDistricts, useLiveProducts, useSduiLayouts } from "@/lib/api/hooks";
+import { useCategoryTree, useDistricts, useLiveProducts, useSduiLayouts, useStores } from "@/lib/api/hooks";
 import { recordSduiLayoutHome } from "@/lib/api";
 import {
   fetchSduiHomeSections,
@@ -76,8 +75,8 @@ import { resolveImage } from "@/lib/media/productImages";
 import { ApiError } from "@/lib/api/http";
 import {
   STUDIO_SCREENS,
+  type SectionKind,
   type StudioScreen,
-  WIDGET_PALETTE,
   appendForScreen,
   cloneSection,
   makeSection,
@@ -145,6 +144,12 @@ export default function SuperSduiStudio() {
   const districtOptions = useMemo(
     () => districts.map((row) => ({ code: row.districtCode, name: row.name })),
     [districts],
+  );
+  // Store pinning reads the portal's own store registry — the same records the seller console lists.
+  const portalStores = useStores();
+  const storeOptions = useMemo(
+    () => portalStores.map((store) => ({ id: store.storeId, name: store.name })),
+    [portalStores],
   );
 
   const [screen, setScreen] = useState<StudioScreen>("home");
@@ -345,7 +350,7 @@ export default function SuperSduiStudio() {
   );
 
   const addSection = useCallback(
-    (kind: (typeof WIDGET_PALETTE)[number]["key"]) => {
+    (kind: SectionKind) => {
       setSections((current) => {
         const created = makeSection(kind, current);
         const withScreenId =
@@ -675,33 +680,10 @@ export default function SuperSduiStudio() {
       {/* 3 panes */}
       <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_340px]">
         <SectionCard title="Widgets" className="h-fit">
-          <div className="space-y-1.5">
-            {WIDGET_PALETTE.map((widget) => (
-              <button
-                key={widget.key}
-                type="button"
-                onClick={() => addSection(widget.key)}
-                className="group w-full rounded-md border border-dashed px-2 py-1.5 text-left text-xs transition hover:border-primary hover:bg-muted"
-                title={widget.hint}
-              >
-                <div className="mb-1.5 rounded-sm border border-border/70 bg-muted/40 px-1.5 py-1.5">
-                  <WidgetThumbnail spec={widget.wireframe} />
-                </div>
-                <span className="flex items-start gap-1.5">
-                  <Plus className="mt-0.5 h-3 w-3 shrink-0" />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">{widget.label}</span>
-                    <span className="block truncate text-[10px] text-muted-foreground">
-                      {widget.hint}
-                    </span>
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
+          <WidgetPalette activeKind={selected?.kind ?? null} onAdd={addSection} />
           <p className="mt-3 text-[11px] text-muted-foreground">
-            Geometry is locked to each native widget — the inspector edits content and data source,
-            never the preset shape.
+            Geometry is locked to each native widget; the inspector edits content, data source and the
+            preset knobs the app reads (grid columns, nearby radius).
           </p>
         </SectionCard>
 
@@ -734,6 +716,7 @@ export default function SuperSduiStudio() {
             section={selected}
             leaves={leaves}
             productOptions={productOptions}
+            storeOptions={storeOptions}
             districts={districtOptions}
             onPatch={(patch) => {
               if (!selected) return;

@@ -50,6 +50,8 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Orders | Payouts / ledger / invoices | portal `/seller/payments` | [payouts-ledger.md](./orders/payouts-ledger.md) |
 | Web portal | Console shell + auth | `/seller/*` | [web-portal/index.md](./web-portal/index.md) · [seller-console.md](./web-portal/seller-console.md) |
 | Web portal | Notifications inbox | `/seller/notifications` | [web-portal/notifications.md](./web-portal/notifications.md) |
+| Web portal | Shop open/closed + rush mode (`PUT /seller/stores/{id}/availability`) | `/seller/restaurant-status`, `/seller/rush-hour` | [web-portal/seller-status.md](./web-portal/seller-status.md) |
+| Web portal | Reviews + complaints + seller reply (`GET /seller/reviews`, `PUT /seller/reviews/{id}/reply`) | `/seller/reviews` | [web-portal/reviews.md](./web-portal/reviews.md) |
 | Web portal (admin) | Stale-order alert bell + manual immediate allocation | admin shells (bell), `POST /admin/delivery/allocate` | [web-portal/super-admin-order-alerts.md](./web-portal/super-admin-order-alerts.md) |
 | Web portal | Settings (profile, bank, notifications, sub-users, security) | portal `/seller/settings` | [web-portal/settings.md](./web-portal/settings.md) |
 | Web portal (super admin) | Seller ledger + product visits + payout cycle | portal `/admin/super/sellers/[id]`, `/admin/super/product-views` | [web-portal/seller-insights.md](./web-portal/seller-insights.md) |

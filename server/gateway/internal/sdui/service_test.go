@@ -395,3 +395,42 @@ func TestCampaignsCompileJoinsStoreAndProducts(t *testing.T) {
 		t.Fatalf("unknown campaign should not be found")
 	}
 }
+
+// TestAutoDiscountedReadsDiscountedPool pins the "Auto Discounted" data source: a section authored
+// as sort=discount with no id-keyed recipe must fill from the discounted feeder, not merely rank
+// newest approved rows by markdown.
+func TestAutoDiscountedReadsDiscountedPool(t *testing.T) {
+	ctx := context.Background()
+	c, err := cache.Connect(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mrp := int64(8000)
+	svc := NewService(
+		&fakeLayouts{sections: []contracts.SduiSection{
+			{ID: "studioDealRail", Title: "Deals", Kind: "productRail", FillMode: "auto", Sort: "discount", Limit: 1},
+			{ID: "studioFreshRail", Title: "Fresh", Kind: "productRail", FillMode: "auto", Sort: "newest", Limit: 1},
+		}},
+		&fakeLayouts{},
+		fakeProducts{
+			newest:     []contracts.Product{{ID: "md-new", Name: "New Bread", Price: 40}},
+			discounted: []contracts.Product{{ID: "md-sale", Name: "Sale Milk", Price: 50, OriginalPrice: &mrp}},
+		},
+		fakeStores{},
+		c,
+	)
+
+	sections, _, err := svc.Home(ctx, "en", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sections) != 2 {
+		t.Fatalf("sections = %d, want 2", len(sections))
+	}
+	if got := sections[0].Products; len(got) != 1 || got[0].ID != "md-sale" {
+		t.Fatalf("auto-discounted products = %+v, want [md-sale]", got)
+	}
+	if got := sections[1].Products; len(got) != 1 || got[0].ID != "md-new" {
+		t.Fatalf("auto-newest products = %+v, want [md-new]", got)
+	}
+}

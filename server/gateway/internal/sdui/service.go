@@ -287,6 +287,9 @@ func sectionFill(section contracts.SduiSection) (railFill, bool) {
 			return railFill{}, false
 		}
 		rule = railFill{app: app}
+		// "Auto Discounted" is authored as sort=discount with no id recipe: the pool must come from
+		// the discounted feeder, not from newest approved rows merely ranked by markdown.
+		rule.discounted = section.Sort == "discount"
 		if section.Kind == "storeRail" {
 			rule.stores = true
 		}

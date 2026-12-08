@@ -157,8 +157,8 @@ recompiles on its next poll — no app release.
 
 **Widget contract (`kind` / `preset` / `taxonomyCategoryIds` / `hideWhenEmpty`).** Each section may
 carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`, `storeRail`,
-`recentRail`, `geoRail`, `audienceGrid`, `chipGrid`), a locked mobile-geometry `preset` (e.g.
-`{"columns":3,"imageAspect":"1:1"}`, `{"ratio":"7:2"}`), the `taxonomyCategoryIds` leaves an auto
+`recentRail`, `geoRail`, `audienceGrid`, `chipGrid`), a mobile-geometry `preset` (e.g.
+`{"columns":3,"imageAspect":"1:1"}`, `{"ratio":"7:2"}`; the Studio authors `columns` and `radiusKm`), the `taxonomyCategoryIds` leaves an auto
 fill expands in the shopper's district, and `hideWhenEmpty` (compiler default `true`) which drops a
 dynamic rail whose server join returned nothing. `HomeView` dispatches on `kind` and falls back to
 the legacy section `id` when an older document has none, so both shapes render. A section also carries
@@ -166,7 +166,9 @@ the legacy section `id` when an older document has none, so both shapes render. 
 `sort` (row order: `newest`/`discount`/`top_rated`/`price_asc`), an IST `activeFrom`/`activeTo`
 dayparting window and `districtIds` (district scope); a hero `banner` carries its own `route`,
 `couponCode` and IST window. The compile pass normalizes legacy documents (`NormalizeKinds`), drops
-out-of-window / out-of-district sections and banners, ranks resolved rows by `sort`, and
+out-of-window / out-of-district sections and banners, ranks resolved rows by `sort`, and fills an
+auto rail authored with `sort: "discount"` (no id-keyed recipe) from the **discounted** feeder
+(`mrp` above `price`) rather than ranking newest approved rows;
 `default_layout.json` ships the Tamil headlines, see-all copy and per-section sort
 (`applyDefaultMeta`). `GET/PUT
 /admin/sdui/home?district=<code>` scope an override document (`home:<code>`, global `home` as the

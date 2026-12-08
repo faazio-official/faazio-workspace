@@ -3,7 +3,7 @@
 **App / route:** `client/web/platform` · `/` → `/login` → role home (`/seller`, `/admin/district`,
 `/admin/super`). There is no role picker: `/` server-redirects to `/login`, and the login page
 identifies the role (on sign-in or on session restore) and sends the user to `homeFor(role)`.
-**Status:** Partial (auth shell shipped; local-only surfaces remain)
+**Status:** Partial (auth shell shipped; remaining pages still on the pre-frame shells)
 **Trigger:** Browser login, seller app WebView, or a session restore on page load. A seller's
 `SELLER` credential is auto-provisioned on application approval (see
 [`../onboarding/index.md`](../onboarding/index.md)); a superadmin can still issue/reset one at
@@ -162,11 +162,25 @@ the write never resets `ACTIVE` back to `PENDING_REVIEW` and needs no Super Admi
 listing's review card says so ("Saves instantly — changing the window never sends the listing back
 for review"). The outlet-info page shows the enforced window as `HH:MM – HH:MM IST`.
 
+## Page frame (single owner of clearance)
+
+- Every `/seller/**` page that has been migrated renders `SellerPageFrame`
+  (`src/components/sellers/frame.tsx`): one sticky `PageHeader` (optional `back` → `router.back()`)
+  plus the bottom clearance calc. `StickyActionBar` pins the primary action above the floating
+  bottom navbar.
+- The shell `<main>` adds the base bottom padding only for legacy pages; when a page frame is
+  present (`has-[[data-seller-frame]]`) the shell padding is zeroed, so clearance is never stacked.
+- `/seller/promotions` server-redirects to `/seller/offers` (festival opt-ins are the offers
+  surface). `/seller/inventory?tab=addons` opens the add-on tab directly.
+- `settings` → Bank tab accepts an optional **UPI ID** and writes it with
+  `PUT /sellers/{id}/bank-account` (`upiId`), validated server-side as a VPA.
+- Live seller writes: `support` tickets, `restaurant-status`, `rush-hour`, `reviews` replies and
+  `orders` accept/pack/advance/reject/return all go to the gateway; there is no toast-only
+  fulfillment action left (the former fake KOT/print toast was removed — no print rail exists).
+
 ## Known gaps
 
-- Local-only seller surfaces: `support` (local tickets), `hub` checklist, `restaurant-status`,
-  `rush-hour` (client-only zustand store). Notifications are now gateway-backed (see
-  [notifications.md](./notifications.md)).
+- `hub` checklist is client-only (presentation of server status, no independent state).
 - Toast-only admin actions: district `content` publish, `orders` escalate, `pricing-audit` contact,
   super `settings` save.
 - See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).

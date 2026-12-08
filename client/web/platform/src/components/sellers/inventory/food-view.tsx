@@ -283,9 +283,17 @@ function LinkAddonSheet({
   );
 }
 
-export function FoodInventoryView({ sellerId, storeId }: { sellerId: string; storeId: string }) {
+export function FoodInventoryView({
+  sellerId,
+  storeId,
+  initialTab = "menu",
+}: {
+  sellerId: string;
+  storeId: string;
+  initialTab?: "menu" | "addons";
+}) {
   const menus = useMenus({ sellerId, venueId: storeId || undefined });
-  const [tab, setTab] = useState<"menu" | "addons">("menu");
+  const [tab, setTab] = useState<"menu" | "addons">(initialTab);
   const [q, setQ] = useState("");
   const [onlyDelisted, setOnlyDelisted] = useState(false);
   const [addons, setAddons] = useState<AddonRecord[]>([]);

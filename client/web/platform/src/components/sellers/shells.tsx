@@ -23,8 +23,13 @@ import {
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useSellerUi } from "@/lib/sellerUi";
-import { useActiveStore, useLiveSellerOrders, useStoreSwitching, useUnreadNotifications } from "@/lib/api/hooks";
+import {
+  useActiveStore,
+  useLiveSellerOrders,
+  useSellerMe,
+  useStoreSwitching,
+  useUnreadNotifications,
+} from "@/lib/api/hooks";
 import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
@@ -67,7 +72,6 @@ function hubNav(sector?: Sector | null): NavItem[] {
  *  and outlet-info are reached from the HubHeader (bell + shop avatar), so they keep hub mode too. */
 const HUB_MODE_PATHS = [
   "/seller/ads",
-  "/seller/promotions",
   "/seller/analytics",
   "/seller/products",
   "/seller/pricing",
@@ -248,10 +252,11 @@ export function HubHeader({
   );
 }
 
-/** Sticky orders header: outlet name + online chip + header icons + hamburger. */
+/** Sticky orders header: outlet name + open/closed chip + header icons + hamburger. */
 export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
-  const online = useSellerUi((s) => s.online);
   const { activeStore } = useActiveStore();
+  const online = Boolean(activeStore?.isLive) && !activeStore?.manualClosed;
+  const closedBySeller = Boolean(activeStore?.manualClosed);
   const area = activeStore ? (activeStore.address ?? sectorLabel(activeStore.sector)) : "Seller console";
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -275,7 +280,7 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
               online ? "bg-success" : "bg-muted-foreground",
             )}
           />
-          {online ? "Online" : "Offline"} <ChevronRight className="h-3 w-3" />
+          {online ? "Online" : closedBySeller ? "Closed" : "Offline"} <ChevronRight className="h-3 w-3" />
         </Link>
         {extra ? <div className="flex shrink-0 items-center gap-1">{extra}</div> : null}
         <Link
@@ -316,6 +321,40 @@ export const OrdersHeaderIcons = ({
 );
 
 /**
+ * The seller's real account state, stated plainly at the top of every console page: a shop under
+ * review, or one that is not live, cannot take orders — say so instead of letting the seller find
+ * out from an empty order list.
+ */
+function SellerStatusBanner() {
+  const { me } = useSellerMe();
+  const { activeStore } = useActiveStore();
+  const underReview =
+    me?.status === "PENDING_REVIEW" || activeStore?.approvalStatus === "PENDING_REVIEW";
+  const notLive = Boolean(activeStore) && !activeStore?.isLive;
+  if (!underReview && !notLive) return null;
+  return (
+    <div className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-[12px] leading-relaxed text-warning">
+      {underReview ? (
+        <>
+          <span className="font-bold">Account under review.</span> Your shop is saved, but customers
+          cannot see or order from it until Faazio approves it. You can keep building your menu and
+          stock in the meantime.
+        </>
+      ) : (
+        <>
+          <span className="font-bold">Shop not live.</span> Customers cannot find or order from your
+          shop right now.{" "}
+          <Link href="/seller/restaurant-status" className="font-semibold underline">
+            Turn it on in Shop status
+          </Link>
+          .
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The seller console chrome: RoleGate + push bridge + Figtree + desktop sidebar (≥ md) + a mobile
  * frame with a floating tab bar. Replaces the old width-1440 SellerShell for every /seller route.
  */
@@ -352,25 +391,25 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
       <div className="font-seller flex min-h-[100dvh] bg-background">
         <SellerDesktopShell />
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="relative mx-auto w-full flex-1 pb-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+1.5rem+env(safe-area-inset-bottom))] md:max-w-[1024px] md:pb-10">
+          {/* SellerPageFrame owns its own bottom clearance — don't stack the shell padding under it. */}
+          <main className="relative mx-auto w-full flex-1 pb-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+1.5rem+env(safe-area-inset-bottom))] md:max-w-[1024px] md:pb-10 has-[[data-seller-frame]]:pb-0! md:has-[[data-seller-frame]]:pb-0!">
             {session?.subRole === "VIEWER" ? (
               <div className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
                 Viewer access — you can browse the console but cannot make changes.
               </div>
             ) : null}
+            <SellerStatusBanner />
             {scopeSwitching ? (
               <div className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 animate-fade bg-info/70" />
             ) : null}
             {children}
           </main>
-          {pathname === "/seller/explore" ? null : (
-            <SellerBottomNav
-              mode={mode}
-              sector={activeStore?.sector}
-              onSwitch={() => go(mode === "orders" ? "hub" : "orders")}
-              className="md:hidden"
-            />
-          )}
+          <SellerBottomNav
+            mode={mode}
+            sector={activeStore?.sector}
+            onSwitch={() => go(mode === "orders" ? "hub" : "orders")}
+            className="md:hidden"
+          />
         </div>
       </div>
       {switching && <SwitchingOverlay to={switching} />}

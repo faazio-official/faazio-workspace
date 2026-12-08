@@ -14,6 +14,7 @@ import type { SduiBanner, SduiSection } from "@/data/types";
 import { resolveImage } from "@/lib/media/productImages";
 import { cn } from "@/lib/utils";
 import {
+  gridColumns,
   isAdPlane,
   isDataDriven,
   isHero,
@@ -135,9 +136,15 @@ function ProductRail({ products }: { products: CanvasProduct[] }) {
   );
 }
 
-function ProductGrid({ products }: { products: CanvasProduct[] }) {
+function ProductGrid({
+  products,
+  columns = 3,
+}: {
+  products: CanvasProduct[];
+  columns?: 2 | 3;
+}) {
   return (
-    <div className="grid grid-cols-3 gap-2">
+    <div className={cn("grid gap-2", columns === 2 ? "grid-cols-2" : "grid-cols-3")}>
       {products.map((product) => (
         <ProductCard key={product.id} product={product} />
       ))}
@@ -333,7 +340,7 @@ export function SectionPreview({
       <div>
         <ChipRail section={section} />
         {data.products.length > 0 ? (
-          <ProductGrid products={data.products} />
+          <ProductGrid columns={gridColumns(section)} products={data.products} />
         ) : (
           <EmptyRows source={data.source} />
         )}
@@ -345,7 +352,10 @@ export function SectionPreview({
     if (data.products.length === 0) return <EmptyRows source={data.source} />;
     // Audience grids wrap; every other data-driven rail scrolls horizontally like the app.
     return kind === "audienceGrid" ? (
-      <ProductGrid products={data.products.slice(0, 6)} />
+      <ProductGrid
+        columns={gridColumns(section)}
+        products={data.products.slice(0, section.limit ?? 6)}
+      />
     ) : (
       <ProductRail products={data.products} />
     );

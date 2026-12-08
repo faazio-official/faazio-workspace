@@ -46,6 +46,67 @@ func TestTicketsAndReturns(t *testing.T) {
 	}
 }
 
+func TestReturnApprovalMovesOrderToReturned(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	var orderID, userID, sellerID, prevStatus string
+	if err := pool.QueryRow(ctx, `
+		select o.order_id, o.user_id, coalesce(v.seller_id,''), o.status::text
+		  from checkout.orders o
+		  cross join lateral unnest(o.vendor_store_ids) as vid
+		  join directory.stores v on v.id = vid
+		 where o.status = 'Delivered'
+		 limit 1`).Scan(&orderID, &userID, &sellerID, &prevStatus); err != nil {
+		t.Skipf("no delivered order with a vendor seller: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `update checkout.orders set status = $1::order_status where order_id = $2`, prevStatus, orderID)
+	})
+
+	ret, err := repo.CreateReturn(ctx, Return{OrderID: orderID, UserID: userID, SellerID: sellerID, Reason: "Wrong item"})
+	if err != nil {
+		t.Fatalf("CreateReturn: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from checkout.returns where return_id=$1`, ret.ReturnID) })
+
+	scopeSeller, _, found, err := repo.ReturnScope(ctx, ret.ReturnID)
+	if err != nil || !found {
+		t.Fatalf("ReturnScope: found=%v err=%v", found, err)
+	}
+	if scopeSeller != sellerID {
+		t.Fatalf("ReturnScope seller = %q, want %q", scopeSeller, sellerID)
+	}
+
+	if approved, ok, err := repo.SetReturnStatus(ctx, ret.ReturnID, "APPROVED"); err != nil || !ok || approved.Status != "APPROVED" {
+		t.Fatalf("SetReturnStatus: ok=%v err=%v status=%q", ok, err, approved.Status)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `select status::text from checkout.orders where order_id=$1`, orderID).Scan(&status); err != nil {
+		t.Fatalf("read order status: %v", err)
+	}
+	if status != "RETURNED" {
+		t.Fatalf("order status = %q, want RETURNED after approval", status)
+	}
+
+	// A rejection must not touch the order status.
+	other, err := repo.CreateReturn(ctx, Return{OrderID: orderID, UserID: userID, SellerID: sellerID, Reason: "Second"})
+	if err != nil {
+		t.Fatalf("CreateReturn second: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from checkout.returns where return_id=$1`, other.ReturnID) })
+	if _, _, err := repo.SetReturnStatus(ctx, other.ReturnID, "REJECTED"); err != nil {
+		t.Fatalf("SetReturnStatus rejected: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `select status::text from checkout.orders where order_id=$1`, orderID).Scan(&status); err != nil {
+		t.Fatalf("read order status: %v", err)
+	}
+	if status != "RETURNED" {
+		t.Fatalf("rejection changed order status to %q", status)
+	}
+}
+
 func TestTicketsStateFilter(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)

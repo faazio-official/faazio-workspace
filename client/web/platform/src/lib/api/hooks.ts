@@ -909,6 +909,111 @@ export function useAnalyticsRanks(days = 30): api.AnalyticsRanks {
 }
 
 /**
+ * Store reviews for the signed-in seller (`GET /seller/reviews`). Returns rows plus a reload so a
+ * written reply refetches from Postgres instead of mutating a local copy.
+ */
+export function useSellerReviews(limit = 100): {
+  reviews: api.SellerReviewRow[];
+  loading: boolean;
+  reload: () => void;
+} {
+  const [reviews, setReviews] = useState<api.SellerReviewRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!remoteConfigured()) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .fetchSellerReviews(limit)
+      .then((rows) => {
+        if (!cancelled) setReviews(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setReviews([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [limit, tick]);
+  return { reviews, loading, reload: () => setTick((n) => n + 1) };
+}
+
+/** The seller's own support queue, read from `GET /support/tickets`. */
+export function useSellerSupportTickets(): {
+  tickets: api.SellerSupportTicket[];
+  loading: boolean;
+  reload: () => void;
+} {
+  const [tickets, setTickets] = useState<api.SellerSupportTicket[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!remoteConfigured()) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .fetchSellerSupportTickets()
+      .then((rows) => {
+        if (!cancelled) setTickets(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setTickets([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tick]);
+  return { tickets, loading, reload: () => setTick((n) => n + 1) };
+}
+
+/** Returns raised against this seller's orders, read from `GET /returns`. */
+export function useSellerReturns(): {
+  returns: api.SellerReturnRow[];
+  loading: boolean;
+  reload: () => void;
+} {
+  const [returns, setReturns] = useState<api.SellerReturnRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!remoteConfigured()) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .fetchSellerReturns()
+      .then((rows) => {
+        if (!cancelled) setReturns(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setReturns([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tick]);
+  return { returns, loading, reload: () => setTick((n) => n + 1) };
+}
+
+/**
  * Resolves the active vendor for the console: the persisted `activeStoreId` when it still exists among
  * the caller's vendors, else the first vendor. Returns the vendor plus a setter.
  *

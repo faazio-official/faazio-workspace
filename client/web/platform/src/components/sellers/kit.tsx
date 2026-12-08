@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, Languages, Menu as MenuIcon, Package, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
 import type { TamilWord } from "@/lib/transliterateLive";
@@ -60,11 +60,40 @@ export function Sheet({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  // Keep the footer reachable above the on-screen keyboard: visualViewport tells us how much of the
+  // window the keyboard covers (--kb). Body scroll locks while the sheet is open so the page behind
+  // cannot move under it.
+  useEffect(() => {
+    if (!open) return;
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    const update = () => {
+      const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      root.style.setProperty("--kb", `${Math.round(kb)}px`);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    update();
+    vv?.addEventListener("resize", update);
+    vv?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      vv?.removeEventListener("resize", update);
+      vv?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      document.body.style.overflow = prevOverflow;
+      root.style.removeProperty("--kb");
+    };
+  }, [open]);
+
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-center md:left-60">
+    <div
+      className="fixed inset-0 z-50 flex justify-center md:left-60"
+      style={{ paddingBottom: "var(--kb, 0px)" }}
+    >
       <div className="absolute inset-0 animate-fade bg-foreground/50" onClick={onClose} />
-      <div className="relative mt-auto flex max-h-[88dvh] w-full max-w-[430px] flex-col">
+      <div className="relative mt-auto flex max-h-[calc(88dvh-var(--kb,0px))] w-full max-w-[430px] flex-col">
         <button
           onClick={onClose}
           aria-label="Close"
@@ -76,7 +105,7 @@ export function Sheet({
           {title && <h3 className="px-5 pt-5 text-lg font-bold">{title}</h3>}
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">{children}</div>
           {footer && (
-            <div className="border-t border-border px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+            <div className="shrink-0 border-t border-border px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               {footer}
             </div>
           )}
@@ -117,23 +146,30 @@ export function PageHeader({
   sub,
   right,
   onBack,
+  back,
 }: {
   title: string;
-  sub?: string;
-  right?: ReactNode;
-  onBack?: () => void;
+  sub?: string | undefined;
+  right?: ReactNode | undefined;
+  onBack?: (() => void) | undefined;
+  /** false hides the back button (tab roots); default/true keeps it. */
+  back?: boolean | undefined;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <button
-        aria-label="Back"
-        onClick={onBack ?? (() => router.back())}
-        className="-ml-1 shrink-0 rounded-full p-1 hover:bg-muted"
-      >
-        <ArrowLeft className="h-5 w-5" />
-      </button>
+      {back === false ? (
+        <span className="w-7 shrink-0" aria-hidden />
+      ) : (
+        <button
+          aria-label="Back"
+          onClick={onBack ?? (() => router.back())}
+          className="-ml-1 shrink-0 rounded-full p-1 hover:bg-muted"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+      )}
       <div className="min-w-0 flex-1">
         {sub && (
           <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -410,6 +446,47 @@ export function TextField({
           error ? "border-brand" : "border-border",
         )}
       />
+      {error ? <span className="mt-1 block text-[11px] text-brand">{error}</span> : null}
+    </label>
+  );
+}
+
+export function SelectField({
+  label,
+  value,
+  onChange,
+  children,
+  disabled,
+  required,
+  error,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  children: ReactNode;
+  disabled?: boolean;
+  required?: boolean;
+  error?: string | null | undefined;
+}) {
+  return (
+    <label className="block py-2">
+      <span className="mb-1 block text-xs font-medium text-muted-foreground">
+        {label}
+        {required ? <span className="ml-0.5 text-brand">*</span> : null}
+      </span>
+      <select
+        value={value}
+        disabled={disabled}
+        required={required}
+        aria-invalid={error ? true : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        className={cn(
+          "w-full rounded-xl border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info disabled:opacity-50 md:text-sm",
+          error ? "border-brand" : "border-border",
+        )}
+      >
+        {children}
+      </select>
       {error ? <span className="mt-1 block text-[11px] text-brand">{error}</span> : null}
     </label>
   );

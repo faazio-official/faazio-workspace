@@ -331,3 +331,81 @@ func (r *Repo) UpsertRating(ctx context.Context, userID, userName, vendorID, app
 		"vr-"+userID+"-"+vendorID, vendorID, app, userID, userName, rating, comment, orderIDs)
 	return err
 }
+
+// SellerReview is one store review as the seller sees it: the public projection plus their reply
+// and the moderation flag. Seller reviews are scoped to the caller's stores, never another's.
+type SellerReview struct {
+	ID        string `json:"id"`
+	VendorID  string `json:"vendorId"`
+	StoreName string `json:"storeName"`
+	App       string `json:"app"`
+	UserName  string `json:"userName"`
+	Rating    int64  `json:"rating"`
+	Comment   string `json:"comment"`
+	Date      string `json:"date"`
+	CreatedAt string `json:"createdAt"`
+	Reply     string `json:"reply"`
+	RepliedAt string `json:"repliedAt,omitempty"`
+	Hidden    bool   `json:"hidden"`
+}
+
+// SellerReviews lists the store reviews for the caller's stores, newest first (0199).
+func (r *Repo) SellerReviews(ctx context.Context, sellerID string, limit int) ([]SellerReview, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("reviews: database not configured")
+	}
+	if limit <= 0 || limit > maxReviewLimit {
+		limit = maxReviewLimit
+	}
+	rows, err := r.pool.Query(ctx, `
+		select rv.id, rv.vendor_id, coalesce(s.name,''), rv.app::text, rv.user_name, rv.rating,
+		       rv.comment, rv.date_label, rv.created_at,
+		       coalesce(rv.seller_reply,''), rv.seller_reply_at, rv.hidden
+		  from reviews.vendor_reviews rv
+		  left join directory.stores s on s.id = rv.vendor_id
+		 where rv.vendor_id in (select id from directory.stores where seller_id = $1)
+		 order by rv.created_at desc
+		 limit $2`, sellerID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]SellerReview, 0, limit)
+	for rows.Next() {
+		var (
+			sr        SellerReview
+			createdAt time.Time
+			repliedAt *time.Time
+		)
+		if err := rows.Scan(&sr.ID, &sr.VendorID, &sr.StoreName, &sr.App, &sr.UserName, &sr.Rating,
+			&sr.Comment, &sr.Date, &createdAt, &sr.Reply, &repliedAt, &sr.Hidden); err != nil {
+			return nil, err
+		}
+		sr.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+		if repliedAt != nil {
+			sr.RepliedAt = repliedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, sr)
+	}
+	return out, rows.Err()
+}
+
+// SetSellerReply writes (or clears) the seller's reply to one of their store reviews. ok=false when
+// the review is not on any of the caller's stores.
+func (r *Repo) SetSellerReply(ctx context.Context, id, sellerID, reply string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("reviews: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update reviews.vendor_reviews rv
+		   set seller_reply = $3,
+		       seller_reply_at = case when $3 = '' then null else now() end,
+		       updated_at = now()
+		 where rv.id = $1
+		   and rv.vendor_id in (select id from directory.stores where seller_id = $2)`,
+		id, sellerID, reply)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}

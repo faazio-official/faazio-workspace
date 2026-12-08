@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { FileText, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import { PageHeader, Card, Sheet, EmptyState } from "@/components/sellers/kit";
+import { Card, Sheet, EmptyState } from "@/components/sellers/kit";
+import { SellerPageFrame } from "@/components/sellers/frame";
 import { formatDateTime, formatINR, parseRupeesToPaisa } from "@/lib/format";
 import {
   fetchPrescriptionImages,
@@ -134,8 +135,7 @@ function SellerPrescriptions() {
   if (activeStore && activeStore.sector !== "PHARMA") {
     return (
       <>
-        <PageHeader title="Prescriptions" sub="Operations" />
-        <div className="space-y-3 px-4 pt-3 pb-8">
+        <SellerPageFrame title="Prescriptions" sub="Operations" back>
           <EmptyState
             icon={<FileText className="h-12 w-12" strokeWidth={1.2} />}
             text="Prescriptions are routed only to your Pharmacy stores. Switch to a Pharmacy shop to review and fulfil them."
@@ -146,15 +146,13 @@ function SellerPrescriptions() {
           >
             View your stores →
           </Link>
-        </div>
+        </SellerPageFrame>
       </>
     );
   }
 
   return (
-    <>
-      <PageHeader title="Prescriptions" sub="Operations" />
-      <div className="space-y-3 px-4 pt-3 pb-8">
+      <SellerPageFrame title="Prescriptions" sub="Operations" back>
         {loading && rows.length === 0 ? (
           <div className="space-y-3">
             {[0, 1].map((i) => (
@@ -193,7 +191,6 @@ function SellerPrescriptions() {
             </Card>
           ))
         )}
-      </div>
 
       <Sheet
         open={selected !== null}
@@ -396,7 +393,7 @@ function SellerPrescriptions() {
           </div>
         ) : null}
       </Sheet>
-    </>
+    </SellerPageFrame>
   );
 }
 

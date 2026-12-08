@@ -72,8 +72,12 @@ func (h *Handler) Register(r chi.Router) {
 		// Inventory + pricing are first-class seller surfaces over the same catalog/stock row.
 		g.Get("/seller/inventory", h.sellerInventory)
 		g.Put("/seller/inventory/{productId}", h.setSellerInventory)
+		// PATCH aliases: the seller portal sends a partial stock write; both verbs reach the same
+		// handler so no toggle dead-ends on a 404/405.
+		g.Patch("/seller/inventory/{productId}", h.setSellerInventory)
 		// One switch for every option of a product (variant group): all packs in or out of stock.
 		g.Put("/seller/inventory/group/{groupID}", h.setGroupStock)
+		g.Patch("/seller/inventory/group/{groupID}", h.setGroupStock)
 		g.Get("/seller/pricing", h.sellerPricing)
 		g.Put("/seller/pricing/{productId}", h.setSellerPricing)
 		// Add-on catalogue + dish links (DRAFT → PENDING_REVIEW → ACTIVE moderation).

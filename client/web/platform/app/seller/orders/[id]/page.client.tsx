@@ -3,7 +3,6 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Printer } from "lucide-react";
 import { PageHeader, Card, EmptyState, Sheet, RadioRow, SectorBadge, FixedActionBar } from "@/components/sellers/kit";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { acceptOrder, advanceOrder, packOrder, rejectOrder } from "@/lib/api";
@@ -75,15 +74,6 @@ function OrderDetail() {
       <PageHeader
         title={`Order #${order.orderId}`}
         {...(FLOW.includes(order.status) ? {} : { sub: order.status })}
-        right={
-          <button
-            aria-label={sector === "FOOD" ? "Print KOT" : "Print"}
-            onClick={() => toast.success(sector === "FOOD" ? "KOT sent to printer" : "Sent to printer")}
-            className="rounded-full p-1.5 hover:bg-muted"
-          >
-            <Printer className="h-5 w-5" />
-          </button>
-        }
       />
       <div className="space-y-3 p-4 pb-36">
         <Card>

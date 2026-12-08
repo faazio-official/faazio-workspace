@@ -211,6 +211,7 @@ type BankAccount struct {
 	AccountNumberMasked string `json:"accountNumberMasked"`
 	IFSC                string `json:"ifsc"`
 	BeneficiaryName     string `json:"beneficiaryName"`
+	UPIID               string `json:"upiId"`
 }
 
 // VerificationLog is one manual PAN/GSTIN/FSSAI/passbook verification decision.
@@ -486,7 +487,7 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 // sellerSelect stays rollup-free for the INSERT/UPDATE ... RETURNING write paths, which cannot join.
 const sellerSelectWithVendors = `select ` + sellerColumnsOnS + vendorRollupColumns + ` from sellers.sellers s` + vendorRollup
 
-const bankColumns = `bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name`
+const bankColumns = `bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name, upi_id`
 
 // List returns sellers, newest first, optionally scoped.
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]Seller, error) {
@@ -2014,7 +2015,7 @@ func (r *Repo) BankAccount(ctx context.Context, sellerID string) (BankAccount, b
 	var b BankAccount
 	err := r.pool.QueryRow(ctx, `
 		select `+bankColumns+` from sellers.bank_accounts where seller_id = $1`, sellerID).
-		Scan(&b.BankAccountID, &b.SellerID, &b.BankName, &b.AccountNumberMasked, &b.IFSC, &b.BeneficiaryName)
+		Scan(&b.BankAccountID, &b.SellerID, &b.BankName, &b.AccountNumberMasked, &b.IFSC, &b.BeneficiaryName, &b.UPIID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return BankAccount{}, false, nil
@@ -2036,16 +2037,17 @@ func upsertBank(ctx context.Context, q execQuerier, b BankAccount) (BankAccount,
 	b.BankAccountID = "bank-" + shortID()
 	err := q.QueryRow(ctx, `
 		insert into sellers.bank_accounts
-		  (bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name)
-		values ($1,$2,$3,$4,$5,$6)
+		  (bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name, upi_id)
+		values ($1,$2,$3,$4,$5,$6,$7)
 		on conflict (seller_id) do update
 		  set bank_name = excluded.bank_name,
 		      account_number_masked = excluded.account_number_masked,
 		      ifsc = excluded.ifsc,
-		      beneficiary_name = excluded.beneficiary_name
+		      beneficiary_name = excluded.beneficiary_name,
+		      upi_id = excluded.upi_id
 		returning `+bankColumns,
-		b.BankAccountID, b.SellerID, b.BankName, b.AccountNumberMasked, b.IFSC, b.BeneficiaryName).
-		Scan(&b.BankAccountID, &b.SellerID, &b.BankName, &b.AccountNumberMasked, &b.IFSC, &b.BeneficiaryName)
+		b.BankAccountID, b.SellerID, b.BankName, b.AccountNumberMasked, b.IFSC, b.BeneficiaryName, b.UPIID).
+		Scan(&b.BankAccountID, &b.SellerID, &b.BankName, &b.AccountNumberMasked, &b.IFSC, &b.BeneficiaryName, &b.UPIID)
 	if err != nil {
 		return BankAccount{}, err
 	}

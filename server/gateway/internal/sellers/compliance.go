@@ -58,6 +58,7 @@ var (
 	panPattern   = regexp.MustCompile(`^[A-Z]{5}[0-9]{4}[A-Z]$`)
 	ifscPattern  = regexp.MustCompile(`^[A-Z]{4}0[A-Z0-9]{6}$`)
 	fssaiPattern = regexp.MustCompile(`^[0-9]{14}$`)
+	upiPattern   = regexp.MustCompile(`^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$`)
 )
 
 const gstinAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -65,6 +66,11 @@ const gstinAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 // isIFSC reports whether s is a valid 11-character IFSC (4 letters, 0, then 6 alphanumerics).
 func isIFSC(s string) bool {
 	return ifscPattern.MatchString(strings.ToUpper(strings.TrimSpace(s)))
+}
+
+// isUPI reports whether s is a UPI VPA (name@bank) rather than a phone number or account.
+func isUPI(s string) bool {
+	return upiPattern.MatchString(strings.TrimSpace(s))
 }
 
 func (FormatComplianceValidator) Validate(_ context.Context, in ComplianceInput) ComplianceReport {

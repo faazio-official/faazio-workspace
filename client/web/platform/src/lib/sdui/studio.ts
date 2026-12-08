@@ -234,6 +234,17 @@ export function isAdPlane(section: Pick<SduiSection, "id" | "kind">): boolean {
   return kind === "adShelves" || kind === "adRail";
 }
 
+/** true when the widget paints image-only posters: no title copy, accent or see-all CTA. */
+export function isImageOnly(section: Pick<SduiSection, "id" | "kind">): boolean {
+  const kind = kindOf(section);
+  return kind === "heroCarousel" || kind === "promoPair";
+}
+
+/** The authored grid width: the canvas and the inspector both draw this many columns. */
+export function gridColumns(section: SduiSection): 2 | 3 {
+  return numberPreset(section, "columns", 3) === 2 ? 2 : 3;
+}
+
 export function presetOf(section: SduiSection): Record<string, unknown> {
   return (section.preset as Record<string, unknown> | undefined) ?? {};
 }
@@ -367,17 +378,23 @@ export function appendForScreen(sections: SduiSection[], section: SduiSection): 
 }
 
 export const DATA_SOURCE_MODES = [
-  { key: "auto", label: "Auto by sub-category", hint: "Live rows from the picked taxonomy leaves." },
+  { key: "auto", label: "Auto-Fill", hint: "Live rows from the picked taxonomy leaves." },
+  {
+    key: "pinned_auto",
+    label: "Pinned + Auto-Fill",
+    hint: "Your pins first, then live rows until the cap.",
+  },
   { key: "discounted", label: "Auto Discounted", hint: "Live rows with an active markdown." },
   { key: "newest", label: "Auto Newest", hint: "Newest approved rows in the shopper's district." },
-  { key: "pinned", label: "Pinned Products", hint: "Exactly the ids you pin, in this order." },
+  { key: "pinned", label: "Curated Pins", hint: "Exactly the ids you pin, in this order." },
 ] as const;
 
 export type DataSourceMode = (typeof DATA_SOURCE_MODES)[number]["key"];
 
 /** The mode is stored as the contract's `fillMode` plus `sort`, so the gateway applies it as-is. */
 export function modeOf(section: SduiSection): DataSourceMode {
-  if (section.fillMode === "pinned" || section.fillMode === "pinned_auto") return "pinned";
+  if (section.fillMode === "pinned_auto") return "pinned_auto";
+  if (section.fillMode === "pinned") return "pinned";
   if (section.sort === "discount") return "discounted";
   if (section.sort === "newest") return "newest";
   return "auto";
@@ -387,6 +404,8 @@ export function withMode(section: SduiSection, mode: DataSourceMode): Partial<Sd
   switch (mode) {
     case "pinned":
       return { fillMode: "pinned", taxonomyCategoryIds: [], sort: undefined };
+    case "pinned_auto":
+      return { fillMode: "pinned_auto", taxonomyCategoryIds: [], sort: undefined };
     case "discounted":
       return { fillMode: "auto", taxonomyCategoryIds: [], sort: "discount" };
     case "newest":

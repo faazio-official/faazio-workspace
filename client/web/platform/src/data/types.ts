@@ -187,6 +187,8 @@ export interface BankAccount {
   accountNumberMasked: string;
   ifsc: string;
   beneficiaryName: string;
+  /** Optional UPI VPA the seller can also be settled on; empty means bank-only. */
+  upiId?: string | undefined;
 }
 
 /** Upsert input for `PUT /sellers/{id}/bank-account`. The gateway stores only the masked tail;
@@ -196,6 +198,8 @@ export interface BankAccountInput {
   accountNumber: string;
   ifsc: string;
   beneficiaryName: string;
+  /** Optional UPI VPA (name@bank); validated server-side. */
+  upiId?: string | undefined;
 }
 
 /** Editable business-profile fields on `sellers.sellers`. KYC-bearing fields re-enter admin review. */

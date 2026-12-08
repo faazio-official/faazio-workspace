@@ -2,12 +2,18 @@
 
 **App / route:** portal `/admin/super/sdui` (`app/admin/super/sdui/page.client.tsx`)
 **Status:** Shipped — the 3-pane SDUI Studio: a section palette (left, each widget drawn as a neutral
-wireframe thumbnail of its real shape), a 375 px phone canvas (centre) that live-compiles the unsaved
+wireframe thumbnail of its real shape; the card of the widget kind selected on the canvas keeps a
+primary ring and a `Selected` badge), a 375 px phone canvas (centre) that live-compiles the unsaved
 draft against the live catalog (`POST /admin/sdui/preview`, debounced 600 ms) so `auto` rails show
-their real resolved rows, with reorder ↑↓, hide, duplicate, delete, select, and the locked-preset inspector (right:
+their real resolved rows, with reorder ↑↓, hide, duplicate, delete, select, and the inspector (right:
 English + Tamil titles, see-all CTA, sort, IST dayparting, district scope, products & fill mode,
-taxonomy-category auto-fill, rail limit, 7:2 poster + per-slide route/coupon/window, Discover chips,
-store pins, `hideWhenEmpty`). A district selector scopes the document. **Header & tiles** opens the
+taxonomy-category auto-fill, rail limit, typed preset knobs — grid **Columns** 2/3 and nearby
+**Radius (km)** —, 7:2 poster + per-slide route/coupon/window, Discover chips, searchable store pins
+with reordering, `hideWhenEmpty`, and a collapsed **Advanced / Developer JSON** block). Hero and
+promo-pair sections paint image-only posters, so their inspector hides title, subtitle, accent and
+the see-all CTA. The district picker collapses to a summary pill bar (`All districts` or the picked
+names + **Edit districts**) so it never dominates the pane. A district selector scopes the
+document. **Header & tiles** opens the
 widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
 Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
 Live** always writes the section plane and then the widget plane (every hero slide plus the header),
@@ -31,7 +37,11 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
 2. **Copy & CTA** per section: **Title (English)** / **Title (Tamil)** (`titleTa`, preferred by a
    `ta` shopper), a **See all** label + `faazio://` route (empty renders no CTA) and a **Sort**
    (`Newest` / `Highest discount` / `Top rated` / `Price low–high`) that reorders the resolved rows
-   before the rail limit.
+   before the rail limit. Image-only widgets (`heroCarousel`, `promoPair`) hide this copy block and
+   the see-all CTA entirely, because their headers carry no text. An `audienceGrid` gets a
+   **Columns** toggle (2 / 3, written to `preset.columns`) and a `geoRail` a **Radius (km)** input
+   (1–100, default 25, written to `preset.radiusKm` with `preset.liveGeo: true`); the canvas draws
+   the same column count and item count the app will.
 3. **Schedule & scope**: a section **Active from / to** IST dayparting window (outside it the section
    is omitted) and **District scope** (empty = every district). Hero slides get their own headline,
    poster, tap route, coupon code and window; a slide outside its window is dropped.
@@ -41,11 +51,18 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
      are no longer ACTIVE, so nothing is silently dropped.
    - The **Or paste ids** field stays for bulk id entry and round-trips the same array.
    - **Fill mode** decides what the rail renders: `Pinned only` = exactly the picked ids;
-     `Pinned + auto` (default) = the picked ids first, then the district's newest approved rows of
-     that rail's family; `Auto` = newest approved rows only, pins ignored.
+     `Pinned + Auto-Fill` (default) = the picked ids first, then the district's newest approved rows
+     of that rail's family; `Auto-Fill` = newest approved rows only, pins ignored; `Auto Discounted`
+     = the discounted pool only (`mrp` above `price`), which the gateway selects by the section's
+     `sort: "discount"` even when no id-keyed recipe exists.
+   - A **storeRail** replaces the old "N store ids pinned" text with a searchable **Store Picker**:
+     pick from the portal's store registry, then order the pins with ↑↓ (the rail draws that order).
    - **Limit** caps the rail (1–30, default 12). The cap is the section's row count whatever the
      fill mode: the gateway trims pinned rows too, and the app applies the same bound when it draws
      them, so the Studio and the shopper see one number.
+   - The raw section JSON lives under a collapsed **Advanced / Developer JSON** disclosure at the
+     bottom of the inspector, and district targeting collapses to a pill summary with an
+     **Edit districts** disclosure.
 5. **Campaigns** keep their own store/product id lists and start/end window.
 6. **Header & tiles** → `GET /sdui/layout?vertical=<screen>&district=<code>` reads the published
    widget plane; saving writes the theme back onto the same widget document and keeps every live

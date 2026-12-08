@@ -14,14 +14,14 @@ import {
   type SellerPickupOtp,
 } from "@/lib/api";
 import { useOrders, useSellerScope } from "@/lib/api/hooks";
-import { useSellerUi } from "@/lib/sellerUi";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { orderStatusLabel } from "@/lib/sector";
 import type { OrderRecord, OrderStatus } from "@/data/types";
 
-type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED";
+type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED" | "RETURNS";
 
-const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED"];
+const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED", "RETURNS"];
 
 /**
  * Accept is NEW → ACCEPTED; the seller then packs (ACCEPTED → PACKED), which dispatches a rider.
@@ -49,6 +49,7 @@ const TAB_STATUSES: Record<TabKey, OrderStatus[]> = {
   PACKED: ["ACCEPTED", "PACKED"],
   SHIPPED: ["SHIPPED"],
   DELIVERED: ["DELIVERED"],
+  RETURNS: ["RETURNED"],
 };
 
 /** Reject reasons conditioned on the active shop's sector — no kitchen excuses on a Mart/Pharmacy. */
@@ -64,11 +65,15 @@ function slaLeft(iso: string): string {
 
 function OrderCard({
   o,
+  busy,
   onReject,
+  onAdvance,
   onShowOtp,
 }: {
   o: OrderRecord;
+  busy: boolean;
   onReject: () => void;
+  onAdvance: () => void;
   onShowOtp: () => void;
 }) {
   const next = NEXT[o.status];
@@ -112,18 +117,17 @@ function OrderCard({
             <div className="flex items-center gap-2">
               <button
                 onClick={onReject}
-                className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold"
+                disabled={busy}
+                className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
               >
                 Reject
               </button>
               <button
-                onClick={() => {
-                  acceptOrder(o.orderId);
-                  toast.success(`#${o.orderId} accepted`);
-                }}
-                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background"
+                onClick={onAdvance}
+                disabled={busy}
+                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
               >
-                Accept
+                {busy ? "Saving…" : "Accept"}
               </button>
             </div>
           ) : next ? (
@@ -137,14 +141,11 @@ function OrderCard({
                 </button>
               ) : null}
               <button
-                onClick={() => {
-                  if (o.status === "ACCEPTED") packOrder(o.orderId);
-                  else advanceOrder(o.orderId, next.to);
-                  toast.success(`#${o.orderId} → ${next.label}`);
-                }}
-                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background"
+                onClick={onAdvance}
+                disabled={busy}
+                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
               >
-                {next.label}
+                {busy ? "Saving…" : next.label}
               </button>
             </div>
           ) : null}
@@ -157,7 +158,7 @@ function OrderCard({
 function SellerOrders() {
   const { sellerId, storeId, activeStore } = useSellerScope();
   const sector = activeStore?.sector;
-  const online = useSellerUi((s) => s.online);
+  const online = activeStore ? activeStore.manualClosed !== true : true;
   const orders = useOrders({ sellerId, storeId });
   const [tab, setTab] = useState<TabKey>("NEW");
   const [search, setSearch] = useState(false);
@@ -198,6 +199,27 @@ function SellerOrders() {
     setOtpError(null);
   };
 
+  // Every status write is awaited: the toast (and the card's new status) only appear once the
+  // gateway has committed the row, so a failed write rolls the optimistic card back and says so.
+  const advance = useSellerMutation(
+    (order: OrderRecord) => {
+      if (order.status === "NEW") return acceptOrder(order.orderId);
+      if (order.status === "ACCEPTED") return packOrder(order.orderId);
+      const target = NEXT[order.status];
+      if (!target) return Promise.resolve();
+      return advanceOrder(order.orderId, target.to);
+    },
+    { success: "Order updated", errorTitle: "Could not update the order" },
+  );
+  const reject = useSellerMutation(
+    (order: OrderRecord, why: string) => rejectOrder(order.orderId, why),
+    {
+      success: "Order rejected — the customer is refunded",
+      errorTitle: "Could not reject the order",
+      onSuccess: () => setRejecting(null),
+    },
+  );
+
   // The active shop can change under this page (StoreSwitcher in the header); reset the selected
   // reject reason when the sector's reason list changes so a food excuse never leaks to a Mart order.
   useEffect(() => {
@@ -206,9 +228,10 @@ function SellerOrders() {
 
   const sorted = [...orders].sort((a, b) => b.placedAt.localeCompare(a.placedAt));
   const list = sorted.filter((o) => TAB_STATUSES[tab].includes(o.status));
-  const closed = sorted.filter((o) => o.status === "CANCELLED" || o.status === "RETURNED");
+  // Returned orders get their own tab, so the closed strip is cancellations only.
+  const closed = sorted.filter((o) => o.status === "CANCELLED");
   const tabs = TAB_KEYS.map((key) => {
-    const label = orderStatusLabel(key, sector);
+    const label = key === "RETURNS" ? "Returns & RTO" : orderStatusLabel(key, sector);
     const count = orders.filter((o) => TAB_STATUSES[key].includes(o.status)).length;
     return count > 0 ? { key, label, count } : { key, label };
   });
@@ -259,7 +282,9 @@ function SellerOrders() {
               <OrderCard
                 key={o.orderId}
                 o={o}
+                busy={advance.pending}
                 onReject={() => setRejecting(o)}
+                onAdvance={() => void advance.run(o)}
                 onShowOtp={() => void openPickupOtp(o)}
               />
             ))}
@@ -403,15 +428,14 @@ function SellerOrders() {
               Back
             </button>
             <button
-              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
+              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
+              disabled={reject.pending}
               onClick={() => {
                 if (!rejecting) return;
-                rejectOrder(rejecting.orderId, reason);
-                toast.success(`#${rejecting.orderId} rejected — customer refunded`);
-                setRejecting(null);
+                void reject.run(rejecting, reason);
               }}
             >
-              Reject order
+              {reject.pending ? "Rejecting…" : "Reject order"}
             </button>
           </div>
         }

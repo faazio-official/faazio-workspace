@@ -1,6 +1,6 @@
 # Seller web portal — domain index
 
-**Status:** Partial (real hydration loading; local-only/toast-only surfaces remain)
+**Status:** Partial (real hydration loading; ~15 pages still on pre-frame shells)
 **App:** `client/web/platform` (Next.js App Router)
 **Routes:** `/seller/*` (seller console), `/admin/district/*`, `/admin/super/*`
 **Trigger:** Browser login at `/login`, or the seller app WebView.
@@ -19,6 +19,8 @@
 | Shop page ads (`STORE_TOP`) — **RETIRED** (banners are super-admin SDUI now) | [shop-page-ads.md](./shop-page-ads.md) |
 | Super admin banner authoring (one poster per surface: Home / Mart / Food / Pharma) | [banners.md](./banners.md) |
 | Seller notifications inbox | [notifications.md](./notifications.md) |
+| Seller shop status (open/closed, reason) + rush mode | [seller-status.md](./seller-status.md) |
+| Seller reviews + complaints + reply | [reviews.md](./reviews.md) |
 | Super Admin stale-order alerts + manual immediate allocation (bell, chime, ack; `immediate` allocation) | [super-admin-order-alerts.md](./super-admin-order-alerts.md) |
 | Seller settings (profile, bank, notifications, sub-users, security) | [settings.md](./settings.md) |
 | Seller ledger + product visits + payout cycle + per-store customer visibility (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |
@@ -44,7 +46,7 @@
 
 | Group | Routes |
 |---|---|
-| Seller console | `/seller` → `/seller/orders`, `hub`, `products`, `products/new`, `products/[id]/edit`, `inventory`, `menus`, `pricing`, `orders`, `orders/[id]`, `order-history`, `returns`, `prescriptions`, `payments`, `promotions`, `offers`, `ads`, `analytics`, `stores`, `fee-change-request`, `fee-history`, `reviews`, `settings`, `support`, `notifications`, `onboarding`, `outlet-info`, `restaurant-status`, `rush-hour`, `explore` |
+| Seller console | `/seller` → `/seller/orders`, `products`, `products/new`, `products/[id]/edit`, `inventory`, `menus`, `pricing`, `orders`, `orders/[id]`, `order-history`, `returns`, `prescriptions`, `payments`, `offers`, `promotions` (→ offers), `ads`, `analytics`, `stores`, `fee-change-request`, `fee-history`, `reviews`, `settings`, `support`, `notifications`, `onboarding`, `outlet-info`, `restaurant-status`, `rush-hour`, `explore` |
 | District admin | `/admin/district` + analytics, addons/queue, audit, blood, content, coupons, customers, delivery-boys, delivery/manual-allocation, delivery/payouts, fee-change-requests, festival, orders, pricing-audit, products, products/queue, sellers, sellers/[id], settings, support |
 | Super admin | `/admin/super` + ads, analytics, app-config, audit, categories, food-master, coupons, coverage, credentials, delivery-boys, delivery/manual-allocation, delivery/payouts, district-admins, districts, districts/[code], fee-change-requests, festival, gst-rates, orders, orders/[id], payouts, products, rewards, sdui, sellers, settings, users |
 
@@ -53,7 +55,7 @@
 - `usePortalStore` (client store) + HttpOnly cookies (tokens never exposed to JS).
 - `src/lib/portal/auth.ts` — login/restore/refresh/logout/password/email.
 - `src/lib/portal/server.ts` — cookie contract and refresh singleflight.
-- `src/lib/api/*` hooks + `src/lib/sellerUi.ts` (client-only seller UI state).
+- `src/lib/api/*` hooks (all seller state is server-backed; there is no client-only seller store).
 
 ## Data path
 
@@ -75,9 +77,10 @@
 
 ## Known gaps
 
-- Local-only support/rush-hour/restaurant-status, toast-only admin actions, manual invite-link
-  delivery (no email provider), `lowStock`/`campaigns` having no event producer yet, and
-  district-admin vertical-scope flags stored but not yet enforced by gateway authorization. See
+- Support tickets, shop status, rush mode, review replies and order fulfilment are gateway writes.
+  Remaining gaps: toast-only admin actions, manual invite-link delivery (no email provider),
+  `lowStock`/`campaigns` having no event producer yet, and district-admin vertical-scope flags
+  stored but not yet enforced by gateway authorization. See
   [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 
 ## Linked docs

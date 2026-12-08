@@ -79,6 +79,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/seller/stores/{id}", h.updateStore)
 		g.Put("/seller/stores/{id}/fee", h.setStoreFee)
 		g.Put("/seller/stores/{id}/live", h.setStoreLive)
+		// Seller-controlled manual open/close + rush window (0199). Closing here closes the shop
+		// everywhere: directory cards, cart and checkout all read the same flag.
+		g.Put("/seller/stores/{id}/availability", h.setStoreAvailability)
 		g.Put("/seller/stores/{id}/cover", h.setStoreCover)
 		g.Get("/seller/menus", h.sellerMenus)
 		g.Post("/seller/menus", h.upsertMenu)
@@ -862,6 +865,74 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, store)
 }
 
+// setStoreAvailability flips the seller's manual open/close switch and (re)starts or clears a rush
+// window (0199). It is the write behind the portal's Open/Closed and Rush hour controls; every
+// read path (directory cards, cart, checkout) honours the same columns.
+func (h *Handler) setStoreAvailability(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var body struct {
+		ManualClosed *bool   `json:"manualClosed"`
+		Reason       *string `json:"reason"`
+		RushMinutes  *int    `json:"rushMinutes"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.ManualClosed == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "`manualClosed` boolean is required")
+		return
+	}
+	if body.RushMinutes != nil && (*body.RushMinutes < -1 || *body.RushMinutes > 24*60) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "rushMinutes must be between -1 and 1440")
+		return
+	}
+	reason := ""
+	if body.Reason != nil {
+		reason = strings.TrimSpace(*body.Reason)
+	}
+	if len(reason) > 500 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "reason must be 500 characters or fewer")
+		return
+	}
+	rushMinutes := -1
+	if body.RushMinutes != nil {
+		rushMinutes = *body.RushMinutes
+	}
+	sellerID, district, scopeOK := managementScope(r)
+	if !scopeOK {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no store scope on this account")
+		return
+	}
+	// Vertical scope (0130) is checked against the stored row before the write.
+	if app, found, appErr := h.repo.StoreApp(r.Context(), id, sellerID, district); appErr != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	} else if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	} else if !auth.CanAccessVertical(r.Context(), app) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	store, ok, err := h.repo.SetStoreAvailability(r.Context(), id, sellerID, district, *body.ManualClosed, reason, rushMinutes)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	// Same invalidation as the live switch: the per-id projection, the geo tiles around the store
+	// and the anon product page all render open/closed state.
+	h.cache.Del(r.Context(), cache.Store(id))
+	h.flushGeo(r.Context(), store.Latitude, store.Longitude)
+	h.cache.Del(r.Context(), cache.StoreProducts(id))
+	action := "STORE_OPENED"
+	if store.ManualClosed {
+		action = "STORE_CLOSED"
+	}
+	h.log(r, "directory.stores", action, id)
+	httpx.JSON(w, http.StatusOK, store)
+}
+
 // setStoreCover links a confirmed PUBLIC media asset (by id or object key) as the store cover, or
 // clears it when neither is supplied, scoped to the owning seller unless admin.
 func (h *Handler) setStoreCover(w http.ResponseWriter, r *http.Request) {
@@ -999,7 +1070,7 @@ type menuRequest struct {
 	// AttributeOptionIDs are the optional facet tags applied to the dish. Nil leaves an existing
 	// dish's tags unchanged; an explicit list (including []) replaces them.
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
-	InStock *bool `json:"inStock"`
+	InStock            *bool    `json:"inStock"`
 	// AvailabilitySlots are the dish's IST selling windows (0195). Nil leaves them unchanged; an
 	// empty list inherits the venue's open/close window. Never resets the dish's review status.
 	AvailabilitySlots *[]storehours.TimeSlot `json:"availabilitySlots"`

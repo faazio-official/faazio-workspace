@@ -19,7 +19,8 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { PageHeader, EmptyState } from "@/components/sellers/kit";
+import { EmptyState } from "@/components/sellers/kit";
+import { SellerPageFrame } from "@/components/sellers/frame";
 import { useNotifications } from "@/lib/api/hooks";
 import { cn } from "@/lib/utils";
 
@@ -106,23 +107,22 @@ function Notifications() {
   }, [reload]);
 
   return (
-    <div className="space-y-3 px-4 pt-3 pb-6">
-      <PageHeader
-        title="Notifications"
-        sub={unread > 0 ? `${unread} unread` : "All caught up"}
-        right={
-          <button
-            type="button"
-            onClick={markAllRead}
-            disabled={unread === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card"
-          >
-            <CheckCheck className="size-3.5" aria-hidden />
-            Mark all read
-          </button>
-        }
-      />
-
+    <SellerPageFrame
+      title="Notifications"
+      sub={unread > 0 ? `${unread} unread` : "All caught up"}
+      back
+      right={
+        <button
+          type="button"
+          onClick={markAllRead}
+          disabled={unread === 0}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card"
+        >
+          <CheckCheck className="size-3.5" aria-hidden />
+          Mark all read
+        </button>
+      }
+    >
       {loading && items.length === 0 ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card" aria-busy="true">
           {[0, 1, 2, 3].map((i) => (
@@ -222,7 +222,7 @@ function Notifications() {
           })}
         </ul>
       )}
-    </div>
+    </SellerPageFrame>
   );
 }
 

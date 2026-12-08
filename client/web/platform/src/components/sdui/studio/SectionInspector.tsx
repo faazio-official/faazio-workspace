@@ -29,19 +29,22 @@ import {
   type DataSourceMode,
   KIND_LABELS,
   SORT_MODES,
-  geometryLabel,
+  gridColumns,
   isAdPlane,
   isDataDriven,
   isHero,
+  isImageOnly,
   isStoreRail,
   kindOf,
   modeOf,
+  numberPreset,
   presetOf,
   withMode,
 } from "@/lib/sdui/studio";
 import { PosterCropper } from "@/components/sdui/PosterCropper";
 import { resolveImage } from "@/lib/media/productImages";
 import { ProductPicker, type ProductPickerOption } from "@/components/patterns/ProductPicker";
+import { StorePicker, type StorePickerOption } from "@/components/sdui/studio/StorePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,6 +70,7 @@ interface Props {
   section: SduiSection | null;
   leaves: CategoryRow[];
   productOptions: ProductPickerOption[];
+  storeOptions: StorePickerOption[];
   districts: DistrictOption[];
   onPatch: (patch: Partial<SduiSection>) => void;
   onRemoveLeaf: (leafId: string) => void;
@@ -104,6 +108,7 @@ export function SectionInspector({
   section,
   leaves,
   productOptions,
+  storeOptions,
   districts,
   onPatch,
   onRemoveLeaf,
@@ -223,6 +228,9 @@ export function SectionInspector({
   const hero = isHero(section);
   const storeRail = isStoreRail(section);
   const adPlane = isAdPlane(section);
+  const imageOnly = isImageOnly(section);
+  const columns = gridColumns(section);
+  const radiusKm = numberPreset(section, "radiusKm", 25);
   const query = leafQuery.trim().toLowerCase();
   const leafOptions = leaves
     .filter((row) => !pickedLeaves.includes(row.id))
@@ -235,6 +243,8 @@ export function SectionInspector({
     )
     .slice(0, 80);
   const pickedDistricts = section.districtIds ?? [];
+  const districtLabel = (code: string) =>
+    districts.find((row) => row.code === code)?.name ?? code;
 
   const toggleDistrict = (code: string) => {
     const next = pickedDistricts.includes(code)
@@ -284,14 +294,76 @@ export function SectionInspector({
           {kind ? KIND_LABELS[kind] : "Legacy section"}
         </p>
         <p className="truncate font-mono text-xs text-muted-foreground">{section.id}</p>
-        <p className="mt-1 text-xs text-muted-foreground">{geometryLabel(section)}</p>
       </div>
 
       <ScrollArea className="flex-1">
         <div className="space-y-5 p-4">
-          {/* Copy — every widget kind owns a headline, a Tamil headline and an accent. */}
-          <div className="space-y-2">
-            <Label htmlFor="studio-title">Title (English)</Label>
+          {/* Preset geometry the app actually reads: grid width, and the nearby radius. */}
+          {kind === "audienceGrid" || kind === "geoRail" ? (
+            <div className="space-y-2 rounded-md border p-3">
+              <Label>Preset geometry</Label>
+              {kind === "audienceGrid" ? (
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+                  role="group"
+                  aria-label="Grid columns"
+                >
+                  {([2, 3] as const).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-pressed={columns === count}
+                      className={cn(
+                        "rounded px-2 py-1 text-xs font-medium transition",
+                        columns === count
+                          ? "bg-background shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                      onClick={() =>
+                        onPatch({ preset: { ...presetOf(section), columns: count } })
+                      }
+                    >
+                      {count} Columns
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="studio-radius">Radius (km)</Label>
+                    <p className="text-xs text-muted-foreground">
+                      The rail keeps stores within this distance of the shopper.
+                    </p>
+                  </div>
+                  <Input
+                    id="studio-radius"
+                    type="number"
+                    min={1}
+                    max={100}
+                    className="w-20"
+                    value={radiusKm}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      if (!Number.isFinite(next) || next <= 0) return;
+                      onPatch({
+                        preset: {
+                          ...presetOf(section),
+                          radiusKm: Math.min(100, Math.round(next)),
+                          liveGeo: true,
+                        },
+                      });
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* Copy — hidden on image-only posters (hero, promo pair), which paint art alone. */}
+          {imageOnly ? null : (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="studio-title">Title (English)</Label>
             <Input
               id="studio-title"
               value={section.title}
@@ -351,6 +423,8 @@ export function SectionInspector({
               </div>
             </div>
           </div>
+            </>
+          )}
 
           {/* Hero carousel — one slide per banner, each with its own art, tap target and schedule. */}
           {hero ? (
@@ -601,18 +675,29 @@ export function SectionInspector({
                 </div>
               ) : null}
 
-              {mode === "pinned" ? (
+              {mode === "pinned" || mode === "pinned_auto" ? (
                 <div className="space-y-2">
-                  <Label>{storeRail ? "Pinned stores" : "Pinned products"}</Label>
+                  <Label>
+                    {storeRail
+                      ? "Pinned stores"
+                      : mode === "pinned_auto"
+                        ? "Pinned first, then auto-fill"
+                        : "Pinned products"}
+                  </Label>
                   {storeRail ? (
-                    <p className="text-xs text-muted-foreground">
-                      {section.storeIds?.length ?? 0} store ids pinned, in this order.
-                    </p>
+                    <StorePicker
+                      options={storeOptions}
+                      value={section.storeIds ?? []}
+                      onChange={(ids) => onPatch({ storeIds: ids })}
+                      ariaLabel="Pinned stores"
+                    />
                   ) : (
                     <>
                       <p className="text-xs text-muted-foreground">
                         {section.productIds.length === 0
-                          ? "No ids pinned — this section will publish empty and collapse."
+                          ? mode === "pinned_auto"
+                            ? "No pins yet — the rail fills entirely from live rows."
+                            : "No ids pinned — this section will publish empty and collapse."
                           : `${section.productIds.length} ids pinned, in this order.`}
                       </p>
                       <ProductPicker
@@ -917,42 +1002,68 @@ export function SectionInspector({
             </p>
           </div>
 
-          <div className="space-y-2 rounded-md border p-3">
-            <div className="flex items-center justify-between">
-              <Label>District targeting</Label>
-              <span className="text-xs text-muted-foreground">
-                {pickedDistricts.length === 0 ? "All districts" : `${pickedDistricts.length} picked`}
+          <details className="group rounded-md border">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2">
+              <span className="text-xs font-semibold">District targeting</span>
+              {pickedDistricts.length === 0 ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                  All districts
+                </span>
+              ) : (
+                <>
+                  {pickedDistricts.slice(0, 3).map((code) => (
+                    <span
+                      key={code}
+                      className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+                    >
+                      {districtLabel(code)}
+                    </span>
+                  ))}
+                  {pickedDistricts.length > 3 ? (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                      +{pickedDistricts.length - 3}
+                    </span>
+                  ) : null}
+                </>
+              )}
+              <span className="ml-auto text-[11px] font-medium text-primary group-open:hidden">
+                Edit districts
               </span>
+              <span className="ml-auto hidden text-[11px] text-muted-foreground group-open:inline">
+                Done
+              </span>
+            </summary>
+            <div className="space-y-2 border-t p-3">
+              <Input
+                placeholder="Search districts"
+                value={districtQuery}
+                onChange={(event) => setDistrictQuery(event.target.value)}
+              />
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-1">
+                {districtOptions.length === 0 ? (
+                  <p className="p-2 text-xs text-muted-foreground">No districts match.</p>
+                ) : null}
+                {districtOptions.map((row) => (
+                  <label
+                    key={row.code}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted"
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-3 w-3"
+                      checked={pickedDistricts.includes(row.code)}
+                      onChange={() => toggleDistrict(row.code)}
+                    />
+                    <span className="truncate">{row.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Empty means every district. A scoped section is hidden while the shopper&apos;s
+                district is unresolved.
+              </p>
             </div>
-            <Input
-              placeholder="Search districts"
-              value={districtQuery}
-              onChange={(event) => setDistrictQuery(event.target.value)}
-            />
-            <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-1">
-              {districtOptions.length === 0 ? (
-                <p className="p-2 text-xs text-muted-foreground">No districts match.</p>
-              ) : null}
-              {districtOptions.map((row) => (
-                <label
-                  key={row.code}
-                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted"
-                >
-                  <input
-                    type="checkbox"
-                    className="h-3 w-3"
-                    checked={pickedDistricts.includes(row.code)}
-                    onChange={() => toggleDistrict(row.code)}
-                  />
-                  <span className="truncate">{row.name}</span>
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Empty means every district. A scoped section is hidden while the shopper&apos;s
-              district is unresolved.
-            </p>
-          </div>
+          </details>
 
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -968,9 +1079,11 @@ export function SectionInspector({
             />
           </div>
 
-          {/* Full section JSON: inspect, copy, or edit against the same bounds the gateway enforces. */}
+          {/* Developer escape hatch: the full section JSON, kept collapsed so it never dominates. */}
           <details className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer font-medium text-foreground">Section JSON</summary>
+            <summary className="cursor-pointer font-medium text-foreground">
+              Advanced / Developer JSON
+            </summary>
             <div className="mt-2 flex items-center gap-2">
               <Button
                 type="button"

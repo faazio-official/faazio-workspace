@@ -507,7 +507,13 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 		// Active hours gate (0155): MART / FOOD / PHARMA refuse an instant order outside the seller's
 		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
-		if !storehours.OpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
+		// The seller's manual switch (0199) outranks the window: a manually closed shop refuses
+		// every order, and a running rush window keeps it orderable outside the window.
+		if sf.ManualClosed {
+			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
+		}
+		rushActive := sf.RushUntil != nil && sf.RushUntil.After(time.Now())
+		if !rushActive && !storehours.OpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
 		// Per-item windows (0195): a dish with its own slots is refused outside them even while the

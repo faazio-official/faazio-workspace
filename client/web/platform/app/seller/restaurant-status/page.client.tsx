@@ -1,192 +1,169 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Info } from "lucide-react";
-import { toast } from "sonner";
-import { PageHeader, Toggle, Sheet, RadioRow, TextField } from "@/components/sellers/kit";
-import { useSellerUi } from "@/lib/sellerUi";
+import { SellerPageFrame } from "@/components/sellers/frame";
+import { Card, RadioRow, SectionTitle, Sheet, Toggle } from "@/components/sellers/kit";
+import { setStoreAvailability } from "@/lib/api";
+import type { SellerStoreSummary } from "@/lib/api";
 import { useSellerScope } from "@/lib/api/hooks";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
 
-const OFF_REASONS_FOOD = ["Kitchen is full", "Staff shortage", "Closing early today", "Technical issue", "Other"];
-const OFF_REASONS_DEFAULT = ["Staff shortage", "Closing early today", "Inventory unavailable", "Technical issue", "Other"];
+const FOOD_REASONS = ["Kitchen is full", "Staff shortage", "Closing early today", "Technical issue", "Other"];
+const OTHER_REASONS = ["Staff shortage", "Closing early today", "Inventory unavailable", "Technical issue", "Other"];
 
-function RestaurantStatus() {
-  const online = useSellerUi((s) => s.online);
-  const rush = useSellerUi((s) => s.rush);
-  const delivery = useSellerUi((s) => s.delivery);
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+export function RestaurantStatus() {
   const { activeStore } = useSellerScope();
-  const sector = activeStore?.sector;
-  const offReasons = sector === "FOOD" ? OFF_REASONS_FOOD : OFF_REASONS_DEFAULT;
-  const [off, setOff] = useState(false);
-  const [reason, setReason] = useState<string>(offReasons[0]!);
+  const reasons = useMemo(
+    () => (activeStore?.sector === "FOOD" ? FOOD_REASONS : OTHER_REASONS),
+    [activeStore?.sector],
+  );
 
-  // The active shop can change under this page (StoreSwitcher in the header); keep the selected
-  // offline reason valid for the active shop's sector.
+  // The gateway row is the origin; the mirror flips only after a written response comes back.
+  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
+  useEffect(() => setRow(activeStore), [activeStore]);
+
+  const storeId = row?.storeId ?? "";
+  const closed = row?.manualClosed === true;
+  const rush = row?.rushUntil;
+  const rushLive = rush ? new Date(rush).getTime() > Date.now() : false;
+
+  const [sheet, setSheet] = useState(false);
+  const [reason, setReason] = useState(reasons[0]!);
   useEffect(() => {
-    setReason((current) => (offReasons.includes(current) ? current : offReasons[0]!));
-  }, [offReasons]);
-  const [edit, setEdit] = useState(false);
-  const [form, setForm] = useState(() => ({
-    minOrder: String(delivery.minOrder),
-    packagingCharge: String(delivery.packagingCharge),
-    radiusKm: String(delivery.radiusKm),
-  }));
+    setReason((cur) => (reasons.includes(cur) ? cur : reasons[0]!));
+  }, [reasons]);
 
-  const storeHours = activeStore?.hours ?? "";
-  const area = activeStore ? (activeStore.address ?? activeStore.sector) : "Seller console";
+  const save = useSellerMutation(setStoreAvailability, {
+    success: "Status saved",
+    errorTitle: "Could not change status",
+    onSuccess: setRow,
+  });
+
+  function setStatus(open: boolean, why?: string) {
+    if (!storeId) return;
+    void save.run(
+      storeId,
+      open ? { manualClosed: false, reason: "" } : { manualClosed: true, reason: why ?? "Closed by seller" },
+    );
+  }
 
   return (
-    <>
-      <PageHeader title={sector === "FOOD" ? "Restaurant status" : "Store status"} />
-      <div className="space-y-3 p-4 pb-10">
-        <div className="rounded-2xl border border-border bg-card p-4">
-          <p className="font-bold">{activeStore?.name ?? "Your shop"}</p>
-          <p className="text-[11px] text-muted-foreground">{area}</p>
-          <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
-            <span>
-              <b className="text-sm">Delivery status</b>
-              <br />
-              <span className={`text-xs ${online ? "text-success" : "text-brand"}`}>
-                {online ? "Online — receiving orders" : "Offline — not receiving orders"}
-              </span>
-            </span>
-            <Toggle
-              label="Delivery status"
-              checked={online}
-              onChange={(v) => (v ? (useSellerUi.getState().setOnline(true), toast.success("You're online")) : setOff(true))}
-            />
+    <SellerPageFrame title={activeStore?.sector === "FOOD" ? "Restaurant status" : "Store status"} back>
+      <Card className="space-y-0 p-0">
+        <div className="flex items-start justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold">{row?.name ?? "Your shop"}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {row?.address || (row ? `${row.openTime} – ${row.closeTime}` : "Loading shop…")}
+            </p>
           </div>
-          <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
-            <span>
-              <b className="text-sm">Self delivery</b>
-              <br />
-              <span className="text-xs text-muted-foreground">Deliver orders with your own riders</span>
-            </span>
-            <Toggle
-              label="Self delivery"
-              checked={false}
-              onChange={() => toast("Own delivery is managed by the Faazio delivery network")}
-            />
-          </div>
-          {sector === "FOOD" && (
-            <Link
-              href="/seller/rush-hour"
-              className="mt-3 flex items-center justify-between border-t border-border pt-3 text-sm"
-            >
-              <b>Rush mode</b>
-              <span className="flex items-center gap-1 text-xs">
-                {rush.on ? `ON till ${rush.until}` : "OFF"}
-                <ChevronRight className="h-4 w-4" />
-              </span>
-            </Link>
-          )}
-          <Link href="/seller/stores" className="mt-3 block border-t border-border pt-3 text-xs">
-            <span className="text-muted-foreground">Store hours</span>
-            <br />
-            <b>{storeHours || "Add via Stores → edit hours"}</b>
-          </Link>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+              closed ? "bg-brand-soft text-brand" : "bg-success-soft text-success"
+            }`}
+          >
+            {closed ? "Closed" : "Open"}
+          </span>
         </div>
 
-        {!online && (
-          <p className="flex gap-2 rounded-xl bg-brand-soft p-3 text-xs text-brand">
-            <Info className="h-4 w-4 shrink-0" />
-            You are currently offline. Customers cannot place orders.
-          </p>
+        <div className="flex items-center justify-between gap-3 border-t border-border p-4">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">Accepting orders</p>
+            <p className={`text-xs ${closed ? "text-brand" : "text-success"}`}>
+              {closed
+                ? row?.manualCloseReason
+                  ? `Closed — ${row.manualCloseReason}`
+                  : "Closed by you"
+                : "Online — receiving orders now"}
+            </p>
+          </div>
+          <Toggle
+            label="Accepting orders"
+            checked={!closed}
+            onChange={(v) => (v ? setStatus(true) : setSheet(true))}
+          />
+        </div>
+
+        {activeStore?.sector === "FOOD" && (
+          <Link href="/seller/rush-hour" className="flex items-center justify-between border-t border-border p-4">
+            <div>
+              <p className="text-sm font-semibold">Rush mode</p>
+              <p className="text-xs text-muted-foreground">
+                {rushLive && rush ? `On until ${clock(rush)}` : "Off — takes orders within your hours only"}
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
+          </Link>
         )}
 
-        <div className="rounded-2xl border border-border bg-card p-4 text-sm">
-          <div className="flex justify-between">
-            <b>Delivery settings</b>
-            <button onClick={() => setEdit(true)} className="text-xs font-semibold text-info">
-              Edit
-            </button>
+        <Link href="/seller/stores" className="flex items-center justify-between border-t border-border p-4">
+          <div>
+            <p className="text-sm font-semibold">Store hours</p>
+            <p className="text-xs tabular-nums text-muted-foreground">
+              {row ? `${row.openTime} – ${row.closeTime}` : "Set them on the store profile"}
+            </p>
           </div>
-          <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-            <p>Minimum order: ₹{delivery.minOrder}</p>
-            <p>Packaging charge: ₹{delivery.packagingCharge}</p>
-            <p>Delivery radius: {delivery.radiusKm} km</p>
-          </div>
-        </div>
-
-        <Link
-          href="/seller/settings"
-          className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3 text-sm"
-        >
-          App settings <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-4 w-4 text-muted-foreground" />
         </Link>
-      </div>
+      </Card>
+
+      {closed && (
+        <p className="mt-3 flex gap-2 rounded-xl bg-brand-soft p-3 text-xs text-brand">
+          <Info className="h-4 w-4 shrink-0" />
+          Customers cannot order from this shop until you switch it back on.
+        </p>
+      )}
+
+      {!storeId && !closed && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Pick a shop in the header to change its status.
+        </p>
+      )}
+
+      <SectionTitle>Delivery</SectionTitle>
+      <Card className="text-xs leading-relaxed text-muted-foreground">
+        Radius and rider fee are set per order by the Faazio delivery network, so they are not editable
+        here. Your menu prices are.
+        <Link href="/seller/pricing" className="mt-2 flex items-center gap-1 text-xs font-semibold text-info">
+          Menu pricing <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
+      </Card>
 
       <Sheet
-        open={off}
-        onClose={() => setOff(false)}
-        title="Why are you going offline?"
+        open={sheet}
+        onClose={() => setSheet(false)}
+        title="Why are you closing?"
         footer={
           <div className="flex gap-2">
             <button
-              onClick={() => setOff(false)}
-              className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold"
+              onClick={() => setSheet(false)}
+              className="min-h-11 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-semibold"
             >
-              Back
+              Keep open
             </button>
             <button
+              disabled={save.pending || !storeId}
               onClick={() => {
-                useSellerUi.getState().setOnline(false);
-                setOff(false);
-                toast.success("You're offline");
+                setStatus(false, reason);
+                setSheet(false);
               }}
-              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
+              className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
             >
-              Go offline
+              {save.pending ? "Closing…" : "Close shop"}
             </button>
           </div>
         }
       >
-        {offReasons.map((r) => (
+        {reasons.map((r) => (
           <RadioRow key={r} label={r} checked={reason === r} onClick={() => setReason(r)} />
         ))}
       </Sheet>
-
-      <Sheet
-        open={edit}
-        onClose={() => setEdit(false)}
-        title="Delivery settings"
-        footer={
-          <button
-            onClick={() => {
-              useSellerUi.getState().setDelivery({
-                minOrder: Number(form.minOrder) || 0,
-                packagingCharge: Number(form.packagingCharge) || 0,
-                radiusKm: Number(form.radiusKm) || 0,
-              });
-              setEdit(false);
-              toast.success("Delivery settings saved");
-            }}
-            className="w-full rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
-          >
-            Save
-          </button>
-        }
-      >
-        <TextField
-          label="Minimum order (₹)"
-          type="number"
-          value={form.minOrder}
-          onChange={(v) => setForm({ ...form, minOrder: v })}
-        />
-        <TextField
-          label="Packaging charge (₹)"
-          type="number"
-          value={form.packagingCharge}
-          onChange={(v) => setForm({ ...form, packagingCharge: v })}
-        />
-        <TextField
-          label="Delivery radius (km)"
-          type="number"
-          value={form.radiusKm}
-          onChange={(v) => setForm({ ...form, radiusKm: v })}
-        />
-      </Sheet>
-    </>
+    </SellerPageFrame>
   );
 }
 

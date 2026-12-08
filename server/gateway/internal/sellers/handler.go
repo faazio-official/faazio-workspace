@@ -2507,6 +2507,8 @@ type bankRequest struct {
 	AccountNumberMasked string `json:"accountNumberMasked"`
 	IFSC                string `json:"ifsc"`
 	BeneficiaryName     string `json:"beneficiaryName"`
+	// UPIID is optional: a VPA the seller can also be paid on. Empty means bank-only.
+	UPIID string `json:"upiId"`
 }
 
 func (h *Handler) putBank(w http.ResponseWriter, r *http.Request) {
@@ -2526,14 +2528,21 @@ func (h *Handler) putBank(w http.ResponseWriter, r *http.Request) {
 	}
 	req.IFSC = strings.ToUpper(strings.TrimSpace(req.IFSC))
 	req.BeneficiaryName = strings.TrimSpace(req.BeneficiaryName)
+	req.UPIID = strings.TrimSpace(req.UPIID)
 	// Only a masked tail may be stored — reject a full number.
 	if !strings.Contains(req.AccountNumberMasked, "*") || !isIFSC(req.IFSC) || req.BeneficiaryName == "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "provide a masked account number, a valid IFSC (e.g. HDFC0001234) and a beneficiary")
 		return
 	}
+	// UPI is optional; when given it must look like name@bank, never a phone number or a raw account.
+	if req.UPIID != "" && !isUPI(req.UPIID) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "UPI ID must look like name@bank")
+		return
+	}
 	b, err := h.repo.UpsertBankAccount(r.Context(), BankAccount{
 		SellerID: s.SellerID, BankName: strings.TrimSpace(req.BankName),
 		AccountNumberMasked: req.AccountNumberMasked, IFSC: req.IFSC, BeneficiaryName: req.BeneficiaryName,
+		UPIID: req.UPIID,
 	})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "bank_update_failed", "could not update bank account")
