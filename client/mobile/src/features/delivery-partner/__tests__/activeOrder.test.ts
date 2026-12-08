@@ -45,3 +45,25 @@ describe('activeOrderFrom', () => {
     expect(activeOrderFrom([accepted])).toEqual({ orderId: 'o3', label: 'Active delivery' });
   });
 });
+describe('rider-facing order contract', () => {
+  it('never exposes line items to the rider UI', () => {
+    const stop = {
+      stopId: 's1',
+      stopType: 'DROP',
+      status: 'AT_CUSTOMER',
+      customerName: 'Asha',
+      address: '12 Beach Rd',
+      phone: '9876543210',
+    };
+    const parcel = order({
+      orderId: 'o-rto',
+      status: 'ACCEPTED',
+      stops: [
+        { stopId: 's0', stopType: 'PICKUP', status: 'PICKED_UP', label: 'Store' },
+        stop,
+      ] as never,
+    });
+    expect(Object.keys(parcel)).not.toContain('items');
+    expect(JSON.stringify(parcel)).not.toContain('"items"');
+  });
+});

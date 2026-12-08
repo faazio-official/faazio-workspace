@@ -1,7 +1,7 @@
 /**
  * PREVIEW FIXTURE — incoming offers for AcceptRejectScreen / the Dashboard offer list.
  *
- * Timings are computed at call time so the 45 s countdown is live on every reset:
+ * Timings are computed at call time so the 30 s countdown is live on every reset:
  *   - offer-single  : one mart + hot-food pickup, 3.1 km, ₹65 payout
  *   - offer-stacked : 2 pickups + 2 drops batched, 8.6 km, ₹125 payout
  */
@@ -9,7 +9,7 @@ import type { DeliveryOrder, DeliveryStop } from './types';
 import { PREVIEW_RIDER } from './rider';
 
 /** Offer window the server grants before an offer is reassigned. */
-export const OFFER_WINDOW_SECONDS = 45;
+export const OFFER_WINDOW_SECONDS = 30;
 
 function expiresIn(): string {
   return new Date(Date.now() + OFFER_WINDOW_SECONDS * 1000).toISOString();
@@ -74,7 +74,6 @@ export function buildSingleOffer(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [],
     polyline: LALGUDI_TRICHY_POLYLINE,
   };
 }
@@ -138,7 +137,6 @@ export function buildStackedOffer(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [],
     polyline: LALGUDI_TRICHY_POLYLINE,
   };
 }

@@ -22,6 +22,7 @@ import {
   completeRto,
   getPreviewState,
   heartbeat,
+  initiateRto,
   markNotificationRead,
   markPaymentReceived,
   payoutSummary,
@@ -223,6 +224,12 @@ export function installPreviewGateway(): void {
       assertPreviewOnline();
       const reissued = resendOtp(stopId);
       return { orderId, stopId, expiresAt: reissued.expiresAt, notified: reissued.notified };
+    },
+    async initiateDeliveryRTO(orderId: string, reason: string) {
+      assertPreviewOnline();
+      const order = initiateRto(orderId, reason);
+      syncStores();
+      return order;
     },
     async completeDeliveryRTO(orderId: string) {
       assertPreviewOnline();

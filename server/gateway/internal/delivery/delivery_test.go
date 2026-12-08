@@ -624,3 +624,61 @@ func TestWriteErrMapsGeofenceRefusal(t *testing.T) {
 		}
 	}
 }
+
+// TestRiderOrderNeverCarriesLineItems pins the rider privacy contract: the parcel's contents never
+// leave the server. Riders get names, addresses, phones, payment mode and the COD amount only.
+func TestRiderOrderNeverCarriesLineItems(t *testing.T) {
+	raw, err := json.Marshal(Order{
+		OrderID:         "dord-1",
+		CustomerOrderID: "ord-1",
+		PaymentMethod:   "COD",
+		PaymentRequired: true,
+		Stops: []Stop{{
+			StopID: "stop-1", StopType: "DROP", Status: StopAtCustomer,
+			CustomerName: "Asha", Address: "12 Beach Rd, Karaikal", CustomerPhone: "9876543210",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal rider order: %v", err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("decode rider order: %v", err)
+	}
+	for _, forbidden := range []string{"items", "orderItems", "lines"} {
+		if _, ok := wire[forbidden]; ok {
+			t.Fatalf("rider order payload must not carry %q: %s", forbidden, raw)
+		}
+	}
+	for _, required := range []string{"orderId", "paymentMethod", "paymentRequired"} {
+		if _, ok := wire[required]; !ok {
+			t.Fatalf("rider order payload must carry %q: %s", required, raw)
+		}
+	}
+	stops, _ := wire["stops"].([]any)
+	if len(stops) != 1 {
+		t.Fatalf("rider order must carry its stops: %s", raw)
+	}
+	stop, _ := stops[0].(map[string]any)
+	for _, required := range []string{"customerName", "address", "stopType"} {
+		if _, ok := stop[required]; !ok {
+			t.Fatalf("drop stop must carry %q: %s", required, raw)
+		}
+	}
+}
+
+// TestNormalizeRTOReason keeps a failed handover explainable in the console and seller screens.
+func TestNormalizeRTOReason(t *testing.T) {
+	cases := map[string]string{
+		"":                       "customer unreachable",
+		"   ":                    "customer unreachable",
+		"no":                     "customer unreachable",
+		"  phone switched off  ": "phone switched off",
+		strings.Repeat("x", 260): strings.Repeat("x", 200),
+	}
+	for in, want := range cases {
+		if got := normalizeRTOReason(in); got != want {
+			t.Fatalf("normalizeRTOReason(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

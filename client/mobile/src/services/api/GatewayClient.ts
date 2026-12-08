@@ -3161,6 +3161,19 @@ export class GatewayClient {
   }
 
   /**
+   * Rider cannot complete the drop ("Customer unreachable?"): the trip becomes a return to the store
+   * and checkout.orders closes as Cancelled server-side, so the shopper stops tracking the order.
+   * Idempotent — a job already returning comes back unchanged.
+   */
+  async initiateDeliveryRTO(orderId: string, reason: string): Promise<DeliveryOrder> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryOrder>(`/delivery/${encodeURIComponent(orderId)}/rto/initiate`, {
+      method: 'POST',
+      body: JSON.stringify({ failureReason: reason }),
+    });
+  }
+
+  /**
    * Rider hands the parcel back at the store for a cancelled-after-pickup job (RTO). Only then is the
    * job closed and the rider's capacity released.
    */
@@ -3519,6 +3532,8 @@ export interface DeliveryStop {
   latitude?: number;
   longitude?: number;
   customerName?: string;
+  /** Store contact for a PICKUP stop, when the gateway projects one (tel: action). */
+  phone?: string;
   requiresOtp: boolean;
   failureReason?: string;
   arrivedAt?: string;
@@ -3548,14 +3563,24 @@ export interface DeliveryOrder {
   paymentRequired?: boolean;
   paymentReceived?: boolean;
   paymentReceivedAt?: string;
+  /**
+   * Customer total to collect for a COD order, in paisa. Optional because the rider contract
+   * historically carried only the rider payout; when absent the cockpit shows an honest
+   * "collect cash" banner without inventing an amount.
+   */
+  codAmountPaisa?: number;
   stops: DeliveryStop[];
-  /** Packed lines for the drop, each carrying its option label ("Ghee · 250 g"). */
-  items?: { name: string; variant?: string; qty: number }[];
-  /** Google-encoded road polyline for the whole route (0194 scheduling engine). */
+  /**
+   * Google-encoded road polyline for the whole route (0194 scheduling engine).
+   */
   polyline?: string;
   /** Set when the order was cancelled after pickup and the rider must return the goods (RTO). */
   rtoAt?: string;
   rtoReason?: string;
+  /** Tip left for the rider, in paisa. Optional: not every order carries one. */
+  tipPaisa?: number;
+  /** Promised service level, when the order booked one. */
+  serviceLevel?: 'STANDARD' | 'EXPRESS';
 }
 
 /** Server-decided call transport. The app never chooses; it renders what the gateway returns. */

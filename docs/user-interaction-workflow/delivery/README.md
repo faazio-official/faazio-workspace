@@ -3,14 +3,18 @@
 **Product:** Faazio Delivery Partner (separate partner product)
 **Entry:** `client/mobile/index.delivery.js` → `src/DeliveryPartnerApp.tsx` →
 `src/features/delivery-partner/DeliveryPartnerNavigator.tsx`
-**Routes:** `PhoneEntry`, `OtpVerify`, `Register`, `SubmissionSuccess`, `Main` (persistent bottom-tab
-shell), `AcceptReject` (modal, opened by push/deep link or a `Dashboard` offer card), `Route`,
-`ActiveCall` (full-screen masked call), `EarningsDetail`, `EditProfile`, `Settings`, `Support`; the
-five tabs inside `Main` are `Dashboard` · `Payouts` · `OrderHistory` · `Notifications` · `RiderProfile`.
+**Routes:** `PhoneEntry`, `OtpVerify`, `Register`, `SubmissionSuccess`, `Main` (persistent rider
+cockpit shell), `OrderDetails` (single-order trip cockpit), `AcceptReject` (modal, opened by push/deep
+link or the incoming-offer sheet), `Route` (all carried orders at once), `ZoneMap` (dispatch-zone map),
+`PaymentQr` (collect-at-door QR), `Notifications`, `ActiveCall` (full-screen masked call),
+`EarningsDetail`, `EditProfile`, `Settings`, `Support`; the three tabs inside `Main` are `Feed` ·
+`Pocket` · `More`.
 **Navigation:** the authenticated rider area is a persistent `@react-navigation/bottom-tabs`
-navigator (`DeliveryTabs.tsx`) hosted by the single `Main` stack screen; its custom `tabBar`
-(`components/DeliveryTabBar.tsx`) renders `components/shared/dp/DPBottomNav` (Home · Earnings · Orders ·
-Alerts · Profile) plus the reference's raised active-order CTA that links to `Route`.
+navigator (`src/delivery/CockpitTabs.tsx`) hosted by the single `Main` stack screen. Its custom tab bar
+(`CockpitTabBar` in `src/delivery/Shell.tsx`) renders the two-tier header (duty toggle, SOS, alerts,
+help, avatar), the raised active-order HUD that links to `OrderDetails`, and three tab buttons; the
+incoming-offer sheet (`IncomingOfferHost`) is mounted once above the tabs, so an offer can land on any
+tab.
 **Auth:** Firebase phone OTP (shared with the customer app) + rider application status.
 **Data:** `GatewayClient` delivery methods only; no fixtures as live data.
 

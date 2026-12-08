@@ -2,7 +2,12 @@ import React, { useEffect, useRef } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuthStore } from '@/state/authStore';
 import { deliveryNavigationRef } from './navigationRef';
-import { DeliveryTabs } from './DeliveryTabs';
+import { CockpitTabs } from '@/delivery/CockpitTabs';
+import { OrderDetailsScreen } from '@/delivery/screens/OrderDetailsScreen';
+import { ZoneMapScreen } from '@/delivery/screens/ZoneMapScreen';
+import { PaymentQrScreen } from '@/delivery/screens/PaymentQrScreen';
+import { PayoutScreen } from './screens/PayoutScreen';
+import { NotificationsScreen } from './screens/NotificationsScreen';
 import { PhoneEntryScreen } from './screens/PhoneEntryScreen';
 import { OtpVerifyScreen } from './screens/OtpVerifyScreen';
 import { RegistrationFormScreen } from './screens/RegistrationFormScreen';
@@ -48,8 +53,13 @@ export function DeliveryPartnerNavigator() {
       <Stack.Screen name="Register" component={RegistrationFormScreen} />
       <Stack.Screen name="SubmissionSuccess" component={SubmissionSuccessScreen} />
       <Stack.Screen name="AcceptReject" component={AcceptRejectScreen} options={{ presentation: 'modal' }} />
-      {/* Persistent bottom-tab shell (Home · Earnings · Orders · Alerts · Profile) */}
-      <Stack.Screen name="Main" component={DeliveryTabs} />
+      {/* Persistent rider cockpit (Feed · Pocket · More) with the live active-order HUD */}
+      <Stack.Screen name="Main" component={CockpitTabs} />
+      <Stack.Screen name="OrderDetails" component={OrderDetailsScreen} options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="Payouts" component={PayoutScreen} options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="ZoneMap" component={ZoneMapScreen} options={{ presentation: 'modal' }} />
+      <Stack.Screen name="PaymentQr" component={PaymentQrScreen} options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="Route" component={RouteScreen} options={{ animation: 'slide_from_right' }} />
       <Stack.Screen
         name="ActiveCall"

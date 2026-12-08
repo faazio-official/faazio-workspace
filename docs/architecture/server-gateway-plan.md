@@ -496,6 +496,9 @@ Rider endpoints authenticate with the Firebase phone ID token and resolve the ri
 `POST /delivery/pickup/verify` (seller→rider 4-digit pickup OTP), `POST /delivery/otp/verify`
 (customer handover OTP), `POST /delivery/{orderId}/otp/resend` (re-mints and re-sends the handover
 code once the DROP is `AT_CUSTOMER`), `POST /delivery/{orderId}/rto/returned` (closes an `RTO` job),
+`POST /delivery/{orderId}/rto/initiate` (rider's "Customer unreachable?" at the drop: job → `RTO`,
+open drops → `FAILED`, `checkout.orders` → `Cancelled` in one transaction, idempotent, no COD
+credited),
 `POST /delivery/{orderId}/rate`
 and the masked-call group (`POST /delivery/{orderId}/call`, `GET /delivery/calls/active`, …).
 `GET /delivery/shift-summary` returns today's IST shift

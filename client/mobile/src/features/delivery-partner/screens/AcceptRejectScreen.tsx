@@ -113,7 +113,7 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
         // The offer may already have been expired server-side; leaving is still correct.
       }
       if (expired) setError(null);
-      resetToTab(navigation, 'Dashboard');
+      resetToTab(navigation, 'Feed');
     },
     [navigation, orderId],
   );
@@ -276,7 +276,7 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
             <DPButton
               label="Back to home"
               variant="outline"
-              onPress={() => resetToTab(navigation, 'Dashboard')}
+              onPress={() => resetToTab(navigation, 'Feed')}
               style={styles.rejectWrap}
             />
           )}
@@ -295,7 +295,7 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
         <DPButton
           label="Back to home"
           variant="outline"
-          onPress={() => resetToTab(navigation, 'Dashboard')}
+          onPress={() => resetToTab(navigation, 'Feed')}
           style={styles.rejectWrap}
         />
       ) : null}

@@ -977,6 +977,19 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 	return r.Route(ctx, riderID, orderID)
 }
 
+// normalizeRTOReason keeps the rider's free-text reason safe to store and display: trimmed, never
+// empty (the console shows a real cause), and capped at the column's practical length.
+func normalizeRTOReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if len(reason) < 3 {
+		return "customer unreachable"
+	}
+	if len(reason) > 200 {
+		return reason[:200]
+	}
+	return reason
+}
+
 // syncCheckoutLifecycle mirrors a delivery-engine milestone onto checkout.orders inside the caller's
 // transaction. `sources` is the set of statuses the move is allowed from, so a replayed delivery
 // event cannot reopen a Delivered order.
@@ -1191,39 +1204,9 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 	if err := rows.Err(); err != nil {
 		return Order{}, err
 	}
-	items, err := r.orderItems(ctx, o.CustomerOrderID)
-	if err != nil {
-		return Order{}, err
-	}
-	o.Items = items
+	// A rider never sees what is inside the parcel: the stop card carries names, addresses, phones,
+	// payment mode and the COD amount, and no line items leave this projection.
 	return o, nil
-}
-
-// orderItems projects the packed lines of a customer order for the rider's stop card. The option label
-// comes from checkout.order_items.variant (populated at checkout from the ordered row's variant_label),
-// so a two-pack order reads "Ghee · 250 g" / "Ghee · 500 g" instead of "Ghee" twice.
-func (r *Repo) orderItems(ctx context.Context, customerOrderID string) ([]OrderItem, error) {
-	items := []OrderItem{}
-	if customerOrderID == "" {
-		return items, nil
-	}
-	rows, err := r.pool.Query(ctx, `
-		select name, coalesce(nullif(btrim(variant), ''), ''), qty
-		  from checkout.order_items
-		 where order_id = $1 and coalesce(item_removed, false) = false
-		 order by line_id`, customerOrderID)
-	if err != nil {
-		return items, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var it OrderItem
-		if err := rows.Scan(&it.Name, &it.Variant, &it.Qty); err != nil {
-			return items, err
-		}
-		items = append(items, it)
-	}
-	return items, rows.Err()
 }
 
 // ActiveOrders returns the rider's in-flight jobs (ASSIGNED offer, ACCEPTED multi-stop routes, and
@@ -1785,6 +1768,78 @@ func (r *Repo) CancelForCustomerOrder(ctx context.Context, customerOrderID, reas
 		return CancelOutcome{}, err
 	}
 	return out, nil
+}
+
+// InitiateRTO turns a live trip into a return-to-origin leg when the customer cannot be reached at
+// the door. The job moves to RTO (so the rider keeps it in the active list and still holds capacity
+// until the parcel is back at the store), open drops close as FAILED with the reason, and
+// checkout.orders closes as CANCELLED in the same transaction so the shopper stops tracking a
+// delivery that will not arrive. Idempotent: a job already in RTO is returned unchanged. No COD is
+// credited — the cash was never collected.
+func (r *Repo) InitiateRTO(ctx context.Context, riderID, orderID, reason string) (Order, error) {
+	if err := r.ready(); err != nil {
+		return Order{}, err
+	}
+	reason = normalizeRTOReason(reason)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Order{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status, pickup string
+	err = tx.QueryRow(ctx, `
+		select o.status::text,
+		       coalesce((select s.status::text from delivery.delivery_stops s
+		                  where s.delivery_order_id = o.order_id and s.stop_type='PICKUP'), '')
+		  from delivery.delivery_orders o
+		 where o.order_id=$1 and o.rider_id=$2
+		   for update of o`, orderID, riderID).Scan(&status, &pickup)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Order{}, ErrNotFound
+	}
+	if err != nil {
+		return Order{}, err
+	}
+	if status != OrderRTO {
+		if status != OrderAccepted {
+			return Order{}, fmt.Errorf("%w: only an accepted trip can be returned to the store", ErrConflict)
+		}
+		if pickup != StopPickedUp {
+			return Order{}, fmt.Errorf("%w: the package has not been picked up yet", ErrConflict)
+		}
+		var delivered int
+		if err := tx.QueryRow(ctx, `
+			select count(*) from delivery.delivery_stops
+			 where delivery_order_id=$1 and stop_type='DROP' and status='DELIVERED'`, orderID).Scan(&delivered); err != nil {
+			return Order{}, err
+		}
+		if delivered > 0 {
+			return Order{}, fmt.Errorf("%w: the drop was already delivered", ErrConflict)
+		}
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_orders
+			   set status='RTO', rto_at=coalesce(rto_at, now()),
+			       rto_reason=coalesce(nullif(rto_reason,''), $2), updated_at=now()
+			 where order_id=$1`, orderID, reason); err != nil {
+			return Order{}, err
+		}
+		if _, err = tx.Exec(ctx, `
+			update delivery.delivery_stops
+			   set status='FAILED', failure_reason=$2, completed_at=coalesce(completed_at, now())
+			 where delivery_order_id=$1 and stop_type='DROP' and status not in ('DELIVERED','FAILED')`,
+			orderID, reason); err != nil {
+			return Order{}, err
+		}
+		if err := syncCheckoutLifecycle(ctx, tx, orderID, "Cancelled", "Processing", "NEW", "ACCEPTED",
+			"PACKED", "Shipped", "OUT_FOR_DELIVERY"); err != nil {
+			return Order{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Order{}, err
+	}
+	return r.Route(ctx, riderID, orderID)
 }
 
 // CompleteRTO closes an RTO job once the rider has handed the parcel back at the store: the job moves

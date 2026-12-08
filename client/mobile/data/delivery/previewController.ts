@@ -521,6 +521,37 @@ export function resendOtp(stopId: string): { expiresAt: string; notified: boolea
 }
 
 /**
+ * RTO: the customer could not be reached at the door. Mirrors `POST /delivery/{orderId}/rto/initiate`
+ * — the job stays on the rider's route as a return leg, the open drop closes as FAILED, and no COD is
+ * credited to cash-in-hand (the cash was never collected).
+ */
+export function initiateRto(orderId: string, reason: string): DeliveryOrder {
+  const order = state.orders.find((row) => row.orderId === orderId);
+  if (!order) throw new Error('Preview: that order is no longer on your route.');
+  if (order.status === 'RTO') return order;
+  if (order.status !== 'ACCEPTED') throw new Error('Preview: only an accepted trip can be returned.');
+  const pickedUp = order.stops.some((stop) => stop.stopType === 'PICKUP' && stop.status === 'PICKED_UP');
+  if (!pickedUp) throw new Error('Preview: the package has not been picked up yet.');
+  if (order.stops.some((stop) => stop.stopType === 'DROP' && stop.status === 'DELIVERED')) {
+    throw new Error('Preview: the drop was already delivered.');
+  }
+  const now = new Date().toISOString();
+  const updated: DeliveryOrder = {
+    ...order,
+    status: 'RTO',
+    rtoAt: now,
+    rtoReason: reason.trim() || 'customer unreachable',
+    stops: order.stops.map((stop) =>
+      stop.stopType === 'DROP' && stop.status !== 'DELIVERED' && stop.status !== 'FAILED'
+        ? { ...stop, status: 'FAILED', failureReason: reason.trim() || 'customer unreachable', completedAt: now }
+        : stop,
+    ),
+  };
+  commit({ orders: state.orders.map((row) => (row.orderId === orderId ? updated : row)) });
+  return updated;
+}
+
+/**
  * RTO: the parcel is back at the store. Mirrors `POST /delivery/{orderId}/rto/returned` — the job
  * leaves the active list and the rider's capacity frees up.
  */

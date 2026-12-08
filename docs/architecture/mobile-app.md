@@ -1139,31 +1139,33 @@ DeliveryPartnerNavigator (native stack, no customer screens)
 │                  prominent payout + distance header, 45 s countdown bar, store/customer context,
 │                  Accept / Decline kept visually separate (expiry = implicit reject) → Route; one
 │                  synchronous `settled` guard stops an accept firing after the offer expired
-├── Main         — persistent bottom-tab shell (`DeliveryTabs`, `@react-navigation/bottom-tabs`)
-│   ├── Dashboard (Home) — map-first rider cockpit: compact `DeliveryHeader` (duty toggle ONLINE/OFFLINE,
-│   │                  active hub zone, live GPS warning when permission is revoked mid-shift, alert
-│   │                  bell fed by the single `GET /notifications/unread-count` count). Upper ~52 %
-│   │                  of the body is a `DeliveryMap` mounted **outside** the ScrollView (rider
-│   │                  position + demand zones when idle, route polyline + stop pins when active,
-│   │                  static fallback card without a Maps key). The lower sheet is state-driven:
-│   │                  Offline → today's shift summary + full-width Go Online; Online & idle →
-│   │                  pulsing "searching for nearby orders" radar + 3-metric shift strip; Active
-│   │                  order/RTO → dark-navy task card with stop pill (`PICKUP 1/2`, `DROP 2/2`,
-│   │                  `RTO RETURN`), stacked store/customer names + addresses, decimal distance,
-│   │                  `CallCustomerButton` and "Open Route" (the waiting-for-offers card is hidden).
-│   │                  Heartbeat every 120 s while online (foreground + Android foreground-service
-│   │                  headless task); first-load skeleton, error+retry, duty-aware empty states
-│   ├── Payouts (Earnings) — earnings history from GET /delivery/payouts: pending/paid totals, COD
-│   │                  cash in hand (`codCollectedPaisa` from GET /delivery/payouts/summary) and each
-│   │                  job's distance, base/extra-km, surge reason and settlement status (manual
-│   │                  mark-paid amounts + PARTIAL since `0077`; no Razorpay Route); rows open
-│   │                  EarningsDetail. Both surfaces share `components/PayoutBreakdownCard`
-│   ├── OrderHistory (Orders) — completed-payout ledger re-presented per order (GET /delivery/payouts; no
-│   │                  dedicated rider order-history endpoint exists — no fabricated history); All/Paid/Pending
-│   │                  filter, newest-first by `paidAt` falling back to `createdAt`
-│   ├── Notifications (Alerts) — durable in-app alerts inbox (GET /notifications + mark-read/all-read)
-│   └── RiderProfile (Profile) — hub from GET /delivery/me (identity incl. email, vehicle,
-│                  capacity, hub zone) + Services/Help links and sign out; My profile opens the editor
+├── Main         — the rider cockpit shell (`src/delivery/CockpitTabs.tsx`,
+│                  `@react-navigation/bottom-tabs`, custom `CockpitTabBar` in `src/delivery/Shell.tsx`)
+│   ├── Feed (Feed) — map-first cockpit: the two-tier `UtilityPanel` header (duty toggle ONLINE/OFFLINE
+│   │                  with live duty timer, SOS → tel:112, alerts bell, help, avatar), active hub zone,
+│   │                  live GPS warning when permission is revoked mid-shift. Upper ~40 % is a
+│   │                  `delivery/components/TripMap` outside the ScrollView; the lower sheet is
+│   │                  state-driven off `src/delivery/stage.ts` (Offline → today's totals + Go Online;
+│   │                  Online & idle → searching radar + shift strip; active → trip card opening
+│   │                  `OrderDetails`). Heartbeat every 120 s while online
+│   ├── Pocket (Pocket) — payout summary, COD cash in hand (`codCollectedPaisa` from
+│   │                  GET /delivery/payouts/summary), day strip and ledger rows (GET /delivery/payouts)
+│   │                  with base/extra-km, surge reason and settlement status; rows open EarningsDetail.
+│   │                  "Earnings ledger" on More opens the full `Payouts` screen
+│   ├── More (More) — hub from GET /delivery/me: identity header, profile editor, floating cash, order
+│   │                  issues → Support, inbox → Notifications, gigs/shifts, incentives, Payment QR,
+│   │                  Earnings ledger, refer & earn, support, legal (Terms/Privacy), logout
+│   └── (shared) — `src/delivery/IncomingOfferHost` mounts once above the tabs, so a dispatch offer can
+│                  land on any tab; the HUD pill above the tab row opens `OrderDetails`
+├── OrderDetails — single-order trip cockpit: `TripMap`, `ProgressStepper`, pickup/drop cards with
+│                  call + navigate, and one primary action per stage (arrive → pickup code → deliver
+│                  code → COD received → RTO return); each action is a gateway call that returns the
+│                  updated order
+├── Payouts      — the full earnings ledger rendered beside the rate card (opened from More)
+├── ZoneMap      — dispatch-zone map (modal) from the header zone trigger
+├── PaymentQr    — collect-at-door UPI QR image from GET /app-config/delivery-upi-qr
+├── Notifications — durable in-app alerts inbox (GET /notifications + mark-read/all-read), now a stack
+│                  route reached from the cockpit bell and More
 ├── Route        — one merged route across all ACCEPTED and RTO jobs: stops sorted by the server's
 │                  global sequence, one polyline, Arrived/Picked Up/Delivered transitions. The
 │                  `DeliveryMap` is pinned above the ScrollView (height `vs(230)`) and fitted to the
@@ -1192,20 +1194,17 @@ DeliveryPartnerNavigator (native stack, no customer screens)
 └── Support      — mailto support, FAQ, trusted legal links (client-local, no server write)
 ```
 
-**Bottom navigation (Vite reference).** The authenticated rider area is a real persistent
-`@react-navigation/bottom-tabs` navigator (`features/delivery-partner/DeliveryTabs.tsx`) hosted by the
-single `Main` stack screen. Its custom `tabBar` (`components/DeliveryTabBar.tsx`) renders
-`components/shared/dp/DPBottomNav`: a flat card bar 80 px tall with horizontal/bottom padding, a
-hairline top border, five equal tabs Home · Earnings · Orders · Alerts · Profile, route names as tab keys,
-and the active tab bold in Faazio Blue with a filled icon (matching the customer tab bar; inactive
-muted ink, transparent icon fill). Because the bar
-belongs to the navigator it stays mounted across switches (no stack growth). Above the bar,
-`DeliveryTabBar` renders the reference's active-order CTA from
-`useDeliveryPartnerStore.activeOrder` (set by `Dashboard`/`Route`, refreshed by the Dashboard poll)
-linking to `Route`; the CTA is in normal flow so the navigator insets tab content above it. The app
-root reserves the bottom safe-area inset once, so the bar keeps a base height. Auth /onboarding
-screens, `AcceptReject`, `Route`, `EditProfile`, `EarningsDetail`, `Settings` and `Support` sit above
-`Main` on the stack and do not render the bar.
+**Bottom navigation (rider cockpit).** The authenticated rider area is a real persistent
+`@react-navigation/bottom-tabs` navigator (`src/delivery/CockpitTabs.tsx`) hosted by the single `Main`
+stack screen. Its custom `tabBar` (`CockpitTabBar` in `src/delivery/Shell.tsx`, tab contract in
+`src/delivery/tabDefs.ts`) renders the two-tier `UtilityPanel` header, the raised active-order HUD, and
+three equal tabs Feed · Pocket · More with route names as tab keys, the active tab bold in Faazio Blue.
+Because the bar belongs to the navigator it stays mounted across switches (no stack growth).
+`src/delivery/IncomingOfferHost` is mounted once inside the shell, so a dispatch offer can land on any
+tab. The HUD reads the active order from `@/state/deliveryCockpitStore`. Auth/onboarding screens,
+`AcceptReject`, `OrderDetails`, `Route`, `Payouts`, `ZoneMap`, `PaymentQr`, `Notifications`,
+`EditProfile`, `EarningsDetail`, `Settings` and `Support` sit above `Main` on the stack and do not
+render the bar.
 
 **Visual layer.** Rider screens use the Vite-reference design system: tokens in
 `src/theme/deliveryTokens.ts` (anchored on `parentRamp` — brand `#1627E9`, replacing the old

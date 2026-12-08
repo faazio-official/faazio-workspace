@@ -82,10 +82,7 @@ function rateCardNote(card: PayoutSettings | null): string {
   );
 }
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<DeliveryTabParamList, 'Payouts'>,
-  NativeStackScreenProps<DeliveryPartnerStackParamList>
->;
+type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Payouts'>;
 
 export function PayoutScreen(_props: Props) {
   const [payouts, setPayouts] = useState<RiderPayout[]>([]);

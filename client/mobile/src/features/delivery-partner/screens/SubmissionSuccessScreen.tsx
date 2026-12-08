@@ -48,7 +48,7 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
     try {
       const next = await gateway.getDeliveryPartnerMe();
       setRider(next);
-      if (next.status === 'ACTIVE') resetToTab(navigation, 'Dashboard');
+      if (next.status === 'ACTIVE') resetToTab(navigation, 'Feed');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not refresh your application.');
     } finally {
@@ -96,7 +96,7 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
       ) : null}
 
       {rider?.status === 'ACTIVE' ? (
-        <DPButton label="Open home" onPress={() => resetToTab(navigation, 'Dashboard')} />
+        <DPButton label="Open home" onPress={() => resetToTab(navigation, 'Feed')} />
       ) : null}
       {rider?.status === 'REJECTED' ? (
         <DPButton label="Correct & re-apply" onPress={() => navigation.replace('Register')} />

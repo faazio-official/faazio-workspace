@@ -99,7 +99,7 @@ export function DeliveryHeader() {
 
   const onOpenAlerts = useCallback(() => {
     if (deliveryNavigationRef.isReady()) {
-      deliveryNavigationRef.navigate('Main', { screen: 'Notifications' });
+      deliveryNavigationRef.navigate('Notifications');
     }
   }, []);
 

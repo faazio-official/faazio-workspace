@@ -53,7 +53,7 @@ export function PhoneEntryScreen({ navigation }: Props) {
       const rider = await gateway.getDeliveryPartnerMe();
       setRider(rider);
       // Resolve an existing session straight to its rider status (cold-start convenience).
-      if (rider.status === 'ACTIVE') resetToTab(navigation, 'Dashboard');
+      if (rider.status === 'ACTIVE') resetToTab(navigation, 'Feed');
       else navigation.replace('SubmissionSuccess');
     } catch (err) {
       if (err instanceof GatewayHttpError && err.status === 404) {

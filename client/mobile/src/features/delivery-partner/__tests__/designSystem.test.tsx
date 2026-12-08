@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react-native';
 import { DPStatusPill, toneForStatus } from '@/components/shared/dp';
 import { DELIVERY } from '@/theme/deliveryTokens';
-import { DELIVERY_TABS } from '../components/DeliveryTabBar';
+import { DELIVERY_TABS } from '@/delivery/tabDefs';
 
 describe('delivery design system', () => {
   it('anchors the brand on the parent ramp, not the old orphan hex', () => {
@@ -22,7 +22,7 @@ describe('delivery design system', () => {
     expect(screen.getByText('Pending review')).toBeTruthy();
   });
 
-  it('exposes the five reference-style bottom tabs', () => {
-    expect(DELIVERY_TABS.map((t) => t.label)).toEqual(['Home', 'Earnings', 'Orders', 'Alerts', 'Profile']);
+  it('exposes the three cockpit destinations', () => {
+    expect(DELIVERY_TABS.map((t) => t.label)).toEqual(['Feed', 'Pocket', 'More']);
   });
 });

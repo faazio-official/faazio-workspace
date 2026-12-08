@@ -1,16 +1,17 @@
 # Delivery availability — domain index
 
 **Status:** Shipped
-**Route:** `Dashboard` (`features/delivery-partner/screens/DashboardScreen.tsx`)
-**Trigger:** Rider opens the dashboard after activation.
-**Visual layer:** map-first rider cockpit. `DeliveryHeader` is a compact single-row bar pinned above
-content on every authenticated page (Dashboard, Payouts, OrderHistory, Notifications, RiderProfile,
-AcceptReject, Route, EarningsDetail, Settings, Support): Faazio logo, `Delivery` with the hub/zone
-subtitle, the ONLINE (emerald) / OFFLINE (slate) duty toggle and one unread-alerts bell. A location
-warning strip (`useLocationAvailability`) appears under it when GPS permission is denied or location
-services are off, with an in-place **Fix** action. Onboarding/auth pages have no bar.
+**Route:** `Feed` (cockpit tab, `src/delivery/screens/FeedScreen.tsx`)
+**Trigger:** Rider opens the app after activation.
+**Visual layer:** map-first rider cockpit. The cockpit header (`UtilityPanel` in `src/delivery/Shell.tsx`)
+is pinned above content on every authenticated page (Feed, Pocket, More, OrderDetails, ZoneMap,
+PaymentQr, Notifications, AcceptReject, Route, EarningsDetail, Settings, Support): partner avatar with
+initials, `Online`/`Offline` duty capsule (pulsing dot + live `HH:MM` duty timer), `SOS` (one tap to
+112), an unread-alerts bell and a help shortcut. A location warning strip (`useLocationAvailability`)
+appears under it when GPS permission is denied or location services are off, with an in-place **Fix**
+action. Onboarding/auth pages have no header.
 
-`Dashboard` is the Home tab of the persistent bottom-tab navigator (`Main`) and is split in two:
+`Feed` is the first tab of the cockpit navigator (`Main`) and is split in two:
 - A **map zone** (~52 % of the body, measured with `onLayout`, rendered outside the `ScrollView`) using
   the shared `DeliveryMap` — numbered stop pins from every active order, the decoded route polyline
   (`useRoutePolylines` → `GET /delivery/route/{deliveryId}`), a 1.2 km hub coverage ring around the

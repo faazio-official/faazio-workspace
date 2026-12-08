@@ -40,7 +40,12 @@ only reachable once the drop card is active.
    → the stop becomes `FAILED` and, when the order has no other live drop, the gateway notifies the
    customer (`ORDER_DELIVERY_FAILED`), the seller (`SELLER_DELIVERY_FAILED`) and sets the checkout to
    `Cancelled`; the job moves to `RTO` and the rider returns the parcel from the dedicated RTO card
-   (`gateway.completeDeliveryRTO(orderId)` → `POST /delivery/{orderId}/rto/returned`).
+   (`gateway.completeDeliveryRTO(orderId)` → `POST /delivery/{orderId}/rto/returned`). The rider can
+   also reach this state directly: the cockpit's **Customer unreachable?** action calls
+   `gateway.initiateDeliveryRTO(orderId, reason)` (`POST /delivery/{orderId}/rto/initiate`), which
+   flips the job to `RTO`, closes the open drop as `FAILED` with the chosen reason and syncs
+   `checkout.orders` to `Cancelled` in the same transaction — no COD is credited because the cash was
+   never collected. `completeDeliveryRTO` then closes the return leg once the parcel is back.
 
 ## State
 
@@ -58,6 +63,8 @@ only reachable once the drop card is active.
   (`customer_otp_hash`, `otp_expires_at`, `otp_attempts`).
 - `gateway.completeDeliveryRTO` → `POST /delivery/{orderId}/rto/returned` → `delivery.delivery_orders`
   (`status`, stops `RETURNED`) + `checkout.orders.order_status = 'Cancelled'`.
+- `gateway.initiateDeliveryRTO` → `POST /delivery/{orderId}/rto/initiate` → job `status = 'RTO'`,
+  open drops `FAILED`, `checkout.orders.order_status = 'Cancelled'`; idempotent when replayed.
 - No client-side OTP/payment fabrication.
 
 ## Success / error / empty

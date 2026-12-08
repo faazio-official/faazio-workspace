@@ -258,8 +258,6 @@ type Order struct {
 	RTOAt     string `json:"rtoAt,omitempty"`
 	RTOReason string `json:"rtoReason,omitempty"`
 	Stops     []Stop `json:"stops"`
-	// Items are the packed lines for the drop, with the option label per line (see OrderItem).
-	Items []OrderItem `json:"items"`
 	// Polyline is the Google-encoded line through the ordered stop coordinates. The rider route
 	// endpoint computes it on read; it is not persisted.
 	Polyline string `json:"polyline,omitempty"`
@@ -267,14 +265,6 @@ type Order struct {
 	// already declined this job from being selected again. Internal-only (never in JSON).
 	DispatchAttempts int      `json:"-"`
 	ExcludedRiderIDs []string `json:"-"`
-}
-
-// OrderItem is one packed line the rider hands over. Variant is the option label ("250 g") so two
-// packs of the same product are distinguishable at the door.
-type OrderItem struct {
-	Name    string `json:"name"`
-	Variant string `json:"variant,omitempty"`
-	Qty     int64  `json:"qty"`
 }
 
 // AdminOrder is the district-scoped allocation-board projection. OrderID is the delivery job id

@@ -81,7 +81,6 @@ export function buildPickupOtpRoute(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [],
   });
 }
 
@@ -120,7 +119,6 @@ export function buildCodRoute(): DeliveryOrder {
         requiresOtp: true,
       }),
     ],
-    items: [],
   });
 }
 
@@ -156,7 +154,6 @@ export function buildPodRoute(): DeliveryOrder {
         arrivedAt: minutesAgo(2),
       }),
     ],
-    items: [],
   });
 }
 
@@ -204,6 +201,5 @@ export function buildRtoRoute(status: DeliveryOrder['status'] = 'ACCEPTED'): Del
         failureReason: 'Customer unreachable after 3 calls — gate locked, address not traceable.',
       }),
     ],
-    items: [],
   });
 }

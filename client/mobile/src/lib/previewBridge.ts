@@ -7,6 +7,29 @@
  * and the delivery APK behaves exactly as before. This module deliberately imports nothing from
  * `data/delivery/` or `features/delivery-partner/preview/`.
  */
+export interface PreviewGigSlot {
+  id: string;
+  label: string;
+  time: string;
+  bonusPaisa: number;
+  demand: 'HIGH' | 'AVAILABLE';
+}
+
+export interface PreviewGigDay {
+  dayOffset: number;
+  label: string;
+  date: string;
+  slots: PreviewGigSlot[];
+}
+
+export interface PreviewIncentive {
+  title: string;
+  maximumPaisa: number;
+  gigsRequired: number;
+  tiers: { trips: number; rewardPaisa: number }[];
+  loginWindows: string[];
+}
+
 export interface PreviewBridgeState {
   /** Fixed fix used instead of a real GPS read (Lalgudi, Tiruchirappalli). */
   latitude: number;
@@ -15,6 +38,10 @@ export interface PreviewBridgeState {
   documentSampleUri: string;
   /** Bundled UPI QR returned by `getDeliveryUpipQr()`. */
   qrImageUri: string;
+  /** Preview-only shift booking slots (the production gateway has no shift endpoint yet). */
+  gigDays?: PreviewGigDay[];
+  /** Preview-only incentive milestone matrix. */
+  incentive?: PreviewIncentive;
 }
 
 const BRIDGE_KEY = '__FAZIO_DELIVERY_PREVIEW__';

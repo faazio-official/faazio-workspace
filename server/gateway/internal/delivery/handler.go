@@ -76,6 +76,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/delivery/stop/{stopId}/status", h.updateStop)
 		g.Post("/delivery/pickup/verify", h.verifyPickup)
 		g.Post("/delivery/{orderId}/rto/returned", h.completeRTO)
+		g.Post("/delivery/{orderId}/rto/initiate", h.initiateRTO)
 		// Re-mint + re-send the customer handover code for an arrived DROP (the code is the
 		// customer's secret: the rider triggers it, the customer receives it).
 		g.Post("/delivery/{orderId}/otp/resend", h.resendHandoverOTP)
@@ -1688,6 +1689,32 @@ func (h *Handler) CancelForCustomerOrder(ctx context.Context, customerOrderID, r
 }
 
 // completeRTO closes an RTO job once the rider has handed the parcel back at the store.
+// initiateRTO is the rider's "Customer unreachable" action at the door: the trip becomes a return
+// to the store, checkout.orders closes as Cancelled in the same transaction, and no uncollected COD
+// is credited to the rider's cash balance.
+func (h *Handler) initiateRTO(w http.ResponseWriter, r *http.Request) {
+	var req stopStatusRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid RTO payload")
+		return
+	}
+	rider, err := h.currentRider(r.Context())
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	order, err := h.repo.InitiateRTO(r.Context(), rider.RiderID, chi.URLParam(r, "orderId"), req.FailureReason)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_RTO_INITIATED", order.OrderID, nil, map[string]any{
+		"riderId": rider.RiderID,
+		"reason":  req.FailureReason,
+	})
+	httpx.JSON(w, http.StatusOK, order)
+}
+
 func (h *Handler) completeRTO(w http.ResponseWriter, r *http.Request) {
 	rider, err := h.currentRider(r.Context())
 	if err != nil {

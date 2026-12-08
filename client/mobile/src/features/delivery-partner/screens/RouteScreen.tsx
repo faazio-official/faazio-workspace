@@ -194,7 +194,7 @@ export function RouteScreen({ navigation }: Props) {
         Alert.alert(
           'Delivery cancelled',
           'The pickup could not be completed. Your capacity is free again.',
-          [{ text: 'Back to home', onPress: () => resetToTab(navigation, 'Dashboard') }],
+          [{ text: 'Back to home', onPress: () => resetToTab(navigation, 'Feed') }],
         );
       } else if (updated.status === 'ROUTE_COMPLETE') {
         const failedDrop = updated.stops.some(
@@ -205,7 +205,7 @@ export function RouteScreen({ navigation }: Props) {
           failedDrop
             ? 'The route finished with a failed drop. Your capacity is free for the next order.'
             : 'All drops are done. Your capacity is free for the next order.',
-          [{ text: 'Back to home', onPress: () => resetToTab(navigation, 'Dashboard') }],
+          [{ text: 'Back to home', onPress: () => resetToTab(navigation, 'Feed') }],
         );
       }
     },
@@ -355,7 +355,7 @@ export function RouteScreen({ navigation }: Props) {
                   const fresh = await refresh();
                   if (fresh.length === 0) {
                     Alert.alert('Parcel returned', 'Your capacity is free again.', [
-                      { text: 'Back to home', onPress: () => resetToTab(navigation, 'Dashboard') },
+                      { text: 'Back to home', onPress: () => resetToTab(navigation, 'Feed') },
                     ]);
                   }
                 })
@@ -654,7 +654,7 @@ export function RouteScreen({ navigation }: Props) {
         })}
 
         {stops.length > 0 && stops.every((s) => s.status === 'DELIVERED' || s.status === 'FAILED') ? (
-          <DPButton label="Back to home" onPress={() => resetToTab(navigation, 'Dashboard')} />
+          <DPButton label="Back to home" onPress={() => resetToTab(navigation, 'Feed')} />
         ) : null}
       </ScrollView>
 

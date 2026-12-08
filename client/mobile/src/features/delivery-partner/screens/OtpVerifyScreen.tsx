@@ -158,7 +158,7 @@ export function OtpVerifyScreen({ navigation, route }: Props) {
       try {
         const rider = await gateway.getDeliveryPartnerMe();
         setRider(rider);
-        if (rider.status === 'ACTIVE') resetToTab(navigation, 'Dashboard');
+        if (rider.status === 'ACTIVE') resetToTab(navigation, 'Feed');
         else navigation.replace('SubmissionSuccess');
       } catch (err) {
         if (err instanceof GatewayHttpError && err.status === 404) {

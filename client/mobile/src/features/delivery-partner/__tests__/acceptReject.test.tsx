@@ -83,7 +83,7 @@ describe('AcceptRejectScreen (Workflow 2 — rider offer)', () => {
     await waitFor(() =>
       expect(navigation.reset).toHaveBeenCalledWith({
         index: 0,
-        routes: [{ name: 'Main', params: { screen: 'Dashboard' } }],
+        routes: [{ name: 'Main', params: { screen: 'Feed' } }],
       }),
     );
   });

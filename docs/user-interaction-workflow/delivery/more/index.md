@@ -1,54 +1,46 @@
-# Delivery secondary surfaces — bottom nav, profile, settings, support, alerts, history
+# Delivery secondary surfaces — cockpit nav, profile, settings, support, alerts, history
 
-**Status:** Shipped — persistent bottom-tab shell under `Main`. The tab shell moved `Dashboard` from
-a stack route to a tab (not purely additive); see `../README.md` for the full route map.
-**Routes:** `OrderHistory`, `Notifications`, `RiderProfile`, `EditProfile`, `Settings`, `Support`
-**Trigger:** The rider taps a bottom-nav tab (Home · Earnings · Orders · Alerts · Profile) or a row on
-the `RiderProfile` hub.
+**Status:** Shipped — persistent rider cockpit shell under `Main`. The cockpit replaced the former
+five-tab bar (`Dashboard` · `Payouts` · `OrderHistory` · `Notifications` · `RiderProfile`) with three
+destinations (`Feed` · `Pocket` · `More`); see `../README.md` for the full route map.
+**Routes:** `OrderDetails`, `ZoneMap`, `PaymentQr`, `Notifications`, `EditProfile`, `Settings`, `Support`
+**Trigger:** The rider taps a cockpit tab (Feed · Pocket · More) or a row on the `More` hub.
 
 ## Bottom navigation
 
 The authenticated rider area is a persistent `@react-navigation/bottom-tabs` navigator
-(`features/delivery-partner/DeliveryTabs.tsx`) hosted by the single `Main` stack screen. Its custom
-`tabBar` (`components/DeliveryTabBar.tsx`) renders the generic
-`components/shared/dp/DPBottomNav` — a flat card bar 80 px tall with `paddingHorizontal 12 /`
-`paddingBottom 12`, a hairline top border and five equal tabs (20 px icon above a 10 px label). The
-active tab is bold Faazio Blue with a filled icon (the customer tab-bar pattern), inactive tabs are
-muted ink with a transparent icon fill. Route names are the tab keys, so switching tabs uses
-`navigation.navigate(name)` without pushing onto the stack:
+(`src/delivery/CockpitTabs.tsx`) hosted by the single `Main` stack screen. Its custom `tabBar`
+(`CockpitTabBar` in `src/delivery/Shell.tsx`) renders the raised active-order HUD (step pill + payout,
+navigating to `OrderDetails`) above three equal buttons (icon over label, active tab bold in Faazio
+Blue). Route names are the tab keys, so switching tabs uses `navigation.navigate(name)` without
+pushing onto the stack:
 
-| Tab | Route |
-|---|---|
-| Home | `Dashboard` |
-| Earnings | `Payouts` |
-| Orders | `OrderHistory` |
-| Alerts | `Notifications` |
-| Profile | `RiderProfile` |
+| Tab | Route | Screen |
+|---|---|---|
+| Feed | `Feed` | `src/delivery/screens/FeedScreen.tsx` |
+| Pocket | `Pocket` | `src/delivery/screens/PocketScreen.tsx` |
+| More | `More` | `src/delivery/screens/MoreScreen.tsx` |
 
-Above the tab row, `DeliveryTabBar` renders the reference's active-order CTA while a job is in
-progress. It reads `useDeliveryPartnerStore.activeOrder` (set by `Dashboard`/`Route`, and refreshed
-by the Dashboard 20 s poll) and navigates to `Route`. The CTA is **in normal flow**, so the tab
-navigator measures it as part of the bar height and tab content is inset above it instead of being
-covered. The app root (`DeliveryPartnerApp`'s `Layout`) reserves the bottom safe-area inset once, so
-the bar itself must not add `insets.bottom`.
-
-Auth/onboarding screens, the `AcceptReject` modal, `Route`, and the detail screens
-(`EarningsDetail`, `Settings`, `Support`) are stack routes above `Main` and do not render the bar,
-matching the Vite reference where only tab pages show it.
+`IncomingOfferHost` is mounted once inside the tab shell, so a dispatch offer can arrive on any tab
+without the rider losing their place. Auth/onboarding screens, the `AcceptReject` modal, `OrderDetails`,
+`Route`, `ZoneMap`, `PaymentQr` and the detail screens (`EarningsDetail`, `Settings`, `Support`,
+`Notifications`) are stack routes above `Main` and do not render the bar.
 
 ## Flows
 
-### Order history (`OrderHistory`)
+### Pocket tab (`Pocket`)
 
-1. `OrderHistoryScreen` loads `gateway.getDeliveryPayouts(100)`.
-2. Rows are the real completed-payout ledger rows, newest-first by `paidAt`, rendered with
-   `DPOrderCard` (title, settlement status, distance/surge, `formatRupees` amount, "Details"); each
-   row links to `EarningsDetail`.
-3. Rows enter with the shared `DPFadeIn` stagger (30 ms, disabled under Reduce Motion).
-4. An `DPTabStrip` filters the ledger **All · Paid · Pending** (counts from the loaded rows).
-5. **Data path:** `GET /delivery/payouts?limit=` → `delivery.delivery_payouts`. There is **no**
-   separate rider order-history endpoint; completed orders are read from the earnings ledger (no
-   fabricated history).
+1. `PocketScreen` renders the payout ledger for the selected day (default today) from
+   `gateway.getDeliveryPayouts(100)` plus `gateway.getDeliveryPayoutsSummary()` and
+   `gateway.getDeliveryShiftSummary()`.
+2. Header: **Payout summary** card with the week's earnings, **COD cash in hand** (collect and hand
+   back to the hub), and the day strip (**This week**, tap a day to inspect it).
+3. Rows are real payout records (delivery earnings, tips, settlement state), newest first; each row
+   opens `EarningsDetail`.
+4. **Data path:** `GET /delivery/payouts?limit=` → `delivery.delivery_payouts`,
+   `GET /delivery/payouts/summary`, `GET /delivery/shift-summary`. There is **no** separate rider
+   order-history endpoint; completed trips come from the ledger (no fabricated history).
+5. **Empty:** an honest "no trips on this day" state rather than a zeroed table.
 6. **Empty:** honest "No completed orders yet" state; a filter with no rows shows "No {filter} orders".
 
 ### Notifications (`Notifications`)
@@ -60,19 +52,21 @@ matching the Vite reference where only tab pages show it.
    `POST /notifications/read-all` → `notifications.outbox`. Push delivers the alert; this screen is
    the durable in-app record when FCM is unavailable.
 
-### Profile hub (`RiderProfile`)
+### More hub (`More`)
 
-1. Loads `gateway.getDeliveryPartnerMe()` (`GET /delivery/me`).
-2. Read-only hub: identity card (name, city/state, status pill, phone, **email**, vehicle, capacity,
-   hub zone, rating, completed deliveries) plus the KYC review note.
-3. **Services** links: **My profile** (opens `EditProfile`), Earnings & payouts, Order history,
-   Notifications, Settings. **Help** links to Support. Sign out lives here (the Dashboard no longer
-   carries a "Go offline and sign out" block) and clears the session, availability and background
-   location before returning to `PhoneEntry`.
-4. **Data path:** `GET /delivery/me` → `delivery.delivery_boys`.
-5. **Note:** the full application detail endpoint (`GET /delivery/register/{id}`) is
-   admin/superadmin-gated, so the rider profile intentionally shows the rider's own record only —
-   documents are reviewed by the admin team.
+1. Loads `gateway.getDeliveryPartnerMe()` (`GET /delivery/me`) through the shared cockpit data hook.
+2. Identity header: partner avatar with initials, name, rating and hub zone. Quick tiles: **My
+   Profile** (`EditProfile`), **Floating Cash** (COD in hand sheet), **Order Issues** (`Support`) and
+   **Inbox** (`Notifications`).
+3. **My Gigs / Shifts** — the rider's shift history with today's live totals; **Offers & Incentives**
+   — active incentive cards from the gateway.
+4. Rows: **Payment QR** (`PaymentQr`), **Refer & Earn**, **Support**, **Legal** (Terms / Privacy via
+   `openTrustedUrl`), and **Logout** — which clears the session, availability and background location
+   before returning to `PhoneEntry`.
+5. **Data path:** `GET /delivery/me` → `delivery.delivery_boys`.
+6. **Note:** the full application detail endpoint (`GET /delivery/register/{id}`) is
+   admin/superadmin-gated, so the rider sees their own record only — documents are reviewed by the
+   admin team.
 
 ### My profile editor (`EditProfile`)
 
@@ -92,7 +86,7 @@ matching the Vite reference where only tab pages show it.
 
 1. Shows the account summary, app version (`lib/config.APP_VERSION`) and platform.
 2. The **Vibrate on new offer** preference is persisted locally via
-   `useDeliverySettingsStore` (AsyncStorage `faazio.delivery.settings`) and honoured by `Dashboard`
+   `useDeliverySettingsStore` (AsyncStorage `faazio.delivery.settings`) and honoured by `Feed`
    (haptic alert when a genuinely new offer arrives after mount). Beside it, **Sound on new offer**
    plays the bundled offer chime (`features/delivery-partner/offerAlert.ts`, `orderBeep.wav`); both
    default on and each toggle persists the pair.
