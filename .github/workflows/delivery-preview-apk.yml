@@ -1,0 +1,148 @@
+name: Delivery Preview APK
+
+# Builds the sideload-only **deliveryPreview** release APK: every Delivery Partner screen, sheet
+# and edge state running on the in-memory fixtures in client/mobile/data/delivery/ — no gateway,
+# no GPS, no camera. It is never published to Play and never replaces the production delivery APK;
+# the artifact is uploaded for `adb install` only.
+#
+#   gh workflow run delivery-preview-apk.yml
+#   gh run watch
+#   gh run download <run-id> -n faazio-delivery-preview-release-apk
+#   adb install -r app-deliveryPreview-release.apk
+#
+# It signs with the DELIVERY release key (applicationId com.faazio.deliverypartner.preview), so
+# the same product secrets as `Release APK` are required: KEYSTORE_BASE64_DELIVERY,
+# KEYSTORE_PASS_DELIVERY, KEY_ALIAS_DELIVERY, ALIAS_PASS_DELIVERY and
+# GOOGLE_SERVICES_DELIVERY_JSON. See docs/user-interaction-workflow/delivery/preview-build.md.
+on:
+  workflow_dispatch:
+    inputs:
+      archs:
+        description: "ABIs to build (comma-separated)"
+        required: false
+        type: string
+        default: "arm64-v8a"
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24"
+  JAVA_VERSION: "21"
+  REACT_NATIVE_ARCHS: ${{ inputs.archs || 'arm64-v8a' }}
+
+concurrency:
+  group: delivery-preview-apk
+  cancel-in-progress: true
+
+jobs:
+  build-preview-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client/mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift \
+            /usr/local/lib/android/sdk/emulator /usr/local/lib/android/sdk/system-images
+          df -h
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/mobile/package-lock.json
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Cache Gradle + setup Gradle build cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Tune Gradle for CI runner
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC
+          org.gradle.workers.max=4
+          org.gradle.parallel=true
+          org.gradle.caching=true
+          org.gradle.vfs.watch=false
+          EOF
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The preview flavor reuses the delivery product's release key and Firebase app; build.gradle
+      # derives src/deliveryPreview/google-services.json from the delivery client at build time.
+      - name: Restore delivery keystore
+        run: bash scripts/restore-keystore.sh delivery
+        env:
+          KEYSTORE_BASE64_DELIVERY: ${{ secrets.KEYSTORE_BASE64_DELIVERY }}
+          KEYSTORE_PASS_DELIVERY: ${{ secrets.KEYSTORE_PASS_DELIVERY }}
+          KEY_ALIAS_DELIVERY: ${{ secrets.KEY_ALIAS_DELIVERY }}
+          ALIAS_PASS_DELIVERY: ${{ secrets.ALIAS_PASS_DELIVERY }}
+
+      - name: Delivery Firebase config
+        env:
+          GOOGLE_SERVICES_DELIVERY_JSON: ${{ secrets.GOOGLE_SERVICES_DELIVERY_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_DELIVERY_JSON" ]; then
+            echo "::error::GOOGLE_SERVICES_DELIVERY_JSON is not set. Register com.faazio.deliverypartner in Firebase and store its google-services.json as the secret."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_DELIVERY_JSON" > android/app/src/delivery/google-services.json
+
+      - name: Typecheck + module boundaries
+        run: |
+          npm run ts:check
+          npm run check:boundaries
+        env:
+          APP_VARIANT: deliveryPreview
+          CONFIGURE_PLATFORM: android
+          BUILD_VARIANT: prod
+          GATEWAY_URL: ${{ vars.GATEWAY_URL || 'https://api.faazio.com' }}
+          WEB_PORTAL_URL: ${{ vars.WEB_PORTAL_URL || secrets.WEB_PORTAL_URL || 'https://app.faazio.com' }}
+
+      - name: Generate JS/native config (preview)
+        # The preview APK never calls the gateway, but it is a release binary: it still gets the
+        # release certificate-pin network config so the native layer matches a prod build.
+        run: npm run configure
+        env:
+          BUILD_VARIANT: prod
+          REQUIRE_CERT_PINS: "1"
+          CONFIGURE_PLATFORM: android
+          GATEWAY_URL: ${{ secrets.GATEWAY_URL || 'https://api.faazio.com' }}
+          WEB_PORTAL_URL: ${{ vars.WEB_PORTAL_URL || secrets.WEB_PORTAL_URL || 'https://app.faazio.com' }}
+          USE_GATEWAY: ${{ secrets.USE_GATEWAY || 'true' }}
+          STRICT: "true"
+          USE_FIREBASE_AUTH: "true"
+          CERT_PINS: ${{ secrets.CERT_PINS }}
+          APP_VARIANT: deliveryPreview
+          ENTRY_FILE: index.delivery.preview.js
+          GOOGLE_MAPS_API_KEY_ANDROID: ${{ secrets.GOOGLE_MAPS_API_KEY_ANDROID }}
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
+
+      - name: Build preview release APK
+        run: |
+          cd android
+          ./gradlew assembleDeliveryPreviewRelease --no-daemon \
+            -PreactNativeArchitectures="${REACT_NATIVE_ARCHS}"
+        env:
+          APP_VARIANT: deliveryPreview
+          ENTRY_FILE: index.delivery.preview.js
+
+      - name: Upload preview APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: faazio-delivery-preview-release-apk
+          path: client/mobile/android/app/build/outputs/apk/deliveryPreview/release/*.apk
+          if-no-files-found: error
