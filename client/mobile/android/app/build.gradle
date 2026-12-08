@@ -119,11 +119,11 @@ if (requestedEntry?.contains("preview") && !previewGsp.exists() && sourceGsp.exi
     if (deliveryClient == null) {
         throw new GradleException("[preview] src/delivery/google-services.json has no com.faazio.deliverypartner client.")
     }
-    def previewClient = new JsonSlurper().parseText(new groovy.json.JsonOutput().toJson(deliveryClient))
+    def previewClient = new JsonSlurper().parseText(groovy.json.JsonOutput.toJson(deliveryClient))
     previewClient.client_info.android_client_info.package_name = "com.faazio.deliverypartner.preview"
     config.client = config.client + [previewClient]
     previewGsp.parentFile.mkdirs()
-    previewGsp.text = new groovy.json.JsonOutput().prettyPrint(config)
+    previewGsp.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(config))
 }
 
 /**
