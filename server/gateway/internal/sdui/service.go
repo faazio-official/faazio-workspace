@@ -137,10 +137,11 @@ func (s *Service) SaveHomeFor(ctx context.Context, district string, sections []c
 	// rather than the four "en" keys — otherwise a Trichy shopper would keep a stale rail until TTL.
 	s.cache.DelPrefix(ctx, cache.SduiPrefix)
 	s.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
-	// The Home section list is the same document the widget plane resolves for banner composition, so
-	// the compiled layouts for this screen must go too — otherwise GET /sdui/layout keeps serving the
-	// pre-publish header until its TTL, and the app shows a header the admin already replaced.
-	s.cache.DelPrefix(ctx, controlLayoutPrefix)
+	// The Home section list is the same document the widget plane resolves for banner composition, and
+	// the Mart/Food/Pharma feeds compile their rails from it too — so every compiled layout for every
+	// screen must go, not just Home's, or GET /sdui/layout keeps serving the pre-publish header until
+	// its TTL and the app shows a header the admin already replaced.
+	s.cache.DelPrefix(ctx, controlLayoutAllPrefix)
 	return version, nil
 }
 

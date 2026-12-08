@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 import { StyleSheet, View, TouchableOpacity, StatusBar, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,6 +44,7 @@ import type { SubAppId } from '@/state/uiStore';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 import { useCartStore } from '@/state/cartStore';
+import { useRefreshStore } from '@/state/refreshStore';
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
 import { warmSectorFeed } from '@/services/routePrefetch';
 import { runAuthGate } from '@/services/authGate';
@@ -101,6 +102,19 @@ export function HomeTabScreen({ navigation }: Props) {
   const districtCode = useServiceabilityStore((s) => s.districtCode) ?? undefined;
   const sdui = useSduiScreenLayout('home', 'home', districtCode);
   const headerTheme = sdui.layout?.header_theme ?? null;
+
+  // A pull on the Home body asks for fresh server state, so reload the widget plane now with the ETag
+  // bypassed (load(true)) instead of waiting for the next 30s poll — a header or hero the admin just
+  // published renders on the pull that follows it. The hook's `reload` is a fresh closure each render,
+  // so it goes through a ref and the effect keys on the tick alone.
+  const homeTick = useRefreshStore((s) => s.home);
+  const reloadLayout = useRef(sdui.reload);
+  reloadLayout.current = sdui.reload;
+  useEffect(() => {
+    if (homeTick === 0) return;
+    reloadLayout.current();
+  }, [homeTick]);
+
   const hints = headerTheme?.search_placeholders ?? [];
   const [hintIndex, setHintIndex] = useState(0);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);

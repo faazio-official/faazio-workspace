@@ -117,7 +117,7 @@ This folder documents the rule enforced by `AGENTS.md`:
 
 ### Delivery
 - [Delivery overview](./delivery/README.md)
-- [Onboarding](./delivery/onboarding/index.md) · [Rider registration](./delivery/onboarding/rider-registration.md) · [Vehicle & documents](./delivery/onboarding/vehicle-documents.md)
+- [Onboarding](./delivery/onboarding/index.md) · [Rider registration](./delivery/onboarding/rider-registration.md) · [Vehicle & documents](./delivery/onboarding/vehicle-documents.md) · [Preview APK](./delivery/preview-build.md)
 - [Availability](./delivery/availability/index.md) · [Go online](./delivery/availability/go-online.md)
 - [Offers](./delivery/offers/index.md) · [Delivery offer](./delivery/offers/delivery-offer.md) · [Route sequencing](./delivery/offers/route-sequencing.md)
 - [Fulfillment](./delivery/fulfillment/index.md) · [Order pickup](./delivery/fulfillment/order-pickup.md) · [Customer handover](./delivery/fulfillment/customer-handover.md)

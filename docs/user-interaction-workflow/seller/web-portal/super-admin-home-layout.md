@@ -80,19 +80,27 @@ then purges the compiled feed caches. **Reset to shipped** restores `default_lay
    unreadable picture, unsupported type, 4xx/5xx, non-JSON host error — logs the cause and shows the
    exact reason in a toast; nothing fails silently.
 8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
-   document; a district writes `home:<code>`), then **always** `POST /admin/sdui/layouts/publish`:
+   document; a district writes `home:<CODE>`, canonical uppercase — the gateway upper-cases whatever
+   the studio sends, so a lower-cased picker value can never fork a second document), then
+   **always** `POST /admin/sdui/layouts/publish`:
    the hero carousel is canonicalised **before** either call — every slide goes through
    `resolveImage`, which moves a legacy `api.faazio.com/assets/…` (or `img.faazio.in`) poster onto
-   `https://img.faazio.com/…`, and `images.unsplash.com` seed slides are dropped — so the section
-   plane and the widget plane agree on the same canonical slides.
+   `https://img.faazio.com/…`, `mock://`/`data:` rows are dropped, and a slide whose URL only
+   resolves against the app's own media base (`r2:` key or relative asset) is kept as authored, not
+   dropped — dropping those erased the admin's poster from the saved document, which is what made an
+   edit vanish on reload and sent `widgets: 0` to the widget plane. The hero is identified by
+   `kindOf()` (the same rule the canvas and the app use), so a legacy `adBanner` hero is
+   canonicalised too.
    Every poster of this screen's `heroCarousel` section is resolved (`r2:` keys via `resolveImage`,
    accepted only as an `https://` URL) and mapped to one `HERO_PROMO_BANNER` widget each — slide 1
    keeps the surface's fixed widget id, later slides get `<id>_2`…, capped at the schema's six
    widgets — shipped alongside the studio's `header_theme` (which carries `sector_tiles`). A hero
-   with no usable poster is not an error: the plane is published with `widgets: []`, which clears the
-   carousel instead of resurrecting the live one, so what the Studio shows and what the app draws
-   stay the same thing. Publish Live never aborts before reaching the backend. No poster guard
-   exists on the client. The
+   the admin emptied (zero authored slides) is not an error and never wipes the live plane: the
+   publish keeps the live `HERO_PROMO_BANNER` widgets and logs
+   `[sdui] hero has no authored slides — keeping the live carousel`, so a hero absent from the
+   fed-out document can never publish `widgets: 0` over a running carousel. Clearing the carousel
+   for real is the banner rail's job. Publish Live never aborts before reaching the backend. No
+   poster guard exists on the client. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
    exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,

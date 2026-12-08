@@ -7,6 +7,7 @@
  */
 import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import Geolocation from '@react-native-community/geolocation';
+import { previewBridge } from '@/lib/previewBridge';
 
 // Permission is requested explicitly (never implicitly by a background/silent
 // refresh), so a poll can never surface an OS dialog the user did not trigger.
@@ -146,6 +147,8 @@ export async function getLocationAccuracyAuthorization(): Promise<AccuracyAuthor
  * grant check alone is still meaningful.
  */
 export async function isLocationServicesEnabled(): Promise<boolean> {
+  // Preview builds report "enabled" so no OS permission surface is involved on a demo phone.
+  if (previewBridge()) return true;
   if (!nativeGeocoder?.isLocationServicesEnabled) {
     // Android always has the permission API available; the master switch is unknown without it.
     if (Platform.OS === 'android') {
@@ -311,6 +314,8 @@ export async function requestLocationAccess(): Promise<LocationAccess> {
  * The caller must show its own consent copy before invoking this.
  */
 export async function requestLocationPermission(): Promise<boolean> {
+  // Preview builds never raise an OS permission dialog.
+  if (previewBridge()) return true;
   const access = await requestLocationAccess();
   return access === 'granted' || access === 'approximate';
 }
@@ -334,6 +339,11 @@ let inFlightPosition: Promise<Coordinates> | null = null;
 export function getCurrentPosition(
   options: PositionOptions = {},
 ): Promise<Coordinates> {
+  // Preview build: fixed Lalgudi fix, no GPS provider, no permission path.
+  const preview = previewBridge();
+  if (preview) {
+    return Promise.resolve({ latitude: preview.latitude, longitude: preview.longitude });
+  }
   if (inFlightPosition) return inFlightPosition;
   const {
     highAccuracy = false,

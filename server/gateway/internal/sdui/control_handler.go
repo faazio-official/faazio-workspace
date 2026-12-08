@@ -104,11 +104,14 @@ type LayoutResponse struct {
 	TTLSeconds         int    `json:"ttl_seconds"`
 }
 
-// controlLayoutPrefix is the Valkey subtree holding every compiled layout for the Home screen (all
-// districts). A Home section publish invalidates it wholesale.
-const controlLayoutPrefix = "sdui:screen:home:home:"
+// controlLayoutAllPrefix is the whole compiled-layout namespace (every vertical, screen and
+// district). A publish recompiles one surface, but a district read falls back to PAN_INDIA and a
+// global publish reorders every district's projection, so the origin purge is never scoped to the
+// key the admin happened to edit.
+const controlLayoutAllPrefix = "sdui:screen:"
 
 func layoutCacheKey(vertical, screen, district string) string {
+	district = strings.ToUpper(strings.TrimSpace(district))
 	if district == "" {
 		district = "PAN_INDIA"
 	}
@@ -452,17 +455,16 @@ func (h *ControlHandler) rollback(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, ptr)
 }
 
-// flush deletes every compiled layout for the screen so the next request recompiles from Postgres,
-// then drops the Cloudflare copies built from those layouts. It also clears this context's compiled
-// feed subtree (`cache.SduiPrefix`), because a Home layout publish changes the section list the Home
-// feed is compiled from — leaving that cache would keep serving the previous order until TTL.
+// flush deletes every compiled layout in the SDUI namespace so the next request recompiles from
+// Postgres, then drops the Cloudflare copies built from those layouts. It is deliberately not scoped
+// to the edited (vertical, screen, district): a district read falls back to PAN_INDIA, the compiled
+// feed keys are per screen + district, and the Home feed is compiled from the Home section list — so
+// publishing one scope leaves every other scope's projection stale until TTL.
 func (h *ControlHandler) flush(ctx context.Context, vertical, screen, district string) {
 	if h.cache != nil {
-		h.cache.DelPrefix(ctx, fmt.Sprintf("sdui:screen:%s:%s:", vertical, screen))
-		if vertical == "home" {
-			h.cache.DelPrefix(ctx, cache.SduiPrefix)
-			h.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
-		}
+		h.cache.DelPrefix(ctx, controlLayoutAllPrefix)
+		h.cache.DelPrefix(ctx, cache.SduiPrefix)
+		h.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
 	}
 	h.purgeEdge(ctx, vertical, screen, district)
 }

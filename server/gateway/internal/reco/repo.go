@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -89,8 +90,12 @@ type bannerDoc struct {
 }
 
 // layoutID is the Mongo `_id` for a scope: the global document is "home", a district override is
-// "home:<district_code>". Readers fall back to global when an override does not exist.
+// "home:<district_code>". Readers fall back to global when an override does not exist. District codes
+// are uppercase (`TRICHY`) and Mongo ids are case-sensitive, so a differently-cased caller would
+// otherwise write and read separate documents — a district override that never applied, or edits that
+// vanished.
 func layoutID(district string) string {
+	district = strings.ToUpper(strings.TrimSpace(district))
 	if district == "" {
 		return "home"
 	}

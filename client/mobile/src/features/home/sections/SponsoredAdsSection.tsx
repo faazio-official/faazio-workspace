@@ -17,6 +17,7 @@ import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import AdProductCard from '@/features/home/cards/AdProductCard';
 import { SectionHeader, limitRows, type SectionProps } from './common';
+import { adSlideKeys } from './adSlideKey';
 import { seeAllHeaderProps } from './seeAll';
 import AppText from '@/components/AppText';
 
@@ -63,6 +64,7 @@ const AdSlides = memo(function AdSlides({
   const [width, setWidth] = useState(0);
   const step = useMemo(() => Math.max(0, (width - GUTTER - hs(24)) / ADS_PER_SLIDE), [width]);
   const count = ads.length;
+  const slideKeys = useMemo(() => adSlideKeys(ads), [ads]);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [appActive, setAppActive] = useState(true);
@@ -107,8 +109,8 @@ const AdSlides = memo(function AdSlides({
           onTouchStart={() => setPaused(true)}
           onTouchEnd={() => setPaused(false)}
         >
-          {ads.map((ad) => (
-            <View key={ad.slotId} style={[styles.cell, { width: step }]}>
+          {ads.map((ad, i) => (
+            <View key={slideKeys[i]} style={[styles.cell, { width: step }]}>
               <AdProductCard
                 product={ad}
                 quantity={quantityOf?.(ad.id) ?? 0}
@@ -138,7 +140,7 @@ const AdSlides = memo(function AdSlides({
           }}
         >
           {ads.map((ad, i) => (
-            <View key={ad.slotId} style={[styles.dot, i === index && styles.dotActive]} />
+            <View key={slideKeys[i]} style={[styles.dot, i === index && styles.dotActive]} />
           ))}
         </View>
       )}

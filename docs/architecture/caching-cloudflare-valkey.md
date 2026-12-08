@@ -126,7 +126,7 @@ unreachable (the shape changed), which is intended: they were unscoped results.
 | SDUI Food projection (`/sdui/food`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | SDUI Pharma projection (`/sdui/pharma`) | 300 s | `public, max-age=300, swr=60` | `layout.updated` / version bump (purged with home) |
 | Editorial campaigns (`/home/campaigns(/{id})`) | 600 s | `public, max-age=600, swr=60` | `layout.updated` / version bump (namespace purged by prefix on publish) |
-| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s (+25 % expiry jitter) | device `no-cache` + version/epoch `ETag` (revalidated, bodyless 304); edge `Cloudflare-CDN-Cache-Control: public, max-age=30, swr=30, stale-if-error=86400` (edgecache package; 304 and errors are edge-`no-store`) | Valkey `DelPrefix(sdui:screen:{vertical}:{screen}:*)` + Cloudflare URL purge (PAN_INDIA + every active district; `ControlOptions.Edge`) on every publish/rollback; a `home` publish additionally flushes `faazio:v1:gateway:sdui:*` (the feed compiled from the same layout); cold-key reads collapse via `singleflight` |
+| SDUI control-plane layout (`/sdui/layout`, `0148`) | 60 s (+25 % expiry jitter) | device `no-cache` + version/epoch `ETag` (revalidated, bodyless 304); edge `Cloudflare-CDN-Cache-Control: public, max-age=30, swr=30, stale-if-error=86400` (edgecache package; 304 and errors are edge-`no-store`) | Valkey `DelPrefix(sdui:screen:)` (whole compiled-layout namespace) + `DelPrefix(faazio:v1:gateway:sdui:*)` (the feed compiled from the same layout) + campaigns namespace + Cloudflare URL purge (PAN_INDIA + every active district; `ControlOptions.Edge`) on every publish/rollback; cold-key reads collapse via `singleflight` |
 | Search top-query results | 600 s | `public, max-age=600` | TTL-bounded (600 s); **not** purged per edit — a `search:q:*` namespace purge on every product edit would cold-start every query (the 600 s window is the accepted bound) |
 | Voice search (`GET /search/voice?q1=&q2=&q3=`) | 3600 s (`TTLVoiceSearch`) | **never** (spoken phrase + up to 3 STT alternatives; not a public cacheable URL) | TTL-bounded (1 h). Key `faazio:v1:search:voice:{sha256(candidates\|app\|limit)[:24]}` (hashed, no raw phrase). Empty-result phrases increment the `faazio:v1:search:voice:miss` hash (`HINCRBY`, 30-day `TTLVoiceMiss`) for the admin miss report — no Postgres write |
 | English→Tamil transliteration (`GET /transliterate?lang=ta&q=`) | 86400 s (`TTLTransliteration`) | **never** (the seller's in-progress draft name; not a public URL) | TTL-bounded (24 h). Key `faazio:v1:translit:{lang}:{sha256(lowercased, trimmed q)[:24]}` (`cache.Transliteration`) — the rule table and Aksharantar spellings are fixed in the binary, so a hit is permanent for the release; the write paths (`catalog`/`directory` create+update) call the same helper directly, no cache read |
@@ -218,10 +218,12 @@ and sent every 30 s poll to the origin; the companion
 Valkey **and** purges the Cloudflare URLs (PAN_INDIA + every active district — the edge key includes
 `district_id`, and district-less reads fall back to PAN_INDIA), so the two tiers are dropped by the
 same event, not by racing TTLs. The two SDUI planes share one document, so the purges cross them: a
-Home layout publish (`POST /admin/sdui/layouts/publish` → `ControlHandler.flush`) also flushes
-`faazio:v1:gateway:sdui:*` + the campaigns namespace, and a Home section publish
-(`PUT /admin/sdui/home` → `Service.SaveHomeFor`) also flushes `sdui:screen:home:home:*`. Either way
-the header and the feed can never be served from different versions of the same layout. A cold Valkey key under load compiles once via `singleflight`
+Home layout publish (`POST /admin/sdui/layouts/publish` → `ControlHandler.flush`) purges the whole
+compiled-layout namespace (`DelPrefix(sdui:screen:)` — every vertical, screen and district, because a
+district read falls back to PAN_INDIA and a global publish reorders every district's projection) plus
+`faazio:v1:gateway:sdui:*` and the campaigns namespace, while a Home section publish
+(`PUT /admin/sdui/home` → `Service.SaveHomeFor`) purges the same compiled-layout namespace. Either
+way the header and the feed can never be served from different versions of the same layout. A cold Valkey key under load compiles once via `singleflight`
 (waiters share one Postgres compile; the flight runs on a cancellation-detached context), and Valkey
 expiries carry a 25 % random spread so flushed layouts do not re-miss together. The app additionally
 persists the last validated layout per scope (`services/api/sduiLayoutCache.ts`, 24 h max age) and

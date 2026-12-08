@@ -192,3 +192,21 @@ func TestHomeLayoutMongoPersistence(t *testing.T) {
 		t.Errorf("global home changed by a district save: %d, %v", len(global), err)
 	}
 }
+
+// TestLayoutIDIsCaseFolded pins the document id a Home layout resolves to: Mongo ids are
+// case-sensitive, so a lowercase caller must not read a different document than the one the
+// uppercase admin scope wrote.
+func TestLayoutIDIsCaseFolded(t *testing.T) {
+	cases := map[string]string{
+		"":         "home",
+		"  ":       "home",
+		"TRICHY":   "home:TRICHY",
+		"trichy":   "home:TRICHY",
+		" trichy ": "home:TRICHY",
+	}
+	for in, want := range cases {
+		if got := layoutID(in); got != want {
+			t.Errorf("layoutID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -126,8 +126,10 @@
 - Home grids (Men/Women/Kids, Hair & Skin Care, Discover) render as a compact **3-column** layout
   with square images; every Home section uses two-line product names (`nameLines={2}`) and hides
   the card rating (`showRating={false}`).
-- `useRefreshStore` — cross-component pull signal (`home` counter) shared by the feed and the
-  header rail, which are siblings in the collapsing header.
+- `useRefreshStore` — cross-component pull signal (`home` counter) shared by the feed, the header
+  rail and the widget plane. `HomeTabScreen` watches the counter and calls the SDUI layout's
+  `reload()`, which fetches with `force = true` (ETag bypassed), so a pull re-reads the header/hero
+  widgets instead of waiting for the next poll or focus.
 - `useBootCache` (`src/state/bootCacheStore.ts`) — session-scoped, in-memory (!) results of the
   splash warm reads: `homeFeed`/`homeFeedAt` (60 s reuse window) and `categoryRail`/`categoryRailAt`
   (5 min; raw rows, so a language switch re-maps without a request). Cleared on sign-out and on
@@ -172,7 +174,15 @@
   `dealsOfDay`/`martEssentials` = the `dailyEssentialsLeafIDs` set, `martDeals` = discounted rows,
   Discover chips map to leaves, `nearbyOffers` = the geo read. The seeded `md-*`/`gr-p*`/`tr-*`
   pins in the Mongo doc are **replaced, not appended**, so no demo id can render.
-- Cache: `faazio:v1:gateway:sdui:{locale}:/home` (300 s), purged on SDUI publish.
+- Cache: `faazio:v1:gateway:sdui:{locale}:/home` (300 s). Save, publish and rollback delete the
+  whole compiled-layout namespace (`sdui:screen:`, every vertical/screen/district) plus this feed
+  subtree (`cache.SduiPrefix`) and the Home campaign keys, then purge the edge copy — the purge is
+  deliberately not scoped to the edited district, because a district read falls back to the global
+  (`PAN_INDIA`) projection.
+- District scope: a section-plane read/write canonicalises the district to uppercase (`TRICHY`) at
+  the boundary (`adminDistrict`, `layoutID`), and a blank scope is the global document — so the
+  studio's `district: ''` saves as the global layout and resolves for every shopper, while
+  `home:TRICHY` overrides it only in that district.
 - Supporting: `getProductsByIds` (`POST /products/batch`), `getActiveDiscounts`
   (`GET /promo/active-discounts`), `fetchCategoryRail` (`GET /categories/rail` — active rows tagged
   `MAIN_APP_HEADER` in `taxonomy.category_headers` (`0115`), with the legacy `show_on_home_rail`
@@ -230,8 +240,12 @@
 
 ## Known gaps
 
-- A pull re-reads the same 300 s Valkey-cached SDUI doc, so it can return identical content until
-  the key lapses — see [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md). No fixture substitution.
+- A publish reaches an app that is already on Home on its next read, not by push: the widget plane
+  polls every 30 s (`REFRESH_MS` in `useSduiScreenLayout`), re-reads on focus/foreground, and a pull
+  forces an ETag bypass — so the worst case is one poll interval, not a 300 s cache wait.
+- Reads behind the same pull that are not SDUI (`useCategoryVendors`, `useCategoryTree`, vendor
+  feeds) still re-read their own gateway cache (300 s) and can return identical rows — see
+  [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md). No fixture substitution either way.
 
 ## Linked docs
 

@@ -287,16 +287,19 @@ func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// adminDistrict resolves the district scope of an admin read/write: the query parameter wins, then the
-// X-District-Code header, then the body value passed in.
+// adminDistrict resolves the scope of an admin read/write: the query parameter wins, then the
+// X-District-Code header, then the body value passed in. It is always canonical uppercase (`TRICHY`)
+// — the districts table, the compiled widget plane and the apps' header all use that form, so
+// lowercasing here wrote a `home:trichy` document no district read ever matched and the override
+// silently fell back to the global layout.
 func adminDistrict(r *http.Request, body string) string {
 	if q := strings.TrimSpace(r.URL.Query().Get("district")); q != "" {
-		return strings.ToLower(q)
+		return strings.ToUpper(q)
 	}
 	if h := strings.TrimSpace(r.Header.Get("X-District-Code")); h != "" {
-		return strings.ToLower(h)
+		return strings.ToUpper(h)
 	}
-	return strings.ToLower(strings.TrimSpace(body))
+	return strings.ToUpper(strings.TrimSpace(body))
 }
 
 type saveRequest struct {

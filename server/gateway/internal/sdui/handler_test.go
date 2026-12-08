@@ -1391,3 +1391,34 @@ func TestAdminPreviewRejectsInvalidSections(t *testing.T) {
 		t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
 	}
 }
+
+// TestHomeScopeCasingIsCanonical pins the district-scope bug: the section plane lowercased the
+// district, so a district override was written as `home:trichy` while every app read asked for
+// `home:TRICHY` (X-District-Code is uppercase) and silently fell back to the global layout. The
+// compiled-layout cache key had the same split, which is why a just-published district layout was
+// both unreachable and uncacheable.
+func TestHomeScopeCasingIsCanonical(t *testing.T) {
+	fromQuery := httptest.NewRequest(http.MethodPut, "/admin/sdui/home?district=trichy", nil)
+	if got := adminDistrict(fromQuery, ""); got != "TRICHY" {
+		t.Errorf("query scope = %q, want TRICHY", got)
+	}
+	fromHeader := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	fromHeader.Header.Set("X-District-Code", "trichy")
+	if got := adminDistrict(fromHeader, ""); got != "TRICHY" {
+		t.Errorf("header scope = %q, want TRICHY", got)
+	}
+	fromBody := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	if got := adminDistrict(fromBody, " trichy "); got != "TRICHY" {
+		t.Errorf("body scope = %q, want TRICHY", got)
+	}
+	global := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	if got := adminDistrict(global, ""); got != "" {
+		t.Errorf("global scope = %q, want empty (the default layout)", got)
+	}
+	if got, want := layoutCacheKey("home", "home", "trichy"), "sdui:screen:home:home:TRICHY"; got != want {
+		t.Errorf("district cache key = %q, want %q", got, want)
+	}
+	if got, want := layoutCacheKey("home", "home", ""), "sdui:screen:home:home:PAN_INDIA"; got != want {
+		t.Errorf("global cache key = %q, want %q", got, want)
+	}
+}

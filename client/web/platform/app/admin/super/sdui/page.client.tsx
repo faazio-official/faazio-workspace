@@ -79,6 +79,7 @@ import {
   type StudioScreen,
   appendForScreen,
   cloneSection,
+  kindOf,
   makeSection,
   moveWithinScreen,
   screenOf,
@@ -108,14 +109,22 @@ const UNSPLASH_MEDIA = /images\.unsplash\.com/i;
 /**
  * Canonicalises the hero carousel before publish: every slide resolves to an https CDN URL (a legacy
  * `api.faazio.com/assets` row moves to img.faazio.com, see resolveImage) and proto/seed Unsplash
- * slides are dropped. The section plane therefore stores exactly what the app is allowed to render.
+ * slides are dropped. A slide whose URL only resolves against the app's own media base (an `r2:` key
+ * or a relative asset) is kept as authored — dropping it here deleted the admin's poster from the
+ * saved document, which is what made an edit disappear on reload and sent `widgets: 0` to the widget
+ * plane. The hero is identified by kindOf(), the same rule the canvas and the app use, so a legacy
+ * `adBanner` hero is canonicalised too.
  */
 function canonicalHeroSections(sections: SduiSection[]): SduiSection[] {
   return sections.map((section) => {
-    if (section.kind !== "heroCarousel" || !section.banners?.length) return section;
+    if (kindOf(section) !== "heroCarousel" || !section.banners?.length) return section;
     const banners = section.banners.flatMap((slide) => {
-      const resolved = resolveImage(slide.imageUrl?.trim() ?? "");
-      if (!resolved || !resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) return [];
+      const authored = slide.imageUrl?.trim() ?? "";
+      if (!authored) return [{ ...slide }];
+      if (authored.startsWith("mock://") || authored.startsWith("data:")) return [];
+      const resolved = resolveImage(authored);
+      if (!resolved) return [{ ...slide, imageUrl: authored }];
+      if (!resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) return [];
       return [{ ...slide, imageUrl: resolved }];
     });
     return { ...section, banners };
@@ -427,9 +436,11 @@ export default function SuperSduiStudio() {
    * `HERO_PROMO_BANNER` widget, shipped with the studio's header theme (which carries the sector
    * tiles).
    *
-   * An emptied hero publishes an emptied carousel. Keeping the live widgets instead would show the
-   * shopper a banner the admin already deleted, and the Studio would then preview a carousel the app
-   * does not draw — the two surfaces must agree on what is published.
+   * A hero the admin emptied publishes an emptied carousel. Keeping the live widgets instead would
+   * show the shopper a banner the admin already deleted, and the Studio would then preview a carousel
+   * the app does not draw — the two surfaces must agree on what is published. A hero that is absent
+   * from the fed-out document is not an instruction to empty anything: publishing `widgets: 0` there
+   * wiped the live slides for a section the admin never touched, so the live widgets are kept.
    */
   const publishLayout = useCallback(
     async (publishable: SduiSection[], scopeDistrict: string | undefined) => {
@@ -439,9 +450,16 @@ export default function SuperSduiStudio() {
         { vertical: screen, screen: "home", districtId: scopeDistrict ?? "" },
         { fresh: true },
       );
+      // kindOf() resolves the legacy ids (`adBanner`, `martHero`, …) the renderer still honours;
+      // matching the raw `kind` field missed them and published zero widgets over a live carousel.
       const hero = publishable.find(
-        (section) => screenOf(section) === screen && section.kind === "heroCarousel",
+        (section) => screenOf(section) === screen && kindOf(section) === "heroCarousel",
       );
+      if (!hero) {
+        console.warn("[sdui] no hero section authored for this screen — keeping the live carousel", {
+          screen,
+        });
+      }
       const drafts = (hero?.banners ?? []).flatMap((slide): BannerDraft[] => {
         const authored = slide.imageUrl?.trim();
         if (!authored) return [];
@@ -465,10 +483,25 @@ export default function SuperSduiStudio() {
           published: kept.length,
         });
       }
+      // The hero document is the source of truth only when it carries slides. With none authored (a
+      // legacy hero, or a section saved before any poster was uploaded) publishing an empty carousel
+      // overwrote the live slides the app is serving — the reported `widgets: 0` publish. Keep the live
+      // widgets; clearing the hero for real is the banner rail's job.
+      const liveHeroWidgets = live.widgets.filter((widget) => widget.type === "HERO_PROMO_BANNER");
+      const widgets =
+        kept.length === 0 && liveHeroWidgets.length > 0
+          ? live.widgets
+          : bannerWidgets(surface, kept);
+      if (kept.length === 0 && liveHeroWidgets.length > 0) {
+        console.warn("[sdui] hero has no authored slides — keeping the live carousel", {
+          screen,
+          liveSlides: liveHeroWidgets.length,
+        });
+      }
       const payload: SduiLayoutPayload = {
         schema_version: SDUI_SCHEMA_VERSION,
         header_theme: theme ?? live.headerTheme,
-        widgets: bannerWidgets(surface, kept),
+        widgets,
       };
       const check = validateLayout(payload);
       if (!check.data) throw new Error(check.issues[0]?.message ?? "Layout is invalid");

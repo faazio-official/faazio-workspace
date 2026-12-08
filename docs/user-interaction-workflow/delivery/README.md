@@ -90,6 +90,7 @@ implemented but device-unverified, and no provider credentials are provisioned
 
 ## Linked docs
 
+- `docs/user-interaction-workflow/delivery/preview-build.md` — the `deliveryPreview` mock-preview APK (scenario rail, fixtures, isolation contract)
 - `docs/architecture/mobile-app.md` (delivery partner)
 - `docs/architecture/monolith-breakdown.md` (delivery row)
 - `docs/RUNBOOKS/FIREBASE_AUTH.md`

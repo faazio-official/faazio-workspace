@@ -17,6 +17,7 @@
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Geolocation from '@react-native-community/geolocation';
+import { previewBridge } from '@/lib/previewBridge';
 import { gateway } from './api/GatewayClient';
 
 const HEARTBEAT_MS = 120_000;
@@ -55,6 +56,8 @@ export async function saveIOSBackgroundConsent(allowed: boolean): Promise<void> 
  * calls pass `prompt: false` so a relaunch never surfaces an unexpected OS prompt.
  */
 export function startIOSBackgroundLocation(options: { prompt?: boolean } = {}): boolean {
+  // The preview build keeps a fixed fix, so the CoreLocation watch and its prompt are skipped.
+  if (previewBridge()) return false;
   if (Platform.OS !== 'ios' || watchId !== null) return false;
   const prompt = options.prompt === true;
   Geolocation.setRNConfiguration({

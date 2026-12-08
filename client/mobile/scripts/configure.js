@@ -111,8 +111,14 @@ const platform = String(process.env.CONFIGURE_PLATFORM || '')
 const requestedVariant = String(process.env.APP_VARIANT || '')
   .trim()
   .toLowerCase();
-const fileVariant =
-  requestedVariant === 'delivery' || requestedVariant === 'seller' ? requestedVariant : 'customer';
+// `deliveryPreview` is the mock-preview flavor: it is the delivery product for every purpose
+// except its native package id, so it loads the delivery env file and versions.
+const requestedPreview = ['deliverypreview', 'delivery-preview', 'delivery_preview'].includes(requestedVariant);
+const fileVariant = requestedPreview
+  ? 'delivery'
+  : requestedVariant === 'delivery' || requestedVariant === 'seller'
+    ? requestedVariant
+    : 'customer';
 const platformFiles =
   platform === 'android'
     ? [`.env.android.${fileVariant}`]
@@ -156,8 +162,15 @@ const googleMapsAndroidKey = env('GOOGLE_MAPS_API_KEY_ANDROID').trim();
 const googleMapsIosKey = env('GOOGLE_MAPS_API_KEY_IOS').trim();
 const googlePlacesKey = env('GOOGLE_PLACES_API_KEY').trim();
 const appVariantRaw = env('APP_VARIANT').trim().toLowerCase();
-const appVariant =
-  appVariantRaw === 'delivery' || appVariantRaw === 'seller' ? appVariantRaw : 'customer';
+// `deliveryPreview` is the mock-preview flavor: it reuses the delivery product's env/version/Firebase
+// values, and only its native google-services file differs (preview applicationId).
+const previewVariant =
+  requestedPreview || ['deliverypreview', 'delivery-preview', 'delivery_preview'].includes(appVariantRaw);
+const appVariant = previewVariant
+  ? 'delivery'
+  : appVariantRaw === 'delivery' || appVariantRaw === 'seller'
+    ? appVariantRaw
+    : 'customer';
 // This product's release version (its own Play/App Store line — never another app's).
 const appVersions = JSON.parse(fs.readFileSync(APP_VERSIONS_FILE, 'utf8'));
 const appVersionEntry = appVersions[appVariant];
@@ -203,12 +216,17 @@ const GOOGLE_SERVICES_JSON = path.join(
   ROOT,
   'android',
   'app',
-  appVariant === 'delivery'
-    ? 'src/delivery/google-services.json'
-    : appVariant === 'seller'
-      ? 'src/seller/google-services.json'
-      : 'google-services.json',
+  previewVariant
+    ? 'src/deliveryPreview/google-services.json'
+    : appVariant === 'delivery'
+      ? 'src/delivery/google-services.json'
+      : appVariant === 'seller'
+        ? 'src/seller/google-services.json'
+        : 'google-services.json',
 );
+// The preview flavor's Firebase config is generated from this delivery client by
+// android/app/build.gradle, so it is expected to be absent until Gradle runs.
+const DELIVERY_GOOGLE_SERVICES_JSON = path.join(ROOT, 'android', 'app', 'src', 'delivery', 'google-services.json');
 // iOS is customer-only, so the bundled Firebase plist is always the customer one.
 const GOOGLE_SERVICE_INFO_PLIST = path.join(ROOT, 'ios', 'Faazio', 'GoogleService-Info.plist');
 
@@ -285,7 +303,10 @@ if (needsFirebaseConfig) {
     const message =
       `Missing Firebase native config: ${path.relative(ROOT, GOOGLE_SERVICES_JSON)}. ` +
       'Native Firebase (OTP / FCM) cannot initialize without it.';
-    if (isRelease && useGateway) fail(message);
+    // The preview flavor's google-services.json is written by android/app/build.gradle from the
+    // delivery client, so its absence before the Gradle build is expected, not an error.
+    const previewGeneratedByGradle = previewVariant && fs.existsSync(DELIVERY_GOOGLE_SERVICES_JSON);
+    if (isRelease && useGateway && !previewGeneratedByGradle) fail(message);
     warn(message);
   }
   // The iOS Firebase URL-scheme build phase fails when the plist is missing, so an Android

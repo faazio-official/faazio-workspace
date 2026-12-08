@@ -86,13 +86,44 @@ if (releaseTask) {
  */
 def requestedEntry = System.getenv("ENTRY_FILE")
 if (!requestedEntry) {
+    // `deliveryPreview` is the mock-preview flavor: same screens, in-memory gateway, no hardware.
+    // It is matched before `delivery` because its name contains it.
+    def variantName = (System.getenv("APP_VARIANT") ?: "").toLowerCase().replace("-", "").replace("_", "")
+    def previewBuild =
+        variantName == "deliverypreview" ||
+        gradle.startParameter.taskNames.any { it.toLowerCase().contains("deliverypreview") }
     def deliveryBuild =
         System.getenv("APP_VARIANT") == "delivery" ||
         gradle.startParameter.taskNames.any { it.toLowerCase().contains("delivery") }
     def sellerBuild =
         System.getenv("APP_VARIANT") == "seller" ||
         gradle.startParameter.taskNames.any { it.toLowerCase().contains("seller") }
-    requestedEntry = deliveryBuild ? "index.delivery.js" : (sellerBuild ? "index.seller.js" : "index.js")
+    requestedEntry = previewBuild
+        ? "index.delivery.preview.js"
+        : deliveryBuild ? "index.delivery.js" : (sellerBuild ? "index.seller.js" : "index.js")
+}
+
+/**
+ * The preview flavor's Firebase config is generated at build time, never committed: it clones the
+ * committed delivery client from `src/delivery/google-services.json` and re-points the package name
+ * at `com.faazio.deliverypartner.preview`. The output is gitignored, so the preview APK carries no
+ * hand-made credentials file and CI can overwrite the source JSON from its secret as usual.
+ */
+def previewGsp = file("src/deliveryPreview/google-services.json")
+def sourceGsp = file("src/delivery/google-services.json")
+if (requestedEntry?.contains("preview") && !previewGsp.exists() && sourceGsp.exists()) {
+    def config = new JsonSlurper().parse(sourceGsp)
+    def deliveryClient = config.client.find {
+        it.client_info.android_client_info.package_name == "com.faazio.deliverypartner"
+    }
+    if (deliveryClient == null) {
+        throw new GradleException("[preview] src/delivery/google-services.json has no com.faazio.deliverypartner client.")
+    }
+    def previewClient = new JsonSlurper().parseText(new groovy.json.JsonOutput().toJson(deliveryClient))
+    previewClient.client_info.android_client_info.package_name = "com.faazio.deliverypartner.preview"
+    config.client = config.client + [previewClient]
+    previewGsp.parentFile.mkdirs()
+    previewGsp.text = new groovy.json.JsonOutput().prettyPrint(config)
 }
 
 /**
@@ -144,6 +175,16 @@ android {
             applicationId 'com.faazio.deliverypartner'
             resValue 'string', 'app_name', 'Faazio Delivery Partner'
             versionName appVersionOf('delivery', 'version')
+            versionCode appVersionOf('delivery', 'versionCode') as int
+        }
+        // Mock-preview build: every delivery screen backed by client/mobile/data/delivery/. Separate
+        // applicationId so it installs beside the real app; signs with the delivery release key so a
+        // sideloaded preview is never debug-signed. Versions track the delivery product.
+        deliveryPreview {
+            dimension 'app'
+            applicationId 'com.faazio.deliverypartner.preview'
+            resValue 'string', 'app_name', 'Faazio Delivery Preview'
+            versionName "${appVersionOf('delivery', 'version')}-preview"
             versionCode appVersionOf('delivery', 'versionCode') as int
         }
         seller {

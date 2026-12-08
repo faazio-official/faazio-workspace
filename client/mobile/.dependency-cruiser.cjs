@@ -50,12 +50,39 @@ module.exports = {
       from: { path: '^src/components/shared/' },
       to: { path: '^src/features/' },
     },
+    {
+      name: 'no-preview-fixtures-in-app-code',
+      comment:
+        'data/delivery/** is the deliveryPreview APK fixture layer. Only src/features/delivery-partner/preview/** ' +
+        'may import it; the production delivery bundle never does.',
+      severity: 'error',
+      from: { pathNot: '^(src/features/delivery-partner/preview/|data/delivery/)' },
+      to: { path: '^data/delivery/' },
+    },
+    {
+      name: 'no-preview-modules-outside-preview',
+      comment:
+        'previewGateway / PreviewScenarioRail are reached only from index.delivery.preview.js via the ' +
+        'preview folder itself — never from a production screen or entry.',
+      severity: 'error',
+      from: { pathNot: '^src/features/delivery-partner/preview/' },
+      to: { path: '^src/features/delivery-partner/preview/' },
+    },
+    {
+      name: 'preview-fixtures-depend-only-on-wire-types',
+      comment:
+        'The fixture layer may read the gateway wire types and its own siblings — nothing else from src/.',
+      severity: 'warn',
+      from: { path: '^data/delivery/' },
+      to: { pathNot: '^(src/services/api/|data/delivery/)' },
+    },
   ],
   options: {
     doNotFollow: {
       path: 'node_modules',
     },
-    includeOnly: '^src/',
+    // data/delivery is cruised so the two preview-isolation rules above can see it.
+    includeOnly: '^(src/|data/delivery/)',
     tsConfig: {
       fileName: 'tsconfig.json',
     },

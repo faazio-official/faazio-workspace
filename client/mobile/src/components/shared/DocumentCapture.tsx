@@ -17,6 +17,7 @@ import {
 } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
+import { previewBridge } from '@/lib/previewBridge';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { parentRamp, neutral, semanticTint } from '@/theme/brandTokens';
@@ -101,6 +102,17 @@ export default function DocumentCapture({ visible, title, onClose, onCaptured, h
     setShot(null);
     onCaptured(uri);
   }, [onCaptured, shot]);
+
+  // Preview build only: hand back a bundled sample image instead of opening the camera, so KYC and
+  // proof-of-delivery steps work on a demo phone with no hardware permission. The flag is set by
+  // index.delivery.preview.js alone; a production build never reaches this branch.
+  const previewSample = previewBridge()?.documentSampleUri ?? null;
+  useEffect(() => {
+    if (!previewSample || !visible) return;
+    onCaptured(previewSample);
+    onClose();
+  }, [previewSample, visible, onCaptured, onClose]);
+  if (previewSample) return null;
 
   return (
     <OverlaySurface visible={visible} onRequestClose={onClose} fade={false}>
