@@ -128,44 +128,56 @@ const STORE_FEE = {
   'store-p1': 7, 'store-p2': 6, 'store-p3': 8, 'store-p4': 7, 'store-p5': 6, 'store-p6': 9,
 };
 const feeForStore = (id) => STORE_FEE[id] ?? 10;
-// Primary taxonomy category per vendor (seller_category_id, 0069): a best-fit top-level
-// `taxonomy.categories` id derived from the store fixture's category labels. Deterministic and small;
-// a vendor whose label has no obvious taxonomy home stays NULL (the FK is nullable — the seller can
-// pick one in the console). FOOD categories are matched by name; PHARMA by shelf; MART by feature.
-// MART label → taxonomy root. Matched in the store's own label order so a store that lists its
-// primary line first (e.g. ['Beauty','Fashion']) maps to its primary root. 'Smart' is a fuzzy
-// fallback; a label with no home stays NULL (the seller picks one in the console).
+// Primary taxonomy category per vendor (seller_category_id, 0069): a best-fit **active** root of the
+// store fixture's own app. Deterministic and small; a vendor whose label has no active root stays
+// NULL (the FK is nullable — the seller picks one in the console).
+//
+// MART is taxonomy v3 now: migration 0166 replaced the legacy `cat_*` MART tree with the `cat_v3_*`
+// roots / `sub_v3_*` leaves and soft-deleted everything else, and 0192's
+// `directory.stores_mart_category_guard` refuses a shop bound to anything that is not an ACTIVE MART
+// root. A retired `cat_*` id here therefore aborts the whole seed on a fresh database, so every value
+// below is a root 0166 keeps — the labels v3 has no root for (electronics, fashion, beauty,
+// appliances, sports, …) stay NULL and the guard returns early for them.
+// FOOD categories are matched by name; PHARMA by shelf; MART by feature.
 const MART_CATEGORY_MAP = {
-  'Mobile & Electronics': 'cat_electronics',
-  'Electronics': 'cat_electronics',
-  'Fashion': 'cat_fashion',
-  'Beauty': 'cat_beauty',
-  'Home Appliances': 'cat_home_appliances',
-  'Furniture': 'cat_home',
-  'Fresh Produce': 'cat_fruits_veg',
-  'Dairy & Eggs': 'cat_dairy',
-  'Grains': 'cat_grains',
-  'Staples': 'cat_grains',
-  'Snacks': 'cat_snacks',
-  'Beverages': 'cat_snacks',
-  'Books & Stationery': 'cat_books_stationery',
-  'Toys & Gifts': 'cat_toys_gifts',
-  'Toys': 'cat_toys_gifts',
-  'Sports': 'cat_sports',
-  // Breadth roots (0092).
-  'Pet Supplies': 'cat_pet_supplies',
-  'Baby & Kids': 'cat_baby_kids',
-  'Automotive': 'cat_automotive',
-  'Kitchen & Dining': 'cat_kitchen_dining',
-  'Home Decor': 'cat_home_decor',
-  'Gaming': 'cat_gaming',
-  'Garden & Outdoor': 'cat_garden_outdoor',
-  'Footwear': 'cat_fashion',
-  'Bags & Luggage': 'cat_fashion',
+  // Grocery + household goods all live under the v3 "Super market" root.
+  'Fresh Produce': 'cat_v3_super_market',
+  'Grains': 'cat_v3_super_market',
+  'Staples': 'cat_v3_super_market',
+  'Snacks': 'cat_v3_super_market',
+  'Beverages': 'cat_v3_super_market',
+  'Bakery': 'cat_v3_super_market',
+  'Toys & Gifts': 'cat_v3_super_market',
+  'Toys': 'cat_v3_super_market',
+  'Kitchen & Dining': 'cat_v3_super_market',
+  'Dairy & Eggs': 'cat_v3_milk_dairy',
+  'Frozen Food': 'cat_v3_ice_cream',
+  'Meat & Seafood': 'cat_v3_meat',
+  'Books & Stationery': 'cat_v3_stationary',
+  'Pet Supplies': 'cat_v3_pet_care',
+  'Baby & Kids': 'cat_v3_baby_care',
+  'Pooja Needs': 'cat_v3_pooja_need',
+  'Dry Fruits': 'cat_v3_dry_fruits',
+  'Ayurveda': 'cat_v3_naatu_marunthu',
+  // No active v3 root: the shop is seeded unbound (NULL) rather than bound to a retired row.
+  'Mobile & Electronics': null,
+  'Electronics': null,
+  'Fashion': null,
+  'Footwear': null,
+  'Bags & Luggage': null,
+  'Beauty': null,
+  'Home Appliances': null,
+  'Furniture': null,
+  'Home Decor': null,
+  'Gaming': null,
+  'Sports': null,
+  'Automotive': null,
+  'Garden & Outdoor': null,
 };
 const matchMartCategory = (cats) => {
-  for (const c of cats) if (MART_CATEGORY_MAP[c]) return MART_CATEGORY_MAP[c];
-  if (cats.some((c) => /smart/i.test(c))) return 'cat_smart_gadgets';
+  // The store's own label order decides its primary root, so a label mapped to `null` is a
+  // deliberate "no active v3 root" and a later grocery label must not bind the shop instead.
+  for (const c of cats) if (Object.hasOwn(MART_CATEGORY_MAP, c)) return MART_CATEGORY_MAP[c];
   return null;
 };
 // FOOD's primary category is the curated top-level tree owned by migrations 0139–0143, so it can
@@ -259,14 +271,19 @@ sql.push(inserts(
 ));
 
 // Each store is a VENDOR owned by an account and carries its own fee + (FOOD) FSSAI (0069).
+// approval_status is written explicitly: a seeded demo shop is live (is_live defaults true, 0016) and
+// 0201's `stores_live_requires_active_approval` check rejects a live row whose verdict is anything
+// but ACTIVE (0192 defaults a new shop to PENDING_REVIEW), so relying on the column default would
+// abort the seed on a fresh database. It is deliberately not in the conflict update: a re-seed must
+// not overwrite a Super Admin's verdict on a shop that already exists.
 sql.push(inserts(
   'directory.stores',
-  ['id', 'app', 'name', 'categories', 'rating', 'reviews_count', 'delivery_time', 'distance', 'cover_image', 'cover_image_key', 'cover_image_asset_id', 'emoji', 'desc_text', 'offer_tag', 'is_veg', 'address', 'phone', 'hours', 'latitude', 'longitude', 'seller_id', 'state_code', 'platform_fee_pct', 'seller_category_id', 'fssai_number', 'fssai_cert_key', 'fssai_cert_asset_id'],
+  ['id', 'app', 'approval_status', 'name', 'categories', 'rating', 'reviews_count', 'delivery_time', 'distance', 'cover_image', 'cover_image_key', 'cover_image_asset_id', 'emoji', 'desc_text', 'offer_tag', 'is_veg', 'address', 'phone', 'hours', 'latitude', 'longitude', 'seller_id', 'state_code', 'platform_fee_pct', 'seller_category_id', 'fssai_number', 'fssai_cert_key', 'fssai_cert_asset_id'],
   d.storeDirectory.map((s) => {
     const cover = entryFor(manifest, s.coverImage);
     const isFood = s.app === 'FOOD';
     return [
-      q(s.id), APP(s.app), q(s.name), arr(s.categories), n(s.rating), n(s.reviewsCount ?? 0),
+      q(s.id), APP(s.app), "'ACTIVE'::seller_status", q(s.name), arr(s.categories), n(s.rating), n(s.reviewsCount ?? 0),
       q(s.deliveryTime), q(s.distance), q(s.coverImage), q(cover?.key), q(cover?.id), q(s.emoji),
       q(s.desc), q(s.offerTag), b(s.isVeg), q(s.address), q(s.phone), q(s.hours), n(s.latitude), n(s.longitude),
       q(ownerForStore(s.id)), q('TN'), n(feeForStore(s.id)), q(topCategoryFor(s)),
