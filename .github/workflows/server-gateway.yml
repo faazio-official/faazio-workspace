@@ -87,11 +87,12 @@ jobs:
         # product picking, menu rows), so running packages in parallel races them against each
         # other's writes and fails intermittently.
         run: |
-          set -o pipefail
+          set +e
           go test -count=1 -p 1 ./... 2>&1 | tee /tmp/go-test.log
-          status=$?
-          echo "== failing packages and tests"
-          grep -E "^(FAIL|--- FAIL|panic:)" /tmp/go-test.log | tail -40 || true
+          status=${PIPESTATUS[0]}
+          echo "== failing packages, tests and anything not ok"
+          grep -E "^(FAIL|--- FAIL|panic:)" /tmp/go-test.log | tail -40
+          grep -vE "^(ok|\?)" /tmp/go-test.log | tail -60
           exit $status
 
       - name: Boundary lint
