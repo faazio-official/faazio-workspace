@@ -988,6 +988,13 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		if failCatalogCategory(w, err) {
 			return
 		}
+		// A Food shop's items are `directory.menus` dishes: the portal sends the seller to its menu
+		// builder instead of writing a catalogue row no Food screen can read.
+		if errors.Is(err, ErrFoodStoreUsesMenu) {
+			httpx.Fail(w, http.StatusConflict, "food_shop_uses_menu",
+				"a Food shop lists dishes in its menu — add this item from Menu")
+			return
+		}
 		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return
 	}

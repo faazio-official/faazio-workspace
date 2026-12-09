@@ -845,6 +845,32 @@ function NewProduct() {
     );
   }
 
+  // A Food shop has no catalogue listing: its items are `directory.menus` dishes, built in the menu
+  // builder and read by the restaurant menu card. The gateway refuses a FOOD store here
+  // (409 food_shop_uses_menu), so the portal sends the seller to the right screen instead of letting
+  // them fill the whole form and fail on submit.
+  if (!loading && sector === "FOOD") {
+    return (
+      <>
+        <PageHeader title="List a new product" sub="Menu" />
+        <div className="px-4 pt-4">
+          <Card>
+            <EmptyState
+              icon={<span className="text-3xl">🍽️</span>}
+              text="A Food shop lists dishes in its menu, not in Products. Build the dish in Menu so it appears on the restaurant's menu card."
+            />
+            <Link
+              href="/seller/menus"
+              className="block rounded-xl bg-foreground py-3 text-center text-sm font-semibold text-background"
+            >
+              Open Menu
+            </Link>
+          </Card>
+        </div>
+      </>
+    );
+  }
+
   return (
     <ProductFormView
       sellerId={sellerId}

@@ -102,6 +102,21 @@ insert into directory.dining_venues (id, name, app, rating, cover_image, address
   ('dn-11', 'Dakshin Swad', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4803, 78.3923),
   ('dn-12', 'Biryani Basera', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4419, 78.3806) on conflict (id) do nothing;
 
+-- 0205: a seeded venue is published. The gateway mirrors the verdict of the FOOD store that shares
+-- the venue's id afterwards, so a demo row stays visible until a real shop takes the id over. Guarded
+-- so the seed also applies to a database built before 0205.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'directory' and table_name = 'dining_venues' and column_name = 'is_live'
+  ) then
+    update directory.dining_venues
+       set is_live = true, approval_status = 'ACTIVE'
+     where approval_status <> 'ACTIVE';
+  end if;
+end $$;
+
 insert into directory.menus (venue_id, dish_id, name, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, description, emoji, delivery_time, status) values
   ('tr-1', 'rm-sky-1', 'Grilled Chicken Steak', 52000, null, false, 'Continental', 4.8, 'https://images.unsplash.com/photo-1544025162-d76694265947?fm=jpg&fit=crop&q=80&w=400&h=300', null, null, 'Chargrilled chicken breast with red wine jus, garlic mash and seasonal greens.', '', '25 min', 'ACTIVE'::product_status),
   ('tr-1', 'rm-sky-2', 'Truffle Mushroom Risotto', 48000, 56000, true, 'Continental', 4.9, 'https://images.unsplash.com/photo-1476124369491-e7addf5db371?fm=jpg&fit=crop&q=80&w=400&h=300', null, null, 'Creamy arborio rice with wild mushrooms, white truffle oil and parmesan.', '', '25 min', 'ACTIVE'::product_status),

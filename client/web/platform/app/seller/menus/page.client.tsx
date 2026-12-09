@@ -502,9 +502,23 @@ function SellerMenus() {
     setBusy(true);
     try {
       const saved = await upsertMenu(dto);
-      // The gateway creates every dish as DRAFT; an explicit Publish follows immediately.
+      // The gateway creates every dish as DRAFT; an explicit Publish follows immediately. A dish can
+      // only go ACTIVE on a live, approved FOOD shop (0201/0205), so a shop still in review — or one
+      // an admin has suspended — leaves the dish saved as a draft and the seller is told why instead
+      // of seeing a bare failure after the write already succeeded.
       if (intent === "ACTIVE" && saved.status !== "ACTIVE") {
-        await setMenuStatus(storeId, saved.dishId, "ACTIVE");
+        try {
+          await setMenuStatus(storeId, saved.dishId, "ACTIVE");
+        } catch (publishError) {
+          toast.error(`${saved.name} is saved as a draft`, {
+            description:
+              publishError instanceof Error && publishError.message
+                ? publishError.message
+                : "The shop must be live and approved before a dish can be published.",
+          });
+          setOpen(false);
+          return;
+        }
       }
       // Persist the drawer's add-on checklist (only meaningful once the dish has an id).
       if (saved.dishId) {

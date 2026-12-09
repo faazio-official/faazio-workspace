@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { AppImage } from './AppImage';
 import { Star, Heart, Zap, Package } from 'lucide-react-native';
@@ -71,6 +71,12 @@ const ProductCardBase = memo(function ProductCardBase({
   // windows come from the store reads and from the hours mirrored on each product row
   // (storeHoursStore).
   const closed = useStoreClosed(product.storeId);
+  // A photo that fails to load (a media host that is temporarily unreachable, a purged object) falls
+  // back to the same package tile an item with no photo gets, instead of leaving a blank frame. A new
+  // source is a new chance to load, so the failure never sticks to the next product.
+  const [imageBroken, setImageBroken] = useState(false);
+  useEffect(() => setImageBroken(false), [product.image]);
+  const showImage = Boolean(product.image) && !imageBroken;
   // Item window (0195): the server already evaluated the item's IST slots on this read, so the card
   // never computes a window itself — it only renders `false` as a disabled Add plus a pill.
   const outsideWindow = isOutsideWindow(product);
@@ -110,12 +116,13 @@ const ProductCardBase = memo(function ProductCardBase({
       accessibilityHint={onPress ? 'Opens product details' : undefined}
     >
       <View style={styles.imageWrap}>
-        {product.image ? (
+        {showImage ? (
           <AppImage
             source={{ uri: product.image }}
             contentFit="cover"
             cachePolicy="memory-disk"
             transition={120}
+            onError={() => setImageBroken(true)}
             style={[
               styles.image,
               closed ? styles.imageClosed : null,

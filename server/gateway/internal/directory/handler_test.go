@@ -110,12 +110,21 @@ func TestPublicVenuesHidesPII(t *testing.T) {
 
 func TestSingleVenueHidesPII(t *testing.T) {
 	pool := testenv.Pool(t)
-	var id string
-	if err := pool.QueryRow(context.Background(), `select id from directory.dining_venues limit 1`).Scan(&id); err != nil {
-		t.Skipf("no seeded dining venues: %v", err)
+	ctx := context.Background()
+	// A published venue (0205): the single-venue read only resolves a live, approved row, so the test
+	// seeds its own instead of scavenging whichever row another package left behind.
+	venueID := "venue-pii-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.dining_venues (id, name, app, is_live, approval_status)
+		values ($1, 'PII Venue', 'FOOD', true, 'ACTIVE')`, venueID); err != nil {
+		t.Fatalf("seed venue: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from directory.dining_venues where id=$1`, venueID)
+	})
+
 	rec := httptest.NewRecorder()
-	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+id, nil))
+	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+venueID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -127,8 +136,46 @@ func TestSingleVenueHidesPII(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
 		t.Fatalf("decode venue: %v", err)
 	}
-	if v.ID != id {
-		t.Fatalf("venue id = %q, want %q", v.ID, id)
+	if v.ID != venueID {
+		t.Fatalf("venue id = %q, want %q", v.ID, venueID)
+	}
+}
+
+// TestUnpublishedVenueHidden pins 0205: a venue that is not live and approved is not a customer
+// surface — neither in the list nor by id — so an ungoverned row cannot leak onto the Food feed.
+func TestUnpublishedVenueHidden(t *testing.T) {
+	pool := testenv.Pool(t)
+	ctx := context.Background()
+	venueID := "venue-hidden-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.dining_venues (id, name, app, is_live, approval_status)
+		values ($1, 'Hidden Venue', 'FOOD', false, 'PENDING_REVIEW')`, venueID); err != nil {
+		t.Fatalf("seed venue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from directory.dining_venues where id=$1`, venueID)
+	})
+
+	router := testRouter(t, pool, false)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+venueID, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unpublished venue status = %d, want 404", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues?app=FOOD", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("venues status = %d", rec.Code)
+	}
+	var venues []contracts.Venue
+	if err := json.Unmarshal(rec.Body.Bytes(), &venues); err != nil {
+		t.Fatalf("decode venues: %v", err)
+	}
+	for _, v := range venues {
+		if v.ID == venueID {
+			t.Fatalf("unpublished venue leaked into the list: %s", rec.Body.String())
+		}
 	}
 }
 

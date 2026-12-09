@@ -16,6 +16,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
@@ -96,11 +97,14 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
 // the ProductReader the SDUI/reco feeds compile through), so it must not surface a DRAFT,
 // PENDING_REVIEW, REJECTED or DELISTED row: ids are low-entropy and guessable, and the result is
 // cached for TTLProduct. An unapproved listing has to be invisible until an admin approves it.
+// The shop must also be online and approved (0201): a listing that is still ACTIVE while its shop is
+// suspended is not for sale, so its detail page 404s like the rest of the catalogue.
 func (r *Repo) ByID(ctx context.Context, id string) (contracts.Product, bool, error) {
 	if r.pool == nil {
 		return contracts.Product{}, false, fmt.Errorf("catalog: database not configured")
 	}
-	rows, err := r.pool.Query(ctx, productSelect+" where p.id = $1 and p.status = 'ACTIVE' and p.deleted_at is null", id)
+	rows, err := r.pool.Query(ctx, productSelect+` where p.id = $1 and p.status = 'ACTIVE' and p.deleted_at is null
+		  and d.is_live and d.approval_status = 'ACTIVE'`, id)
 	if err != nil {
 		return contracts.Product{}, false, err
 	}
@@ -216,7 +220,8 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Product, er
 	if len(ids) == 0 {
 		return []contracts.Product{}, nil
 	}
-	rows, err := r.pool.Query(ctx, productListSelect+" where p.id = any($1) and p.status = 'ACTIVE' and p.deleted_at is null", ids)
+	rows, err := r.pool.Query(ctx, productListSelect+` where p.id = any($1) and p.status = 'ACTIVE' and p.deleted_at is null
+		  and d.is_live and d.approval_status = 'ACTIVE'`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +259,7 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 		where p.id = any($1)
 		  and p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($2 = '' or d.district_code = $2)`, ids, district)
 	if err != nil {
 		return nil, err
@@ -312,6 +318,7 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 	rows, err := r.pool.Query(ctx, productListSelect+`
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($1::text = '' or p.app::text = $1)
 		  and ($2 = '' or d.district_code = $2)
 		  and (not $3::bool or p.mrp_paisa > coalesce(s.price_paisa, p.price_paisa))
@@ -400,6 +407,7 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 	if q == "" {
 		rows, err = r.pool.Query(ctx, productListSelect+
 			` where p.deleted_at is null and p.status = 'ACTIVE' and ($1 = '' or p.app::text = $1)
+			    and d.is_live and d.approval_status = 'ACTIVE'
 			    and ($3 = '' or d.district_code = $3)
 			  order by p.created_at desc, p.id desc limit $2`, app, fetch, district)
 	} else {
@@ -408,6 +416,7 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 		rows, err = r.pool.Query(ctx, productListSelect+`
 			where p.deleted_at is null
 			  and p.status = 'ACTIVE'
+			  and d.is_live and d.approval_status = 'ACTIVE'
 			  and p.search_vec @@ websearch_to_tsquery('simple', catalog.immutable_unaccent($1))
 			  and ($2 = '' or p.app::text = $2)
 			  and ($4 = '' or d.district_code = $4)
@@ -446,6 +455,7 @@ func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategor
 	}
 	rows, err := r.pool.Query(ctx, productListSelect+`
  where p.deleted_at is null and p.status = 'ACTIVE'
+   and d.is_live and d.approval_status = 'ACTIVE'
    and ($1::text = '' or p.app::text = $1)
    and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
    and ($3::text = '' or p.taxonomy_category_id = $3)
@@ -484,6 +494,7 @@ func (r *Repo) BrowseByCategoryNear(ctx context.Context, app, categoryID, subcat
 	rows, err := r.pool.Query(ctx, productListSelect+`
  where p.deleted_at is null and p.status = 'ACTIVE'
    and coalesce(p.in_stock, true) and s.available
+   and d.is_live and d.approval_status = 'ACTIVE'
    and ($1::text = '' or p.app::text = $1)
    and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
    and ($3::text = '' or p.taxonomy_category_id = $3)
@@ -587,6 +598,7 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app, distri
 	rows, err := tx.Query(ctx, productListSelect+`
 		where p.deleted_at is null
 		  and p.status = 'ACTIVE'
+		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($4 = '' or p.app::text = $4)
 		  and ($6 = '' or d.district_code = $6)
 		  and ($1 <% `+voiceSearchText+`
@@ -615,15 +627,14 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app, distri
 }
 
 // mediaURL is the displayable URL for a product image: a media-registry key wins over the legacy
-// image_url whenever a media base is configured, so a row that stored only the key still renders.
+// image_url whenever a media base is configured, so a row that stored only the key still renders. A
+// legacy absolute `/assets/{key}` reference is moved onto the current media base, so an origin written
+// by an earlier deployment never reaches the client as a dead host.
 func mediaURL(base, imageURL string, key *string) string {
 	if key != nil && *key != "" && base != "" {
 		return base + "/" + *key
 	}
-	if imageURL != "" {
-		return imageURL
-	}
-	return ""
+	return r2.RewriteAssetOrigin(base, imageURL)
 }
 
 // imageURLForWrite is the value persisted into catalog.products.image_url. A key is resolved against
@@ -1455,6 +1466,13 @@ var ErrStoreCategoryUnbound = errors.New("catalog: store has no registered Mart 
 // shop registered for. The handler maps it to 403 with the bound category name.
 var ErrCategoryNotAllowed = errors.New("catalog: category outside the store's registered category")
 
+// ErrFoodStoreUsesMenu is returned when a listing is filed under a FOOD shop. A Food shop sells
+// `directory.menus` dishes, never `catalog.products` rows: a catalogue row written there is read by no
+// Food screen (the venue menu, the food rails and the food cart all read the menu table) while it does
+// surface on Main Home product rails, i.e. it is a listing nobody can buy. The handler maps it to 409
+// so the portal sends the seller to /seller/menus.
+var ErrFoodStoreUsesMenu = errors.New("catalog: a Food shop lists dishes in its menu, not catalog products")
+
 // CategoryNotAllowedError carries the bound root category into the 403 message so the seller is told
 // exactly which category the shop is registered for.
 type CategoryNotAllowedError struct{ BoundCategory string }
@@ -1591,6 +1609,13 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 		if storeSeller == "" || storeDistrict != district {
 			return SellerProduct{}, false, nil
 		}
+	}
+	// A FOOD shop has no catalogue listing: its items are `directory.menus` dishes, written from the
+	// portal's menu builder. Filed here the row would render on Main Home product rails while no Food
+	// screen reads it (the venue menu, dish detail and food cart all read the menu table), i.e. a
+	// listing a shopper sees but cannot buy. Refused for every caller, seller and admin alike.
+	if app == "FOOD" {
+		return SellerProduct{}, false, ErrFoodStoreUsesMenu
 	}
 
 	var attrJSON []byte
@@ -2049,14 +2074,17 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 	}
 	if e.ImageKey != nil || e.ImageAssetID != nil {
 		// A replacement key also rewrites image_url, so the persisted row never depends on the
-		// reader having a media base of its own.
+		// reader having a media base of its own. A cleared key clears the URL in the same statement:
+		// the two columns are one image and must never point at different objects.
 		if _, err := tx.Exec(ctx, `
 			update catalog.products
 			   set image_key      = coalesce($2, image_key),
 			       image_asset_id = coalesce($3, image_asset_id),
 			       image_url      = case
-			           when $2::text is not null and $4 <> '' then $4 || '/' || $2::text
-			           else image_url
+			           when $2::text is null then image_url
+			           when $2::text = '' then ''
+			           when $4 <> '' then $4 || '/' || $2::text
+			           else ''
 			       end
 			 where id = $1`, id, e.ImageKey, e.ImageAssetID, r.cdnBase); err != nil {
 			return SellerProduct{}, false, err

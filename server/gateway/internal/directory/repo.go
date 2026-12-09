@@ -15,6 +15,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
@@ -337,8 +338,12 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		// The registry key wins when it can be resolved; otherwise the row's stored image text is
+		// used, moved onto the current media base if it is a legacy `/assets/{key}` reference.
 		if imageKey != nil && *imageKey != "" && r.cdnBase != "" {
 			d.Image = r.cdnBase + "/" + *imageKey
+		} else {
+			d.Image = r2.RewriteAssetOrigin(r.cdnBase, d.Image)
 		}
 		d.Price = d.Price / 100
 		d.OriginalPrice = rupeesPtr(mrp)
@@ -374,7 +379,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 	}
 	rows, err := r.pool.Query(ctx, `
 		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
-		       m.price_paisa, m.mrp_paisa, coalesce(m.image_key, m.image, ''),
+		       m.price_paisa, m.mrp_paisa, coalesce(m.image_key, ''), coalesce(m.image, ''),
 		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb)
@@ -400,6 +405,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			price     int64
 			mrp       *int64
 			imageKey  string
+			imageOld  string
 			isVeg     *bool
 			rating    *float64
 			openTime  string
@@ -407,7 +413,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			slotsRaw  []byte
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
-			&price, &mrp, &imageKey, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
+			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
@@ -419,7 +425,12 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			orig := *mrp / 100
 			d.Original = &orig
 		}
+		// Same resolution as Menu(): the registry key first, then the row's stored image text (a
+		// legacy absolute URL, rewritten onto the current media base).
 		d.Image = menuImageURL(imageKey, r.cdnBase)
+		if d.Image == "" {
+			d.Image = r2.RewriteAssetOrigin(r.cdnBase, imageOld)
+		}
 		d.IsVeg = isVeg
 		d.Rating = rating
 		out = append(out, d)
@@ -486,15 +497,15 @@ func cuisineSlug(label string) string {
 	return b.String()
 }
 
-// menuImageURL resolves a menu image to the media CDN when the row carries a key.
+// menuImageURL resolves a dish's media-registry key against the media base. With no base the key is
+// NOT returned as if it were a URL: an object key is not fetchable, and handing one to the phone shows
+// a broken image. The caller falls back to the row's stored `image` text in that case, exactly as
+// Menu() reads it, so both dish reads resolve an image the same way.
 func menuImageURL(key, cdnBase string) string {
-	if key == "" {
+	if key == "" || cdnBase == "" {
 		return ""
 	}
-	if cdnBase != "" {
-		return cdnBase + "/" + key
-	}
-	return key
+	return cdnBase + "/" + key
 }
 
 // venueListSelect is the public list projection: like storeListSelect it never fetches the PII
@@ -509,7 +520,9 @@ select id, app::text, name, rating, cover_image, categories,
  from directory.dining_venues`
 
 // Venues returns dining venues for one app (empty app = all), best-rated first. This is the list
-// surface the Food home needs; only the PII-free projection is used (caching doc §6).
+// surface the Food home needs; only the PII-free projection is used (caching doc §6). A venue is
+// listed only while it is live and approved (0205), exactly like the store list: a row the gateway has
+// not published (or has suspended with its Food shop) never reaches a shopper.
 func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Venue, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
@@ -517,6 +530,8 @@ func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Ve
 	rows, err := r.pool.Query(ctx, venueListSelect+`
 		where ($1 = '' or app::text = $1)
 		  and ($2 = '' or directory.dining_venues.district_code = $2)
+		  and is_live
+		  and approval_status = 'ACTIVE'
 		order by rating desc nulls last, name asc`, app, district)
 	if err != nil {
 		return nil, err
@@ -540,6 +555,7 @@ func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Ve
 		v.Address = derefStr(address)
 		v.Phone = derefStr(phone)
 		v.Hours = derefStr(hours)
+		v.CoverImage = r2.RewriteAssetOrigin(r.cdnBase, v.CoverImage)
 		applyCustomerVenueView(&v)
 		out = append(out, v)
 	}
@@ -557,11 +573,13 @@ select id, app::text, name, rating, cover_image, categories, address, phone, hou
 from directory.dining_venues`
 
 // VenueByID returns one dining venue (full projection). Public callers must redact before caching.
+// Like the list, only a live, approved venue resolves (0205): an unpublished venue is a 404, not a
+// profile a shopper can open from a guessed id.
 func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool, error) {
 	if r.pool == nil {
 		return contracts.Venue{}, false, fmt.Errorf("directory: database not configured")
 	}
-	rows, err := r.pool.Query(ctx, venueSelect+` where id = $1`, id)
+	rows, err := r.pool.Query(ctx, venueSelect+` where id = $1 and is_live and approval_status = 'ACTIVE'`, id)
 	if err != nil {
 		return contracts.Venue{}, false, err
 	}
@@ -584,6 +602,7 @@ func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool,
 		v.Address = derefStr(address)
 		v.Phone = derefStr(phone)
 		v.Hours = derefStr(hours)
+		v.CoverImage = r2.RewriteAssetOrigin(r.cdnBase, v.CoverImage)
 		applyCustomerVenueView(&v)
 		out = append(out, v)
 	}
@@ -595,6 +614,64 @@ func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool,
 	}
 	return out[0], true, nil
 }
+
+// syncFoodVenue mirrors one FOOD store into its dining-venue row (0205). A venue shares its store's
+// id (0001 `directory.vendors`), so approving, suspending, editing or re-covering a Food shop has to
+// leave one governed venue behind: the customer Food list and venue profile read
+// `directory.dining_venues`, never the store, and would otherwise keep serving whatever the seed last
+// left there. A non-FOOD store (or an id with no store row) writes nothing.
+//
+// The cover is the store's key resolved against the media base, else its legacy text column; an
+// update only replaces a venue's cover when the store has one, so a governance sync never blanks a
+// gallery the seller already published.
+func (r *Repo) syncFoodVenue(ctx context.Context, id string) error {
+	if r.pool == nil {
+		return fmt.Errorf("directory: database not configured")
+	}
+	_, err := r.pool.Exec(ctx, foodVenueUpsert, id, r.cdnBase)
+	return err
+}
+
+// foodVenueUpsert is the single statement behind syncFoodVenue: one FOOD store → one venue row.
+// $1 is the store id, $2 the media base.
+const foodVenueUpsert = `
+insert into directory.dining_venues
+  (id, name, app, rating, cover_image, address, phone, hours, categories,
+   latitude, longitude, district_code, name_ta,
+   open_time, close_time,
+   instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
+   is_live, approval_status)
+select s.id, s.name, s.app, s.rating,
+       coalesce(nullif($2,'') || '/' || nullif(s.cover_image_key,''), nullif(s.cover_image,''), ''),
+       s.address, s.phone, s.hours, s.categories,
+       s.latitude, s.longitude, s.district_code, s.name_ta,
+       s.open_time, s.close_time,
+       s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
+       s.is_live, s.approval_status
+  from directory.stores s
+ where s.id = $1 and s.app = 'FOOD'::app_brand
+on conflict (id) do update set
+  name = excluded.name,
+  app = excluded.app,
+  rating = excluded.rating,
+  cover_image = case when excluded.cover_image <> '' then excluded.cover_image
+                     else directory.dining_venues.cover_image end,
+  address = excluded.address,
+  phone = excluded.phone,
+  hours = excluded.hours,
+  categories = excluded.categories,
+  latitude = excluded.latitude,
+  longitude = excluded.longitude,
+  district_code = excluded.district_code,
+  name_ta = excluded.name_ta,
+  open_time = excluded.open_time,
+  close_time = excluded.close_time,
+  instant_delivery = excluded.instant_delivery,
+  accepts_scheduled_orders = excluded.accepts_scheduled_orders,
+  schedule_lead_time_minutes = excluded.schedule_lead_time_minutes,
+  schedule_slots = excluded.schedule_slots,
+  is_live = excluded.is_live,
+  approval_status = excluded.approval_status`
 
 func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 	out := []contracts.Store{}
@@ -625,8 +702,12 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 		); err != nil {
 			return nil, err
 		}
+		// The registry key wins when it resolves; otherwise the stored cover text is used, moved onto
+		// the current media base if it is a legacy `/assets/{key}` reference.
 		if coverKey != nil && *coverKey != "" && cdnBase != "" {
 			s.CoverImage = cdnBase + "/" + *coverKey
+		} else {
+			s.CoverImage = r2.RewriteAssetOrigin(cdnBase, s.CoverImage)
 		}
 		s.ShowSellerName = showSellerName
 		s.ShowAddress = showAddress
@@ -879,6 +960,13 @@ func (r *Repo) SetStoreLive(ctx context.Context, id, sellerID, district string, 
 		}
 		return SellerStore{}, false, err
 	}
+	// Opening or closing a FOOD shop opens or closes its venue (0205): the customer Food list filters
+	// directory.dining_venues on the same two columns.
+	if s.App == "FOOD" {
+		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
+			return SellerStore{}, false, syncErr
+		}
+	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	return s, true, nil
@@ -979,6 +1067,13 @@ func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, a
 			return SellerStore{}, false, nil
 		}
 		return SellerStore{}, false, err
+	}
+	// A FOOD shop's cover is the venue's cover too (0205): the customer venue profile renders
+	// directory.dining_venues.cover_image, not the store row.
+	if s.App == "FOOD" {
+		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
+			return SellerStore{}, false, syncErr
+		}
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
@@ -1187,21 +1282,11 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		}
 		return SellerStore{}, false, err
 	}
-	// The customer venue feed reads directory.dining_venues; keep the FOOD venue's availability in
-	// step with the store the seller just edited. Non-FOOD stores have no venue row.
+	// The customer Food list, venue profile and dish reads take hours, availability and identity from
+	// directory.dining_venues; mirror the FOOD shop the seller just edited into its venue row. Non-FOOD
+	// stores have no venue row, so the sync writes nothing for them (0205).
 	if s.App == "FOOD" {
-		if _, syncErr := r.pool.Exec(ctx, `
-			update directory.dining_venues
-			   set instant_delivery = $2,
-			       accepts_scheduled_orders = $3,
-			       schedule_lead_time_minutes = $4,
-			       schedule_slots = $5,
-			       open_time = $6,
-			       close_time = $7,
-			       hours = $6 || ' – ' || $7
-			 where id = $1`,
-			id, s.InstantDelivery, s.AcceptsScheduledOrders, s.ScheduleLeadTimeMinutes, s.ScheduleSlots,
-			s.OpenTime, s.CloseTime); syncErr != nil {
+		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
 			return SellerStore{}, false, syncErr
 		}
 	}
@@ -1522,6 +1607,9 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 // to be a FOOD shop. Without it a Mart/Pharmacy owner who guesses a venue id could write a dish into
 // the food catalog (and it would leak into public food search/venue menus). The check is inside the
 // statement so it is atomic — no extra round trip, no TOCTOU race.
+//
+// A dish is written as a DRAFT and a seller may build a menu before the shop is approved; going
+// ACTIVE is the transition that needs a live, approved shop and is gated in SetMenuStatus (0201/0205).
 func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
@@ -1644,6 +1732,12 @@ on conflict (venue_id, dish_id) do update
 // own sub-category (e.g. a Patty option on a Dosa). The handler maps it to a 400.
 var ErrInvalidMenuAttribute = errors.New("directory: attribute option not valid for this sub-category")
 
+// ErrMenuNotPublishable is returned when a dish is asked to go ACTIVE on a shop that cannot sell: the
+// venue store is not a live, approved FOOD shop. A dish is only orderable while its shop is (0201 +
+// 0205), so publishing onto a shop that is still in review (or suspended) would leave a row that reads
+// as ACTIVE in the console and is invisible to every customer. The handler maps it to a 409.
+var ErrMenuNotPublishable = errors.New("directory: the shop is not live, so the dish cannot be published")
+
 // replaceMenuAttributes rewrites one dish's facet tags. Every option must belong to a group whose
 // sub-category is the dish's own sub-category — enforced in a single count query before the replace,
 // inside the caller's transaction.
@@ -1705,10 +1799,26 @@ func uniqueNonEmpty(in []string) []string {
 	return out
 }
 
-// SetMenuStatus updates a dish's moderation status, scoped like UpsertMenu.
+// SetMenuStatus updates a dish's moderation status, scoped like UpsertMenu. Publishing (ACTIVE) also
+// requires the venue store to be a live, approved FOOD shop: a dish is only orderable while its shop is
+// (0201/0205), so a shop still in review — or suspended after approval — cannot hold ACTIVE dishes.
+// The gate is checked before the write and repeated in the statement itself, so it is atomic.
 func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
+	}
+	if status == "ACTIVE" {
+		var publishable bool
+		if err := r.pool.QueryRow(ctx, `
+			select exists (
+				select 1 from directory.stores st
+				 where st.id = $1 and st.app::text = 'FOOD'
+				   and st.is_live and st.approval_status = 'ACTIVE')`, venueID).Scan(&publishable); err != nil {
+			return SellerMenu{}, false, err
+		}
+		if !publishable {
+			return SellerMenu{}, false, ErrMenuNotPublishable
+		}
 	}
 	var (
 		m        SellerMenu
@@ -1728,6 +1838,10 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		          select 1 from directory.stores st
 		           where st.id = directory.menus.venue_id and st.seller_id = $3
 		             and st.app::text = 'FOOD'))
+		   and ($4 <> 'ACTIVE' or exists (
+		          select 1 from directory.stores st
+		           where st.id = directory.menus.venue_id and st.app::text = 'FOOD'
+		             and st.is_live and st.approval_status = 'ACTIVE'))
 		 returning venue_id, dish_id, name, coalesce(description, ''), coalesce(section_id, ''),
 		           coalesce(sub_category_id, ''), coalesce(dietary_type, ''),
 		           price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key,

@@ -215,6 +215,40 @@ func legacyAssetKey(publicBase, value string) (string, bool) {
 	return rest, true
 }
 
+// RewriteAssetOrigin moves any /assets/{key} reference — the relative form, the legacy gateway host, or
+// any other host an earlier deployment wrote into the row — onto base, so an absolute origin stored in
+// the database never outlives the deployment that wrote it. A value already on base, a CDN object URL, a
+// data URL or an empty string is returned unchanged, and an empty base disables the rewrite (there is no
+// origin to move the key onto).
+func RewriteAssetOrigin(base, value string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	value = strings.TrimSpace(value)
+	if base == "" || value == "" {
+		return value
+	}
+	key, ok := assetKeyOf(value)
+	if !ok {
+		return value
+	}
+	return base + "/" + strings.TrimLeft(key, "/")
+}
+
+// assetKeyOf extracts "{key}" from an /assets/{key} reference, relative or absolute, whatever its host.
+func assetKeyOf(value string) (string, bool) {
+	if rest, ok := strings.CutPrefix(value, "/assets/"); ok {
+		return rest, rest != ""
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(u.Path, "/assets/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	return rest, true
+}
+
 // NormalizePublicURL rewrites a stored legacy gateway /assets URL onto the resolvable CDN origin and
 // leaves every other value untouched. Callers apply it on read, so old records heal without a
 // republish and the cache keeps the value that was stored.

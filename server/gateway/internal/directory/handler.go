@@ -718,6 +718,11 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Store(id))
+	// A FOOD shop's venue row was mirrored by the repo (0205): the restaurant profile must show the new
+	// name/hours/category now, not when the venue cache lapses.
+	if store.App == "FOOD" {
+		h.purgeVenueCaches(r.Context())
+	}
 	// A pin set or moved here must be visible to nearby shoppers at once, and the tile it left must
 	// stop serving the shop. prevPin was read before the write (the store now holds the new pin).
 	h.flushGeo(r.Context(), prevLat, prevLng)
@@ -843,6 +848,14 @@ func (h *Handler) storeApproved(w http.ResponseWriter, r *http.Request, id, sell
 	return true
 }
 
+// purgeVenueCaches drops every cached venue list/detail projection after a FOOD shop write (0205). The
+// repo mirrors the shop into its dining-venue row, so the cached copies are stale by definition: the
+// list is keyed per app+district and the detail per id, and the whole venue namespace is small enough
+// that one SCAN on a seller/admin write is the cheapest correct answer.
+func (h *Handler) purgeVenueCaches(ctx context.Context) {
+	h.cache.DelPrefix(ctx, cache.VenuePrefix())
+}
+
 func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
@@ -884,6 +897,11 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// The store projection is cached per id (24 h) for anonymous callers.
 	h.cache.Del(r.Context(), cache.Store(id))
+	// Opening or closing a FOOD shop opens or closes its venue (0205), so the cached venue list and
+	// profile are stale the moment this write lands.
+	if store.App == "FOOD" {
+		h.purgeVenueCaches(r.Context())
+	}
 	// Flush the geo:nearby tiles around the store so shoppers co-located with it see the
 	// online/offline flip immediately; readers farther away stay bounded by TTLNearby + SWR.
 	// A store that was never pinned has no tile to flush.
@@ -1011,6 +1029,10 @@ func (h *Handler) setStoreCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Store(id))
+	// A FOOD shop's cover is its venue's cover (0205): the cached venue profile must repaint now.
+	if store.App == "FOOD" {
+		h.purgeVenueCaches(r.Context())
+	}
 	h.log(r, "directory.stores", "STORE_COVER", id)
 	httpx.JSON(w, http.StatusOK, store)
 }
@@ -1300,6 +1322,13 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	m, found, err := h.repo.SetMenuStatus(r.Context(), venueID, chi.URLParam(r, "dishId"), sellerID, status, all, body.InStock)
 	if err != nil {
+		// A dish can only be published on a live, approved FOOD shop (0201/0205): the portal shows the
+		// shop's state instead of retrying a transition the gateway will keep refusing.
+		if errors.Is(err, ErrMenuNotPublishable) {
+			httpx.Fail(w, http.StatusConflict, "store_not_live",
+				"the shop is not live yet — approve and open it before publishing a dish")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
 	}
