@@ -1802,23 +1802,11 @@ func uniqueNonEmpty(in []string) []string {
 // SetMenuStatus updates a dish's moderation status, scoped like UpsertMenu. Publishing (ACTIVE) also
 // requires the venue store to be a live, approved FOOD shop: a dish is only orderable while its shop is
 // (0201/0205), so a shop still in review — or suspended after approval — cannot hold ACTIVE dishes.
-// The gate is checked before the write and repeated in the statement itself, so it is atomic.
+// The condition lives in the statement itself, so it is atomic; a refusal is reported as
+// ErrMenuNotPublishable only when the dish really is the caller's own on a not-yet-live FOOD shop.
 func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
-	}
-	if status == "ACTIVE" {
-		var publishable bool
-		if err := r.pool.QueryRow(ctx, `
-			select exists (
-				select 1 from directory.stores st
-				 where st.id = $1 and st.app::text = 'FOOD'
-				   and st.is_live and st.approval_status = 'ACTIVE')`, venueID).Scan(&publishable); err != nil {
-			return SellerMenu{}, false, err
-		}
-		if !publishable {
-			return SellerMenu{}, false, ErrMenuNotPublishable
-		}
 	}
 	var (
 		m        SellerMenu
@@ -1853,6 +1841,24 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 			&m.NameTA, &m.DescriptionTA, &m.InStock)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			// A refused ACTIVE on the caller's own FOOD shop that is not live is its own answer: the
+			// dish exists and is theirs, but the shop cannot sell yet. Every other no-row case (a
+			// foreign dish, a Mart/Pharmacy shop) stays "no such dish here", exactly as before.
+			if status == "ACTIVE" {
+				var blocked bool
+				if qerr := r.pool.QueryRow(ctx, `
+					select exists (
+						select 1
+						  from directory.menus m
+						  join directory.stores st on st.id = m.venue_id
+						 where m.venue_id = $1 and m.dish_id = $2
+						   and st.app::text = 'FOOD'
+						   and st.seller_id = $3
+						   and not (st.is_live and st.approval_status = 'ACTIVE'))`,
+					venueID, dishID, sellerID).Scan(&blocked); qerr == nil && blocked {
+					return SellerMenu{}, false, ErrMenuNotPublishable
+				}
+			}
 			return SellerMenu{}, false, nil
 		}
 		return SellerMenu{}, false, err
