@@ -11,4 +11,18 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
+# Native modules whose classes and methods are reached from C++/JNI by name, never through a Java
+# reference R8 can follow. Neither library ships consumer ProGuard rules (no `consumerProguardFiles`
+# in its android/build.gradle), so without these the release APK dies on launch instead of failing
+# the build.
+#   - react-native-worklets-core: com.worklets.WorkletsCorePackage / WorkletsModule (face gate)
+#   - react-native-fast-tflite:    com.tflite.TflitePackage / TfliteModule (MobileFaceNet)
+-keep class com.worklets.** { *; }
+-keep class com.tflite.** { *; }
+
+# This app's own bridge: the packages added in MainApplication and the manifest-declared services
+# and receivers (splash hold, geocoder, delivery tracking, incoming-call ringing and call audio). The
+# `@ReactMethod` registry is built by reflection at runtime, so a renamed method is a missing one.
+-keep class com.faazio.customer.** { *; }
+
 # Add any project specific keep options here:
