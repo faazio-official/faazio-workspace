@@ -28,6 +28,7 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 | [architecture/web-portal.md](./architecture/web-portal.md) | Deep dive: Next.js Partner Portal (routing split, migration decisions, data seam) | Engineers |
 | [architecture/admin-hierarchy.md](./architecture/admin-hierarchy.md) | Authority: roles, capability registry, route map, grants (expiry/limits/scope), approvals, enforcement gate | Engineers |
 | [architecture/data-layer-sdui.md](./architecture/data-layer-sdui.md) | Deep dive: `data/` layer + SDUI path + GatewayClient | Engineers |
+| [architecture/sdui-product-rail-zero-items.md](./architecture/sdui-product-rail-zero-items.md) | Forensic trace: why a sub-category-scoped SDUI product rail resolves 0 rows while the Mart Vendor page lists products (SQL diff, Studio picker, inspector field audit) | Engineers / merchandising |
 | [architecture/server-gateway-plan.md](./architecture/server-gateway-plan.md) | Deep dive: production monolith + scaling-stage Go Chi microservices plan | Engineers / infra |
 | [architecture/db-schema.md](./architecture/db-schema.md) | Deep dive: production DB schemas + scaling-stage microservice targets (tables, datatypes, sample rows) | Engineers / infra |
 | [architecture/caching-cloudflare-valkey.md](./architecture/caching-cloudflare-valkey.md) | Deep dive: Cloudflare edge + Aiven Valkey cache layer | Engineers / infra |
