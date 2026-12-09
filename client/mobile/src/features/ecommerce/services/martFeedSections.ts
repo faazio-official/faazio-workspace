@@ -1,19 +1,21 @@
 /**
- * Mart home feed section registry — the single paid/organic contract for `FaMartScreen`.
+ * Mart home feed section registry — the client-owned half of the `FaMartScreen` feed contract.
  *
- * The Mart feed is a fixed, ordered set of sections. Each is either **paid** (fed by the ad-server
- * through `SponsoredRail`, always AD-labelled, with closed-loop impression/click events) or
- * **organic** (SDUI/catalog-resolved merchandising, never labelled as paid). Keeping the order +
- * classification in one place means no future section can be added as "paid" without a placement,
- * and the docs (`PAGE_CATALOG.md` §2, `mobile-app.md`) have a single source to point at.
+ * The Mart scroll list is the **published** section document now (`GET /sdui/mart`, drawn in the
+ * order the admin authored it), so a rail added in the Studio reaches the app without a release.
+ * Two sections stay client-owned, and this module is the one place that says which:
  *
- * The hero is **organic** and now lives in the sub-app header band (`SduiHeroBand` inside
+ * - `sponsoredShowcase` — **paid**. Fed by the ad server through `SponsoredRail`, always
+ *   AD-labelled, with closed-loop impression/click events. It is pinned ahead of the published
+ *   rails because it is not part of the SDUI document.
+ * - `vendors` — **organic**, rendered as the list footer rather than a scroll row.
+ *
+ * Keeping the classification in one place means no paid section can be added as "paid" without a
+ * placement, and the docs (`PAGE_CATALOG.md` §2, `mobile-app.md`) have a single source to point at.
+ *
+ * The hero is **organic** and lives in the sub-app header band (`SduiHeroBand` inside
  * `SubAppHeader`, fed by the SDUI control plane via `GET /sdui/layout`), not in this scroll list —
  * so there is no `MART_HERO` ad placement left to buy and no feed slot for it here.
- *
- * The footer ("Local Vendors Near You") is part of the registry for documentation completeness but
- * is rendered as the list footer, not a scrollable section — hence it is excluded from
- * `MART_FEED_SECTION_IDS`.
  */
 export type MartSectionKind = 'paid' | 'organic';
 
@@ -26,7 +28,7 @@ export interface MartFeedSection {
   label: string;
 }
 
-/** Ordered feed sections: the paid shelf, then the organic rails + footer. */
+/** The two client-owned sections, in the order the screen draws them. */
 export const MART_FEED_SECTIONS: readonly MartFeedSection[] = [
   {
     id: 'sponsoredShowcase',
@@ -34,18 +36,11 @@ export const MART_FEED_SECTIONS: readonly MartFeedSection[] = [
     placement: 'SPONSORED_SHOWCASE',
     label: 'Sponsored picks shelf',
   },
-  { id: 'deals', kind: 'organic', label: 'Deals of the Day' },
-  { id: 'essentials', kind: 'organic', label: 'Daily Essentials' },
   { id: 'vendors', kind: 'organic', label: 'Local Vendors Near You' },
 ] as const;
 
 /** Paid placement rendered by the DealsLanding "View All" header on the Mart rails. */
 export const MART_VIEW_ALL_PLACEMENT = 'SECTOR_RAIL';
-
-/** Ordered ids of the scrollable feed sections (the footer is excluded — see the module note). */
-export const MART_FEED_SECTION_IDS: string[] = MART_FEED_SECTIONS.filter(
-  (s) => s.id !== 'vendors',
-).map((s) => s.id);
 
 /** Footer section id (rendered via the list footer, not the scrollable section list). */
 export const MART_FOOTER_SECTION_ID = 'vendors';

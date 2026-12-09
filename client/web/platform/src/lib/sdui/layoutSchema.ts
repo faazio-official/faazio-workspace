@@ -182,7 +182,6 @@ export const sduiWidgetSchema = z
     maxDistanceKm: z.number().min(0).max(100).optional(),
     allowSponsored: z.boolean().optional(),
     maxAds: z.number().int().min(0).max(2).optional(),
-    seeAllCategoryId: z.string().max(64).optional(),
   })
   .strict();
 
@@ -300,7 +299,6 @@ export const sduiSectionSchema = z.object({
     .max(32)
     .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, - and _ only"),
   title: z.string().max(120),
-  titleTa: z.string().max(120).optional(),
   subtitle: z.string().max(200).optional(),
   accent: z.string().max(16),
   // Empty stays valid: documents published before the kind field existed compile via their id.
@@ -311,6 +309,8 @@ export const sduiSectionSchema = z.object({
   hideWhenEmpty: z.boolean().optional(),
   productIds: z.array(ref).max(100),
   storeIds: z.array(ref).max(100).optional(),
+  // A picked root category matches its whole subtree server-side (the product row carries the
+  // leaf), so both a root category and a leaf sub-category are valid here.
   taxonomyCategoryIds: z.array(ref).max(40).optional(),
   districtIds: z.array(ref).max(60).optional(),
   // IST selling windows (migration 0195 semantics). Empty means all day, 00:00–23:59; non-empty means
@@ -329,8 +329,8 @@ export const sduiSectionSchema = z.object({
   // Promote up to maxAds paid SECTOR_RAIL placements already in this rail's own taxonomy pool.
   allowSponsored: z.boolean().optional(),
   maxAds: z.number().int().min(0).max(2).optional(),
-  // Explicit "View all >" target: a taxonomy.categories id (category or sub-category). Never "auto".
-  seeAllCategoryId: z.string().max(64).optional(),
+  // Explicit "View all >" label and its deep link. The category a CTA drills into is the section's
+  // own taxonomyCategoryIds, so the CTA never names a second, unread category id.
   seeAllLabel: z.string().max(40).optional(),
   seeAllRoute: z
     .string()
@@ -343,17 +343,11 @@ export const sduiSectionSchema = z.object({
   chips: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
   banners: z.array(z.record(z.string(), z.unknown())).max(8).optional(),
   campaigns: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
-  // Surface + display fields the Studio authors and the gateway now persists verbatim.
+  // Surface + display fields the Studio authors and the gateway now persists verbatim. The surface is
+  // what keeps a rail on its own screen; the document order is what orders it.
   vertical: z.enum(["home", "mart", "food", "pharma"]).optional(),
   screen: z.enum(["home", "mart", "food", "pharma"]).optional(),
   hidden: z.boolean().optional(),
-  categoryId: z.string().max(64).optional(),
-  subCategoryId: z.string().max(64).optional(),
-  railImageUrl: z.string().max(512).optional(),
-  iconUrl: z.string().max(512).optional(),
-  items: z.array(ref).max(100).optional(),
-  order: z.number().int().min(0).max(999).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type SduiSectionDraft = z.infer<typeof sduiSectionSchema>;

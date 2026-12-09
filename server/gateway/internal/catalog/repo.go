@@ -281,8 +281,11 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 // NewestApproved lists the newest ACTIVE products of one app in the shopper's district — the
 // auto-fill source for every product rail. Approval time leads (a resubmitted listing re-enters at
 // the top), created_at breaks ties for rows approved in the same pass, id keeps it deterministic.
-// taxonomyCategoryIDs, when non-empty, restricts the read to those taxonomy.categories leaves
-// (AND p.taxonomy_category_id = ANY(...)). Empty district = nationwide newest.
+// taxonomyCategoryIDs, when non-empty, restricts the read to those taxonomy.categories rows and their
+// subtree: the product row carries the leaf, so a picked root category matches every child leaf of it
+// exactly as BrowseByCategory already does. An empty app means every active sub-app, which is how a
+// rail authored on Main Home merchandises across MART/FOOD/PHARMA. Empty district (or PAN_INDIA) is
+// the nationwide newest set.
 func (r *Repo) NewestApproved(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.Product, error) {
 	return r.newestActive(ctx, app, district, taxonomyCategoryIDs, limit, false)
 }
@@ -303,13 +306,19 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 	if len(taxonomyCategoryIDs) == 0 {
 		taxonomyCategoryIDs = nil
 	}
+	// PAN_INDIA and an unresolved district both mean "nationwide": matching either one against
+	// `d.district_code` would drop every live store instead of scoping the read.
+	district = contracts.CanonicalDistrict(district)
 	rows, err := r.pool.Query(ctx, productListSelect+`
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
-		  and p.app::text = $1
+		  and ($1::text = '' or p.app::text = $1)
 		  and ($2 = '' or d.district_code = $2)
 		  and (not $3::bool or p.mrp_paisa > coalesce(s.price_paisa, p.price_paisa))
-		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[]))
+		  -- A picked root category matches its whole subtree: the row carries the leaf, so the
+		  -- parent leaf of the picked id fills the rail instead of returning 0 rows.
+		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[])
+		       or tc.parent_id = any($4::text[]))
 		  and public.is_item_available_ist(d.open_time, d.close_time, p.availability_slots)
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)

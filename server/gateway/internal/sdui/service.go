@@ -267,10 +267,15 @@ func sectionApp(section contracts.SduiSection) contracts.App {
 
 // sectionFill resolves the fill recipe of a published section. The id-keyed recipe wins when one
 // exists; otherwise a section published with a fillable kind, an auto fill mode or an explicit
-// taxonomyCategoryIds list gets the generic recipe for its app. A section that authorises taxonomy
+// taxonomyCategoryIds list gets the generic recipe for its surface. A section that authorises taxonomy
 // leaves always overrides them from live data, so a seed can never leak a demo card into a live rail.
+//
+// A rail authored on Main Home is not pinned to one catalog app: Main Home merchandises across MART,
+// FOOD and PHARMA, so its pool is every active app's rows and the pinned ids, taxonomy leaves and
+// sort decide what shows. Pinning it to MART emptied a rail whose picked leaf belonged to another app.
 func sectionFill(section contracts.SduiSection) (railFill, bool) {
 	app := sectionApp(section)
+	homeSurface := surfaceOf(section) == verticalHome
 	rule, known := railFills[section.ID]
 	taxonomyDriven := len(section.TaxonomyCategoryIDs) > 0
 	autoMode := dropPins(section.FillMode) || section.FillMode == "pinned_auto"
@@ -286,7 +291,9 @@ func sectionFill(section contracts.SduiSection) (railFill, bool) {
 			rule.stores = true
 		}
 	}
-	if rule.app == "" {
+	if homeSurface {
+		rule.app = ""
+	} else if rule.app == "" {
 		rule.app = app
 	}
 	if taxonomyDriven {

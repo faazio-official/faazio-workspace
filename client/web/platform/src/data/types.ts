@@ -823,8 +823,6 @@ export interface SduiBanner {
   imageUrl?: string | undefined;
   /** Deep link a tap opens ("faazio://…"). Empty means the slide does not navigate. */
   route?: string | undefined;
-  /** Coupon auto-applied to the cart when the shopper taps through. */
-  couponCode?: string | undefined;
   /** IST dayparting window ("HH:MM"); the compile pass drops a slide outside it. */
   activeFrom?: string | undefined;
   activeTo?: string | undefined;
@@ -844,12 +842,11 @@ export interface SduiSection {
   kind?: string | undefined;
   /** Locked geometry metadata published with the kind (columns, ratio, card width …). */
   preset?: Record<string, unknown> | undefined;
-  /** Live taxonomy leaves an auto-filled rail resolves from; drops the pinned ids. */
+  /** Live taxonomy rows an auto-filled rail resolves from; drops the pinned ids. A root category
+   * matches its whole subtree, so both a root and a leaf are canonical here. */
   taxonomyCategoryIds?: string[] | undefined;
   /** Collapse to 0px when the shopper's district resolves no rows (defaults true for dynamic rails). */
   hideWhenEmpty?: boolean | undefined;
-  /** Tamil headline; the app prefers it on a `ta` locale and falls back to `title`. */
-  titleTa?: string | undefined;
   /** Trailing section CTA — an authored label plus the route it opens. Empty renders no CTA. */
   seeAllLabel?: string | undefined;
   seeAllRoute?: string | undefined;
@@ -866,21 +863,12 @@ export interface SduiSection {
   /** Promote up to maxAds live SECTOR_RAIL placements already in this rail's taxonomy pool. */
   allowSponsored?: boolean | undefined;
   maxAds?: number | undefined;
-  /** Explicit "View all >" target category/sub-category id — authored, never "auto". */
-  seeAllCategoryId?: string | undefined;
   /** District codes the section is restricted to; empty means every district. */
   districtIds?: string[] | undefined;
   /** Persisted visibility: the row stays in the document but leaves every compiled feed. */
   hidden?: boolean | undefined;
   vertical?: string | undefined;
   screen?: string | undefined;
-  categoryId?: string | undefined;
-  subCategoryId?: string | undefined;
-  railImageUrl?: string | undefined;
-  iconUrl?: string | undefined;
-  items?: string[] | undefined;
-  order?: number | undefined;
-  metadata?: Record<string, unknown> | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: SduiChip[] | undefined;

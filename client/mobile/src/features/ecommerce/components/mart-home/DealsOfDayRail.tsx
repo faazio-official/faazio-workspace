@@ -10,6 +10,8 @@ import { useLanguageStore } from '@/state/languageStore';
 
 interface DealsOfDayRailProps {
   deals: MartDeal[];
+  /** The authored section headline; defaults to the legacy "Deals of the Day" label. */
+  title?: string;
   onDealPress?: (deal: MartDeal) => void;
   onViewAll?: () => void;
   quantityOf?: (id: string) => number;
@@ -22,6 +24,7 @@ interface DealsOfDayRailProps {
 
 const DealsOfDayRail = memo(function DealsOfDayRail({
   deals,
+  title = 'Deals of the Day',
   onDealPress,
   onViewAll,
   quantityOf,
@@ -62,7 +65,7 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
 
   return (
     <View style={styles.wrap}>
-      <MartSectionHeader title="Deals of the Day" onViewAll={onViewAll} />
+      <MartSectionHeader title={title} onViewAll={onViewAll} />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}

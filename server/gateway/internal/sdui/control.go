@@ -151,21 +151,13 @@ type Widget struct {
 	// Section knobs mirrored from the feed plane (`contracts.SduiSection`) on the unit the section
 	// publishes as. They are optional, carry no money, and are never evaluated by this plane: keeping
 	// them here means a publish round-trips what the Studio authored instead of silently dropping it.
-	ActiveWindows    []storehours.TimeSlot `json:"activeWindows,omitempty"`
-	MaxDistanceKm    float64               `json:"maxDistanceKm,omitempty"`
-	AllowSponsored   bool                  `json:"allowSponsored,omitempty"`
-	MaxAds           int                   `json:"maxAds,omitempty"`
-	SeeAllCategoryID string                `json:"seeAllCategoryId,omitempty"`
-	Vertical         string                `json:"vertical,omitempty"`
-	Screen           string                `json:"screen,omitempty"`
-	Hidden           bool                  `json:"hidden,omitempty"`
-	CategoryID       string                `json:"categoryId,omitempty"`
-	SubCategoryID    string                `json:"subCategoryId,omitempty"`
-	RailImageURL     string                `json:"railImageUrl,omitempty"`
-	IconURL          string                `json:"iconUrl,omitempty"`
-	Items            []string              `json:"items,omitempty"`
-	Order            int                   `json:"order,omitempty"`
-	Metadata         map[string]any        `json:"metadata,omitempty"`
+	ActiveWindows  []storehours.TimeSlot `json:"activeWindows,omitempty"`
+	MaxDistanceKm  float64               `json:"maxDistanceKm,omitempty"`
+	AllowSponsored bool                  `json:"allowSponsored,omitempty"`
+	MaxAds         int                   `json:"maxAds,omitempty"`
+	Vertical       string                `json:"vertical,omitempty"`
+	Screen         string                `json:"screen,omitempty"`
+	Hidden         bool                  `json:"hidden,omitempty"`
 }
 
 // Payload is the stored/validated layout body (everything except server-injected envelope fields).
@@ -395,9 +387,6 @@ func (p *Payload) Validate() *ValidationError {
 		if w.MaxAds < 0 || w.MaxAds > 2 {
 			add(base+".maxAds", "must be between 0 and 2")
 		}
-		if len(w.SeeAllCategoryID) > 64 {
-			add(base+".seeAllCategoryId", "must be 64 characters or fewer")
-		}
 		if _, err := storehours.NormalizeSlots(&w.ActiveWindows); err != nil {
 			add(base+".activeWindows", err.Error())
 		}
@@ -472,9 +461,6 @@ func validatePayloadSections(sections []contracts.SduiSection) []FieldError {
 		}
 		if len(section.StoreIDs) > maxRefs {
 			add(base+".storeIds", fmt.Sprintf("at most %d pinned stores", maxRefs))
-		}
-		if len(section.Items) > maxRefs {
-			add(base+".items", fmt.Sprintf("at most %d items", maxRefs))
 		}
 		if section.MaxDistanceKm < 0 || section.MaxDistanceKm > 100 {
 			add(base+".maxDistanceKm", "must be between 0 and 100")
