@@ -27,10 +27,36 @@ export const essentialToProduct = (item: MartEssential): Product => ({
   image: item.imageUrl,
 });
 
+/**
+ * One published Mart section, in the document order the admin authored it, with the rows the gateway
+ * joined. `FaMartScreen` draws this list, so a rail added in the Studio reaches the app without a
+ * release — the screen no longer renders a fixed registry of ids.
+ */
+export interface MartFeedSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  /** Server widget kind (`productRail`, `storeRail`, `chipGrid`, …); empty on legacy documents. */
+  kind: string;
+  accent: string;
+  /** Trailing CTA label and the deep link it opens; empty means the rail has no "View all". */
+  seeAllLabel: string;
+  seeAllRoute: string;
+  /** Row cap the compile pass applied; 0 means the rail's own default. */
+  limit: number;
+  /** Collapse to 0px when this scope resolved no rows for the section. */
+  hideWhenEmpty: boolean;
+  deals: MartDeal[];
+  /** Store/dining rows of a store rail; empty for every product rail. */
+  stores: StoreProfile[];
+}
+
 export interface MartFeed {
   deals: MartDeal[];
   dailyEssentials: MartEssential[];
   localVendors: StoreProfile[];
+  /** Every published Mart section in authored document order (the screen's render list). */
+  sections: MartFeedSection[];
   /**
    * True when `GET /sdui/mart` answered. False means the merchandising document itself failed to
    * load — the two rails are empty because there is nothing to join, not because the admin
@@ -138,6 +164,9 @@ export function priceEssentials(
  * (fixes skeleton-forever). The feed leg's outcome — and its error code — travels on the result as
  * `feedAuthoritative`/`feedErrorCode`, so a failed document surfaces as a retry state on screen
  * rather than two blank rails.
+ *
+ * Every published section also travels as `sections`, in the authored document order, so the screen
+ * draws whatever the admin arranged instead of a fixed registry of two ids.
  */
 export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFeed> {
   const [feedResult, storesResult, nearbyResult] = await Promise.allSettled([
@@ -178,10 +207,27 @@ export async function fetchMartFeed(origin?: Coordinates | null): Promise<MartFe
 
   const dailyEssentials = essentials ? essentials.products.map(essentialFromProduct) : [];
 
+  // Every published section, in the order the admin authored it. The two rails above stay the
+  // specialised cards; this list is what lets a Studio-created rail render at all.
+  const sections: MartFeedSection[] = feed.map((section) => ({
+    id: section.id,
+    title: section.title ?? '',
+    subtitle: section.subtitle ?? '',
+    kind: section.kind ?? '',
+    accent: section.accent ?? '',
+    seeAllLabel: section.seeAllLabel ?? '',
+    seeAllRoute: section.seeAllRoute ?? '',
+    limit: section.limit ?? 0,
+    hideWhenEmpty: section.hideWhenEmpty ?? false,
+    deals: (section.products ?? []).map(dealFromProduct),
+    stores: section.stores ?? [],
+  }));
+
   return {
     deals,
     dailyEssentials,
     localVendors,
+    sections,
     feedAuthoritative,
     feedErrorCode,
   };

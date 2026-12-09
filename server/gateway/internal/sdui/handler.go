@@ -377,9 +377,6 @@ func validSections(sections []contracts.SduiSection) bool {
 		if s.MaxDistanceKm < 0 || s.MaxDistanceKm > 100 || s.MaxAds < 0 || s.MaxAds > 2 {
 			return false
 		}
-		if len(s.SeeAllCategoryID) > maxRefLen {
-			return false
-		}
 		if !validRefs(s.ProductIDs) || !validRefs(s.StoreIDs) {
 			return false
 		}

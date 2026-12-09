@@ -239,9 +239,9 @@ export interface SduiFeedSection {
   fillMode?: string | undefined;
   limit?: number | undefined;
   preset?: Record<string, unknown> | undefined;
+  /** A picked root category matches its whole subtree server-side, so both are canonical. */
   taxonomyCategoryIds?: string[] | undefined;
   hideWhenEmpty?: boolean | undefined;
-  titleTa?: string | undefined;
   seeAllLabel?: string | undefined;
   seeAllRoute?: string | undefined;
   sort?: string | undefined;
@@ -251,19 +251,11 @@ export interface SduiFeedSection {
   maxDistanceKm?: number | undefined;
   allowSponsored?: boolean | undefined;
   maxAds?: number | undefined;
-  seeAllCategoryId?: string | undefined;
   districtIds?: string[] | undefined;
   /** Persisted visibility: a hidden section stays in the document, out of every compiled feed. */
   hidden?: boolean | undefined;
   vertical?: string | undefined;
   screen?: string | undefined;
-  categoryId?: string | undefined;
-  subCategoryId?: string | undefined;
-  railImageUrl?: string | undefined;
-  iconUrl?: string | undefined;
-  items?: string[] | undefined;
-  order?: number | undefined;
-  metadata?: Record<string, unknown> | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: {
@@ -279,7 +271,6 @@ export interface SduiFeedSection {
     accent?: string | undefined;
     imageUrl?: string | undefined;
     route?: string | undefined;
-    couponCode?: string | undefined;
     activeFrom?: string | undefined;
     activeTo?: string | undefined;
   }[] | undefined;

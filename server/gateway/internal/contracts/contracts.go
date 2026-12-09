@@ -466,10 +466,6 @@ type SduiSection struct {
 	// IsSponsored. It never invents a row outside the rail's taxonomy.
 	AllowSponsored bool `json:"allowSponsored,omitempty"`
 	MaxAds         int   `json:"maxAds,omitempty"`
-	// SeeAllCategoryID is the taxonomy.categories id (root category or leaf sub-category) the
-	// "View all >" CTA opens, bounded by MaxDistanceKm. Explicit by design: the Studio never writes
-	// "auto", so a rail's drill-in target is authored, never guessed from the rail's pins.
-	SeeAllCategoryID string `json:"seeAllCategoryId,omitempty"`
 	// DistrictIDs restricts the section to those district codes. Empty means every district.
 	DistrictIDs []string       `json:"districtIds,omitempty"`
 	ProductIDs  []string       `json:"productIds"`
@@ -477,9 +473,6 @@ type SduiSection struct {
 	Chips       []SduiChip     `json:"chips,omitempty"`
 	Banners     []SduiBanner   `json:"banners,omitempty"`
 	Campaigns   []SduiCampaign `json:"campaigns,omitempty"`
-	// The fields below are authored in the Studio and round-trip through MongoDB untouched. They are
-	// display/scope metadata only: the compile pass reads Hidden and Order, never money.
-	//
 	// Vertical / Screen is the surface the section belongs to ("home" | "mart" | "food" | "pharma").
 	// Empty means the feed derives it from the id prefix, exactly as before.
 	Vertical string `json:"vertical,omitempty"`
@@ -487,18 +480,6 @@ type SduiSection struct {
 	// Hidden keeps a section in the document while removing it from every compiled feed, so the
 	// Studio's visibility toggle survives publish + reload instead of deleting the row.
 	Hidden bool `json:"hidden,omitempty"`
-	// CategoryID / SubCategoryID are the taxonomy ids the Studio assigned the rail to.
-	CategoryID    string `json:"categoryId,omitempty"`
-	SubCategoryID string `json:"subCategoryId,omitempty"`
-	// RailImageURL / IconURL are display assets for the rail header.
-	RailImageURL string `json:"railImageUrl,omitempty"`
-	IconURL      string `json:"iconUrl,omitempty"`
-	// Items is the ordered id list a generic/Studio preset renders, and Order is the rail's position
-	// in its screen when the Studio pins it.
-	Items []string `json:"items,omitempty"`
-	Order int      `json:"order,omitempty"`
-	// Metadata carries any further Studio-authored display knobs verbatim.
-	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // SduiCampaign is one editorial vendor campaign carried by a Home section (ID-only refs to a
@@ -606,8 +587,10 @@ type ProductFeeder interface {
 	// ByIDsScoped is ByIDs restricted to the shopper's district (empty district = unscoped).
 	ByIDsScoped(ctx context.Context, ids []string, district string) ([]Product, error)
 	// NewestApproved lists ACTIVE products of one app in the district, newest approval first.
-	// taxonomyCategoryIDs narrows the read to those taxonomy.categories leaves; empty means every
-	// subcategory, so a rail without a curated leaf list still fills.
+	// taxonomyCategoryIDs narrows the read to those taxonomy.categories rows and their subtree (a
+	// picked root category matches its child leaves); empty means every subcategory, so a rail
+	// without a curated leaf list still fills. An empty app means every active sub-app, which is
+	// how a rail authored on Main Home merchandises across MART/FOOD/PHARMA.
 	NewestApproved(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]Product, error)
 	// NewestDiscounted is NewestApproved for rows priced below their MRP (mrp_paisa > price).
 	NewestDiscounted(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]Product, error)

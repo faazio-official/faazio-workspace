@@ -49,7 +49,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useCategoryTree, useDistricts, useLiveProducts, useSduiLayouts, useStores } from "@/lib/api/hooks";
+import { useDistricts, useLiveProducts, useSduiLayouts, useStores, useStudioCategoryTree } from "@/lib/api/hooks";
 import { recordSduiLayoutHome } from "@/lib/api";
 import {
   fetchSduiHomeSections,
@@ -145,7 +145,6 @@ function canonicalHeroSections(sections: SduiSection[]): { sections: SduiSection
 
 export default function SuperSduiStudio() {
   const districts = useDistricts();
-  const leaves = useCategoryTree("MART");
   const liveProducts = useLiveProducts({});
   const productOptions = useMemo(
     () =>
@@ -156,11 +155,6 @@ export default function SuperSduiStudio() {
       })),
     [liveProducts.data],
   );
-  // District targeting in the inspector picks from the same live district list the app resolves.
-  const districtOptions = useMemo(
-    () => districts.map((row) => ({ code: row.districtCode, name: row.name })),
-    [districts],
-  );
   // Store pinning reads the portal's own store registry — the same records the seller console lists.
   const portalStores = useStores();
   const storeOptions = useMemo(
@@ -169,6 +163,9 @@ export default function SuperSduiStudio() {
   );
 
   const [screen, setScreen] = useState<StudioScreen>("home");
+  // The picker offers the tree of the surface being edited (all three apps on Main Home), so a rail
+  // can never be published with a leaf of another app and compile to 0 rows.
+  const leaves = useStudioCategoryTree(screen);
   const [district, setDistrict] = useState("");
   const storedLayouts = useSduiLayouts({ layoutId: "home", districtId: district });
   const storedSections = useMemo(() => storedLayouts[0]?.sections ?? [], [storedLayouts]);
@@ -805,7 +802,6 @@ export default function SuperSduiStudio() {
             leaves={leaves}
             productOptions={productOptions}
             storeOptions={storeOptions}
-            districts={districtOptions}
             onPatch={(patch) => {
               if (!selected) return;
               patchSection(selected.id, patch);

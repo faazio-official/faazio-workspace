@@ -745,6 +745,40 @@ export function useCategoryTree(app: import("@/data/types").Sector): api.Categor
 }
 
 /**
+ * The taxonomy tree the SDUI Studio's sub-category picker offers for one surface. A Mart/Food/Pharma
+ * screen edits rails that fill from its own app, so it gets that app's tree; a Main Home rail may
+ * merchandize across MART, FOOD and PHARMA, so Home gets all three merged. Offering only the MART
+ * tree on every screen is what let a Food rail be published with a leaf of the wrong app and compile
+ * to 0 rows.
+ */
+export function useStudioCategoryTree(
+  screen: "home" | "mart" | "food" | "pharma",
+): api.CategoryRow[] {
+  const [items, setItems] = useState<api.CategoryRow[]>([]);
+  useEffect(() => {
+    if (!remoteConfigured()) return;
+    const apps: import("@/data/types").Sector[] =
+      screen === "home"
+        ? ["MART", "FOOD", "PHARMA"]
+        : [screen.toUpperCase() as import("@/data/types").Sector];
+    let cancelled = false;
+    Promise.all(
+      apps.map((app) => api.fetchCategoryTree(app).catch(() => [] as api.CategoryRow[])),
+    )
+      .then((trees) => {
+        if (!cancelled) setItems(trees.flat());
+      })
+      .catch(() => {
+        if (!cancelled) setItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [screen]);
+  return items;
+}
+
+/**
  * Facet groups + options defined for a sub-category (`GET /categories/{id}/attribute-groups`). The
  * seller dish form renders these dynamically and the chip auto-tagger matches option keywords against
  * the dish name.

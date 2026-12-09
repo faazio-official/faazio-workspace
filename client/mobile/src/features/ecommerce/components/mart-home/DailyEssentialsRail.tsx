@@ -10,6 +10,8 @@ import { useLanguageStore } from '@/state/languageStore';
 
 interface DailyEssentialsRailProps {
   items: MartEssential[];
+  /** The authored section headline; defaults to the legacy "Daily Essentials" label. */
+  title?: string;
   onItemPress?: (item: MartEssential) => void;
   onViewAll?: () => void;
   quantityOf?: (id: string) => number;
@@ -22,6 +24,7 @@ interface DailyEssentialsRailProps {
 
 const DailyEssentialsRail = memo(function DailyEssentialsRail({
   items,
+  title = 'Daily Essentials',
   onItemPress,
   onViewAll,
   quantityOf,
@@ -62,7 +65,7 @@ const DailyEssentialsRail = memo(function DailyEssentialsRail({
 
   return (
     <View style={styles.wrap}>
-      <MartSectionHeader title="Daily Essentials" onViewAll={onViewAll} />
+      <MartSectionHeader title={title} onViewAll={onViewAll} />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}

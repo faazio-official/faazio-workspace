@@ -128,7 +128,11 @@ export interface WidgetPreset {
   wireframe: WireframeSpec;
 }
 
-/** One-click palette entries: the same geometry the phone renders, so a new section already fits. */
+/** One-click palette entries: the same geometry the phone renders, so a new section already fits.
+ *
+ * A preset carries only the knobs the phone or the compile pass actually reads — the authored grid
+ * width. Every other geometry (hero ratio, card width, image aspect, chip rail, promo variant) is the
+ * native widget's, locked in the app, so publishing it changed nothing on the phone. */
 export const WIDGET_PALETTE: WidgetPreset[] = [
   {
     key: "heroCarousel",
@@ -136,7 +140,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Full-bleed paged hero. Posters publish on the widget plane.",
     idPrefix: "hero",
     title: "",
-    preset: { ratio: "7:2", paged: true, fullBleed: true },
+    preset: {},
     wireframe: { glyph: "hero", ratio: [7, 2], dots: 3 },
   },
   {
@@ -145,7 +149,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Horizontal product cards with a 3.15-card peek.",
     idPrefix: "rail",
     title: "New rail",
-    preset: { columns: "rail", peek: true },
+    preset: {},
     wireframe: { glyph: "rail", cards: 3, peek: 0.15 },
   },
   {
@@ -154,7 +158,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Wrapped 3-up grid of square product cards.",
     idPrefix: "grid",
     title: "New grid",
-    preset: { columns: 3, imageAspect: "1:1" },
+    preset: { columns: 3 },
     wireframe: { glyph: "grid", columns: 3, rows: 2 },
   },
   {
@@ -163,7 +167,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Chip rail above an infinite 3-col feed.",
     idPrefix: "discover",
     title: "Discover",
-    preset: { columns: 3, chipRail: true, batchMount: true },
+    preset: { columns: 3 },
     wireframe: { glyph: "chips", pills: 4, columns: 3, rows: 2 },
   },
   {
@@ -172,7 +176,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Wide 280dp store cards for dining rails.",
     idPrefix: "stores",
     title: "Store rail",
-    preset: { cardWidth: 280, imageAspect: "16:9", peek: true },
+    preset: {},
     wireframe: { glyph: "store", ratio: [16, 9], cards: 2, footer: true },
   },
   {
@@ -181,7 +185,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Radius-scoped product rail for the shopper's location.",
     idPrefix: "nearby",
     title: "Nearby Offers",
-    preset: { radiusKm: 25, limit: 6, app: "MART", collapseWhenEmpty: true },
+    preset: {},
     wireframe: { glyph: "geo", pills: 2, cards: 3 },
   },
   {
@@ -190,7 +194,7 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Two stacked promo cards (navy / gold) above the rails.",
     idPrefix: "promo",
     title: "",
-    preset: { variant: "navy-gold", action: "openYou" },
+    preset: {},
     wireframe: { glyph: "pair", bars: 2 },
   },
 ];
@@ -261,34 +265,6 @@ export function numberPreset(section: SduiSection, key: string, fallback: number
   return typeof value === "number" ? value : fallback;
 }
 
-export function stringPreset(section: SduiSection, key: string, fallback: string): string {
-  const value = presetOf(section)[key];
-  return typeof value === "string" ? value : fallback;
-}
-
-/** Human geometry line for the canvas: locked, never editable in the inspector. */
-export function geometryLabel(section: SduiSection): string {
-  const kind = kindOf(section);
-  const preset = presetOf(section);
-  if (kind === "heroCarousel") return "7:2 · paged · full bleed";
-  if (kind === "storeRail") {
-    const width = typeof preset["cardWidth"] === "number" ? preset["cardWidth"] : 280;
-    return `${width}dp cards · rail`;
-  }
-  if (kind === "audienceGrid" || kind === "chipGrid") {
-    const columns = typeof preset["columns"] === "number" ? preset["columns"] : 3;
-    return `${columns}-col grid`;
-  }
-  if (kind === "productRail") return "rail · 3.15 peek";
-
-  if (kind === "geoRail") {
-    const radius = typeof preset["radiusKm"] === "number" ? preset["radiusKm"] : 25;
-    return `rail · ${radius} km`;
-  }
-  if (kind === "promoPair") return "2 stacked cards";
-  return "locked preset";
-}
-
 /** true when the section's rows come from the compile pass (so an empty district may collapse it). */
 export function isDynamic(section: SduiSection): boolean {
   if ((section.taxonomyCategoryIds ?? []).length > 0) return true;
@@ -328,6 +304,9 @@ export function makeSection(kind: SectionKind, existing: SduiSection[]): SduiSec
     chips: [],
     banners: [],
     campaigns: [],
+    // The nearby rail's radius is the section's own `maxDistanceKm` (the compile pass applies it),
+    // so a new geo rail starts inside the 25 km the native preset draws.
+    ...(kind === "geoRail" ? { maxDistanceKm: 25 } : {}),
   };
 }
 

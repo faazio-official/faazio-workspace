@@ -27,8 +27,7 @@ import { essentialToProduct } from './services/martService';
 import type { MartDeal, MartEssential } from './types';
 import { useMartFeed } from './hooks/useMartFeed';
 import { withRefreshToing } from '@/services/refreshToing';
-import { priceDeals, priceEssentials } from './services/martService';
-import { MART_FEED_SECTION_IDS } from './services/martFeedSections';
+import { priceDeals, priceEssentials, type MartFeedSection } from './services/martService';
 import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
 
 import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
@@ -171,17 +170,18 @@ export function FaMartScreen({
     trackProductView(p.id),
   );
 
-  // The feed's single batch covers the Deals rail + Daily Essentials (and is shared with the paid
-  // shelf via `SponsoredRail discounts`). The vendor drill-in pool self-serves inside
-  // `useVendorProducts` (only when a vendor is open), so the shopper price is identical everywhere
-  // without a duplicate request while the feed is on screen.
-  const discountIds = useMemo(
-    () => [
-      ...(feed?.deals ?? []).map((d) => d.id),
-      ...(feed?.dailyEssentials ?? []).map((i) => i.id),
-    ],
-    [feed?.deals, feed?.dailyEssentials],
-  );
+  // The feed's single batch covers every published rail (and is shared with the paid shelf via
+  // `SponsoredRail discounts`). One set keeps the overlay read short: the same row can sit on more
+  // than one rail, and a festival price must be the same card to card.
+  const discountIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const deal of feed?.deals ?? []) ids.add(deal.id);
+    for (const item of feed?.dailyEssentials ?? []) ids.add(item.id);
+    for (const section of feed?.sections ?? []) {
+      for (const deal of section.deals) ids.add(deal.id);
+    }
+    return [...ids];
+  }, [feed?.deals, feed?.dailyEssentials, feed?.sections]);
   const discounts = useActiveDiscounts(discountIds);
 
   const pricedDeals = useMemo(
@@ -319,71 +319,139 @@ export function FaMartScreen({
     [],
   );
 
-  // Section nodes keyed by the registry id; the paid/organic order comes from MART_FEED_SECTIONS
-  // (martFeedSections.ts) so the contract has one source. The footer ("vendors") is rendered below.
-  const sectionNodes: Record<string, React.ReactNode> = {
-    // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses
-    // to nothing when there is no LIVE fill.
-    sponsoredShowcase: (
-      <SponsoredRail
-        placement="SPONSORED_SHOWCASE"
-        layout="grid"
-        onProductClick={onProductClick}
-        addToCart={addToCart}
-        onAdded={(product) => {
-          if (product.storeId) openVendorProfile(product.storeId);
-        }}
-        quantityOf={quantityOf}
-        onIncrement={(id) => void updateQuantity(id, 1)}
-        onDecrement={(id) => void updateQuantity(id, -1)}
-        discounts={discounts}
-        renderCard={(product, h) => (
-          <MartProductCard
-            key={product.id}
-            product={product as unknown as Product}
-            width={grid.itemWidth}
-            variant="grid2"
-            imageAspect={1}
-            quantity={h.quantity}
-            isAdded={h.isAdded}
-            onPress={h.onPress}
-            onAdd={h.onAdd}
-            onIncrement={h.onIncrement}
-            onDecrement={h.onDecrement}
+  // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses
+  // to nothing when there is no LIVE fill. It is served by the ad server, not by the SDUI document,
+  // so it is pinned ahead of the published rails (MART_FEED_SECTIONS, martFeedSections.ts).
+  const sponsoredShowcaseNode = (
+    <SponsoredRail
+      placement="SPONSORED_SHOWCASE"
+      layout="grid"
+      onProductClick={onProductClick}
+      addToCart={addToCart}
+      onAdded={(product) => {
+        if (product.storeId) openVendorProfile(product.storeId);
+      }}
+      quantityOf={quantityOf}
+      onIncrement={(id) => void updateQuantity(id, 1)}
+      onDecrement={(id) => void updateQuantity(id, -1)}
+      discounts={discounts}
+      renderCard={(product, h) => (
+        <MartProductCard
+          key={product.id}
+          product={product as unknown as Product}
+          width={grid.itemWidth}
+          variant="grid2"
+          imageAspect={1}
+          quantity={h.quantity}
+          isAdded={h.isAdded}
+          onPress={h.onPress}
+          onAdd={h.onAdd}
+          onIncrement={h.onIncrement}
+          onDecrement={h.onDecrement}
+        />
+      )}
+    />
+  );
+
+  /** One published section's rows priced against the same festival overlay the rails use. */
+  const pricedSection = (section: MartFeedSection) => priceDeals(section.deals, discounts);
+
+  /** The rail's full list: the server list page, seeded with the rail's own row order. */
+  const handleSectionViewAll = useCallback(
+    (section: MartFeedSection) => {
+      const productIds = section.deals.map((deal) => deal.id);
+      if (productIds.length === 0) return;
+      const params = {
+        mode: 'martDeals' as const,
+        productIds,
+        title: section.title || 'Offers',
+      };
+      warmDeals(params);
+      navigation.navigate('DealsLanding', params);
+    },
+    [navigation],
+  );
+
+  /**
+   * One published Mart section, drawn in the document order the admin authored. The two legacy rails
+   * keep their specialised component; a store rail draws store cards; every other product rail draws
+   * the same card rail under its own authored title, so a rail added in the Studio reaches the app
+   * without a release. The hero is skipped: the sub-app header band already paints the published
+   * `martHero`, and drawing it here would repeat the same carousel. A section whose rows all
+   * resolved away draws nothing — the compile pass marked it collapsible, and an empty shelf is not
+   * an authored rail.
+   */
+  const renderSection = (section: MartFeedSection): React.ReactNode => {
+    if (section.id === 'martHero' || section.kind === 'heroCarousel') return null;
+    if (section.deals.length === 0 && section.stores.length === 0) return null;
+    if (section.id === 'martEssentials') {
+      return (
+        <>
+          <CoinsPromoBanners onOpenYou={handleOpenYou} />
+          <DailyEssentialsRail
+            title={section.title || 'Daily Essentials'}
+            items={pricedEssentials}
+            onItemPress={handleEssentialPress}
+            onViewAll={handleViewAllEssentials}
+            quantityOf={quantityOf}
+            onAdd={handleEssentialAdd}
+            onIncrement={(id) => void updateQuantity(id, 1)}
+            onDecrement={(id) => void updateQuantity(id, -1)}
+            onItemView={handleEssentialView}
           />
-        )}
-      />
-    ),
-    deals: (
+        </>
+      );
+    }
+    if (section.stores.length > 0) {
+      return (
+        <LocalVendorRail
+          title={section.title || 'Local Vendors Near You'}
+          vendors={section.stores}
+          onVendorPress={handleVendorPress}
+        />
+      );
+    }
+    if (section.id === 'martDeals') {
+      return (
+        <DealsOfDayRail
+          title={section.title || 'Deals of the Day'}
+          deals={pricedDeals}
+          onDealPress={handleDealPress}
+          onViewAll={handleViewAllDeals}
+          quantityOf={quantityOf}
+          onAdd={handleDealAdd}
+          onIncrement={(id) => void updateQuantity(id, 1)}
+          onDecrement={(id) => void updateQuantity(id, -1)}
+          onItemView={handleDealView}
+        />
+      );
+    }
+    return (
       <DealsOfDayRail
-        deals={pricedDeals}
+        title={section.title || 'Offers'}
+        deals={pricedSection(section)}
         onDealPress={handleDealPress}
-        onViewAll={handleViewAllDeals}
+        onViewAll={
+          section.deals.length > 0 ? () => handleSectionViewAll(section) : undefined
+        }
         quantityOf={quantityOf}
         onAdd={handleDealAdd}
         onIncrement={(id) => void updateQuantity(id, 1)}
         onDecrement={(id) => void updateQuantity(id, -1)}
         onItemView={handleDealView}
       />
-    ),
-    essentials: (
-      <>
-        <CoinsPromoBanners onOpenYou={handleOpenYou} />
-        <DailyEssentialsRail
-          items={pricedEssentials}
-          onItemPress={handleEssentialPress}
-          onViewAll={handleViewAllEssentials}
-          quantityOf={quantityOf}
-          onAdd={handleEssentialAdd}
-          onIncrement={(id) => void updateQuantity(id, 1)}
-          onDecrement={(id) => void updateQuantity(id, -1)}
-          onItemView={handleEssentialView}
-        />
-      </>
-    ),
+    );
   };
 
-  const feedSectionsData = MART_FEED_SECTION_IDS.map((id) => ({ id, component: sectionNodes[id] }));
+  // The render list is the published document, not a fixed registry: the paid shelf, then every
+  // section the admin authored, in that order.
+  const feedSectionsData = [
+    { id: 'sponsoredShowcase', component: sponsoredShowcaseNode },
+    ...(feed?.sections ?? []).flatMap((section) => {
+      const component = renderSection(section);
+      return component === null ? [] : [{ id: section.id, component }];
+    }),
+  ];
 
   const handleBackToFeed = useCallback(() => {
     onVendorPress?.(null);
@@ -486,12 +554,8 @@ export function FaMartScreen({
   if (!feed.feedAuthoritative) {
     return (
       <FlatList
-        data={MART_FEED_SECTION_IDS.filter((id) => id === 'sponsoredShowcase').map((id) => ({
-          id,
-          component: sectionNodes[id],
-        }))}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <>{item.component}</>}
+        data={[]}
+        renderItem={() => null}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.feedContent,
@@ -499,6 +563,7 @@ export function FaMartScreen({
         ]}
         refreshing={refreshing}
         onRefresh={withRefreshToing(refresh)}
+        ListHeaderComponent={sponsoredShowcaseNode}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <AppText style={styles.emptyText}>

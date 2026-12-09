@@ -6,9 +6,13 @@
 //
 // Controls are gated by widget kind, not by what happens to be loaded: only the data-driven kinds
 // (productRail / audienceGrid / chipGrid / storeRail / geoRail) own a data source, a row limit and a
-// sub-category picker. A hero owns a slide manager; an ad plane owns placement and a slide cap.
+// sub-category picker. A hero owns a slide manager; an ad plane owns a slide cap.
+//
+// Every control here has a reader on the phone or in the gateway compile pass. A knob the app never
+// reads (a Tamil headline, a slide coupon, a "View all" target category, a shadow categoryId) is not
+// drawn: the admin would publish it and see nothing change.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   ChevronDown,
@@ -37,7 +41,6 @@ import {
   isStoreRail,
   kindOf,
   modeOf,
-  numberPreset,
   presetOf,
   withMode,
 } from "@/lib/sdui/studio";
@@ -61,17 +64,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { SDUI_ROUTE_PRESETS, isValidSduiRoute, validateSection } from "@/lib/sdui/layoutSchema";
 import { cn } from "@/lib/utils";
 
-export interface DistrictOption {
-  code: string;
-  name: string;
-}
-
 interface Props {
   section: SduiSection | null;
   leaves: CategoryRow[];
   productOptions: ProductPickerOption[];
   storeOptions: StorePickerOption[];
-  districts: DistrictOption[];
   onPatch: (patch: Partial<SduiSection>) => void;
   onRemoveLeaf: (leafId: string) => void;
   onAddLeaf: (leafId: string) => void;
@@ -81,11 +78,6 @@ const ACCENT_SWATCHES = ["#1627E9", "#F25C3D", "#0F766E", "#8B5CF6", "#C2410C", 
 
 // The gateway keys the stored object by Content-Type; only these three are accepted end to end.
 const POSTER_IMAGE_TYPES = /^image\/(webp|jpeg|png)$/i;
-
-const AD_PLACEMENTS = [
-  { key: "HOME_TOP", label: "Home · top" },
-  { key: "HOME_MID", label: "Home · mid-feed" },
-];
 
 /** newBannerId keeps slide ids unique under the section so an add never collides with a stored one. */
 function newBannerId(section: SduiSection): string {
@@ -109,13 +101,11 @@ export function SectionInspector({
   leaves,
   productOptions,
   storeOptions,
-  districts,
   onPatch,
   onRemoveLeaf,
   onAddLeaf,
 }: Props) {
   const [leafQuery, setLeafQuery] = useState("");
-  const [districtQuery, setDistrictQuery] = useState("");
   const [cropOpen, setCropOpen] = useState(false);
   const [cropSlide, setCropSlide] = useState<number | null>(null);
   const [cropSource, setCropSource] = useState<{ file: File; url: string } | null>(null);
@@ -139,7 +129,6 @@ export function SectionInspector({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const kind = section ? kindOf(section) : null;
-  const leavesById = useMemo(() => new Map(leaves.map((row) => [row.id, row])), [leaves]);
   const pickedLeaves = section?.taxonomyCategoryIds ?? [];
   // IST selling windows. ActiveWindows replaces the single ActiveFrom/ActiveTo pair; a section authored
   // with the old pair opens as one window, so the first edit never loses its schedule.
@@ -198,7 +187,6 @@ export function SectionInspector({
           accent: existing?.accent ?? section.accent ?? "",
           imageUrl: url,
           route: existing?.route,
-          couponCode: existing?.couponCode,
           activeFrom: existing?.activeFrom,
           activeTo: existing?.activeTo,
         };
@@ -239,28 +227,45 @@ export function SectionInspector({
   const adPlane = isAdPlane(section);
   const imageOnly = isImageOnly(section);
   const columns = gridColumns(section);
-  const radiusKm = numberPreset(section, "radiusKm", 25);
   const query = leafQuery.trim().toLowerCase();
-  const leafOptions = leaves
-    .filter((row) => !pickedLeaves.includes(row.id))
-    .filter((row) => (query ? `${row.name} ${row.id}`.toLowerCase().includes(query) : true))
-    .slice(0, 60);
-  const districtFilter = districtQuery.trim().toLowerCase();
-  const districtOptions = districts
-    .filter((row) =>
-      districtFilter ? `${row.name} ${row.code}`.toLowerCase().includes(districtFilter) : true,
-    )
-    .slice(0, 80);
-  const pickedDistricts = section.districtIds ?? [];
-  const districtLabel = (code: string) =>
-    districts.find((row) => row.code === code)?.name ?? code;
+  /** `Parent › Child` for a leaf, the plain name for a root, so a picked id reads where it sits. */
+  const categoryLabel = (row: CategoryRow) =>
+    row.parentId
+      ? `${leaves.find((parent) => parent.id === row.parentId)?.name ?? row.parentId} › ${row.name}`
+      : row.name;
+  const matchesCategory = (row: CategoryRow) =>
+    !query || `${row.name} ${row.id} ${categoryLabel(row)}`.toLowerCase().includes(query);
+  const unpicked = leaves.filter((row) => !pickedLeaves.includes(row.id)).filter(matchesCategory);
+  // A root category fills its whole subtree and a leaf fills only itself, so both are selectable —
+  // labelled apart, because picking a root is the usual cause of a rail that looks empty.
+  const rootOptions = unpicked.filter((row) => !row.parentId).slice(0, 40);
+  const leafOptions = unpicked.filter((row) => Boolean(row.parentId)).slice(0, 60);
 
-  const toggleDistrict = (code: string) => {
-    const next = pickedDistricts.includes(code)
-      ? pickedDistricts.filter((id) => id !== code)
-      : [...pickedDistricts, code];
-    onPatch({ districtIds: next });
-  };
+  /** One picker group: a heading plus the matching taxonomy rows. */
+  const categoryGroup = (label: string, rows: CategoryRow[]) => (
+    <div className="space-y-1">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </p>
+      {rows.length === 0 ? (
+        <p className="p-2 text-xs text-muted-foreground">No matches.</p>
+      ) : (
+        <div className="max-h-40 overflow-y-auto rounded-md border">
+          {rows.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              className="flex w-full items-center justify-between px-2 py-1 text-left text-xs hover:bg-muted"
+              onClick={() => onAddLeaf(row.id)}
+            >
+              <span className="truncate">{row.parentId ? categoryLabel(row) : row.name}</span>
+              <Plus className="h-3 w-3 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   const moveSlide = (index: number, delta: number) => {
     const next = [...banners];
@@ -307,64 +312,35 @@ export function SectionInspector({
 
       <ScrollArea className="flex-1">
         <div className="space-y-5 p-4">
-          {/* Preset geometry the app actually reads: grid width, and the nearby radius. */}
-          {kind === "audienceGrid" || kind === "geoRail" ? (
+          {/* Preset geometry the app actually reads: the authored grid width. The nearby radius is
+              the section's own `maxDistanceKm`, so the geoRail is not offered a second one. */}
+          {kind === "audienceGrid" ? (
             <div className="space-y-2 rounded-md border p-3">
               <Label>Preset geometry</Label>
-              {kind === "audienceGrid" ? (
-                <div
-                  className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
-                  role="group"
-                  aria-label="Grid columns"
-                >
-                  {([2, 3] as const).map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      aria-pressed={columns === count}
-                      className={cn(
-                        "rounded px-2 py-1 text-xs font-medium transition",
-                        columns === count
-                          ? "bg-background shadow-sm"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                      onClick={() =>
-                        onPatch({ preset: { ...presetOf(section), columns: count } })
-                      }
-                    >
-                      {count} Columns
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <Label htmlFor="studio-radius">Radius (km)</Label>
-                    <p className="text-xs text-muted-foreground">
-                      The rail keeps stores within this distance of the shopper.
-                    </p>
-                  </div>
-                  <Input
-                    id="studio-radius"
-                    type="number"
-                    min={1}
-                    max={100}
-                    className="w-20"
-                    value={radiusKm}
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      if (!Number.isFinite(next) || next <= 0) return;
-                      onPatch({
-                        preset: {
-                          ...presetOf(section),
-                          radiusKm: Math.min(100, Math.round(next)),
-                          liveGeo: true,
-                        },
-                      });
-                    }}
-                  />
-                </div>
-              )}
+              <div
+                className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+                role="group"
+                aria-label="Grid columns"
+              >
+                {([2, 3] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={columns === count}
+                    className={cn(
+                      "rounded px-2 py-1 text-xs font-medium transition",
+                      columns === count
+                        ? "bg-background shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() =>
+                      onPatch({ preset: { ...presetOf(section), columns: count } })
+                    }
+                  >
+                    {count} Columns
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
 
@@ -379,20 +355,6 @@ export function SectionInspector({
               placeholder="Shown above the rail"
               onChange={(event) => onPatch({ title: event.target.value })}
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="studio-title-ta">Title (Tamil)</Label>
-            <Input
-              id="studio-title-ta"
-              value={section.titleTa ?? ""}
-              placeholder="தமிழ் தலைப்பு"
-              lang="ta"
-              onChange={(event) => onPatch({ titleTa: event.target.value })}
-            />
-            <p className="text-xs text-muted-foreground">
-              Shown when the shopper&apos;s app locale is Tamil; English is the fallback.
-            </p>
           </div>
 
           <div className="space-y-2">
@@ -523,16 +485,6 @@ export function SectionInspector({
                     {banner.imageUrl ? "Replace poster" : "Upload poster"}
                   </Button>
                   <Input
-                    value={banner.title}
-                    aria-label={`Slide ${index + 1} headline`}
-                    placeholder="Headline"
-                    onChange={(event) => {
-                      const next = [...banners];
-                      next[index] = { ...banner, title: event.target.value };
-                      patchBanners(next);
-                    }}
-                  />
-                  <Input
                     value={banner.route ?? ""}
                     aria-label={`Slide ${index + 1} deep link`}
                     placeholder="faazio://mart/category/sub_v3_sm_milk"
@@ -540,17 +492,6 @@ export function SectionInspector({
                     onChange={(event) => {
                       const next = [...banners];
                       next[index] = { ...banner, route: event.target.value };
-                      patchBanners(next);
-                    }}
-                  />
-                  <Input
-                    value={banner.couponCode ?? ""}
-                    aria-label={`Slide ${index + 1} coupon code`}
-                    placeholder="Coupon code (optional)"
-                    className="font-mono text-xs uppercase"
-                    onChange={(event) => {
-                      const next = [...banners];
-                      next[index] = { ...banner, couponCode: event.target.value.toUpperCase() };
                       patchBanners(next);
                     }}
                   />
@@ -633,54 +574,46 @@ export function SectionInspector({
 
               {mode === "auto" ? (
                 <div className="space-y-2">
-                  <Label>Sub-categories</Label>
+                  <Label>Categories</Label>
                   <div className="flex flex-wrap gap-1">
                     {pickedLeaves.length === 0 ? (
                       <p className="text-xs text-muted-foreground">
                         None picked — falls back to the district&apos;s newest rows.
                       </p>
                     ) : null}
-                    {pickedLeaves.map((leafId) => (
-                      <span
-                        key={leafId}
-                        className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
-                      >
-                        {leavesById.get(leafId)?.name ?? leafId}
-                        <button
-                          type="button"
-                          aria-label={`Remove ${leafId}`}
-                          onClick={() => onRemoveLeaf(leafId)}
+                    {pickedLeaves.map((leafId) => {
+                      const row = leaves.find((candidate) => candidate.id === leafId);
+                      return (
+                        <span
+                          key={leafId}
+                          className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
                         >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
+                          {row ? categoryLabel(row) : leafId}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${leafId}`}
+                            onClick={() => onRemoveLeaf(leafId)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
                   </div>
                   <div className="relative">
                     <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       className="pl-8"
-                      placeholder="Search sub-categories"
+                      placeholder="Search categories"
                       value={leafQuery}
                       onChange={(event) => setLeafQuery(event.target.value)}
                     />
                   </div>
-                  <div className="max-h-40 overflow-y-auto rounded-md border">
-                    {leafOptions.length === 0 ? (
-                      <p className="p-2 text-xs text-muted-foreground">No leaves match.</p>
-                    ) : null}
-                    {leafOptions.map((row) => (
-                      <button
-                        key={row.id}
-                        type="button"
-                        className="flex w-full items-center justify-between px-2 py-1 text-left text-xs hover:bg-muted"
-                        onClick={() => onAddLeaf(row.id)}
-                      >
-                        <span className="truncate">{row.name}</span>
-                        <Plus className="h-3 w-3 shrink-0" />
-                      </button>
-                    ))}
-                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    A root category pulls its whole subtree; a sub-category pulls only its own leaves.
+                  </p>
+                  {categoryGroup("Root categories", rootOptions)}
+                  {categoryGroup("Sub-categories (leaves)", leafOptions)}
                 </div>
               ) : null}
 
@@ -843,21 +776,6 @@ export function SectionInspector({
                       onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
                     />
                     <Select
-                      value={section.seeAllCategoryId ?? undefined}
-                      onValueChange={(value) => onPatch({ seeAllCategoryId: value })}
-                    >
-                      <SelectTrigger aria-label="View all target category">
-                        <SelectValue placeholder="Choose a category or sub-category" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {leafOptions.map((row) => (
-                          <SelectItem key={row.id} value={row.id}>
-                            {row.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Select
                       value={routePreset ?? "custom"}
                       onValueChange={(value) => {
                         if (value === "custom") {
@@ -964,7 +882,8 @@ export function SectionInspector({
                       </Button>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {chip.productIds.length} rows · {chip.id}
+                      {chip.id} — the server resolves this chip&apos;s rows from its own
+                      sub-category.
                     </p>
                   </div>
                 ))}
@@ -991,29 +910,10 @@ export function SectionInspector({
             </div>
           ) : null}
 
-          {/* Sponsored ad planes — placement, cap, and collapse-when-empty. */}
+          {/* Sponsored ad planes — cap and collapse-when-empty. The ad read is the SECTOR_RAIL
+              placement server-side, so the section carries no placement of its own. */}
           {adPlane ? (
             <div className="space-y-3 rounded-md border p-3">
-              <div className="space-y-2">
-                <Label htmlFor="studio-placement">Placement</Label>
-                <Select
-                  value={String(presetOf(section)["placement"] ?? "HOME_TOP")}
-                  onValueChange={(value) =>
-                    onPatch({ preset: { ...presetOf(section), placement: value } })
-                  }
-                >
-                  <SelectTrigger id="studio-placement">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {AD_PLACEMENTS.map((entry) => (
-                      <SelectItem key={entry.key} value={entry.key}>
-                        {entry.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <Label htmlFor="studio-ad-limit">
@@ -1129,69 +1029,8 @@ export function SectionInspector({
             )}
           </div>
 
-          <details className="group rounded-md border">
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2">
-              <span className="text-xs font-semibold">District targeting</span>
-              {pickedDistricts.length === 0 ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-                  All districts
-                </span>
-              ) : (
-                <>
-                  {pickedDistricts.slice(0, 3).map((code) => (
-                    <span
-                      key={code}
-                      className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
-                    >
-                      {districtLabel(code)}
-                    </span>
-                  ))}
-                  {pickedDistricts.length > 3 ? (
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-                      +{pickedDistricts.length - 3}
-                    </span>
-                  ) : null}
-                </>
-              )}
-              <span className="ml-auto text-[11px] font-medium text-primary group-open:hidden">
-                Edit districts
-              </span>
-              <span className="ml-auto hidden text-[11px] text-muted-foreground group-open:inline">
-                Done
-              </span>
-            </summary>
-            <div className="space-y-2 border-t p-3">
-              <Input
-                placeholder="Search districts"
-                value={districtQuery}
-                onChange={(event) => setDistrictQuery(event.target.value)}
-              />
-              <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-1">
-                {districtOptions.length === 0 ? (
-                  <p className="p-2 text-xs text-muted-foreground">No districts match.</p>
-                ) : null}
-                {districtOptions.map((row) => (
-                  <label
-                    key={row.code}
-                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted"
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-3 w-3"
-                      checked={pickedDistricts.includes(row.code)}
-                      onChange={() => toggleDistrict(row.code)}
-                    />
-                    <span className="truncate">{row.name}</span>
-                  </label>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Empty means every district. A scoped section is hidden while the shopper&apos;s
-                district is unresolved.
-              </p>
-            </div>
-          </details>
-
+          {/* District scope is the Studio's own top bar: the document is published into the picked
+              district, so the section carries no second targeting control here. */}
           <div className="flex items-center justify-between gap-3">
             <div>
               <Label htmlFor="studio-hide">Hide when empty</Label>

@@ -8,18 +8,21 @@ import LocalVendorCard from './LocalVendorCard';
 
 interface LocalVendorRailProps {
   vendors: StoreProfile[];
+  /** The authored section headline; defaults to the legacy "Local Vendors Near You" label. */
+  title?: string;
   onVendorPress?: (store: StoreProfile) => void;
   onViewAll?: () => void;
 }
 
 const LocalVendorRail = memo(function LocalVendorRail({
   vendors,
+  title = 'Local Vendors Near You',
   onVendorPress,
   onViewAll,
 }: LocalVendorRailProps) {
   return (
     <View style={styles.wrap}>
-      <MartSectionHeader title="Local Vendors Near You" onViewAll={onViewAll} />
+      <MartSectionHeader title={title} onViewAll={onViewAll} />
       <View style={styles.list}>
         {vendors.map((store) => (
           <LocalVendorCard
