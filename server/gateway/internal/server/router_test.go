@@ -63,6 +63,32 @@ func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID st
 	return productID, storeID
 }
 
+// openStoreForWindow makes one seeded shop orderable for the whole test. A seeded store carries the
+// 0155 default window (09:00–21:00 IST), so an order placed outside those hours is refused with
+// store_closed and the test would fail on the wall clock instead of on the behaviour it pins. The
+// original window is put back afterwards, so the shared seeded row is left as it was found.
+func openStoreForWindow(t *testing.T, pool *pgxpool.Pool, storeID string) {
+	t.Helper()
+	ctx := context.Background()
+	var open, close string
+	if err := pool.QueryRow(ctx, `
+		select coalesce(open_time,'09:00'), coalesce(close_time,'21:00')
+		  from directory.stores where id = $1`, storeID).Scan(&open, &close); err != nil {
+		t.Fatalf("read store window: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(
+			context.Background(),
+			`update directory.stores set open_time = $2, close_time = $3 where id = $1`, storeID, open, close)
+	})
+	if _, err := pool.Exec(ctx, `
+		update directory.stores
+		   set open_time = '00:00', close_time = '23:59', manual_closed = false, rush_until = null
+		 where id = $1`, storeID); err != nil {
+		t.Fatalf("open store for the order: %v", err)
+	}
+}
+
 // TestRouterRegistersWithDeps exercises every route registration (chi panics on conflicts) using a
 // dependency-free router, so a new/duplicated pattern fails fast without a database.
 func TestRouterRegistersWithDeps(t *testing.T) {
@@ -276,7 +302,8 @@ type stockResp struct {
 func TestCreateOrderKeepsStockCacheConsistent(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	ctx := context.Background()
-	productID, _ := pickInStockProduct(t, pool)
+	productID, storeID := pickInStockProduct(t, pool)
+	openStoreForWindow(t, pool, storeID)
 
 	key := fmt.Sprintf("e2e-order-%d", time.Now().UnixNano())
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
@@ -314,14 +341,17 @@ func TestCreateOrderKeepsStockCacheConsistent(t *testing.T) {
 
 func TestCreateOrderOutOfStock(t *testing.T) {
 	h, pool, _ := newTestServer(t)
-	var productID string
+	var productID, storeID string
 	err := pool.QueryRow(context.Background(), `
-		select p.id from catalog.products p
+		select p.id, coalesce(p.store_id,'') from catalog.products p
 		  join inventory.stock st on st.product_id = p.id
 		 where st.available and not coalesce(p.in_stock, true)
-		 limit 1`).Scan(&productID)
+		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
 		t.Skipf("no out-of-stock product: %v", err)
+	}
+	if storeID != "" {
+		openStoreForWindow(t, pool, storeID)
 	}
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
 		"items": []map[string]any{{"productId": productID, "qty": 1}},
@@ -334,7 +364,8 @@ func TestCreateOrderOutOfStock(t *testing.T) {
 func TestCreateOrderIdempotencyLock(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	testenv.RequireCache(t, c)
-	productID, _ := pickInStockProduct(t, pool)
+	productID, storeID := pickInStockProduct(t, pool)
+	openStoreForWindow(t, pool, storeID)
 
 	ctx := context.Background()
 	key := fmt.Sprintf("e2e-lock-%d", time.Now().UnixNano())
@@ -356,6 +387,7 @@ func TestVendorRatingGate(t *testing.T) {
 	h, pool, c := newTestServer(t)
 	ctx := context.Background()
 	productID, storeID := pickInStockProduct(t, pool)
+	openStoreForWindow(t, pool, storeID)
 
 	// Establish purchase proof by ordering the product's store.
 	rec := do(t, h, http.MethodPost, "/orders", map[string]any{
