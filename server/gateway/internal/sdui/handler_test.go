@@ -364,6 +364,22 @@ func TestResetRequiresSuperAdmin(t *testing.T) {
 	}
 }
 
+func TestPublishRequiresSuperAdmin(t *testing.T) {
+	store := &fakeControlStore{}
+	body := `{"vertical":"home","screen":"home","payload":{"schema_version":"` + SchemaVersion +
+		`","header_theme":{"background_hex":"#0B5FFF"},"widgets":[],"sections":[]}}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", strings.NewReader(body))
+	req.Header.Set("X-Dev-Role", auth.RoleSeller)
+	newControlRouter(store).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 (body %s)", rec.Code, rec.Body.String())
+	}
+	if store.published != nil {
+		t.Fatal("a forbidden publish reached the store")
+	}
+}
+
 func TestCampaignsEndpointServesCompiledList(t *testing.T) {
 	layouts := &fakeLayouts{version: 4, sections: []contracts.SduiSection{
 		{ID: "hotBrandDeals", Title: "Deals of the day", Campaigns: []contracts.SduiCampaign{
