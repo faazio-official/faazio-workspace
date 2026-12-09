@@ -228,7 +228,9 @@ func TestSellerInventoryAndPricing(t *testing.T) {
 	if found == nil {
 		t.Fatalf("product %s missing from SellerProducts", p.ID)
 	}
-	if !found.InStock || found.Eta != "25" || found.Price != 90 || found.Unit != "1 pc" {
+	// The enriched read must agree with the update: InStock is the seller's `p.in_stock` toggle
+	// (0187), which the Pricing/Inventory write above just turned off, plus the ETA it carries.
+	if found.InStock || found.Eta != "25" || found.Price != 90 || found.Unit != "1 pc" {
 		t.Fatalf("enriched projection mismatch: %+v", *found)
 	}
 }
