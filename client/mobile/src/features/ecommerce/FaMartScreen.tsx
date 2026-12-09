@@ -325,7 +325,6 @@ export function FaMartScreen({
             title={section.title}
             deals={priced}
             onViewAll={seeAll}
-            quantityOf={quantityOf}
             onDealPress={handleDealPress}
             onAdd={handleDealAdd}
             onIncrement={(id) => void updateQuantity(id, 1)}
