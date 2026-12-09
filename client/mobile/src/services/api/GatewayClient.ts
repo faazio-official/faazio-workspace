@@ -713,6 +713,8 @@ export interface PayoutSummary {
   pendingPaisa: number;
   paidPaisa: number;
   codCollectedPaisa: number;
+  /** Tips credited to the rider across delivered jobs (rider share applied). */
+  tipsPaisa?: number;
 }
 
 /** One notifications.outbox row (user-facing copy only). */
@@ -3038,6 +3040,54 @@ export class GatewayClient {
     return this.http<DeliveryShiftSummary>('/delivery/shift-summary');
   }
 
+  /**
+   * On-device face gate status (0203). `registered` is the rider's stored reference embedding; the
+   * client never uploads or downloads an image.
+   */
+  async getDeliveryFaceStatus(): Promise<DeliveryFaceStatus> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryFaceStatus>('/delivery/face/status');
+  }
+
+  /** Store the rider's reference embedding once. The server rejects a second registration (409). */
+  async registerDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceRegistration> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryFaceRegistration>('/delivery/face/register', {
+      method: 'POST',
+      body: JSON.stringify({ embedding }),
+    });
+  }
+
+  /**
+   * Match a fresh on-device embedding against the stored reference. Resolves with the similarity;
+   * throws `GatewayHttpError` with code `FACE_MISMATCH` when it is below threshold.
+   */
+  async verifyDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceVerification> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryFaceVerification>('/delivery/face/verify', {
+      method: 'POST',
+      body: JSON.stringify({ embedding }),
+    });
+  }
+
+  /** Shift-slot grid (0204): per-hour demand, payout range and AVAILABLE/BOOKED/FULL status. */
+  async getDeliverySlotGrid(): Promise<DeliverySlotGrid> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliverySlotGrid>('/delivery/slots');
+  }
+
+  /**
+   * Book one or more hours. A 409 carries code `SLOT_FULL` plus the refreshed grid, so the screen can
+   * show which hours filled instead of a generic error.
+   */
+  async bookDeliverySlots(slots: readonly DeliverySlotRef[]): Promise<DeliverySlotBooking> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliverySlotBooking>('/delivery/slots/book', {
+      method: 'POST',
+      body: JSON.stringify({ slots }),
+    });
+  }
+
   /** Toggle Available / Offline. The server only lets ACTIVE riders go online. */
   async setDeliveryAvailability(available: boolean): Promise<{ available: boolean }> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
@@ -3478,6 +3528,8 @@ export interface DeliveryPartnerRider {
   lastHeartbeatAt?: string;
   rejectionReason?: string;
   createdAt: string;
+  /** True once the rider's on-device face reference embedding is stored (0203). */
+  faceRegistered?: boolean;
 }
 
 /** Today's shift totals from `GET /delivery/shift-summary` (server-derived, never client-computed). */
@@ -3490,6 +3542,51 @@ export interface DeliveryShiftSummary {
   onlineSecondsToday: number;
   /** DROP stops finished today (IST) — the shift's delivery count, not the lifetime total. */
   deliveriesToday: number;
+}
+
+/** `GET /delivery/face/status` (0203). */
+export interface DeliveryFaceStatus {
+  registered: boolean;
+  lastVerifiedAt?: string;
+}
+
+export interface DeliveryFaceRegistration {
+  registered: boolean;
+  registeredAt: string;
+}
+
+export interface DeliveryFaceVerification {
+  verified: boolean;
+  similarity: number;
+  verifiedAt: string;
+}
+
+/** One hour of the `GET /delivery/slots` grid. */
+export interface DeliverySlotView {
+  /** IST calendar day, `YYYY-MM-DD`. */
+  date: string;
+  /** Start hour, 6..22. */
+  hour: number;
+  /** `06:00–07:00`. */
+  label: string;
+  demand: 'PEAK' | 'STANDARD';
+  status: 'AVAILABLE' | 'BOOKED' | 'FULL';
+  payoutMinPaisa: number;
+  payoutMaxPaisa: number;
+}
+
+export interface DeliverySlotGrid {
+  slots: DeliverySlotView[];
+}
+
+export interface DeliverySlotRef {
+  date: string;
+  hour: number;
+}
+
+export interface DeliverySlotBooking {
+  booked: number;
+  slots: DeliverySlotView[];
 }
 
 export interface DeliveryPartnerDocument {

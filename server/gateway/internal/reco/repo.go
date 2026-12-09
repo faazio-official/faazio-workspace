@@ -62,6 +62,18 @@ type sectionDoc struct {
 	Chips            []chipDoc             `bson:"chips"`
 	Banners          []bannerDoc           `bson:"banners"`
 	Campaigns        []campaignDoc         `bson:"campaigns"`
+	// Studio-authored surface/display fields. Persisting them is what stops a publish + reload from
+	// silently dropping an edit the editor still shows.
+	Vertical      string         `bson:"vertical,omitempty"`
+	Screen        string         `bson:"screen,omitempty"`
+	Hidden        bool           `bson:"hidden,omitempty"`
+	CategoryID    string         `bson:"categoryId,omitempty"`
+	SubCategoryID string         `bson:"subCategoryId,omitempty"`
+	RailImageURL  string         `bson:"railImageUrl,omitempty"`
+	IconURL       string         `bson:"iconUrl,omitempty"`
+	Items         []string       `bson:"items,omitempty"`
+	Order         int            `bson:"order,omitempty"`
+	Metadata      map[string]any `bson:"metadata,omitempty"`
 }
 
 type chipDoc struct {
@@ -163,6 +175,16 @@ func sectionsFromDoc(doc layoutDoc) []contracts.SduiSection {
 			DistrictIDs:         s.DistrictIDs,
 			ProductIDs:          emptyIfNil(s.ProductIDs),
 			StoreIDs:            s.StoreIDs,
+			Vertical:            s.Vertical,
+			Screen:              s.Screen,
+			Hidden:              s.Hidden,
+			CategoryID:          s.CategoryID,
+			SubCategoryID:       s.SubCategoryID,
+			RailImageURL:        s.RailImageURL,
+			IconURL:             s.IconURL,
+			Items:               s.Items,
+			Order:               s.Order,
+			Metadata:            s.Metadata,
 		}
 		for _, c := range s.Chips {
 			sec.Chips = append(sec.Chips, contracts.SduiChip{
@@ -198,6 +220,10 @@ func sectionsToDoc(sections []contracts.SduiSection) []sectionDoc {
 			AllowSponsored: s.AllowSponsored, MaxAds: s.MaxAds, SeeAllCategoryID: s.SeeAllCategoryID,
 			DistrictIDs: s.DistrictIDs,
 			ProductIDs:  emptyIfNil(s.ProductIDs), StoreIDs: emptyIfNil(s.StoreIDs),
+			Vertical: s.Vertical, Screen: s.Screen, Hidden: s.Hidden,
+			CategoryID: s.CategoryID, SubCategoryID: s.SubCategoryID,
+			RailImageURL: s.RailImageURL, IconURL: s.IconURL,
+			Items: s.Items, Order: s.Order, Metadata: s.Metadata,
 		}
 		for _, c := range s.Chips {
 			sec.Chips = append(sec.Chips, chipDoc{

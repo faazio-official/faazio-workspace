@@ -74,7 +74,6 @@ func NewControlHandler(store ControlStore, c *cache.Cache, signer *r2.Signer, au
 func (h *ControlHandler) Register(r chi.Router) {
 	// Public: the apps fetch a compiled layout before/without login (same as app-config).
 	r.Get("/sdui/layout", h.publicLayout)
-	r.Get("/sdui/epoch", h.publicEpoch)
 	r.Group(func(g chi.Router) {
 		g.Use(noStoreAdmin)
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
@@ -285,30 +284,7 @@ func layoutCacheTTL() time.Duration {
 
 // publicEpoch is the cheap kill-switch probe: clients compare it with the epoch they hold and
 // refetch when it moves (mid-session flash drop / takedown).
-func (h *ControlHandler) publicEpoch(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	vertical, screen, district, ok := scopeParams(r)
-	if !ok {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
-		return
-	}
-	epoch, err := h.store.Epoch(r.Context(), vertical, screen, district)
-	if errors.Is(err, ErrVersionNotFound) {
-		httpx.Fail(w, http.StatusNotFound, "sdui_layout_missing", "no layout is published for this screen")
-		return
-	}
-	if err != nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout unavailable")
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{
-		"vertical":             vertical,
-		"screen":               screen,
-		"district_id":          district,
-		"sdui_version_epoch":   epoch,
-		"server_timestamp_utc": time.Now().UTC().Format(time.RFC3339),
-	})
-}
+
 
 // adminScope is the query shape of the admin read endpoints.
 func adminScope(r *http.Request) (vertical, screen, district string, ok bool) {
@@ -402,11 +378,22 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "note is too long")
 		return
 	}
+	// One click, one version: the key the portal sends on the section save is the same key here, so a
+	// replayed submission of that click cannot append a second version or move the pointer again.
+	idem := strings.TrimSpace(r.Header.Get(IdempotencyHeader))
+	scope := "publish:" + vertical + ":" + screen + ":" + district
+	if !claimIdempotency(r.Context(), h.cache, scope, idem) {
+		httpx.JSON(w, http.StatusOK, map[string]any{
+			"duplicate": true, "vertical": vertical, "screen": screen, "districtId": district,
+		})
+		return
+	}
 	row, err := h.store.Publish(r.Context(), PublishInput{
 		Vertical: vertical, Screen: screen, DistrictID: district,
 		Payload: payload, Note: note, Actor: auth.UserID(r.Context()),
 	})
 	if err != nil {
+		releaseIdempotency(r.Context(), h.cache, scope, idem)
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_publish_failed", "could not publish the layout")
 		return
 	}

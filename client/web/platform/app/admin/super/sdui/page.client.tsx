@@ -115,20 +115,33 @@ const UNSPLASH_MEDIA = /images\.unsplash\.com/i;
  * plane. The hero is identified by kindOf(), the same rule the canvas and the app use, so a legacy
  * `adBanner` hero is canonicalised too.
  */
-function canonicalHeroSections(sections: SduiSection[]): SduiSection[] {
-  return sections.map((section) => {
+function canonicalHeroSections(sections: SduiSection[]): { sections: SduiSection[]; errors: string[] } {
+  const errors: string[] = [];
+  const out = sections.map((section) => {
     if (kindOf(section) !== "heroCarousel" || !section.banners?.length) return section;
     const banners = section.banners.flatMap((slide) => {
       const authored = slide.imageUrl?.trim() ?? "";
       if (!authored) return [{ ...slide }];
-      if (authored.startsWith("mock://") || authored.startsWith("data:")) return [];
+      if (authored.startsWith("mock://") || authored.startsWith("data:")) {
+        // Never drop a slide silently: the admin gets the exact slide and URL to fix.
+        errors.push(
+          `Hero "${section.title || section.id}" slide ${slide.id}: "${authored}" is a placeholder, not a real image. Replace it with an uploaded poster.`,
+        );
+        return [];
+      }
       const resolved = resolveImage(authored);
       if (!resolved) return [{ ...slide, imageUrl: authored }];
-      if (!resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) return [];
+      if (!resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) {
+        errors.push(
+          `Hero "${section.title || section.id}" slide ${slide.id}: "${authored}" does not resolve to an https poster. Upload the image and publish again.`,
+        );
+        return [];
+      }
       return [{ ...slide, imageUrl: resolved }];
     });
     return { ...section, banners };
   });
+  return { sections: out, errors };
 }
 
 export default function SuperSduiStudio() {
@@ -170,6 +183,7 @@ export default function SuperSduiStudio() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [theme, setTheme] = useState<SduiHeaderTheme | null>(null);
+  const [themeError, setThemeError] = useState<string | null>(null);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
@@ -178,16 +192,21 @@ export default function SuperSduiStudio() {
 
   /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
   const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
+    setThemeError(null);
     try {
       const live = await fetchSduiLiveLayout(
         { vertical: scopeScreen, screen: "home", districtId: scopeDistrict },
         { fresh: true },
       );
-      setTheme(live.headerTheme ?? null);
-    } catch {
-      // The empty state is the honest one: the canvas says no header theme is published, and the
-      // editor starts from defaults instead of inventing a theme the app will never render.
-      setTheme(null);
+      if (!live.headerTheme) {
+        // An empty answer is a real state the admin must see, not a cue to paint defaults.
+        throw new ApiError(0, "sdui_theme_empty", `No header theme is published for ${scopeScreen}.`);
+      }
+      setTheme(live.headerTheme);
+    } catch (cause) {
+      // Never invent a theme and never blank the one on screen: surface the real failure and leave
+      // the editor showing the last known theme, marked stale by the banner.
+      setThemeError(publishError("Header theme unavailable", cause));
     }
   }, []);
 
@@ -209,7 +228,11 @@ export default function SuperSduiStudio() {
           version: res.version,
           sections: res.sections as SduiSection[],
         });
-        setHiddenIds(new Set());
+        // Visibility comes back from the document itself (each section carries `hidden`), not from a
+        // session-only set: a reload after publish keeps every hide the admin made.
+        setHiddenIds(
+          new Set((res.sections as SduiSection[]).filter((section) => section.hidden).map((section) => section.id)),
+        );
         setDirty(false);
         setPublishErrorMsg(null);
       } catch (cause) {
@@ -448,7 +471,7 @@ export default function SuperSduiStudio() {
    * wiped the live slides for a section the admin never touched, so the live widgets are kept.
    */
   const publishLayout = useCallback(
-    async (publishable: SduiSection[], scopeDistrict: string | undefined) => {
+    async (publishable: SduiSection[], scopeDistrict: string | undefined, idempotencyKey: string) => {
       const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
       if (!surface) throw new Error("This screen has no hero banner surface.");
       const live = await fetchSduiLiveLayout(
@@ -460,48 +483,47 @@ export default function SuperSduiStudio() {
       const hero = publishable.find(
         (section) => screenOf(section) === screen && kindOf(section) === "heroCarousel",
       );
-      if (!hero) {
-        console.warn("[sdui] no hero section authored for this screen — keeping the live carousel", {
-          screen,
-        });
+      if (hero && (hero.banners ?? []).length === 0) {
+        throw new Error(
+          `Hero "${hero.title || hero.id}" has no slides. Add at least one poster, or remove the hero section before publishing.`,
+        );
       }
       const drafts = (hero?.banners ?? []).flatMap((slide): BannerDraft[] => {
         const authored = slide.imageUrl?.trim();
-        if (!authored) return [];
+        if (!authored) {
+          throw new Error(
+            `Hero "${hero?.title || hero?.id || screen}" slide ${slide.id} has no image. Upload a poster or remove the slide.`,
+          );
+        }
         const resolved = resolveImage(authored);
         // `media.url` has to be an https CDN URL; an `r2:` key with no CDN base cannot publish.
         if (!resolved || !resolved.startsWith("https://")) {
-          console.warn("[sdui] hero slide skipped — no https poster", {
-            sectionId: hero?.id ?? "",
-            slideId: slide.id,
-            imageUrl: authored,
-          });
-          return [];
+          throw new Error(
+            `Hero "${hero?.title || hero?.id || screen}" slide ${slide.id}: "${authored}" does not resolve to an https poster. Upload the image and publish again.`,
+          );
         }
         return [{ imageUrl: resolved, startsAt: "", endsAt: "" }];
       });
-      // The layout schema caps a document at six widgets; extra slides stay in the feed sections.
-      const kept = drafts.slice(0, HERO_WIDGET_LIMIT);
-      if (drafts.length > kept.length) {
-        console.warn("[sdui] hero slides beyond the widget cap are not published", {
-          authored: drafts.length,
-          published: kept.length,
-        });
+      // The layout schema caps a document at six widgets. Refuse the publish rather than dropping the
+      // extra slides off the live carousel without telling anyone.
+      if (drafts.length > HERO_WIDGET_LIMIT) {
+        throw new Error(
+          `Hero "${hero?.title || hero?.id || screen}" has ${drafts.length} slides; the app carousel renders at most ${HERO_WIDGET_LIMIT}. Remove ${drafts.length - HERO_WIDGET_LIMIT}.`,
+        );
       }
+      const kept = drafts;
       // The hero document is the source of truth only when it carries slides. With none authored (a
       // legacy hero, or a section saved before any poster was uploaded) publishing an empty carousel
       // overwrote the live slides the app is serving — the reported `widgets: 0` publish. Keep the live
       // widgets; clearing the hero for real is the banner rail's job.
       const liveHeroWidgets = live.widgets.filter((widget) => widget.type === "HERO_PROMO_BANNER");
-      const widgets =
-        kept.length === 0 && liveHeroWidgets.length > 0
-          ? live.widgets
-          : bannerWidgets(surface, kept);
-      if (kept.length === 0 && liveHeroWidgets.length > 0) {
-        console.warn("[sdui] hero has no authored slides — keeping the live carousel", {
-          screen,
-          liveSlides: liveHeroWidgets.length,
-        });
+      const keepLive = kept.length === 0 && liveHeroWidgets.length > 0;
+      const widgets = keepLive ? live.widgets : bannerWidgets(surface, kept);
+      if (keepLive) {
+        // Not a silent skip: the admin is told the live carousel was left untouched and why.
+        toast.info(
+          `No hero slides authored for ${screen} — the live carousel (${liveHeroWidgets.length}) was kept.`,
+        );
       }
       const payload: SduiLayoutPayload = {
         schema_version: SDUI_SCHEMA_VERSION,
@@ -516,6 +538,7 @@ export default function SuperSduiStudio() {
         districtId: scopeDistrict ?? "",
         payload: check.data,
         note: kept.length > 0 ? "SDUI Studio: hero + header" : "SDUI Studio: header theme (hero cleared)",
+        idempotencyKey,
       });
     },
     [screen, theme],
@@ -568,14 +591,30 @@ export default function SuperSduiStudio() {
     publishing.current = true;
     setBusy(true);
     setPublishErrorMsg(null);
+    // One key for this click, sent on both writes: a retried submission is answered from the first
+    // write instead of publishing twice.
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       // Canonical URLs and no seed artwork: both planes (sections + widgets) must agree on the slides.
-      const publishable = canonicalHeroSections(sections.filter((section) => !hiddenIds.has(section.id)));
+      // Hidden sections ship with `hidden: true` instead of being dropped, so the visibility toggle
+      // survives the reload that follows a publish.
+      const canonical = canonicalHeroSections(
+        sections.map((section) => ({ ...section, hidden: hiddenIds.has(section.id) })),
+      );
+      if (canonical.errors.length > 0) {
+        // An invalid slide blocks the publish instead of disappearing from the live layout.
+        throw new Error(canonical.errors.join(" "));
+      }
+      const publishable = canonical.sections;
       let res: Awaited<ReturnType<typeof saveSduiHomeSections>>;
       try {
         res = await saveSduiHomeSections(publishable, {
           district: district || undefined,
           locale: "en",
+          idempotencyKey,
         });
         console.info("[sdui] PUT /admin/sdui/home", {
           district: district || "",
@@ -603,7 +642,7 @@ export default function SuperSduiStudio() {
 
       let published: Awaited<ReturnType<typeof publishLayout>>;
       try {
-        published = await publishLayout(publishable, district || undefined);
+        published = await publishLayout(publishable, district || undefined, idempotencyKey);
         console.info("[sdui] POST /admin/sdui/layouts/publish", {
           district: district || "",
           versionId: published.id,
@@ -713,6 +752,11 @@ export default function SuperSduiStudio() {
         </Button>
 
         <div className="ml-auto flex items-center gap-2">
+          {themeError ? (
+            <p role="alert" className="max-w-md text-xs text-destructive">
+              {themeError}
+            </p>
+          ) : null}
           {publishErrorMsg ? (
             <p role="alert" className="max-w-md text-xs text-destructive">
               {publishErrorMsg}

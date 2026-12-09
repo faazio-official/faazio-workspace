@@ -262,7 +262,8 @@ func NewRouter(d Deps) http.Handler {
 		edgePurger = p
 	}
 	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).
-		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districtCodes{districts.NewRepo(d.Pool)}).Register(r)
+		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districtCodes{districts.NewRepo(d.Pool)}).
+		WithCache(d.Cache).Register(r)
 	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,

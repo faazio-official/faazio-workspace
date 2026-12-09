@@ -476,6 +476,28 @@ type SduiSection struct {
 	Chips       []SduiChip     `json:"chips,omitempty"`
 	Banners     []SduiBanner   `json:"banners,omitempty"`
 	Campaigns   []SduiCampaign `json:"campaigns,omitempty"`
+	// The fields below are authored in the Studio and round-trip through MongoDB untouched. They are
+	// display/scope metadata only: the compile pass reads Hidden and Order, never money.
+	//
+	// Vertical / Screen is the surface the section belongs to ("home" | "mart" | "food" | "pharma").
+	// Empty means the feed derives it from the id prefix, exactly as before.
+	Vertical string `json:"vertical,omitempty"`
+	Screen   string `json:"screen,omitempty"`
+	// Hidden keeps a section in the document while removing it from every compiled feed, so the
+	// Studio's visibility toggle survives publish + reload instead of deleting the row.
+	Hidden bool `json:"hidden,omitempty"`
+	// CategoryID / SubCategoryID are the taxonomy ids the Studio assigned the rail to.
+	CategoryID    string `json:"categoryId,omitempty"`
+	SubCategoryID string `json:"subCategoryId,omitempty"`
+	// RailImageURL / IconURL are display assets for the rail header.
+	RailImageURL string `json:"railImageUrl,omitempty"`
+	IconURL      string `json:"iconUrl,omitempty"`
+	// Items is the ordered id list a generic/Studio preset renders, and Order is the rail's position
+	// in its screen when the Studio pins it.
+	Items []string `json:"items,omitempty"`
+	Order int      `json:"order,omitempty"`
+	// Metadata carries any further Studio-authored display knobs verbatim.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // SduiCampaign is one editorial vendor campaign carried by a Home section (ID-only refs to a

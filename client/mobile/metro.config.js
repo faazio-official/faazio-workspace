@@ -19,7 +19,11 @@ const config = {
   },
 
   resolver: {
-    assetExts: defaultConfig.resolver.assetExts.filter((ext) => ext !== 'svg'),
+    assetExts: [
+      ...defaultConfig.resolver.assetExts.filter((ext) => ext !== 'svg'),
+      // Bundled on-device face model (fast-tflite loads it via require()).
+      'tflite',
+    ],
     sourceExts: [...defaultConfig.resolver.sourceExts, 'svg'],
     // The @data source tree lives outside the project root; resolve its bare
     // imports (and app imports) from client/mobile/node_modules.

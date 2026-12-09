@@ -343,6 +343,17 @@ export const sduiSectionSchema = z.object({
   chips: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
   banners: z.array(z.record(z.string(), z.unknown())).max(8).optional(),
   campaigns: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+  // Surface + display fields the Studio authors and the gateway now persists verbatim.
+  vertical: z.enum(["home", "mart", "food", "pharma"]).optional(),
+  screen: z.enum(["home", "mart", "food", "pharma"]).optional(),
+  hidden: z.boolean().optional(),
+  categoryId: z.string().max(64).optional(),
+  subCategoryId: z.string().max(64).optional(),
+  railImageUrl: z.string().max(512).optional(),
+  iconUrl: z.string().max(512).optional(),
+  items: z.array(ref).max(100).optional(),
+  order: z.number().int().min(0).max(999).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type SduiSectionDraft = z.infer<typeof sduiSectionSchema>;

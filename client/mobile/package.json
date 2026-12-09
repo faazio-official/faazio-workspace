@@ -60,6 +60,7 @@
     "react": "19.2.3",
     "react-native": "0.86.3",
     "react-native-callkeep": "^4.6.1",
+    "react-native-fast-tflite": "^2.0.0",
     "react-native-gesture-handler": "~2.32.0",
     "react-native-image-picker": "^8.3.0",
     "react-native-keychain": "^10.0.0",
@@ -70,8 +71,10 @@
     "react-native-sound": "^0.13.0",
     "react-native-svg": "15.15.4",
     "react-native-vision-camera": "^4.7.3",
+    "react-native-vision-camera-face-detector": "^1.10.2",
     "react-native-webview": "^14.0.1",
     "react-native-worklets": "0.10.1",
+    "react-native-worklets-core": "^1.6.3",
     "zustand": "^4.5.2"
   },
   "devDependencies": {

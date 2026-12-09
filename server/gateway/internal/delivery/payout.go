@@ -13,6 +13,12 @@ type PayoutSettings struct {
 	NightSurgePaisa    int64   `json:"nightSurgePaisa"`
 	WeatherSurgePaisa  int64   `json:"weatherSurgePaisa"`
 	FestivalSurgePaisa int64   `json:"festivalSurgePaisa"`
+	// Hourly slot booking (0204): capacity per hour, the advertised hourly payout band, and which
+	// hours count as PEAK demand. Admin-editable rate card, never a client constant.
+	SlotCapacity       int     `json:"slotCapacity"`
+	SlotHourlyMinPaisa int64   `json:"slotHourlyMinPaisa"`
+	SlotHourlyMaxPaisa int64   `json:"slotHourlyMaxPaisa"`
+	SlotPeakHours      []int16 `json:"slotPeakHours"`
 }
 
 // DefaultPayoutSettings is the fallback rate card (₹30 for the first 3 km, ₹7/km after, +₹20 night).
@@ -20,7 +26,28 @@ func DefaultPayoutSettings() PayoutSettings {
 	return PayoutSettings{
 		BaseRatePaisa: 3000, BaseDistanceKm: 3, PerExtraKmPaisa: 700,
 		NightSurgePaisa: 2000, WeatherSurgePaisa: 2500, FestivalSurgePaisa: 1500,
+		SlotCapacity: 20, SlotHourlyMinPaisa: 8000, SlotHourlyMaxPaisa: 13000,
+		SlotPeakHours: []int16{11, 12, 13, 18, 19, 20, 21},
 	}
+}
+
+// withSlotDefaults fills the hourly-slot rate-card fields when an older portal client PUTs a payload
+// that predates them, so a settings save can never zero out capacity or the payout band.
+func (s PayoutSettings) withSlotDefaults() PayoutSettings {
+	d := DefaultPayoutSettings()
+	if s.SlotCapacity <= 0 {
+		s.SlotCapacity = d.SlotCapacity
+	}
+	if s.SlotHourlyMinPaisa <= 0 {
+		s.SlotHourlyMinPaisa = d.SlotHourlyMinPaisa
+	}
+	if s.SlotHourlyMaxPaisa < s.SlotHourlyMinPaisa {
+		s.SlotHourlyMaxPaisa = d.SlotHourlyMaxPaisa
+	}
+	if len(s.SlotPeakHours) == 0 {
+		s.SlotPeakHours = d.SlotPeakHours
+	}
+	return s
 }
 
 // RiderPayout is one delivery.delivery_payouts row / calculation result (paisa on the wire).

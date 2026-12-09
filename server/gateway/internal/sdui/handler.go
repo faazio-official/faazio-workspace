@@ -36,6 +36,7 @@ type Handler struct {
 	edge          EdgePurger
 	districts     DistrictLister
 	publicBaseURL string
+	cache         *cache.Cache
 }
 
 // NewHandler builds the sdui handler.
@@ -53,6 +54,13 @@ func (h *Handler) WithSigner(s *r2.Signer) *Handler {
 func (h *Handler) WithEdge(purger EdgePurger, publicBaseURL string) *Handler {
 	h.edge = purger
 	h.publicBaseURL = publicBaseURL
+	return h
+}
+
+// WithCache lets the admin writes deduplicate on X-Idempotency-Key so a duplicate submission of the
+// same click cannot bump the layout version twice.
+func (h *Handler) WithCache(c *cache.Cache) *Handler {
+	h.cache = c
 	return h
 }
 
@@ -420,12 +428,29 @@ func (h *Handler) adminPutHome(w http.ResponseWriter, r *http.Request) {
 		locale = "en"
 	}
 	district := adminDistrict(r, req.DistrictID)
+	// One click, one write: a duplicate submission of the same click (double click, proxy retry) finds
+	// the key already claimed and gets the stored document back instead of bumping the version again.
+	idem := strings.TrimSpace(r.Header.Get(IdempotencyHeader))
+	scope := "home:" + district
+	if !claimIdempotency(r.Context(), h.cache, scope, idem) {
+		h.writeLayout(w, r, locale, district)
+		return
+	}
 	version, err := h.service.SaveHomeFor(r.Context(), district, req.Sections)
 	if err != nil {
+		releaseIdempotency(r.Context(), h.cache, scope, idem)
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not publish home layout")
 		return
 	}
-	sections, _, err := h.service.LayoutFor(r.Context(), district)
+	h.logFor(r, version, district)
+	h.purgeFeedEdge(r.Context(), district)
+	h.writeLayout(w, r, locale, district)
+}
+
+// writeLayout returns the document the gateway now holds for one scope. The save and the duplicate
+// replay both answer with it, so the portal never has to guess which path it got.
+func (h *Handler) writeLayout(w http.ResponseWriter, r *http.Request, locale, district string) {
+	sections, version, err := h.service.LayoutFor(r.Context(), district)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout saved but could not be read back")
 		return
@@ -433,8 +458,6 @@ func (h *Handler) adminPutHome(w http.ResponseWriter, r *http.Request) {
 	if sections == nil {
 		sections = []contracts.SduiSection{}
 	}
-	h.logFor(r, version, district)
-	h.purgeFeedEdge(r.Context(), district)
 	httpx.JSON(w, http.StatusOK, layoutResponse{
 		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
 	})

@@ -57,6 +57,8 @@ type payoutSummaryResponse struct {
 	// CodCollectedPaisa is the cash the rider took at the door and still holds for the hub — tracked
 	// beside the earnings totals so a rider never mistakes collected cash for their own payout.
 	CodCollectedPaisa int64 `json:"codCollectedPaisa"`
+	// TipsPaisa is the lifetime customer tip total, shown beside Delivery Fees.
+	TipsPaisa int64 `json:"tipsPaisa"`
 }
 
 // riderPayoutSummary returns the rider's lifetime pending/paid totals for the KPI strip, so the
@@ -73,10 +75,16 @@ func (h *Handler) riderPayoutSummary(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	tips, err := h.repo.TipsCollected(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, payoutSummaryResponse{
 		PendingPaisa:      pending,
 		PaidPaisa:         paid,
 		CodCollectedPaisa: cod,
+		TipsPaisa:         tips,
 	})
 }
 

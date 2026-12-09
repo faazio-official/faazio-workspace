@@ -86,6 +86,13 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/delivery/payouts", h.riderPayouts)
 		g.Get("/delivery/payouts/summary", h.riderPayoutSummary)
 		g.Get("/delivery/payouts/{orderId}", h.riderPayout)
+		// On-device face gate (0203): status/register/verify over 192-float embeddings, never images.
+		g.Get("/delivery/face/status", h.faceStatus)
+		g.Post("/delivery/face/register", h.registerFace)
+		g.Post("/delivery/face/verify", h.verifyFace)
+		// Hourly slot booking over the next 3 IST days (0204).
+		g.Get("/delivery/slots", h.slotAvailability)
+		g.Post("/delivery/slots/book", h.bookSlots)
 		// Read-only live rate card for the rider earnings note (non-sensitive pence values).
 		g.Get("/delivery/rate-card", h.payoutSettings)
 		// Masked calling (0104): the server picks VOIP vs PSTN and owns the session state.

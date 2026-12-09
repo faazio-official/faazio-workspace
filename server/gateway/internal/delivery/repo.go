@@ -224,12 +224,12 @@ func (r *Repo) riderByID(ctx context.Context, q interface {
 		select rider_id, coalesce(user_id,''), phone, coalesce(email,''), full_name, state_code, hub_zone,
 		       address, city, pincode, emergency_contact, vehicle_type::text, max_capacity, status::text,
 		       is_available, current_load, rating, completed_orders, last_heartbeat_at, rejection_reason,
-		       created_at, shift_earnings_paisa, shift_reset_at
+		       created_at, shift_earnings_paisa, shift_reset_at, face_embedding is not null
 		  from delivery.delivery_boys where rider_id = $1`, riderID).
 		Scan(&x.RiderID, &x.UserID, &x.Phone, &x.Email, &x.FullName, &x.StateCode, &x.HubZone,
 			&x.Address, &x.City, &x.Pincode, &x.EmergencyContact, &x.VehicleType, &x.MaxCapacity,
 			&x.Status, &x.IsAvailable, &x.CurrentLoad, &x.Rating, &x.CompletedOrders, &last,
-			&x.RejectionReason, &created, &x.ShiftEarningsPaisa, &shiftReset)
+			&x.RejectionReason, &created, &x.ShiftEarningsPaisa, &shiftReset, &x.FaceRegistered)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Rider{}, ErrNotFound
 	}
@@ -1150,7 +1150,7 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		       assigned_at, accepted_at, expires_at, completed_at, created_at,
 		       dispatch_attempts, excluded_rider_ids,
 		       coalesce(payment_method,''), coalesce(payment_status,''), payment_required,
-		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,'')
+		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,''), tip_paisa
 		  from delivery.delivery_orders
 		 where order_id=$1 and ($2 = '' or rider_id=$2)`, orderID, riderID).
 		Scan(&o.OrderID, &o.CustomerOrderID, &o.StoreID, &o.RiderID, &o.Status, &o.RouteSequence,
@@ -1160,7 +1160,7 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 			&assigned, &accepted, &expires, &completed, &created,
 			&o.DispatchAttempts, &excluded,
 			&o.PaymentMethod, &o.PaymentStatus, &o.PaymentRequired, &o.PaymentReceived, &payReceived,
-			&rtoAt, &o.RTOReason)
+			&rtoAt, &o.RTOReason, &o.TipPaisa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrNotFound
 	}

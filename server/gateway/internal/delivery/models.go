@@ -162,7 +162,9 @@ type Rider struct {
 	// persisted; empty means no category was computed (rider endpoints).
 	CurrentCategory string `json:"currentCategory,omitempty"`
 	RejectionReason string `json:"rejectionReason,omitempty"`
-	CreatedAt       string `json:"createdAt"`
+	// FaceRegistered tells the app-open gate whether a reference embedding exists (0203).
+	FaceRegistered bool   `json:"faceRegistered"`
+	CreatedAt      string `json:"createdAt"`
 }
 
 // Document is one delivery_documents row. FileKey is a private R2 object key, never a URL.
@@ -253,6 +255,9 @@ type Order struct {
 	PaymentRequired   bool   `json:"paymentRequired"`
 	PaymentReceived   bool   `json:"paymentReceived"`
 	PaymentReceivedAt string `json:"paymentReceivedAt,omitempty"`
+	// TipPaisa is the customer tip attached at checkout (0204). 100% rider money, shown explicitly
+	// on the offer sheet, active/completed cards and the pocket breakdown.
+	TipPaisa int64 `json:"tipPaisa"`
 	// RTO is the Return-to-Origin marker (0194): set when the order was cancelled after pickup and
 	// the rider still has to hand the goods back at the store.
 	RTOAt     string `json:"rtoAt,omitempty"`

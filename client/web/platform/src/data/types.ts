@@ -870,6 +870,17 @@ export interface SduiSection {
   seeAllCategoryId?: string | undefined;
   /** District codes the section is restricted to; empty means every district. */
   districtIds?: string[] | undefined;
+  /** Persisted visibility: the row stays in the document but leaves every compiled feed. */
+  hidden?: boolean | undefined;
+  vertical?: string | undefined;
+  screen?: string | undefined;
+  categoryId?: string | undefined;
+  subCategoryId?: string | undefined;
+  railImageUrl?: string | undefined;
+  iconUrl?: string | undefined;
+  items?: string[] | undefined;
+  order?: number | undefined;
+  metadata?: Record<string, unknown> | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: SduiChip[] | undefined;

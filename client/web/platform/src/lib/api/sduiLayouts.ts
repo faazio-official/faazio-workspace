@@ -85,14 +85,20 @@ export async function publishSduiLayout(input: {
   districtId: string;
   payload: SduiLayoutPayload;
   note: string;
+  /** Same value the section save carries: one click must not append two versions. */
+  idempotencyKey?: string | undefined;
 }): Promise<SduiLayoutVersion> {
-  return remote.post<SduiLayoutVersion>("/admin/sdui/layouts/publish", {
-    vertical: input.vertical,
-    screen: input.screen,
-    district_id: canonicalDistrict(input.districtId),
-    note: input.note,
-    payload: input.payload,
-  });
+  return remote.post<SduiLayoutVersion>(
+    "/admin/sdui/layouts/publish",
+    {
+      vertical: input.vertical,
+      screen: input.screen,
+      district_id: canonicalDistrict(input.districtId),
+      note: input.note,
+      payload: input.payload,
+    },
+    { idempotencyKey: input.idempotencyKey },
+  );
 }
 
 export async function rollbackSduiLayout(input: {
@@ -233,6 +239,17 @@ export interface SduiFeedSection {
   maxAds?: number | undefined;
   seeAllCategoryId?: string | undefined;
   districtIds?: string[] | undefined;
+  /** Persisted visibility: a hidden section stays in the document, out of every compiled feed. */
+  hidden?: boolean | undefined;
+  vertical?: string | undefined;
+  screen?: string | undefined;
+  categoryId?: string | undefined;
+  subCategoryId?: string | undefined;
+  railImageUrl?: string | undefined;
+  iconUrl?: string | undefined;
+  items?: string[] | undefined;
+  order?: number | undefined;
+  metadata?: Record<string, unknown> | undefined;
   productIds: string[];
   storeIds?: string[] | undefined;
   chips?: {
@@ -285,7 +302,11 @@ export async function fetchSduiHomeSections(district?: string | undefined): Prom
 /** Publishes the section plane for one scope (empty district = global) and returns the new version. */
 export async function saveSduiHomeSections(
   sections: SduiFeedSection[],
-  opts: { district?: string | undefined; locale?: string | undefined } = {},
+  opts: {
+    district?: string | undefined;
+    locale?: string | undefined;
+    idempotencyKey?: string | undefined;
+  } = {},
 ): Promise<SduiHomeSections> {
   const res = await remote.put<{
     layoutId: string;
@@ -296,7 +317,7 @@ export async function saveSduiHomeSections(
   }>(
     "/admin/sdui/home",
     { locale: opts.locale ?? "en", districtId: canonicalDistrict(opts.district), sections },
-    { query: homeQuery(opts.district), cache: "no-store" },
+    { query: homeQuery(opts.district), cache: "no-store", idempotencyKey: opts.idempotencyKey },
   );
   return { ...res, sections: res.sections ?? [] };
 }

@@ -30,6 +30,11 @@ interface RequestOptions {
   allow404?: boolean;
   /** Forwarded to fetch: "no-store" for an admin read that must never be served from the HTTP cache. */
   cache?: RequestCache;
+  /**
+   * Sent as X-Idempotency-Key so the gateway can drop a duplicate submission of the same click.
+   * Both writes of one publish carry the same value; a later, separate publish generates a new one.
+   */
+  idempotencyKey?: string | undefined;
 }
 
 /**
@@ -79,6 +84,7 @@ function url(path: string, query?: RequestOptions["query"]): string {
 async function attempt(path: string, options: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.idempotencyKey) headers["X-Idempotency-Key"] = options.idempotencyKey;
 
   const init: RequestInit = { method: options.method ?? "GET", headers };
   if (options.cache) init.cache = options.cache;

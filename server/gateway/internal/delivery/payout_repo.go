@@ -33,10 +33,12 @@ func readPayoutSettings(ctx context.Context, q payoutQuerier) (PayoutSettings, e
 	var s PayoutSettings
 	err := q.QueryRow(ctx, `
 		select base_rate_paisa, base_distance_km::float8, per_extra_km_paisa,
-		       night_surge_paisa, weather_surge_paisa, festival_surge_paisa
+		       night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
+		       slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours
 		  from delivery.payout_settings where id = 1`).
 		Scan(&s.BaseRatePaisa, &s.BaseDistanceKm, &s.PerExtraKmPaisa,
-			&s.NightSurgePaisa, &s.WeatherSurgePaisa, &s.FestivalSurgePaisa)
+			&s.NightSurgePaisa, &s.WeatherSurgePaisa, &s.FestivalSurgePaisa,
+			&s.SlotCapacity, &s.SlotHourlyMinPaisa, &s.SlotHourlyMaxPaisa, &s.SlotPeakHours)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DefaultPayoutSettings(), nil
@@ -309,7 +311,21 @@ func (r *Repo) PayoutsByRider(ctx context.Context, riderID string, limit int) ([
 	return out, rows.Err()
 }
 
-// PayoutSummary returns the rider's lifetime pending/paid totals across every payout row (not just
+// TipsCollected is the lifetime customer tip total on this rider's orders. It is not part of the
+// payout ledger total (the payout engine pays distance + surge); the pocket screen shows tips as its
+// own line so a tip is never hidden inside delivery fees.
+func (r *Repo) TipsCollected(ctx context.Context, riderID string) (int64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	var total int64
+	err := r.pool.QueryRow(ctx,
+		`select coalesce(sum(tip_paisa), 0) from delivery.delivery_orders where rider_id=$1`,
+		riderID).Scan(&total)
+	return total, err
+}
+
+
 // the rows in a limited list page). A legacy PAID row with no recorded paid_amount counts as settled.
 func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa, paidPaisa, codCollectedPaisa int64, err error) {
 	if err := r.ready(); err != nil {
@@ -341,11 +357,13 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 	if err := r.ready(); err != nil {
 		return err
 	}
+	s = s.withSlotDefaults()
 	_, err := r.pool.Exec(ctx, `
 		insert into delivery.payout_settings
 		  (id, base_rate_paisa, base_distance_km, per_extra_km_paisa,
-		   night_surge_paisa, weather_surge_paisa, festival_surge_paisa, updated_by)
-		values (1,$1,$2,$3,$4,$5,$6,$7)
+		   night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
+		   slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours, updated_by)
+		values (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		on conflict (id) do update
 		  set base_rate_paisa = excluded.base_rate_paisa,
 		      base_distance_km = excluded.base_distance_km,
@@ -353,10 +371,15 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 		      night_surge_paisa = excluded.night_surge_paisa,
 		      weather_surge_paisa = excluded.weather_surge_paisa,
 		      festival_surge_paisa = excluded.festival_surge_paisa,
+		      slot_capacity = excluded.slot_capacity,
+		      slot_hourly_min_paisa = excluded.slot_hourly_min_paisa,
+		      slot_hourly_max_paisa = excluded.slot_hourly_max_paisa,
+		      slot_peak_hours = excluded.slot_peak_hours,
 		      updated_by = excluded.updated_by,
 		      updated_at = now()`,
 		s.BaseRatePaisa, s.BaseDistanceKm, s.PerExtraKmPaisa,
-		s.NightSurgePaisa, s.WeatherSurgePaisa, s.FestivalSurgePaisa, actorID)
+		s.NightSurgePaisa, s.WeatherSurgePaisa, s.FestivalSurgePaisa,
+		s.SlotCapacity, s.SlotHourlyMinPaisa, s.SlotHourlyMaxPaisa, s.SlotPeakHours, actorID)
 	return err
 }
 

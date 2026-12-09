@@ -154,6 +154,16 @@ type Widget struct {
 	AllowSponsored   bool                  `json:"allowSponsored,omitempty"`
 	MaxAds           int                   `json:"maxAds,omitempty"`
 	SeeAllCategoryID string                `json:"seeAllCategoryId,omitempty"`
+	Vertical         string                `json:"vertical,omitempty"`
+	Screen           string                `json:"screen,omitempty"`
+	Hidden           bool                  `json:"hidden,omitempty"`
+	CategoryID       string                `json:"categoryId,omitempty"`
+	SubCategoryID    string                `json:"subCategoryId,omitempty"`
+	RailImageURL     string                `json:"railImageUrl,omitempty"`
+	IconURL          string                `json:"iconUrl,omitempty"`
+	Items            []string              `json:"items,omitempty"`
+	Order            int                   `json:"order,omitempty"`
+	Metadata         map[string]any        `json:"metadata,omitempty"`
 }
 
 // Payload is the stored/validated layout body (everything except server-injected envelope fields).

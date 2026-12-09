@@ -62,20 +62,18 @@ func KindOf(section contracts.SduiSection) string {
 }
 
 // NormalizeKinds returns the sections with every legacy row carrying its canonical kind. It is a
-// copy: the caller's slice (a cached layout document) is never mutated. An authored kind always wins;
-// a row that leaves it empty (every document written before the Studio had a kind field) is stamped
-// from LegacySectionKinds, and a row with an unknown kind id is re-stamped the same way so the wire
-// payload can never carry a kind the phone does not render. A row that is in neither table keeps its
-// stored value untouched — publish validation, not the read path, is where an unknown widget is a bug.
+// copy: the caller's slice (a cached layout document) is never mutated. Only a row that leaves Kind
+// empty — every document written before the Studio had a kind field — is stamped from
+// LegacySectionKinds. An authored kind always wins, even one this build does not render: rewriting a
+// Studio-saved kind on the read path would silently change what the editor wrote. Accepting or
+// rejecting that kind is publish validation's job (control.go Validate), not the read path's.
 func NormalizeKinds(sections []contracts.SduiSection) []contracts.SduiSection {
 	out := make([]contracts.SduiSection, len(sections))
 	for i, section := range sections {
-		if section.Kind != "" && sectionKinds[section.Kind] {
-			out[i] = section
-			continue
-		}
-		if legacy, ok := LegacySectionKinds[section.ID]; ok {
-			section.Kind = legacy
+		if section.Kind == "" {
+			if legacy, ok := LegacySectionKinds[section.ID]; ok {
+				section.Kind = legacy
+			}
 		}
 		out[i] = section
 	}

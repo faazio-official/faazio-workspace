@@ -112,16 +112,21 @@ func (s *Service) layoutSections(ctx context.Context, district string) ([]contra
 	}
 	src, ok := s.layouts.(contracts.DistrictLayoutSource)
 	if !ok {
+		// A wiring gap, not a DB answer: say so instead of pretending the district has no override.
+		slog.WarnContext(ctx, "sdui: layout source has no district support, serving the global document",
+			"district", district)
 		return s.layouts.Home(ctx)
 	}
 	sections, version, err := src.HomeFor(ctx, district)
 	if err == nil && len(sections) > 0 {
 		return sections, version, nil
 	}
+	// A real database failure is never converted into "the district has no override": it reaches the
+	// caller, which answers 503. Only the store's own not-found/reset answers fall through.
 	if err != nil && !errors.Is(err, contracts.ErrLayoutNotFound) {
 		return nil, 0, err
 	}
-	slog.WarnContext(ctx, "sdui: no district layout, serving the global document",
+	slog.WarnContext(ctx, "sdui: no district override, serving the global document",
 		"district", district, "err", err)
 	return s.layouts.Home(ctx)
 }
@@ -878,6 +883,11 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 	now := s.clock()
 	live := make([]contracts.SduiSection, 0, len(sections))
 	for _, section := range sections {
+		// Hidden sections stay in the document so the Studio's visibility toggle survives publish +
+		// reload; every compiled feed drops them here, so the phone never receives one.
+		if section.Hidden {
+			continue
+		}
 		if !SectionLive(section, district, now) {
 			continue
 		}
