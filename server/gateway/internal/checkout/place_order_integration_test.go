@@ -55,7 +55,10 @@ func callAPI(t *testing.T, h http.Handler, method, path, body string, headers ma
 	return rec
 }
 
-// pickInStockProduct returns a product with a store that is available and toggled In stock.
+// pickInStockProduct returns a product with a store that is available and toggled In stock, and opens
+// that store for the duration of the test. A seeded shop carries the 0155 default window
+// (09:00–21:00 IST), so a placement made outside those hours is refused with store_closed and the
+// test would fail on the wall clock instead of on the transaction it pins.
 func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID string) {
 	t.Helper()
 	err := pool.QueryRow(context.Background(), `
@@ -66,7 +69,31 @@ func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID st
 	if err != nil {
 		t.Skipf("no in-stock product with a store: %v", err)
 	}
+	openStoreForTest(t, pool, storeID)
 	return productID, storeID
+}
+
+// openStoreForTest widens one shop's selling window to the whole day and puts the original window back
+// afterwards, so the shared seeded row is left as it was found.
+func openStoreForTest(t *testing.T, pool *pgxpool.Pool, storeID string) {
+	t.Helper()
+	ctx := context.Background()
+	var open, close string
+	if err := pool.QueryRow(ctx, `
+		select coalesce(open_time,'09:00'), coalesce(close_time,'21:00')
+		  from directory.stores where id = $1`, storeID).Scan(&open, &close); err != nil {
+		t.Fatalf("read store window: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			`update directory.stores set open_time = $2, close_time = $3 where id = $1`, storeID, open, close)
+	})
+	if _, err := pool.Exec(ctx, `
+		update directory.stores
+		   set open_time = '00:00', close_time = '23:59', manual_closed = false, rush_until = null
+		 where id = $1`, storeID); err != nil {
+		t.Fatalf("open store for the order: %v", err)
+	}
 }
 
 // cleanupOrder reverses a placed order.
