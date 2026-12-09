@@ -21,7 +21,7 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { ms, vs } from '@/utils/responsive';
 import { DpAuthHero } from '../components/DpAuthHero';
 import type { DeliveryPartnerStackParamList } from '../navigation';
-import { resetToTab } from '../navigationRoutes';
+import { enterCockpitAfterAuth } from '@/delivery/face/faceGate';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'OtpVerify'>;
 
@@ -158,7 +158,8 @@ export function OtpVerifyScreen({ navigation, route }: Props) {
       try {
         const rider = await gateway.getDeliveryPartnerMe();
         setRider(rider);
-        if (rider.status === 'ACTIVE') resetToTab(navigation, 'Feed');
+        // Session resolved: verify the enrolled face before the cockpit opens.
+        if (rider.status === 'ACTIVE') await enterCockpitAfterAuth(navigation);
         else navigation.replace('SubmissionSuccess');
       } catch (err) {
         if (err instanceof GatewayHttpError && err.status === 404) {

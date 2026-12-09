@@ -26,8 +26,12 @@
   `apksigner verify` and pins the signer certificate's SHA-256 **per app** (table below), so a
   debug-signed APK or a cross-app keystore mix (e.g. customer key on a delivery APK) fails the build.
 - **Signature schemes:** release APKs are signed with **v2 (APK Signature Scheme) only** (plus v3),
-  which is correct for `minSdkVersion 24` (Android 7.0+). v1 (JAR) signing is intentionally omitted
+  which is correct for `minSdkVersion 26` (Android 8.0+). v1 (JAR) signing is intentionally omitted
   by both AGP and `apksigner` when minSdk ≥ 24 and is not required for install on Android 7.0+.
+- **minSdk is 26, not 24** — `android/build.gradle` pins `minSdkVersion = 26` because the rider face
+  gate uses `react-native-vision-camera-face-detector`, whose manifest declares minSdk 26. Raising it
+  was the alternative to `tools:overrideLibrary` (which installs on API 24–25 and can crash at
+  runtime). Android 7.0/7.1 devices are therefore no longer supported.
 
 ### Register the release cert (Firebase + Google Play + Maps keys)
 
@@ -245,7 +249,7 @@ is left empty.
   `-PreactNativeArchitectures`. 64-bit devices only; roughly halves native (C++) compile work
   and the `.so` payload vs the old 4-ABI universal build. Dispatch with `-f include-32bit=true`
   to also compile `armeabi-v7a` (universal APK for 32-bit sideload devices; those must still run
-  Android 7+ / minSdk 24).
+  Android 8.0+ / minSdk 26).
 - **AAB on demand** — the Play-bound `.aab` is built and attached only when the release is
   dispatched with `-f include-aab=true`; the default dispatch is APK-only.
 - **R8 minify + resource shrink ON** — passed as `-Pandroid.enableMinifyInReleaseBuilds=true`

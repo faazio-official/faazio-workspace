@@ -3,8 +3,6 @@ import {
   Alert,
   Animated,
   Easing,
-  Linking,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,9 +18,7 @@ import {
   ChevronRight,
   CircleHelp,
   Radio,
-  ShieldAlert,
   Wallet,
-  X,
   type LucideIcon,
 } from 'lucide-react-native';
 import AppText from '@/components/AppText';
@@ -93,40 +89,6 @@ function PulseDot({ color, size = 8 }: { color: string; size?: number }) {
   );
 }
 
-function SosModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalScrim}>
-        <View style={styles.modalCard}>
-          <View style={styles.modalHead}>
-            <View style={styles.sosIcon}>
-              <ShieldAlert size={ms(20)} color={COCKPIT.danger} strokeWidth={2.2} />
-            </View>
-            <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
-              <X size={ms(20)} color={COCKPIT.inkMuted} />
-            </Pressable>
-          </View>
-          <AppText style={styles.modalTitle}>Emergency assistance</AppText>
-          <AppText style={styles.modalBody}>
-            Stop somewhere safe. For an immediate emergency, call emergency services.
-          </AppText>
-          <Pressable
-            onPress={() => void Linking.openURL('tel:112').catch(() => undefined)}
-            style={styles.sosCall}
-            accessibilityRole="button"
-            accessibilityLabel="Call 112"
-          >
-            <AppText style={styles.sosCallText}>Call 112</AppText>
-          </Pressable>
-          <AppText style={styles.modalHint}>
-            This opens your phone dialler. It does not send a location or dispatch assistance.
-          </AppText>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
 /** Tier 1 utility panel + Tier 2 title bar. Sticky because it sits outside the screen scroll. */
 export function CockpitHeader({
   title,
@@ -142,7 +104,6 @@ export function CockpitHeader({
   const online = useDeliveryPartnerStore((s) => s.online);
   const unread = useDeliveryPartnerStore((s) => s.unread);
   const [busy, setBusy] = useState(false);
-  const [sos, setSos] = useState(false);
   const duty = useDutyClock(online);
 
   const toggle = useCallback(async () => {
@@ -186,9 +147,6 @@ export function CockpitHeader({
         </Pressable>
 
         <View style={styles.utilityRight}>
-          <Pressable onPress={() => setSos(true)} style={styles.sosButton} hitSlop={6} accessibilityLabel="SOS">
-            <ShieldAlert size={ms(17)} color={COCKPIT.warning} strokeWidth={2.2} />
-          </Pressable>
           <Pressable onPress={() => go('Notifications')} style={styles.iconButton} accessibilityLabel="Notifications">
             <Bell size={ms(18)} color={COCKPIT.ink} strokeWidth={1.9} />
             {unread > 0 ? (
@@ -222,8 +180,6 @@ export function CockpitHeader({
           </Pressable>
         ) : null}
       </View>
-
-      <SosModal visible={sos} onClose={() => setSos(false)} />
     </View>
   );
 }
@@ -360,16 +316,6 @@ const styles = StyleSheet.create({
   dutyClock: { ...CT_TYPE.micro, color: 'rgba(255,255,255,0.9)', ...NUMERAL },
   offDot: { width: ms(7), height: ms(7), borderRadius: ms(4), backgroundColor: COCKPIT.inkSubtle },
   utilityRight: { flexDirection: 'row', alignItems: 'center', gap: hs(6) },
-  sosButton: {
-    width: ms(34),
-    height: ms(34),
-    borderRadius: ms(17),
-    backgroundColor: COCKPIT.warningSoft,
-    borderWidth: 1,
-    borderColor: COCKPIT.warning,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   iconButton: {
     width: ms(34),
     height: ms(34),
@@ -424,30 +370,6 @@ const styles = StyleSheet.create({
     maxWidth: '58%',
   },
   zoneActionText: { ...CT_TYPE.label, color: COCKPIT.brand },
-
-  modalScrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'center', paddingHorizontal: hs(24) },
-  modalCard: { backgroundColor: COCKPIT.card, borderRadius: CT_RADIUS.xl, padding: hs(20) },
-  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sosIcon: {
-    width: ms(40),
-    height: ms(40),
-    borderRadius: ms(20),
-    backgroundColor: COCKPIT.dangerSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalTitle: { ...CT_TYPE.title, color: COCKPIT.ink, marginTop: vs(14) },
-  modalBody: { ...CT_TYPE.body, color: COCKPIT.inkMuted, marginTop: vs(6) },
-  sosCall: {
-    marginTop: vs(16),
-    height: ms(48),
-    borderRadius: CT_RADIUS.md,
-    backgroundColor: COCKPIT.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sosCallText: { ...CT_TYPE.strong, color: COCKPIT.onBrand },
-  modalHint: { ...CT_TYPE.caption, color: COCKPIT.inkSubtle, marginTop: vs(10) },
 
   tabShell: {
     backgroundColor: COCKPIT.card,

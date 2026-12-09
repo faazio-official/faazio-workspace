@@ -5,14 +5,17 @@
 `src/features/delivery-partner/DeliveryPartnerNavigator.tsx`
 **Routes:** `PhoneEntry`, `OtpVerify`, `Register`, `SubmissionSuccess`, `Main` (persistent rider
 cockpit shell), `OrderDetails` (single-order trip cockpit), `AcceptReject` (modal, opened by push/deep
-link or the incoming-offer sheet), `Route` (all carried orders at once), `ZoneMap` (dispatch-zone map),
+link or the incoming-offer sheet), `FaceGate` (on-device face enrol/check-in — see
+`verification/index.md`), `ShiftSlots` (three-day hourly slot booking — see `shifts/index.md`),
+`Route` (all carried orders at once), `ZoneMap` (dispatch-zone map),
 `PaymentQr` (collect-at-door QR), `Notifications`, `ActiveCall` (full-screen masked call),
 `EarningsDetail`, `EditProfile`, `Settings`, `Support`; the three tabs inside `Main` are `Feed` ·
 `Pocket` · `More`.
 **Navigation:** the authenticated rider area is a persistent `@react-navigation/bottom-tabs`
 navigator (`src/delivery/CockpitTabs.tsx`) hosted by the single `Main` stack screen. Its custom tab bar
-(`CockpitTabBar` in `src/delivery/Shell.tsx`) renders the two-tier header (duty toggle, SOS, alerts,
-help, avatar), the raised active-order HUD that links to `OrderDetails`, and three tab buttons; the
+(`CockpitTabBar` in `src/delivery/Shell.tsx`) renders the two-tier header (duty toggle, alerts,
+help, avatar — the SOS button was removed; riders use the support tile in `More`), the
+raised active-order HUD that links to `OrderDetails`, and three tab buttons; the
 incoming-offer sheet (`IncomingOfferHost`) is mounted once above the tabs, so an offer can land on any
 tab.
 **Auth:** Firebase phone OTP (shared with the customer app) + rider application status.
@@ -63,6 +66,8 @@ preserved; the bottom nav moved from a per-screen footer to a real tab navigator
 | Onboarding | Rider registration | `Register` | [rider-registration.md](./onboarding/rider-registration.md) |
 | Onboarding | Vehicle + documents | `Register` | [vehicle-documents.md](./onboarding/vehicle-documents.md) |
 | Onboarding | Application status | `SubmissionSuccess` | [submission-success.md](./onboarding/submission-success.md) |
+| Verification | Face gate (enrol on first sign-in, re-check every session and on offer accept) — **Partial**: preview builds verify a simulated embedding | `FaceGate` | [verification/index.md](./verification/index.md) |
+| Shifts | Hourly slot booking (three IST days) | `ShiftSlots` | [shifts/index.md](./shifts/index.md) |
 | Availability | Online/offline + heartbeat | `Dashboard` | [availability/index.md](./availability/index.md) · [go-online.md](./availability/go-online.md) |
 | Offers | Offer accept/reject | `AcceptReject`, `Dashboard` | [offers/index.md](./offers/index.md) · [delivery-offer.md](./offers/delivery-offer.md) |
 | Offers | Route sequencing | `Route` | [route-sequencing.md](./offers/route-sequencing.md) |

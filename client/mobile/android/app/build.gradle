@@ -84,23 +84,56 @@ if (releaseTask) {
  * another APK. The task name (CI builds `assembleDelivery*`/`assembleSeller*` explicitly) or
  * `APP_VARIANT`/`ENTRY_FILE` selects the entry.
  */
+// `deliveryPreview` is the mock-preview flavor: same screens, in-memory gateway, no hardware.
+// It is matched before `delivery` because its name contains it.
+def variantName = (System.getenv("APP_VARIANT") ?: "").toLowerCase().replace("-", "").replace("_", "")
+def previewTarget =
+    variantName == "deliverypreview" ||
+    gradle.startParameter.taskNames.any { it.toLowerCase().contains("deliverypreview") }
+def deliveryTarget =
+    variantName == "delivery" ||
+    (gradle.startParameter.taskNames.any { it.toLowerCase().contains("delivery") } && !previewTarget)
+def sellerTarget =
+    variantName == "seller" ||
+    gradle.startParameter.taskNames.any { it.toLowerCase().contains("seller") }
+
+// The React Native Gradle plugin feeds `System.getenv("ENTRY_FILE")` straight to Metro at bundle
+// time, where it outranks `entryFile` below. That is how a shell that happens to export
+// `ENTRY_FILE=index.delivery.preview.js` could ship the in-memory preview gateway inside a
+// production delivery or customer APK. Fail the configuration instead of guessing: the env var is
+// only accepted when it names the entry the requested task already implies.
 def requestedEntry = System.getenv("ENTRY_FILE")
-if (!requestedEntry) {
-    // `deliveryPreview` is the mock-preview flavor: same screens, in-memory gateway, no hardware.
-    // It is matched before `delivery` because its name contains it.
-    def variantName = (System.getenv("APP_VARIANT") ?: "").toLowerCase().replace("-", "").replace("_", "")
-    def previewBuild =
-        variantName == "deliverypreview" ||
-        gradle.startParameter.taskNames.any { it.toLowerCase().contains("deliverypreview") }
-    def deliveryBuild =
-        System.getenv("APP_VARIANT") == "delivery" ||
-        gradle.startParameter.taskNames.any { it.toLowerCase().contains("delivery") }
-    def sellerBuild =
-        System.getenv("APP_VARIANT") == "seller" ||
-        gradle.startParameter.taskNames.any { it.toLowerCase().contains("seller") }
-    requestedEntry = previewBuild
+if (requestedEntry) {
+    def envPreviewEntry = requestedEntry.contains("index.delivery.preview")
+    if (envPreviewEntry != previewTarget) {
+        throw new GradleException(
+            "[entry] ENTRY_FILE=$requestedEntry contradicts the requested build " +
+            "(previewTarget=$previewTarget). Unset ENTRY_FILE for delivery/customer/seller tasks, " +
+            "or build assembleDeliveryPreviewRelease for the preview entry.")
+    }
+    def envDeliveryEntry =
+        requestedEntry.contains("index.delivery.") && !envPreviewEntry
+    if (envDeliveryEntry && !deliveryTarget && !previewTarget) {
+        throw new GradleException(
+            "[entry] ENTRY_FILE=$requestedEntry asks for the rider entry but this task builds " +
+            "another product. Unset ENTRY_FILE and let the flavor select its entry.")
+    }
+    if (previewTarget && envDeliveryEntry) {
+        throw new GradleException(
+            "[entry] ENTRY_FILE=$requestedEntry asks for the live rider entry inside a preview " +
+            "build. Unset ENTRY_FILE or export index.delivery.preview.js.")
+    }
+} else {
+    requestedEntry = previewTarget
         ? "index.delivery.preview.js"
-        : deliveryBuild ? "index.delivery.js" : (sellerBuild ? "index.seller.js" : "index.js")
+        : deliveryTarget ? "index.delivery.js" : (sellerTarget ? "index.seller.js" : "index.js")
+}
+
+// Both rider products in one invocation would give both variants the same global entry above.
+if (previewTarget && deliveryTarget) {
+    throw new GradleException(
+        "[entry] Build the delivery and deliveryPreview flavors in separate invocations; " +
+        "one Gradle run cannot carry two entries.")
 }
 
 /**
@@ -133,6 +166,9 @@ react {
     /* Autolinking */
     autolinkLibrariesWithApp()
     entryFile = file("../../${requestedEntry}")
+    // Debug shells always load JS from Metro; every flavor's debug variant is listed so no debug
+    // APK ever embeds a stale bundle, and every release variant still runs createBundle*JsAndAssets.
+    debuggableVariants = ["customerDebug", "deliveryDebug", "deliveryPreviewDebug", "sellerDebug"]
 }
 
 def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBuilds') ?: 'true').toBoolean()

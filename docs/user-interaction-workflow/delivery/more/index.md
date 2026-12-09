@@ -58,8 +58,9 @@ without the rider losing their place. Auth/onboarding screens, the `AcceptReject
 2. Identity header: partner avatar with initials, name, rating and hub zone. Quick tiles: **My
    Profile** (`EditProfile`), **Floating Cash** (COD in hand sheet), **Order Issues** (`Support`) and
    **Inbox** (`Notifications`).
-3. **My Gigs / Shifts** — the rider's shift history with today's live totals; **Offers & Incentives**
-   — active incentive cards from the gateway.
+3. **My Gigs / Shifts** — the section header carries a **Book Hourly Slots** pill that pushes
+   `ShiftSlots` (see `../shifts/index.md`); below it, the rider's shift history with today's live
+   totals. **Offers & Incentives** — active incentive cards from the gateway.
 4. Rows: **Payment QR** (`PaymentQr`), **Refer & Earn**, **Support**, **Legal** (Terms / Privacy via
    `openTrustedUrl`), and **Logout** — which clears the session, availability and background location
    before returning to `PhoneEntry`.

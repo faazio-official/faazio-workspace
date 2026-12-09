@@ -15,7 +15,7 @@ import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, vs } from '@/utils/responsive';
 import { DpAuthHero } from '../components/DpAuthHero';
 import type { DeliveryPartnerStackParamList } from '../navigation';
-import { resetToTab } from '../navigationRoutes';
+import { enterCockpitAfterAuth } from '@/delivery/face/faceGate';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'PhoneEntry'>;
 
@@ -52,8 +52,9 @@ export function PhoneEntryScreen({ navigation }: Props) {
     try {
       const rider = await gateway.getDeliveryPartnerMe();
       setRider(rider);
-      // Resolve an existing session straight to its rider status (cold-start convenience).
-      if (rider.status === 'ACTIVE') resetToTab(navigation, 'Feed');
+      // Resolve an existing session straight to its rider status (cold-start convenience). An
+      // ACTIVE rider passes the face gate before the cockpit unlocks.
+      if (rider.status === 'ACTIVE') await enterCockpitAfterAuth(navigation);
       else navigation.replace('SubmissionSuccess');
     } catch (err) {
       if (err instanceof GatewayHttpError && err.status === 404) {

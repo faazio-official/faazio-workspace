@@ -9,8 +9,18 @@
  * pickup, and a delivered drop really credits the shift total.
  */
 import { Image } from 'react-native';
-import { gateway } from '@/services/api/GatewayClient';
-import type { DeliveryCall, DeliveryPartnerRider, DeliveryStopStatus } from '@/services/api/GatewayClient';
+import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
+import type {
+  DeliveryCall,
+  DeliveryFaceStatus,
+  DeliveryFaceVerification,
+  DeliveryPartnerRider,
+  DeliverySlotBooking,
+  DeliverySlotRef,
+  DeliverySlotView,
+  DeliveryStopStatus,
+} from '@/services/api/GatewayClient';
+import { readSimulationEmbedding } from '@/delivery/face/simulation';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { useAuthStore } from '@/state/authStore';
 import { useCallStore } from '@/state/callStore';
@@ -64,6 +74,67 @@ function emptyAuthUser() {
     name: 'Arjun Kumar',
     email: 'arjun.kumar.preview@example.com',
   };
+}
+
+/**
+ * On-device face gate, preview edition (0203). The enrolled vector really is stored and compared,
+ * so a register → match flow behaves like the server; only the threshold's verdict is local.
+ */
+const FACE_MATCH_THRESHOLD = 0.72; // mirrors `FaceMatchThreshold` in server/gateway/internal/delivery/face.go
+const previewFace: { vector: readonly number[] | null; lastVerifiedAt?: string } = {
+  vector: null,
+  lastVerifiedAt: undefined,
+};
+
+function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  const n = Math.min(a.length, b.length);
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < n; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / Math.sqrt(normA * normB);
+}
+
+/** Shift slots, preview edition (0204): three IST days, peak demand at lunch and dinner. */
+const PREVIEW_SLOT_HOURS = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+const PREVIEW_FULL_SLOTS = new Set(['0:13', '1:20']);
+const previewBookedHours = new Set<string>();
+
+function previewIstDate(daysAhead: number): string {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000 + daysAhead * 24 * 60 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+function previewSlotGrid(): DeliverySlotView[] {
+  const slots: DeliverySlotView[] = [];
+  for (let day = 0; day < 3; day += 1) {
+    const date = previewIstDate(day);
+    for (const hour of PREVIEW_SLOT_HOURS) {
+      const key = `${date}:${hour}`;
+      // Mirrors the `slot_peak_hours` default in 0204 ({11,12,13,18,19,20,21}).
+      const peak = hour >= 11 && hour <= 13 ? true : hour >= 18 && hour <= 21;
+      const status: DeliverySlotView['status'] = PREVIEW_FULL_SLOTS.has(`${day}:${hour}`)
+        ? 'FULL'
+        : previewBookedHours.has(key)
+          ? 'BOOKED'
+          : 'AVAILABLE';
+      slots.push({
+        date,
+        hour,
+        label: `${String(hour).padStart(2, '0')}:00–${String(hour + 1).padStart(2, '0')}:00`,
+        demand: peak ? 'PEAK' : 'STANDARD',
+        status,
+        payoutMinPaisa: peak ? 11000 : 8500,
+        payoutMaxPaisa: peak ? 16500 : 12500,
+      });
+    }
+  }
+  return slots;
 }
 
 /**
@@ -301,6 +372,57 @@ export function installPreviewGateway(): void {
     async fallbackDeliveryCall(): Promise<DeliveryCall> {
       assertPreviewOnline();
       return currentCall();
+    },
+
+    // ---------------------------------------------------------------- face gate / shift slots
+    async getDeliveryFaceStatus(): Promise<DeliveryFaceStatus> {
+      assertPreviewOnline();
+      return { registered: previewFace.vector !== null, lastVerifiedAt: previewFace.lastVerifiedAt };
+    },
+    async registerDeliveryFace(embedding: readonly number[]) {
+      assertPreviewOnline();
+      if (previewFace.vector) {
+        throw new GatewayHttpError(409, 'FACE_ALREADY_REGISTERED', 'A face is already enrolled on this account.');
+      }
+      previewFace.vector = embedding.slice();
+      return { registered: true, registeredAt: new Date().toISOString() };
+    },
+    async verifyDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceVerification> {
+      assertPreviewOnline();
+      if (!previewFace.vector) {
+        throw new GatewayHttpError(409, 'FACE_NOT_REGISTERED', 'Enrol your face before checking in.');
+      }
+      const similarity = cosineSimilarity(embedding, previewFace.vector);
+      // A sentinel carries no camera data; the preview reports the verdict it was asked for.
+      const simulated = readSimulationEmbedding(embedding) ?? readSimulationEmbedding(previewFace.vector);
+      const verified = simulated ? simulated === 'match' : similarity >= FACE_MATCH_THRESHOLD;
+      if (!verified) {
+        throw new GatewayHttpError(403, 'FACE_MISMATCH', 'This does not match the face enrolled on your account.');
+      }
+      previewFace.lastVerifiedAt = new Date().toISOString();
+      return {
+        verified: true,
+        similarity: Number((simulated ? 0.94 : similarity).toFixed(4)),
+        verifiedAt: previewFace.lastVerifiedAt,
+      };
+    },
+    async getDeliverySlotGrid() {
+      assertPreviewOnline();
+      return { slots: previewSlotGrid() };
+    },
+    async bookDeliverySlots(refs: DeliverySlotRef[]): Promise<DeliverySlotBooking> {
+      assertPreviewOnline();
+      const grid = previewSlotGrid();
+      const wanted = refs.map((ref) => ({ ref, slot: grid.find((s) => s.date === ref.date && s.hour === ref.hour) }));
+      if (wanted.some(({ slot }) => !slot || slot.status !== 'AVAILABLE')) {
+        throw new GatewayHttpError(409, 'SLOT_UNAVAILABLE', 'Some of those hours were taken while you were choosing.');
+      }
+      for (const ref of refs) previewBookedHours.add(`${ref.date}:${ref.hour}`);
+      for (const ref of refs) {
+        const index = grid.findIndex((s) => s.date === ref.date && s.hour === ref.hour);
+        if (index >= 0) grid[index] = { ...grid[index], status: 'BOOKED' };
+      }
+      return { booked: refs.length, slots: grid };
     },
 
     // ---------------------------------------------------------------- documents / telemetry

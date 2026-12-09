@@ -13,6 +13,7 @@ import { deliveryNavigationRef } from '@/features/delivery-partner/navigationRef
 import { formatKm, formatEta } from '@/features/delivery-partner/routeGeometry';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { isActiveOrder, isCod } from './stage';
+import { resolveFaceGateMode } from './face/faceGate';
 import { CountdownRing } from './components/CountdownRing';
 import { SwipeAction } from './components/SwipeAction';
 import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TYPE } from './theme/tokens';
@@ -135,7 +136,18 @@ export function IncomingOfferHost() {
       if (rows.length > 0) setOrders(rows);
       setHiddenId(offer.orderId);
       if (deliveryNavigationRef.isReady()) {
-        deliveryNavigationRef.navigate('OrderDetails', { orderId: offer.orderId });
+        // The trip stays locked behind the face gate: verify, then the trip opens. A rider with no
+        // enrolled embedding goes straight to registration instead of an unverifiable check.
+        const mode = (await resolveFaceGateMode()) ?? 'VERIFY';
+        deliveryNavigationRef.reset({
+          index: 0,
+          routes: [
+            {
+              name: 'FaceGate',
+              params: { mode, origin: 'ORDER_ACCEPT', orderId: offer.orderId },
+            },
+          ],
+        });
       }
     } catch (err) {
       const conflict =
@@ -199,6 +211,13 @@ export function IncomingOfferHost() {
                           {isCod(offer) ? 'COD' : 'PREPAID'}
                         </AppText>
                       </View>
+                      {(offer.tipPaisa ?? 0) > 0 ? (
+                        <View style={[styles.chip, styles.chipTip]}>
+                          <AppText style={[styles.chipText, styles.chipTipText]}>
+                            + {headlineRupees(offer.tipPaisa ?? 0)} Customer Tip
+                          </AppText>
+                        </View>
+                      ) : null}
                     </View>
                   </View>
                 </View>
@@ -292,6 +311,9 @@ const styles = StyleSheet.create({
   chipText: { ...CT_TYPE.micro },
   chipPrepaidText: { color: COCKPIT.successStrong },
   chipCodText: { color: '#92400E' },
+  // Customer tips are the rider's money in full — emerald, like every other tip surface.
+  chipTip: { backgroundColor: 'rgba(22,163,74,0.12)' },
+  chipTipText: { color: COCKPIT.success },
   tripBar: {
     flexDirection: 'row',
     alignItems: 'center',

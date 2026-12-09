@@ -19,6 +19,8 @@ import { EarningsDetailScreen } from './screens/EarningsDetailScreen';
 import { EditProfileScreen } from './screens/EditProfileScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SupportScreen } from './screens/SupportScreen';
+import { FaceGateScreen } from '@/delivery/face/FaceGateScreen';
+import { ShiftSlotsScreen } from '@/delivery/screens/ShiftSlotsScreen';
 import { type DeliveryPartnerStackParamList } from './navigation';
 
 const Stack = createNativeStackNavigator<DeliveryPartnerStackParamList>();
@@ -70,6 +72,15 @@ export function DeliveryPartnerNavigator() {
       <Stack.Screen name="EditProfile" component={EditProfileScreen} options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="Support" component={SupportScreen} options={{ animation: 'slide_from_right' }} />
+      {/* Face gate: enrollment before the first cockpit, verification on every session and after
+          an accepted offer. No gesture dismiss — the rider completes or retries the check. */}
+      <Stack.Screen
+        name="FaceGate"
+        component={FaceGateScreen}
+        options={{ animation: 'fade', gestureEnabled: false, contentStyle: { backgroundColor: '#F8F9FC' } }}
+      />
+      {/* Two-day hourly slot booking, reached from Feed and More in one tap. */}
+      <Stack.Screen name="ShiftSlots" component={ShiftSlotsScreen} options={{ animation: 'slide_from_right' }} />
     </Stack.Navigator>
   );
 }

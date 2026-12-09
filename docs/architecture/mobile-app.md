@@ -1135,6 +1135,12 @@ DeliveryPartnerNavigator (native stack, no customer screens)
 ├── Register     — KYC application: profile, live Aadhaar/selfie/PAN + motor DL/RC/insurance capture,
 │                  vehicle-capped capacity, bank details (private R2 uploads → POST /delivery/register)
 ├── SubmissionSuccess — applied / pending / verified / rejected / suspended state + rejection reason
+├── FaceGate     — on-device face enrol/check-in (`src/delivery/face/FaceGateScreen.tsx`): blink
+│                  liveness, MobileFaceNet 192-d embedding on the phone, POST register/verify; raised
+│                  after sign-in and on offer accept, fails open only on a network error
+├── ShiftSlots   — hourly shift booking (`src/delivery/screens/ShiftSlotsScreen.tsx`): three IST day
+│                  tabs, PEAK/STANDARD hourly cards with a payout range, multi-select, confirm footer
+│                  → POST /delivery/slots/book (`409` re-reads the grid)
 ├── AcceptReject — deep-link/push offer or a Dashboard offer card, as a modal: route-preview map,
 │                  prominent payout + distance header, 45 s countdown bar, store/customer context,
 │                  Accept / Decline kept visually separate (expiry = implicit reject) → Route; one
@@ -1142,7 +1148,8 @@ DeliveryPartnerNavigator (native stack, no customer screens)
 ├── Main         — the rider cockpit shell (`src/delivery/CockpitTabs.tsx`,
 │                  `@react-navigation/bottom-tabs`, custom `CockpitTabBar` in `src/delivery/Shell.tsx`)
 │   ├── Feed (Feed) — map-first cockpit: the two-tier `UtilityPanel` header (duty toggle ONLINE/OFFLINE
-│   │                  with live duty timer, SOS → tel:112, alerts bell, help, avatar), active hub zone,
+│   │                  with live duty timer, alerts bell, help, avatar — no SOS button; support is
+│   │                  the `More` tile), active hub zone,
 │   │                  live GPS warning when permission is revoked mid-shift. Upper ~40 % is a
 │   │                  `delivery/components/TripMap` outside the ScrollView; the lower sheet is
 │   │                  state-driven off `src/delivery/stage.ts` (Offline → today's totals + Go Online;

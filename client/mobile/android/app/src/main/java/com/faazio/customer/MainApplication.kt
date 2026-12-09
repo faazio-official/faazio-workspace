@@ -22,12 +22,17 @@ class MainApplication : Application(), ReactApplication {
           add(FaazioGeocoderPackage())
           add(IncomingCallPackage())
           add(SplashPackage())
-          if (BuildConfig.FLAVOR == "delivery") add(DeliveryTrackingPackage())
+          // The preview flavor is the rider app with an in-memory gateway: it needs the same
+          // background-tracking/call modules as the live rider build.
+          if (BuildConfig.FLAVOR == "delivery" || BuildConfig.FLAVOR == "deliveryPreview") {
+            add(DeliveryTrackingPackage())
+          }
         },
       // Debug shells load JS from Metro; release shells use the embedded bundle. Each partner
       // flavor points Metro at its own entry so customer code is never requested/bundled.
       jsMainModulePath = when (BuildConfig.FLAVOR) {
         "delivery" -> "index.delivery"
+        "deliveryPreview" -> "index.delivery.preview"
         "seller" -> "index.seller"
         else -> "index"
       },

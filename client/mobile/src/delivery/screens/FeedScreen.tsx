@@ -4,10 +4,12 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
+  CalendarClock,
   ChevronRight,
   MapPin,
   Navigation,
   Route as RouteIcon,
+  Sparkles,
   Star,
   Store,
   TrendingUp,
@@ -41,7 +43,40 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<DeliveryPartnerStackParamList>
 >;
 
-const DUTY_GOAL_SECONDS = 4 * 3600;
+const DAILY_DELIVERY_TARGET = 10;
+
+/** Bonus slabs by completed deliveries today (paisa). */
+const BONUS_SLABS = [
+  { at: 5, bonusPaisa: 4_000 },
+  { at: 10, bonusPaisa: 7_000 },
+] as const;
+
+export interface DeliveryProgress {
+  /** One entry per delivery in the target; `true` once that delivery is done. */
+  blocks: boolean[];
+  completed: number;
+  target: number;
+  /** Deliveries still needed for the next bonus slab (0 once every slab is earned). */
+  remaining: number;
+  /** Paisa unlocked by that next slab (0 when none is left). */
+  bonusPaisa: number;
+}
+
+/**
+ * Delivery-count progress for the active gig: segmented milestone blocks plus the next bonus
+ * unlock. Hourly duty time is not the reward unit — completed deliveries are.
+ */
+export function deliveryProgress(completed: number): DeliveryProgress {
+  const done = Math.max(0, Math.floor(completed));
+  const next = BONUS_SLABS.find((slab) => slab.at > done) ?? null;
+  return {
+    blocks: Array.from({ length: DAILY_DELIVERY_TARGET }, (_, i) => i < done),
+    completed: done,
+    target: DAILY_DELIVERY_TARGET,
+    remaining: next ? next.at - done : 0,
+    bonusPaisa: next ? next.bonusPaisa : 0,
+  };
+}
 
 function dayKey(iso: string | undefined): string {
   if (!iso) return '';
@@ -67,6 +102,7 @@ function ActiveOrderCard({ orderId }: { orderId: string }) {
   const drop = dropOf(order);
   const toStore = stage === 'assigned' || stage === 'at_store';
   const target = toStore ? store : drop;
+  const tipPaisa = order.tipPaisa ?? 0;
   return (
     <Pressable
       style={styles.orderCard}
@@ -95,6 +131,9 @@ function ActiveOrderCard({ orderId }: { orderId: string }) {
         <AppText style={styles.orderMeta}>
           {formatKm(order.totalDistanceMeters)} · {formatEta(order.estimatedDurationSeconds)} · Order {order.customerOrderId}
         </AppText>
+        {tipPaisa > 0 ? (
+          <AppText style={styles.orderTip}>Includes {headlineRupees(tipPaisa)} tip</AppText>
+        ) : null}
         <View style={styles.openCta}>
           <AppText style={styles.openCtaText}>{toStore ? 'Pick up' : 'Deliver'}</AppText>
           <ChevronRight size={ms(14)} color={COCKPIT.brand} strokeWidth={2.4} />
@@ -105,7 +144,7 @@ function ActiveOrderCard({ orderId }: { orderId: string }) {
   );
 }
 
-function HistoryRow({ payout }: { payout: RiderPayout }) {
+function HistoryRow({ payout, tipPaisa }: { payout: RiderPayout; tipPaisa: number }) {
   return (
     <Pressable
       style={styles.historyRow}
@@ -123,6 +162,9 @@ function HistoryRow({ payout }: { payout: RiderPayout }) {
         <AppText style={styles.historyMeta}>
           {payout.distanceKm.toFixed(1)} km · {payout.status === 'PAID' ? 'Settled' : 'Pending'}
         </AppText>
+        {tipPaisa > 0 ? (
+          <AppText style={styles.historyTip}>Includes {headlineRupees(tipPaisa)} tip</AppText>
+        ) : null}
       </View>
       <AppText style={styles.historyAmount}>{headlineRupees(payout.totalPaisa)}</AppText>
     </Pressable>
@@ -169,7 +211,7 @@ export function FeedScreen(_props: Props) {
     };
   }, [windowPayouts, rider]);
 
-  const progress = Math.min(1, kpis.onlineSeconds / DUTY_GOAL_SECONDS);
+  const progress = useMemo(() => deliveryProgress(kpis.deliveries), [kpis.deliveries]);
   const zone = rider ? [rider.hubZone, rider.city].filter(Boolean).join(' · ') : 'Your assigned zone';
 
   const refreshControl = (
@@ -184,23 +226,55 @@ export function FeedScreen(_props: Props) {
       }
       refreshControl={refreshControl}
     >
-      {/* Active gig login progress */}
+      {/* Active gig — delivery-count progress, not duty time */}
       <View style={styles.section}>
         <View style={styles.gigCard}>
           <View style={styles.gigHead}>
-            <AppText style={styles.gigTitle}>Active gig · login</AppText>
+            <AppText style={styles.gigTitle}>Active gig · today</AppText>
             <View style={styles.livePill}>
               <View style={[styles.liveDot, { backgroundColor: online ? COCKPIT.success : COCKPIT.inkSubtle }]} />
               <AppText style={styles.liveText}>{online ? 'IN PROGRESS' : 'PAUSED'}</AppText>
             </View>
           </View>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+
+          <View style={styles.gigCountRow}>
+            <AppText style={styles.gigCount}>{progress.completed}</AppText>
+            <AppText style={styles.gigCountTarget}>/ {progress.target} Deliveries</AppText>
           </View>
-          <View style={styles.gigFoot}>
-            <AppText style={styles.gigMeta}>{formatOnlineTime(kpis.onlineSeconds)} online</AppText>
-            <AppText style={styles.gigMeta}>Goal {formatOnlineTime(DUTY_GOAL_SECONDS)}</AppText>
+
+          <View style={styles.gigBlocks}>
+            {progress.blocks.map((done, index) => (
+              <View
+                key={index}
+                style={[
+                  styles.gigBlock,
+                  done ? styles.gigBlockDone : null,
+                  index > 0 && !done ? null : null,
+                ]}
+              />
+            ))}
           </View>
+
+          <View style={styles.gigBonus}>
+            <Sparkles size={ms(14)} color={COCKPIT.success} strokeWidth={2.2} />
+            <AppText style={styles.gigBonusText}>
+              {progress.remaining > 0
+                ? `Complete ${progress.remaining} more ${progress.remaining === 1 ? 'delivery' : 'deliveries'} for +${headlineRupees(progress.bonusPaisa)} bonus`
+                : 'Today’s bonus milestones are complete'}
+            </AppText>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Book hourly slots"
+            onPress={() =>
+              deliveryNavigationRef.isReady() && deliveryNavigationRef.navigate('ShiftSlots')
+            }
+            style={styles.gigBookCta}
+          >
+            <CalendarClock size={ms(15)} color={COCKPIT.onBrand} strokeWidth={2.2} />
+            <AppText style={styles.gigBookCtaText}>Book Hourly Slots</AppText>
+          </Pressable>
         </View>
       </View>
 
@@ -324,7 +398,11 @@ export function FeedScreen(_props: Props) {
         ) : payouts.length > 0 ? (
           <View style={styles.historyCard}>
             {payouts.slice(0, 12).map((p) => (
-              <HistoryRow key={p.payoutId ?? p.orderId} payout={p} />
+              <HistoryRow
+                key={p.payoutId ?? p.orderId}
+                payout={p}
+                tipPaisa={orders.find((o) => o.orderId === p.orderId)?.tipPaisa ?? 0}
+              />
             ))}
           </View>
         ) : (
@@ -359,10 +437,34 @@ const styles = StyleSheet.create({
   livePill: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
   liveDot: { width: ms(6), height: ms(6), borderRadius: ms(3) },
   liveText: { ...CT_TYPE.micro, fontSize: ms(9), color: COCKPIT.inkMuted },
-  progressTrack: { height: ms(6), borderRadius: ms(3), backgroundColor: COCKPIT.canvas, marginTop: vs(12), overflow: 'hidden' },
-  progressFill: { height: ms(6), borderRadius: ms(3), backgroundColor: COCKPIT.brand },
-  gigFoot: { flexDirection: 'row', justifyContent: 'space-between', marginTop: vs(8) },
-  gigMeta: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
+  gigCountRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6), marginTop: vs(12) },
+  gigCount: { ...CT_TYPE.hero, fontSize: ms(28), color: COCKPIT.ink },
+  gigCountTarget: { ...CT_TYPE.strong, color: COCKPIT.inkMuted },
+  gigBlocks: { flexDirection: 'row', gap: hs(4), marginTop: vs(10) },
+  gigBlock: { flex: 1, height: ms(8), borderRadius: ms(3), backgroundColor: COCKPIT.canvas },
+  gigBlockDone: { backgroundColor: COCKPIT.success },
+  gigBonus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(6),
+    backgroundColor: COCKPIT.successSoft,
+    borderRadius: CT_RADIUS.md,
+    paddingHorizontal: hs(10),
+    paddingVertical: vs(8),
+    marginTop: vs(10),
+  },
+  gigBonusText: { ...CT_TYPE.micro, color: COCKPIT.successStrong, flex: 1, lineHeight: ms(15) },
+  gigBookCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: hs(6),
+    backgroundColor: COCKPIT.brand,
+    borderRadius: CT_RADIUS.md,
+    paddingVertical: vs(11),
+    marginTop: vs(10),
+  },
+  gigBookCtaText: { ...CT_TYPE.label, color: COCKPIT.onBrand },
 
   kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: hs(10) },
   kpi: {
@@ -429,6 +531,9 @@ const styles = StyleSheet.create({
   historyBody: { flex: 1, minWidth: 0 },
   historyTitle: { ...CT_TYPE.label, color: COCKPIT.ink },
   historyMeta: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, marginTop: vs(2) },
+  // Customer tips are shown wherever money is shown: offer, active trip, history, Pocket.
+  orderTip: { ...CT_TYPE.micro, color: COCKPIT.successStrong, fontWeight: '700', marginTop: vs(2) },
+  historyTip: { ...CT_TYPE.micro, color: COCKPIT.successStrong, fontWeight: '600', marginTop: vs(1) },
   historyAmount: { ...CT_TYPE.strong, color: COCKPIT.ink },
 
   empty: { alignItems: 'center', backgroundColor: COCKPIT.card, borderRadius: CT_RADIUS.lg, borderWidth: 1, borderColor: COCKPIT.border, paddingVertical: vs(26), paddingHorizontal: hs(20) },

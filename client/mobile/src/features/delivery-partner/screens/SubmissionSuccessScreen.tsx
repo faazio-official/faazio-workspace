@@ -20,7 +20,7 @@ import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, vs } from '@/utils/responsive';
 import { formatNumber } from '../format';
 import type { DeliveryPartnerStackParamList } from '../navigation';
-import { resetToTab } from '../navigationRoutes';
+import { enterCockpitAfterAuth } from '@/delivery/face/faceGate';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'SubmissionSuccess'>;
 
@@ -48,7 +48,8 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
     try {
       const next = await gateway.getDeliveryPartnerMe();
       setRider(next);
-      if (next.status === 'ACTIVE') resetToTab(navigation, 'Feed');
+      // A newly ACTIVE rider enrolls/verifies at the gate before the cockpit opens.
+      if (next.status === 'ACTIVE') await enterCockpitAfterAuth(navigation);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not refresh your application.');
     } finally {
@@ -96,7 +97,7 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
       ) : null}
 
       {rider?.status === 'ACTIVE' ? (
-        <DPButton label="Open home" onPress={() => resetToTab(navigation, 'Feed')} />
+        <DPButton label="Open home" onPress={() => void enterCockpitAfterAuth(navigation)} />
       ) : null}
       {rider?.status === 'REJECTED' ? (
         <DPButton label="Correct & re-apply" onPress={() => navigation.replace('Register')} />

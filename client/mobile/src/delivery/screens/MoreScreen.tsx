@@ -204,7 +204,15 @@ export function MoreScreen(_props: Props) {
       <View style={styles.section}>
         <View style={styles.sectionHead}>
           <AppText style={styles.sectionTitle}>My Gigs / Shifts</AppText>
-          <CalendarDays size={ms(16)} color={COCKPIT.inkSubtle} strokeWidth={2} />
+          <Pressable
+            onPress={() => go('ShiftSlots')}
+            style={styles.slotCta}
+            accessibilityRole="button"
+            accessibilityLabel="Book hourly slots"
+          >
+            <CalendarDays size={ms(13)} color={COCKPIT.onBrand} strokeWidth={2.2} />
+            <AppText style={styles.slotCtaText}>Book Hourly Slots</AppText>
+          </Pressable>
         </View>
         {gigDays.length > 0 ? (
           <View style={styles.card}>
@@ -413,6 +421,16 @@ const styles = StyleSheet.create({
   section: { paddingHorizontal: hs(16), marginTop: vs(16) },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: vs(10) },
   sectionTitle: { ...CT_TYPE.strong, color: COCKPIT.ink },
+  slotCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(5),
+    paddingHorizontal: hs(10),
+    paddingVertical: vs(6),
+    borderRadius: CT_RADIUS.pill,
+    backgroundColor: COCKPIT.brand,
+  },
+  slotCtaText: { ...CT_TYPE.micro, color: COCKPIT.onBrand },
 
   profileCard: { flexDirection: 'row', gap: hs(12), backgroundColor: COCKPIT.card, borderRadius: CT_RADIUS.lg, borderWidth: 1, borderColor: COCKPIT.border, padding: hs(16), ...CT_SHADOW.card },
   avatarBig: { width: ms(54), height: ms(54), borderRadius: ms(27), backgroundColor: COCKPIT.brand, alignItems: 'center', justifyContent: 'center' },

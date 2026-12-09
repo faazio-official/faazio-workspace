@@ -228,7 +228,7 @@ export function PocketScreen(_props: Props) {
               <Gift size={ms(16)} color={COCKPIT.success} strokeWidth={2.2} />
             </View>
             <View style={styles.moneyBody}>
-              <AppText style={styles.moneyLabel}>Tips</AppText>
+              <AppText style={styles.moneyLabel}>Customer Tips</AppText>
               <AppText style={styles.moneyHint}>Paid in full to you</AppText>
             </View>
             <AppText style={styles.moneyValue}>{tips === null ? '—' : headlineRupees(tips)}</AppText>

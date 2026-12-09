@@ -1,5 +1,11 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
+/** `REGISTER` enrolls the rider's face; `VERIFY` re-checks it. */
+export type FaceGateMode = 'REGISTER' | 'VERIFY';
+
+/** Which authenticated entry raised the gate. */
+export type FaceGateOrigin = 'LOGIN' | 'ORDER_ACCEPT';
+
 /**
  * The three persistent bottom-tab destinations of the rider cockpit. Route names are the tab
  * keys, so the shared cockpit tab bar (`CockpitTabBar`) and the navigator stay in lockstep.
@@ -23,6 +29,19 @@ export type DeliveryPartnerStackParamList = {
   OrderDetails: { orderId: string };
   /** The full earnings ledger with the rate card (opened from Pocket). */
   Payouts: undefined;
+  /**
+   * The face gate. `REGISTER` enrolls the first reference embedding and blocks the cockpit until it
+   * succeeds; `VERIFY` re-checks the enrolled rider on every session and after accepting an offer.
+   */
+  FaceGate: {
+    mode: FaceGateMode;
+    /** Set when the gate was raised by accepting this offer: verifying opens its trip. */
+    orderId?: string;
+    /** LOGIN resets the stack into the cockpit; ORDER_ACCEPT opens the accepted trip. */
+    origin: FaceGateOrigin;
+  };
+  /** Two-day hourly slot booking (`GET/POST /delivery/slots`). */
+  ShiftSlots: undefined;
   /** Every carried order at once (legacy multi-order route surface). */
   Route: undefined;
   /** Dispatch zone map trigger from the header. */
