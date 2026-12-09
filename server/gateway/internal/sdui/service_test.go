@@ -180,14 +180,15 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 		&fakeLayouts{sections: []contracts.SduiSection{
 			{ID: "martHero", Title: "Highlights"},
 			{ID: "adBanner", Title: "Offers"},
-			{ID: "martDeals", Title: "Deals", FillMode: "auto", Sort: "discount", ProductIDs: []string{"md-1"}},
+			{ID: "martDeals", Title: "Deals", FillMode: "auto", Sort: "discount", ProductIDs: []string{"pin-only"}},
 			{ID: "mostRatedDining", Kind: "storeRail", Title: "Dining", StoreIDs: []string{"store-f1"}},
 			{ID: "martEssentials", Title: "Essentials", FillMode: "auto", ProductIDs: []string{"gr-p3"}},
 		}},
 		fakeProducts{
 			byID: map[string]contracts.Product{
-				"md-1":  {ID: "md-1", Name: "Milk", Price: 60},
-				"gr-p3": {ID: "gr-p3", Name: "Fresh Milk", Price: 75},
+				"md-1":     {ID: "md-1", Name: "Milk", Price: 60},
+				"gr-p3":    {ID: "gr-p3", Name: "Fresh Milk", Price: 75},
+				"pin-only": {ID: "pin-only", Name: "Pinned Demo", Price: 10},
 			},
 			// Deals of the Day draws the discounted pool; once it runs short the rail tops up with
 			// the newest approved rows (md-1 here), never the seeded pin.
@@ -215,9 +216,21 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 	if _, ok := byID["adBanner"]; ok {
 		t.Fatalf("adBanner leaked into the Mart feed")
 	}
-	// martDeals leads with the discounted row and never renders the seeded "md-1" pin.
-	if len(byID["martDeals"].Products) != 2 || byID["martDeals"].Products[0].ID != "sale-p1" {
-		t.Fatalf("martDeals products = %+v", byID["martDeals"].Products)
+	// martDeals is "Auto Discounted": it draws the discounted pool, tops up with the newest
+	// approved rows, and never renders its seeded pin.
+	dealRows := byID["martDeals"].Products
+	if len(dealRows) != 2 {
+		t.Fatalf("martDeals products = %+v, want the discounted + newest approved rows", dealRows)
+	}
+	seen := map[string]bool{}
+	for _, row := range dealRows {
+		if row.ID == "pin-only" {
+			t.Fatalf("pinned demo id leaked into the auto rail: %+v", dealRows)
+		}
+		seen[row.ID] = true
+	}
+	if !seen["sale-p1"] || !seen["md-1"] {
+		t.Fatalf("martDeals products = %+v, want sale-p1 and md-1", dealRows)
 	}
 	// martEssentials is pinned-off: the seeded "gr-p3" is replaced by the newest approved row.
 	if len(byID["martEssentials"].Products) != 1 || byID["martEssentials"].Products[0].ID != "md-1" {

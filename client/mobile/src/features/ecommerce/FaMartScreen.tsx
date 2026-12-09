@@ -11,7 +11,6 @@ import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import { useCartStore } from '@/state/store';
 import type { Product, StoreProfile } from '@data/types';
 import type { RootStackParamList } from '@/navigation/types';
-import type { SubAppId } from '@/state/uiStore';
 import { gateway } from '@/services/api/GatewayClient';
 import { requestQuickAdd } from '@/services/quickAdd';
 import { openCatalogTarget } from '@/services/adsTarget';
@@ -21,8 +20,6 @@ import { warmDeals } from '@/services/routePrefetch';
 import { useViewableTracking } from '@/hooks/useViewableTracking';
 import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
-import AudienceGridSection from '@/features/home/sections/AudienceGridSection';
-import NearbyOffersSection from '@/features/home/sections/NearbyOffersSection';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 
 import { dealToProduct } from '@data/mart/deals';
@@ -34,6 +31,7 @@ import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
 
 import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
+import MartProductGrid from './components/mart-home/MartProductGrid';
 import { VendorProfileView } from './components/vendor';
 
 interface FaMartScreenProps {
@@ -267,12 +265,6 @@ export function FaMartScreen({
     });
   }, []);
 
-  /** A sub-app a section's authored CTA names (Main Home sections carry the same targets). */
-  const launchSubApp = useCallback(
-    (app: SubAppId) => navigation.navigate('SubApp', { subAppId: app }),
-    [navigation],
-  );
-
   /** One published Mart section, drawn by the widget kind the admin authored. */
   const renderSection = (section: MartFeedSection): React.ReactNode => {
     if (section.hideWhenEmpty && section.deals.length === 0 && section.stores.length === 0) {
@@ -311,42 +303,33 @@ export function FaMartScreen({
           />
         );
       case 'geoRail':
+        // The gateway already filtered these rows to the section's `maxDistanceKm`, so the geo rail
+        // is the same product rail the authored copy describes.
         return (
-          <NearbyOffersSection
-            title={section.title}
-            subtitle={section.subtitle}
-            accent={section.accent}
-            preset={section.preset}
-            limit={section.limit}
-            seeAllLabel={section.seeAllLabel}
-            seeAllRoute={section.seeAllRoute}
-            products={section.deals.map(dealToProduct)}
-            onLaunchSubApp={launchSubApp}
-            onOpenDeals={() => handleSectionViewAll(section)}
-            onProductClick={onProductClick}
+          <DealsOfDayRail
+            title={section.title || 'Nearby Offers'}
+            deals={priced}
+            onDealPress={handleDealPress}
+            onViewAll={seeAll}
             quantityOf={quantityOf}
-            onAddToCart={handleAddProduct}
-            onUpdateQuantity={(id, delta) => void updateQuantity(id, delta)}
+            onAdd={handleDealAdd}
+            onIncrement={(id) => void updateQuantity(id, 1)}
+            onDecrement={(id) => void updateQuantity(id, -1)}
+            onItemView={handleDealView}
           />
         );
       case 'audienceGrid':
       case 'chipGrid':
         return (
-          <AudienceGridSection
+          <MartProductGrid
             title={section.title}
-            subtitle={section.subtitle}
-            accent={section.accent}
-            preset={section.preset}
-            limit={section.limit}
-            seeAllLabel={section.seeAllLabel}
-            seeAllRoute={section.seeAllRoute}
-            products={section.deals.map(dealToProduct)}
-            onLaunchSubApp={launchSubApp}
-            onOpenDeals={() => handleSectionViewAll(section)}
-            onProductClick={onProductClick}
+            deals={priced}
+            onViewAll={seeAll}
             quantityOf={quantityOf}
-            onAddToCart={handleAddProduct}
-            onUpdateQuantity={(id, delta) => void updateQuantity(id, delta)}
+            onDealPress={handleDealPress}
+            onAdd={handleDealAdd}
+            onIncrement={(id) => void updateQuantity(id, 1)}
+            onDecrement={(id) => void updateQuantity(id, -1)}
           />
         );
       case 'promoPair':
