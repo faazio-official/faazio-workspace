@@ -26,7 +26,7 @@ const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', w
     return (
       <TouchableOpacity style={[styles.railCard, { width: width || hs(256) }]} onPress={onPress} activeOpacity={0.9}>
         <View style={styles.coverWrap}>
-          <Image source={{ uri: store.coverImage }} style={styles.cover} />
+          <Image source={{ uri: store.coverImage || undefined }} style={styles.cover} />
         </View>
         <View style={styles.meta}>
           <AppText style={styles.railStoreName} numberOfLines={1}>{storeName}</AppText>
@@ -54,7 +54,7 @@ const StoreCardBase = memo(function StoreCardBase({ store, variant = 'vendor', w
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.9}>
       <View style={styles.vendorCoverWrap}>
-        <Image source={{ uri: store.coverImage }} style={styles.cover} />
+        <Image source={{ uri: store.coverImage || undefined }} style={styles.cover} />
         <View style={[styles.gradientOverlay, { backgroundColor: tokens.accent }]} />
         <View style={styles.emojiCircle}>
           <AppText style={{ fontSize: ms(20) }}>{store.emoji}</AppText>

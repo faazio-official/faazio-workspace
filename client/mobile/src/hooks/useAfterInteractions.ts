@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { InteractionManager } from 'react-native';
 
 /**
  * False for the first frame, true once the current navigation transition has settled.
@@ -15,12 +14,27 @@ export function useAfterInteractions(): boolean {
   useEffect(() => {
     if (settled) return;
     let cancelled = false;
-    const handle = InteractionManager.runAfterInteractions(() => {
+    // InteractionManager.runAfterInteractions is deprecated; requestIdleCallback answers on the
+    // same idle-after-navigation moment without registering a task on the interaction handles.
+    const idle = globalThis as {
+      requestIdleCallback?: (cb: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idle.requestIdleCallback === 'function') {
+      const handle = idle.requestIdleCallback(() => {
+        if (!cancelled) setSettled(true);
+      });
+      return () => {
+        cancelled = true;
+        idle.cancelIdleCallback?.(handle);
+      };
+    }
+    const t = setTimeout(() => {
       if (!cancelled) setSettled(true);
-    });
+    }, 0);
     return () => {
       cancelled = true;
-      handle.cancel();
+      clearTimeout(t);
     };
   }, [settled]);
 

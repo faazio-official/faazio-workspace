@@ -1,5 +1,5 @@
 import React, { useCallback, useRef } from 'react';
-import { Animated, Image, StyleSheet } from 'react-native';
+import { Animated, Image, StyleSheet, View } from 'react-native';
 import type {
   ImageProps,
   ImageSourcePropType,
@@ -107,6 +107,21 @@ export function AppImage({
     },
     [opacity, transition, onLoad],
   );
+
+  // A string source that is the empty string makes RN's Image console.warn on every render
+  // ("source.uri should not be an empty string") and still paints nothing; keep the layout
+  // with a plain view instead.
+  const isEmptyUri =
+    typeof source === 'number'
+      ? false
+      : typeof source === 'string'
+        ? source === ''
+        : Array.isArray(source)
+          ? false
+          : typeof source?.uri === 'string' && source.uri === '';
+  if (isEmptyUri) {
+    return <View style={[style, maxWidth != null ? { maxWidth } : null, maxHeight != null ? { maxHeight } : null]} testID={rest.testID} />;
+  }
 
   return (
     <Animated.Image

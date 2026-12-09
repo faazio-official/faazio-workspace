@@ -22,7 +22,7 @@ const MartImage = memo(function MartImage({
 
   return (
     <AppImage
-      source={{ uri: failed ? fallback : uri }}
+      source={{ uri: failed || !uri ? fallback : uri }}
       style={style}
       contentFit={contentFit}
       cachePolicy="memory-disk"

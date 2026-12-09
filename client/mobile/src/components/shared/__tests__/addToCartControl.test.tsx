@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react-native';
 import AddToCartControl from '../AddToCartControl';
 import ProductCardBase from '../ProductCardBase';
+import AppImage from '../AppImage';
 import { brandRamp, semantic } from '@/theme/brandTokens';
 import type { Product } from '@data/types';
 
@@ -98,5 +99,21 @@ describe('ProductCardBase add flow', () => {
     expect(screen.getByText('1')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Add one more Coffee'));
     expect(screen.getByText('2')).toBeTruthy();
+  });
+});
+
+describe('AppImage empty-uri guard', () => {
+  it('renders a plain view instead of an Image for an empty-string uri', async () => {
+    // RN's Image warns "source.uri should not be an empty string" for these sources; the guard
+    // must keep the layout without ever mounting the native image.
+    const first = await render(<AppImage source="" style={{ width: 40, height: 40 }} testID="img-empty-str" />);
+    expect(first.toJSON()!.type).toBe('View');
+    first.unmount();
+
+    const second = await render(
+      <AppImage source={{ uri: '' }} style={{ width: 40, height: 40 }} testID="img-empty-obj" />,
+    );
+    expect(second.toJSON()!.type).toBe('View');
+    second.unmount();
   });
 });

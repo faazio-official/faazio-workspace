@@ -101,7 +101,7 @@ const SearchProductRowCard = memo(function SearchProductRowCard({
       <View style={styles.row}>
         <View style={styles.imageWrap}>
           <Image
-            source={{ uri: product.image }}
+            source={{ uri: product.image || undefined }}
             style={[styles.image, closed ? styles.imageClosed : null]}
             resizeMode="cover"
           />

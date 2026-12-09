@@ -17,7 +17,7 @@ const RemoteImage = memo(function RemoteImage({ uri, variant = 'dish', style, ..
 
   return (
     <AppImage
-      source={{ uri: failed ? (variant === 'restaurant' ? FALLBACK_RESTAURANT_IMAGE : FALLBACK_DISH_IMAGE) : uri }}
+      source={{ uri: failed || !uri ? (variant === 'restaurant' ? FALLBACK_RESTAURANT_IMAGE : FALLBACK_DISH_IMAGE) : uri }}
       style={style}
       contentFit="cover"
       cachePolicy="memory-disk"
