@@ -118,15 +118,6 @@ func (s *Service) layoutSections(ctx context.Context, vertical, district string)
 	return s.layouts.Home(ctx, vertical)
 }
 
-// martSectionIDs is the Mart feed's section allowlist: the three Mart rails live in the same Home
-// layout doc but are served on their own endpoint (`GET /sdui/mart`) so the Mart screen never
-// downloads or couples to the full Home feed (independent payload + ETag).
-var martSectionIDs = map[string]struct{}{
-	"martHero":       {},
-	"martDeals":      {},
-	"martEssentials": {},
-}
-
 // foodSectionIDs is the Food feed's allowlist: the house hero banners, the curated "Today's
 // Special" dish order, and the curated dining-venue rail (`mostRatedVenues`, `directory.dining_venues`
 // ids — distinct from Home's store-based `mostRatedDining`), served on their own endpoint
@@ -146,27 +137,6 @@ var pharmaSectionIDs = map[string]struct{}{
 	"pharmaHero":       {},
 	"pharmaPopular":    {},
 	"pharmaEssentials": {},
-}
-
-// dailyEssentialsLeafIDs is the single canonical definition of "Daily Essentials": the
-// taxonomy.categories leaves (migration 0166, the *_v3_* supermarket leaves) a shopper expects on the
-// staples rail. dealsOfDay (Main Home) and martEssentials (Mart Home) both fill from this list, so the
-// two rails agree on what a staple is instead of each pinning its own demo ids. Nothing else may
-// hard-code a second copy of it.
-var dailyEssentialsLeafIDs = []string{
-	"sub_v3_milk_dairy",
-	"sub_v3_sm_dairy_product",
-	"sub_v3_sm_vegetables",
-	"sub_v3_vegetable",
-	"sub_v3_sm_fruits",
-	"sub_v3_fruits",
-	"sub_v3_sm_oil_and_ghee",
-	"sub_v3_sm_grain_and_pulses",
-	"sub_v3_sm_sugar_salt",
-	"sub_v3_sm_flour",
-	"sub_v3_sm_spices_and_masala",
-	"sub_v3_sm_bakery_item",
-	"sub_v3_sm_breakfast",
 }
 
 // discoverChipLeaves maps each "Discover" chip (the filterFeed rail on Main Home) to the real
@@ -205,35 +175,8 @@ type railFill struct {
 	minDishes int
 }
 
-// railFills maps a rail id to its fill recipe. A rail that is not listed keeps the legacy pinned-only
-// behaviour, so adding a new section never changes another section's contents by accident. Every
-// listed rail still honours admin pins first (FillMode "pinned_auto"); FillMode "auto" drops them, and
-// a recipe flagged replacePins ignores them in either mode — a rail driven by live taxonomy data must
-// never fall back to a demo id.
-var railFills = map[string]railFill{
-	"dealsOfDay":     {app: contracts.AppMart, taxonomy: dailyEssentialsLeafIDs},
-	"martEssentials": {app: contracts.AppMart, taxonomy: dailyEssentialsLeafIDs},
-	// nearbyOffers carries no fill recipe: the client's district geo read owns that rail, so a
-	// server-joined pool would be a second, unrelated source of truth.
-	"filterFeed":       {app: contracts.AppMart},
-	"martDeals":        {app: contracts.AppMart, discounted: true},
-	"pharmaPopular":    {app: contracts.AppPharma},
-	"pharmaEssentials": {app: contracts.AppPharma},
-	"foodSpecials":     {app: contracts.AppFood, dishes: true},
-	"mostRatedVenues":  {app: contracts.AppFood, stores: true, minDishes: 10},
-	"mostRatedDining":  {app: contracts.AppFood, stores: true, minDishes: 10},
-}
-
-// replacePins lists the rails whose contents come from live data only: their seeded demo ids are
-// ignored so a district without those rows shows an honest empty rail instead of a fake card.
-var replacePins = map[string]bool{
-	"dealsOfDay":      true,
-	"martEssentials":  true,
-	"nearbyOffers":    true,
-	"martDeals":       true,
-	"mostRatedVenues": true,
-	"mostRatedDining": true,
-}
+// replacePins is gone with the id-keyed recipes: a rail's contents come from what the Studio
+// published for it (kind, taxonomy leaves, fill mode, sort, limit), never from its literal id.
 
 // railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
 // (the admin editor can override it per rail).
@@ -249,83 +192,88 @@ var fillableKinds = map[string]bool{
 	"storeRail":    true,
 }
 
-// sectionApp picks the catalog app a section fills from: the id prefix keeps the legacy rails on their
-// own app, and a Studio-created section falls back to the kind (a store rail is Food, everything else
-// Mart).
+// verticalApp maps a surface to the catalog app its rails read. Main Home is the cross-app surface
+// (`""` = every app), so a rail authored there is never pinned to one catalog.
+func verticalApp(vertical string) contracts.App {
+	switch vertical {
+	case verticalMart:
+		return contracts.AppMart
+	case verticalFood:
+		return contracts.AppFood
+	case verticalPharma:
+		return contracts.AppPharma
+	}
+	return ""
+}
+
+// sectionApp picks the catalog app a section fills from. A store rail reads the vendors of its own
+// surface, so a Mart store rail ranks Mart shops and a Food store rail ranks dining venues. Legacy ids
+// keep their app through their prefix; everything else on a vertical surface fills from that surface's
+// app, and Main Home fills from every app.
 func sectionApp(section contracts.SduiSection) contracts.App {
+	if section.Kind == "storeRail" {
+		return verticalApp(surfaceOf(section))
+	}
 	switch {
 	case strings.HasPrefix(section.ID, "food"):
 		return contracts.AppFood
 	case strings.HasPrefix(section.ID, "pharma"):
 		return contracts.AppPharma
-	case section.Kind == "storeRail":
-		return contracts.AppFood
+	case surfaceOf(section) == verticalHome:
+		return ""
 	default:
-		return contracts.AppMart
+		return verticalApp(surfaceOf(section))
 	}
 }
 
-// sectionFill resolves the fill recipe of a published section. The id-keyed recipe wins when one
-// exists; otherwise a section published with a fillable kind, an auto fill mode or an explicit
-// taxonomyCategoryIds list gets the generic recipe for its surface. A section that authorises taxonomy
-// leaves always overrides them from live data, so a seed can never leak a demo card into a live rail.
+// sectionFill resolves the fill recipe of a published section from what the Studio authored for it
+// (`kind`, `taxonomyCategoryIds`, `fillMode`, `sort`). There are no id-keyed recipes: a rail's
+// contents come from its own authored fields, so renaming a rail never changes what it shows.
 //
 // A rail authored on Main Home is not pinned to one catalog app: Main Home merchandises across MART,
 // FOOD and PHARMA, so its pool is every active app's rows and the pinned ids, taxonomy leaves and
-// sort decide what shows. Pinning it to MART emptied a rail whose picked leaf belonged to another app.
+// sort decide what shows.
 func sectionFill(section contracts.SduiSection) (railFill, bool) {
-	app := sectionApp(section)
-	homeSurface := surfaceOf(section) == verticalHome
-	rule, known := railFills[section.ID]
 	taxonomyDriven := len(section.TaxonomyCategoryIDs) > 0
 	autoMode := dropPins(section.FillMode) || section.FillMode == "pinned_auto"
-	if !known {
-		if !taxonomyDriven && !autoMode && !fillableKinds[section.Kind] {
-			return railFill{}, false
-		}
-		rule = railFill{app: app}
-		// "Auto Discounted" is authored as sort=discount with no id recipe: the pool must come from
-		// the discounted feeder, not from newest approved rows merely ranked by markdown.
-		rule.discounted = section.Sort == "discount"
-		if section.Kind == "storeRail" {
-			rule.stores = true
-		}
+	if !taxonomyDriven && !autoMode && !fillableKinds[section.Kind] {
+		return railFill{}, false
 	}
-	if homeSurface {
-		rule.app = ""
-	} else if rule.app == "" {
-		rule.app = app
+	rule := railFill{app: sectionApp(section)}
+	// "Auto Discounted" is authored as sort=discount: the pool must come from the discounted
+	// feeder, not from newest approved rows merely ranked by markdown.
+	rule.discounted = section.Sort == "discount"
+	if section.Kind == "storeRail" {
+		rule.stores = true
 	}
 	if taxonomyDriven {
 		rule.taxonomy = section.TaxonomyCategoryIDs
 	}
-	if rule.stores && rule.minDishes == 0 {
+	// The dining rails' dish-count rule is a Food rule: only the Food store read requires menus.
+	if rule.stores && rule.app == contracts.AppFood && rule.minDishes == 0 {
 		rule.minDishes = 10
 	}
 	return rule, true
 }
 
-// taxonomyPinsDropped reports whether a section ignores its pinned ids: explicit "auto" mode, a live
-// taxonomy list, or an id-keyed recipe that must never fall back to a demo id.
+// taxonomyPinsDropped reports whether a section ignores its pinned ids: an explicit "auto" mode or a
+// live taxonomy list, which always wins over a demo pin.
 func taxonomyPinsDropped(section contracts.SduiSection) bool {
-	if dropPins(section.FillMode) || len(section.TaxonomyCategoryIDs) > 0 {
-		return true
-	}
-	return replacePins[section.ID]
+	return dropPins(section.FillMode) || len(section.TaxonomyCategoryIDs) > 0
 }
 
-// verticalSectionIDs is the union of the Mart, Food and Pharma allowlists. Those rails live in the
-// same layout document as the Main Home feed but belong to their own endpoints, so the Home feed must
-// never serve them: that is what painted the Mart/Food hero and rails on top of Main Home.
+// verticalSectionIDs is the union of the Food and Pharma allowlists. Those rails belong to their own
+// screens, so the Main Home feed must never serve them.
 var verticalSectionIDs = func() map[string]struct{} {
-	out := make(map[string]struct{}, len(martSectionIDs)+len(foodSectionIDs)+len(pharmaSectionIDs))
-	for _, set := range []map[string]struct{}{martSectionIDs, foodSectionIDs, pharmaSectionIDs} {
+	out := make(map[string]struct{}, len(foodSectionIDs)+len(pharmaSectionIDs))
+	for _, set := range []map[string]struct{}{foodSectionIDs, pharmaSectionIDs} {
 		for id := range set {
 			out[id] = struct{}{}
 		}
 	}
 	return out
 }()
+
 
 // verticalOwned reports whether a section belongs to a vertical feed rather than Main Home. A
 // Studio-created section inherits its vertical from the id prefix, exactly as sectionApp decides the
@@ -888,8 +836,11 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 	for _, section := range sections {
 		products := make([]contracts.Product, 0, len(section.ProductIDs))
 		rule, filled := sectionFill(section)
+		// "Curated Pins" means exactly the authored ids, in the authored order: a pinned rail never
+		// grows live rows behind them, so the Studio's data-source mode says what the app draws.
+		pinnedOnly := section.FillMode == "pinned"
 		// A rail whose contents come from live data only never renders a seeded demo card: its pins
-		// are dropped in both modes, so an empty district shows an empty rail, not a fake one.
+		// are dropped, so an empty district shows an empty rail, not a fake one.
 		if !taxonomyPinsDropped(section) {
 			for _, id := range section.ProductIDs {
 				if p, ok := byID[id]; ok {
@@ -902,7 +853,7 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 		if limit <= 0 {
 			limit = railFillLimit
 		}
-		if filled {
+		if filled && !pinnedOnly {
 			products = append(products, fills.top(rule, section.ID, section.Sort, limit)...)
 			if rule.dishes {
 				rendered.Dishes = fills.dishes(section.ID)
@@ -953,14 +904,16 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 			products = products[:limit]
 		}
 		stores := make([]contracts.Store, 0, len(section.StoreIDs))
-		if !(filled && rule.stores) {
+		// A pinned store rail keeps exactly the stores the admin picked; a filled one ranks the live
+		// vendors of its own surface. The two never mix.
+		if !(filled && rule.stores) || pinnedOnly {
 			for _, id := range section.StoreIDs {
 				if st, ok := storesByID[id]; ok {
 					stores = append(stores, st)
 				}
 			}
 		}
-		if filled && rule.stores {
+		if filled && rule.stores && !pinnedOnly {
 			stores = fills.stores(section.ID, section.Sort, limit)
 			if len(stores) == 0 {
 				stores = make([]contracts.Store, 0)

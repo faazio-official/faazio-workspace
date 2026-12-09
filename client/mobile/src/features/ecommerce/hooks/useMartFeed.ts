@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sortByDistance, withLiveDistance } from '@/utils/distance';
-import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   consumePrefetchedData,
   invalidateRouteData,
@@ -21,8 +19,8 @@ export interface MartFeedState {
 
 /**
  * Loads the Mart home feed once, then exposes a `refresh` for pull-to-refresh / retry.
- * `fetchMartFeed` never rejects (it degrades each leg to fixtures), so the skeleton only ever
- * shows until the first resolve and can never stick.
+ * `fetchMartFeed` never rejects: a failed read becomes an empty, non-authoritative feed, so the
+ * skeleton only ever shows until the first resolve and the screen can render an honest retry state.
  */
 export function useMartFeed(): MartFeedState {
   // Seed from the tap-time prefetch so a warm route renders without a second read.
@@ -31,7 +29,6 @@ export function useMartFeed(): MartFeedState {
   );
   const [refreshing, setRefreshing] = useState(false);
   const mounted = useRef(true);
-  const origin = useLiveOrigin();
 
   useEffect(
     () => () => {
@@ -40,14 +37,11 @@ export function useMartFeed(): MartFeedState {
     [],
   );
 
-  const load = useCallback(
-    async (force = false) => {
-      if (force) invalidateRouteData(FEED_KEY);
-      const data = await prefetchRouteData(FEED_KEY, () => fetchMartFeed(origin));
-      if (mounted.current) setFeed(data);
-    },
-    [origin],
-  );
+  const load = useCallback(async (force = false) => {
+    if (force) invalidateRouteData(FEED_KEY);
+    const data = await prefetchRouteData(FEED_KEY, () => fetchMartFeed());
+    if (mounted.current) setFeed(data);
+  }, []);
 
   // Attach to the in-flight tap-time prefetch (or read it synchronously) instead of refetching.
   useEffect(() => {
@@ -63,16 +57,5 @@ export function useMartFeed(): MartFeedState {
     });
   }, [load, refreshing]);
 
-  // Nearest-first local vendors, recomputed as the live fix changes (no re-fetch).
-  const liveFeed = useMemo(() => {
-    if (!feed) return null;
-    return {
-      ...feed,
-      localVendors: sortByDistance(
-        feed.localVendors.map((store) => withLiveDistance(store, origin)),
-      ),
-    };
-  }, [feed, origin]);
-
-  return { feed: liveFeed, refreshing, refresh };
+  return { feed, refreshing, refresh };
 }

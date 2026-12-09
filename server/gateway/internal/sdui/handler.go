@@ -117,8 +117,9 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 	h.writeFeed(w, r, "home", sections, version, geo)
 }
 
-// mart serves only the Mart rails (martHero/martDeals/martEssentials), so the Mart screen gets a
-// small payload and its own ETag instead of downloading the whole Home feed.
+// mart serves only the sections published under vertical "mart", so the Mart screen gets its own
+// payload and ETag instead of downloading the whole Home feed. The sections are whatever the Studio
+// authored for that surface (any kind), never a fixed list of rail ids.
 func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
 	geo := geoOf(r)

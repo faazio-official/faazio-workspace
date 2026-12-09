@@ -390,13 +390,11 @@ export default function SuperSduiStudio() {
   const addSection = useCallback(
     (kind: SectionKind) => {
       setSections((current) => {
-        const created = makeSection(kind, current);
-        const withScreenId =
-          screen === "home"
-            ? created
-            : { ...created, id: `${screen}${created.id.charAt(0).toUpperCase()}${created.id.slice(1)}` };
-        setSelectedId(withScreenId.id);
-        return appendForScreen(current, withScreenId);
+        // The surface prefix is applied inside makeSection, so a second rail of the same kind on
+        // Mart gets `martRail2` (not a duplicate `martRail1` the publish endpoint rejects).
+        const created = makeSection(kind, current, screen);
+        setSelectedId(created.id);
+        return appendForScreen(current, created);
       });
       markDirty();
     },
@@ -604,8 +602,13 @@ export default function SuperSduiStudio() {
       // Canonical URLs and no seed artwork: both planes (sections + widgets) must agree on the slides.
       // Hidden sections ship with `hidden: true` instead of being dropped, so the visibility toggle
       // survives the reload that follows a publish.
+      //
+      // Only this surface's sections are published into this surface's document: a Mart publish must
+      // never rewrite the Main Home section list (and vice versa), so each screen owns its own plane.
       const canonical = canonicalHeroSections(
-        sections.map((section) => ({ ...section, hidden: hiddenIds.has(section.id) })),
+        sections
+          .filter((section) => screenOf(section) === screen)
+          .map((section) => ({ ...section, hidden: hiddenIds.has(section.id) })),
       );
       if (canonical.errors.length > 0) {
         // An invalid slide blocks the publish instead of disappearing from the live layout.
@@ -644,7 +647,7 @@ export default function SuperSduiStudio() {
       publishing.current = false;
       setBusy(false);
     }
-  }, [district, hiddenIds, load, publishLayout, sections]);
+  }, [district, hiddenIds, load, publishLayout, screen, sections]);
 
   const reset = useCallback(async () => {
     setBusy(true);

@@ -217,7 +217,7 @@ func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, 
 				VersionNum:    0,
 			},
 			ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
-			Sections:           defaultSectionsFor(vertical),
+			Sections:           shippedSectionsOrEmpty(vertical),
 			SectionsPublished:  false,
 		})
 		return
@@ -234,7 +234,7 @@ func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, 
 	sections := payload.Sections
 	published := sections != nil
 	if !published {
-		sections = defaultSectionsFor(vertical)
+		sections = shippedSectionsOrEmpty(vertical)
 	}
 	if payload.SchemaVersion == "" {
 		payload.SchemaVersion = SchemaVersion
@@ -495,11 +495,9 @@ func (h *ControlHandler) reset(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
 		return
 	}
-	payload := Payload{SchemaVersion: SchemaVersion, Sections: defaultSectionsFor(vertical)}
-	if len(payload.Sections) == 0 {
-		httpx.Fail(w, http.StatusInternalServerError, "sdui_default_unavailable", "shipped layout unavailable")
-		return
-	}
+	// A surface that ships no sections (Mart) resets to an empty document: that is a real reset the
+	// Studio can then build on, not a missing default worth failing the request over.
+	payload := Payload{SchemaVersion: SchemaVersion, Sections: shippedSectionsOrEmpty(vertical)}
 	if live, err := h.store.Resolve(r.Context(), vertical, screen, district); err == nil {
 		var current Payload
 		if json.Unmarshal(live.Payload, &current) == nil {

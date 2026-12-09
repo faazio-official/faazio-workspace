@@ -107,11 +107,10 @@ func (r *Repo) ByAppPage(ctx context.Context, app, district string, limit int, c
 }
 
 // TopRatedStores lists the live stores of one app in the district, best-rated first then most
-// recently opened, keeping only those that actually run a menu of at least minDishes ACTIVE dishes.
-// It is the auto-fill source for the dining rails, so a new district restaurant crowds out the
-// legacy demo venue ids instead of leaving the rail empty outside the seed city. The dish-count
-// rule uses directory.menus (the Food catalogue); an app with no menus on file (Mart/Pharma) keeps
-// every live store, because those verticals do not publish menus.
+// recently opened. The dining rails' dish-count rule is a Food rule only: a Food read keeps just the
+// venues that actually run a menu of at least minDishes ACTIVE dishes, while a Mart or Pharma read
+// ranks every live, ACTIVE shop of that app (those verticals do not publish menus). An empty app
+// means every app, again without the menu rule.
 func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]contracts.Store, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
@@ -127,7 +126,7 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDish
 		  and ($2 = '' or district_code = $2)
 		  and is_live
 		  and approval_status = 'ACTIVE'
-		  and (not $3::bool or (select count(*) from directory.menus m
+		  and (upper($1) <> 'FOOD' or not $3::bool or (select count(*) from directory.menus m
 		                         where m.venue_id = directory.stores.id
 		                           and m.status = 'ACTIVE'::product_status) >= $4)
 		order by rating desc nulls last, created_at desc nulls last, id asc

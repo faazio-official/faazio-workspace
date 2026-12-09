@@ -25,6 +25,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { SubAppId } from '@/state/uiStore';
 import type { RootStackParamList } from '@/navigation/types';
 import { runAuthGate } from '@/services/authGate';
+import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import NavbarHomeShortcut from '@/components/shared/NavbarHomeShortcut';
 
 import { FaMartScreen } from '../features/ecommerce/FaMartScreen';
@@ -223,9 +224,12 @@ function SubAppWrapper({
   const insets = useSafeAreaInsets();
   // Mart's and Pharma's own SDUI reads, so the wrapper knows whether a hero is live (to square the
   // header bottom and paint the brand banner backdrop) and can hand the same layout to the band
-  // without a duplicate fetch. Other sub-apps opt out (null → no poll).
-  const martSdui = useSduiScreenLayout(subAppId === 'FA_MART' ? 'mart' : null, 'home');
-  const pharmaSdui = useSduiScreenLayout(subAppId === 'PHARMA' ? 'pharma' : null, 'home');
+  // without a duplicate fetch. Other sub-apps opt out (null → no poll). The scope is the shopper's
+  // resolved district — exactly like Home (`HomeTabScreen`) — so a district-targeted Mart hero and
+  // header theme reach this screen instead of only the global document.
+  const districtCode = useServiceabilityStore((s) => s.districtCode) ?? undefined;
+  const martSdui = useSduiScreenLayout(subAppId === 'FA_MART' ? 'mart' : null, 'home', districtCode);
+  const pharmaSdui = useSduiScreenLayout(subAppId === 'PHARMA' ? 'pharma' : null, 'home', districtCode);
 
   // Deep-link vendor resolution: the drill-in is seeded from the server directory (`GET /store/:id`,
   // the same id-space the rail + ad targets speak). A failed or absent read leaves the vendor null

@@ -63,13 +63,17 @@ func (l *Layouts) HomeFor(ctx context.Context, vertical, district string) ([]con
 }
 
 // resolve reads the scope's published payload. A scope with no published version serves the shipped
-// layout for that surface rather than an error: an empty database must still show a whole screen,
-// and the shipped document is the same one every environment seeds from.
+// layout for its surface rather than an error — except Mart, which ships no sections: a Mart scope that
+// was never published resolves to an empty section list, so the app can say "nothing is published here
+// yet" instead of rendering demo rails nobody authored.
 func (l *Layouts) resolve(ctx context.Context, vertical, district string) ([]contracts.SduiSection, int64, bool, error) {
 	live, err := l.store.Resolve(ctx, vertical, screenHome, district)
 	if errors.Is(err, ErrVersionNotFound) {
-		slog.WarnContext(ctx, "sdui: no published layout for scope, serving the shipped sections",
+		slog.WarnContext(ctx, "sdui: no published layout for scope",
 			"vertical", vertical, "district", district)
+		if vertical == verticalMart {
+			return []contracts.SduiSection{}, 0, false, nil
+		}
 		return defaultSectionsFor(vertical), 0, false, nil
 	}
 	if err != nil {
@@ -82,12 +86,27 @@ func (l *Layouts) resolve(ctx context.Context, vertical, district string) ([]con
 	if payload.Sections == nil {
 		// A document published before the section plane moved into the payload: it carries a header
 		// and widgets but no sections. Serving the widgets with no rail under them is a broken screen,
-		// so the shipped sections keep the surface whole until the next publish writes sections too.
-		slog.WarnContext(ctx, "sdui: published layout carries no sections, serving the shipped sections",
+		// so the shipped sections keep the surface whole until the next publish writes sections too —
+		// Mart, which ships no sections, stays honestly empty.
+		slog.WarnContext(ctx, "sdui: published layout carries no sections",
 			"vertical", vertical, "district", district, "version", live.VersionNum)
+		if vertical == verticalMart {
+			return []contracts.SduiSection{}, int64(live.VersionNum), live.DistrictSet, nil
+		}
 		return defaultSectionsFor(vertical), int64(live.VersionNum), live.DistrictSet, nil
 	}
 	return payload.Sections, int64(live.VersionNum), live.DistrictSet, nil
+}
+
+
+// shippedSectionsOrEmpty is the shipped layout of a surface, or an empty list for a surface that
+// ships no sections (Mart). The Studio then edits an empty document and says "nothing is published
+// here yet", instead of showing demo rails the app will never draw.
+func shippedSectionsOrEmpty(vertical string) []contracts.SduiSection {
+	if vertical == verticalMart {
+		return []contracts.SduiSection{}
+	}
+	return defaultSectionsFor(vertical)
 }
 
 // defaultSectionsFor splits the shipped layout by surface. The document predates the Studio's
@@ -116,8 +135,6 @@ func surfaceOf(section contracts.SduiSection) string {
 		return v
 	}
 	switch {
-	case inSet(martSectionIDs, section.ID):
-		return verticalMart
 	case inSet(foodSectionIDs, section.ID):
 		return verticalFood
 	case inSet(pharmaSectionIDs, section.ID):

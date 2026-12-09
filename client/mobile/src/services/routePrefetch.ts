@@ -41,7 +41,8 @@ export const ROUTE_PREFETCH_KEYS = {
 /** Warm the destination feed for a sector launch. */
 export function warmSectorFeed(id: SectorId, origin?: Origin): void {
   if (id === 'FA_MART') {
-    void prefetchRouteData(ROUTE_PREFETCH_KEYS.martFeed, () => fetchMartFeed(origin)).catch(
+    // Mart's feed is one SDUI read (district-scoped by the gateway, not by a client coordinate).
+    void prefetchRouteData(ROUTE_PREFETCH_KEYS.martFeed, () => fetchMartFeed()).catch(
       () => undefined,
     );
     return;

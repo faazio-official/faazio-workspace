@@ -11,29 +11,29 @@ import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import { useCartStore } from '@/state/store';
 import type { Product, StoreProfile } from '@data/types';
 import type { RootStackParamList } from '@/navigation/types';
+import type { SubAppId } from '@/state/uiStore';
 import { gateway } from '@/services/api/GatewayClient';
 import { requestQuickAdd } from '@/services/quickAdd';
 import { openCatalogTarget } from '@/services/adsTarget';
 import { useActiveDiscounts } from '@/services/pricing';
 import { trackProductView } from '@/services/productViews';
-import { warmDeals, warmVendor } from '@/services/routePrefetch';
+import { warmDeals } from '@/services/routePrefetch';
 import { useViewableTracking } from '@/hooks/useViewableTracking';
 import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
+import AudienceGridSection from '@/features/home/sections/AudienceGridSection';
+import NearbyOffersSection from '@/features/home/sections/NearbyOffersSection';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 
 import { dealToProduct } from '@data/mart/deals';
-import { essentialToProduct } from './services/martService';
-import type { MartDeal, MartEssential } from './types';
+import type { MartDeal } from './types';
 import { useMartFeed } from './hooks/useMartFeed';
 import { withRefreshToing } from '@/services/refreshToing';
-import { priceDeals, priceEssentials, type MartFeedSection } from './services/martService';
+import { priceDeals, type MartFeedSection } from './services/martService';
 import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
 
 import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
-import DailyEssentialsRail from './components/mart-home/DailyEssentialsRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
-import SponsoredRail from '@/components/shared/SponsoredRail';
 import { VendorProfileView } from './components/vendor';
 
 interface FaMartScreenProps {
@@ -58,12 +58,26 @@ interface FaMartScreenProps {
   contentBottomInset?: number;
 }
 
-/**
- * A store's drill-in inventory is served by the gateway (`GET /stores/{id}/products`,
- * `catalog.products` filtered by `store_id` + `status = ACTIVE`). The local empty fallback keeps the
- * drill-in renderable offline; the server is the origin.
- */
+/** Ids already reported by `warnUnrenderedSection`, so a re-render never re-logs the same miss. */
+const warnedSections = new Set<string>();
 
+/** One dev-only warning per unrenderable section kind (no logging in a release build). */
+function warnUnrenderedSection(id: string, kind: string | undefined) {
+  if (warnedSections.has(id)) return;
+  warnedSections.add(id);
+  console.warn(
+    `[sdui] mart section "${id}" has no widget renderer (kind=${kind ?? 'missing'})` +
+      ' — add the kind to FaMartScreen, or fix the published document.',
+  );
+}
+
+/**
+ * Mart home. Every rail is the published SDUI document: `GET /sdui/mart` answers the sections of
+ * this surface in the order the admin authored them, already joined to their products and Mart
+ * vendors, so the screen dispatches on `kind` and owns no rail of its own. There is no client
+ * vendor footer, no fixed section registry and no fixture fallback: an unpublished surface renders
+ * an honest empty state, and a failed read renders a retry state.
+ */
 export function FaMartScreen({
   searchQuery = '',
   onProductClick,
@@ -77,11 +91,10 @@ export function FaMartScreen({
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
   const grid = useGridMetrics(MART_GRID_COLUMNS);
-  const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   /**
    * Deliberately non-reactive: cards read their own cart line (`useCartLineQuantity` in
-   * ProductCardBase), so this screen must not subscribe to the cart array — a tap on one card used
+   * `ProductCardBase`), so this screen must not subscribe to the cart array — a tap on one card used
    * to re-render the whole grid (and every callback identity below changed with it).
    */
   const quantityOf = useCallback(
@@ -122,8 +135,8 @@ export function FaMartScreen({
     loading: vendorProductsLoading,
   } = useVendorProducts(vendor?.id);
 
-  // Feed search mode: full catalog search (FTS on the server, local mirror offline), so results
-  // are no longer limited to the local fixture pool. Empty when no query.
+  // Feed search mode: full catalog search (FTS on the server), so results are no longer limited to
+  // the local fixture pool. Empty when no query.
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState(false);
@@ -170,28 +183,16 @@ export function FaMartScreen({
     trackProductView(p.id),
   );
 
-  // The feed's single batch covers every published rail (and is shared with the paid shelf via
-  // `SponsoredRail discounts`). One set keeps the overlay read short: the same row can sit on more
-  // than one rail, and a festival price must be the same card to card.
+  // The feed's single batch covers every published rail. One set keeps the overlay read short: the
+  // same row can sit on more than one rail, and a festival price must be the same card to card.
   const discountIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const deal of feed?.deals ?? []) ids.add(deal.id);
-    for (const item of feed?.dailyEssentials ?? []) ids.add(item.id);
     for (const section of feed?.sections ?? []) {
       for (const deal of section.deals) ids.add(deal.id);
     }
     return [...ids];
-  }, [feed?.deals, feed?.dailyEssentials, feed?.sections]);
+  }, [feed?.sections]);
   const discounts = useActiveDiscounts(discountIds);
-
-  const pricedDeals = useMemo(
-    () => priceDeals(feed?.deals ?? [], discounts),
-    [feed?.deals, discounts],
-  );
-  const pricedEssentials = useMemo(
-    () => priceEssentials(feed?.dailyEssentials ?? [], discounts),
-    [feed?.dailyEssentials, discounts],
-  );
 
   const filteredVendorProducts = useMemo(
     () =>
@@ -218,58 +219,23 @@ export function FaMartScreen({
     [onProductClick],
   );
 
-  const handleEssentialPress = useCallback(
-    (item: MartEssential) => {
-      void openCatalogTarget(item.id, { onProduct: (p) => onProductClick?.(p) }, () =>
-        essentialToProduct(item),
-      );
-    },
-    [onProductClick],
-  );
-
-  // Passive impressions for the two Mart feed rails (deduped per session by trackProductView).
+  // Passive impressions for the published product rails (deduped per session by trackProductView).
   const handleDealView = useCallback((deal: MartDeal) => trackProductView(deal.id), []);
-  const handleEssentialView = useCallback((item: MartEssential) => trackProductView(item.id), []);
 
-  // Rail "View All" → the Deals landing grid (server list mode, no Home-owned fixture).
-  const handleViewAllDeals = useCallback(() => {
-    const params = {
-      mode: 'martDeals' as const,
-      productIds: pricedDeals.map((d) => d.id),
-      title: 'Deals of the Day',
-    };
-    warmDeals(params);
-    navigation.navigate('DealsLanding', params);
-  }, [navigation, pricedDeals]);
-
-  const handleViewAllEssentials = useCallback(() => {
-    const params = {
-      mode: 'martEssentials' as const,
-      productIds: pricedEssentials.map((i) => i.id),
-      title: 'Daily Essentials',
-    };
-    warmDeals(params);
-    navigation.navigate('DealsLanding', params);
-  }, [navigation, pricedEssentials]);
-
-  /**
-   * Open a vendor the way a vendor card does: the in-wrapper profile drill-in, which the wrapper owns
-   * so the header/tab-bar hiding and the cart scope follow. The rail only carries nearby stores, so a
-   * store outside it is resolved from the gateway and opens that same in-wrapper profile — never a
-   * second, look-alike vendor page.
-   */
-  const openVendorProfile = useCallback(
-    async (storeId: string) => {
-      const known = feed?.localVendors.find((v) => v.id === storeId);
-      if (known && onVendorPress) {
-        onVendorPress(known);
-        return;
-      }
-      const store = await gateway.getStore(storeId).catch(() => undefined);
-      if (!store) return;
-      if (onVendorPress) onVendorPress(store);
+  /** The rail's full list: the server list page, seeded with the rail's own row order. */
+  const handleSectionViewAll = useCallback(
+    (section: MartFeedSection) => {
+      const productIds = section.deals.map((deal) => deal.id);
+      if (productIds.length === 0) return;
+      const params = {
+        mode: 'martDeals' as const,
+        productIds,
+        title: section.title || 'Offers',
+      };
+      warmDeals(params);
+      navigation.navigate('DealsLanding', params);
     },
-    [feed?.localVendors, onVendorPress],
+    [navigation],
   );
 
   const handleAddProduct = useCallback(
@@ -288,170 +254,117 @@ export function FaMartScreen({
     [vendor],
   );
 
-  const handleDealAdd = useCallback(
-    (deal: MartDeal) => {
-      void requestQuickAdd({
-        id: deal.id,
-        name: deal.name,
-        price: deal.price,
-        emoji: 'mart',
-        app: 'MART',
-        storeId: deal.storeId,
-        // Carried so the Add opens the pack sheet instead of adding one arbitrary pack.
-        hasVariants: deal.hasVariants,
-      });
-    },
-    [],
-  );
+  const handleDealAdd = useCallback((deal: MartDeal) => {
+    void requestQuickAdd({
+      id: deal.id,
+      name: deal.name,
+      price: deal.price,
+      emoji: 'mart',
+      app: 'MART',
+      storeId: deal.storeId,
+      // Carried so the Add opens the pack sheet instead of adding one arbitrary pack.
+      hasVariants: deal.hasVariants,
+    });
+  }, []);
 
-  const handleEssentialAdd = useCallback(
-    (item: MartEssential) => {
-      void requestQuickAdd({
-        id: item.id,
-        name: item.name,
-        price: item.price,
-        emoji: item.emoji,
-        app: 'MART',
-        storeId: item.storeId,
-        hasVariants: item.hasVariants,
-      });
-    },
-    [],
-  );
-
-  // Paid Mart showcase (SPONSORED_SHOWCASE) — same closed-loop pipeline as the Home rail; collapses
-  // to nothing when there is no LIVE fill. It is served by the ad server, not by the SDUI document,
-  // so it is pinned ahead of the published rails (MART_FEED_SECTIONS, martFeedSections.ts).
-  const sponsoredShowcaseNode = (
-    <SponsoredRail
-      placement="SPONSORED_SHOWCASE"
-      layout="grid"
-      onProductClick={onProductClick}
-      addToCart={addToCart}
-      onAdded={(product) => {
-        if (product.storeId) openVendorProfile(product.storeId);
-      }}
-      quantityOf={quantityOf}
-      onIncrement={(id) => void updateQuantity(id, 1)}
-      onDecrement={(id) => void updateQuantity(id, -1)}
-      discounts={discounts}
-      renderCard={(product, h) => (
-        <MartProductCard
-          key={product.id}
-          product={product as unknown as Product}
-          width={grid.itemWidth}
-          variant="grid2"
-          imageAspect={1}
-          quantity={h.quantity}
-          isAdded={h.isAdded}
-          onPress={h.onPress}
-          onAdd={h.onAdd}
-          onIncrement={h.onIncrement}
-          onDecrement={h.onDecrement}
-        />
-      )}
-    />
-  );
-
-  /** One published section's rows priced against the same festival overlay the rails use. */
-  const pricedSection = (section: MartFeedSection) => priceDeals(section.deals, discounts);
-
-  /** The rail's full list: the server list page, seeded with the rail's own row order. */
-  const handleSectionViewAll = useCallback(
-    (section: MartFeedSection) => {
-      const productIds = section.deals.map((deal) => deal.id);
-      if (productIds.length === 0) return;
-      const params = {
-        mode: 'martDeals' as const,
-        productIds,
-        title: section.title || 'Offers',
-      };
-      warmDeals(params);
-      navigation.navigate('DealsLanding', params);
-    },
+  /** A sub-app a section's authored CTA names (Main Home sections carry the same targets). */
+  const launchSubApp = useCallback(
+    (app: SubAppId) => navigation.navigate('SubApp', { subAppId: app }),
     [navigation],
   );
 
-  /**
-   * One published Mart section, drawn in the document order the admin authored. The two legacy rails
-   * keep their specialised component; a store rail draws store cards; every other product rail draws
-   * the same card rail under its own authored title, so a rail added in the Studio reaches the app
-   * without a release. The hero is skipped: the sub-app header band already paints the published
-   * `martHero`, and drawing it here would repeat the same carousel. A section whose rows all
-   * resolved away draws nothing — the compile pass marked it collapsible, and an empty shelf is not
-   * an authored rail.
-   */
+  /** One published Mart section, drawn by the widget kind the admin authored. */
   const renderSection = (section: MartFeedSection): React.ReactNode => {
-    if (section.id === 'martHero' || section.kind === 'heroCarousel') return null;
-    if (section.deals.length === 0 && section.stores.length === 0) return null;
-    if (section.id === 'martEssentials') {
-      return (
-        <>
-          <CoinsPromoBanners onOpenYou={handleOpenYou} />
-          <DailyEssentialsRail
-            title={section.title || 'Daily Essentials'}
-            items={pricedEssentials}
-            onItemPress={handleEssentialPress}
-            onViewAll={handleViewAllEssentials}
+    if (section.hideWhenEmpty && section.deals.length === 0 && section.stores.length === 0) {
+      return null;
+    }
+    const priced = priceDeals(section.deals, discounts);
+    const seeAll = section.seeAllLabel.trim()
+      ? () => handleSectionViewAll(section)
+      : undefined;
+    switch (section.kind) {
+      // The hero is the published `hero_mart` widget, painted as the first scroll row by the
+      // wrapper's SDUI band; drawing the section again here would repeat the same poster.
+      case 'heroCarousel':
+        return null;
+      case 'productRail':
+        return (
+          <DealsOfDayRail
+            title={section.title || 'Offers'}
+            deals={priced}
+            onDealPress={handleDealPress}
+            onViewAll={seeAll}
             quantityOf={quantityOf}
-            onAdd={handleEssentialAdd}
+            onAdd={handleDealAdd}
             onIncrement={(id) => void updateQuantity(id, 1)}
             onDecrement={(id) => void updateQuantity(id, -1)}
-            onItemView={handleEssentialView}
+            onItemView={handleDealView}
           />
-        </>
-      );
+        );
+      case 'storeRail':
+        return (
+          <LocalVendorRail
+            title={section.title || 'Mart Vendors'}
+            vendors={section.stores}
+            onVendorPress={handleVendorPress}
+            onViewAll={seeAll}
+          />
+        );
+      case 'geoRail':
+        return (
+          <NearbyOffersSection
+            title={section.title}
+            subtitle={section.subtitle}
+            accent={section.accent}
+            preset={section.preset}
+            limit={section.limit}
+            seeAllLabel={section.seeAllLabel}
+            seeAllRoute={section.seeAllRoute}
+            products={section.deals.map(dealToProduct)}
+            onLaunchSubApp={launchSubApp}
+            onOpenDeals={() => handleSectionViewAll(section)}
+            onProductClick={onProductClick}
+            quantityOf={quantityOf}
+            onAddToCart={handleAddProduct}
+            onUpdateQuantity={(id, delta) => void updateQuantity(id, delta)}
+          />
+        );
+      case 'audienceGrid':
+      case 'chipGrid':
+        return (
+          <AudienceGridSection
+            title={section.title}
+            subtitle={section.subtitle}
+            accent={section.accent}
+            preset={section.preset}
+            limit={section.limit}
+            seeAllLabel={section.seeAllLabel}
+            seeAllRoute={section.seeAllRoute}
+            products={section.deals.map(dealToProduct)}
+            onLaunchSubApp={launchSubApp}
+            onOpenDeals={() => handleSectionViewAll(section)}
+            onProductClick={onProductClick}
+            quantityOf={quantityOf}
+            onAddToCart={handleAddProduct}
+            onUpdateQuantity={(id, delta) => void updateQuantity(id, delta)}
+          />
+        );
+      case 'promoPair':
+        return <CoinsPromoBanners onOpenYou={handleOpenYou} />;
+      default:
+        // A section with no widget kind (or one this screen does not draw) has no renderer; say so
+        // once per id in dev instead of silently rendering a guessed rail.
+        if (__DEV__) warnUnrenderedSection(section.id, section.kind);
+        return null;
     }
-    if (section.stores.length > 0) {
-      return (
-        <LocalVendorRail
-          title={section.title || 'Local Vendors Near You'}
-          vendors={section.stores}
-          onVendorPress={handleVendorPress}
-        />
-      );
-    }
-    if (section.id === 'martDeals') {
-      return (
-        <DealsOfDayRail
-          title={section.title || 'Deals of the Day'}
-          deals={pricedDeals}
-          onDealPress={handleDealPress}
-          onViewAll={handleViewAllDeals}
-          quantityOf={quantityOf}
-          onAdd={handleDealAdd}
-          onIncrement={(id) => void updateQuantity(id, 1)}
-          onDecrement={(id) => void updateQuantity(id, -1)}
-          onItemView={handleDealView}
-        />
-      );
-    }
-    return (
-      <DealsOfDayRail
-        title={section.title || 'Offers'}
-        deals={pricedSection(section)}
-        onDealPress={handleDealPress}
-        onViewAll={
-          section.deals.length > 0 ? () => handleSectionViewAll(section) : undefined
-        }
-        quantityOf={quantityOf}
-        onAdd={handleDealAdd}
-        onIncrement={(id) => void updateQuantity(id, 1)}
-        onDecrement={(id) => void updateQuantity(id, -1)}
-        onItemView={handleDealView}
-      />
-    );
   };
 
-  // The render list is the published document, not a fixed registry: the paid shelf, then every
-  // section the admin authored, in that order.
-  const feedSectionsData = [
-    { id: 'sponsoredShowcase', component: sponsoredShowcaseNode },
-    ...(feed?.sections ?? []).flatMap((section) => {
-      const component = renderSection(section);
-      return component === null ? [] : [{ id: section.id, component }];
-    }),
-  ];
+  // The render list is the published document itself, in the authored order: the hero band is the
+  // list header (painted by the wrapper), then every section the admin published.
+  const feedSectionsData = (feed?.sections ?? []).flatMap((section) => {
+    const component = renderSection(section);
+    return component === null ? [] : [{ id: section.id, component }];
+  });
 
   const handleBackToFeed = useCallback(() => {
     onVendorPress?.(null);
@@ -547,10 +460,9 @@ export function FaMartScreen({
     return <MartHomeSkeleton />;
   }
 
-  // The merchandising document itself failed (`GET /sdui/mart` rejected): both organic rails are
-  // empty because there is nothing to render, not because the admin published nothing. Say so and
-  // offer the retry, instead of two silent blank shelves (the paid showcase above stays whatever the
-  // ad server serves, and the vendor footer stays whatever the directory returned).
+  // The merchandising document itself failed (`GET /sdui/mart` rejected): the list is empty
+  // because there is nothing to render, not because the admin published an empty surface. Say so and
+  // offer the retry instead of a silent blank shelf.
   if (!feed.feedAuthoritative) {
     return (
       <FlatList
@@ -563,11 +475,22 @@ export function FaMartScreen({
         ]}
         refreshing={refreshing}
         onRefresh={withRefreshToing(refresh)}
-        ListHeaderComponent={sponsoredShowcaseNode}
+        ListHeaderComponent={
+          headerBanner || headerRail ? (
+            <>
+              {headerBanner}
+              {headerRail}
+            </>
+          ) : null
+        }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <AppText style={styles.emptyText}>
-              Could not load today's deals and essentials. Check your connection and try again.
+              {feed.feedErrorCode === 'sdui_unavailable'
+                ? 'Mart is temporarily unavailable. Please try again in a moment.'
+                : feed.feedErrorCode === 'offline'
+                  ? 'You are offline. Connect to the internet and try again.'
+                  : 'Could not load Mart. Check your connection and try again.'}
             </AppText>
             <TouchableOpacity
               style={styles.retryBtn}
@@ -578,9 +501,6 @@ export function FaMartScreen({
               <AppText style={styles.retryText}>Try again</AppText>
             </TouchableOpacity>
           </View>
-        }
-        ListFooterComponent={
-          <LocalVendorRail vendors={feed.localVendors} onVendorPress={handleVendorPress} />
         }
       />
     );
@@ -608,8 +528,13 @@ export function FaMartScreen({
       onRefresh={withRefreshToing(refresh)}
       onScroll={onNavScroll}
       scrollEventThrottle={16}
-      ListFooterComponent={
-        <LocalVendorRail vendors={feed.localVendors} onVendorPress={handleVendorPress} />
+      ListEmptyComponent={
+        <View style={styles.emptyWrap}>
+          <AppText style={styles.emptyText}>Nothing is published for Mart yet.</AppText>
+          <AppText style={styles.emptySubText}>
+            Add a banner, a product rail or a vendor rail in the Super Admin studio and publish it.
+          </AppText>
+        </View>
       }
     />
   );
@@ -675,6 +600,7 @@ const styles = StyleSheet.create({
   productRow: {},
   emptyWrap: {
     paddingTop: vs(60),
+    paddingHorizontal: hs(24),
     alignItems: 'center',
   },
   emptyText: {
@@ -682,7 +608,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: neutral.inkMuted,
     textAlign: 'center',
-    paddingHorizontal: hs(24),
+  },
+  emptySubText: {
+    fontSize: ms(12),
+    color: neutral.inkMuted,
+    textAlign: 'center',
+    marginTop: vs(6),
   },
   retryBtn: {
     minHeight: 44,

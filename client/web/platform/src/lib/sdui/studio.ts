@@ -206,8 +206,17 @@ const SCREEN_BY_ID: Record<string, StudioScreen> = {
   pharmaPopular: "pharma",
 };
 
-/** The renderer's own rule: prefix first, then id, then Main Home. */
-export function screenOf(section: Pick<SduiSection, "id">): StudioScreen {
+/**
+ * The surface a stored section belongs to. `vertical` is authoritative when it is set — exactly as
+ * the Go compile pass reads it (`server/gateway/internal/sdui/layouts.go`, `surfaceOf`) — so the
+ * Studio and the gateway never disagree about which screen owns a section. A document that predates
+ * the field keeps the id-based ownership both sides were built around.
+ */
+export function screenOf(section: Pick<SduiSection, "id"> & { vertical?: string | undefined }): StudioScreen {
+  const vertical = section.vertical?.trim().toLowerCase();
+  if (vertical === "home" || vertical === "mart" || vertical === "food" || vertical === "pharma") {
+    return vertical;
+  }
   const byId = SCREEN_BY_ID[section.id];
   if (byId) return byId;
   if (section.id.startsWith("mart")) return "mart";
@@ -278,15 +287,28 @@ export function collapsesWhenEmpty(section: SduiSection): boolean {
   return section.hideWhenEmpty ?? false;
 }
 
-export function makeSection(kind: SectionKind, existing: SduiSection[]): SduiSection {
+/**
+ * A new section for one surface. The surface is stamped on the section (`vertical`) and, on every
+ * surface but Main Home, also carried by its id prefix — the same ownership rule the gateway reads.
+ *
+ * The id's uniqueness loop runs **after** the surface prefix is applied, so adding a second
+ * `productRail` (or `storeRail`) under Mart gives `martRail1`, `martRail2` / `martStores1`,
+ * `martStores2` instead of a duplicate id the publish endpoint rejects with a 422.
+ */
+export function makeSection(
+  kind: SectionKind,
+  existing: SduiSection[],
+  screen: StudioScreen = "home",
+): SduiSection {
   const widget =
     WIDGET_PALETTE.find((entry) => entry.key === kind) ??
     ({ idPrefix: "section", title: "New section", preset: {} } as unknown as WidgetPreset);
+  const surfacePrefix = screen === "home" ? "" : `${screen}${capitalise(widget.idPrefix)}`;
   let counter = 1;
-  let id = `${widget.idPrefix}${counter}`;
+  let id = `${surfacePrefix}${counter}`;
   while (existing.some((section) => section.id === id)) {
     counter += 1;
-    id = `${widget.idPrefix}${counter}`;
+    id = `${surfacePrefix}${counter}`;
   }
   return {
     id,
@@ -294,6 +316,10 @@ export function makeSection(kind: SectionKind, existing: SduiSection[]): SduiSec
     subtitle: "",
     accent: "#1627E9",
     kind,
+    // Ownership is explicit, so the Studio, the publish validation and the compile pass all read
+    // the same surface rather than each inferring it from the id.
+    vertical: screen,
+    screen: "home",
     fillMode: kind === "heroCarousel" ? undefined : "auto",
     limit: kind === "heroCarousel" ? undefined : 12,
     preset: { ...widget.preset },
@@ -309,6 +335,12 @@ export function makeSection(kind: SectionKind, existing: SduiSection[]): SduiSec
     ...(kind === "geoRail" ? { maxDistanceKm: 25 } : {}),
   };
 }
+
+/** `rail` → `Rail`, so a prefixed id reads `martRail1` exactly as before. */
+function capitalise(value: string): string {
+  return value.length === 0 ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
 
 /** Deep enough copy of one section so undo/duplicate never shares arrays with the draft. */
 export function cloneSection(section: SduiSection): SduiSection {

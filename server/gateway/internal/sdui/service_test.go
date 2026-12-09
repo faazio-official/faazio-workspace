@@ -101,7 +101,7 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 		&fakeLayouts{sections: []contracts.SduiSection{
 			{ID: "deals", Title: "Deals", ProductIDs: []string{"md-1", "md-2"}},
 			{ID: "empty", Title: "Empty", ProductIDs: []string{}},
-			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
+			{ID: "mostRatedDining", Kind: "storeRail", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
 			// A home-owned hero id: `martHero` belongs to /sdui/mart, not to the Main Home feed.
 			{ID: "heroHome", Title: "Highlights", Banners: []contracts.SduiBanner{
 				{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", ImageURL: "https://img.example/hb1.jpg"},
@@ -180,9 +180,9 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 		&fakeLayouts{sections: []contracts.SduiSection{
 			{ID: "martHero", Title: "Highlights"},
 			{ID: "adBanner", Title: "Offers"},
-			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
-			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1"}},
-			{ID: "martEssentials", Title: "Essentials", ProductIDs: []string{"gr-p3"}},
+			{ID: "martDeals", Title: "Deals", FillMode: "auto", Sort: "discount", ProductIDs: []string{"md-1"}},
+			{ID: "mostRatedDining", Kind: "storeRail", Title: "Dining", StoreIDs: []string{"store-f1"}},
+			{ID: "martEssentials", Title: "Essentials", FillMode: "auto", ProductIDs: []string{"gr-p3"}},
 		}},
 		fakeProducts{
 			byID: map[string]contracts.Product{
@@ -238,7 +238,7 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
 			{ID: "foodSpecials", Title: "Specials", ProductIDs: []string{"sp-1", "sp-2"}},
 			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
-			{ID: "mostRatedVenues", Title: "Top Rated", StoreIDs: []string{"tr-1", "tr-2"}},
+			{ID: "mostRatedVenues", Kind: "storeRail", Title: "Top Rated", StoreIDs: []string{"tr-1", "tr-2"}},
 		}},
 		fakeProducts{byID: map[string]contracts.Product{
 			"md-1": {ID: "md-1", Name: "Milk", Price: 60},
@@ -482,5 +482,71 @@ func TestSectionLiveActiveWindows(t *testing.T) {
 	// No windows authored means all day, never "off".
 	if !SectionLive(contracts.SduiSection{ID: "all-day"}, "", time.Date(2026, 12, 8, 3, 0, 0, 0, istZone)) {
 		t.Fatal("a section with no windows must be live all day")
+	}
+}
+
+
+// A store rail ranks the vendors of its own surface: a Mart rail must never be filled with dining
+// venues, a Food rail stays dining, and a Main Home rail stays the cross-app surface.
+func TestStoreRailFillsFromItsOwnSurface(t *testing.T) {
+	cases := []struct {
+		vertical string
+		id       string
+		want     contracts.App
+	}{
+		{verticalMart, "martStores1", contracts.AppMart},
+		{verticalFood, "foodStores1", contracts.AppFood},
+		{verticalPharma, "pharmaStores1", contracts.AppPharma},
+		{verticalHome, "stores1", ""},
+	}
+	for _, tc := range cases {
+		rule, ok := sectionFill(contracts.SduiSection{ID: tc.id, Kind: "storeRail", Vertical: tc.vertical})
+		if !ok {
+			t.Fatalf("%s: store rail is not fillable", tc.id)
+		}
+		if rule.app != tc.want || !rule.stores {
+			t.Fatalf("%s: rule = %+v, want app %q and stores", tc.id, rule, tc.want)
+		}
+	}
+}
+
+// "Curated Pins" ships exactly the authored rows in the authored order, and a pinned store rail
+// ships exactly the authored stores — no auto-filled row is appended behind them.
+func TestPinnedFillKeepsOnlyAuthoredRows(t *testing.T) {
+	ctx := context.Background()
+	c, err := cache.Connect(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(
+		&fakeLayouts{sections: []contracts.SduiSection{
+			{ID: "martRail1", Kind: "productRail", Vertical: verticalMart, FillMode: "pinned",
+				ProductIDs: []string{"md-1"}},
+			{ID: "martStores1", Kind: "storeRail", Vertical: verticalMart, FillMode: "pinned",
+				StoreIDs: []string{"store-f1"}},
+		}},
+		fakeProducts{
+			byID:   map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}},
+			newest: []contracts.Product{{ID: "md-2", Name: "Bread", Price: 40}},
+		},
+		fakeStores{
+			byID:     map[string]contracts.Store{"store-f1": {ID: "store-f1"}},
+			topRated: []contracts.Store{{ID: "store-f2"}},
+		},
+		c,
+	)
+	sections, _, err := svc.Mart(ctx, "en", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]contracts.HomeSection{}
+	for _, s := range sections {
+		byID[s.ID] = s
+	}
+	if rows := byID["martRail1"].Products; len(rows) != 1 || rows[0].ID != "md-1" {
+		t.Fatalf("pinned rail rows = %+v, want the authored md-1 only", rows)
+	}
+	if rows := byID["martStores1"].Stores; len(rows) != 1 || rows[0].ID != "store-f1" {
+		t.Fatalf("pinned store rail = %+v, want the authored store-f1 only", rows)
 	}
 }
