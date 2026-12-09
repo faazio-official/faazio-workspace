@@ -205,7 +205,8 @@ Banner heroes are **not** ad-server fill. Since `0153` they come from the SDUI c
 | Pharma top band | `PHARMA_HERO` (retired) | `pharma/PharmaScreen` |
 
 No promo published for a surface → the band collapses; there is no editorial stand-in and no Mongo
-`sdui_layouts` mirror.
+layout store at all (the `(vertical, screen, district)` document in `admins.sdui_layout_versions` is
+the only SDUI source for both the Studio and the customer feeds).
 
 The read is **revalidated, not blindly cached — by the device; edge-cached with an explicit override**:
 `GET /sdui/layout` sends the device `Cache-Control: no-cache` plus a version+epoch `ETag`, and answers
@@ -239,8 +240,8 @@ rejects them, and their `ads.placements` rows are inactive. Historical rows rema
 with `status = 'REJECTED'`; see `db-schema.md` §12.14a for the retained dead columns.
 
 The super-admin **Banners** page (`/admin/super/banners`) is the only authoring surface: it publishes
-an image-only `HERO_PROMO_BANNER` widget through the schema-1.2 control plane. No Mongo
-`sdui_layouts` house fallback is written.
+an image-only `HERO_PROMO_BANNER` widget through the schema-1.2 control plane, into the same Postgres
+screen document as the rails — no Mongo fallback is written.
 
 Seed (`0001_seed.sql`) carries one LIVE demo slot per rail placement only (`ad-demo-home-*`,
 `ad-demo-showcase-1`, `ad-demo-sector-1`). Banner layouts are seeded by migration `0153`, not by the
@@ -282,10 +283,13 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
   The recurrence/recommendation key `faazio:v1:reco:{userIdHash}` is **not** invalidated on order for
   production — a ≤1 h staleness window on recommendations is accepted (recompute on the scaling-stage
   Python service / `user_events` flush).
-- **SDUI layout publish (super-admin, implemented):** `PUT /admin/sdui/home` (`internal/sdui`)
-  writes the ID-only sections to `sdui_layouts` with an atomic `$inc version` and calls
-  `Del(faazio:v1:gateway:sdui:en:/home)`, so the next `GET /sdui/home` recompiles and the ETag
-  changes (`home-v{version}` → the app's `If-None-Match` no longer 304s). A `pg_notify`/Pub/Sub
+- **SDUI layout publish (super-admin, implemented):** `POST /admin/sdui/layouts/publish`
+  (`internal/sdui`) writes the whole screen document — header theme, widgets and `sections` — to
+  `admins.sdui_layout_versions` in one transaction, moves the pointer and purges every
+  `faazio:v1:gateway:sdui:*` key plus the campaign namespace, so the next `GET /sdui/<surface>`
+  recompiles and the ETag changes (`{screen}-v{version}` → the app's `If-None-Match` no longer 304s).
+  `POST /admin/sdui/layouts/reset` republishes the shipped document for a scope the same way. The
+  Studio's own read (`GET /sdui/layout?include=sections`) is `no-store`. A `pg_notify`/Pub/Sub
   automation is scaling-stage; the reply-level TTL (300 s) still bounds staleness if a purge is missed.
 - **Geo reads are stale-while-revalidate (SWR), not empty-on-TTL:** `GET /stores/nearby` /
   `GET /products/nearby` read via `cache.ReadStale` (`internal/platform/cache`). Each value is stored

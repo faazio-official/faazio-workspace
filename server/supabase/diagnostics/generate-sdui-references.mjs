@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Faazio SDUI referential drift guardrail — generator.
 //
-// Reads the SDUI home layout source (server/supabase/seed/mongo/sdui_layouts.json), collects every
+// Reads the shipped SDUI layout source (server/gateway/internal/sdui/default_layout.json), collects every
 // storeId / productId it references, and regenerates verify-sdui-references.sql so the read-only
 // drift check always mirrors the layout source of truth. Zero dependencies (node stdlib only).
 //
 //   node server/supabase/diagnostics/generate-sdui-references.mjs
 //
-// Run it whenever sdui_layouts.json (or seed/mongo/seed.js) changes, and before a deploy so a
+// Run it whenever default_layout.json (or a Studio publish changes the live document) changes, and
+// before a deploy so a
 // section that points at a missing Postgres row surfaces at review time, not on a live phone.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const layoutPath = resolve(here, "../seed/mongo/sdui_layouts.json");
+const layoutPath = resolve(here, "../../gateway/internal/sdui/default_layout.json");
 const outPath = resolve(here, "verify-sdui-references.sql");
 
 // Banner/section/campaign/chip ids (hb-1, martHero, ...) are layout ids, never product/store refs.
@@ -60,7 +61,7 @@ const rows = [
 const sql = `-- Read-only diagnostic — NOT a migration. Do not place SELECT-only checks under migrations/.
 --
 -- SDUI referential drift guardrail. Every storeId/productId the SDUI home layout
--- (Mongo sdui_layouts.home; source server/supabase/seed/mongo/sdui_layouts.json) references must
+-- (shipped layout; source server/gateway/internal/sdui/default_layout.json) references must
 -- exist in Postgres directory.vendors (stores + dining venues) / catalog.products. A referenced id
 -- with no Postgres row renders its SDUI section empty, so this check surfaces that before deploy.
 --
@@ -68,7 +69,7 @@ const sql = `-- Read-only diagnostic — NOT a migration. Do not place SELECT-on
 -- through server/supabase/apply-migration.sh prints no output. Run it in the Supabase SQL Editor (or
 -- any pgx/psql client) instead. See docs/RUNBOOKS/DATABASE_MIGRATIONS.md §5.
 --
--- Regenerate when sdui_layouts.json changes:
+-- Regenerate when the shipped layout changes:
 --   node server/supabase/diagnostics/generate-sdui-references.mjs
 
 -- 1. Referenced ids from the layout (regen: ${layout._id} v${layout.version}, ${new Date().toISOString()}).

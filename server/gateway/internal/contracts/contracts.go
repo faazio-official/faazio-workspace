@@ -412,7 +412,8 @@ type OrderFeedback struct {
 	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
-// SduiSection is one ID-only Home section (Mongo sdui_layouts).
+// SduiSection is one ID-only screen section, stored in that screen's Postgres document
+// (admins.sdui_layout_versions.payload.sections).
 type SduiSection struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
@@ -693,29 +694,18 @@ type StoreReader interface {
 	ByIDs(ctx context.Context, ids []string) ([]Store, error)
 }
 
-// LayoutSource reads ID-only SDUI layouts (implemented by internal/reco). Home returns the
-// layout version alongside its sections so the gateway can emit a stable ETag per publish.
+// LayoutSource reads a screen's published SDUI section plane for the PAN_INDIA scope (implemented by
+// internal/sdui over Postgres admins.sdui_layout_versions). It returns the layout version alongside
+// the sections so the gateway can emit a stable ETag per publish. A screen's sections live in that
+// screen's own document, so `vertical` selects the document as well as the feed.
 type LayoutSource interface {
-	Home(ctx context.Context) ([]SduiSection, int64, error)
+	Home(ctx context.Context, vertical string) ([]SduiSection, int64, error)
 }
 
-// LayoutWriter persists an ID-only SDUI layout (implemented by internal/reco, Mongo sdui_layouts).
-// SaveHome replaces the Home sections and returns the new version (a monotonic bump), which the
-// caller uses to purge the compiled-feed cache so the next read recompiles and the ETag changes.
-type LayoutWriter interface {
-	SaveHome(ctx context.Context, sections []SduiSection) (int64, error)
-}
-
-// DistrictLayoutSource optionally republishes the Home layout per district. A source that also
-// implements it lets the editor read the override document while readers that do not keep the
-// global-only behaviour.
+// DistrictLayoutSource optionally resolves the same document for one district. A district with its
+// own published document shadows PAN_INDIA; one without keeps the global document.
 type DistrictLayoutSource interface {
-	HomeFor(ctx context.Context, district string) ([]SduiSection, int64, error)
-}
-
-// DistrictLayoutWriter optionally writes a district override of the Home layout.
-type DistrictLayoutWriter interface {
-	SaveHomeFor(ctx context.Context, district string, sections []SduiSection) (int64, error)
+	HomeFor(ctx context.Context, vertical, district string) ([]SduiSection, int64, error)
 }
 
 // ErrLayoutNotFound marks a missing layout document so callers can fall back to the global one.

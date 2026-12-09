@@ -128,7 +128,7 @@ Traceability is 1:1 — each production table documents its `@data/*` source.
 | `inventory.stock` / `carts` / `reservations` / `pickup_points` | `data/inventory/stock.ts`, `data/cart/*` | DynamoDB |
 | `checkout.*` (users/addresses/coupons/orders/order_items/payments/events) | `data/checkout/orders.ts` | CockroachDB |
 | `accounts.*` (profile/membership/order_status/nav/nav_defaults/details) | `data/accounts/profile.ts` | CockroachDB (PostgreSQL-shaped) |
-| `recommendations.*` (sdui_layouts/user_events/recommendations/product_stats; segments scaling-stage) | `data/home/sdui.ts` | MongoDB |
+| `recommendations.*` (user_events/recommendations/product_stats; segments scaling-stage) | `data/home/sdui.ts` | MongoDB |
 
 > **Ownership note:** `catalog.*`, `directory.*`, `reviews.*`, and `accounts.*` physically live in the
 > same CockroachDB cluster as `checkout.*`, but each is owned by a distinct logical schema (documented
@@ -916,11 +916,22 @@ public output exposes `user_name`, `rating`, `comment` only. Moderation queries 
 ## 8. Service 6 — Recommendations (Python · FastAPI + MongoDB)
 
 > **Production:** MongoDB Atlas M0 is kept **as-is** (no change); the Python service is the scaling
-> stage — the Go gateway reads `sdui_layouts` directly (ID-only) until then.
+> stage — the Go gateway reads `user_events`/`recommendations` directly (ID-only) until then.
 
-**Collections:** `user_events` (TTL), `recommendations`, `segments`, `product_stats`, `sdui_layouts`.
+**Collections:** `user_events` (TTL), `recommendations`, `segments`, `product_stats`.
+`segments` stays scaling-stage (not written by the gateway).
 
-### 8.1 `sdui_layouts` — absorbs `data/home/sdui.ts` (ID-only doc tree)
+> **SDUI layouts are not Mongo.** Screen sections live in the Postgres document
+> `admins.sdui_layout_versions.payload.sections` (keyed `(vertical, screen, district)`) beside the
+> header theme and widgets — see §12.50. The former `sdui_layouts` collection, its seed
+> (`server/supabase/seed/mongo/sdui_layouts.json`) and the `GET/PUT /admin/sdui/home` endpoints are
+> removed; the sections below describe the retired design and are kept only for history.
+
+### 8.1 Payload tree — absorbs `data/home/sdui.ts` (ID-only doc tree; Mongo copy retired)
+
+> Now stored as the `payload` of the `(vertical, screen, district)` row in
+> `admins.sdui_layout_versions` (Postgres, §12.50). The shape below is kept because the payload is
+> byte-compatible with it; nothing reads Mongo.
 
 The Home feed is stored as **ID-only** documents — every leaf references `catalog.products` /
 `directory.stores` ids rather than embedding product data (exactly the `SduiSection` design in
@@ -929,7 +940,7 @@ Brand-accent `accent` values below use the placeholder `brand-accent`; the colou
 itself is the Faazio Blue token defined in `docs/UI_DESIGN_SYSTEM.md` §5.
 
 ```js
-// Mongo collection: sdui_layouts
+// payload of admins.sdui_layout_versions (formerly the Mongo sdui_layouts document)
 {
   _id: 'home',                       // the single live layout (per locale/env)
   version: 7,                        // version prefix for cache keys + purge
@@ -1000,11 +1011,10 @@ they are ID-only (store + product refs) and never carry money.
 The gateway emits `ETag: "home-v{version}"` on `GET /sdui/home`; a matching `If-None-Match` returns
 `304`, so repeat polls cost ~50 B instead of the full compiled tree.
 
-**Write path (super-admin):** the portal's *App layout* page edits this doc through
-`GET`/`PUT /admin/sdui/home` (`internal/sdui` → `contracts.LayoutWriter` →
-`reco.Repo.SaveHome`). `SaveHome` upserts with an atomic `$inc version` (+ `updatedAt`) so the
-version is monotonic, and the handler purges `faazio:v1:gateway:sdui:en:/home`, `…:/mart`, `…:/food`,
-`…:/pharma` and the `faazio:v1:home:campaigns:` namespace after the write —
+**Write path (super-admin, retired — see §19):** the portal's *App layout* page used to edit this doc
+through `GET`/`PUT /admin/sdui/home` (`internal/sdui` → `contracts.LayoutWriter` →
+`reco.Repo.SaveHome`). It now writes the screen's Postgres document; the purge of every
+`faazio:v1:gateway:sdui:*` key (and the `faazio:v1:home:campaigns:` namespace) is unchanged —
 the app picks up the new content on its next poll with no release. The write is audited
 (`SDUI_PUBLISH`). Payload bounds (≤40 sections, ≤100 id refs/section, ids ≤64 chars, ≤20 chips,
 ≤8 banners/section with `imageUrl` ≤512 chars, ≤20 campaigns/section with `carousel` ∈ {1,2})
@@ -1031,10 +1041,12 @@ the TTL index is the only index, keeping M0 writes/space minimal.
 ### 8.3 `recommendations` / `segments` / `product_stats`
 
 > **Production status:** the gateway now ships a **read path** over these collections (`GET
-> /recommendations`, migration `0014` series). MongoDB in production is **exactly four collections**:
-> `sdui_layouts` + `user_events` (live writes) and `recommendations` + `product_stats` (validated,
-> read-only — written by the scaling-stage batch job). `segments` remains scaling-stage. Both read-only collections are
-> created + validated eagerly by `server/supabase/seed/mongo/seed.js` (`collMod`, moderate validation).
+> /recommendations`, migration `0014` series). MongoDB in production is **three collections**:
+> `user_events` (live writes) and `recommendations` + `product_stats` (validated,
+> read-only — written by the scaling-stage batch job). `segments` remains scaling-stage. SDUI layouts
+> are no longer a collection at all: they live in Supabase `admins.sdui_layout_versions` (§8.1). The
+> read-only collections are created + validated eagerly by `server/supabase/seed/mongo/seed.js`
+> (`collMod`, moderate validation).
 
 - `recommendations`: precomputed per-user (`userIdHash`) product-id list (`{ userIdHash, productIds[], generatedAt }`), ID-only, ≤ 100 ids.
 - `segments`: user-segment mappings (ID-only) — still scaling-stage, no validator/writes.
@@ -1820,8 +1832,9 @@ UPDATE catalog.products SET status = 'ACTIVE'
 Reads: `GET /stores/{id}/products` (anonymous, keyset-paginated by `(rating DESC, id ASC)`, only
 `ACTIVE` rows, PII-free product projection). The first page is cached `catalog:store-products:{storeId}`
 300 s (caching doc §5) and purged on `PRODUCT_EDIT` / status change. No new table — the Mart hero
-banners and Daily Essentials rail are SDUI-owned (`sdui_layouts/home` sections `martHero`/`martEssentials`,
-§8.1 / `docs/architecture/data-layer-sdui.md`); `mf-*` ghost ids were retired for real `gr-*` catalog ids.
+banners and Daily Essentials rail are SDUI-owned (`admins.sdui_layout_versions` Home document,
+sections `martHero`/`martEssentials`, §8.1 / `docs/architecture/data-layer-sdui.md`); `mf-*` ghost ids
+were retired for real `gr-*` catalog ids.
 
 ### 12.16 Media registry — R2 bytes, SQL identity (migration `0025`)
 
@@ -3845,8 +3858,8 @@ create unique index seller_document_requests_one_pending_idx
 `docs/architecture/caching-cloudflare-valkey.md` §5 (`sdui:screen:*`),
 portal page `/admin/super/layouts`.
 
-Supabase Postgres tables in `admins` (NOT Mongo — the Mongo `sdui_layouts` doc above stays the
-compiled home-feed source):
+Supabase Postgres tables in `admins` — the **only** SDUI layout authority (the Mongo `sdui_layouts`
+collection described in §8.1 is retired; nothing writes or reads it):
 
 - `admins.sdui_layout_versions` — append-only, one row per published version: `id`, `vertical`,
   `screen`, `district_id` (NULL = PAN_INDIA), `version_num`, `layout_json` (JSONB, schema 1.2,
@@ -4063,3 +4076,26 @@ file the same application twice, or file it once and never find it again after i
 - Note: `otp_verified` is NULL for a web submission and `true` after a claim; there is no separate
   phone-verification table.
 - Applied from a developer terminal (`server/supabase/apply-migration.sh`), not run by Render.
+
+### 12.59 Rider face gate + hourly shift slots (migrations `0203`, `0204`)
+
+**Authority:** `monolith-breakdown.md` §1 (delivery row), `mobile-app.md` (rider nav graph),
+`user-interaction-workflow/delivery/verification/index.md`, `delivery/shifts/hourly-slots.md`.
+
+**`0203_delivery_face_gate.sql`** — additive columns on `delivery.delivery_boys`:
+`face_embedding real[]` (null until enrolment; constraint `delivery_boys_face_embedding_192` enforces
+`array_length(face_embedding, 1) = 192` or null), `face_registered_at`, `face_verified_at`
+(`timestamptz`). Only a Super Admin reset clears a registration, and it clears the timestamp with it.
+The embedding is computed on the device by MobileFaceNet; no image bytes are stored or uploaded.
+
+**`0204_delivery_slots_and_tips.sql`** —
+- `delivery.rider_slot_bookings` (`booking_id` PK, `rider_id` → `delivery_boys` on delete cascade,
+  `slot_date date`, `slot_hour smallint` 0–23, `status` `BOOKED`/`CANCELLED`, `created_at`,
+  `updated_at`). Partial unique index `rider_slot_bookings_active_uniq`
+  (`rider_id, slot_date, slot_hour`) `where status = 'BOOKED'`: one live booking per hour, cancelled
+  rows never block a re-book; `rider_slot_bookings_slot_idx` serves per-slot capacity counts.
+- `delivery.delivery_orders.tip_paisa int8 not null default 0 check (>= 0)` — the customer tip is
+  100 % rider money, never a platform fee.
+
+The slot grid itself is generated (three IST days, `slotDaysAhead = 2`); no slot table exists.
+Applied from a developer terminal (`server/supabase/apply-migration.sh`), never by Render.

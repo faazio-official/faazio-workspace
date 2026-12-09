@@ -145,15 +145,26 @@ legacy fixtures (never hand-copied), so the two surfaces can't drift:
 | `inventory/stock.ts` | Go + DynamoDB | net-new stock rows | Supabase `inventory` |
 | `checkout/orders.ts` | Go + CockroachDB | account/cart/addresses/coupons | Supabase `checkout` |
 | `accounts/profile.ts` | Go + PostgreSQL | account profile/orders/nav/details | Supabase `accounts` |
-| `home/sdui.ts` | Python + MongoDB | home section structure — **IDs only** | MongoDB `sdui_layouts` |
+| `home/sdui.ts` | Go + PostgreSQL | screen section structure — **IDs only** | `admins.sdui_layout_versions.payload.sections` |
 
-The Home SDUI doc is now **web-editable** end to end: `client/web/platform`'s *App layout*
-page (`app/admin/super/sdui`) reads the raw ID-only sections from `GET /admin/sdui/home` and
-publishes edits via `PUT /admin/sdui/home` (super-admin, `internal/sdui` → `reco.Repo.SaveHome`
-`$inc version` + compiled-feed cache purge). A read-only `POST /admin/sdui/preview` runs the same
+The SDUI doc is **web-editable** end to end and has **one store**: the sections of a screen live in
+that screen's own Postgres document beside its header theme and widgets. `client/web/platform`'s
+*App layout* page (`app/admin/super/sdui`) reads them from `GET /sdui/layout?include=sections`
+(`no-store`, with `sections_published:false` when the scope has no document and the shipped layout is
+being served) and publishes edits via `POST /admin/sdui/layouts/publish` (super-admin,
+`internal/sdui`: one transaction over the document, then the compiled-feed cache purge);
+`POST /admin/sdui/layouts/reset` republishes the shipped document for that scope. The Mongo
+`sdui_layouts` collection and the `GET/PUT /admin/sdui/home` pair are gone. A read-only
+`POST /admin/sdui/preview` runs the same
 compile pass over an unsaved draft (live catalog/store joins, no layout write, no cache write) so the
 Studio's phone canvas shows the real rows an `auto` rail will ship. The app's `GET /sdui/home` then
 recompiles on its next poll — no app release.
+
+**Cutover.** Production moves over by publishing once from the Studio: after the cutover deploy a
+SUPER_ADMIN opens **App layout** for each live `(surface, district)` scope and clicks **Publish Live**
+once, which writes that scope's whole document. The retired Mongo document is deliberately not
+imported (no `cmd/sdui-import`); until a scope is published it keeps serving the shipped
+`default_layout.json`, and the Studio says so with `sections_published:false`.
 
 **Widget contract (`kind` / `preset` / `taxonomyCategoryIds` / `hideWhenEmpty`).** Each section may
 carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`, `storeRail`,
@@ -189,12 +200,13 @@ silently (`warnUnrenderedSection`).
 `?lat=&lng=` (the section distance filter; the compiled document is cached per locale+district, so a
 coordinate never splits a cache) and `?locale=` (`en`/`ta`, default `en`). `GatewayClient` sends the
 settled origin and the selected language on every feed read; omitting them silently disabled every
-`maxDistanceKm` section and compiled for the default locale. `GET/PUT
-/admin/sdui/home?district=<code>` scope an override document (`home:<code>`, global `home` as the
-fallback); `POST /admin/sdui/home/reset-default` restores the embedded `default_layout.json`.
+`maxDistanceKm` section and compiled for the default locale. Every Studio call is scoped by
+`(vertical, screen, district)` and the district is canonicalised on both sides, so a publish under
+`trichy` and a read under `TRICHY` address one document and one cache key; a scope with no published
+document serves the shipped `default_layout.json` for that surface.
 
-**Mart merchandising via the same doc.** The Mart feed is server-controlled by three sections in the
-same `sdui_layouts/home` doc, served on their own endpoint `GET /sdui/mart` (so the Mart screen never
+**Mart merchandising via its own document.** The Mart feed is server-controlled by three sections in
+the Mart document (`vertical=mart, screen=home`), served on their own endpoint `GET /sdui/mart` (so the Mart screen never
 downloads or couples to the full Home payload/ETag): `martHero` (an array of editorial `banners` with
 image + copy), `martDeals` and `martEssentials` (real `catalog` product ids). Because the Home renderer
 ignores unknown section ids, one doc drives both feeds. `martService.fetchMartFeed` reads them through

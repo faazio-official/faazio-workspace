@@ -60,7 +60,7 @@ server/
   (`docs/RUNBOOKS/DATABASE_MIGRATIONS.md`) — always **apply migrations before rolling the deploy**.
 - **Verify:** `go build/vet/test ./...` + `go run ./tools/importlint`.
 - **Origins:** Supabase (Postgres) for catalog/directory/reviews/checkout/accounts/inventory;
-  MongoDB Atlas for `sdui_layouts` + events; Aiven Valkey read-through; Cloudflare in front.
+  MongoDB Atlas for events + recommendations; Aiven Valkey read-through; Cloudflare in front.
 - **Public media:** R2 public objects resolve via `R2_CDN_BASE` (custom domain, immutable) or, when
   unset, `PUBLIC_BASE_URL` + `GET /assets/{key}` (302 → 300 s presigned GET — no custom domain or
   `r2.dev` needed). Private Rx/KYC objects always use presigned GETs.

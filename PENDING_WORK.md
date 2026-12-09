@@ -85,9 +85,9 @@ node server/supabase/seed/generate.mjs               # 0001_seed.sql now emits m
   `contracts.DiscountReader` (`internal/promo.Repo.ActiveDiscounts`), so the charged amount matches
   the festival price the app overlays (`promo.active-discounts`). Coupons settle through
   `contracts.CouponValidator` as before.
-- **Seed ↔ Mongo SDUI drift — fixed.** `generate.mjs` now owns the W38 `martHero` + `martEssentials`
-  Mongo SDUI sections (`MART_SDUI` splice: hero above `adBanner`, essentials after `dealsOfDay`), so
-  re-running the generator reproduces the committed `seed/mongo/sdui_layouts.json` byte-for-byte.
+- **Seed ↔ SDUI drift — retired with the Mongo plane.** `generate.mjs` no longer emits a Mongo SDUI
+  document: the live layout is the `(vertical, screen, district)` row in `admins.sdui_layout_versions`,
+  written only by a Studio publish, so there is no seed copy that can drift.
 
 ---
 
@@ -116,10 +116,10 @@ cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` ro
 
 ### Findings that drove the split (all resolved)
 
-1. **Two SDUI systems coexisted.** The control plane (`admins.sdui_layout_versions`, schema 1.2,
-   `GET /sdui/layout`) is now the only banner authority, and all four screens render it. The Mongo
-   `sdui_layouts` doc keeps its `banners[]` leaf only as the editorial fallback; one publish writes
-   both so they cannot disagree. **Unifying the two stores is still open** (see below).
+1. **Two SDUI systems coexisted.** Closed: the control plane (`admins.sdui_layout_versions`, schema
+   1.2, `GET /sdui/layout`) is the only SDUI source for all four screens — sections, heroes and header
+   ship in one document published from the Studio. The Mongo `sdui_layouts` plane is deleted; see
+   `docs/architecture/db-schema.md` §8.1 for the retired design.
 2. **Rails cannot be bought.** `ads.placements` still seeds only hero rows (`0073`), so
    `eligiblePlacementsFor` filters `HOME_TOP`/`SPONSORED_SHOWCASE`/`SECTOR_RAIL` out and
    `requestAdSlot()` has no caller. The seller Ads page is now a read-only rail board. **Open.**
@@ -138,7 +138,7 @@ cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` ro
 | 2a | Retire the seller **Shop-page ads** playlist (`StorefrontPlaylist` + `saveShopAd`/`updateShopAd`/`deleteShopAd`/`reorderShopAds`) | 🟢 deleted; `shop-page-ads.md` marked Removed |
 | 2b | **Delete `CATEGORY_TOP` + `STORE_TOP`** end-to-end: customer app (5 hosts), seller wizard, gateway allow-list, `POST /ads/campaigns/reorder` + its repo methods, `ads.placements` rows deactivated. DB columns kept as dead columns | 🟢 `0152`; `db-schema.md` §12.14a |
 | 3 | Render the SDUI banner on Home / Mart / Pharma (Food already did), replacing the `CampaignHero` fill | 🟢 `0153` — `SduiHeroBand` on all four screens; `CampaignHero` deleted |
-| 3a | Unify the two SDUI authors (control plane vs Mongo `sdui_layouts`) into one storage | 🟢 banners publish only to the control plane; the house-fallback mirror write is removed |
+| 3a | Unify the two SDUI authors (control plane vs Mongo `sdui_layouts`) into one storage | ✅ single store — `admins.sdui_layout_versions` carries sections + hero + theme; Mongo plane and `PUT /admin/sdui/home` deleted (§8.1) |
 | 4 | Seed `ads.placements` rows for the three rail placements + build the seller rail-create UI (`requestAdSlot`) | ⬜ |
 | 5 | Retire the seller `CampaignWizard` hero path | 🟢 `0153` — wizard, `heroCampaigns` slice and all `/ads/campaigns*` routes deleted |
 | 6 | Update `caching-cloudflare-valkey.md` §5b ✅, `mobile-app.md` ✅, `web-portal.md` ✅, `db-schema.md` ✅, `mvp-backend.md` ✅, `monolith-breakdown.md` ✅, the workflow pages ✅ and `FAAZIO_USER_FLOW_GUIDE.md` (v1.29) ✅ | 🟢 done |

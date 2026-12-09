@@ -29,7 +29,6 @@ func TestLegacySectionsNormalizeKindAndCarryCopy(t *testing.T) {
 			{ID: "filterFeed", Title: "Discover"},
 			{ID: "hotBrandDeals", Title: "Brands"},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}}},
 		fakeStores{},
 		newTestCache(t),
@@ -79,7 +78,6 @@ func TestSectionSortOrdersResolvedRails(t *testing.T) {
 	}
 	svc := NewService(
 		&fakeLayouts{sections: sections},
-		&fakeLayouts{},
 		fakeProducts{newest: pool},
 		fakeStores{},
 		newTestCache(t),
@@ -124,8 +122,7 @@ func TestDailySectionsRespectISTWindows(t *testing.T) {
 				{ID: "morning", Title: "Morning", ActiveFrom: "09:00", ActiveTo: "17:00", ProductIDs: []string{"md-1"}},
 				{ID: "lateNight", Title: "Late", ActiveFrom: "22:00", ActiveTo: "02:00", ProductIDs: []string{"md-1"}},
 			}},
-			&fakeLayouts{},
-			fakeProducts{byID: map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}}},
+				fakeProducts{byID: map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}}},
 			fakeStores{},
 			newTestCache(t),
 		).WithClock(func() time.Time { return now })
@@ -168,8 +165,7 @@ func TestSectionDistrictScoping(t *testing.T) {
 				{ID: "national", Title: "Everywhere", ProductIDs: []string{"md-1"}},
 				{ID: "annanagar", Title: "Anna Nagar", DistrictIDs: []string{"annanagar"}, ProductIDs: []string{"md-1"}},
 			}},
-			&fakeLayouts{},
-			fakeProducts{byID: map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}}},
+				fakeProducts{byID: map[string]contracts.Product{"md-1": {ID: "md-1", Name: "Milk", Price: 60}}},
 			fakeStores{},
 			newTestCache(t),
 		)
@@ -202,7 +198,6 @@ func TestBannerSchedulesAndTapTargets(t *testing.T) {
 				{ID: "hb-morning", Title: "Morning", ImageURL: "https://img.example/morning.jpg", ActiveFrom: "09:00", ActiveTo: "11:00"},
 			}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{},
 		fakeStores{},
 		newTestCache(t),

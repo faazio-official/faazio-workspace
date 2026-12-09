@@ -608,12 +608,12 @@ shown in portal lists (the Tamil name renders as a secondary line once authored)
 ### Home SDUI publish (`admin/super/sdui`)
 
 The **App layout** page is the control surface for the customer app's section rails. It hydrates the
-raw ID-only layout from `GET /admin/sdui/home` (super-admin only, no-store) and publishes edits through
-`saveSduiHomeSections` → `PUT /admin/sdui/home` followed by
-`POST /admin/sdui/layouts/publish` for the widget plane. The gateway (`internal/sdui` → `reco.Repo.SaveHomeFor`)
-bumps the Mongo document version and reads it back so every editor field round-trips; the Postgres
-control plane increments its pointer epoch. Both writes purge compiled Valkey namespaces and
-Cloudflare feed/layout URLs. The UI single-flights publish and leaves edits dirty with an explicit
+published screen document from `GET /sdui/layout?include=sections` (super-admin, `no-store`) and
+publishes the whole screen — sections plus hero widgets and header theme — through one call,
+`POST /admin/sdui/layouts/publish`. The gateway (`internal/sdui` → `ControlHandler`) writes a new
+row in `admins.sdui_layout_versions` keyed by `(vertical, screen, district)`, moves the pointer and
+reads the document back so every editor field round-trips. A publish purges compiled Valkey
+namespaces and Cloudflare feed/layout URLs. The UI single-flights publish and leaves edits dirty with an explicit
 error banner/toast on any failed write. The page edits section titles and `productIds` (id-only refs to
 `catalog.products`) and the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. It deliberately holds
 **no** poster editor: every customer hero banner is authored on `admin/super/banners`
@@ -692,7 +692,7 @@ the real customer name/phone. Either way the board reflects real gateway rows.
   sector caps, audit logs, rewards rates + ledger) hydrate for `DISTRICT_ADMIN`/`SUPER_ADMIN`;
   `/settlements` + `/payouts` hydrate for `SELLER`/`SUPER_ADMIN`; seller-console slices
   (`/seller/pricing`, `/seller/inventory`, `/seller/stores`) hydrate for `SELLER` only;
-  `/district-admins` + `/admin/sdui/home` stay SUPER_ADMIN-only. Unauthorized roles keep the seed
+  `/district-admins` + `/sdui/layout?include=sections` stay SUPER_ADMIN-only. Unauthorized roles keep the seed
   slice (previously a SELLER polled the admin-only promo/rewards/audit endpoints and a
   DISTRICT_ADMIN polled the seller-led settlement/payout endpoints, so every sign-in and tab
   refocus fired a batch of 401s that `safe()` swallowed).

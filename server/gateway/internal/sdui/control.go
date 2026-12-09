@@ -9,15 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
 // SDUI layout control plane (schema 1.2).
 //
-// A layout is the versioned, district-targeted payload a screen renders: one header theme plus an
-// ordered widget list with explicit schedules. It is validated here — strictly — before it is
-// stored, because a malformed payload crashes the bare React Native renderer. The Go check is the
-// source of truth; the portal's Zod schema mirrors these rules for inline feedback only.
+// A layout is the versioned, district-targeted payload a screen renders: one header theme, an
+// ordered widget list with explicit schedules, and the screen's feed sections. It is validated here
+// — strictly — before it is stored, because a malformed payload crashes the bare React Native
+// renderer. The Go check is the source of truth; the portal's Zod schema mirrors these rules for
+// inline feedback only.
 
 // SchemaVersion is the only payload contract this build accepts.
 const SchemaVersion = "1.2"
@@ -171,6 +173,11 @@ type Payload struct {
 	SchemaVersion string      `json:"schema_version"`
 	HeaderTheme   HeaderTheme `json:"header_theme"`
 	Widgets       []Widget    `json:"widgets"`
+	// Sections is the screen's feed plane. It lives in the same document as the header and the
+	// widgets so one publish writes one row: a screen can never ship a new hero with an old section
+	// list, or the reverse. Entries keep the section contract's camelCase keys (they are stored and
+	// served back verbatim) while the envelope above stays snake_case.
+	Sections []contracts.SduiSection `json:"sections,omitempty"`
 }
 
 // FieldError is one validation failure, addressed by a JSON path so the portal can point at a field.
@@ -412,10 +419,74 @@ func (p *Payload) Validate() *ValidationError {
 		}
 	}
 
+	errs = append(errs, validatePayloadSections(p.Sections)...)
+	// The field loop above reports the bounds it can address by path; validSections holds the full
+	// reference schema (per-ref id lengths, chips, banners, campaigns). Any section set it rejects is
+	// refused here too, so the publish path bounds a stored document exactly as the Studio's editor does.
+	if len(errs) == 0 && len(p.Sections) > 0 && !validSections(p.Sections) {
+		add("sections", "one or more sections exceed the documented bounds")
+	}
+
 	if len(errs) > 0 {
 		return &ValidationError{Errors: errs}
 	}
 	return nil
+}
+
+// validatePayloadSections bounds the feed plane stored beside the header and widgets. Every id is a
+// bounded reference the compile pass resolves, so a published layout can never grow the stored
+// document — or the compile — without limit. Vertical and screen, when present, must name a real
+// surface: a section filed under a typo would silently never reach the app.
+func validatePayloadSections(sections []contracts.SduiSection) []FieldError {
+	var errs []FieldError
+	add := func(path, msg string) { errs = append(errs, FieldError{Path: path, Message: msg}) }
+
+	if len(sections) > maxSections {
+		add("sections", fmt.Sprintf("at most %d sections per screen", maxSections))
+	}
+	seen := make(map[string]int, len(sections))
+	for i, section := range sections {
+		base := fmt.Sprintf("sections[%d]", i)
+		id := strings.TrimSpace(section.ID)
+		if id == "" || len(id) > maxSectionIDLen {
+			add(base+".id", fmt.Sprintf("must be 1-%d characters", maxSectionIDLen))
+		} else if prev, dup := seen[id]; dup {
+			add(base+".id", fmt.Sprintf("duplicate of sections[%d].id", prev))
+		} else {
+			seen[id] = i
+		}
+		if len(section.Title) > maxTitleLen {
+			add(base+".title", fmt.Sprintf("must be %d characters or fewer", maxTitleLen))
+		}
+		if len(section.Subtitle) > maxSubtitleLen {
+			add(base+".subtitle", fmt.Sprintf("must be %d characters or fewer", maxSubtitleLen))
+		}
+		if v := strings.ToLower(strings.TrimSpace(section.Vertical)); v != "" && !contains(Verticals, v) {
+			add(base+".vertical", "must be mart, food or pharma")
+		}
+		if s := strings.ToLower(strings.TrimSpace(section.Screen)); s != "" && !contains(Screens, s) {
+			add(base+".screen", "unknown screen "+section.Screen)
+		}
+		if len(section.ProductIDs) > maxRefs {
+			add(base+".productIds", fmt.Sprintf("at most %d pinned products", maxRefs))
+		}
+		if len(section.StoreIDs) > maxRefs {
+			add(base+".storeIds", fmt.Sprintf("at most %d pinned stores", maxRefs))
+		}
+		if len(section.Items) > maxRefs {
+			add(base+".items", fmt.Sprintf("at most %d items", maxRefs))
+		}
+		if section.MaxDistanceKm < 0 || section.MaxDistanceKm > 100 {
+			add(base+".maxDistanceKm", "must be between 0 and 100")
+		}
+		if section.MaxAds < 0 || section.MaxAds > 2 {
+			add(base+".maxAds", "must be between 0 and 2")
+		}
+		if _, err := storehours.NormalizeSlots(&section.ActiveWindows); err != nil {
+			add(base+".activeWindows", err.Error())
+		}
+	}
+	return errs
 }
 
 // AsValidationError reports whether err is a payload validation failure.

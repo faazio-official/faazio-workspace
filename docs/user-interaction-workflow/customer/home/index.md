@@ -77,7 +77,7 @@
 
 ## Data path
 
-- Primary: `gateway.getHomeFeed()` → `GET /sdui/home` → Mongo `sdui_layouts` + Postgres
+- Primary: `gateway.getHomeFeed()` → `GET /sdui/home` → Postgres `admins.sdui_layout_versions` +
   `catalog.products` / `directory.stores` joins, cached at the edge.
 - Supporting reads: `fetchCategoryRail`, `getLiveAds`, `getSduiLayout`, `getProductsByIds`,
   `getActiveDiscounts`.

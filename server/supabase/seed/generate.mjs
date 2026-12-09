@@ -2,7 +2,9 @@
 /**
  * Seed generator — compiles the root `@data/*` fixtures (the mock twins) and emits:
  *   server/supabase/seed/0001_seed.sql        (Postgres seed, IDs identical to @data)
- *   server/supabase/seed/mongo/sdui_layouts.json
+ *
+ * SDUI layouts are not seeded here: the live document lives in `admins.sdui_layout_versions` and is
+ * written by a Studio publish (`POST /admin/sdui/layouts/publish`).
  *
  * IDs are copied verbatim from @data so cache keys/CDN URLs stay stable (contract freeze,
  * docs/architecture/monolith-breakdown.md §4). Re-run after any @data fixture change:
@@ -574,20 +576,6 @@ sql.push('');
 sql.push('commit;');
 sql.push('');
 
-// ---------------------------------------------------------------- SDUI sections
-// The ID-only Home doc is `@data/home/sdui.ts` verbatim (single source). It now owns the Mart
-// sections too (`martHero` house banners + `martDeals`/`martEssentials` id lists), so the Mart feed
-// has one merchandising owner and the mock/remote shapes match exactly. `HomeView` skips unknown ids
-// (`default → null`); `martService.fetchMartFeed` is the only reader of the Mart sections.
-function buildSduiSections() {
-  return d.homeSdui.map((s) => ({
-    id: s.id, title: s.title, subtitle: s.subtitle ?? null, accent: s.accent,
-    productIds: s.productIds, storeIds: s.storeIds ?? [], chips: s.chips ?? [],
-    ...(s.banners && s.banners.length ? { banners: s.banners } : {}),
-    ...(s.campaigns && s.campaigns.length ? { campaigns: s.campaigns } : {}),
-  }));
-}
-
 // ---------------------------------------------------------------- lean-contract checks
 // Fail loudly if a fixture ever violates the dtype freeze (WORKFLOW_SCRATCHPAD.md §0):
 // money is integer paisa, ratings are 0–5 at 1 decimal, search tokens must fit the 64-char
@@ -701,29 +689,22 @@ assertLeanContract();
 writeFileSync(join(here, '0001_seed.sql'), sql.join('\n'));
 
 // ---------------------------------------------------------------- Mongo seed
-const sduiDoc = {
-  _id: 'home',
-  version: 1,
-  locale: 'en',
-  // Deterministic publish stamp: version drives the gateway ETag, this is informational only.
-  updatedAt: '2026-01-01T00:00:00.000Z',
-  sections: buildSduiSections(),
-};
+// Screen layouts are not seeded here: sections live in each screen's Postgres document
+// (admins.sdui_layout_versions) and the shipped layout is embedded in the gateway
+// (server/gateway/internal/sdui/default_layout.json). Mongo keeps events + recommendations only.
 const mongoDir = join(here, 'mongo');
 mkdirSync(mongoDir, { recursive: true });
-writeFileSync(join(mongoDir, 'sdui_layouts.json'), JSON.stringify(sduiDoc, null, 2) + '\n');
 writeFileSync(
   join(mongoDir, 'user_events.example.json'),
   JSON.stringify({ _id: '65f000000000000000000000', userIdHash: 'sha256:<hex>', productId: 'fm-f1', event: 'view', at: '2026-01-01T00:00:00Z', ttlDays: 90 }, null, 2) + '\n',
 );
 
-// mongosh init script (docker-compose / Atlas): upsert the layout, indexes, and the four MVP
-// collection validators (sdui_layouts, user_events, recommendations, product_stats).
+// mongosh init script (docker-compose / Atlas): the user_events TTL index and the defence-in-depth
+// validators for the three Mongo collections (user_events, recommendations, product_stats).
 writeFileSync(join(mongoDir, 'seed.js'), [
-  '// Faazio Mongo seed — generated. Upserts the ID-only Home layout, the user_events TTL index,',
-  '// and the defence-in-depth validators for the four MVP collections. `segments` stays Future Prod.',
+  '// Faazio Mongo seed — generated. Creates the user_events TTL index and the defence-in-depth',
+  '// validators. Screen layouts are Postgres-only (admins.sdui_layout_versions), not seeded here.',
   'db = db.getSiblingDB(process.env.MONGO_DATABASE || "faazio");',
-  'db.sdui_layouts.replaceOne({ _id: "home" }, ' + JSON.stringify(sduiDoc) + ', { upsert: true });',
   'db.user_events.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "user_events_ttl" });',
   '// Reject junk at write time (the gateway handler already allowlists); keeps Atlas M0 bounded.',
   'db.runCommand({',
@@ -769,7 +750,7 @@ writeFileSync(join(mongoDir, 'seed.js'), [
   '  db.runCommand({ collMod: def.name, validator: { $jsonSchema: def.schema },',
   '    validationLevel: "moderate", validationAction: "error" });',
   '}',
-  'print("mongo seed: sdui_layouts=home version=" + ' + JSON.stringify(sduiDoc.version) + ' + " + 4 collections");',
+  'print("mongo seed: 3 collections (user_events, recommendations, product_stats)");',
   '',
 ].join('\n'));
 

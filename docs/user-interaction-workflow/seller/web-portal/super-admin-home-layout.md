@@ -16,14 +16,24 @@ names + **Edit districts**) so it never dominates the pane. A district selector 
 document. **Header & tiles** opens the
 widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
 Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
-Live** writes the Mongo-backed section plane and then the Postgres-backed widget plane (every hero slide plus the header), guarded against concurrent clicks. Each read is `no-store`; successful writes purge compiled Valkey keys and Cloudflare feed/layout URLs. A confirmed PUT response is read back from Mongo and only a completed two-plane publish clears the dirty state; failures show an explicit banner and toast. **Reset to shipped** restores `default_layout.json`.
+Live** is one atomic write (`POST /admin/sdui/layouts/publish`) of the whole screen document — its
+sections plus every hero slide and the header theme — keyed by `(vertical, screen, district)` and
+guarded by an idempotency key against double clicks. Each read is `no-store`; a successful publish
+purges the compiled Valkey keys and Cloudflare feed/layout URLs, and the confirmed document is read
+back from Postgres with `GET /sdui/layout?include=sections`, so only a verified publish clears the
+dirty state; failures show an explicit banner and toast. **Reset to shipped** restores
+`default_layout.json` for the current scope. **Cutover:** a scope that was never published here
+serves the shipped layout with `sections_published:false`; production cut over by publishing each
+live screen once from this Studio — there is no `cmd/sdui-import` and the retired Mongo plane is not
+read.
 **Trigger:** SUPER_ADMIN opens **Growth → App layout** in the Partner Portal.
 
 ## Steps
 
 1. Every load (mount, reload, district switch) re-reads the server and never paints a stored
-   snapshot: `GET /admin/sdui/home` (raw ID-only `sdui_layouts` sections), `GET /admin/sdui/layouts`
-   → the live widget plane for the scope (hero poster, slides, `header_theme`, `sector_tiles`), and
+   snapshot: `GET /sdui/layout?include=sections&vertical=<surface>&screen=home` — the stored Postgres
+   document itself (header theme, widgets and the surface's sections) with `sections_published:false`
+   when the scope has no document and the shipped layout is being served — and
    the authoritative ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). Both
    SDUI reads are `no-store`, so a published layout is visible immediately. One catalog read feeds
    every row's picker — no per-row fetch. Pinned cards preview their real media/price from that read.
@@ -78,11 +88,12 @@ Live** writes the Mongo-backed section plane and then the Postgres-backed widget
    live array, so a slide removed while the cropper was open can never leave a hole. Any failure —
    unreadable picture, unsupported type, 4xx/5xx, non-JSON host error — logs the cause and shows the
    exact reason in a toast; nothing fails silently.
-8. **Publish Live** → awaited `PUT /admin/sdui/home?district=<code>` (empty = the global `home`
-   document; a district writes `home:<CODE>`, canonical uppercase — the gateway upper-cases whatever
-   the studio sends, so a lower-cased picker value can never fork a second document), then
-   **always** `POST /admin/sdui/layouts/publish`:
-   the hero carousel is canonicalised **before** either call — every slide goes through
+8. **Publish Live** → one awaited `POST /admin/sdui/layouts/publish` carrying the whole document for
+   `(vertical=<surface>, screen=home, district_id=<code>)`: sections, widgets and `header_theme` in a
+   single Postgres transaction, so the new rails can never sit beside the old carousel. An empty
+   district is the pan-India document; a district code is canonicalised (the gateway upper-cases
+   whatever the studio sends), so a lower-cased picker value can never fork a second document.
+   The hero carousel is canonicalised **before** that call — every slide goes through
    `resolveImage`, which moves a legacy `api.faazio.com/assets/…` (or `img.faazio.in`) poster onto
    `https://img.faazio.com/…`, `mock://`/`data:` rows are dropped, and a slide whose URL only
    resolves against the app's own media base (`r2:` key or relative asset) is kept as authored, not
@@ -102,13 +113,13 @@ Live** writes the Mongo-backed section plane and then the Postgres-backed widget
    poster guard exists on the client. The
    gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
    every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
-    exact response of each call is logged (`[sdui] PUT /admin/sdui/home`,
-    `[sdui] POST /admin/sdui/layouts/publish`); the PUT returns the persisted Mongo document and is
-    applied to Studio state. Only completion of both writes clears `dirty`. A single-flight guard
+    exact response is logged (`[sdui] POST /admin/sdui/layouts/publish`), the scope is re-read
+    (`GET /sdui/layout`) so the canvas shows the document the gateway now serves, and only that
+    completion clears `dirty`. A single-flight guard
     blocks duplicate clicks. Any 4xx/5xx preserves `dirty` and surfaces the status/body in both a
     persistent error banner and toast, so a failed publish never looks saved.
-   `POST /admin/sdui/home/reset-default` restores the embedded shipped layout (Tamil headlines,
-   see-all copy and per-section sort included).
+   `POST /admin/sdui/layouts/reset` republishes the shipped layout for the scope (Tamil headlines,
+   see-all copy and per-section sort included) as a normal version.
 9. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
    rollback only touches that plane.
 

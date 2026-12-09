@@ -3,7 +3,11 @@
 import { remote } from "@/lib/api/http";
 import { config } from "@/lib/config";
 import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
-import type { SduiLayoutPayload, SduiScreen, SduiVertical } from "@/lib/sdui/layoutSchema";
+import { SDUI_SCHEMA_VERSION, type SduiLayoutPayload, type SduiScreen, type SduiVertical } from "@/lib/sdui/layoutSchema";
+import type { SduiSection } from "@/data/types";
+
+/** A publish payload is one document: header theme + widgets + the screen's sections. */
+type PublishPayload = SduiLayoutPayload & { sections?: SduiSection[] };
 
 export interface SduiLayoutVersion {
   id: string;
@@ -16,7 +20,8 @@ export interface SduiLayoutVersion {
   publishedBy?: string;
   publishedAt: string;
   isLive: boolean;
-  payload?: SduiLayoutPayload;
+  /** The stored document: header theme, widgets and the screen's sections. */
+  payload?: SduiLayoutPayload & { sections?: SduiSection[] };
 }
 
 export interface SduiPointer {
@@ -83,11 +88,17 @@ export async function publishSduiLayout(input: {
   vertical: SduiVertical;
   screen: SduiScreen;
   districtId: string;
-  payload: SduiLayoutPayload;
+  payload: PublishPayload;
   note: string;
   /** Same value the section save carries: one click must not append two versions. */
   idempotencyKey?: string | undefined;
 }): Promise<SduiLayoutVersion> {
+  // Sections live in the same row as the theme and the widgets: a hero or theme publish that sent a
+  // payload without them would blank the screen's rails. Carry the stored sections unless the caller
+  // is publishing a new set.
+  const sections =
+    input.payload.sections ??
+    (await fetchSduiHomeSections(input.vertical, input.screen, input.districtId)).sections;
   return remote.post<SduiLayoutVersion>(
     "/admin/sdui/layouts/publish",
     {
@@ -95,7 +106,7 @@ export async function publishSduiLayout(input: {
       screen: input.screen,
       district_id: canonicalDistrict(input.districtId),
       note: input.note,
-      payload: input.payload,
+      payload: { ...input.payload, sections },
     },
     { idempotencyKey: input.idempotencyKey },
   );
@@ -206,7 +217,10 @@ export async function fetchSduiLiveLayout(
 
 /* ------------------------------------------ feed plane ------------------------------------------ */
 
-/** ADMIN read/write of the section (feed) plane: Mongo `sdui_layouts`, one document per scope. */
+/**
+ * ADMIN read/write of the section (feed) plane: the sections of (vertical, screen, district) in the
+ * same Postgres document as the header theme and the widgets — `admins.sdui_layout_versions`.
+ */
 export interface SduiHomeSections {
   layoutId: string;
   locale: string;
@@ -287,51 +301,56 @@ function homeQuery(district?: string | undefined): { district?: string | undefin
   return value ? { district: value } : {};
 }
 
-/** Raw sections of one scope: the district override when published, else the global document. */
-export async function fetchSduiHomeSections(district?: string | undefined): Promise<SduiHomeSections> {
-  const res = await remote.get<{
-    layoutId: string;
-    locale: string;
-    districtId?: string;
-    version: number;
-    sections: SduiFeedSection[];
-  }>("/admin/sdui/home", { query: homeQuery(district), cache: "no-store" });
-  return { ...res, sections: res.sections ?? [] };
+/** One screen document's stored sections: exactly what is published for (vertical, screen, district). */
+interface StoredScreenLayout {
+  schema_version: string;
+  version_num: number;
+  district_id: string;
+  sections?: SduiFeedSection[] | undefined;
+  sections_published?: boolean | undefined;
 }
 
-/** Publishes the section plane for one scope (empty district = global) and returns the new version. */
-export async function saveSduiHomeSections(
-  sections: SduiFeedSection[],
-  opts: {
-    district?: string | undefined;
-    locale?: string | undefined;
-    idempotencyKey?: string | undefined;
-  } = {},
-): Promise<SduiHomeSections> {
-  const res = await remote.put<{
-    layoutId: string;
-    locale: string;
-    districtId?: string;
-    version: number;
-    sections: SduiFeedSection[];
-  }>(
-    "/admin/sdui/home",
-    { locale: opts.locale ?? "en", districtId: canonicalDistrict(opts.district), sections },
-    { query: homeQuery(opts.district), cache: "no-store", idempotencyKey: opts.idempotencyKey },
-  );
-  return { ...res, sections: res.sections ?? [] };
+function screenQuery(vertical: string, screen: string, district?: string | undefined) {
+  return { vertical, screen, district_id: canonicalDistrict(district) };
 }
 
-/** Restores the shipped MAIN_HOME layout for one scope (district override or global). */
-export async function resetSduiHomeSections(district?: string | undefined): Promise<SduiHomeSections> {
-  const res = await remote.post<{
-    layoutId: string;
-    locale: string;
-    districtId?: string;
-    version: number;
-    sections: SduiFeedSection[];
-  }>("/admin/sdui/home/reset-default", undefined, { query: homeQuery(district), cache: "no-store" });
-  return { ...res, sections: res.sections ?? [] };
+/**
+ * Sections of one screen document. There is one store: the sections live in the same
+ * `admins.sdui_layout_versions` row as the header theme and the widgets, so this read is the same
+ * version the app gets. `sectionsPublished: false` means the scope has no document yet and the
+ * gateway is serving the shipped layout — the Studio says so instead of implying it is an admin doc.
+ */
+export async function fetchSduiHomeSections(
+  vertical: string,
+  screen: string,
+  district?: string | undefined,
+): Promise<SduiHomeSections & { sectionsPublished: boolean }> {
+  const res = await remote.get<StoredScreenLayout>("/sdui/layout", {
+    query: { ...screenQuery(vertical, screen, district), include: "sections" },
+    cache: "no-store",
+  });
+  return {
+    layoutId: `${vertical}:${screen}:${canonicalDistrict(district) || "PAN_INDIA"}`,
+    locale: "en",
+    districtId: res.district_id,
+    version: res.version_num,
+    sections: res.sections ?? [],
+    sectionsPublished: res.sections_published === true,
+  };
+}
+
+/** Restores the shipped layout (header, widgets and sections) for one scope. */
+export async function resetSduiHomeSections(
+  vertical: string,
+  screen: string,
+  district?: string | undefined,
+): Promise<SduiHomeSections & { sectionsPublished: boolean }> {
+  await remote.post<SduiLayoutVersion>("/admin/sdui/layouts/reset", {
+    vertical,
+    screen,
+    district_id: canonicalDistrict(district),
+  });
+  return fetchSduiHomeSections(vertical, screen, district);
 }
 
 /**

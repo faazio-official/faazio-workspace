@@ -224,7 +224,11 @@ func NewRouter(d Deps) http.Handler {
 	checkoutService := checkout.NewService(checkoutRepo, cartRepo, d.Cache, rewardsRepo, promoRepo, promoRepo, adsRepo,
 		deliveryHandler, weatherChecker, festivalRepo)
 	reviewsService := reviews.NewService(reviewsRepo, checkoutRepo, checkoutRepo, d.Cache)
-	sduiService := sdui.NewService(recoRepo, recoRepo, catalogRepo, directoryRepo, d.Cache).
+	// SDUI section plane: the published sections of a screen live in that screen's own Postgres
+	// document (admins.sdui_layout_versions), read through the same control store the widgets and the
+	// header theme come from. One publish, one version row, every reader.
+	sduiStore := sdui.NewStore(d.Pool)
+	sduiService := sdui.NewService(sdui.NewLayouts(sduiStore), catalogRepo, directoryRepo, d.Cache).
 		WithAutoFill(catalogRepo, directoryRepo).
 		WithSponsored(railAds{repo: adsRepo}).
 		WithSalesRanker(catalogRepo)
@@ -261,10 +265,8 @@ func NewRouter(d Deps) http.Handler {
 	if p := cloudflare.New(cloudflare.Config{ZoneID: d.Config.CFZoneID, APIToken: d.Config.CFAPIToken}); p != nil {
 		edgePurger = p
 	}
-	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).
-		WithEdge(edgePurger, d.Config.PublicBaseURL).WithDistricts(districtCodes{districts.NewRepo(d.Pool)}).
-		WithCache(d.Cache).Register(r)
-	sdui.NewControlHandler(sdui.NewStore(d.Pool), d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
+	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).Register(r)
+	sdui.NewControlHandler(sduiStore, d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,
 	}).Register(r)
@@ -635,21 +637,4 @@ func (a railAds) Live(ctx context.Context, placement, district string) ([]contra
 		out = append(out, contracts.SponsoredAd{SlotID: ad.SlotID, ProductID: ad.ProductID, Placement: ad.Placement})
 	}
 	return out, nil
-}
-
-// districtCodes adapts the districts repo to the sdui feed purger's code-only view: the SDUI publish
-// path purges the edge copy of every district feed, and keeping the adapter here means sdui never
-// imports the districts context.
-type districtCodes struct{ repo *districts.Repo }
-
-func (d districtCodes) List(ctx context.Context, stateCode string) ([]string, error) {
-	rows, err := d.repo.List(ctx, stateCode)
-	if err != nil {
-		return nil, err
-	}
-	codes := make([]string, 0, len(rows))
-	for _, row := range rows {
-		codes = append(codes, row.DistrictCode)
-	}
-	return codes, nil
 }

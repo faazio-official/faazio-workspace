@@ -175,4 +175,6 @@ schema / `pg_cron` extension is present, and skip both on a bare local Postgres.
   the generated `search_vec` column then resolves its `unaccent(...)` call on Supabase and on a bare
   local Postgres alike. Without this the FTS generated column fails on every product write.
 - **MongoDB:** `mongodump` the local `faazio` DB and `mongorestore` it into the Atlas cluster
-  (`sdui_layouts` + events); the restore recreates the `user_events.expiresAt` TTL index.
+  (`user_events` + `recommendations`/`product_stats`); the restore recreates the
+  `user_events.expiresAt` TTL index. SDUI layouts are not in Mongo — migrate them with the SQL
+  migrations instead.

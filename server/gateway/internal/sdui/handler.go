@@ -1,13 +1,11 @@
 package sdui
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -21,22 +19,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// DistrictLister is the read-only district list the feed edge purger expands over. It yields bare
-// district codes so sdui never imports the districts context (monolith-breakdown §2); the
-// composition root adapts the repo in internal/server.
-type DistrictLister interface {
-	List(ctx context.Context, stateCode string) ([]string, error)
-}
-
-// Handler serves the compiled Home feed plus the super-admin Home-layout editor.
+// Handler serves the compiled Home feed plus the super-admin Home-layout editor. Edge purging and
+// idempotent writes belong to ControlHandler (a publish is the only layout write).
 type Handler struct {
-	service       *Service
-	audit         contracts.AuditWriter
-	signer        *r2.Signer
-	edge          EdgePurger
-	districts     DistrictLister
-	publicBaseURL string
-	cache         *cache.Cache
+	service *Service
+	audit   contracts.AuditWriter
+	signer  *r2.Signer
 }
 
 // NewHandler builds the sdui handler.
@@ -48,24 +36,6 @@ func NewHandler(service *Service, audit contracts.AuditWriter) *Handler {
 // hero slide saved before the custom domain existed resolves without a republish.
 func (h *Handler) WithSigner(s *r2.Signer) *Handler {
 	h.signer = s
-	return h
-}
-
-func (h *Handler) WithEdge(purger EdgePurger, publicBaseURL string) *Handler {
-	h.edge = purger
-	h.publicBaseURL = publicBaseURL
-	return h
-}
-
-// WithCache lets the admin writes deduplicate on X-Idempotency-Key so a duplicate submission of the
-// same click cannot bump the layout version twice.
-func (h *Handler) WithCache(c *cache.Cache) *Handler {
-	h.cache = c
-	return h
-}
-
-func (h *Handler) WithDistricts(lister DistrictLister) *Handler {
-	h.districts = lister
 	return h
 }
 
@@ -83,9 +53,9 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(noStoreAdmin)
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
-		g.Get("/admin/sdui/home", h.adminGetHome)
-		g.Put("/admin/sdui/home", h.adminPutHome)
-		g.Post("/admin/sdui/home/reset-default", h.adminResetHome)
+		// The section plane is no longer a separate document: a screen's header, widgets and sections
+		// are published together by POST /admin/sdui/layouts/publish (control_handler.go). The old
+		// GET/PUT /admin/sdui/home pair and its reset are gone with the Mongo sdui_layouts sidecar.
 		// Read-only compile of an unsaved draft against live data, for the Studio's phone canvas.
 		g.Post("/admin/sdui/preview", h.adminPreviewHome)
 	})
@@ -254,37 +224,6 @@ func (h *Handler) campaign(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, r, "home-campaign", campaign, version)
 }
 
-// layoutResponse is the admin editor projection: the raw ID-only sections plus the layout version.
-type layoutResponse struct {
-	LayoutID   string                  `json:"layoutId"`
-	Locale     string                  `json:"locale"`
-	DistrictID string                  `json:"districtId,omitempty"`
-	Version    int64                   `json:"version"`
-	Sections   []contracts.SduiSection `json:"sections"`
-}
-
-// adminGetHome returns the raw (uncompiled) Home layout so the portal editor reads exactly what the
-// gateway will compile — never the product/store joined feed. `?district=` (or `X-District-Code`)
-// reads that district's override; without one it reads the global document.
-func (h *Handler) adminGetHome(w http.ResponseWriter, r *http.Request) {
-	locale := strings.TrimSpace(r.URL.Query().Get("locale"))
-	if locale == "" {
-		locale = "en"
-	}
-	district := adminDistrict(r, "")
-	sections, version, err := h.service.LayoutFor(r.Context(), district)
-	if err != nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home layout unavailable")
-		return
-	}
-	if sections == nil {
-		sections = []contracts.SduiSection{}
-	}
-	httpx.JSON(w, http.StatusOK, layoutResponse{
-		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
-	})
-}
-
 // previewResponse echoes the compile pass the app itself would run for the draft. compiledAt makes
 // the "live now" contract explicit: item availability is stamped at request time, not at load time.
 type previewResponse struct {
@@ -294,12 +233,20 @@ type previewResponse struct {
 	Sections   []contracts.HomeSection `json:"sections"`
 }
 
+// previewRequest is the unsaved draft the Studio compiles against live data. It is read-only: the
+// draft never becomes a document, so it carries its own scope instead of the publish envelope.
+type previewRequest struct {
+	Locale     string                  `json:"locale"`
+	DistrictID string                  `json:"districtId,omitempty"`
+	Sections   []contracts.SduiSection `json:"sections"`
+}
+
 // adminPreviewHome compiles an unsaved draft against the live catalog and store readers. A POST keeps
 // the draft body off the URL; the call writes nothing — no layout document, no audit row, no cache
 // entry — so a super admin can see the real resolved items of a `fillMode: "auto"` rail (Today's
 // Special, Daily Essentials, Discover chips, Nearby Offers, store rails) before publishing.
 func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
-	var req saveRequest
+	var req previewRequest
 	if err := httpx.Decode(r, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
@@ -348,152 +295,7 @@ func noStoreAdmin(next http.Handler) http.Handler {
 	})
 }
 
-func (h *Handler) purgeFeedEdge(ctx context.Context, district string) {
-	if h.edge == nil || !h.edge.Enabled() || h.publicBaseURL == "" {
-		return
-	}
-	base := context.WithoutCancel(ctx)
-	go func() {
-		ctx, cancel := context.WithTimeout(base, 10*time.Second)
-		defer cancel()
-		urls := h.feedEdgeURLs(ctx, district)
-		if err := h.edge.PurgeURLs(ctx, urls); err != nil {
-			slog.WarnContext(ctx, "sdui: feed edge purge failed", "district", district, "urls", len(urls), "err", err)
-		}
-	}()
-}
-
-func (h *Handler) feedEdgeURLs(ctx context.Context, district string) []string {
-	base := strings.TrimSuffix(h.publicBaseURL, "/")
-	codes := []string{""}
-	if d := contracts.CanonicalDistrict(district); d != "" {
-		codes = append(codes, d)
-	}
-	if h.districts != nil {
-		if rows, err := h.districts.List(ctx, ""); err == nil {
-			for _, code := range rows {
-				codes = append(codes, contracts.CanonicalDistrict(code))
-			}
-		} else {
-			slog.WarnContext(ctx, "sdui: feed purge district list unavailable", "err", err)
-		}
-	}
-	surfaces := []string{"home", "mart", "food", "pharma"}
-	out := make([]string, 0, len(codes)*(len(surfaces)+1))
-	seen := make(map[string]struct{})
-	add := func(value string) {
-		if _, exists := seen[value]; exists {
-			return
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	for _, code := range codes {
-		layout := base + "/sdui/layout?vertical=home&screen=home"
-		if code != "" {
-			layout += "&district_id=" + url.QueryEscape(code)
-		}
-		add(layout)
-		for _, screen := range surfaces {
-			u := base + "/sdui/" + screen
-			if code != "" {
-				u += "?district=" + url.QueryEscape(code)
-			}
-			add(u)
-		}
-	}
-	return out
-}
-
-type saveRequest struct {
-	Locale     string                  `json:"locale"`
-	DistrictID string                  `json:"districtId,omitempty"`
-	Sections   []contracts.SduiSection `json:"sections"`
-}
-
-// adminPutHome replaces the Home layout and bumps its version. The app recompiles on the next poll
-// with no release: the ETag changes and the cached compiled feed is purged.
-func (h *Handler) adminPutHome(w http.ResponseWriter, r *http.Request) {
-	var req saveRequest
-	if err := httpx.Decode(r, &req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
-		return
-	}
-	if !validSections(req.Sections) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid layout sections")
-		return
-	}
-	locale := strings.TrimSpace(req.Locale)
-	if locale == "" {
-		locale = "en"
-	}
-	district := adminDistrict(r, req.DistrictID)
-	// One click, one write: a duplicate submission of the same click (double click, proxy retry) finds
-	// the key already claimed and gets the stored document back instead of bumping the version again.
-	idem := strings.TrimSpace(r.Header.Get(IdempotencyHeader))
-	scope := "home:" + district
-	if !claimIdempotency(r.Context(), h.cache, scope, idem) {
-		h.writeLayout(w, r, locale, district)
-		return
-	}
-	version, err := h.service.SaveHomeFor(r.Context(), district, req.Sections)
-	if err != nil {
-		releaseIdempotency(r.Context(), h.cache, scope, idem)
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not publish home layout")
-		return
-	}
-	h.logFor(r, version, district)
-	h.purgeFeedEdge(r.Context(), district)
-	h.writeLayout(w, r, locale, district)
-}
-
-// writeLayout returns the document the gateway now holds for one scope. The save and the duplicate
-// replay both answer with it, so the portal never has to guess which path it got.
-func (h *Handler) writeLayout(w http.ResponseWriter, r *http.Request, locale, district string) {
-	sections, version, err := h.service.LayoutFor(r.Context(), district)
-	if err != nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout saved but could not be read back")
-		return
-	}
-	if sections == nil {
-		sections = []contracts.SduiSection{}
-	}
-	httpx.JSON(w, http.StatusOK, layoutResponse{
-		LayoutID: "home", Locale: locale, DistrictID: district, Version: version, Sections: sections,
-	})
-}
-
-// adminResetHome restores the built-in MAIN_HOME layout (the shipped 1:1 seed) for one scope. It is the
-// escape hatch after an experiment: the document is replaced, not merged, so the screen returns to the
-// layout the apps ship with.
-func (h *Handler) adminResetHome(w http.ResponseWriter, r *http.Request) {
-	sections, err := defaultHomeSections()
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "bad_request", "default layout unavailable")
-		return
-	}
-	district := adminDistrict(r, "")
-	version, err := h.service.SaveHomeFor(r.Context(), district, sections)
-	if err != nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not reset home layout")
-		return
-	}
-	persisted, _, err := h.service.LayoutFor(r.Context(), district)
-	if err != nil {
-		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout saved but could not be read back")
-		return
-	}
-	if persisted == nil {
-		persisted = []contracts.SduiSection{}
-	}
-	h.logFor(r, version, district)
-	h.purgeFeedEdge(r.Context(), district)
-	httpx.JSON(w, http.StatusOK, layoutResponse{
-		LayoutID: "home", Locale: "en", DistrictID: district, Version: version, Sections: persisted,
-	})
-}
-
-// Bounds mirror the ID-only Mongo contract (db-schema §8): every leaf is a bounded id reference, so
+// Bounds mirror the ID-only contract (db-schema §8): every leaf is a bounded id reference, so
 // a published layout can never grow the document or the compile pass unbounded.
 const (
 	maxSections        = 40
@@ -663,7 +465,7 @@ func (h *Handler) logFor(r *http.Request, version int64, district string) {
 	raw, _ := json.Marshal(map[string]int64{"version": version})
 	_ = h.audit.Audit(r.Context(), contracts.AuditEntry{
 		ActorID: actorID, ActorRole: auth.Role(r.Context()),
-		Action: "SDUI_PUBLISH", Entity: "sdui_layouts", EntityID: entityID, After: raw,
+		Action: "SDUI_PUBLISH", Entity: "sdui_layout_versions", EntityID: entityID, After: raw,
 	})
 }
 

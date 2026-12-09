@@ -21,7 +21,6 @@ func TestPinnedSectionFoldsVariantSiblings(t *testing.T) {
 		&fakeLayouts{sections: []contracts.SduiSection{
 			{ID: "deals", Title: "Deals", ProductIDs: []string{"g-500", "md-1", "g-250"}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{
 			// The bigger pack is pinned first; the fold still shows the group's primary pack.
 			"g-500": {ID: "g-500", Name: "Ghee 500 g", Price: 480, VariantGroupID: "g", VariantOrder: 1},

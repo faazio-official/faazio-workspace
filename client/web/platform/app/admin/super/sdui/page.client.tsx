@@ -4,9 +4,9 @@
 //
 // Left: the locked native widget palette. Centre: the 375px phone canvas with the header the app
 // pins and the ordered section stack. Right: the locked-preset inspector for the selected section.
-// Publishing writes the section plane (PUT /admin/sdui/home, the document the app's Home feeds are
-// compiled from) and always the widget plane (POST /admin/sdui/layouts/publish), which carries every
-// poster of this screen's hero carousel plus the edited header theme, so both planes ship together.
+// Publishing is one atomic write — POST /admin/sdui/layouts/publish carries the section plane plus
+// this screen's hero carousel and header theme into the one Postgres document the app's Home feed is
+// compiled from, and the read-back is GET /sdui/layout?include=sections (no edge, no compile cache).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -57,7 +57,6 @@ import {
   previewSduiSections,
   publishSduiLayout,
   resetSduiHomeSections,
-  saveSduiHomeSections,
   type SduiPreviewSection,
 } from "@/lib/api/sduiLayouts";
 import {
@@ -179,6 +178,8 @@ export default function SuperSduiStudio() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [publishErrorMsg, setPublishErrorMsg] = useState<string | null>(null);
+  /** False while the loaded scope has no published document (the gateway is serving the shipped one). */
+  const [sectionsPublished, setSectionsPublished] = useState(true);
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -217,9 +218,12 @@ export default function SuperSduiStudio() {
       try {
         themeScope.current = `${screen}|${scopeDistrict ?? ""}`;
         const [res] = await Promise.all([
-          fetchSduiHomeSections(scopeDistrict || undefined),
+          fetchSduiHomeSections(screen, "home", scopeDistrict || undefined),
           loadTheme(screen, scopeDistrict || ""),
         ]);
+        // A scope with no published document answers the shipped layout: say so, never present those
+        // rails as if the operator had published them.
+        setSectionsPublished(res.sectionsPublished);
         setSections(res.sections as SduiSection[]);
         recordSduiLayoutHome({
           layoutId: res.layoutId,
@@ -532,12 +536,14 @@ export default function SuperSduiStudio() {
       };
       const check = validateLayout(payload);
       if (!check.data) throw new Error(check.issues[0]?.message ?? "Layout is invalid");
+      // The sections ride the same document as the hero and the header: one POST, one version, so a
+      // reload can never pair the new rails with the old carousel.
       return publishSduiLayout({
         vertical: screen,
         screen: "home",
         districtId: scopeDistrict ?? "",
-        payload: check.data,
-        note: kept.length > 0 ? "SDUI Studio: hero + header" : "SDUI Studio: header theme (hero cleared)",
+        payload: { ...check.data, sections: publishable },
+        note: kept.length > 0 ? "SDUI Studio: hero + header + sections" : "SDUI Studio: header theme + sections",
         idempotencyKey,
       });
     },
@@ -609,37 +615,8 @@ export default function SuperSduiStudio() {
         throw new Error(canonical.errors.join(" "));
       }
       const publishable = canonical.sections;
-      let res: Awaited<ReturnType<typeof saveSduiHomeSections>>;
-      try {
-        res = await saveSduiHomeSections(publishable, {
-          district: district || undefined,
-          locale: "en",
-          idempotencyKey,
-        });
-        console.info("[sdui] PUT /admin/sdui/home", {
-          district: district || "",
-          layoutId: res.layoutId,
-          locale: res.locale,
-          version: res.version,
-          sections: (res.sections as SduiSection[]).length,
-        });
-      } catch (cause) {
-        // The gateway's status and error body go straight to the banner and toast: no silent failure.
-        const message = publishError("Section save failed", cause);
-        setPublishErrorMsg(message);
-        toast.error(message);
-        return;
-      }
-      const saved = res.sections as SduiSection[];
-      setSections(saved);
-      recordSduiLayoutHome({
-        layoutId: res.layoutId,
-        locale: res.locale,
-        districtId: res.districtId,
-        version: res.version,
-        sections: saved,
-      });
-
+      // One write: sections, header theme and widgets are one Postgres document, so this POST is the
+      // publish. Two writes could leave the new sections beside the old slides.
       let published: Awaited<ReturnType<typeof publishLayout>>;
       try {
         published = await publishLayout(publishable, district || undefined, idempotencyKey);
@@ -649,9 +626,11 @@ export default function SuperSduiStudio() {
           versionNum: published.versionNum,
           schemaVersion: published.schemaVersion,
           widgets: published.payload?.widgets.length ?? null,
+          sections: published.payload?.sections?.length ?? null,
         });
       } catch (cause) {
-        const message = publishError("Layout publish failed", cause);
+        // The gateway's status and error body go straight to the banner and toast: no silent failure.
+        const message = publishError("Publish failed", cause);
         setPublishErrorMsg(message);
         toast.error(message);
         return;
@@ -662,7 +641,7 @@ export default function SuperSduiStudio() {
       // not the request we sent. This is the check that a publish actually stuck.
       await load(district);
       toast.success(
-        `Published ${publishable.length} sections · v${res.version} · layout v${published.versionNum}${district ? ` · ${district}` : ""}`,
+        `Published ${publishable.length} sections · v${published.versionNum}${district ? ` · ${district}` : ""}`,
       );
     } finally {
       publishing.current = false;
@@ -673,9 +652,10 @@ export default function SuperSduiStudio() {
   const reset = useCallback(async () => {
     setBusy(true);
     try {
-      const res = await resetSduiHomeSections(district || undefined);
+      const res = await resetSduiHomeSections(screen, "home", district || undefined);
       const restored = res.sections as SduiSection[];
       setSections(restored);
+      setSectionsPublished(res.sectionsPublished);
       recordSduiLayoutHome({
         layoutId: res.layoutId,
         locale: res.locale,
@@ -692,7 +672,7 @@ export default function SuperSduiStudio() {
       setBusy(false);
       setResetOpen(false);
     }
-  }, [district]);
+  }, [district, screen]);
 
   return (
     <div className="space-y-4">
@@ -777,6 +757,13 @@ export default function SuperSduiStudio() {
           </Button>
         </div>
       </div>
+
+      {sectionsPublished ? null : (
+        <p className="rounded-md border border-dashed bg-muted/40 p-2 text-xs text-muted-foreground">
+          Nothing is published for this scope yet, so the app is serving the shipped layout. Publish to
+          make this document the live one.
+        </p>
+      )}
 
       {/* 3 panes */}
       <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_340px]">

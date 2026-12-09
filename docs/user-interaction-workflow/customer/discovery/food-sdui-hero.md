@@ -81,8 +81,8 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
 - `faazio://food/offers/<CODE>` lands on the central Cart (empty-cart state if the cart is empty);
   there is no dedicated food-offers screen yet.
 - The route table is fixed; a new target type needs a `resolveHeroTarget` entry plus a host handler.
-- Banners publish only to the control plane — there is no Mongo `sdui_layouts` mirror, so an
-  unpublished surface has no hero. Image-only banners have no tap target by design.
+- Banners publish only to the Postgres control plane (`admins.sdui_layout_versions`) — there is no
+  Mongo layout mirror, so an unpublished surface shows the shipped hero. Image-only banners have no tap target by design.
 - **District overrides shadow PAN_INDIA.** The Banners page always publishes to All India
   (`district_id = ''`); a district row in `admins.sdui_layout_pointers` wins for shoppers in that
   district. `0159` removed the only stale override; `/admin/super/layouts` lists any new one, and a

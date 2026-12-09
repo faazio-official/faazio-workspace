@@ -17,14 +17,14 @@ describe("gateway request retry policy", () => {
     vi.unstubAllGlobals();
   });
 
-  it("does not replay a publish PUT on 503", async () => {
+  it("does not replay a write PUT on 503", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(json({ error: { code: "cold", message: "starting" } }, 503));
     vi.stubGlobal("fetch", fetchMock);
 
     const { remote } = await import("./http");
-    await expect(remote.put("/admin/sdui/home", { sections: [] })).rejects.toThrow();
+    await expect(remote.put("/ads/rate-card", {})).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -47,7 +47,7 @@ describe("gateway request retry policy", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { remote } = await import("./http");
-    await expect(remote.get("/admin/sdui/home")).resolves.toEqual({ sections: [] });
+    await expect(remote.get("/sdui/layout?include=sections")).resolves.toEqual({ sections: [] });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   }, 10_000);
 });

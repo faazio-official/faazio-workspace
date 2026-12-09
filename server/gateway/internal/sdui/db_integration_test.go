@@ -143,6 +143,6 @@ func newMongoRoundTripRouter(t *testing.T) http.Handler {
 	}
 	r := chi.NewRouter()
 	r.Use(authtest.Middleware())
-	NewHandler(NewService(repo, repo, fakeProducts{}, fakeStores{}, c), nil).Register(r)
+	NewHandler(NewService(NewLayouts(repo), fakeProducts{}, fakeStores{}, c), nil).Register(r)
 	return r
 }

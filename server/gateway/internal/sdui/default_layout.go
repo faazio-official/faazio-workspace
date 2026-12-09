@@ -8,10 +8,9 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 )
 
-// defaultLayoutJSON is the shipped MAIN_HOME layout — the same document as
-// server/supabase/seed/mongo/sdui_layouts.json. It is embedded so
-// POST /admin/sdui/home/reset-default restores the 1:1 screen from the layout the apps were built
-// against, instead of depending on the current Mongo document.
+// defaultLayoutJSON is the shipped layout document — the same content as default_layout.json beside
+// this file. It is embedded so POST /admin/sdui/layouts/reset restores the 1:1 screen from the layout
+// the apps were built against, and so an unpublished scope serves it read-only.
 //
 //go:embed default_layout.json
 var defaultLayoutJSON []byte

@@ -161,56 +161,97 @@ func newAdminRouter(t *testing.T, layouts *fakeLayouts) http.Handler {
 	}
 	r := chi.NewRouter()
 	r.Use(authtest.Middleware())
-	svc := NewService(layouts, layouts, fakeProducts{}, fakeStores{}, c)
+	svc := NewService(layouts, fakeProducts{}, fakeStores{}, c)
 	NewHandler(svc, nil).Register(r)
 	return r
 }
 
-func doPut(t *testing.T, layouts *fakeLayouts, body string) *httptest.ResponseRecorder {
+func newFeedRouter(t *testing.T, layouts *fakeLayouts, products fakeProducts, stores fakeStores) http.Handler {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", strings.NewReader(body))
-	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
-	newAdminRouter(t, layouts).ServeHTTP(rec, req)
-	return rec
+	c, err := cache.Connect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	svc := NewService(layouts, products, stores, c)
+	NewHandler(svc, nil).Register(r)
+	return r
 }
 
-func TestAdminPutHomeValidatesSections(t *testing.T) {
+// TestPublishValidatesSections keeps the section bounds on the single publish path: a document the
+// Studio sends is rejected whole (422) when one section is malformed, so a half-written screen can
+// never become live.
+func TestPublishValidatesSections(t *testing.T) {
 	longRef := strings.Repeat("x", 65)
 	cases := []struct {
 		name string
 		body string
 		want int
 	}{
-		{"empty sections", `{"sections":[]}`, http.StatusBadRequest},
-		{"missing id", `{"sections":[{"title":"x","productIds":[]}]}`, http.StatusBadRequest},
-		{"overlong product id", `{"sections":[{"id":"deals","title":"Deals","accent":"#111","productIds":["` + longRef + `"]}]}`, http.StatusBadRequest},
-		{"valid publishes", `{"sections":[{"id":"deals","title":"Deals","accent":"#111827","productIds":["md-1"]}]}`, http.StatusOK},
-		{"valid banners publish", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","subtitle":"UP TO 50% OFF","accent":"#FFF8D6","imageUrl":"https://img.example/hb1.jpg"}]}]}`, http.StatusOK},
-		{"overlong banner image url", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","imageUrl":"` + strings.Repeat("x", 513) + `"}]}]}`, http.StatusBadRequest},
-		{"valid campaigns publish", `{"sections":[{"id":"hotBrandDeals","title":"Deals of the day","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusOK},
-		{"campaign bad carousel", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":3}]}]}`, http.StatusBadRequest},
-		{"campaign missing store", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusBadRequest},
+		{"missing id", `{"sections":[{"title":"x","productIds":[]}]}`, http.StatusUnprocessableEntity},
+		{"overlong product id", `{"sections":[{"id":"deals","title":"Deals","accent":"#111","productIds":["` + longRef + `"]}]}`, http.StatusUnprocessableEntity},
+		{"valid publishes", `{"sections":[{"id":"deals","title":"Deals","accent":"#111827","productIds":["md-1"]}]}`, http.StatusCreated},
+		{"valid banners publish", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","subtitle":"UP TO 50% OFF","accent":"#FFF8D6","imageUrl":"https://img.example/hb1.jpg"}]}]}`, http.StatusCreated},
+		{"overlong banner image url", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","imageUrl":"` + strings.Repeat("x", 513) + `"}]}]}`, http.StatusUnprocessableEntity},
+		{"valid campaigns publish", `{"sections":[{"id":"hotBrandDeals","title":"Deals of the day","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusCreated},
+		{"campaign bad carousel", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":3}]}]}`, http.StatusUnprocessableEntity},
+		{"campaign missing store", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusUnprocessableEntity},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			layouts := &fakeLayouts{version: 1}
-			rec := doPut(t, layouts, tc.body)
+			store := &fakeControlStore{}
+			body := `{"vertical":"home","screen":"home","district_id":"","note":"sections","payload":` +
+				withHeaderTheme(tc.body) + `}`
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", strings.NewReader(body))
+			req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+			newControlRouter(store).ServeHTTP(rec, req)
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d (body %s)", rec.Code, tc.want, rec.Body.String())
 			}
-			if tc.want == http.StatusOK && len(layouts.saved) != 1 {
-				t.Fatalf("valid publish did not reach the writer: %+v", layouts.saved)
+			if got := len(store.published); tc.want == http.StatusCreated && got != 1 {
+				t.Fatalf("valid publish did not reach the writer: %d", got)
+			} else if tc.want != http.StatusCreated && got != 0 {
+				t.Fatalf("rejected publish reached the writer: %d", got)
 			}
 		})
 	}
 }
 
+// withHeaderTheme folds a sections-only body into a complete layout document, so each case varies
+// only what it is about.
+func withHeaderTheme(sections string) string {
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(sections), &doc); err != nil {
+		panic(err)
+	}
+	doc["schema_version"] = SchemaVersion
+	doc["header_theme"] = map[string]any{
+		"background_hex":    "#0B5FFF",
+		"search_bar_bg_hex": "#0B5FFF",
+		"status_bar_style":  "light",
+	}
+	doc["widgets"] = []any{}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		panic(err)
+	}
+	return string(out)
+}
+
+// TestMartServesItsOwnDocument pins the surface split: each vertical feed serves the sections stored
+// in its own document, and a section another surface owns never leaks into it.
 func TestMartServesOnlyMartSections(t *testing.T) {
-	layouts := &fakeLayouts{version: 2, sections: []contracts.SduiSection{
-		{ID: "martHero", Title: "Highlights"},
-		{ID: "adBanner", Title: "Offers"},
-		{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
+	layouts := &fakeLayouts{version: 2, byVertical: map[string][]contracts.SduiSection{
+		verticalMart: {
+			{ID: "martHero", Title: "Highlights"},
+			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
+		},
+		verticalHome: {
+			{ID: "adBanner", Title: "Offers"},
+			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
+		},
 	}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/sdui/mart", nil)
@@ -226,18 +267,21 @@ func TestMartServesOnlyMartSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out) != 2 || out[0].ID != "martHero" || out[1].ID != "martDeals" {
-		t.Fatalf("sections = %+v, want [martHero martDeals]", out)
+		t.Fatalf("sections = %+v, want the Mart document only", out)
 	}
 }
 
 func TestFoodServesOnlyFoodSections(t *testing.T) {
-	layouts := &fakeLayouts{version: 5, sections: []contracts.SduiSection{
-		{ID: "foodHero", Title: "Highlights"},
-		{ID: "adBanner", Title: "Offers"},
-		{ID: "foodSpecials", Title: "Specials", ProductIDs: []string{"sp-1"}},
-		{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
-		{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1"}},
-		{ID: "mostRatedVenues", Title: "Top Rated", StoreIDs: []string{"tr-1"}},
+	layouts := &fakeLayouts{version: 5, byVertical: map[string][]contracts.SduiSection{
+		verticalFood: {
+			{ID: "foodHero", Title: "Highlights"},
+			{ID: "foodSpecials", Title: "Specials", ProductIDs: []string{"sp-1"}},
+			{ID: "mostRatedVenues", Title: "Top Rated", StoreIDs: []string{"tr-1"}},
+		},
+		verticalHome: {
+			{ID: "adBanner", Title: "Offers"},
+			{ID: "foodSpecials", Title: "Specials", ProductIDs: []string{"sp-1"}},
+		},
 	}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/sdui/food", nil)
@@ -253,40 +297,21 @@ func TestFoodServesOnlyFoodSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out) != 3 || out[0].ID != "foodHero" || out[1].ID != "foodSpecials" || out[2].ID != "mostRatedVenues" {
-		t.Fatalf("sections = %+v, want [foodHero foodSpecials mostRatedVenues]", out)
+		t.Fatalf("sections = %+v, want the Food document only", out)
 	}
-}
-
-func TestAdminPutHomeRequiresSuperAdmin(t *testing.T) {
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", strings.NewReader(`{"sections":[{"id":"deals","title":"D","accent":"#111","productIds":["md-1"]}]}`))
-	req.Header.Set("X-Dev-Role", auth.RoleSeller)
-	newAdminRouter(t, &fakeLayouts{}).ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
-	}
-}
-
-func newFeedRouter(t *testing.T, layouts *fakeLayouts, products fakeProducts, stores fakeStores) http.Handler {
-	t.Helper()
-	c, err := cache.Connect(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	r.Use(authtest.Middleware())
-	svc := NewService(layouts, layouts, products, stores, c)
-	NewHandler(svc, nil).Register(r)
-	return r
 }
 
 func TestPharmaServesOnlyPharmaSections(t *testing.T) {
-	layouts := &fakeLayouts{version: 7, sections: []contracts.SduiSection{
-		{ID: "pharmaHero", Title: "Highlights", Banners: []contracts.SduiBanner{{ID: "phb-1", Title: "Health Essentials"}}},
-		{ID: "adBanner", Title: "Offers"},
-		{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
-		{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1"}},
-		{ID: "pharmaEssentials", Title: "Health Essentials", ProductIDs: []string{"ph-om1"}},
+	layouts := &fakeLayouts{version: 7, byVertical: map[string][]contracts.SduiSection{
+		verticalPharma: {
+			{ID: "pharmaHero", Title: "Highlights", Banners: []contracts.SduiBanner{{ID: "phb-1", Title: "Health Essentials"}}},
+			{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1"}},
+			{ID: "pharmaEssentials", Title: "Health Essentials", ProductIDs: []string{"ph-om1"}},
+		},
+		verticalHome: {
+			{ID: "adBanner", Title: "Offers"},
+			{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1"}},
+		},
 	}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/sdui/pharma", nil)
@@ -302,7 +327,40 @@ func TestPharmaServesOnlyPharmaSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(out) != 3 || out[0].ID != "pharmaHero" || out[1].ID != "pharmaPopular" || out[2].ID != "pharmaEssentials" {
-		t.Fatalf("sections = %+v, want [pharmaHero pharmaPopular pharmaEssentials]", out)
+		t.Fatalf("sections = %+v, want the Pharma document only", out)
+	}
+}
+
+// TestHomeFeedWithholdsVerticalOwnedSections keeps the safety net on the Home feed: a Home document
+// that still carries a Mart/Food/Pharma rail (a legacy document) must not paint it on Main Home.
+func TestHomeFeedWithholdsVerticalOwnedSections(t *testing.T) {
+	layouts := &fakeLayouts{version: 3, sections: []contracts.SduiSection{
+		{ID: "adBanner", Title: "Offers"},
+		{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
+		{ID: "studioRail", Title: "Fresh picks", Kind: "productRail"},
+	}}
+	rec := httptest.NewRecorder()
+	newAdminRouter(t, layouts).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/home", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var out []contracts.SduiSection
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 2 || out[0].ID != "adBanner" || out[1].ID != "studioRail" {
+		t.Fatalf("sections = %+v, want [adBanner studioRail]", out)
+	}
+}
+
+func TestResetRequiresSuperAdmin(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/reset",
+		strings.NewReader(`{"vertical":"home","screen":"home"}`))
+	req.Header.Set("X-Dev-Role", auth.RoleSeller)
+	newControlRouter(&fakeControlStore{}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
 	}
 }
 
@@ -590,7 +648,25 @@ func (f *fakeControlStore) Versions(context.Context, string, string, string, int
 
 func (f *fakeControlStore) Publish(_ context.Context, in PublishInput) (VersionRow, error) {
 	f.published = append(f.published, in)
-	return VersionRow{ID: "v-new", VersionNum: 2, SchemaVersion: in.Payload.SchemaVersion, IsLive: true}, nil
+	payload, err := json.Marshal(in.Payload)
+	if err != nil {
+		return VersionRow{}, err
+	}
+	// The live pointer moves to this version, exactly as the store transaction does, so a read-back
+	// through Resolve answers the document that was just published.
+	f.live = LiveLayout{
+		VersionID:   "v-new",
+		VersionNum:  len(f.published),
+		Epoch:       f.epoch + 1,
+		DistrictID:  in.DistrictID,
+		DistrictSet: in.DistrictID != "",
+		Payload:     payload,
+		PublishedAt: time.Now().UTC(),
+	}
+	return VersionRow{
+		ID: "v-new", Vertical: in.Vertical, Screen: in.Screen, DistrictID: in.DistrictID,
+		VersionNum: f.live.VersionNum, SchemaVersion: in.Payload.SchemaVersion, IsLive: true,
+	}, nil
 }
 
 func (f *fakeControlStore) Rollback(_ context.Context, _, _, _, versionID, _ string) (PointerRow, error) {
@@ -936,81 +1012,126 @@ func TestControlRollbackPurgesEdge(t *testing.T) {
 	}
 }
 
-// scopedLayouts is a stateful in-memory layout store with district overrides, so a publish through
-// the admin route can be read back by the shopper feed inside one test.
-type fakeDistrictLister struct{}
-
-func (fakeDistrictLister) List(context.Context, string) ([]string, error) {
-	return []string{"TRICHY", "CHENNAI"}, nil
-}
-
-type scopedLayouts struct {
-	global    []contracts.SduiSection
-	version   int64
-	overrides map[string][]contracts.SduiSection
-}
-
-func (f *scopedLayouts) Home(context.Context) ([]contracts.SduiSection, int64, error) {
-	return f.global, f.version, nil
-}
-
-func (f *scopedLayouts) SaveHome(_ context.Context, sections []contracts.SduiSection) (int64, error) {
-	return f.SaveHomeFor(context.Background(), "", sections)
-}
-
-func (f *scopedLayouts) HomeFor(_ context.Context, district string) ([]contracts.SduiSection, int64, error) {
-	if d := strings.ToLower(strings.TrimSpace(district)); d != "" {
-		if override, ok := f.overrides[d]; ok {
-			return override, f.version, nil
-		}
-	}
-	return f.global, f.version, nil
-}
-
-func (f *scopedLayouts) SaveHomeFor(_ context.Context, district string, sections []contracts.SduiSection) (int64, error) {
-	f.version++
-	if d := strings.ToLower(strings.TrimSpace(district)); d != "" {
-		if f.overrides == nil {
-			f.overrides = map[string][]contracts.SduiSection{}
-		}
-		f.overrides[d] = sections
-		return f.version, nil
-	}
-	f.global = sections
-	return f.version, nil
-}
-
-func newScopedRouter(t *testing.T, layouts *scopedLayouts) http.Handler {
-	t.Helper()
-	c, err := cache.Connect(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	r.Use(authtest.Middleware())
-	NewHandler(NewService(layouts, layouts, fakeProducts{}, fakeStores{}, c), nil).Register(r)
-	return r
-}
-
-func doScoped(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+// doPublish posts one document to the single publish endpoint as the Super Admin.
+func doPublish(t *testing.T, store ControlStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", strings.NewReader(body))
 	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
-	h.ServeHTTP(rec, req)
+	newControlRouter(store).ServeHTTP(rec, req)
 	return rec
 }
 
-func decodeLayout(t *testing.T, rec *httptest.ResponseRecorder) layoutResponse {
+// doReadLayout reloads one scope's stored document (what the Studio does on browser reload).
+func doReadLayout(t *testing.T, store ControlStore, query string) LayoutResponse {
 	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/sdui/layout?include=sections&"+query, nil)
+	newControlRouter(store).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		t.Fatalf("read status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
-	var out layoutResponse
+	var out LayoutResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode layout: %v (body %s)", err, rec.Body.String())
 	}
 	return out
+}
+
+// TestStudioPublishReadBackRoundTrip pins the one-document contract the Studio depends on: the
+// sections, header theme and widgets written by Publish are the ones a browser reload reads back,
+// version after version, with every structured field intact.
+func TestStudioPublishReadBackRoundTrip(t *testing.T) {
+	store := &fakeControlStore{}
+	keepVisible := false
+	sections := []contracts.SduiSection{{
+		ID: "studioRail", Title: "Fresh picks", TitleTa: "நிலையான பகுதி", Subtitle: "Persisted subtitle",
+		Accent: "#1162D3", Kind: "productRail", FillMode: "pinned_auto", Sort: "top_rated", Limit: 8,
+		Vertical: verticalMart, Screen: "home",
+		TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{"p1"}, StoreIDs: []string{"s1"},
+		Chips:              []contracts.SduiChip{{ID: "chip-a", Label: "Fruit", Accent: "#1162D3", ProductIDs: []string{"p1"}}},
+		Banners:            []contracts.SduiBanner{{ID: "banner-a", Title: "Banner", ImageURL: "https://img.example/a.webp"}},
+		Preset:             map[string]any{"columns": float64(3)},
+		ActiveWindows:      []storehours.TimeSlot{{Start: "07:00", End: "10:00"}},
+		DistrictIDs:        []string{"TRICHY"},
+		HideWhenEmpty:      &keepVisible,
+		SeeAllLabel:        "View all", SeeAllRoute: "faazio://mart", SeeAllCategoryID: "sub_v3_fresh",
+		MaxDistanceKm: 12.5, AllowSponsored: true, MaxAds: 2,
+	}}
+	sectionsJSON, err := json.Marshal(sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"vertical":"mart","screen":"home","district_id":"CHN","note":"rail","payload":{` +
+		`"schema_version":"` + SchemaVersion + `",` +
+		`"header_theme":{"background_hex":"#0B5FFF","search_bar_bg_hex":"#0B5FFF","status_bar_style":"light","search_placeholders":["Milk"]},` +
+		`"widgets":[],"sections":` + string(sectionsJSON) + `}}`
+	if rec := doPublish(t, store, body); rec.Code != http.StatusCreated {
+		t.Fatalf("publish status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+
+	first := doReadLayout(t, store, "vertical=mart&screen=home&district_id=CHN")
+	if !first.SectionsPublished {
+		t.Fatal("sections_published = false after a publish that carried sections")
+	}
+	if first.VersionNum == 0 {
+		t.Fatal("version_num = 0 after publish")
+	}
+	if first.HeaderTheme.BackgroundHex != "#0B5FFF" {
+		t.Errorf("header theme lost: %+v", first.HeaderTheme)
+	}
+	if len(first.Sections) != 1 {
+		t.Fatalf("sections = %d, want 1", len(first.Sections))
+	}
+	section := first.Sections[0]
+	if section.Title != sections[0].Title || section.TitleTa != sections[0].TitleTa ||
+		section.Subtitle != sections[0].Subtitle || section.Accent != sections[0].Accent {
+		t.Errorf("copy fields changed: %+v", section)
+	}
+	if section.Kind != "productRail" || section.FillMode != "pinned_auto" || section.Sort != "top_rated" || section.Limit != 8 {
+		t.Errorf("layout fields changed: %+v", section)
+	}
+	if len(section.ActiveWindows) != 1 || section.ActiveWindows[0] != sections[0].ActiveWindows[0] {
+		t.Errorf("activeWindows changed: %+v", section.ActiveWindows)
+	}
+	if section.MaxDistanceKm != 12.5 || !section.AllowSponsored || section.MaxAds != 2 || section.SeeAllCategoryID != "sub_v3_fresh" {
+		t.Errorf("advanced fields changed: %+v", section)
+	}
+	if section.HideWhenEmpty == nil || *section.HideWhenEmpty || len(section.TaxonomyCategoryIDs) != 1 ||
+		len(section.ProductIDs) != 1 || len(section.StoreIDs) != 1 {
+		t.Errorf("references/booleans changed: %+v", section)
+	}
+	if len(section.Chips) != 1 || section.SeeAllLabel != "View all" || section.SeeAllRoute != "faazio://mart" {
+		t.Errorf("nested content changed: %+v", section)
+	}
+
+	// A second publish replaces the document; the reload must never answer the previous poster.
+	replaced := strings.Replace(body, `"Fresh picks"`, `"New headline"`, 1)
+	replaced = strings.Replace(replaced, "https://img.example/a.webp", "https://img.example/new.webp", 1)
+	if rec := doPublish(t, store, replaced); rec.Code != http.StatusCreated {
+		t.Fatalf("replace publish status = %d (body %s)", rec.Code, rec.Body.String())
+	}
+	second := doReadLayout(t, store, "vertical=mart&screen=home&district_id=CHN")
+	if second.Sections[0].Title != "New headline" || second.Sections[0].Banners[0].ImageURL != "https://img.example/new.webp" {
+		t.Fatalf("reload served the old document: %+v", second.Sections[0])
+	}
+	if second.VersionNum <= first.VersionNum {
+		t.Fatalf("version did not advance: %d -> %d", first.VersionNum, second.VersionNum)
+	}
+}
+
+// TestLayoutReadUnpublishedScopeServesShipped pins the honest fallback: a scope with no published
+// document answers the shipped layout and says so, so the Studio can show a mismatch instead of a
+// blank screen.
+func TestLayoutReadUnpublishedScopeServesShipped(t *testing.T) {
+	got := doReadLayout(t, &fakeControlStore{}, "vertical=pharma&screen=home")
+	if got.SectionsPublished {
+		t.Fatal("sections_published = true with no document")
+	}
+	want := defaultSectionsFor(verticalPharma)
+	if len(got.Sections) != len(want) {
+		t.Fatalf("sections = %d, want the %d shipped pharma sections", len(got.Sections), len(want))
+	}
 }
 
 func decodeFeed(t *testing.T, rec *httptest.ResponseRecorder) []contracts.HomeSection {
@@ -1025,22 +1146,17 @@ func decodeFeed(t *testing.T, rec *httptest.ResponseRecorder) []contracts.HomeSe
 	return out
 }
 
-// TestAdminHomeStudioRoundTrip pins the SDUI Studio contract: every structured field the visual
-// builder writes (kind, preset, taxonomyCategoryIds, hideWhenEmpty) survives PUT -> admin read ->
-// shopper compile, a district override is served by GET /sdui/home for that district only, and
-// reset-default restores the shipped MAIN_HOME layout.
-func TestAdminHomeStudioRoundTrip(t *testing.T) {
-	layouts := &scopedLayouts{}
-	h := newScopedRouter(t, layouts)
+// TestFeedCompilesFromPublishedDocument pins publish -> shopper feed: the sections stored in a
+// surface's document are the ones GET /sdui/<surface> renders, with the Studio fields intact and an
+// explicit hideWhenEmpty:false honoured.
+func TestFeedCompilesFromPublishedDocument(t *testing.T) {
+	store := &fakeControlStore{}
 	keepVisible := false
-	studio := []contracts.SduiSection{
+	sections := []contracts.SduiSection{
 		{
 			ID: "mainHero", Title: "Highlights", Kind: "heroCarousel", Accent: "#111827",
 			ProductIDs: []string{},
-			Banners: []contracts.SduiBanner{{
-				ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF",
-				Accent: "#FFF8D6", ImageURL: "https://img.example/hb1.jpg",
-			}},
+			Banners:    []contracts.SduiBanner{{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", Accent: "#FFF8D6", ImageURL: "https://img.example/hb1.jpg"}},
 		},
 		{
 			ID: "studioRail", Title: "Fresh picks", Kind: "productRail", Accent: "#1162D3",
@@ -1051,43 +1167,36 @@ func TestAdminHomeStudioRoundTrip(t *testing.T) {
 			ProductIDs:          []string{},
 		},
 	}
-	body, err := json.Marshal(saveRequest{Locale: "en", Sections: studio})
+	sectionsJSON, err := json.Marshal(sections)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home", string(body)); rec.Code != http.StatusOK {
-		t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
+	body := `{"vertical":"home","screen":"home","district_id":"","payload":{` +
+		`"schema_version":"` + SchemaVersion + `",` +
+		`"header_theme":{"background_hex":"#0B5FFF","search_bar_bg_hex":"#0B5FFF","status_bar_style":"light"},` +
+		`"widgets":[],"sections":` + string(sectionsJSON) + `}}`
+	if rec := doPublish(t, store, body); rec.Code != http.StatusCreated {
+		t.Fatalf("publish status = %d (body %s)", rec.Code, rec.Body.String())
 	}
 
-	// Admin read: the editor gets back exactly what it published.
-	admin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home", ""))
-	if len(admin.Sections) != 2 {
-		t.Fatalf("admin sections = %d, want 2", len(admin.Sections))
+	c, err := cache.Connect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	rail := admin.Sections[1]
-	if rail.Kind != "productRail" {
-		t.Errorf("kind = %q, want productRail", rail.Kind)
-	}
-	if got := rail.Preset["imageAspect"]; got != "1:1" {
-		t.Errorf("preset.imageAspect = %v, want 1:1", got)
-	}
-	if len(rail.TaxonomyCategoryIDs) != 1 || rail.TaxonomyCategoryIDs[0] != "sub_v3_fresh" {
-		t.Errorf("taxonomyCategoryIds = %v, want [sub_v3_fresh]", rail.TaxonomyCategoryIDs)
-	}
-	if rail.HideWhenEmpty == nil || *rail.HideWhenEmpty {
-		t.Errorf("hideWhenEmpty = %v, want explicit false", rail.HideWhenEmpty)
-	}
+	r := chi.NewRouter()
+	r.Use(authtest.Middleware())
+	NewHandler(NewService(NewLayouts(store), fakeProducts{}, fakeStores{}, c), nil).Register(r)
 
-	// Shopper compile: the same fields reach the phone, and the explicit false is not overwritten.
-	feed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", ""))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/home", nil))
+	feed := decodeFeed(t, rec)
 	if len(feed) != 2 {
-		t.Fatalf("feed sections = %d, want 2", len(feed))
+		t.Fatalf("feed sections = %d, want the two published sections", len(feed))
 	}
 	if feed[0].ID != "mainHero" || len(feed[0].Banners) != 1 {
 		t.Errorf("hero section = %+v, want mainHero with one banner", feed[0].SduiSection)
 	}
-	if feed[1].Kind != "productRail" || feed[1].Preset["columns"] == nil {
+	if feed[1].Kind != "productRail" || feed[1].Preset["imageAspect"] != "1:1" {
 		t.Errorf("compiled rail lost its kind/preset: %+v", feed[1].SduiSection)
 	}
 	if feed[1].HideWhenEmpty == nil || *feed[1].HideWhenEmpty {
@@ -1096,240 +1205,47 @@ func TestAdminHomeStudioRoundTrip(t *testing.T) {
 	if len(feed[1].TaxonomyCategoryIDs) != 1 {
 		t.Errorf("compiled taxonomyCategoryIds = %v, want one leaf", feed[1].TaxonomyCategoryIDs)
 	}
+}
 
-	// District override: a publish scoped to a district is served by that district's feed only.
-	districtBody, err := json.Marshal(saveRequest{
-		Locale:     "en",
-		DistrictID: "trichy",
-		Sections: []contracts.SduiSection{{
-			ID: "studioRail", Title: "Trichy picks", Kind: "productRail", Accent: "#1162D3",
-			TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=trichy", string(districtBody)); rec.Code != http.StatusOK {
-		t.Fatalf("district PUT status = %d (body %s)", rec.Code, rec.Body.String())
-	}
-	districtFeed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""))
-	if len(districtFeed) != 1 || districtFeed[0].Title != "Trichy picks" {
-		t.Fatalf("district feed = %+v, want the Trichy override", districtFeed)
-	}
-	if districtFeed[0].HideWhenEmpty == nil || !*districtFeed[0].HideWhenEmpty {
-		t.Errorf("auto-filled rail hideWhenEmpty = %v, want the compile default true", districtFeed[0].HideWhenEmpty)
-	}
-	globalFeed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", ""))
-	if len(globalFeed) != 2 || globalFeed[1].Title != "Fresh picks" {
-		t.Fatalf("global feed = %+v, want the global document", globalFeed)
-	}
-	if globalFeed[1].Title == districtFeed[0].Title {
-		t.Error("district override leaked into the global feed")
-	}
-
-	// Reset-default: the district scope returns to the shipped MAIN_HOME layout.
-	want, err := defaultHomeSections()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := doScoped(t, h, http.MethodPost, "/admin/sdui/home/reset-default?district=trichy", ""); rec.Code != http.StatusOK {
+// TestResetRestoresShippedSections pins reset: publishing a shipped-layout document for the scope
+// replaces a custom section set, and the scope reads back as published (not as a silent fallback).
+func TestResetRestoresShippedSections(t *testing.T) {
+	store := &fakeControlStore{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/reset",
+		strings.NewReader(`{"vertical":"pharma","screen":"home"}`))
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+	newControlRouter(store).ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("reset status = %d (body %s)", rec.Code, rec.Body.String())
 	}
-	resetAdmin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=trichy", ""))
-	if len(resetAdmin.Sections) != len(want) || resetAdmin.Sections[0].ID != want[0].ID {
+	got := doReadLayout(t, store, "vertical=pharma&screen=home")
+	if !got.SectionsPublished {
+		t.Fatal("sections_published = false after a reset publish")
+	}
+	want := defaultSectionsFor(verticalPharma)
+	if len(got.Sections) != len(want) || got.Sections[0].ID != want[0].ID {
 		t.Fatalf("reset sections = %d (first %q), want %d (first %q)",
-			len(resetAdmin.Sections), resetAdmin.Sections[0].ID, len(want), want[0].ID)
-	}
-	if rec := doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""); rec.Code != http.StatusOK {
-		t.Fatalf("district feed after reset status = %d (body %s)", rec.Code, rec.Body.String())
-	}
-	if got := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home", "")); len(got) != 2 || got[1].Title != "Fresh picks" {
-		t.Fatalf("reset leaked into the global feed: %+v", got)
+			len(got.Sections), got.Sections[0].ID, len(want), want[0].ID)
 	}
 }
 
-// TestAdminHomePosterReloadRoundTrip pins the Studio's Publish Live -> reload contract: a poster
-// change (and every field beside it) written by PUT /admin/sdui/home must replace the previous
-// document for both the admin editor and the shopper feed, never the old poster.
-func verifyInspectorRoundTrip(t *testing.T, h http.Handler) {
-	t.Helper()
-	keepVisible := false
-	sections := []contracts.SduiSection{{
-		ID: "studioRail", Title: "Persisted section", TitleTa: "நிலையான பகுதி", Subtitle: "Persisted subtitle",
-		Accent: "#1162D3", Kind: "productRail", FillMode: "pinned_auto", Sort: "top_rated", Limit: 8,
-		TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{"p1"}, StoreIDs: []string{"s1"},
-		Chips:   []contracts.SduiChip{{ID: "chip-a", Label: "Fruit", Accent: "#1162D3", ProductIDs: []string{"p1"}}},
-		Banners: []contracts.SduiBanner{{ID: "banner-a", Title: "Banner", ImageURL: "https://img.example/a.webp"}},
-		Preset:  map[string]any{"columns": float64(3)}, ActiveWindows: []storehours.TimeSlot{{Start: "07:00", End: "10:00"}},
-		ActiveFrom: "", ActiveTo: "", DistrictIDs: []string{"TRICHY"}, HideWhenEmpty: &keepVisible,
-		SeeAllLabel: "View all", SeeAllRoute: "faazio://mart", SeeAllCategoryID: "sub_v3_fresh",
-		MaxDistanceKm: 12.5, AllowSponsored: true, MaxAds: 2,
-	}}
-	body, err := json.Marshal(saveRequest{Locale: "en", DistrictID: "", Sections: sections})
-	if err != nil {
-		t.Fatal(err)
-	}
-	put := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=global", string(body))
-	if put.Code != http.StatusOK {
-		t.Fatalf("PUT status = %d (body %s)", put.Code, put.Body.String())
-	}
-	got := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=PAN_INDIA", ""))
-	if len(got.Sections) != 1 {
-		t.Fatalf("sections = %d, want one", len(got.Sections))
-	}
-	section := got.Sections[0]
-	if section.Title != sections[0].Title || section.TitleTa != sections[0].TitleTa || section.Subtitle != sections[0].Subtitle || section.Accent != sections[0].Accent {
-		t.Errorf("copy fields changed: %+v", section)
-	}
-	if section.Kind != "productRail" || section.FillMode != "pinned_auto" || section.Sort != "top_rated" || section.Limit != 8 {
-		t.Errorf("layout fields changed: %+v", section)
-	}
-	if len(section.ActiveWindows) != 1 || section.ActiveWindows[0] != sections[0].ActiveWindows[0] {
-		t.Errorf("activeWindows changed: %+v", section.ActiveWindows)
-	}
-	if section.MaxDistanceKm != 12.5 || !section.AllowSponsored || section.MaxAds != 2 || section.SeeAllCategoryID != "sub_v3_fresh" {
-		t.Errorf("advanced fields changed: distance=%v sponsored=%v maxAds=%d category=%q",
-			section.MaxDistanceKm, section.AllowSponsored, section.MaxAds, section.SeeAllCategoryID)
-	}
-	if section.HideWhenEmpty == nil || *section.HideWhenEmpty || len(section.TaxonomyCategoryIDs) != 1 || len(section.ProductIDs) != 1 || len(section.StoreIDs) != 1 {
-		t.Errorf("references/booleans changed: %+v", section)
-	}
-	if len(section.Chips) != 1 || len(section.Banners) != 1 || section.SeeAllLabel != "View all" || section.SeeAllRoute != "faazio://mart" {
-		t.Errorf("nested content changed: %+v", section)
-	}
-}
-
-func TestAdminHomePutGetInspectorFieldsRoundTrip(t *testing.T) {
-	verifyInspectorRoundTrip(t, newScopedRouter(t, &scopedLayouts{}))
-}
-
-func TestAdminPutHomePurgesFeedEdge(t *testing.T) {
-	layouts := &scopedLayouts{}
-	purger := &recordingPurger{done: make(chan struct{}, 1)}
-	c, err := cache.Connect(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	r.Use(authtest.Middleware())
-	NewHandler(NewService(layouts, layouts, fakeProducts{}, fakeStores{}, c), nil).
-		WithEdge(purger, "https://gateway.faazio.com").WithDistricts(fakeDistrictLister{}).Register(r)
-
-	body, err := json.Marshal(saveRequest{Locale: "en", Sections: []contracts.SduiSection{{
-		ID: "rail", Title: "Rail", Accent: "#1162D3", Kind: "productRail", ProductIDs: []string{},
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := doScoped(t, r, http.MethodPut, "/admin/sdui/home", string(body)); rec.Code != http.StatusOK {
-		t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
-	}
-	select {
-	case <-purger.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("PUT did not purge the edge feed")
-	}
-	got := purger.purged()
-	for _, want := range []string{"https://gateway.faazio.com/sdui/home", "https://gateway.faazio.com/sdui/layout?vertical=home&screen=home"} {
-		found := false
-		for _, actual := range got {
-			if actual == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("missing edge purge URL %q in %v", want, got)
-		}
-	}
-}
-
-func TestAdminSduiReadsAreNoStore(t *testing.T) {
-	h := newScopedRouter(t, &scopedLayouts{})
-	for _, target := range []string{"/admin/sdui/home", "/admin/sdui/home?district=TRICHY"} {
-		rec := doScoped(t, h, http.MethodGet, target, "")
+// TestStudioReadIsNoStore pins that the Studio's reload of a stored document never comes from an
+// edge or browser cache: a just-published document must be the one it reads.
+func TestStudioReadIsNoStore(t *testing.T) {
+	h := newControlRouter(&fakeControlStore{})
+	for _, target := range []string{
+		"/sdui/layout?vertical=home&screen=home",
+		"/sdui/layout?include=sections&vertical=home&screen=home&district_id=TRICHY",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("%s Cache-Control = %q, want no-store", target, got)
 		}
 		if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
 			t.Errorf("%s Cloudflare-CDN-Cache-Control = %q, want no-store", target, got)
 		}
-	}
-}
-
-func TestAdminHomePosterReloadRoundTrip(t *testing.T) {
-	layouts := &scopedLayouts{}
-	h := newScopedRouter(t, layouts)
-
-	publish := func(img, title string) {
-		t.Helper()
-		body, err := json.Marshal(saveRequest{Locale: "en", DistrictID: "trichy", Sections: []contracts.SduiSection{
-			{
-				ID: "mainHero", Title: title, TitleTa: "சிறப்பு", Kind: "heroCarousel",
-				Accent: "#111827", SeeAllLabel: "See all", SeeAllRoute: "/search",
-				Sort: "newest", ActiveFrom: "00:00", ActiveTo: "23:59",
-				DistrictIDs: []string{"trichy"}, ProductIDs: []string{},
-				Banners: []contracts.SduiBanner{{
-					ID: "hb-1", Title: "Big Savings", ImageURL: img,
-					Route: "faazio://mart", CouponCode: "SAVE50",
-				}},
-			},
-			{
-				ID: "studioRail", Title: "Fresh picks", Kind: "productRail", Accent: "#1162D3",
-				TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{},
-			},
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if rec := doScoped(t, h, http.MethodPut, "/admin/sdui/home?district=trichy", string(body)); rec.Code != http.StatusOK {
-			t.Fatalf("PUT status = %d (body %s)", rec.Code, rec.Body.String())
-		}
-	}
-
-	publish("https://img.example/old.jpg", "Old headline")
-	publish("https://img.example/new.jpg", "New headline")
-
-	admin := decodeLayout(t, doScoped(t, h, http.MethodGet, "/admin/sdui/home?district=trichy", ""))
-	if len(admin.Sections) != 2 {
-		t.Fatalf("admin sections = %d, want 2", len(admin.Sections))
-	}
-	hero := admin.Sections[0]
-	if len(hero.Banners) != 1 || hero.Banners[0].ImageURL != "https://img.example/new.jpg" {
-		t.Fatalf("reloaded poster = %+v, want the newly published URL", hero.Banners)
-	}
-	if hero.Title != "New headline" {
-		t.Errorf("reloaded title = %q, want New headline", hero.Title)
-	}
-	if hero.TitleTa != "சிறப்பு" || hero.SeeAllLabel != "See all" || hero.SeeAllRoute != "/search" {
-		t.Errorf("reloaded copy fields = %+v", hero)
-	}
-	if hero.Sort != "newest" || hero.ActiveFrom != "00:00" || hero.ActiveTo != "23:59" {
-		t.Errorf("reloaded schedule = sort %q window %q-%q", hero.Sort, hero.ActiveFrom, hero.ActiveTo)
-	}
-	if len(hero.DistrictIDs) != 1 || hero.DistrictIDs[0] != "trichy" {
-		t.Errorf("reloaded districtIds = %v", hero.DistrictIDs)
-	}
-	b := hero.Banners[0]
-	if b.Route != "faazio://mart" || b.CouponCode != "SAVE50" {
-		t.Errorf("reloaded banner route/coupon = %q/%q", b.Route, b.CouponCode)
-	}
-	if got := admin.Sections[1].TaxonomyCategoryIDs; len(got) != 1 || got[0] != "sub_v3_fresh" {
-		t.Errorf("reloaded taxonomyCategoryIds = %v", got)
-	}
-
-	feed := decodeFeed(t, doScoped(t, h, http.MethodGet, "/sdui/home?district=trichy", ""))
-	if len(feed) != 2 {
-		t.Fatalf("feed sections = %d, want 2", len(feed))
-	}
-	if len(feed[0].Banners) != 1 || feed[0].Banners[0].ImageURL != "https://img.example/new.jpg" {
-		t.Fatalf("compiled poster = %+v, want the newly published URL", feed[0].Banners)
-	}
-	if feed[0].Title != "New headline" {
-		t.Errorf("compiled title = %q, want New headline", feed[0].Title)
-	}
-	if len(feed[1].TaxonomyCategoryIDs) != 1 || feed[1].TaxonomyCategoryIDs[0] != "sub_v3_fresh" {
-		t.Errorf("compiled taxonomyCategoryIds = %v", feed[1].TaxonomyCategoryIDs)
 	}
 }
 
@@ -1402,7 +1318,7 @@ func TestAdminPreviewCompilesDraftAgainstLiveCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(layouts, layouts, fakeProducts{newest: []contracts.Product{
+	svc := NewService(layouts, fakeProducts{newest: []contracts.Product{
 		{ID: "live-1", Name: "Milk", Price: 6000},
 		{ID: "live-2", Name: "Atta", Price: 4500},
 	}}, fakeStores{}, c)
@@ -1440,12 +1356,12 @@ func TestAdminPreviewCompilesDraftAgainstLiveCatalog(t *testing.T) {
 	if out.CompiledAt.IsZero() || out.Locale != "en" {
 		t.Fatalf("envelope = %+v, want locale en and a compile stamp", out)
 	}
-	if layouts.saved != nil {
-		t.Fatalf("preview wrote the layout: %+v", layouts.saved)
+	if got := len(layouts.sections); got != 1 || layouts.sections[0].ID != "storedOnly" {
+		t.Fatalf("preview changed the served layout: %+v", layouts.sections)
 	}
 }
 
-// TestAdminPreviewRejectsInvalidSections keeps the preview on the same section bounds as PUT, so a
+// TestAdminPreviewRejectsInvalidSections keeps the preview on the same section bounds as publish, so a
 // draft that cannot publish cannot be previewed either.
 func TestAdminPreviewRejectsInvalidSections(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -1458,31 +1374,29 @@ func TestAdminPreviewRejectsInvalidSections(t *testing.T) {
 	}
 }
 
-// TestHomeScopeCasingIsCanonical pins the district-scope bug: the section plane lowercased the
-// district, so a district override was written as `home:trichy` while every app read asked for
-// `home:TRICHY` (X-District-Code is uppercase) and silently fell back to the global layout. The
-// compiled-layout cache key had the same split, which is why a just-published district layout was
-// both unreachable and uncacheable.
+// TestHomeScopeCasingIsCanonical pins district scope on the one document plane: a scope written from
+// a query parameter, an X-District-Code header or the body resolves to the same canonical code, so a
+// publish under "trichy" and every app's read under "TRICHY" address one document and one cache key.
 func TestHomeScopeCasingIsCanonical(t *testing.T) {
-	fromQuery := httptest.NewRequest(http.MethodPut, "/admin/sdui/home?district=trichy", nil)
+	fromQuery := httptest.NewRequest(http.MethodPut, "/admin/sdui/layouts/publish?district=trichy", nil)
 	if got := adminDistrict(fromQuery, ""); got != "TRICHY" {
 		t.Errorf("query scope = %q, want TRICHY", got)
 	}
-	fromHeader := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	fromHeader := httptest.NewRequest(http.MethodPut, "/admin/sdui/layouts/publish", nil)
 	fromHeader.Header.Set("X-District-Code", "trichy")
 	if got := adminDistrict(fromHeader, ""); got != "TRICHY" {
 		t.Errorf("header scope = %q, want TRICHY", got)
 	}
-	fromBody := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	fromBody := httptest.NewRequest(http.MethodPut, "/admin/sdui/layouts/publish", nil)
 	if got := adminDistrict(fromBody, " trichy "); got != "TRICHY" {
 		t.Errorf("body scope = %q, want TRICHY", got)
 	}
-	global := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+	global := httptest.NewRequest(http.MethodPut, "/admin/sdui/layouts/publish", nil)
 	if got := adminDistrict(global, ""); got != "" {
 		t.Errorf("global scope = %q, want empty (the default layout)", got)
 	}
 	for _, alias := range []string{"global", " GLOBAL ", "all", "pan_india", "PAN_INDIA"} {
-		req := httptest.NewRequest(http.MethodPut, "/admin/sdui/home", nil)
+		req := httptest.NewRequest(http.MethodPut, "/admin/sdui/layouts/publish", nil)
 		if got := adminDistrict(req, alias); got != "" {
 			t.Errorf("alias %q scope = %q, want empty (the default layout)", alias, got)
 		}

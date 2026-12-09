@@ -324,7 +324,12 @@ export async function hydrateFromGateway(): Promise<boolean> {
       safe(() => remote.get<Raw[]>("/blood-requests").then(toCamel)),
       safe(() =>
         role === "SUPER_ADMIN"
-          ? remote.get<Raw>("/admin/sdui/home", { cache: "no-store" }).then(toCamel)
+          ? remote
+              .get<Raw>("/sdui/layout", {
+                query: { vertical: "home", screen: "home", include: "sections" },
+                cache: "no-store",
+              })
+              .then(toCamel)
           : Promise.resolve<Raw | undefined>(undefined),
       ),
       // Partner-completion (0017). Tickets are an admin surface; menus/rates are partner-wide.
@@ -561,15 +566,18 @@ export async function hydrateFromGateway(): Promise<boolean> {
     );
     touched = true;
   }
-  if (sdui && sdui["version"] != null) {
+  // The read answers the shipped sections with `sectionsPublished: false` when no scope is published,
+  // so only a real admin document is recorded — the shipped sections are never painted as a publish.
+  if (sdui && sdui["sectionsPublished"] === true && sdui["versionNum"] != null) {
+    const districtId = str(sdui["districtId"]);
     const layout: SduiLayout = {
-      layoutId: str(sdui["layoutId"], "home"),
-      locale: str(sdui["locale"], "en"),
-      districtId: str(sdui["districtId"]),
-      scopeKey: `${str(sdui["layoutId"], "home")}:${str(sdui["districtId"]).toUpperCase() || "GLOBAL"}`,
-      version: num(sdui["version"]),
+      layoutId: "home",
+      locale: "en",
+      districtId,
+      scopeKey: `home:${districtId || "GLOBAL"}`,
+      version: num(sdui["versionNum"]),
       sections: (Array.isArray(sdui["sections"]) ? sdui["sections"] : []) as SduiLayout["sections"],
-      updatedAt: str(sdui["updatedAt"], new Date().toISOString()),
+      updatedAt: new Date().toISOString(),
     };
     patch["sduiLayouts"] = [
       layout,

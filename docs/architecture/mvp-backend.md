@@ -20,7 +20,7 @@
 | `catalog.products` master + search index | Supabase `catalog` schema + Postgres FTS (`tsvector` + `pg_trgm` GIN + `unaccent`, `search_tokens` generated col) | Cockroach `catalog.products` + Tantivy embedded | One Supabase project covers 4 DBs for production; Tantivy only pays off at high-QPS / flash-sale scale |
 | `directory` / `accounts` / `checkout` / `reviews` | Supabase schemas `directory`, `accounts`, `checkout`, `reviews` in one project, RLS on | Cockroach (directory/accounts/checkout) + standalone Postgres (vendor_reviews) | The datatype policy (`db-schema.md` §2: INT8 paisa, slug IDs, TIMESTAMPTZ, ENUM) maps 1:1 to Postgres; split clusters later with zero contract change if slug IDs + `GatewayClient` shape stay stable |
 | `stock` / `carts` / `reservations` / `pickup_points` | Supabase `inventory` schema + `SELECT … FOR UPDATE SKIP LOCKED`, `pg_cron` TTL sweep | DynamoDB / Firestore KV | Postgres locking is fine for production contention; Dynamo only at 1000s concurrent decrements |
-| `user_events` / `recommendations` / `segments` / `product_stats` / `sdui_layouts` | Keep MongoDB Atlas M0 (ID-only, `userIdHash`, TTL 90d) | Same (no change) | Flexible doc shape + TTL; don't force into Postgres |
+| `user_events` / `recommendations` / `segments` / `product_stats` | Keep MongoDB Atlas M0 (ID-only, `userIdHash`, TTL 90d) | Same (no change) | Flexible doc shape + TTL; don't force into Postgres. SDUI layouts are **not** here — they live in Supabase `admins.sdui_layout_versions` |
 | Cache + edge | Keep **Aiven Valkey + Cloudflare** exactly per `caching-cloudflare-valkey.md` | Same | Supabase is origin, not cache; keys/TTLs unchanged (`faazio:v1:{service}:{entity}:{id}`, stock 30–60s, search 600s, product 24h, idempotency `NX EX 300`) |
 | Gateway | Go Chi modular monolith (`server/gateway`): all 6 contexts, `/health`, `/search?q=`, `/sdui/home`, `/product/:id`, `/vendors/:id/reviews`, `/stores`, `/venues`, `/orders`, `/profile`, cart/order/rating/event writes → Supabase + Mongo + Valkey, Cloudflare in front | Full gateway + 5 gRPC microservices via `contracts/` | Monolith proves the `@mock` → `@server` seam; extracted per `monolith-breakdown.md`; `GatewayClient` signatures don't change |
 | Auth | **Firebase phone OTP** (`@react-native-firebase/auth` native SDK) → Firebase ID token (RS256) verified by `platform/auth` against Google's certificate set; first login upserts `checkout.users.auth_uid`. **Portal users** (`SUPER_ADMIN`, `DISTRICT_ADMIN`, `SELLER`) use gateway-native Argon2id credentials + a short-lived HS256 access JWT (`iss=faazio-portal`) with seller/district (+ legacy parent-state) scope and rotating opaque refresh sessions (`admins.portal_*`, migrations `0032` + `0033` + `0034` + `0038` session lifetimes) | OIDC/IdP-agnostic verification; the same `auth_uid` link | Server sessions + per-user orders/carts/rating scoping now; portal token is verified locally and skip the checkout resolver |
@@ -107,7 +107,7 @@ All read-through: Valkey → Supabase/Mongo → populate. Cloudflare caches publ
 | `GET /health` | — | — | — |
 | `GET /app-config?variant=` | Supabase `admins.app_config` (public rows only, variant-wildcarded, never cached) | — (remotely overrides baked `scripts/configure.js` defaults at runtime) | `getAppConfig` |
 | `GET /search?q=&app=` | Supabase FTS `catalog.products_search` + `inventory.stock` (the `search_vec` indexes `name_ta`/`desc_text_ta` too, `0108`, so Tamil queries match) | `data/catalog/products.ts` | `searchProducts` |
-| `GET /sdui/home` | Mongo `sdui_layouts` + Supabase catalog/stores `getProductsByIds` | `data/home/sdui.ts` | `getHomeFeed` |
+| `GET /sdui/home` | Supabase `admins.sdui_layout_versions` (one document per vertical/screen/district) + catalog/stores `getProductsByIds` | `data/home/sdui.ts` | `getHomeFeed` |
 | `GET /product/:id` | Supabase `catalog.products` + `inventory.stock` + `reviews.reviews` | `data/catalog/products.ts` | `getProduct` |
 | `GET /vendors/:id/reviews` | Supabase `reviews.vendor_reviews` (public columns only) | `data/reviews/vendorReviews.ts` | `getReviews` |
 | `GET /stores`, `GET /store/:id`, `GET /venues?app=` | Supabase `directory.stores` / `directory.dining_venues` | `data/directory/stores.ts`, `data/food/diningVenues.ts` | `getStores` / `getStore` / `getVenues` |
@@ -244,8 +244,8 @@ contract stable so the swap is invisible to the app):
 7. ✅ Verify: `go build/vet/test ./...` + `go run ./tools/importlint`; `npm run ts:check`,
    `check:boundaries`, `check:drillin`.
 8. ✅ **DB layer verified locally** (`docker compose up`): 405 products / 32 stores / 32 orders seeded,
-   Postgres FTS returns `coffee` hits, no orphan `store_id`s, Mongo `sdui_layouts` v1 (14 sections) +
-   `user_events_ttl` index, `/health` reports `db:true cache:true mongo:true`.
+   Postgres FTS returns `coffee` hits, no orphan `store_id`s, Mongo `user_events_ttl` index,
+   `/health` reports `db:true cache:true mongo:true`.
 9. ✅ **Hardening (Phase 2):** directory PII redaction (public vs authed), global 1 MiB body limit,
    `Timeout(10s)` + `Throttle(100)`, keyset pagination (`/stores`, `/vendors/:id/reviews`) bounded
    `limit` (`/search`), `/events` allowlist, opt-in `slog` request logs, stock read-through + decrement

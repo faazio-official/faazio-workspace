@@ -805,8 +805,8 @@ export interface BloodRequestRecord {
   expiresAt: string;
 }
 
-/** MongoDB sdui_layouts (ID-only refs; the gateway joins the content). Mirrors the gateway
- * contracts.SduiSection/SduiChip so a published layout round-trips without remapping. */
+/** admins.sdui_layout_versions payload (ID-only refs; the gateway joins the content). Mirrors the
+ * gateway contracts.SduiSection/SduiChip so a published layout round-trips without remapping. */
 export interface SduiChip {
   id: string;
   label: string;

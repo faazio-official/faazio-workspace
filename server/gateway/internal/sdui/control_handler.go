@@ -81,6 +81,7 @@ func (h *ControlHandler) Register(r chi.Router) {
 		g.Get("/admin/sdui/versions", h.versions)
 		g.Get("/admin/sdui/districts", h.districts)
 		g.Post("/admin/sdui/layouts/publish", h.publish)
+		g.Post("/admin/sdui/layouts/reset", h.reset)
 		g.Post("/admin/sdui/layouts/rollback", h.rollback)
 		g.Post("/admin/sdui/media/upload-url", h.presign)
 		g.Post("/admin/sdui/media", h.uploadPoster)
@@ -102,6 +103,13 @@ type LayoutResponse struct {
 	Compiled
 	ServerTimestampUTC string `json:"server_timestamp_utc"`
 	TTLSeconds         int    `json:"ttl_seconds"`
+	// Sections is the stored feed plane of this exact version, served only to the admin read
+	// (`?include=sections`). It is ID-only (the compile pass hydrates products and stores), so the
+	// Studio compares what it published with what the gateway holds without a second endpoint.
+	Sections []contracts.SduiSection `json:"sections,omitempty"`
+	// SectionsPublished is false when no layout is published for the scope and the shipped sections
+	// are being served. The Studio says so instead of implying the read is an admin document.
+	SectionsPublished bool `json:"sections_published"`
 }
 
 // controlLayoutAllPrefix is the whole compiled-layout namespace (every vertical, screen and
@@ -152,6 +160,10 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
 		return
 	}
+	if r.URL.Query().Get("include") == "sections" {
+		h.publicSections(w, r, vertical, screen, district)
+		return
+	}
 	compiled, err := h.compiledLayout(r.Context(), vertical, screen, district)
 	if errors.Is(err, ErrVersionNotFound) {
 		edgecache.NoStore(w)
@@ -184,6 +196,61 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		Compiled:           compiled,
 		ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		TTLSeconds:         LayoutTTLSeconds,
+	})
+}
+
+// publicSections answers the Studio's read-back: the whole stored screen — header theme, widgets and
+// the section plane — for one scope, straight from Postgres. It never touches the Valkey compile
+// cache or the edge, so a publish followed by this read can never show a pre-publish document.
+//
+// A scope with no published version answers the shipped sections with sections_published=false and
+// version 0: the Studio edits exactly what the app is being served and publishes over it, instead of
+// the read failing and the page inventing a blank canvas.
+func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, vertical, screen, district string) {
+	edgecache.NoStore(w)
+	live, err := h.store.Resolve(r.Context(), vertical, screen, district)
+	if errors.Is(err, ErrVersionNotFound) {
+		httpx.JSON(w, http.StatusOK, LayoutResponse{
+			Compiled: Compiled{
+				SchemaVersion: SchemaVersion,
+				DistrictID:    district,
+				VersionNum:    0,
+			},
+			ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
+			Sections:           defaultSectionsFor(vertical),
+			SectionsPublished:  false,
+		})
+		return
+	}
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout unavailable")
+		return
+	}
+	var payload Payload
+	if err := json.Unmarshal(live.Payload, &payload); err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_payload_invalid", "stored layout is not readable")
+		return
+	}
+	sections := payload.Sections
+	published := sections != nil
+	if !published {
+		sections = defaultSectionsFor(vertical)
+	}
+	if payload.SchemaVersion == "" {
+		payload.SchemaVersion = SchemaVersion
+	}
+	httpx.JSON(w, http.StatusOK, LayoutResponse{
+		Compiled: Compiled{
+			SchemaVersion: payload.SchemaVersion,
+			HeaderTheme:   payload.HeaderTheme,
+			Widgets:       h.normalizeWidgetMedia(payload.Widgets),
+			VersionNum:    live.VersionNum,
+			SduiEpoch:     live.Epoch,
+			DistrictID:    live.DistrictID,
+		},
+		ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
+		Sections:           sections,
+		SectionsPublished:  published,
 	})
 }
 
@@ -400,6 +467,69 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 	h.flush(r.Context(), vertical, screen, district)
 	h.auditEvent(r.Context(), "SDUI_LAYOUT_PUBLISH", vertical+"/"+screen+"/"+scopeLabel(district),
 		map[string]any{"versionNum": row.VersionNum, "schemaVersion": row.SchemaVersion})
+	httpx.JSON(w, http.StatusCreated, row)
+}
+
+type resetRequest struct {
+	Vertical   string `json:"vertical"`
+	Screen     string `json:"screen"`
+	DistrictID string `json:"district_id"`
+}
+
+// reset restores the shipped layout for one screen: the sections the apps ship with, over whatever
+// header theme and widgets the screen has now. It is a publish, not a second write path — one
+// transaction, one pointer move, the same purge — so a reset can never half-apply.
+func (h *ControlHandler) reset(w http.ResponseWriter, r *http.Request) {
+	var req resetRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	vertical := strings.ToLower(strings.TrimSpace(req.Vertical))
+	screen := strings.ToLower(strings.TrimSpace(req.Screen))
+	district := contracts.CanonicalDistrict(req.DistrictID)
+	if screen == "" {
+		screen = screenHome
+	}
+	if !contains(Verticals, vertical) || !contains(Screens, screen) || !districtLookupOK(district) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
+		return
+	}
+	payload := Payload{SchemaVersion: SchemaVersion, Sections: defaultSectionsFor(vertical)}
+	if len(payload.Sections) == 0 {
+		httpx.Fail(w, http.StatusInternalServerError, "sdui_default_unavailable", "shipped layout unavailable")
+		return
+	}
+	if live, err := h.store.Resolve(r.Context(), vertical, screen, district); err == nil {
+		var current Payload
+		if json.Unmarshal(live.Payload, &current) == nil {
+			payload.HeaderTheme = current.HeaderTheme
+			payload.Widgets = current.Widgets
+		}
+	} else if !errors.Is(err, ErrVersionNotFound) {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "could not read the current layout")
+		return
+	}
+	idem := strings.TrimSpace(r.Header.Get(IdempotencyHeader))
+	scope := "reset:" + vertical + ":" + screen + ":" + district
+	if !claimIdempotency(r.Context(), h.cache, scope, idem) {
+		httpx.JSON(w, http.StatusOK, map[string]any{
+			"duplicate": true, "vertical": vertical, "screen": screen, "districtId": district,
+		})
+		return
+	}
+	row, err := h.store.Publish(r.Context(), PublishInput{
+		Vertical: vertical, Screen: screen, DistrictID: district,
+		Payload: &payload, Note: "reset to the shipped layout", Actor: auth.UserID(r.Context()),
+	})
+	if err != nil {
+		releaseIdempotency(r.Context(), h.cache, scope, idem)
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_publish_failed", "could not reset the layout")
+		return
+	}
+	h.flush(r.Context(), vertical, screen, district)
+	h.auditEvent(r.Context(), "SDUI_LAYOUT_RESET", vertical+"/"+screen+"/"+scopeLabel(district),
+		map[string]any{"versionNum": row.VersionNum})
 	httpx.JSON(w, http.StatusCreated, row)
 }
 

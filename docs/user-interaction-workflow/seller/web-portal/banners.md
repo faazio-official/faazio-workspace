@@ -80,7 +80,7 @@ compete with an authored banner.
   `POST /admin/sdui/layouts/publish` → `admins.sdui_layout_versions` + pointer bump + `sdui:screen:*`
   Valkey flush. The app reads it from `GET /sdui/layout?vertical=&screen=&district_id=`. A pasted legacy
   `img.faazio.in` URL is normalized to `img.faazio.com` before publish.
-- No fallback write: a publish touches only the control plane. There is no Mongo `sdui_layouts`
+- No fallback write: a publish touches only the Postgres control plane. There is no Mongo `sdui_layouts`
   mirror, so an unpublished surface simply has no hero (the band is absent, never a stand-in).
 - Client render: `components/sdui/SduiHeroBand` → `SduiHeroCard` on all four screens, polling
   `GET /sdui/layout` every 60 s and on foreground. With no copy the card takes its art-only path and

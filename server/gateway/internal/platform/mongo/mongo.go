@@ -1,5 +1,6 @@
 // Package mongo wraps the MongoDB Atlas connection used for ID-only recommendation
-// documents (sdui_layouts, user_events). Returns nil when unconfigured.
+// documents (user_events, recommendations). Screen layouts are Postgres-only. Returns nil when
+// unconfigured.
 package mongo
 
 import (

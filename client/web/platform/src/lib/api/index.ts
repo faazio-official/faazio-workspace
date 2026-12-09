@@ -4527,7 +4527,7 @@ export function listSduiLayouts(
 
 /**
  * Records the section document the gateway just confirmed (no network call). The Studio calls it
- * after a successful PUT so the portal store — and therefore the next page load — paints the
+ * after a successful publish so the portal store — and therefore the next page load — paints the
  * published sections instead of the pre-publish snapshot.
  */
 export function recordSduiLayoutHome(layout: {

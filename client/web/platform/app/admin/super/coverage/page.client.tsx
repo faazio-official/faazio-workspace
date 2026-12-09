@@ -58,7 +58,7 @@ function Coverage() {
     },
     {
       surface: "Today's offers, rails, curated picks, filter feed",
-      table: "recommendations.sdui_layouts",
+      table: "admins.sdui_layout_versions",
       owner: "Admin content curation",
       rows: products.filter((p) => p.status === "ACTIVE").length,
     },

@@ -37,7 +37,8 @@ export interface HomeFeedState {
 
 /**
  * Server-driven Home SDUI doc. Returns the ordered sections the gateway compiles
- * (Mongo `sdui_layouts` joined to Postgres). No local fixture doc is substituted: while
+ * (one `admins.sdui_layout_versions` document per vertical/screen/district, joined to Postgres
+ * catalog and stores). No local fixture doc is substituted: while
  * the read is in flight and nothing warm exists `feed` is null and `loading` is true, and a failed
  * read surfaces `error` so the screen can show an honest empty/error state instead of fixtures.
  *

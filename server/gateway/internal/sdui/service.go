@@ -25,7 +25,6 @@ type cachedHome struct {
 // Service compiles the Home feed.
 type Service struct {
 	layouts  contracts.LayoutSource
-	writer   contracts.LayoutWriter
 	products contracts.ProductReader
 	stores   contracts.StoreReader
 	cache    *cache.Cache
@@ -56,9 +55,10 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 	return s
 }
 
-// NewService builds the SDUI service.
-func NewService(layouts contracts.LayoutSource, writer contracts.LayoutWriter, products contracts.ProductReader, stores contracts.StoreReader, c *cache.Cache) *Service {
-	return &Service{layouts: layouts, writer: writer, products: products, stores: stores, cache: c}
+// NewService builds the SDUI service. The layout source is the only section store; a publish goes
+// through the same Postgres control store that serves the header theme and widgets.
+func NewService(layouts contracts.LayoutSource, products contracts.ProductReader, stores contracts.StoreReader, c *cache.Cache) *Service {
+	return &Service{layouts: layouts, products: products, stores: stores, cache: c}
 }
 
 // WithAutoFill attaches the district-scoped readers that fill a rail beyond its pinned ids. Passing
@@ -84,40 +84,27 @@ func (s *Service) WithSalesRanker(ranker contracts.ProductSalesRanker) *Service 
 	return s
 }
 
-// Layout returns the raw ID-only Home sections + version (no product/store join) for the admin
-// editor. It reads the source directly so a just-saved layout is never masked by the feed cache.
-func (s *Service) Layout(ctx context.Context) ([]contracts.SduiSection, int64, error) {
-	return s.layouts.Home(ctx)
-}
-
-// LayoutFor reads one scope: the district override when one is published, otherwise the global
-// document. The source owns the fallback, so an unknown district is never an error.
-func (s *Service) LayoutFor(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
-	return s.layoutSections(ctx, district)
-}
-
-// layoutSections reads the district override when one is published, otherwise the global document.
-// Both the admin editor and the compiled feed go through it, so a district publish reaches
-// GET /sdui/home on the next recompile.
+// layoutSections reads one surface's published sections: the district's own document when it has
+// one, otherwise PAN_INDIA. Both the compiled feed and the admin read go through it, so one publish
+// reaches every reader.
 //
 // The fallback is enforced here as well, not only inside the source: a scoped read that answers
-// "not found" (or an empty document) must still serve the shipped layout. Otherwise one district
-// without an override document turns GET /sdui/home into a blanket 503 for the shoppers in it, which
-// is exactly what "no district layout row" used to do to the Food and Home feeds. A genuine read
-// failure — a broken sidecar — still returns the error so the endpoint can log it.
-func (s *Service) layoutSections(ctx context.Context, district string) ([]contracts.SduiSection, int64, error) {
+// "not found" must still serve the surface's layout. Otherwise one district without an override
+// document turns GET /sdui/home into a blanket 503 for the shoppers in it. A genuine read failure —
+// an unavailable database — still returns the error so the endpoint can log it.
+func (s *Service) layoutSections(ctx context.Context, vertical, district string) ([]contracts.SduiSection, int64, error) {
 	district = contracts.CanonicalDistrict(district)
 	if district == "" {
-		return s.layouts.Home(ctx)
+		return s.layouts.Home(ctx, vertical)
 	}
 	src, ok := s.layouts.(contracts.DistrictLayoutSource)
 	if !ok {
 		// A wiring gap, not a DB answer: say so instead of pretending the district has no override.
 		slog.WarnContext(ctx, "sdui: layout source has no district support, serving the global document",
-			"district", district)
-		return s.layouts.Home(ctx)
+			"vertical", vertical, "district", district)
+		return s.layouts.Home(ctx, vertical)
 	}
-	sections, version, err := src.HomeFor(ctx, district)
+	sections, version, err := src.HomeFor(ctx, vertical, district)
 	if err == nil && len(sections) > 0 {
 		return sections, version, nil
 	}
@@ -126,48 +113,9 @@ func (s *Service) layoutSections(ctx context.Context, district string) ([]contra
 	if err != nil && !errors.Is(err, contracts.ErrLayoutNotFound) {
 		return nil, 0, err
 	}
-	slog.WarnContext(ctx, "sdui: no district override, serving the global document",
-		"district", district, "err", err)
-	return s.layouts.Home(ctx)
-}
-
-// SaveHome persists a new Home layout (admin publish) and purges the compiled-feed caches so the
-// next GET /sdui/home (and /sdui/mart / /sdui/food) recompiles with the new sections and a bumped
-// ETag.
-func (s *Service) SaveHome(ctx context.Context, sections []contracts.SduiSection) (int64, error) {
-	return s.SaveHomeFor(ctx, "", sections)
-}
-
-// SaveHomeFor publishes one scope (empty district = the global layout) and purges every compiled
-// projection, because each district keeps its own cached feed.
-func (s *Service) SaveHomeFor(ctx context.Context, district string, sections []contracts.SduiSection) (int64, error) {
-	district = contracts.CanonicalDistrict(district)
-	var (
-		version int64
-		err     error
-	)
-	if district != "" {
-		if w, ok := s.writer.(contracts.DistrictLayoutWriter); ok {
-			version, err = w.SaveHomeFor(ctx, district, sections)
-		} else {
-			version, err = s.writer.SaveHome(ctx, sections)
-		}
-	} else {
-		version, err = s.writer.SaveHome(ctx, sections)
-	}
-	if err != nil {
-		return 0, err
-	}
-	// Every district caches its own compiled projection now, so a publish clears the whole subtree
-	// rather than the four "en" keys — otherwise a Trichy shopper would keep a stale rail until TTL.
-	s.cache.DelPrefix(ctx, cache.SduiPrefix)
-	s.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
-	// The Home section list is the same document the widget plane resolves for banner composition, and
-	// the Mart/Food/Pharma feeds compile their rails from it too — so every compiled layout for every
-	// screen must go, not just Home's, or GET /sdui/layout keeps serving the pre-publish header until
-	// its TTL and the app shows a header the admin already replaced.
-	s.cache.DelPrefix(ctx, controlLayoutAllPrefix)
-	return version, nil
+	slog.WarnContext(ctx, "sdui: no district layout, serving the PAN_INDIA document",
+		"vertical", vertical, "district", district, "err", err)
+	return s.layouts.Home(ctx, vertical)
 }
 
 // martSectionIDs is the Mart feed's section allowlist: the three Mart rails live in the same Home
@@ -399,30 +347,30 @@ func homeFeed(sections []contracts.HomeSection) []contracts.HomeSection {
 // Mart/Food/Pharma sections stay out of it even though they share the layout document.
 func (s *Service) Home(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
 	district = contracts.CanonicalDistrict(district)
-	sections, version, err := s.compile(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil)
+	sections, version, err := s.compile(ctx, verticalHome, locale, district, cache.SduiHome(localeOrDefault(locale), district))
 	if err != nil {
 		return nil, 0, err
 	}
 	return homeFeed(sections), version, nil
 }
 
-// Mart returns only the compiled Mart sections (martHero/martDeals/martEssentials) joined to the
-// catalog, and the layout version. Cached separately from the Home feed.
+// Mart returns the compiled Mart sections of the Mart document joined to the catalog, and the
+// layout version. Cached separately from the Home feed.
 func (s *Service) Mart(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, district, cache.SduiMart(localeOrDefault(locale), district), martSectionIDs)
+	return s.compile(ctx, verticalMart, locale, district, cache.SduiMart(localeOrDefault(locale), district))
 }
 
-// Food returns only the compiled Food sections (foodHero/foodSpecials/mostRatedVenues) joined to
-// the directory/catalog, and the layout version. Cached separately from the Home feed.
+// Food returns the compiled Food sections of the Food document joined to the directory/catalog, and
+// the layout version. Cached separately from the Home feed.
 func (s *Service) Food(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, district, cache.SduiFood(localeOrDefault(locale), district), foodSectionIDs)
+	return s.compile(ctx, verticalFood, locale, district, cache.SduiFood(localeOrDefault(locale), district))
 }
 
 // HomeGeo / MartGeo / FoodGeo are the located variants of Home / Mart / Food: a request that carries
 // the shopper's coordinate applies every section's MaxDistanceKm server-side. The cache is still shared
 // per locale+district — the coordinate is never part of a cache key.
 func (s *Service) HomeGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
-	sections, version, err := s.compileWith(ctx, locale, district, cache.SduiHome(localeOrDefault(locale), district), nil, geo)
+	sections, version, err := s.compileWith(ctx, verticalHome, locale, district, cache.SduiHome(localeOrDefault(locale), district), geo)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -430,17 +378,17 @@ func (s *Service) HomeGeo(ctx context.Context, locale, district string, geo *Geo
 }
 
 func (s *Service) MartGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
-	return s.compileWith(ctx, locale, district, cache.SduiMart(localeOrDefault(locale), district), martSectionIDs, geo)
+	return s.compileWith(ctx, verticalMart, locale, district, cache.SduiMart(localeOrDefault(locale), district), geo)
 }
 
 func (s *Service) FoodGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
-	return s.compileWith(ctx, locale, district, cache.SduiFood(localeOrDefault(locale), district), foodSectionIDs, geo)
+	return s.compileWith(ctx, verticalFood, locale, district, cache.SduiFood(localeOrDefault(locale), district), geo)
 }
 
-// Pharma returns only the compiled Pharma sections (pharmaHero/pharmaPopular/pharmaEssentials)
-// joined to the catalog, and the layout version. Cached separately from the Home feed.
+// Pharma returns the compiled Pharma sections of the Pharma document joined to the catalog, and the
+// layout version. Cached separately from the Home feed.
 func (s *Service) Pharma(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, locale, district, cache.SduiPharma(localeOrDefault(locale), district), pharmaSectionIDs)
+	return s.compile(ctx, verticalPharma, locale, district, cache.SduiPharma(localeOrDefault(locale), district))
 }
 
 // cachedCampaigns is the internal Valkey value for the anon editorial-campaign projection.
@@ -465,7 +413,7 @@ func (s *Service) Campaigns(ctx context.Context, locale string) ([]contracts.Cam
 		restampCampaigns(cached.Campaigns, s.clock())
 		return cached.Campaigns, cached.Version, nil
 	}
-	sections, version, err := s.layouts.Home(ctx)
+	sections, version, err := s.layouts.Home(ctx, verticalHome)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -583,8 +531,8 @@ func localeOrDefault(locale string) string {
 // compile joins one layout's sections to the catalog/directory and caches the result. `only`, when
 // non-nil, keeps just the allow-listed section ids (the Mart projection); the layout version and
 // ETag semantics are shared with the full Home feed.
-func (s *Service) compile(ctx context.Context, locale, district, cacheKey string, only map[string]struct{}) ([]contracts.HomeSection, int64, error) {
-	return s.compileWith(ctx, locale, district, cacheKey, only, nil)
+func (s *Service) compile(ctx context.Context, vertical, locale, district, cacheKey string) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, vertical, locale, district, cacheKey, nil)
 }
 
 // GeoPoint is the shopper's coordinate for distance-bounded rails. Both zero (or nil) means the
@@ -597,7 +545,7 @@ type GeoPoint struct {
 // compileWith is compile plus the optional shopper location. The layout is cached per locale+district
 // (a shopper's coordinate must never key the cache), so a located request re-filters the cached feed
 // per request: one stores batch read, no catalog join.
-func (s *Service) compileWith(ctx context.Context, locale, district, cacheKey string, only map[string]struct{}, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
+func (s *Service) compileWith(ctx context.Context, vertical, locale, district, cacheKey string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
 	if locale == "" {
 		locale = "en"
 	}
@@ -619,11 +567,11 @@ func (s *Service) compileWith(ctx context.Context, locale, district, cacheKey st
 		restampAvailability(out, now)
 		return out, cached.Version, nil
 	}
-	sections, version, err := s.layoutSections(ctx, district)
+	sections, version, err := s.layoutSections(ctx, vertical, district)
 	if err != nil {
 		return nil, 0, err
 	}
-	out, err := s.compileDraftWith(ctx, sections, district, only, geo)
+	out, err := s.compileDraftWith(ctx, sections, district, vertical, geo)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -871,12 +819,18 @@ func (s *Service) rankBySales(ctx context.Context, rows []contracts.Product) ([]
 // window / district filter, batch join and fill-source cascade the live feed uses, with no cache
 // read and no cache write. The Studio's preview endpoint calls it with an unsaved draft, so a super
 // admin sees what the app would render for `fillMode: "auto"` before anything is published.
-func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSection, district string, only map[string]struct{}) ([]contracts.HomeSection, error) {
-	return s.compileDraftWith(ctx, sections, district, only, nil)
+func (s *Service) compileDraft(ctx context.Context, sections []contracts.SduiSection, district, vertical string) ([]contracts.HomeSection, error) {
+	return s.compileDraftWith(ctx, sections, district, vertical, nil)
 }
 
 // compileDraftWith is compileDraft plus the optional shopper location (distance thresholds).
-func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.SduiSection, district string, only map[string]struct{}, geo *GeoPoint) ([]contracts.HomeSection, error) {
+//
+// `vertical` names the surface being compiled: the scoped documents already contain only their own
+// screen's sections, but a section that names another vertical (or, on a legacy mixed document, owns
+// another vertical's ids) is dropped here. This keeps a Mart publish from ever leaking a Mart rail
+// onto Food now that the allowlist no longer decides ownership — and, unlike the allowlist, it keeps
+// a Studio-authored rail whose id nobody predicted.
+func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.SduiSection, district, vertical string, geo *GeoPoint) ([]contracts.HomeSection, error) {
 	// Legacy documents predate the kind field; normalize here so the feed (and the Studio) always
 	// reads an explicit kind, then drop the sections outside their IST window / district scope.
 	sections = NormalizeKinds(sections)
@@ -895,12 +849,13 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 		live = append(live, section)
 	}
 	sections = live
-	if only != nil {
-		kept := make([]contracts.SduiSection, 0, len(only))
+	if vertical != "" {
+		kept := make([]contracts.SduiSection, 0, len(sections))
 		for _, section := range sections {
-			if _, ok := only[section.ID]; ok {
-				kept = append(kept, section)
+			if surfaceOf(section) != vertical {
+				continue
 			}
+			kept = append(kept, section)
 		}
 		sections = kept
 	}
@@ -1032,7 +987,7 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 // read-only by construction: no layout document is written and the feed cache is never touched, so
 // the Studio can preview any arrangement — including a `fillMode: "auto"` rail — before publishing.
 func (s *Service) PreviewDraft(ctx context.Context, district string, sections []contracts.SduiSection) ([]contracts.HomeSection, error) {
-	return s.compileDraft(ctx, sections, district, nil)
+	return s.compileDraft(ctx, sections, district, "")
 }
 
 // restampAvailability re-evaluates every card's IST selling window at serve time. The compiled feed

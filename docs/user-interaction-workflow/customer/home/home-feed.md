@@ -21,7 +21,7 @@
    is adopted (`readHomeFeed` single-flights, so Home and the splash share one request). A pull to
    refresh or retry always forces a fresh read.
 3. `gateway.getHomeFeed()` fetches `GET /sdui/home`.
-4. The gateway compiles the Mongo layout (`sdui_layouts`) and joins each section's `productIds` and
+4. The gateway reads the Home document (`admins.sdui_layout_versions.payload.sections`) and joins each section's `productIds` and
    `storeIds` through `contracts.ProductReader` / `contracts.StoreReader`.
 5. The app maps each section to a `HomeRow` and renders the matching section component.
 6. Section components may fire their own supporting reads (ads, discounts, ratings) and add to cart.
@@ -167,7 +167,7 @@
 
 ## Data path
 
-- `gateway.getHomeFeed()` → `GET /sdui/home` → Mongo `sdui_layouts` + Postgres `catalog.products`,
+- `gateway.getHomeFeed()` → `GET /sdui/home` → Postgres `admins.sdui_layout_versions` + `catalog.products`,
   `directory.stores`. The gateway now **owns rail membership**: every product rail is re-filled from
   the shopper's district (`catalog.products` / `directory.menus` rows scoped by
   `district_scope`, approved only) filtered by explicit `taxonomy.categories` leaves —

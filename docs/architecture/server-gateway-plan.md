@@ -68,7 +68,7 @@ caller) and are event-purged on store live toggle and product edit/status change
   overrides from `accounts.nav` filtered to known app destinations; only groups with real rows are
   served — no empty/placeholder sections), `/seller/orders`, `/seller/orders/:id` (SELLER-only),
   `/coupons?app=` (anon), `/promo/active-discounts?ids=` (anon), `/ads/live?slot=` (anon),
-  `/admin/user-trail?userId=` (admin, ID-only), `/admin/sdui/home` (super-admin, raw ID-only layout),
+  `/admin/user-trail?userId=` (admin, ID-only), `/admin/sdui/layouts/publish` + `/admin/sdui/layout?include=sections` (super-admin, the whole screen document),
   `/admin/orders` + `/admin/orders/{id}` (super-admin order board across every district/state — real
   customer name/phone; filters status/seller/store/state/district/q/from/to; detail adds line items +
   the latest delivery job) and `/admin/district/orders` (district-admin board, SQL-scoped to the
@@ -87,7 +87,8 @@ caller) and are event-purged on store live toggle and product edit/status change
   `PUT /vendors/:id/rating`, `POST /events`,
   `POST /errors` (client crash/error sink, optional-auth, non-PII, capped + throttle-limited, best-effort
   `ops.error_events` insert — migration 0062 — and always a structured `error_event` log line),
-  `PUT /admin/sdui/home` (super-admin, persists Mongo sections + version bump, confirms read-back, and purges SDUI Valkey + Cloudflare feed/layout URLs),
+  `POST /admin/sdui/layouts/publish` (super-admin, one atomic write of the whole screen document — sections + header theme + hero widgets — into `admins.sdui_layout_versions`, with a version bump and an idempotency key; purges SDUI Valkey keys and Cloudflare feed/layout URLs),
+  `POST /admin/sdui/layouts/reset` (super-admin, republishes the shipped `default_layout.json` scope),
   `POST /admin/sdui/preview` (super-admin, read-only compile of an unsaved section draft through the
   live catalog/store join — no layout write, no cache write, so the Studio canvas shows real rows),
   seller order decisions `PUT /seller/orders/:id/accept` (NEW→PACKED) and

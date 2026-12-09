@@ -10,20 +10,19 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
+// fakeLayouts serves one section list per surface, exactly as the Postgres document for that surface
+// would: a published surface answers its own sections, an unpublished one its shipped layout.
 type fakeLayouts struct {
-	sections []contracts.SduiSection
-	version  int64
-	saved    []contracts.SduiSection
+	sections   []contracts.SduiSection
+	byVertical map[string][]contracts.SduiSection
+	version    int64
 }
 
-func (f *fakeLayouts) Home(context.Context) ([]contracts.SduiSection, int64, error) {
+func (f *fakeLayouts) Home(_ context.Context, vertical string) ([]contracts.SduiSection, int64, error) {
+	if sections, ok := f.byVertical[vertical]; ok {
+		return sections, f.version, nil
+	}
 	return f.sections, f.version, nil
-}
-
-func (f *fakeLayouts) SaveHome(_ context.Context, sections []contracts.SduiSection) (int64, error) {
-	f.saved = sections
-	f.version++
-	return f.version, nil
 }
 
 type fakeProducts struct {
@@ -108,7 +107,6 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 				{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", ImageURL: "https://img.example/hb1.jpg"},
 			}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{
 			"md-1": {ID: "md-1", Name: "Milk", Price: 60},
 			"md-2": {ID: "md-2", Name: "Bread", Price: 40},
@@ -186,7 +184,6 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1"}},
 			{ID: "martEssentials", Title: "Essentials", ProductIDs: []string{"gr-p3"}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{
 			byID: map[string]contracts.Product{
 				"md-1":  {ID: "md-1", Name: "Milk", Price: 60},
@@ -243,7 +240,6 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 			{ID: "mostRatedDining", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
 			{ID: "mostRatedVenues", Title: "Top Rated", StoreIDs: []string{"tr-1", "tr-2"}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{
 			"md-1": {ID: "md-1", Name: "Milk", Price: 60},
 			"sp-1": {ID: "sp-1", Name: "Biryani", Price: 499},
@@ -289,28 +285,6 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 	}
 }
 
-func TestSaveHomeBumpsVersionAndForwardsSections(t *testing.T) {
-	ctx := context.Background()
-	c, err := cache.Connect(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := &fakeLayouts{version: 3}
-	svc := NewService(w, w, fakeProducts{}, fakeStores{}, c)
-
-	sections := []contracts.SduiSection{{ID: "deals", Title: "Deals", ProductIDs: []string{"md-1"}}}
-	version, err := svc.SaveHome(ctx, sections)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version != 4 {
-		t.Fatalf("version = %d, want 4", version)
-	}
-	if len(w.saved) != 1 || w.saved[0].ID != "deals" {
-		t.Fatalf("saved = %+v", w.saved)
-	}
-}
-
 func TestPharmaCompilesOnlyPharmaSections(t *testing.T) {
 	ctx := context.Background()
 	c, err := cache.Connect(ctx, "")
@@ -325,7 +299,6 @@ func TestPharmaCompilesOnlyPharmaSections(t *testing.T) {
 			{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1", "ph-c1"}},
 			{ID: "pharmaEssentials", Title: "Health Essentials", ProductIDs: []string{"ph-om1"}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{
 			"md-1":   {ID: "md-1", Name: "Milk", Price: 60},
 			"ph-t1":  {ID: "ph-t1", Name: "Turmeric Gummies", Price: 810},
@@ -378,7 +351,6 @@ func TestCampaignsCompileJoinsStoreAndProducts(t *testing.T) {
 				{ID: "camp-b", StoreID: "store-m9", ProductIDs: []string{"fm-x1"}, Carousel: 2},
 			}},
 		}},
-		&fakeLayouts{},
 		fakeProducts{byID: map[string]contracts.Product{
 			"fm-m1": {ID: "fm-m1", Name: "Phone Pro", Price: 89999},
 			"fm-m2": {ID: "fm-m2", Name: "Flip 5G", Price: 69999},
@@ -440,7 +412,6 @@ func TestAutoDiscountedReadsDiscountedPool(t *testing.T) {
 			{ID: "studioDealRail", Title: "Deals", Kind: "productRail", FillMode: "auto", Sort: "discount", Limit: 1},
 			{ID: "studioFreshRail", Title: "Fresh", Kind: "productRail", FillMode: "auto", Sort: "newest", Limit: 1},
 		}},
-		&fakeLayouts{},
 		fakeProducts{
 			newest:     []contracts.Product{{ID: "md-new", Name: "New Bread", Price: 40}},
 			discounted: []contracts.Product{{ID: "md-sale", Name: "Sale Milk", Price: 50, OriginalPrice: &mrp}},
