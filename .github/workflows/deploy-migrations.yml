@@ -1,0 +1,164 @@
+name: Apply Supabase migrations
+
+# Applies pending SQL migrations to the production Supabase database when they land on main.
+# This runs the same path a developer uses — server/supabase/apply-migration.sh, which drives the
+# Go migrator server/gateway/cmd/migrate (pgx, statement-by-statement, no psql/Docker). Render never
+# migrates (distroless image); this workflow is the CI equivalent of the manual "run the migration"
+# step in docs/RUNBOOKS/DATABASE_MIGRATIONS.md.
+#
+# Scope is deliberately narrow: only migration files added or modified in THIS push are applied, in
+# numeric order — never --all and never the seed. Applying the whole set would replay already-applied
+# files against production (they are not guaranteed idempotent, e.g. CREATE INDEX CONCURRENTLY).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/supabase/migrations/**"
+      - "server/gateway/cmd/migrate/**"
+      - "server/supabase/apply-migration.sh"
+      - ".github/workflows/deploy-migrations.yml"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Apply migrations with prefix >= this (e.g. 0205). Leave empty to apply files changed in the last push."
+        required: false
+        type: string
+      files:
+        description: "Space-separated migration filenames to apply in order (e.g. 0205_foo.sql 0206_bar.sql)."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Never cancel a run that may be mid-apply: a half-applied migration must finish or fail loudly.
+concurrency:
+  group: deploy-migrations-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: apply migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/gateway/go.mod
+          cache-dependency-path: server/gateway/go.sum
+
+      - name: Require DATABASE_URL secret
+        shell: bash
+        run: |
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "::error::DATABASE_URL secret is not set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Resolve migration files
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FROM: ${{ inputs.from }}
+          INPUT_FILES: ${{ inputs.files }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          from="${INPUT_FROM:-}"
+          files_input="${INPUT_FILES:-}"
+          mig_dir='server/supabase/migrations'
+          resolved=()
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$from" ]]; then
+            if ! [[ "$from" =~ ^[0-9]+$ ]]; then
+              echo "::error::'from' must be a numeric migration prefix (e.g. 0205)."
+              exit 1
+            fi
+            echo "apply_from=$from" >> "$GITHUB_OUTPUT"
+            echo "Applying migrations with prefix >= $from"
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$files_input" ]]; then
+            for name in $files_input; do
+              base="$(basename "$name")"
+              if ! [[ "$base" =~ ^[0-9]+_[A-Za-z0-9_]+\.sql$ ]]; then
+                echo "::error::invalid migration filename: $name"
+                exit 1
+              fi
+              path="$mig_dir/$base"
+              if [[ ! -f "$path" ]]; then
+                echo "::error::no such migration: $path"
+                exit 1
+              fi
+              resolved+=("$path")
+            done
+          else
+            before="${PUSH_BEFORE:-}"
+            after="${PUSH_AFTER:-}"
+            if [[ -z "$after" || "$after" =~ ^0+$ ]]; then
+              after="$(git rev-parse HEAD)"
+            fi
+            if [[ -z "$before" || "$before" =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              # First push / new branch: fall back to files touched by the pushed commit itself.
+              mapfile -t resolved < <(
+                git show --name-only --diff-filter=AM --format= "$after" -- "$mig_dir/*.sql" | sort -u
+              )
+            else
+              mapfile -t resolved < <(
+                git diff --name-only --diff-filter=AM "$before" "$after" -- "$mig_dir/*.sql" | sort -u
+              )
+            fi
+          fi
+
+          # Drop empties/non-sql and keep only files that still exist in the checkout.
+          filtered=()
+          for path in "${resolved[@]:-}"; do
+            [[ -n "$path" && "$path" == *.sql && -f "$path" ]] || continue
+            filtered+=("$path")
+          done
+
+          {
+            echo "files<<EOF"
+            printf '%s\n' "${filtered[@]:-}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ${#filtered[@]} migration file(s) to apply."
+
+      - name: Apply migrations
+        shell: bash
+        env:
+          APPLY_FROM: ${{ steps.resolve.outputs.apply_from }}
+          MIGRATION_FILES: ${{ steps.resolve.outputs.files }}
+        run: |
+          set -euo pipefail
+          apply_from="${APPLY_FROM:-}"
+          if [[ -n "$apply_from" ]]; then
+            server/supabase/apply-migration.sh --from "$apply_from"
+            exit 0
+          fi
+
+          mapfile -t files < <(printf '%s\n' "${MIGRATION_FILES:-}" | sed '/^$/d')
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No pending migration files in this change — nothing to apply."
+            exit 0
+          fi
+
+          # Make paths absolute: apply-migration.sh resolves relative args before the Go migrator
+          # chdirs into server/gateway.
+          abs=()
+          for f in "${files[@]}"; do
+            abs+=("$GITHUB_WORKSPACE/$f")
+          done
+          printf 'Applying:\n'; printf '  %s\n' "${files[@]}"
+          server/supabase/apply-migration.sh "${abs[@]}"

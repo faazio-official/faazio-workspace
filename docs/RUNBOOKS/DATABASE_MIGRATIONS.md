@@ -7,10 +7,25 @@ Postgres origin and logs which tables/migrations look missing (e.g. `portal_tabl
 hint=apply migrations 0032 + 0033`). If a migration is pending, the affected routes return
 `*_unavailable` / `portal_unavailable` until someone applies it.
 
-**Therefore every migration is applied manually from a developer terminal**, using the credentials in
-`server/gateway/.env` (git-ignored — the pooler `DATABASE_URL` is the same project the gateway on
-Render talks to). Recommended order on a release: **apply migrations → deploy/roll the gateway**, so
-the new code never runs against an un-migrated schema.
+**Therefore migrations are applied either automatically by CI or manually from a developer terminal.**
+
+- **Automatic (normally):** `.github/workflows/deploy-migrations.yml` runs on a push to `main` that
+  touches `server/supabase/migrations/**`. It calls the **same** `server/supabase/apply-migration.sh`
+  (Go migrator, pgx) with `DATABASE_URL` supplied from the `DATABASE_URL` GitHub Actions secret, and
+  applies **only the migration files added/modified in that push**, in numeric order — never `--all`,
+  never the seed. A manual `workflow_dispatch` accepts `from` (prefix, e.g. `0205`) or `files`
+  (space-separated filenames) to re-run a pending/partial apply. This is the CI equivalent of the
+  manual "run the migration" step; Render itself still never migrates.
+- **Manual fallback:** run `server/supabase/apply-migration.sh` from a developer terminal, using the
+  credentials in `server/gateway/.env` (git-ignored — the pooler `DATABASE_URL` is the same project
+  the gateway on Render talks to), when CI is unavailable or you need an out-of-band fix.
+
+Recommended order on a release: **apply migrations → deploy/roll the gateway**, so the new code never
+runs against an un-migrated schema. CI applies on merge to `main`, so merge the migration PR before
+(or with) the gateway deploy.
+
+Required secret: `DATABASE_URL` (set from `server/gateway/.env` with
+`gh secret set DATABASE_URL < /dev/stdin` or `gh secret set DATABASE_URL --body "$DATABASE_URL"`).
 
 > **"Run the migration" in chat means run `server/supabase/apply-migration.sh`** from a dev terminal.
 > It reads `DATABASE_URL` from `server/gateway/.env` and applies the SQL through the Go migrator

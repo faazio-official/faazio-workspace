@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# apply-migration.sh — apply Supabase SQL from a developer terminal.
+# apply-migration.sh — apply Supabase SQL from a developer terminal or CI.
 #
-# Credentials come from the git-ignored server/gateway/.env (DATABASE_URL). The SQL is applied by
-# the Go migrator `server/gateway/cmd/migrate` (pgx, no psql, no Docker). Render never applies
-# migrations (distroless image); see docs/RUNBOOKS/DATABASE_MIGRATIONS.md.
+# Credentials come from DATABASE_URL in the process environment (CI secret) or the git-ignored
+# server/gateway/.env (developer). SQL is applied by `server/gateway/cmd/migrate` (pgx, no psql,
+# no Docker). Render never applies migrations (distroless); see docs/RUNBOOKS/DATABASE_MIGRATIONS.md.
 #
 # Usage:
 #   server/supabase/apply-migration.sh <file.sql> [more.sql ...]   # apply explicit files, in order
@@ -28,8 +28,10 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "error: $ENV_FILE not found (needed for DATABASE_URL)" >&2
+# DATABASE_URL may come from the process environment (CI: GitHub Actions secret) or from the
+# git-ignored .env on a developer machine. Only require the file when neither is available.
+if [[ -z "${DATABASE_URL:-}" && ! -f "$ENV_FILE" ]]; then
+  echo "error: DATABASE_URL unset and $ENV_FILE not found" >&2
   exit 1
 fi
 
