@@ -1235,8 +1235,9 @@ began as an identity stub (`0001`), was padded into a restaurant profile (`0013`
 app/rating/cover/hours/categories (`0013`), geo (`0041`), name_ta (`0108`), advance-order
 availability (`0142`), active hours (`0155`), district scope (`0188`) and a live/approval verdict
 mirrored from the FOOD store that shared its id (`0205`) — the mirror existed only because two tables
-held the same restaurant, which `0206` removes. The `Venue` vs `Food Store` field diff and the
-consolidation recommendation are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
+held the same restaurant, which `0206` removes. The two tables differed only in which of the venue
+fields (`rating`, `cover_image`, `categories`, `hours`, `address`/`phone`, the advance-order columns)
+they carried, and a FOOD store had all of them.
 
 ```sql
 CREATE TABLE directory.menus (
@@ -1353,8 +1354,8 @@ Menus are seeded from `restaurantMenus` (61 dishes / 18 restaurants) **and** `st
 data → anon read, cached
 `faazio:v1:directory:menu:{venueId}` 24 h; store PII (address/phone) is redacted by the gateway.
 The restaurant **list** is served by `GET /stores?app=FOOD` (PII-free projection), so a shopper sees the
-district's live, approved FOOD shops. The full `Venue` vs `Food Store` field diff, the customer journey
-and the consolidation (done in `0206`) are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
+district's live, approved FOOD shops. The consolidation is done in `0206`, so a restaurant profile and
+its food card read one row.
 
 ### 12.5 `pharma.prescriptions` — source `features/pharma/prescription` (migration `0009`)
 

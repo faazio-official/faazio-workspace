@@ -19,4 +19,3 @@ Verify: `npm run ts:check` and `npm run check:boundaries` (run from `client/mobi
 - `data/DATA_CONTROL.md` — data ownership & status matrix
 - [SELLER_WORKFLOWS.md](SELLER_WORKFLOWS.md) — every seller workflow, its surface, writes and doc
 - [PAGE_CATALOG.md](PAGE_CATALOG.md) — every screen/path
-- [DINING_VENUES_FORENSIC_TRACE.md](DINING_VENUES_FORENSIC_TRACE.md) — `directory.dining_venues` vs `/venues`: what it really is (no dine-in/table booking), the customer journey, why both tables exist, and the consolidate-into-`directory.stores` recommendation

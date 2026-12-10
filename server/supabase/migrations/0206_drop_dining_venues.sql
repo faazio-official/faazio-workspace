@@ -1,6 +1,6 @@
 -- 0206_drop_dining_venues.sql — `directory.stores` is the single restaurant source.
 --
--- Authority: docs/architecture/db-schema.md (§7 directory), DINING_VENUES_FORENSIC_TRACE.md.
+-- Authority: docs/architecture/db-schema.md (§7 directory, §12.4).
 --
 -- Why: `directory.dining_venues` was a second restaurant identity table that only the seed and a
 -- store mirror ever wrote, while every Food restaurant a seller manages is a `directory.stores` row
