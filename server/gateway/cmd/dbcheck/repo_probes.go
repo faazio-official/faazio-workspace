@@ -43,12 +43,12 @@ func repoProbes() []repoProbe {
 			_, err := r.CuisinePills(ctx, "", 3)
 			return err
 		}},
-		{"directory.Venues app+district", func(ctx context.Context, r *directory.Repo) error {
-			_, err := r.Venues(ctx, "FOOD", "TTC")
+		{"directory.Menu by store", func(ctx context.Context, r *directory.Repo) error {
+			_, err := r.Menu(ctx, "store-f1")
 			return err
 		}},
-		{"directory.Venues nationwide", func(ctx context.Context, r *directory.Repo) error {
-			_, err := r.Venues(ctx, "FOOD", "")
+		{"directory.Menu unknown venue", func(ctx context.Context, r *directory.Repo) error {
+			_, err := r.Menu(ctx, "does-not-exist")
 			return err
 		}},
 	}

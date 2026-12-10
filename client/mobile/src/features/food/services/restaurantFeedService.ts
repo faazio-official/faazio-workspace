@@ -4,7 +4,6 @@ import {
   GatewayOfflineError,
   type CuisinePill,
   type DishCard,
-  type Venue,
   type ProductView,
 } from '@/services/api/GatewayClient';
 import type { StoreRecord } from '@data/directory/stores';
@@ -20,11 +19,10 @@ export interface RestaurantFeed {
   cuisines: CuisinePill[];
   topFoods: FoodType[];
   /**
-   * True when the vendor list — the union of seller-owned FOOD delivery kitchens (`directory.stores`,
-   * server-side `is_live`-filtered) and dining venues (`directory.dining_venues`) — came back from
-   * the authoritative server (even when empty). False when a read failed / offline. When true, the
-   * screen must NOT fall back to fixture venues on an empty list — an all-delisted/state-filtered
-   * catalog should show an honest empty state, not stale restaurants that open dead profiles.
+   * True when the restaurant grid came back from the authoritative server (even when empty). False
+   * when the read failed / offline. When true, the screen must NOT fall back to fixture venues on an
+   * empty list — an all-delisted/state-filtered catalog should show an honest empty state, not stale
+   * restaurants that open dead profiles.
    */
   vendorsAuthoritative: boolean;
   /** True when the Food SDUI feed answered, so an empty `specials`/`topFoods` rail is authoritative. */
@@ -36,7 +34,7 @@ export interface RestaurantFeed {
    * the district has no specials.
    */
   feedErrorCode: string | null;
-  /** The gateway code of a failed vendor directory read (stores + venues), null when it answered. */
+  /** The gateway code of a failed restaurant directory read, null when it answered. */
   vendorsErrorCode: string | null;
 }
 
@@ -71,41 +69,9 @@ function productToDish(p: ProductView): SpecialDish {
 }
 
 /**
- * Build a `FoodRestaurant` for a venue. The durable `directory.dining_venues` projection carries
- * only the public catalog fields (rating/cover/categories), so the presentation-only fields
- * (distance, price-for-two, neighbourhood, geo) are neutral unless the server supplies them.
- */
-function venueToRestaurant(v: Venue): FoodRestaurant {
-  return {
-    id: v.id,
-    name: v.name,
-    ...(v.nameTa ? { nameTa: v.nameTa } : {}),
-    image: v.coverImage,
-    rating: v.rating ?? 0,
-    ratingCount: 0,
-    distance: v.distanceKm ?? 0,
-    priceForTwo: 0,
-    cuisine: v.categories.join(' • '),
-    cuisines: v.categories,
-    neighborhood: v.address ?? '',
-    address: v.address ?? '',
-    latitude: v.latitude ?? 0,
-    longitude: v.longitude ?? 0,
-    isFavourite: false,
-    dietType: 'both',
-    instantDelivery: v.instantDelivery ?? true,
-    acceptsScheduledOrders: v.acceptsScheduledOrders ?? false,
-    scheduleLeadTimeMinutes: v.scheduleLeadTimeMinutes ?? 60,
-    scheduleSlots: v.scheduleSlots ?? [],
-    openTime: v.openTime,
-    closeTime: v.closeTime,
-  };
-}
-
-/**
- * Build a `FoodRestaurant` for a seller-owned FOOD `directory.stores` vendor (delivery kitchen).
- * These carry the real rating/cover/categories/geo the dining-venue stubs lack. The store id is also
- * a valid `directory.menus.venue_id`, so the menu resolves through `GET /venues/{id}/menu`.
+ * Build a `FoodRestaurant` for a seller-owned FOOD `directory.stores` vendor — every Food restaurant,
+ * including the ones that used to live in `directory.dining_venues` (dropped in 0206). The store id is
+ * also a `directory.menus.venue_id`, so the menu resolves through `GET /stores/{id}/menu`.
  */
 export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
   const parsedDistance = s.distanceKm ?? parseFloat(s.distance);
@@ -161,17 +127,16 @@ function dishCardToDish(d: DishCard): SpecialDish {
 
 /**
  * Food-first home feed. Online, every rail is server-derived:
- * - the restaurant grid from the union of the authoritative `GET /stores?app=FOOD` (seller-owned
- *   delivery kitchens, `is_live`-filtered server-side) and `GET /venues?app=FOOD` lists,
+ * - the restaurant grid from the authoritative `GET /stores?app=FOOD` read (`is_live`-filtered
+ *   server-side), the single restaurant source since `directory.dining_venues` was dropped (0206),
  * - "Today's Special" from the `foodSpecials` joined products, then the newest approved dishes of
  *   the shopper's district (`foodSpecials.dishes`) the catalog join did not already carry,
  * - the cuisine pill rail from the district's real ACTIVE dishes (`foodSpecials.cuisines`),
  * - the hero only from the published `food`/`food` promo widget.
- * The two vendor id spaces (`store-f*` stores and `tr-*`/`dn-*` dining venues) are disjoint, so the
- * grid is their de-duplicated union, richest (rating) first. A network/HTTP error leaves the
- * affected read out (honest empty state) — there is no bundled fixture to substitute while the
- * gateway is enabled. When the gateway is disabled the feed is empty (offline shell) rather than a
- * bundled demo catalog.
+ * The grid is ordered by rating (null/0 last), then name. A network/HTTP error leaves the affected
+ * read out (honest empty state) — there is no bundled fixture to substitute while the gateway is
+ * enabled. When the gateway is disabled the feed is empty (offline shell) rather than a bundled demo
+ * catalog.
  */
 /**
  * "What's on your mind?" rows, derived from the district's real ACTIVE dish cards: one entry per
@@ -232,33 +197,18 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
     .catch((err: unknown) => ({ rows: null, code: gatewayErrorCode(err) }));
 
   let stores: StoreRecord[] = [];
-  let venues: Venue[] = [];
   let storesAuthoritative = false;
-  let venuesAuthoritative = false;
   let storesErrorCode: string | null = null;
-  let venuesErrorCode: string | null = null;
-  await Promise.all([
-    gateway
-      .fetchStores('FOOD')
-      .then((rows) => {
-        stores = rows;
-        storesAuthoritative = true;
-      })
-      .catch((err: unknown) => {
-        // Server-only read failed: drop the store half, never a stale fixture.
-        storesErrorCode = gatewayErrorCode(err);
-      }),
-    gateway
-      .fetchVenues('FOOD')
-      .then((rows) => {
-        venues = rows;
-        venuesAuthoritative = true;
-      })
-      .catch((err: unknown) => {
-        // Server-only read failed: drop the venue half, never a stale fixture.
-        venuesErrorCode = gatewayErrorCode(err);
-      }),
-  ]);
+  await gateway
+    .fetchStores('FOOD')
+    .then((rows) => {
+      stores = rows;
+      storesAuthoritative = true;
+    })
+    .catch((err: unknown) => {
+      // Server-only read failed: keep the grid empty, never a stale fixture.
+      storesErrorCode = gatewayErrorCode(err);
+    });
 
   const food = await foodLeg;
   const feedAuthoritative = food.rows !== null;
@@ -266,21 +216,11 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
 
   const specials = foodFeed.find((s) => (s.id as string) === 'foodSpecials');
 
-  // Vendor union: seller-owned FOOD stores first (they carry the rich presentation data), then the
-  // dining venues, de-duplicated by id and ordered by rating (null/0 last), then name.
-  const seen = new Set<string>();
-  const vendors: FoodRestaurant[] = [];
-  for (const s of stores) {
-    if (seen.has(s.id)) continue;
-    seen.add(s.id);
-    vendors.push(storeToRestaurant(s));
-  }
-  for (const v of venues) {
-    if (seen.has(v.id)) continue;
-    seen.add(v.id);
-    vendors.push(venueToRestaurant(v));
-  }
-  vendors.sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
+  // Restaurant grid: the server's FOOD stores, rated first (null/0 last), then by name. The list is
+  // one id space by construction, so no cross-table de-duplication is needed.
+  const vendors = stores
+    .map(storeToRestaurant)
+    .sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
 
   // Specials: the server-joined `foodSpecials` rows (money/image/rating from the gateway), then the
   // newest approved dishes of the shopper's district that the join did not carry. An empty pair is
@@ -299,10 +239,10 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
     // "What's on your mind?" is the district's real ACTIVE dish cards grouped by cuisine — no
     // authored category list, and an honest empty when the feed has no dishes.
     topFoods: feedAuthoritative ? mindFoods(specials?.dishes ?? []) : [],
-    vendorsAuthoritative: storesAuthoritative && venuesAuthoritative,
+    vendorsAuthoritative: storesAuthoritative,
     feedAuthoritative,
     feedErrorCode: food.code,
-    vendorsErrorCode: storesErrorCode ?? venuesErrorCode,
+    vendorsErrorCode: storesErrorCode,
   };
 }
 

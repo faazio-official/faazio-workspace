@@ -203,18 +203,14 @@ func (r *Repo) UserName(ctx context.Context, userID string) (string, error) {
 	return name, err
 }
 
-// VendorApp returns the app brand for a vendor id. Two indexed PK lookups (stores, then dining
-// venues) instead of scanning the directory.vendors UNION ALL view.
+// VendorApp returns the app brand for a vendor id. A vendor is always a `directory.stores` row (a FOOD
+// restaurant included, 0206), so one indexed PK lookup answers it.
 func (r *Repo) VendorApp(ctx context.Context, vendorID string) (string, error) {
 	if r.pool == nil {
 		return "", fmt.Errorf("reviews: database not configured")
 	}
 	var app string
-	err := r.pool.QueryRow(ctx, `
-		select app::text from directory.stores where id = $1
-		union all
-		select 'FOOD'::text from directory.dining_venues where id = $1
-		limit 1`, vendorID).Scan(&app)
+	err := r.pool.QueryRow(ctx, `select app::text from directory.stores where id = $1`, vendorID).Scan(&app)
 	if err == pgx.ErrNoRows {
 		return "MART", nil
 	}

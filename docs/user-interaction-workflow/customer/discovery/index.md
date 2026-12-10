@@ -72,11 +72,12 @@ All three sub-app headers (and the Home hub) end their search row with the share
 - Product reviews: `getProduct` (reviews leg) → `GET /product/{id}/reviews`; write
   `submitProductReview` → `PUT /products/{id}/review` → `reviews.reviews` (delivered purchase only,
   latest wins).
-- Food vendors: `fetchStores('FOOD')` + `fetchVenues('FOOD')` → `directory.stores` (FOOD delivery
-  kitchens, `is_live`-filtered) ∪ `directory.dining_venues` — the restaurant grid unions both. Both
-  feeds carry `instantDelivery` / `acceptsScheduledOrders` / `scheduleLeadTimeMinutes` /
+- Food restaurants: `fetchStores('FOOD')` → `directory.stores` (FOOD shops, `is_live`-filtered) — the
+  restaurant grid's only source since `0206` dropped `directory.dining_venues`, so the old
+  `fetchVenues('FOOD')` leg and its client-side union are gone. The feed carries `instantDelivery` /
+  `acceptsScheduledOrders` / `scheduleLeadTimeMinutes` /
   `scheduleSlots` (`0142`) for display; the Food home no longer has a **Pre-order** filter chip.
-- Menus: `fetchMenu` → `directory.menus` (`venue_id` resolves a store or a dining venue).
+- Menus: `fetchMenu(storeId)` → `directory.menus` by `venue_id` (a `directory.stores` id).
 - Mart, Food and Pharma use no `@data/*` substitution on a failed live read: empty/error is honest.
   Pharma's category grid shows a retryable error instead of authored rows; Food's restaurant grid,
   top-rated and specials rails are server-derived (no server snack/category feed exists yet, so

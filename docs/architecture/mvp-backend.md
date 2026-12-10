@@ -110,7 +110,7 @@ All read-through: Valkey → Supabase/Mongo → populate. Cloudflare caches publ
 | `GET /sdui/home` | Supabase `admins.sdui_layout_versions` (one document per vertical/screen/district) + catalog/stores `getProductsByIds` | `data/home/sdui.ts` | `getHomeFeed` |
 | `GET /product/:id` | Supabase `catalog.products` + `inventory.stock` + `reviews.reviews` | `data/catalog/products.ts` | `getProduct` |
 | `GET /vendors/:id/reviews` | Supabase `reviews.vendor_reviews` (public columns only) | `data/reviews/vendorReviews.ts` | `getReviews` |
-| `GET /stores`, `GET /store/:id`, `GET /venues?app=` | Supabase `directory.stores` / `directory.dining_venues` | `data/directory/stores.ts`, `data/food/diningVenues.ts` | `getStores` / `getStore` / `getVenues` |
+| `GET /stores`, `GET /store/:id`, `GET /stores/:id/menu` (alias `/venues/:id/menu`) | Supabase `directory.stores` (FOOD included) / `directory.menus` | `data/directory/stores.ts`, `data/food/diningVenues.ts` | `getStores` / `getStore` / `fetchMenu` |
 | `GET /orders`, `GET /profile` | Supabase `checkout` / `accounts` (auth-scoped) | `data/checkout/orders.ts`, `data/accounts/profile.ts` | `getOrders` / `getProfile` |
 | `PUT /profile` | Supabase `checkout.users` + `accounts.profile` (auth-scoped; sign-in name, 1–80 chars, both rows in one transaction) | — (write) | `updateProfileName` |
 | `GET /geo/districts?state=` | Supabase `admins.district_master` (active rows, uncached) | `data/districts.ts` (offline fallback) | `getDistricts` |
@@ -282,8 +282,10 @@ contract stable so the swap is invisible to the app):
     gap writes `/profile/addresses`, `/reviews/{id}/moderate`, `/seller/products/{id}` price/stock.
     Mobile Rx/cart/web slice cutover follows (W22/D). Additive only.
 16. ✅ **App-gap contract deltas (`0019`, W25):** `directory.menus.description/emoji/delivery_time`
-    (additive) so the Food restaurant screens can leave the `@data` fixture; `GET /venues?app=` venue
-    list (`internal/directory.Venues`, PII-free, cached 24 h) + `GatewayClient.getVenues`; inbox badge
+    (additive) so the Food restaurant screens can leave the `@data` fixture; the `GET /venues?app=` venue
+    list (`internal/directory.Venues`, PII-free, cached 24 h) + `GatewayClient.getVenues` — both
+    **removed in `0206`**, which dropped `directory.dining_venues` and moved every restaurant onto
+    `directory.stores` (`GET /stores?app=FOOD`); inbox badge
     count via `getNotifications`. Blood board deliberately stays redacted (no PII widening). Owner:
     `db-schema.md` §12.4/§12.6. (Auth is no longer mocked — superseded by §1 and entry 19.)
 17. ✅ **Shopper price + menu MRP (`0022`, W31):** `directory.menus.mrp_paisa` (additive, `mrp >= price`)

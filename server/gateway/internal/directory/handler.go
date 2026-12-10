@@ -24,8 +24,8 @@ import (
 const (
 	defaultStoreLimit = 100
 	maxStoreLimit     = 200
-	// minDiscoveryLimit is the floor for the three discovery lists only (/stores, /stores/nearby,
-	// /venues): the app renders a rail from them, so a small `limit` must not leave it near-empty.
+	// minDiscoveryLimit is the floor for the two discovery lists only (/stores, /stores/nearby):
+	// the app renders a rail from them, so a small `limit` must not leave it near-empty.
 	minDiscoveryLimit = 10
 	// maxPickupStoreIDs caps the `?storeIds=` set so the derived cache key stays bounded.
 	maxPickupStoreIDs = 50
@@ -66,9 +66,11 @@ func (h *Handler) Register(r chi.Router) {
 	r.Get("/stores", h.list)
 	r.Get("/stores/nearby", h.nearby)
 	r.Get("/store/{id}", h.get)
-	r.Get("/venues", h.venues)
-	r.Get("/venues/{id}", h.venue)
 	r.Get("/pickup-points", h.pickupPoints)
+	// A Food restaurant's dishes. `directory.menus.venue_id` is a `directory.stores` id, so the
+	// store-shaped path is the canonical one and `/venues/{id}/menu` stays as an alias for the
+	// clients that still ask for the legacy vendor-shaped path.
+	r.Get("/stores/{id}/menu", h.menu)
 	r.Get("/venues/{id}/menu", h.menu)
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
@@ -268,7 +270,7 @@ func (h *Handler) pickupPoints(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, points)
 }
 
-// menu serves a venue's dishes (public catalog data, cached 24 h).
+// menu serves a Food restaurant's dishes (public catalog data, cached 24 h).
 func (h *Handler) menu(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var cached []contracts.MenuDish
@@ -286,61 +288,6 @@ func (h *Handler) menu(w http.ResponseWriter, r *http.Request) {
 	}
 	h.cache.SetJSON(r.Context(), cache.Menu(id), dishes, cache.TTLStore)
 	httpx.JSON(w, http.StatusOK, dishes)
-}
-
-// venues serves the dining-venue list (public catalog data, cached 24 h). The repo reads only the
-// PII-free projection, so the cached payload is safe for anonymous callers.
-func (h *Handler) venues(w http.ResponseWriter, r *http.Request) {
-	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
-	district := httpx.DistrictParam(r)
-	key := app
-	if key == "" {
-		key = "all"
-	}
-	var cached []contracts.Venue
-	if h.cache.GetJSON(r.Context(), cache.Venues(key, district), &cached) {
-		httpx.JSON(w, http.StatusOK, cached)
-		return
-	}
-	venues, err := h.repo.Venues(r.Context(), app, district)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
-		return
-	}
-	if venues == nil {
-		venues = []contracts.Venue{}
-	}
-	h.cache.SetJSON(r.Context(), cache.Venues(key, district), venues, cache.TTLStore)
-	httpx.JSON(w, http.StatusOK, venues)
-}
-
-// venue serves one dining venue. Anonymous callers get the PII-redacted projection (cached 24 h);
-// authenticated reads bypass the cache so address/phone are never persisted in Valkey.
-func (h *Handler) venue(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	authed := auth.UserID(r.Context()) != ""
-	if !authed {
-		var cached contracts.Venue
-		if h.cache.GetJSON(r.Context(), cache.Venue(id), &cached) {
-			httpx.JSON(w, http.StatusOK, cached)
-			return
-		}
-	}
-	v, ok, err := h.repo.VenueByID(r.Context(), id)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
-		return
-	}
-	if !ok {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "venue not found")
-		return
-	}
-	if !authed {
-		v.Address = ""
-		v.Phone = ""
-		h.cache.SetJSON(r.Context(), cache.Venue(id), v, cache.TTLStore)
-	}
-	httpx.JSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) setCustomerVisibility(w http.ResponseWriter, r *http.Request) {
@@ -366,8 +313,7 @@ func (h *Handler) setCustomerVisibility(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, http.StatusNotFound, "not_found", "vendor not found")
 		return
 	}
-	h.cache.Del(r.Context(), cache.Store(id), cache.StoreProducts(id), cache.Venue(id), cache.Menu(id))
-	h.cache.DelPrefix(r.Context(), "faazio:v1:directory:venues:")
+	h.cache.Del(r.Context(), cache.Store(id), cache.StoreProducts(id), cache.Menu(id))
 	h.cache.DelPrefix(r.Context(), "faazio:v1:gateway:sdui:")
 	h.cache.DelPrefix(r.Context(), "faazio:v1:search:")
 	// The name/address are embedded in cached geo reads and product detail rows too; a rare admin
@@ -718,11 +664,6 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Store(id))
-	// A FOOD shop's venue row was mirrored by the repo (0205): the restaurant profile must show the new
-	// name/hours/category now, not when the venue cache lapses.
-	if store.App == "FOOD" {
-		h.purgeVenueCaches(r.Context())
-	}
 	// A pin set or moved here must be visible to nearby shoppers at once, and the tile it left must
 	// stop serving the shop. prevPin was read before the write (the store now holds the new pin).
 	h.flushGeo(r.Context(), prevLat, prevLng)
@@ -848,14 +789,6 @@ func (h *Handler) storeApproved(w http.ResponseWriter, r *http.Request, id, sell
 	return true
 }
 
-// purgeVenueCaches drops every cached venue list/detail projection after a FOOD shop write (0205). The
-// repo mirrors the shop into its dining-venue row, so the cached copies are stale by definition: the
-// list is keyed per app+district and the detail per id, and the whole venue namespace is small enough
-// that one SCAN on a seller/admin write is the cheapest correct answer.
-func (h *Handler) purgeVenueCaches(ctx context.Context) {
-	h.cache.DelPrefix(ctx, cache.VenuePrefix())
-}
-
 func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
@@ -897,11 +830,6 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// The store projection is cached per id (24 h) for anonymous callers.
 	h.cache.Del(r.Context(), cache.Store(id))
-	// Opening or closing a FOOD shop opens or closes its venue (0205), so the cached venue list and
-	// profile are stale the moment this write lands.
-	if store.App == "FOOD" {
-		h.purgeVenueCaches(r.Context())
-	}
 	// Flush the geo:nearby tiles around the store so shoppers co-located with it see the
 	// online/offline flip immediately; readers farther away stay bounded by TTLNearby + SWR.
 	// A store that was never pinned has no tile to flush.
@@ -1029,10 +957,6 @@ func (h *Handler) setStoreCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Store(id))
-	// A FOOD shop's cover is its venue's cover (0205): the cached venue profile must repaint now.
-	if store.App == "FOOD" {
-		h.purgeVenueCaches(r.Context())
-	}
 	h.log(r, "directory.stores", "STORE_COVER", id)
 	httpx.JSON(w, http.StatusOK, store)
 }
@@ -1391,8 +1315,8 @@ func managementScope(r *http.Request) (sellerID, district string, ok bool) {
 
 // menuOwner resolves the seller that owns a menu row or, for a new dish, its venue. A seller may
 // only write their own dishes; a district admin may only manage dishes/venues owned by a seller in
-// their district. Venues with no seller (and dining venues with no store/menu owner) are
-// SUPER_ADMIN-only. all=true is the super-admin bypass.
+// their district. A menu whose venue id has no store owner is SUPER_ADMIN-only. all=true is the
+// super-admin bypass.
 func (h *Handler) menuOwner(r *http.Request, venueID, dishID string) (sellerID string, all, ok bool, err error) {
 	scopedSeller, district, scoped := managementScope(r)
 	if !scoped {

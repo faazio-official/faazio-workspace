@@ -2,14 +2,13 @@
  * @mock Restaurant-venue identity table (ids + names only). These are restaurant
  * identity rows — NOT booking or reservation entities. No table-booking fields
  * exist and none will be added; the Food sub-app supports only DELIVERY and
- * PICKUP fulfillment. The file name mirrors the server table
- * `directory.dining_venues`; exported types/helpers use restaurant naming.
+ * PICKUP fulfillment. The file name is historical: `directory.dining_venues` was
+ * dropped in `0206`, so every one of these rows is seeded as a
+ * `directory.stores` row with `app = 'FOOD'` (the single restaurant source).
  *
- * Mirrors the food `StoreProfile`s in `data/food/stores.ts` plus the
- * restaurant-venue identity rows seeded into `directory.dining_venues`, so the
- * data layer can resolve a food order's venue identity without importing feature code. Only
- * identity is held here — the full venue-data migration (rating, images,
- * hours…) stays a separate task. See data/DATA_CONTROL.md.
+ * Mirrors the food `StoreProfile`s in `data/food/stores.ts` plus the demo
+ * restaurant identities below, so the data layer can resolve a food order's venue
+ * identity without importing feature code. See data/DATA_CONTROL.md.
  */
 import { foodStores } from './stores';
 
@@ -22,8 +21,8 @@ export interface RestaurantVenue {
 }
 
 /**
- * Restaurant-venue identity rows seeded into `directory.dining_venues` (the hero
- * carousel + restaurant-grid ids the Food feed resolves against the server).
+ * Extra restaurant identities seeded as FOOD shops (the hero carousel + restaurant-grid ids the Food
+ * feed resolves against the server).
  */
 const MOCK_RESTAURANT_VENUES: RestaurantVenue[] = [
   { id: 'tr-1', name: 'Skyline Bistro', latitude: 17.422, longitude: 78.442 },

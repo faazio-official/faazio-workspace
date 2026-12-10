@@ -158,8 +158,9 @@ with referenced(store_id, product_id) as (
   ) as v(store_id, product_id)
   where store_id is not null or product_id is not null
 ),
--- 2. Postgres side (the vendor identity set = directory.stores ∪ directory.dining_venues; the menu
---    items food rails point at are catalog.products rows, so that is the only product table to check).
+-- 2. Postgres side (the vendor identity set = directory.stores, every Food restaurant included
+--    since 0206; the menu items food rails point at are catalog.products rows, so that is the only
+--    product table to check).
 missing_stores as (
   select r.store_id
     from referenced r

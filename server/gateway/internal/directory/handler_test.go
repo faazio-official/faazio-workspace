@@ -89,100 +89,56 @@ func TestPublicListHidesPII(t *testing.T) {
 	}
 }
 
-func TestPublicVenuesHidesPII(t *testing.T) {
-	pool := testenv.Pool(t)
-	rec := httptest.NewRecorder()
-	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues?app=FOOD", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	if strings.Contains(rec.Body.String(), `"phone"`) || strings.Contains(rec.Body.String(), `"address"`) {
-		t.Fatalf("public venues leaked PII: %s", rec.Body.String())
-	}
-	var venues []contracts.Venue
-	if err := json.Unmarshal(rec.Body.Bytes(), &venues); err != nil {
-		t.Fatalf("decode venues: %v", err)
-	}
-	if len(venues) == 0 {
-		t.Skip("no seeded dining venues")
-	}
-}
-
-func TestSingleVenueHidesPII(t *testing.T) {
+// TestOfflineStoreHidden pins the store gate at the HTTP boundary: a store that is not live (or not
+// approved) is not a customer surface — neither in the list nor by id — so an offline shop cannot leak
+// onto the discovery feed or serve a plausible storefront from a guessed id.
+func TestOfflineStoreHidden(t *testing.T) {
 	pool := testenv.Pool(t)
 	ctx := context.Background()
-	// A published venue (0205): the single-venue read only resolves a live, approved row, so the test
-	// seeds its own instead of scavenging whichever row another package left behind.
-	venueID := "venue-pii-" + manageID("")
+	sellerID := "sel-hidden-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.dining_venues (id, name, app, is_live, approval_status)
-		values ($1, 'PII Venue', 'FOOD', true, 'ACTIVE')`, venueID); err != nil {
-		t.Fatalf("seed venue: %v", err)
+		insert into sellers.sellers (seller_id, owner_name, state_code, district_code)
+		values ($1,'O','TN','TCH')`, sellerID); err != nil {
+		t.Fatalf("seed seller: %v", err)
+	}
+	storeID := "store-hidden-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
+		values ($1, 'FOOD', 'Hidden Restaurant', $2, 'TN', false, 'ACTIVE')`, storeID, sellerID); err != nil {
+		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `delete from directory.dining_venues where id=$1`, venueID)
-	})
-
-	rec := httptest.NewRecorder()
-	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+venueID, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	body := rec.Body.String()
-	if strings.Contains(body, `"phone"`) || strings.Contains(body, `"address"`) {
-		t.Fatalf("public single venue leaked PII: %s", body)
-	}
-	var v contracts.Venue
-	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
-		t.Fatalf("decode venue: %v", err)
-	}
-	if v.ID != venueID {
-		t.Fatalf("venue id = %q, want %q", v.ID, venueID)
-	}
-}
-
-// TestUnpublishedVenueHidden pins 0205: a venue that is not live and approved is not a customer
-// surface — neither in the list nor by id — so an ungoverned row cannot leak onto the Food feed.
-func TestUnpublishedVenueHidden(t *testing.T) {
-	pool := testenv.Pool(t)
-	ctx := context.Background()
-	venueID := "venue-hidden-" + manageID("")
-	if _, err := pool.Exec(ctx, `
-		insert into directory.dining_venues (id, name, app, is_live, approval_status)
-		values ($1, 'Hidden Venue', 'FOOD', false, 'PENDING_REVIEW')`, venueID); err != nil {
-		t.Fatalf("seed venue: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `delete from directory.dining_venues where id=$1`, venueID)
+		_, _ = pool.Exec(context.Background(), `delete from directory.stores where id=$1`, storeID)
+		_, _ = pool.Exec(context.Background(), `delete from sellers.sellers where seller_id=$1`, sellerID)
 	})
 
 	router := testRouter(t, pool, false)
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+venueID, nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/store/"+storeID, nil))
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unpublished venue status = %d, want 404", rec.Code)
+		t.Fatalf("offline store status = %d, want 404", rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues?app=FOOD", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stores?app=FOOD", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("venues status = %d", rec.Code)
+		t.Fatalf("stores status = %d", rec.Code)
 	}
-	var venues []contracts.Venue
-	if err := json.Unmarshal(rec.Body.Bytes(), &venues); err != nil {
-		t.Fatalf("decode venues: %v", err)
+	var stores []contracts.Store
+	if err := json.Unmarshal(rec.Body.Bytes(), &stores); err != nil {
+		t.Fatalf("decode stores: %v", err)
 	}
-	for _, v := range venues {
-		if v.ID == venueID {
-			t.Fatalf("unpublished venue leaked into the list: %s", rec.Body.String())
+	for _, s := range stores {
+		if s.ID == storeID {
+			t.Fatalf("offline store leaked into the list: %s", rec.Body.String())
 		}
 	}
 }
 
-func TestSingleVenueNotFound(t *testing.T) {
+func TestSingleStoreNotFound(t *testing.T) {
 	pool := testenv.Pool(t)
 	rec := httptest.NewRecorder()
-	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/does-not-exist", nil))
+	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/store/does-not-exist", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
@@ -193,8 +149,8 @@ func TestMenuIncludesDisplayFields(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed a self-contained ACTIVE dish on a live FOOD store instead of scavenging a seeded row:
-	// other packages insert menu rows concurrently against the shared test DB, and a seeded venue may
-	// hold only DRAFT rows (the public read serves ACTIVE only), which made the old probe flaky.
+	// other packages insert menu rows concurrently against the shared test DB, and a seeded restaurant
+	// may hold only DRAFT rows (the public read serves ACTIVE only), which made the old probe flaky.
 	venueID := "venue-display-" + manageID("")
 	sellerID := "sel-display-" + manageID("")
 	if _, err := pool.Exec(ctx, `
@@ -221,31 +177,35 @@ func TestMenuIncludesDisplayFields(t *testing.T) {
 		t.Fatalf("seed menu: %v", err)
 	}
 
-	rec := httptest.NewRecorder()
-	testRouter(t, pool, false).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/venues/"+venueID+"/menu", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	var dishes []contracts.MenuDish
-	if err := json.Unmarshal(rec.Body.Bytes(), &dishes); err != nil {
-		t.Fatalf("decode menu: %v", err)
-	}
-	found := false
-	for _, d := range dishes {
-		if d.Description != "" && d.DeliveryTime != "" {
-			found = true
-			// The taxonomy placement rides the same projection so the app can group the menu.
-			if d.SubCategoryID != leafID || d.SectionID != sectionID || d.DietaryType != "NON_VEG" {
-				t.Fatalf("menu projection dropped taxonomy: %+v", d)
-			}
-			if d.SectionName == "" || d.SubCategoryName == "" {
-				t.Fatalf("menu projection dropped taxonomy names: %+v", d)
-			}
-			break
+	// The store-shaped path and the legacy vendor-shaped alias serve the same read (0206).
+	router := testRouter(t, pool, false)
+	for _, path := range []string{"/stores/" + venueID + "/menu", "/venues/" + venueID + "/menu"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d", path, rec.Code)
 		}
-	}
-	if !found {
-		t.Fatalf("menu projection dropped description/deliveryTime: %s", rec.Body.String())
+		var dishes []contracts.MenuDish
+		if err := json.Unmarshal(rec.Body.Bytes(), &dishes); err != nil {
+			t.Fatalf("decode menu: %v", err)
+		}
+		found := false
+		for _, d := range dishes {
+			if d.Description != "" && d.DeliveryTime != "" {
+				found = true
+				// The taxonomy placement rides the same projection so the app can group the menu.
+				if d.SubCategoryID != leafID || d.SectionID != sectionID || d.DietaryType != "NON_VEG" {
+					t.Fatalf("menu projection dropped taxonomy: %+v", d)
+				}
+				if d.SectionName == "" || d.SubCategoryName == "" {
+					t.Fatalf("menu projection dropped taxonomy names: %+v", d)
+				}
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s dropped description/deliveryTime: %s", path, rec.Body.String())
+		}
 	}
 }
 
@@ -253,7 +213,7 @@ func TestStoresKeysetPagination(t *testing.T) {
 	pool := testenv.Pool(t)
 	router := testRouter(t, pool, false)
 
-	// The three discovery lists clamp a small limit up to minDiscoveryLimit so a rail is never left
+	// The discovery lists clamp a small limit up to minDiscoveryLimit so a rail is never left
 	// near-empty, so limit=5 is served as that floor — assert it and paginate from there.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stores?limit=5", nil))

@@ -1,5 +1,13 @@
 # `dining_venues` vs `/venues` — Forensic Trace
 
+> **Status: the recommendation below is implemented.** Migration `0206` drops
+> `directory.dining_venues`, deletes the menu rows whose `venue_id` has no store row, rebuilds
+> `directory.vendors` over `directory.stores`, and removes the `/venues` list/detail endpoints and the
+> store→venue mirror. Every restaurant is a live, approved FOOD `directory.stores` row, read through
+> `GET /stores?app=FOOD` / `GET /store/{id}` with its menu at `GET /stores/{id}/menu`
+> (`/venues/{id}/menu` is kept as an alias). The trace is kept as the dated snapshot it is: the
+> `file:line` citations describe the tree as it was before `0206`.
+>
 > Read-only trace of `directory.dining_venues` and every `/venues` endpoint across
 > `client/mobile` and `server/gateway`. No files were modified to produce it: every claim
 > below is a `file:line` citation.

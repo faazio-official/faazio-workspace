@@ -35,17 +35,3 @@ func TestApplyCustomerStoreView(t *testing.T) {
 		}
 	})
 }
-
-func TestApplyCustomerVenueView(t *testing.T) {
-	v := contracts.Venue{
-		Name:           "Skyline Bistro",
-		NameTA:         "ஸ்கைலைன் பிஸ்ட்ரோ",
-		Address:        "Rooftop, MG Road",
-		ShowSellerName: false,
-		ShowAddress:    false,
-	}
-	applyCustomerVenueView(&v)
-	if v.Name != "Faazio store" || v.NameTA != "" || v.Address != "" {
-		t.Fatalf("hidden venue leaked identity: %+v", v)
-	}
-}

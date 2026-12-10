@@ -699,8 +699,8 @@ render the generic **"Faazio store"** label (and blank the Tamil name); when `sh
 the registered address is omitted even from authenticated customer detail reads. The flags are
 carried on the portal `GET /seller/stores` and ledger projections only; the customer read paths apply
 them in the repo before caching, so cached lists/detail/SDUI/search rows already obey the toggle.
-A paired `directory.dining_venues` row inherits the flags by the shared id; a standalone dining venue
-with no store defaults to visible.
+The flags live on `directory.stores` only (`0206` dropped the paired venue row that used to inherit
+them by the shared id).
 
 **Compliance defaults (`0137`):** **Dropped (`0156`).** `directory.stores.compliance_defaults` and
 its portal block are removed; new listings type the legal-metrology fields directly.
@@ -708,9 +708,8 @@ its portal block are removed; new listings type the legal-metrology fields direc
 **Active hours (`0155`):** `open_time TIME NOT NULL DEFAULT '09:00'` and `close_time TIME NOT NULL
 DEFAULT '21:00'` on `directory.stores` — the IST window the shop accepts orders in. The seller portal
 edits them on `/seller/stores` (the gateway derives the display `hours` string and the store list
-exposes `isOpen`); the gateway mirrors them to the paired `directory.dining_venues` row, and
-`CreateOrder` rejects orders outside the window with `409 store_closed`. The public store/venue
-projections carry `openTime`/`closeTime`; the customer app greys closed shops' store and item cards
+exposes `isOpen`); `CreateOrder` rejects orders outside the window with `409 store_closed`. The public
+store projections carry `openTime`/`closeTime`; the customer app greys closed shops' store and item cards
 (`client/mobile/src/utils/storeHours.ts` mirrors the IST rule) and the API client registers the
 windows in `state/storeHoursStore.ts`. `0155` also drops the unused restock columns
 (`restock_units`, `restock_eta_minutes`).
@@ -732,9 +731,8 @@ disabled.
 `accepts_scheduled_orders BOOLEAN NOT NULL DEFAULT false`,
 `schedule_lead_time_minutes SMALLINT NOT NULL DEFAULT 60 CHECK (0..1440)` and
 `schedule_slots TEXT[] NOT NULL DEFAULT '{}'` (HH:MM labels) are set once on the store profile
-(`/seller/stores`, `PUT /seller/stores/{id}`) and carried on `GET /stores`. A FOOD store update
-mirrors the same values to its `directory.dining_venues` row (same id), so the customer venue feed and
-the seller-owned store feed agree. The values are carried on the store/venue feed for the seller side;
+(`/seller/stores`, `PUT /seller/stores/{id}`) and carried on `GET /stores`. The values are carried on
+the store feed for the seller side;
 the Food home no longer exposes a **Pre-order** filter chip.
 
 **Vendor ownership (0068–0076):** `directory.stores` is the VENDOR (the real shop). It now also carries
@@ -841,9 +839,8 @@ full food venue-data migration is a separate task.
 ```sql
 -- Derived view: stores + restaurant venues, identity only.
 CREATE VIEW directory.vendors AS
-  SELECT id, app, name FROM directory.stores
-  UNION ALL
-  SELECT id, 'FOOD'::app_brand, name FROM directory.dining_venues;
+  SELECT id, app, name FROM directory.stores;
+-- 0206: `directory.dining_venues` is gone; the view is stores-only (rebuilt by that migration).
 
 CREATE TABLE reviews.vendor_reviews (
   id          TEXT PRIMARY KEY,        -- 'vr-g1-1'
@@ -893,8 +890,8 @@ CREATE TABLE reviews.vendor_summary (
 
 The five `starN` counters exist because the client renders a 5-star distribution. This is kept
 separate from `directory.stores.rating` (the fixture/catalog rating used by the `/stores` sort).
-`VendorApp` resolves a vendor's brand with two indexed PK lookups (`directory.stores`, then
-`directory.dining_venues`) instead of scanning the `directory.vendors` UNION ALL view.
+`VendorApp` resolves a vendor's brand with one indexed PK lookup (`directory.stores` — a FOOD
+restaurant included, `0206`) instead of scanning the `directory.vendors` view.
 
 **Sample rows** (provenance `data/reviews/vendorReviews.ts`):
 
@@ -989,10 +986,10 @@ itself is the Faazio Blue token defined in `docs/UI_DESIGN_SYSTEM.md` §5.
 `pharmaPopular` / `pharmaEssentials` are Pharma's (`GET /sdui/pharma`): the Home renderer ignores
 unknown section ids, so a single doc drives the Home, Mart, Food and Pharma feeds. `mostRatedDining`
 is Home's **store** rail (`directory.stores` ids, joined by the gateway) and `mostRatedVenues` is the
-**venue**-scoped catalogue (`directory.dining_venues` ids). The mobile Food home no longer renders a
-Top Rated rail — the `FOOD_HERO` ad banner occupies that slot — but the section stays in the doc and
-the `GET /sdui/food` allowlist as the venue-id catalogue; keeping it separate from `mostRatedDining`
-prevents the store join from dropping venue ids. The
+demo restaurant catalogue (`tr-*` ids, now FOOD `directory.stores` rows since `0206`). The mobile Food
+home no longer renders a Top Rated rail — the `FOOD_HERO` ad banner occupies that slot — but the
+section stays in the doc and the `GET /sdui/food` allowlist as the demo catalogue, ranked from
+`directory.stores` (`app = 'FOOD'`) exactly like `mostRatedDining`. The
 `hotBrandDeals.campaigns[]` defs compile into the anon `GET /home/campaigns(/{id})` projection;
 they are ID-only (store + product refs) and never carry money.
 
@@ -1213,15 +1210,35 @@ inside `checkout.CreateOrder` via `contracts.RewardsWriter` (no public reconcile
 cannot be forged); the client stays optimistic and reconciles on `GET /rewards`
 (`faazio:v1:rewards:view:{userId}` 60 s, invalidated on earn).
 
-### 12.4 `directory.dining_venues` (extended) + `directory.menus` — source `data/food/diningVenues.ts`, `data/food/menus.ts` (migrations `0013`, `0019`, `0108`)
+### 12.4 `directory.stores` (FOOD) + `directory.menus` — source `data/food/diningVenues.ts`, `data/food/menus.ts` (migrations `0013`, `0019`, `0108`, `0206`)
+
+**`0206` drops `directory.dining_venues`: a Food restaurant is a FOOD store.** Every restaurant is a
+`directory.stores` row with `app = 'FOOD'` (`is_live`, `approval_status = 'ACTIVE'` — `0201`), so the
+second restaurant table, its `GET /venues` list/detail endpoints and the store→venue mirror are gone.
+The single restaurant source is now the store list/detail (`GET /stores?app=FOOD`, `GET /store/{id}`)
+plus its menu (`directory.menus.venue_id = directory.stores.id`, `GET /stores/{id}/menu`, with
+`/venues/{id}/menu` kept as an alias). `0206` first deletes the menu rows whose `venue_id` has no
+store row (the legacy `tr-*`/`dn-*` demo dining rooms and `venue-food-lab`), then drops the table
+`CASCADE`, then rebuilds the `directory.vendors` identity view over the one remaining source:
 
 ```sql
-ALTER TABLE directory.dining_venues
-  ADD COLUMN app app_brand NOT NULL DEFAULT 'FOOD', rating REAL, cover_image TEXT NOT NULL DEFAULT '',
-  ADD COLUMN address TEXT, phone TEXT, hours TEXT, categories TEXT[] NOT NULL DEFAULT '{}';
--- 0041: public venue pin for nearby ordering (partial geo index mirrors stores_geo_idx).
-ALTER TABLE directory.dining_venues ADD COLUMN latitude FLOAT8, ADD COLUMN longitude FLOAT8;
+-- 0206: one restaurant source; `directory.dining_venues` is dropped.
+DELETE FROM directory.menus m
+ WHERE NOT EXISTS (SELECT 1 FROM directory.stores s WHERE s.id = m.venue_id);
+DROP TABLE IF EXISTS directory.dining_venues CASCADE;
+CREATE OR REPLACE VIEW directory.vendors AS SELECT id, app, name FROM directory.stores;
+```
 
+The demo restaurants (`tr-1…tr-6`, `dn-1…dn-12`) seed as live, approved FOOD `directory.stores`
+rows owned by their own seller account, and their dishes stay keyed on those ids. History: the table
+began as an identity stub (`0001`), was padded into a restaurant profile (`0013`), gained
+app/rating/cover/hours/categories (`0013`), geo (`0041`), name_ta (`0108`), advance-order
+availability (`0142`), active hours (`0155`), district scope (`0188`) and a live/approval verdict
+mirrored from the FOOD store that shared its id (`0205`) — the mirror existed only because two tables
+held the same restaurant, which `0206` removes. The `Venue` vs `Food Store` field diff and the
+consolidation recommendation are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
+
+```sql
 CREATE TABLE directory.menus (
   venue_id TEXT NOT NULL, dish_id TEXT NOT NULL, name TEXT NOT NULL,
   price_paisa INT8 NOT NULL CHECK (price_paisa >= 0), is_veg BOOL, cuisine TEXT, rating REAL,
@@ -1248,18 +1265,18 @@ ALTER TABLE directory.menus ADD COLUMN approved_at TIMESTAMPTZ;
 > (a nullable `menu_dish_id` opt-in + an `ActiveDiscounts` union), not done here.
 >
 > **MRP is authored by the seller (W58).** `0017` adds `seller_id` + `status` (product_status) to
-> `directory.menus`; the public `GET /venues/{id}/menu` serves **`status = 'ACTIVE'`** rows only, so a
-> delisted/never-approved dish no longer leaks to shoppers and a seller emptying a venue clears its
-> menu. The portal `seller/menus` form writes `mrp` (rupees) through
+> `directory.menus`; the public `GET /stores/{id}/menu` serves **`status = 'ACTIVE'`** rows of a live,
+> approved FOOD store only, so a delisted/never-approved dish no longer leaks to shoppers and a seller
+> emptying a restaurant clears its menu. The portal `seller/menus` form writes `mrp` (rupees) through
 > `POST`/`PUT /seller/menus/{venueId}/{dishId}`, guarded server-side by `mrp >= price` (mirrors the
 > `menus_mrp_gte_price` check). Seed rows are emitted `ACTIVE`.
 
 **Tamil display copy (`0108`, additive).** `directory.menus.name_ta` / `description_ta`,
-`directory.dining_venues.name_ta` and `directory.addons.name_ta` / `group_name_ta` are
+`directory.stores.name_ta` / `desc_text_ta` and `directory.addons.name_ta` / `group_name_ta` are
 `text not null default ''` display-only translations. `''` means "not translated" → the app falls
 back to the English column. Written by the seller portal (`PUT /seller/menus/{venueId}/{dishId}`,
-`POST|PUT /seller/addons`) and validated Tamil-only by `locale.IsTamilText`; public menu/venue/add-on
-reads project them alongside the English copy. See §12.30 → "Tamil translations".
+`POST|PUT /seller/addons`) and validated Tamil-only by `locale.IsTamilText`; public menu/store
+add-on reads project them alongside the English copy. See §12.30 → "Tamil translations".
 
 **Attribute facets — Category Tree vs. Facets split (`0138`).** Dish metadata such as Patty, Cheese
 Type, Bun, Dosa Style or Cooking Fat is **not** a sub-category; putting it in the tree would explode
@@ -1310,10 +1327,9 @@ for all 12 groups and 164 options (`0141`) and editable in the superadmin facet 
 to the English label; the English column stays the canonical key and the seller dish-tag id is
 unchanged. See `super-admin-categories.md`.
 
-**Store order availability (`0142`, additive):** `directory.dining_venues` carries the same
-`instant_delivery` / `accepts_scheduled_orders` / `schedule_lead_time_minutes` / `schedule_slots`
-columns as `directory.stores`; a FOOD store save mirrors them by id. `GET /venues` exposes them for
-the seller side and schedule slot display. See §7.5.
+**Store order availability (`0142`, additive):** `directory.stores` carries
+`instant_delivery` / `accepts_scheduled_orders` / `schedule_lead_time_minutes` / `schedule_slots`;
+`GET /stores` exposes them for the customer app and schedule slot display. See §7.5.
 
 **FOOD expansion v3 (`0143`, additive):** 20 more top-level categories from the app flow (Rolls,
 Milkshake, Chicken Fried Rice, Paratha, Rice, Fries, Shake, South Indian, Desserts, Ice Cream,
@@ -1326,21 +1342,19 @@ Origin) facet masters. It also adds `taxonomy.categories.price_tier_set` (`stand
 `snack`) so the customer price filter can derive the right bucket thresholds from a dish's base price.
 Facet labels carry Tamil `name_ta`; option icons remain null until uploaded to R2. Idempotent.
 
-`directory.dining_venues` is restaurant identity only — it has no booking/reservation fields,
-time slots, or table counts; Food fulfillment is DELIVERY or PICKUP only. It began as an identity
-stub (`id,name`), so every restaurant profile was hollow in the DB.
+A Food restaurant is a FOOD `directory.stores` row (`app = 'FOOD'`) and has no booking/reservation
+fields, time slots, or table counts; Food fulfillment is DELIVERY or PICKUP only. Until `0206` a second
+identity-only table (`directory.dining_venues`) held the same restaurants, which is why so many of the
+steps below describe a store→venue mirror — that mirror no longer exists.
 Menus are seeded from `restaurantMenus` (61 dishes / 18 restaurants) **and** `storeMenus`
 (27 dishes / 12 delivery kitchens `store-f1…f12`, derived from `foodProducts` by `storeId`) —
-88 dishes / 30 venues. **No FK on `venue_id`** (deliberate): a
-menu belongs to a *vendor* id that resolves to either `directory.stores` (food stores) or
-`directory.dining_venues` — the `directory.vendors` union. Public catalog data → anon read, cached
-`faazio:v1:directory:menu:{venueId}` 24 h; venue PII (address/phone) is redacted by the gateway.
-The restaurant-venue **list** is served by `GET /venues?app=` (PII-free projection of
-`directory.dining_venues`), cached `faazio:v1:directory:venues:{app}` 24 h. Since `0205` the row is a
-governed mirror of the FOOD `directory.stores` row that shares its id (no `seller_id` of its own), so a
-pure dining venue can be browsed and its menu ordered into a cart but is rejected at checkout with
-`no vendor store`; the full `Venue` vs `Food Store` field diff, the customer journey and the
-consolidation recommendation are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
+88 dishes / 30 restaurants, every one of them a `directory.stores` row. **No FK on `venue_id`**
+(deliberate): the menu belongs to a vendor id, which since `0206` is always a store id. Public catalog
+data → anon read, cached
+`faazio:v1:directory:menu:{venueId}` 24 h; store PII (address/phone) is redacted by the gateway.
+The restaurant **list** is served by `GET /stores?app=FOOD` (PII-free projection), so a shopper sees the
+district's live, approved FOOD shops. The full `Venue` vs `Food Store` field diff, the customer journey
+and the consolidation (done in `0206`) are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
 
 ### 12.5 `pharma.prescriptions` — source `features/pharma/prescription` (migration `0009`)
 
@@ -1982,7 +1996,7 @@ cap lookup `(seller_id, placement) WHERE status='LIVE'` and the anon read
 bounded, already-resolved public URL mirroring the SDUI banner leaf (`SduiBanner.image_url`) — the
 portal uploads to R2 and stores the resolved CDN URL, so the app renders it as-is (no `image_key`
 round-trip). The target must be an item the seller owns (handler-enforced against
-`catalog.products`/`directory.menus`/`directory.stores`/`directory.dining_venues`), so a hero can never
+`catalog.products`/`directory.menus`/`directory.stores`), so a hero can never
 deep-link another seller's product. RLS: a seller reads their own rows; admins read by scope (mirrors
 `0015`). Endpoints: caching doc §5, `mvp-backend.md` §3 and `monolith-breakdown.md` §1 (`ads` row).
 
@@ -2934,7 +2948,8 @@ CREATE TABLE taxonomy.categories (
   is inserted. Exposed read-only at `GET /admin/food-master` (see §12.30 / `server-gateway-plan.md`).
 - **FOOD demo venue (`0146`, additive):** publishes the 15 `0145` sample templates on one
   customer-visible venue, `directory.dining_venues.id = 'venue-food-lab'` (name "Faazio Food Lab",
-  Karaikal, rating 4.7, instant + scheduled). Its 15 `directory.menus` rows are `ACTIVE`, carry the
+  Karaikal, rating 4.7, instant + scheduled) — dropped with that table by `0206`, so the row and its
+  15 menu dishes no longer exist. Its 15 `directory.menus` rows were `ACTIVE`, carry the
   correct leaf `section_id`/`sub_category_id` + `dietary_type`, and 62
   `directory.menu_item_attributes` facet tags (flavour/type/ingredient/sauce/base/region/patty).
   `seller_id` stays null and there is **no** `directory.stores` row, so the venue is customer-facing
@@ -3020,9 +3035,9 @@ CREATE TABLE taxonomy.categories (
   English; the `catalog.products_search` view exposes `name_ta`/`desc_text_ta` for reads.
 - **Directory Tamil (`0108`, additive):** the same display-only contract extends to the directory
   context — `directory.menus.name_ta` / `description_ta`, `directory.addons.name_ta` /
-  `group_name_ta`, `directory.stores.name_ta` / `desc_text_ta` and `directory.dining_venues.name_ta`,
-  all `text not null default ''` and all validated by `locale.IsTamilText` on write. Menu, add-on,
-  store and venue reads project the columns (stores/venues feed the store card and restaurant row,
+  `group_name_ta` and `directory.stores.name_ta` / `desc_text_ta`,
+  all `text not null default ''` and all validated by `locale.IsTamilText` on write. Menu, add-on and
+  store reads project the columns (`directory.stores` feeds the store card and restaurant row,
   menus feed the Food menu and specials, add-ons feed the picker sheet).
 - **`DELETE /categories/{id}?moveTo=` is a subtree soft delete with a mandatory listing move.** One
   transaction: (1) resolve the node and its whole descendant subtree, (2) count the live

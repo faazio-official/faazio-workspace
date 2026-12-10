@@ -370,19 +370,14 @@ function SubAppWrapper({
     (code: string) => navigation.navigate('Cart', { couponCode: code }),
     [navigation],
   );
+  // A hero deep link of either kind (`store` or `venue`) arrives here as a store row: a Food
+  // restaurant is a FOOD store (0206), so `SduiHeroBand` resolves both through `getStore`.
   const handleHeaderHeroStore = useCallback(
     (store: StoreProfile) => {
       if (subAppId === 'FA_MART') setMartVendor(store);
       else navigation.navigate('MedicalShopDetails', { storeId: store.id });
     },
     [subAppId, navigation],
-  );
-  const handleHeaderHeroVenue = useCallback(
-    (venue: unknown) => {
-      const id = (venue as { id?: string } | null)?.id;
-      if (id) navigation.navigate('MedicalShopDetails', { storeId: id });
-    },
-    [navigation],
   );
 
   // Sector pill scope: the whole vertical's lines on the sub-app home; while a Mart
@@ -432,7 +427,6 @@ function SubAppWrapper({
       flushTop
       onProduct={handleHeaderHeroProduct}
       onStore={handleHeaderHeroStore}
-      onVenue={handleHeaderHeroVenue}
       onCoupon={handleHeaderHeroCoupon}
     />
   ) : null;

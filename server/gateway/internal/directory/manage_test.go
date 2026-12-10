@@ -217,7 +217,7 @@ func TestMenuLifecycle(t *testing.T) {
 	}
 }
 
-func TestMenuDiningVenueOwnership(t *testing.T) {
+func TestMenuUnownedVenueOwnership(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
@@ -234,30 +234,25 @@ func TestMenuDiningVenueOwnership(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = any($1)`, []string{sellerID, otherID})
 	})
 
-	venueID := "tr-test-" + manageID("")
+	venueID := "venue-test-" + manageID("")
 	dishID := "dish-dining-" + manageID("")
-	if _, err := pool.Exec(ctx, `
-		insert into directory.dining_venues (id, name, app)
-		values ($1,'Dining Test Venue','FOOD')`, venueID); err != nil {
-		t.Fatalf("seed dining venue: %v", err)
-	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from directory.menus where venue_id=$1`, venueID)
-		_, _ = pool.Exec(ctx, `delete from directory.dining_venues where id=$1`, venueID)
 	})
-	// A dining venue is restaurant-only and not seller-bound (no directory.stores row), so its menu
-	// carries no owner after 0070 dropped directory.menus.seller_id.
+	// A merchant-only venue id (no `directory.stores` row): since 0206 a menu row can only belong to
+	// a store, so a venue id with no shop carries no owner after 0070 dropped
+	// `directory.menus.seller_id`.
 	if _, err := pool.Exec(ctx, `
 		insert into directory.menus (venue_id, dish_id, name, price_paisa, status)
 		values ($1,$2,'Seeded Dish',10000,'ACTIVE')`, venueID, dishID); err != nil {
-		t.Fatalf("seed dining menu: %v", err)
+		t.Fatalf("seed unowned menu: %v", err)
 	}
 
 	_, leafID := seedLeafCategory(t, pool, "Dining Leaf")
 
 	owner, ok, err := repo.MenuOrVenueSeller(ctx, venueID, dishID)
 	if err != nil || ok || owner != "" {
-		t.Fatalf("MenuOrVenueSeller: ok=%v err=%v owner=%q (dining venues are ownerless)", ok, err, owner)
+		t.Fatalf("MenuOrVenueSeller: ok=%v err=%v owner=%q (a venue id with no shop is ownerless)", ok, err, owner)
 	}
 	if ok, err := repo.SellerInDistrict(ctx, sellerID, "TCH"); err != nil || !ok {
 		t.Fatalf("district owner: ok=%v err=%v", ok, err)
@@ -266,15 +261,15 @@ func TestMenuDiningVenueOwnership(t *testing.T) {
 		t.Fatalf("cross-district owner must be denied: ok=%v err=%v", ok, err)
 	}
 
-	// A dining venue has no owning store, so a seller cannot edit its dish; super admin can.
+	// An unowned venue has no owning store, so a seller cannot edit its dish; super admin can.
 	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, false, nil); err != nil || ok {
-		t.Fatalf("seller dining update must be denied: ok=%v err=%v", ok, err)
+		t.Fatalf("seller unowned-venue update must be denied: ok=%v err=%v", ok, err)
 	}
 	if m, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Updated", Price: 120, SubCategoryID: leafID}, sellerID, true, nil); err != nil || !ok || m.Price != 120 {
-		t.Fatalf("admin dining update: ok=%v err=%v m=%+v", ok, err, m)
+		t.Fatalf("admin unowned-venue update: ok=%v err=%v m=%+v", ok, err, m)
 	}
 	if _, ok, err := repo.UpsertMenu(ctx, SellerMenu{VenueID: venueID, DishID: dishID, Name: "Hijack", Price: 1, SubCategoryID: leafID}, otherID, false, nil); err != nil || ok {
-		t.Fatalf("cross-seller dining update must be denied: ok=%v err=%v", ok, err)
+		t.Fatalf("cross-seller unowned-venue update must be denied: ok=%v err=%v", ok, err)
 	}
 }
 

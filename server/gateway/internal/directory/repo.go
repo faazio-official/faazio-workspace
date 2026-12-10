@@ -283,9 +283,9 @@ func (r *Repo) PickupPoints(ctx context.Context, storeIDs []string) ([]contracts
 	return out, rows.Err()
 }
 
-// Menu returns a venue's menu rows (public catalog data), ordered by rating then name. When the
-// venue is a store, an offline (is_live=false) shop serves no menu; a dining venue has no store row
-// and is unaffected.
+// Menu returns one Food restaurant's menu rows (public catalog data), ordered by rating then name.
+// `venue_id` is a `directory.stores` id, so the read validates the restaurant itself: only a live,
+// approved FOOD shop serves a menu, and a MART/PHARMA store never does.
 func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
@@ -303,13 +303,13 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb)
 		  from directory.menus m
-		  left join directory.stores st on st.id = m.venue_id
+		  join directory.stores st on st.id = m.venue_id
 		  left join taxonomy.categories sub on sub.id = m.sub_category_id
 		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
 		 where m.venue_id = $1 and m.status = 'ACTIVE'::product_status
-		   and not exists (
-		         select 1 from directory.stores st
-		          where st.id = $1 and (not st.is_live or st.approval_status <> 'ACTIVE'))
+		   and st.app = 'FOOD'::app_brand
+		   and st.is_live
+		   and st.approval_status = 'ACTIVE'
 		 order by coalesce(sec.sort_order, 0) asc, coalesce(sub.sort_order, 0) asc, m.rating desc nulls last, m.name asc`, venueID)
 	if err != nil {
 		return nil, err
@@ -508,171 +508,6 @@ func menuImageURL(key, cdnBase string) string {
 	return cdnBase + "/" + key
 }
 
-// venueListSelect is the public list projection: like storeListSelect it never fetches the PII
-// columns (address/phone), so an anonymous venue list cannot reach the wire or the edge cache.
-const venueListSelect = `
-select id, app::text, name, rating, cover_image, categories,
-       null::text as address, null::text as phone, hours, coalesce(name_ta, ''),
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,''),
-       coalesce((select s.show_seller_name from directory.stores s where s.id = directory.dining_venues.id), true),
-       coalesce((select s.show_address from directory.stores s where s.id = directory.dining_venues.id), true)
- from directory.dining_venues`
-
-// Venues returns dining venues for one app (empty app = all), best-rated first. This is the list
-// surface the Food home needs; only the PII-free projection is used (caching doc §6). A venue is
-// listed only while it is live and approved (0205), exactly like the store list: a row the gateway has
-// not published (or has suspended with its Food shop) never reaches a shopper.
-func (r *Repo) Venues(ctx context.Context, app, district string) ([]contracts.Venue, error) {
-	if r.pool == nil {
-		return nil, fmt.Errorf("directory: database not configured")
-	}
-	rows, err := r.pool.Query(ctx, venueListSelect+`
-		where ($1 = '' or app::text = $1)
-		  and ($2 = '' or directory.dining_venues.district_code = $2)
-		  and is_live
-		  and approval_status = 'ACTIVE'
-		order by rating desc nulls last, name asc`, app, district)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []contracts.Venue{}
-	for rows.Next() {
-		var (
-			v       contracts.Venue
-			rating  *float64
-			address *string
-			phone   *string
-			hours   *string
-		)
-		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
-			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
-			&v.OpenTime, &v.CloseTime, &v.ShowSellerName, &v.ShowAddress); err != nil {
-			return nil, err
-		}
-		v.Rating = rating
-		v.Address = derefStr(address)
-		v.Phone = derefStr(phone)
-		v.Hours = derefStr(hours)
-		v.CoverImage = r2.RewriteAssetOrigin(r.cdnBase, v.CoverImage)
-		applyCustomerVenueView(&v)
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
-// venueSelect is the full single-venue projection (authed reads). Public callers get the list
-// projection instead so PII is never fetched for an anon cache entry.
-const venueSelect = `
-select id, app::text, name, rating, cover_image, categories, address, phone, hours, coalesce(name_ta, ''),
-       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-       coalesce(open_time::text,''), coalesce(close_time::text,''),
-       coalesce((select s.show_seller_name from directory.stores s where s.id = directory.dining_venues.id), true),
-       coalesce((select s.show_address from directory.stores s where s.id = directory.dining_venues.id), true)
-from directory.dining_venues`
-
-// VenueByID returns one dining venue (full projection). Public callers must redact before caching.
-// Like the list, only a live, approved venue resolves (0205): an unpublished venue is a 404, not a
-// profile a shopper can open from a guessed id.
-func (r *Repo) VenueByID(ctx context.Context, id string) (contracts.Venue, bool, error) {
-	if r.pool == nil {
-		return contracts.Venue{}, false, fmt.Errorf("directory: database not configured")
-	}
-	rows, err := r.pool.Query(ctx, venueSelect+` where id = $1 and is_live and approval_status = 'ACTIVE'`, id)
-	if err != nil {
-		return contracts.Venue{}, false, err
-	}
-	defer rows.Close()
-	out := []contracts.Venue{}
-	for rows.Next() {
-		var (
-			v       contracts.Venue
-			rating  *float64
-			address *string
-			phone   *string
-			hours   *string
-		)
-		if err := rows.Scan(&v.ID, &v.App, &v.Name, &rating, &v.CoverImage, &v.Categories, &address, &phone, &hours, &v.NameTA,
-			&v.InstantDelivery, &v.AcceptsScheduledOrders, &v.ScheduleLeadTimeMinutes, &v.ScheduleSlots,
-			&v.OpenTime, &v.CloseTime, &v.ShowSellerName, &v.ShowAddress); err != nil {
-			return contracts.Venue{}, false, err
-		}
-		v.Rating = rating
-		v.Address = derefStr(address)
-		v.Phone = derefStr(phone)
-		v.Hours = derefStr(hours)
-		v.CoverImage = r2.RewriteAssetOrigin(r.cdnBase, v.CoverImage)
-		applyCustomerVenueView(&v)
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return contracts.Venue{}, false, err
-	}
-	if len(out) == 0 {
-		return contracts.Venue{}, false, nil
-	}
-	return out[0], true, nil
-}
-
-// syncFoodVenue mirrors one FOOD store into its dining-venue row (0205). A venue shares its store's
-// id (0001 `directory.vendors`), so approving, suspending, editing or re-covering a Food shop has to
-// leave one governed venue behind: the customer Food list and venue profile read
-// `directory.dining_venues`, never the store, and would otherwise keep serving whatever the seed last
-// left there. A non-FOOD store (or an id with no store row) writes nothing.
-//
-// The cover is the store's key resolved against the media base, else its legacy text column; an
-// update only replaces a venue's cover when the store has one, so a governance sync never blanks a
-// gallery the seller already published.
-func (r *Repo) syncFoodVenue(ctx context.Context, id string) error {
-	if r.pool == nil {
-		return fmt.Errorf("directory: database not configured")
-	}
-	_, err := r.pool.Exec(ctx, foodVenueUpsert, id, r.cdnBase)
-	return err
-}
-
-// foodVenueUpsert is the single statement behind syncFoodVenue: one FOOD store → one venue row.
-// $1 is the store id, $2 the media base.
-const foodVenueUpsert = `
-insert into directory.dining_venues
-  (id, name, app, rating, cover_image, address, phone, hours, categories,
-   latitude, longitude, district_code, name_ta,
-   open_time, close_time,
-   instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-   is_live, approval_status)
-select s.id, s.name, s.app, s.rating,
-       coalesce(nullif($2,'') || '/' || nullif(s.cover_image_key,''), nullif(s.cover_image,''), ''),
-       s.address, s.phone, s.hours, s.categories,
-       s.latitude, s.longitude, s.district_code, s.name_ta,
-       s.open_time, s.close_time,
-       s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
-       s.is_live, s.approval_status
-  from directory.stores s
- where s.id = $1 and s.app = 'FOOD'::app_brand
-on conflict (id) do update set
-  name = excluded.name,
-  app = excluded.app,
-  rating = excluded.rating,
-  cover_image = case when excluded.cover_image <> '' then excluded.cover_image
-                     else directory.dining_venues.cover_image end,
-  address = excluded.address,
-  phone = excluded.phone,
-  hours = excluded.hours,
-  categories = excluded.categories,
-  latitude = excluded.latitude,
-  longitude = excluded.longitude,
-  district_code = excluded.district_code,
-  name_ta = excluded.name_ta,
-  open_time = excluded.open_time,
-  close_time = excluded.close_time,
-  instant_delivery = excluded.instant_delivery,
-  accepts_scheduled_orders = excluded.accepts_scheduled_orders,
-  schedule_lead_time_minutes = excluded.schedule_lead_time_minutes,
-  schedule_slots = excluded.schedule_slots,
-  is_live = excluded.is_live,
-  approval_status = excluded.approval_status`
-
 func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 	out := []contracts.Store{}
 	for rows.Next() {
@@ -752,18 +587,6 @@ func applyCustomerStoreView(s *contracts.Store) {
 func applyCustomerStoreViews(stores []contracts.Store) {
 	for i := range stores {
 		applyCustomerStoreView(&stores[i])
-	}
-}
-
-// applyCustomerVenueView is applyCustomerStoreView for a dining venue/restaurant profile. A standalone
-// venue with no paired store defaults to visible (ShowSellerName/ShowAddress true from SQL).
-func applyCustomerVenueView(v *contracts.Venue) {
-	if !v.ShowSellerName {
-		v.Name = "Faazio store"
-		v.NameTA = ""
-	}
-	if !v.ShowAddress {
-		v.Address = ""
 	}
 }
 
@@ -960,13 +783,6 @@ func (r *Repo) SetStoreLive(ctx context.Context, id, sellerID, district string, 
 		}
 		return SellerStore{}, false, err
 	}
-	// Opening or closing a FOOD shop opens or closes its venue (0205): the customer Food list filters
-	// directory.dining_venues on the same two columns.
-	if s.App == "FOOD" {
-		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
-			return SellerStore{}, false, syncErr
-		}
-	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	return s, true, nil
@@ -1067,13 +883,6 @@ func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, a
 			return SellerStore{}, false, nil
 		}
 		return SellerStore{}, false, err
-	}
-	// A FOOD shop's cover is the venue's cover too (0205): the customer venue profile renders
-	// directory.dining_venues.cover_image, not the store row.
-	if s.App == "FOOD" {
-		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
-			return SellerStore{}, false, syncErr
-		}
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
@@ -1281,14 +1090,6 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 			return SellerStore{}, false, nil
 		}
 		return SellerStore{}, false, err
-	}
-	// The customer Food list, venue profile and dish reads take hours, availability and identity from
-	// directory.dining_venues; mirror the FOOD shop the seller just edited into its venue row. Non-FOOD
-	// stores have no venue row, so the sync writes nothing for them (0205).
-	if s.App == "FOOD" {
-		if syncErr := r.syncFoodVenue(ctx, id); syncErr != nil {
-			return SellerStore{}, false, syncErr
-		}
 	}
 	return s, true, nil
 }

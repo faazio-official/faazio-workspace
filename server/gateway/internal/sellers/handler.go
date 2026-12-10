@@ -1032,7 +1032,6 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		afterMap["reason"] = req.Reason
 	}
 	h.log(r, "SELLER_"+req.Status, id, map[string]string{"status": before.Status}, afterMap)
-	h.purgeFoodVenueCaches(r.Context(), after)
 	resp := sellerResponse{Seller: after}
 	if after.Status == "ACTIVE" {
 		resp.Credential = h.provisionLogin(r.Context(), after)
@@ -1169,7 +1168,6 @@ func (h *Handler) verifyKYC(w http.ResponseWriter, r *http.Request) {
 	h.log(r, "SELLER_VERIFY_KYC", s.SellerID,
 		map[string]string{"status": s.Status},
 		map[string]string{"status": after.Status})
-	h.purgeFoodVenueCaches(r.Context(), after)
 	h.notifyStatus(r.Context(), after.SellerID, after.Status, "")
 	detail, _, _ := h.repo.DetailByID(r.Context(), after.SellerID)
 	httpx.JSON(w, http.StatusOK, sellerDetailResponse{
@@ -1265,26 +1263,8 @@ func (h *Handler) reject(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log(r, "SELLER_REJECTED", s.SellerID, map[string]string{"status": s.Status},
 		map[string]string{"status": after.Status, "reason": req.Reason})
-	h.purgeFoodVenueCaches(r.Context(), after)
 	h.notifyStatus(r.Context(), after.SellerID, after.Status, req.Reason)
 	httpx.JSON(w, http.StatusOK, after)
-}
-
-// purgeFoodVenueCaches drops the cached venue projections a FOOD verdict just changed (0205). The store
-// lists are read straight through, but the venue list and single venue are cached (TTLStore), so a
-// newly published restaurant would otherwise stay invisible — and a suspended one visible — for a day.
-// Best effort: the verdict is already committed, and a cache miss only costs a read.
-func (h *Handler) purgeFoodVenueCaches(ctx context.Context, s Seller) {
-	if h.cache == nil {
-		return
-	}
-	keys := []string{cache.Venues("FOOD", s.DistrictCode), cache.Venues("all", s.DistrictCode)}
-	if ids, err := h.repo.StoreIDs(ctx, s.SellerID); err == nil {
-		for _, id := range ids {
-			keys = append(keys, cache.Venue(id))
-		}
-	}
-	h.cache.Del(ctx, keys...)
 }
 
 // notifyStatus tells the applicant in-app when their onboarding status changes. It targets the auth

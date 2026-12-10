@@ -60,8 +60,8 @@ the vendor query per leaf lives on the row (`taxonomy.categories.search_query`).
 
 **Display-only translations.** Catalog rows and categories carry optional Tamil copy
 (`catalog.products.name_ta`/`desc_text_ta`, `taxonomy.categories.name_ta`/`description_ta`, `0107`),
-and the directory carries the same for stores, venues, menu dishes and add-ons
-(`directory.stores.name_ta`/`desc_text_ta`, `directory.dining_venues.name_ta`,
+and the directory carries the same for stores, menu dishes and add-ons
+(`directory.stores.name_ta`/`desc_text_ta`,
 `directory.menus.name_ta`/`description_ta`, `directory.addons.name_ta`/`group_name_ta`, `0108`) —
 authored in the portals and validated Tamil-only by the gateway. `src/lib/localizedText.ts`
 (`localizedName`/`localizedDesc`, `localizedDishName`/`localizedDishDesc`,
@@ -234,18 +234,21 @@ failed leg (`feedAuthoritative`/`feedErrorCode`, `vendorsAuthoritative`/`vendors
 empty specials rail caused by a failed feed renders a retry instead of "No specials available right
 now". The Food home no longer renders a Top Rated
 rail — the SDUI `hero_food` banner (`SduiHeroBand`) sits directly below `FoodHeader` — so
-`mostRatedVenues` is retained only as the venue-id catalogue served on `GET /sdui/food`. It is
-**venue-scoped** (`directory.dining_venues` ids) and is distinct from Home's `mostRatedDining`, which
-is a **store** rail (`directory.stores` ids joined by the gateway); the two id spaces must never
-share one section or the Home join silently drops every row (the Food grid reads both lists
-separately and unions them client-side, keeping them in distinct id spaces). The visible Food offer is the
+`mostRatedVenues` is retained only as the demo restaurant catalogue served on `GET /sdui/food`. It
+ranks the district's `directory.stores` rows with `app = 'FOOD'` (`TopRatedStores`), exactly like
+Home's `mostRatedDining`; until `0206` it was venue-scoped (`directory.dining_venues` ids), which is
+why the two sections were kept apart. The Food grid reads one list now
+(`GatewayClient.fetchStores('FOOD')`) — the venue leg and its client-side union are gone. The visible
+Food offer is the
 admin-owned coupon (`GET /coupons?app=FOOD`), not the decorative store `offer_tag`. The
 `adBanner`/`martHero`/`foodHero`/`pharmaHero` `banners` leaf is the only non-ID leaf in the doc —
 display copy + an image URL, **never money** (prices are joined from `catalog.products` / authored
 as `directory.menus` MRP).
 
-`directory.dining_venues` is **restaurant identity only** — it backs food discovery and menu/venue
-lookup. There is no dining/table-booking feature: no reservation tables, time slots, table counts, or
+A Food restaurant is a live, approved FOOD `directory.stores` row (`app = 'FOOD'`) — the single
+restaurant source since `0206` dropped `directory.dining_venues` — and it backs food discovery and
+menu lookup (`GET /stores/{id}/menu`, with `/venues/{id}/menu` as an alias). There is no
+dining/table-booking feature: no reservation tables, time slots, table counts, or
 booking endpoints exist, and the Food flow is delivery or pickup only.
 
 **Pharma merchandising + editorial campaigns via the same doc (W50).** Pharma has its own projection
@@ -349,7 +352,7 @@ disclosure. Impressions/clicks post to `POST /ads/events` (`GatewayClient.record
 per user) — W49 makes it return a **confirmed-only** boolean (no fabricated success) and the rails
 mark an impression reported only on `true`, so a failed send (`401` / offline) can retry on remount.
 The last tapped slot attributes the next order via `services/adsAttribution.ts`. All reads and writes are server-only, so a failed call can never masquerade as a local success and a
-price/stock/discount/Rx status is never fabricated from a fixture. `getVenue(id)` and
+price/stock/discount/Rx status is never fabricated from a fixture. `getStore(id)` and
 `getOrderTracking(orderId)` surface single-row reads.
 
 **Shopper price + discount integrity (W31).** Discount percentage is always derived from an

@@ -107,11 +107,10 @@ func sellerProductIDs(ctx context.Context, q pgxQuerier, storeIDs []string) ([]s
 }
 
 func sellerVenueIDs(ctx context.Context, q pgxQuerier, sellerID string) ([]string, error) {
-	// A dining venue shares its id with its store row (directory.stores.id = directory.dining_venues.id),
-	// which is where the seller link lives — dining_venues carries no seller_id of its own.
+	// A vendor is a `directory.stores` row (a FOOD restaurant included, 0206), so the seller's vendor
+	// ids are its store ids — the id space the menu/add-on rows are keyed on.
 	return scalarIDs(ctx, q, `
-		select v.id from directory.dining_venues v
-		  join directory.stores st on st.id = v.id
+		select st.id from directory.stores st
 		 where st.seller_id = $1`, sellerID)
 }
 
@@ -180,11 +179,10 @@ func (r *Repo) DeletionPreview(ctx context.Context, sellerID string) (DeletionPr
 		}
 	}
 
-	// Dining-venue menus are the food catalogue of a venue-backed seller.
+	// A Food restaurant's dishes are its menu rows (`directory.menus.venue_id` is the store id).
 	menus, err := scalarIDs(ctx, r.pool, `
 		select m.dish_id from directory.menus m
-		  join directory.dining_venues v on v.id = m.venue_id
-		  join directory.stores st on st.id = v.id
+		  join directory.stores st on st.id = m.venue_id
 		 where st.seller_id = $1`, sellerID)
 	if err != nil {
 		return DeletionPreview{}, false, err
@@ -476,12 +474,11 @@ func (r *Repo) PurgeCompletely(ctx context.Context, sellerID string) error {
 		return err
 	}
 
-	// 6) Menus, add-ons, dining venues.
+	// 6) Menus and add-ons.
 	if len(venueIDs) > 0 {
 		for _, q := range []string{
 			`delete from directory.menus where venue_id = any($1)`,
 			`delete from directory.addons where venue_id = any($1)`,
-			`delete from directory.dining_venues where id = any($1)`,
 		} {
 			if _, err := tx.Exec(ctx, q, venueIDs); err != nil {
 				return err

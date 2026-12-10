@@ -1735,8 +1735,9 @@ AsyncStorage `faazio:selectedLanguage`) is the single source, and four layers re
   messages and button labels at open time. Seller-authored product/dish/store copy is **not** in
   this dictionary — it is handled by the content layer above so server data is never substituted.
 - **Server copy.** Translations come from `catalog.products.name_ta`/`desc_text_ta` and
-  `taxonomy.categories.name_ta`/`description_ta` (`0107`), plus `directory.menus`,
-  `directory.addons`, `directory.stores` and `directory.dining_venues` Tamil columns (`0108`), all
+  `taxonomy.categories.name_ta`/`description_ta` (`0107`), plus `directory.menus`, `directory.addons`
+  and `directory.stores` Tamil columns (`0108`) — `directory.dining_venues.name_ta` went with the table
+  in `0206` — all
   authored in the seller/admin portals and validated Tamil-only by the gateway. See `db-schema.md` →
   "Tamil translations" and "Tamil search".
 
@@ -1933,18 +1934,17 @@ pure-non-veg venues drop in Veg mode; `both` venues stay in both. Unclassifiable
 (`isVeg` undefined) are hidden while a filter is active. Match semantics live in
 `features/food/utils/dietFilter.ts` (`venueMatches` / `dishMatches`).
 
-The restaurant grid ("Restaurants") is the union of the durable seller-owned FOOD
-`directory.stores` list and the `directory.dining_venues` list —
-`restaurantFeedService.fetchRestaurantFeed` calls the server-only `GatewayClient.fetchStores('FOOD')`
-and `GatewayClient.fetchVenues('FOOD')` in parallel, maps stores via `storeToRestaurant`, and orders
-the de-duplicated union by rating (null last), then name. The two id spaces are disjoint (`store-f*`
-delivery kitchens from `directory.stores` vs `tr-*`/`dn-*` dining venues), so the rich store rows
-surface first and the presentation-thin venues follow. Because both reads throw instead of silently
-falling back, a network/HTTP failure drops that half of the union (honest empty state, no bundled
-fixture); when both halves answer and are empty, the grid renders an
+The restaurant grid ("Restaurants") is the durable seller-owned FOOD `directory.stores` list —
+`restaurantFeedService.fetchRestaurantFeed` calls the server-only `GatewayClient.fetchStores('FOOD')`,
+maps the rows via `storeToRestaurant`, and orders them by rating (null last), then name. Since `0206`
+dropped `directory.dining_venues`, every Food restaurant is a FOOD store: the old `/venues` leg, the
+second id space (`tr-*`/`dn-*`) and the client-side union/de-duplication are gone. Because the read
+throws instead of silently falling back, a network/HTTP failure leaves the grid empty (honest empty
+state, no bundled fixture); when it answers and is empty, the grid renders an
 honest "No restaurants available right now" empty state — so an all-delisted / state-filtered catalog
-never lingers as stale, openable profiles. A `store-f*` profile resolves its menu through
-`GET /venues/{id}/menu` (the `directory.menus.venue_id` union resolves a store id). The `STORE_TOP`
+never lingers as stale, openable profiles. A store profile resolves its menu through
+`GET /stores/{id}/menu` (`directory.menus.venue_id` is the store id; `/venues/{id}/menu` stays as an
+alias for older clients). The `STORE_TOP`
 band on restaurant profiles was removed with migration `0152`, so the profile opens straight onto the
 info board. The Food home has no organic Top Rated rail: the SDUI `hero_food` banner
 (`components/sdui/SduiHeroBand`) renders directly below `FoodHeader`, with no section title. The Food

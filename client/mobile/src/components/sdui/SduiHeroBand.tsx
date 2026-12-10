@@ -13,7 +13,6 @@ export interface SduiHeroHandlers {
   onCoupon?: (code: string) => void;
   onProduct?: (product: unknown) => void;
   onStore?: (store: StoreProfile) => void;
-  onVenue?: (venue: unknown) => void;
 }
 
 interface Props extends SduiHeroHandlers {
@@ -52,7 +51,6 @@ const SduiHeroBand = memo(function SduiHeroBand({
   onCoupon,
   onProduct,
   onStore,
-  onVenue,
   style,
   flushTop,
   backdrop,
@@ -78,19 +76,19 @@ const SduiHeroBand = memo(function SduiHeroBand({
             if (res?.product) onProduct?.(res.product);
             return;
           }
-          if (target.kind === 'store') {
+          if (target.kind === 'store' || target.kind === 'venue') {
+            // A `venue` route is a Food restaurant, and every Food restaurant is a FOOD store
+            // (0206): both kinds resolve through the store read and hand over the store row.
             const store = await gateway.getStore(target.id);
             if (store) onStore?.(store);
             return;
           }
-          const venue = await gateway.getVenue(target.id);
-          if (venue) onVenue?.(venue);
         } catch {
           // best-effort: an unresolvable target is a no-op, never a broken screen
         }
       })();
     },
-    [onCoupon, onProduct, onStore, onVenue],
+    [onCoupon, onProduct, onStore],
   );
 
   const hero = layout ? selectHeroWidget(layout.widgets, now) : null;

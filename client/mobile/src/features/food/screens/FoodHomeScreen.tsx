@@ -260,7 +260,7 @@ export function FoodHomeScreen({ navigation }: Props) {
                 .getParent<NativeStackNavigationProp<RootStackParamList>>()
                 ?.navigate('ProductDetail', { product })
             }
-            onVenue={(venue) => void openVenue((venue as { id: string }).id)}
+            onStore={(store) => void openVenue(store.id)}
           />
         </Animated.View>
         {/* All / Veg / Non-Veg filter under the hero banner (moved out of the header). */}

@@ -32,8 +32,8 @@ export interface RestaurantMenuState {
 }
 
 /**
- * The restaurant's menu, server-only from `directory.menus` (`GET /venues/{id}/menu`) through
- * `GatewayClient.fetchMenu`. No `@data` fixture is substituted: a live `[]` is the venue's real
+ * The restaurant's menu, server-only from `directory.menus` (`GET /stores/{id}/menu`) through
+ * `GatewayClient.fetchMenu`. No `@data` fixture is substituted: a live `[]` is the restaurant's real
  * menu, and a failed/offline read shows an honest empty menu instead of mock dishes.
  *
  * Festival discounts are deliberately NOT overlaid here: `promo.festival_optins` keys on

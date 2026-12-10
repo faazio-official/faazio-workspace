@@ -111,15 +111,18 @@ included). Cache behaviour is built per the TTL matrix: `GET /stock/:id` is read
 order placement checks product availability (no decrement) and invalidates `stock:{id}`.
 
 **App-gap deltas (W25, `0019`)** add the `getVenues`/`getNotifications` client methods to the
-catalog/directory row: `GET /venues?app=` reads the PII-free `directory.dining_venues` projection
-(cached `directory:venues:{app}` 24 h), and `directory.menus` gains `description`/`emoji`/
-`delivery_time` so the Food restaurant screens can leave the fixture. The blood board is unchanged —
+catalog/directory row: `GET /venues?app=` read the PII-free `directory.dining_venues` projection
+(cached `directory:venues:{app}` 24 h) and `directory.menus` gained `description`/`emoji`/
+`delivery_time` so the Food restaurant screens could leave the fixture. Both the venue read, its cache
+key and the `GatewayClient.getVenues` method were **removed in `0206`** together with the table: every
+restaurant is a FOOD `directory.stores` row, read through `GET /stores?app=FOOD` / `GET /store/{id}`
+and its menu through `GET /stores/{id}/menu`. The blood board is unchanged —
 it stays redacted (no PII widening).
 
-`directory.dining_venues` is restaurant identity only: it serves food discovery/menu lookup and has
-no booking/reservation fields. There is no `/book-table`, `/reserve`, or `/dining` endpoint, and
-`checkout.orders.fulfillment_mode` is `DELIVERY | PICKUP` only — so this change needs **no ownership,
-table, cache-key, or endpoint update** in §1.
+A Food restaurant is a live, approved FOOD `directory.stores` row (since `0206`): it serves food
+discovery/menu lookup and has no booking/reservation fields. There is no `/book-table`, `/reserve`, or
+`/dining` endpoint, and `checkout.orders.fulfillment_mode` is `DELIVERY | PICKUP` only — so this
+change needs **no ownership, table, cache-key, or endpoint update** in §1.
 
 **Vendor ownership (0068–0076, one-account-one-vendor 0149):** one seller ACCOUNT
 (`sellers.sellers`) owns exactly ONE VENDOR (`directory.stores`) — the earlier brand-agnostic

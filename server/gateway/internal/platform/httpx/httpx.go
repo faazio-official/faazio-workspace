@@ -175,10 +175,10 @@ func LimitParam(r *http.Request, def, max int) int {
 	return n
 }
 
-// LimitParamAtLeast is LimitParam with a floor: the discovery lists (/stores, /stores/nearby,
-// /venues) must always hand the app enough entries to fill a rail, so a `limit=3` cannot shrink the
-// board to a near-empty screen. Search and detail reads keep plain LimitParam — only those three
-// discovery surfaces carry the floor.
+// LimitParamAtLeast is LimitParam with a floor: the discovery lists (/stores, /stores/nearby) must
+// always hand the app enough entries to fill a rail, so a `limit=3` cannot shrink the board to a
+// near-empty screen. Search and detail reads keep plain LimitParam — only those two discovery
+// surfaces carry the floor.
 func LimitParamAtLeast(r *http.Request, def, max, floor int) int {
 	n := LimitParam(r, def, max)
 	if n < floor {

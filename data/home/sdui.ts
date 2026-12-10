@@ -114,12 +114,13 @@ export const sduiPosterFallbacks = {
 } as const;
 
 /**
- * Curated dining-venue catalogue — `directory.dining_venues` ids (tr-*), not the delivery-kitchen
- * `store-f*` ids. Retained in the Food SDUI doc as the venue-id catalogue; the mobile Food home no
- * longer renders a Top Rated rail (the `FOOD_HERO` ad banner occupies that slot), so this is not
- * resolved by `restaurantFeedService` today. Home's "Most Rated Restaurants" is a *store* rail, so
- * it uses `mostRatedDining` (store ids) instead — the two id spaces must never share one section
- * (see `mostRatedVenues` below).
+ * Curated restaurant catalogue — demo restaurant ids (`tr-*`), seeded as FOOD `directory.stores`
+ * rows since `0206` dropped `directory.dining_venues`. Retained in the Food SDUI doc as the demo
+ * restaurant catalogue; the mobile Food home no longer renders a Top Rated rail from it (the
+ * `FOOD_HERO` ad banner occupies that slot), so it is not resolved by `restaurantFeedService`
+ * today. Home's "Most Rated Restaurants" is a *store* rail, so it uses `mostRatedDining`
+ * (resolved store ids) instead — the two use one id space but stay separate sections so a demo
+ * pin never leaks into Home.
  */
 const MOST_RATED_RESTAURANT_VENUE_IDS = ['tr-1', 'tr-2', 'tr-3', 'tr-4', 'tr-5', 'tr-6'];
 
@@ -258,10 +259,9 @@ export const homeSdui: SduiSection[] = [
   { id: 'sponsoredRail', title: 'Sponsored picks', accent: '#B45309', productIds: [] },
   // Home "Most Rated Restaurants": a *store* rail joined by the gateway against `directory.stores`.
   { id: 'mostRatedDining', title: 'Most Rated Restaurants', accent: '#1E5D44', productIds: [], storeIds: resolveStoreIds('FOOD') },
-  // Food venue catalogue: the `directory.dining_venues` curation. Served only on `GET /sdui/food`;
-  // `HomeView` skips the id. Retained as the venue-id catalogue (the mobile Food home no longer
-  // renders a Top Rated rail); splitting it off `mostRatedDining` keeps the store/venue id spaces
-  // apart.
+  // Food restaurant catalogue: the demo `tr-*` curation. Served only on `GET /sdui/food`;
+  // `HomeView` skips the id. Retained as the demo catalogue (the mobile Food home no longer
+  // renders a Top Rated rail); splitting it off `mostRatedDining` keeps demo pins out of Home.
   { id: 'mostRatedVenues', title: 'Top Rated Restaurants', accent: '#1E5D44', productIds: [], storeIds: MOST_RATED_RESTAURANT_VENUE_IDS },
   { id: 'recentlyViewedMart', title: 'Recently Viewed — Mart', accent: '#1627E9', productIds: resolveProductIds(['rvm-1', 'rvm-2', 'rvm-3', 'rvm-4']) },
   { id: 'recentlyViewedFood', title: 'Recently Viewed — Food', accent: '#1E5D44', productIds: resolveProductIds(['rvf-1', 'rvf-2', 'rvf-3']) },

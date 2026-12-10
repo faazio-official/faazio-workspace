@@ -34,7 +34,25 @@ insert into sellers.sellers (seller_id, owner_name, contact_email, state_code, d
   ('sel-p3', 'Faazio Vendor P3', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
   ('sel-p4', 'Faazio Vendor P4', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
   ('sel-p5', 'Faazio Vendor P5', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
-  ('sel-p6', 'Faazio Vendor P6', '', 'TN', 'TTC', 'ACTIVE'::seller_status) on conflict (seller_id) do update set
+  ('sel-p6', 'Faazio Vendor P6', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-1', 'Faazio Vendor TR-1', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-2', 'Faazio Vendor TR-2', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-3', 'Faazio Vendor TR-3', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-4', 'Faazio Vendor TR-4', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-5', 'Faazio Vendor TR-5', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-tr-6', 'Faazio Vendor TR-6', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-1', 'Faazio Vendor DN-1', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-2', 'Faazio Vendor DN-2', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-3', 'Faazio Vendor DN-3', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-4', 'Faazio Vendor DN-4', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-5', 'Faazio Vendor DN-5', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-6', 'Faazio Vendor DN-6', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-7', 'Faazio Vendor DN-7', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-8', 'Faazio Vendor DN-8', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-9', 'Faazio Vendor DN-9', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-10', 'Faazio Vendor DN-10', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-11', 'Faazio Vendor DN-11', '', 'TN', 'TTC', 'ACTIVE'::seller_status),
+  ('sel-dn-12', 'Faazio Vendor DN-12', '', 'TN', 'TTC', 'ACTIVE'::seller_status) on conflict (seller_id) do update set
      owner_name = excluded.owner_name,
      contact_email = excluded.contact_email,
      state_code = excluded.state_code,
@@ -73,7 +91,25 @@ insert into directory.stores (id, app, approval_status, name, categories, rating
   ('store-p3', 'PHARMA'::app_brand, 'ACTIVE'::seller_status, 'CareFirst Meds', ARRAY['Diabetes', 'Cardiac', 'Ayurveda', 'Supplements']::text[], 4.8, 980, '22 min', '2.3 km', 'https://images.unsplash.com/photo-1576602976047-174e57a47881?fm=jpg&fit=crop&q=80&w=600&h=300', null, null, '💊', 'Specialist store for chronic-care, diabetes and cardiac medicines', 'FLAT ₹50 OFF on ₹299+', null, '23, Lakeview Road, Greenwood City - 609604', '+91 94004 44403', '9 AM – 10 PM', 17.421757, 78.369833, 'sel-p3', 'TN', 8, 'cat_vitamins', '', '', ''),
   ('store-p4', 'PHARMA'::app_brand, 'ACTIVE'::seller_status, 'Wellness Plus Pharmacy', ARRAY['Skin Care', 'Hair Care', 'Vitamins', 'Devices']::text[], 4.6, 760, '20 min', '2.8 km', 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=600&h=300', null, null, '🧴', 'Wellness-focused pharmacy with skincare, vitamins and health devices', 'BUY 2 GET 5% OFF', null, '8, Garden Street, Greenwood City - 609605', '+91 94004 44404', '8 AM – 10 PM', 17.463482, 78.389448, 'sel-p4', 'TN', 7, 'cat_devices', '', '', ''),
   ('store-p5', 'PHARMA'::app_brand, 'ACTIVE'::seller_status, 'City Medico', ARRAY['Cough & Cold', 'Fever', 'Digestive', 'First Aid']::text[], 4.5, 540, '28 min', '3.4 km', 'https://images.unsplash.com/photo-1471864190281-a93a3070b6de?fm=jpg&fit=crop&q=80&w=600&h=300', null, null, '💊', 'Reliable pharmacy for everyday cold, fever and first-aid supplies', 'FREE DELIVERY today', null, '45, Central Avenue, Greenwood City - 609606', '+91 94004 44405', '8 AM – 12 AM', 17.411681, 78.368007, 'sel-p5', 'TN', 6, 'cat_medicines', '', '', ''),
-  ('store-p6', 'PHARMA'::app_brand, 'ACTIVE'::seller_status, 'MediTrust Pharmacy', ARRAY['Ortho', 'Devices', 'Supplements', 'Baby Care']::text[], 4.9, 1120, '24 min', '3.9 km', 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?fm=jpg&fit=crop&q=80&w=600&h=300', null, null, '💊', 'Full-service pharmacy with ortho support and premium health devices', 'FLAT ₹150 OFF on ₹899+', null, '101, Civic Plaza, Greenwood City - 609607', '+91 94004 44406', '9 AM – 10 PM', 17.472249, 78.394349, 'sel-p6', 'TN', 9, 'cat_devices', '', '', '') on conflict (id) do update set
+  ('store-p6', 'PHARMA'::app_brand, 'ACTIVE'::seller_status, 'MediTrust Pharmacy', ARRAY['Ortho', 'Devices', 'Supplements', 'Baby Care']::text[], 4.9, 1120, '24 min', '3.9 km', 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?fm=jpg&fit=crop&q=80&w=600&h=300', null, null, '💊', 'Full-service pharmacy with ortho support and premium health devices', 'FLAT ₹150 OFF on ₹899+', null, '101, Civic Plaza, Greenwood City - 609607', '+91 94004 44406', '9 AM – 10 PM', 17.472249, 78.394349, 'sel-p6', 'TN', 9, 'cat_devices', '', '', ''),
+  ('tr-1', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Skyline Bistro', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.422, 78.442, 'sel-tr-1', 'TN', 10, 'cat-chicken', 'FSSAI-TR-1', '', ''),
+  ('tr-2', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'The Spice Room', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4319, 78.414, 'sel-tr-2', 'TN', 10, 'cat-chicken', 'FSSAI-TR-2', '', ''),
+  ('tr-3', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Olive Cafe', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4435, 78.3772, 'sel-tr-3', 'TN', 10, 'cat-chicken', 'FSSAI-TR-3', '', ''),
+  ('tr-4', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Copper Chimney', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4156, 78.4348, 'sel-tr-4', 'TN', 10, 'cat-chicken', 'FSSAI-TR-4', '', ''),
+  ('tr-5', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'The Coastal House', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4287, 78.4041, 'sel-tr-5', 'TN', 10, 'cat-chicken', 'FSSAI-TR-5', '', ''),
+  ('tr-6', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Veranda Dining', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4137, 78.4621, 'sel-tr-6', 'TN', 10, 'cat-chicken', 'FSSAI-TR-6', '', ''),
+  ('dn-1', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Sea Salt Grill', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4435, 78.3772, 'sel-dn-1', 'TN', 10, 'cat-chicken', 'FSSAI-DN-1', '', ''),
+  ('dn-2', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Green Leaf Bistro', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4496, 78.3914, 'sel-dn-2', 'TN', 10, 'cat-chicken', 'FSSAI-DN-2', '', ''),
+  ('dn-3', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Morningside Diner', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.448, 78.3868, 'sel-dn-3', 'TN', 10, 'cat-chicken', 'FSSAI-DN-3', '', ''),
+  ('dn-4', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'The Brass Monkey', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4435, 78.3772, 'sel-dn-4', 'TN', 10, 'cat-chicken', 'FSSAI-DN-4', '', ''),
+  ('dn-5', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Terraza Latina', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4367, 78.3577, 'sel-dn-5', 'TN', 10, 'cat-chicken', 'FSSAI-DN-5', '', ''),
+  ('dn-6', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Naan & Kebab Junction', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4849, 78.3993, 'sel-dn-6', 'TN', 10, 'cat-chicken', 'FSSAI-DN-6', '', ''),
+  ('dn-7', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Cafe Corretto', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4258, 78.3697, 'sel-dn-7', 'TN', 10, 'cat-chicken', 'FSSAI-DN-7', '', ''),
+  ('dn-8', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'The Garden Table', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4415, 78.3813, 'sel-dn-8', 'TN', 10, 'cat-chicken', 'FSSAI-DN-8', '', ''),
+  ('dn-9', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Lotus & Lantern', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4879, 78.3993, 'sel-dn-9', 'TN', 10, 'cat-chicken', 'FSSAI-DN-9', '', ''),
+  ('dn-10', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'The Irish Anchor', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4297, 78.4094, 'sel-dn-10', 'TN', 10, 'cat-chicken', 'FSSAI-DN-10', '', ''),
+  ('dn-11', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Dakshin Swad', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4803, 78.3923, 'sel-dn-11', 'TN', 10, 'cat-chicken', 'FSSAI-DN-11', '', ''),
+  ('dn-12', 'FOOD'::app_brand, 'ACTIVE'::seller_status, 'Biryani Basera', ARRAY[]::text[], null, 0, null, null, null, null, null, null, null, null, null, null, null, null, 17.4419, 78.3806, 'sel-dn-12', 'TN', 10, 'cat-fried-rice', 'FSSAI-DN-12', '', '') on conflict (id) do update set
      app = excluded.app,
      name = excluded.name,
      seller_id = excluded.seller_id,
@@ -81,41 +117,6 @@ insert into directory.stores (id, app, approval_status, name, categories, rating
      platform_fee_pct = excluded.platform_fee_pct,
      seller_category_id = excluded.seller_category_id,
      fssai_number = excluded.fssai_number;
-
-insert into directory.dining_venues (id, name, app, rating, cover_image, address, phone, hours, categories, latitude, longitude) values
-  ('tr-1', 'Skyline Bistro', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.422, 78.442),
-  ('tr-2', 'The Spice Room', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4319, 78.414),
-  ('tr-3', 'Olive Cafe', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4435, 78.3772),
-  ('tr-4', 'Copper Chimney', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4156, 78.4348),
-  ('tr-5', 'The Coastal House', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4287, 78.4041),
-  ('tr-6', 'Veranda Dining', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4137, 78.4621),
-  ('dn-1', 'Sea Salt Grill', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4435, 78.3772),
-  ('dn-2', 'Green Leaf Bistro', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4496, 78.3914),
-  ('dn-3', 'Morningside Diner', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.448, 78.3868),
-  ('dn-4', 'The Brass Monkey', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4435, 78.3772),
-  ('dn-5', 'Terraza Latina', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4367, 78.3577),
-  ('dn-6', 'Naan & Kebab Junction', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4849, 78.3993),
-  ('dn-7', 'Cafe Corretto', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4258, 78.3697),
-  ('dn-8', 'The Garden Table', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4415, 78.3813),
-  ('dn-9', 'Lotus & Lantern', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4879, 78.3993),
-  ('dn-10', 'The Irish Anchor', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4297, 78.4094),
-  ('dn-11', 'Dakshin Swad', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4803, 78.3923),
-  ('dn-12', 'Biryani Basera', 'FOOD'::app_brand, null, '', null, null, null, ARRAY[]::text[], 17.4419, 78.3806) on conflict (id) do nothing;
-
--- 0205: a seeded venue is published. The gateway mirrors the verdict of the FOOD store that shares
--- the venue's id afterwards, so a demo row stays visible until a real shop takes the id over. Guarded
--- so the seed also applies to a database built before 0205.
-do $$
-begin
-  if exists (
-    select 1 from information_schema.columns
-     where table_schema = 'directory' and table_name = 'dining_venues' and column_name = 'is_live'
-  ) then
-    update directory.dining_venues
-       set is_live = true, approval_status = 'ACTIVE'
-     where approval_status <> 'ACTIVE';
-  end if;
-end $$;
 
 insert into directory.menus (venue_id, dish_id, name, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, description, emoji, delivery_time, status) values
   ('tr-1', 'rm-sky-1', 'Grilled Chicken Steak', 52000, null, false, 'Continental', 4.8, 'https://images.unsplash.com/photo-1544025162-d76694265947?fm=jpg&fit=crop&q=80&w=400&h=300', null, null, 'Chargrilled chicken breast with red wine jus, garlic mash and seasonal greens.', '', '25 min', 'ACTIVE'::product_status),

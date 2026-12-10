@@ -105,9 +105,25 @@ const NAMED_STORE_ACCOUNT = {
 };
 const ownerForStore = (id) =>
   NAMED_STORE_ACCOUNT[id] ?? `sel-${String(id).replace(/^store-/, '')}`;
+// Demo Food restaurants (`Skyline Bistro` and friends, the `tr-*`/`dn-*` rows) carry no delivery-
+// store fixture, but they are the vendor ids the Food menus and the SDUI rails point at. Since 0206
+// dropped `directory.dining_venues`, `directory.stores` is the single restaurant source: each one is
+// seeded as its own live, approved FOOD shop (below), not into a second table.
+const RESTAURANT_STORES = d.restaurantVenues
+  .filter((v) => !d.storeDirectory.some((s) => s.id === v.id))
+  .map((v) => ({
+    id: v.id,
+    app: 'FOOD',
+    name: v.name,
+    latitude: v.latitude,
+    longitude: v.longitude,
+  }));
+// Every seeded vendor: the grocery/pharmacy/delivery shops plus the demo restaurants above.
+const SEEDED_STORES = [...d.storeDirectory, ...RESTAURANT_STORES];
+const storeIds = new Set(SEEDED_STORES.map((s) => s.id));
 // Sibling accounts for stores no named account owns, derived from the store fixtures so every
 // account row exists before the store FK. Empty email keeps them portal-less (no credentials).
-const VENDOR_ACCOUNTS = d.storeDirectory
+const VENDOR_ACCOUNTS = SEEDED_STORES
   .filter((s) => !NAMED_STORE_ACCOUNT[s.id])
   .map((s) => ({
     id: ownerForStore(s.id),
@@ -279,7 +295,7 @@ sql.push(inserts(
 sql.push(inserts(
   'directory.stores',
   ['id', 'app', 'approval_status', 'name', 'categories', 'rating', 'reviews_count', 'delivery_time', 'distance', 'cover_image', 'cover_image_key', 'cover_image_asset_id', 'emoji', 'desc_text', 'offer_tag', 'is_veg', 'address', 'phone', 'hours', 'latitude', 'longitude', 'seller_id', 'state_code', 'platform_fee_pct', 'seller_category_id', 'fssai_number', 'fssai_cert_key', 'fssai_cert_asset_id'],
-  d.storeDirectory.map((s) => {
+  SEEDED_STORES.map((s) => {
     const cover = entryFor(manifest, s.coverImage);
     const isFood = s.app === 'FOOD';
     return [
@@ -301,21 +317,11 @@ sql.push(inserts(
      fssai_number = excluded.fssai_number`,
 ));
 
-const storeIds = new Set(d.storeDirectory.map((s) => s.id));
-sql.push(inserts(
-  'directory.dining_venues',
-  ['id', 'name', 'app', 'rating', 'cover_image', 'address', 'phone', 'hours', 'categories', 'latitude', 'longitude'],
-  d.restaurantVenues.filter((v) => !storeIds.has(v.id)).map((v) => [
-    q(v.id), q(v.name), APP('FOOD'), 'null', q(''), 'null', 'null', 'null', `ARRAY[]::text[]`, n(v.latitude), n(v.longitude),
-  ]),
-  100,
-  'on conflict (id) do nothing',
-));
-
 // ---------------------------------------------------------------- menus
-// Per-venue dishes (data/food/menus.ts): `restaurantMenus` (dining rooms, keyed by name) + the
-// derived `storeMenus` (the 12 delivery kitchens, keyed by store name). venue_id is the resolved
-// vendor id (store or dining venue) — no FK, matching directory.vendors.
+// Per-restaurant dishes (data/food/menus.ts): `restaurantMenus` (the demo restaurants, keyed by name)
+// + the derived `storeMenus` (the 12 delivery kitchens, keyed by store name). venue_id is the
+// resolved vendor id — every one of them a `directory.stores` row (0206) — with no FK, matching the
+// deliberate `directory.menus.venue_id` contract (0013).
 const venueMenus = { ...(d.restaurantMenus ?? {}), ...(d.storeMenus ?? {}) };
 const menuRows = [];
 for (const [name, dishes] of Object.entries(venueMenus)) {
@@ -679,10 +685,10 @@ function assertLeanContract() {
       if (b.imageUrl && b.imageUrl.length > 512) violations.push(`${section.id} banner ${b.id}: imageUrl >512 chars`);
     }
   }
-  const venueIds = new Set((d.restaurantVenues ?? []).map((v) => v.id));
+  const restaurantIds = new Set((d.restaurantVenues ?? []).map((v) => v.id));
   // `mostRatedDining` is Home's *store* rail (joined against `directory.stores`); `mostRatedVenues`
-  // is Food's *dining-venue* rail (resolved client-side against `GET /venues`). Mixing the two id
-  // spaces in one section silently emptied the Home rail — assert each references the right table.
+  // is Food's demo restaurant catalogue. Since 0206 both resolve `directory.stores` (the demo
+  // restaurants are FOOD shops), so each section is asserted against the fixture it is curated from.
   for (const section of d.homeSdui) {
     if (section.id === 'mostRatedDining') {
       for (const id of section.storeIds ?? []) {
@@ -691,7 +697,7 @@ function assertLeanContract() {
     }
     if (section.id === 'mostRatedVenues') {
       for (const id of section.storeIds ?? []) {
-        if (!venueIds.has(id)) violations.push(`mostRatedVenues venue ${id} not a dining venue`);
+        if (!restaurantIds.has(id)) violations.push(`mostRatedVenues restaurant ${id} not a seeded restaurant`);
       }
     }
   }
@@ -773,4 +779,4 @@ writeFileSync(join(mongoDir, 'seed.js'), [
 
 cleanData();
 const mediaCount = manifest ? assetRowsFromManifest(manifest).length : 0;
-console.log(`seed written: ${d.catalogIndex.length} products, ${d.storeDirectory.length} stores, ${orders.length} orders, ${d.vendorReviewsTable.length} vendor reviews, ${(d.seedFavorites ?? []).length} favourites, ${menuRows.length} menu dishes, ${(d.BLOOD_DONORS ?? []).length} blood donors, ${(d.BLOOD_REQUESTS ?? []).length} blood requests, ${mediaCount} media assets${manifest ? '' : ' (no media_manifest.json yet)'}`);
+console.log(`seed written: ${d.catalogIndex.length} products, ${SEEDED_STORES.length} stores, ${orders.length} orders, ${d.vendorReviewsTable.length} vendor reviews, ${(d.seedFavorites ?? []).length} favourites, ${menuRows.length} menu dishes, ${(d.BLOOD_DONORS ?? []).length} blood donors, ${(d.BLOOD_REQUESTS ?? []).length} blood requests, ${mediaCount} media assets${manifest ? '' : ' (no media_manifest.json yet)'}`);

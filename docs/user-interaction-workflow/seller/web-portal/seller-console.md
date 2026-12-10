@@ -147,8 +147,9 @@ can see this shop and its items." / "Off — this shop is hidden from customers.
 the open–close window, which is enforced at order time (`CreateOrder` → `409 store_closed`). FOOD
 vendors additionally set **Instant delivery** and **Schedule / pre-order** availability (`0142`): a
 minimum-notice minutes field and optional HH:MM time slots. Saving calls `PUT /seller/stores/{id}`;
-the gateway validates the clock pair and mirrors the values to the matching `directory.dining_venues`
-row so the customer Food **Pre-order** filter sees the change immediately. The retired **Restock
+the gateway validates the clock pair and the values reach the customer Food feed from the same
+`directory.stores` row (the store→venue mirror was dropped with `directory.dining_venues` in `0206`),
+so the change is visible immediately. The retired **Restock
 defaults** and **Compliance defaults** blocks are removed (`0155`/`0156`).
 
 **Per-item selling windows (`0195`).** The product form (`/seller/products/new`,

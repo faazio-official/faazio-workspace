@@ -350,7 +350,7 @@ Feed order and paid/organic classification:
 | Fd2 | Today's Special rail | `FeaturedDishCarousel` | Organic offer | SDUI `foodSpecials.productIds`; `TODAYS_SPECIALS` fallback (fixture) |
 | Fd3 | What's on your mind? | `MindGridRail` | Organic category | Fixture-owned (not server-driven) |
 | Fd4 | Snacks & Beverages rail | `SnacksRail` | Organic offer | Fixture-owned (not server-driven) |
-| Fd5 | Restaurants grid | `RestaurantGrid` | Organic directory | Union of `gateway.fetchStores('FOOD')` (seller-owned FOOD stores, `is_live`-filtered) + `gateway.fetchVenues('FOOD')` (`directory.dining_venues`), both server-only; authoritative empty → honest empty state (never stale fixture) |
+| Fd5 | Restaurants grid | `RestaurantGrid` | Organic directory | `gateway.fetchStores('FOOD')` (FOOD `directory.stores`, `is_live`-filtered) — the only restaurant source since `0206` dropped `directory.dining_venues`; server-only, authoritative empty → honest empty state (never stale fixture) |
 | Fd6 | Restaurant-profile hero | ~~ad-server hero~~ | **REMOVED** | Was `STORE_TOP` scoped to the venue's `storeId`; deleted 2026-11-29 (`0152`) — the profile opens straight onto the info board |
 | Fd7 | Restaurant-profile offer slot | inline banner | Organic offer | live coupon `useBestCoupon('FOOD')` → tap opens cart; decorative `offerTag` fallback |
 

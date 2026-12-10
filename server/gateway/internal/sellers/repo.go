@@ -1338,60 +1338,11 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 			return Seller{}, false, err
 		}
 	}
-	// A FOOD shop's dining-venue row carries the same verdict (0205): the customer Food list and the
-	// venue profile read `directory.dining_venues`, never the store, so approving the account has to
-	// publish the venue with its shop and suspending it has to retire it. The row is created on the
-	// first approval when the shop has none yet; a cover the store carries replaces it, never blanks it.
-	if _, err := tx.Exec(ctx, sellerVenueGovernance, id); err != nil {
-		return Seller{}, false, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return Seller{}, false, err
 	}
 	return s, true, nil
 }
-
-// sellerVenueGovernance mirrors every FOOD shop of one seller into its dining-venue row (0205) inside
-// the status transaction. $1 is the seller id. The store is the authority for the verdict, the display
-// identity and the hours; the venue keeps its own cover when the store row carries none (the seller sets
-// a cover through the directory context, which resolves the media key to a URL).
-const sellerVenueGovernance = `
-insert into directory.dining_venues
-  (id, name, app, rating, cover_image, address, phone, hours, categories,
-   latitude, longitude, district_code, name_ta,
-   open_time, close_time,
-   instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-   is_live, approval_status)
-select s.id, s.name, s.app, s.rating, coalesce(s.cover_image, ''),
-       s.address, s.phone, s.hours, s.categories,
-       s.latitude, s.longitude, s.district_code, s.name_ta,
-       s.open_time, s.close_time,
-       s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
-       s.is_live, s.approval_status
-  from directory.stores s
- where s.seller_id = $1 and s.app = 'FOOD'::app_brand
-on conflict (id) do update set
-  name = excluded.name,
-  app = excluded.app,
-  rating = excluded.rating,
-  cover_image = case when excluded.cover_image <> '' then excluded.cover_image
-                     else directory.dining_venues.cover_image end,
-  address = excluded.address,
-  phone = excluded.phone,
-  hours = excluded.hours,
-  categories = excluded.categories,
-  latitude = excluded.latitude,
-  longitude = excluded.longitude,
-  district_code = excluded.district_code,
-  name_ta = excluded.name_ta,
-  open_time = excluded.open_time,
-  close_time = excluded.close_time,
-  instant_delivery = excluded.instant_delivery,
-  accepts_scheduled_orders = excluded.accepts_scheduled_orders,
-  schedule_lead_time_minutes = excluded.schedule_lead_time_minutes,
-  schedule_slots = excluded.schedule_slots,
-  is_live = excluded.is_live,
-  approval_status = excluded.approval_status`
 
 // StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category
 // binding it was submitted with, and/or the per-shop verdict.
@@ -1447,11 +1398,6 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 	}
 	if tag.RowsAffected() == 0 {
 		return Seller{}, false, nil
-	}
-	// The per-shop verdict publishes (or retires) the FOOD venue with its shop, exactly as the
-	// account-level verdict does (0205): the customer Food list reads the venue row, not the store.
-	if _, err := tx.Exec(ctx, sellerVenueGovernance, sellerID); err != nil {
-		return Seller{}, false, err
 	}
 	s, err := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, sellerID))
 	if err != nil {

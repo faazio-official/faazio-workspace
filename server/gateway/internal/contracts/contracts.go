@@ -350,36 +350,6 @@ type MenuDish struct {
 	InStock bool `json:"inStock"`
 }
 
-// Venue is a directory.dining_venues row (a pure dining room / food venue). Public list reads use
-// the PII-free projection; address/phone are only present on an authenticated read.
-type Venue struct {
-	ID             string `json:"id"`
-	App            App    `json:"app"`
-	Name           string `json:"name"`
-	ShowSellerName bool   `json:"showSellerName"`
-	ShowAddress    bool   `json:"showAddress"`
-	// Tamil display name (0108). Empty means "not translated" → the app falls back to English.
-	NameTA     string   `json:"nameTa,omitempty"`
-	Rating     *float64 `json:"rating,omitempty"`
-	CoverImage string   `json:"coverImage"`
-	Categories []string `json:"categories"`
-	Address    string   `json:"address,omitempty"` // PII — auth-scoped only
-	Phone      string   `json:"phone,omitempty"`   // PII
-	Hours      string   `json:"hours,omitempty"`
-	Latitude   *float64 `json:"latitude,omitempty"`
-	Longitude  *float64 `json:"longitude,omitempty"`
-	DistanceKm *float64 `json:"distanceKm,omitempty"`
-	// Advance-order availability (0142), mirrored from the owning store when one exists.
-	InstantDelivery         bool     `json:"instantDelivery"`
-	AcceptsScheduledOrders  bool     `json:"acceptsScheduledOrders"`
-	ScheduleLeadTimeMinutes int      `json:"scheduleLeadTimeMinutes"`
-	ScheduleSlots           []string `json:"scheduleSlots"`
-	// Active hours (0155), mirrored from the owning store. The app greys a closed venue's cards
-	// from these two IST clocks; empty means "always open".
-	OpenTime  string `json:"openTime"`
-	CloseTime string `json:"closeTime"`
-}
-
 // Review is one product review row, JSON shaped for ReviewRow.
 type Review struct {
 	ID        string `json:"id"`

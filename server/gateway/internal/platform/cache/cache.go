@@ -76,20 +76,6 @@ func Product(id string) string       { return fmt.Sprintf("faazio:v1:catalog:pro
 func Store(id string) string         { return fmt.Sprintf("faazio:v1:directory:store:%s", id) }
 func PickupPoints(key string) string { return fmt.Sprintf("faazio:v1:directory:pickup:%s", key) }
 func Menu(venueID string) string     { return fmt.Sprintf("faazio:v1:directory:menu:%s", venueID) }
-
-// Venues app + district ("all" when unscoped) — the list is district-scoped for shoppers.
-func Venues(key, district string) string {
-	if district == "" {
-		district = "all"
-	}
-	return fmt.Sprintf("faazio:v1:directory:venues:%s:%s", key, district)
-}
-func Venue(id string) string { return fmt.Sprintf("faazio:v1:directory:venue:%s", id) }
-
-// VenuePrefix is the namespace shared by Venue(id) and Venues(app, district): one write-around can drop
-// every cached venue projection after a Food shop's verdict, cover or profile changes (0205). The
-// namespace is small — one detail key per venue and one list key per app and district.
-func VenuePrefix() string { return "faazio:v1:directory:venue" }
 func Prescriptions(userID string) string {
 	return fmt.Sprintf("faazio:v1:pharma:prescriptions:%s", userID)
 }

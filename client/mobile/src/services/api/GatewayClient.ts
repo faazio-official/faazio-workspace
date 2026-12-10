@@ -475,35 +475,6 @@ export interface DishAddon {
   isVeg: boolean;
 }
 
-/** One restaurant venue (directory.dining_venues) as served by `GET /venues`. */
-export interface Venue {
-  id: string;
-  app: string;
-  name: string;
-  /** Tamil display name (server translation, 0108). Empty → fall back to `name`. */
-  nameTa?: string;
-  rating?: number;
-  coverImage: string;
-  categories: string[];
-  /** Public venue coordinates (nearby ordering). */
-  latitude?: number;
-  longitude?: number;
-  distanceKm?: number;
-  /** PII — only present on an authenticated read. */
-  address?: string;
-  /** PII — only present on an authenticated read. */
-  phone?: string;
-  hours?: string;
-  /** Active hours (0155), `HH:MM` in IST; drives the closed/greyscale card state. */
-  openTime?: string;
-  closeTime?: string;
-  /** Advance-order availability (0142), mirrored from the owning store when one exists. */
-  instantDelivery?: boolean;
-  acceptsScheduledOrders?: boolean;
-  scheduleLeadTimeMinutes?: number;
-  scheduleSlots?: string[];
-}
-
 /**
  * One rendered Home row as served by `GET /sdui/home`: the SDUI section plus its joined products
  * (and stores, for store rails). Shared by the feed hook and the splash warm cache.
@@ -1634,29 +1605,6 @@ export class GatewayClient {
     );
   }
 
-  /** Restaurant venues from `directory.dining_venues` (server-only; throws offline). */
-  async getVenues(app?: string): Promise<Venue[]> {
-    return this.serverOnly(() =>
-      this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`, {
-        headers: this.districtHeader(),
-      }),
-    );
-  }
-
-  /**
-   * Server-only venue list (no fixture fallback) so the caller can distinguish an authoritative
-   * empty result (all delisted / state-filtered) from offline. Throws `GatewayOfflineError` when
-   * remote is disabled and rethrows any HTTP error; the screen renders an honest empty state.
-   */
-  async fetchVenues(app?: string): Promise<Venue[]> {
-    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    const venues = await this.http<Venue[]>(`/venues${app ? `?app=${app}` : ''}`, {
-      headers: this.districtHeader(),
-    });
-    registerStoreHours(venues);
-    return venues;
-  }
-
   /**
    * Server-only category tree reads. The superadmin-owned `taxonomy.categories` is the single source
    * of truth — categories are **never** mocked. `app`/`parentId` narrow the list; `fetchCategoryRail`
@@ -1686,13 +1634,6 @@ export class GatewayClient {
   async fetchRailLayout(app: CategoryApp): Promise<RailLayout> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<RailLayout>(`/categories/rail-layout${queryString({ app })}`);
-  }
-
-  /** One restaurant venue by id (server-only single read; throws offline). */
-  async getVenue(id: string): Promise<Venue | undefined> {
-    return this.serverOnly(
-      () => this.http<Venue>(`/venues/${encodeURIComponent(id)}`),
-    );
   }
 
   /** Live stock for a product. Strict — availability/price must not be faked offline. */
@@ -2086,21 +2027,23 @@ export class GatewayClient {
   }
 
   /**
-   * A venue's dishes (durable `directory.menus`), server-only. Kept as an alias of `fetchMenu` for
-   * callers that do not need provenance; both throw offline instead of substituting a fixture.
+   * A Food restaurant's dishes (durable `directory.menus`, keyed by the store id), server-only. Kept
+   * as an alias of `fetchMenu` for callers that do not need provenance; both throw offline instead
+   * of substituting a fixture.
    */
   async getMenu(venueId: string): Promise<MenuDish[]> {
     return this.fetchMenu(venueId);
   }
 
   /**
-   * Server-only venue menu (no fixture fallback) so the caller can distinguish an authoritative
+   * Server-only restaurant menu (no fixture fallback) so the caller can distinguish an authoritative
    * empty (the seller delisted every dish) from offline. Throws `GatewayOfflineError` when remote is
    * disabled and rethrows any HTTP error; the screen renders an honest empty state on failure.
+   * `venueId` is a `directory.stores` id — every Food restaurant is a FOOD store (0206).
    */
   async fetchMenu(venueId: string): Promise<MenuDish[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<MenuDish[]>(`/venues/${encodeURIComponent(venueId)}/menu`);
+    return this.http<MenuDish[]>(`/stores/${encodeURIComponent(venueId)}/menu`);
   }
 
   /**

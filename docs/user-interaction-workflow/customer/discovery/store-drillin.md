@@ -10,8 +10,9 @@
 1. Home launches `SubApp` (`FA_MART`/`PHARMA`) or `FoodApp` (`FoodStack`).
 2. The surface loads its feed:
    - Mart: `getMartFeed` (`GET /sdui/mart`) + `getStores('MART')` + `getStoresNearby`.
-   - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` + `fetchVenues('FOOD')` — the
-     restaurant grid is the union of seller-owned FOOD stores and dining venues. The `FOOD_HERO` ad
+   - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` — the
+     restaurant grid is the district's FOOD stores (the `/venues` leg went with
+     `directory.dining_venues`, `0206`). The `FOOD_HERO` ad
    banner renders directly below the search-only `FoodHeader` (paid fill only — no house fallback
    when empty), then the centred **All / Veg / Non-Veg** pills row (`FoodDietBar`, with the green/red
    veg marks — moved out of the header on 2026-12-01), followed by the FOOD taxonomy root rail
@@ -115,11 +116,10 @@
   band; no `STORE_TOP` read happens, and `0153` removed `GET /ads/hero` entirely. Historical
   `ads.campaigns` rows keep `status = 'REJECTED'`; the columns (`category`, `store_id`, `sort_order`)
   are dead — `db-schema.md` §12.14a.
-- `gateway.fetchStores('FOOD')` → `GET /stores?app=FOOD` → `directory.stores` (seller-owned FOOD
-  delivery kitchens, `is_live`-filtered) — the Food grid's store half.
-- `gateway.fetchVenues(app?)` / `fetchMenu(venueId)` → `GET /venues`, `/venues/{id}/menu` →
-  `directory.dining_venues` / `directory.menus`. The Food grid unions both lists; a `store-f*`
-  profile resolves its menu through the same `/venues/{id}/menu` (`directory.menus.venue_id`).
+- `gateway.fetchStores('FOOD')` → `GET /stores?app=FOOD` → `directory.stores` (FOOD shops,
+  `is_live`-filtered) — the Food grid's only vendor source (`0206` dropped the venue table).
+- `gateway.fetchMenu(storeId)` → `GET /stores/{id}/menu` (`/venues/{id}/menu` is kept as an alias) →
+  `directory.menus`, keyed by the store id in `venue_id`.
 - Food home banner: `gateway.getSduiLayout('food','home',district)` → `GET /sdui/layout` →
   `admins.sdui_layout_versions` (`HERO_PROMO_BANNER`); no renderable hero renders nothing
   (`foodHero.banners` is no longer read).

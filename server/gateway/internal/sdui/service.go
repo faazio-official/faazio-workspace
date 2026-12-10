@@ -119,10 +119,10 @@ func (s *Service) layoutSections(ctx context.Context, vertical, district string)
 }
 
 // foodSectionIDs is the Food feed's allowlist: the house hero banners, the curated "Today's
-// Special" dish order, and the curated dining-venue rail (`mostRatedVenues`, `directory.dining_venues`
-// ids — distinct from Home's store-based `mostRatedDining`), served on their own endpoint
-// (`GET /sdui/food`) so Food gets independent curation and an independent payload/ETag from Home
-// and Mart.
+// Special" dish order, and the "Top Rated Restaurants" store rail (`mostRatedVenues`, ranked from
+// `directory.stores` with `app = 'FOOD'` — the single restaurant source since 0206, distinct from
+// Home's cross-app `mostRatedDining`), served on their own endpoint (`GET /sdui/food`) so Food gets
+// independent curation and an independent payload/ETag from Home and Mart.
 var foodSectionIDs = map[string]struct{}{
 	"foodHero":        {},
 	"foodSpecials":    {},
