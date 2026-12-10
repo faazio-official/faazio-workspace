@@ -1336,7 +1336,11 @@ menu belongs to a *vendor* id that resolves to either `directory.stores` (food s
 `directory.dining_venues` — the `directory.vendors` union. Public catalog data → anon read, cached
 `faazio:v1:directory:menu:{venueId}` 24 h; venue PII (address/phone) is redacted by the gateway.
 The restaurant-venue **list** is served by `GET /venues?app=` (PII-free projection of
-`directory.dining_venues`), cached `faazio:v1:directory:venues:{app}` 24 h.
+`directory.dining_venues`), cached `faazio:v1:directory:venues:{app}` 24 h. Since `0205` the row is a
+governed mirror of the FOOD `directory.stores` row that shares its id (no `seller_id` of its own), so a
+pure dining venue can be browsed and its menu ordered into a cart but is rejected at checkout with
+`no vendor store`; the full `Venue` vs `Food Store` field diff, the customer journey and the
+consolidation recommendation are in `DINING_VENUES_FORENSIC_TRACE.md` (root).
 
 ### 12.5 `pharma.prescriptions` — source `features/pharma/prescription` (migration `0009`)
 

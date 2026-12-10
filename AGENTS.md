@@ -15,7 +15,7 @@ The microservices scaling target — Rust/Tantivy search, CockroachDB, DynamoDB,
 ## Repo map
 ```
 faazio-workspace/
-├── (root)          Repo root — docs + project docs only (AGENTS.md, ARCHITECTURE.md, LICENSE, PAGE_CATALOG.md, PENDING_WORK.md, README.md, SELLER_WORKFLOWS.md).
+├── (root)          Repo root — docs + project docs only (AGENTS.md, ARCHITECTURE.md, DINING_VENUES_FORENSIC_TRACE.md, LICENSE, PAGE_CATALOG.md, PENDING_WORK.md, README.md, SELLER_WORKFLOWS.md).
 ├── client/mobile/  Bare React Native SuperApp (committed android/ + ios/) — ALL active work lives here.
 ├── client/web/     Partner Portal — Next.js App Router console (`platform/`, shipping) + the Vite/TanStack reference (`vite-reference/`, read-only diff baseline) + the marketing landing page (`landingpage/`, TanStack Start + Nitro, deployed on Vercel — see its README.md). See docs/architecture/web-portal.md.
 ├── server/         Production Go Chi modular monolith `gateway/` + Supabase migrations/seed (active) + documented scaling-stage microservices (see docs/architecture/mvp-backend.md, monolith-breakdown.md).
@@ -192,7 +192,8 @@ a native prebuild/generator and never commit generated `src/lib/config.ts`.
 Shipped (`client/mobile/src/features/`): `onboarding`, `auth`, `home`, `ecommerce`
 (mart — incl. former grocery catalog), `food`, `cart`, `profile`, `pharma`, `catalog`, `search`, `product`,
 `favourites`, `rewards`, `sub-app`, `delivery-partner`, `seller-onboarding`, `seller-partner`.
-Dinner-booking was removed (mobile, portal and gateway).
+Dinner-booking was removed (mobile, portal and gateway); `directory.dining_venues` is restaurant
+identity only and is not a revisit vector — see `DINING_VENUES_FORENSIC_TRACE.md`.
 
 Remaining/backlog work is tracked in `client/mobile/PENDING_WORK.md` (e.g. server-backed flows and
 de-duplicating inline fixture data). `GatewayClient` wiring is
