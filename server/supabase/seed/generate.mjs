@@ -109,12 +109,30 @@ const ownerForStore = (id) =>
 // store fixture, but they are the vendor ids the Food menus and the SDUI rails point at. Since 0206
 // dropped `directory.dining_venues`, `directory.stores` is the single restaurant source: each one is
 // seeded as its own live, approved FOOD shop (below), not into a second table.
+//
+// `directory.stores` declares `rating`/`reviews_count`/`delivery_time`/`distance`/`cover_image`/
+// `emoji`/`desc_text` NOT NULL (0001), so a restaurant row states them instead of inheriting the old
+// venue row's nulls: the demo rating below ranks the Food grid, and the empty strings leave the card's
+// image/ETA on the app's bundled fallback.
+const RESTAURANT_RATING = {
+  'tr-1': 4.6, 'tr-2': 4.8, 'tr-3': 4.4, 'tr-4': 4.7, 'tr-5': 4.5, 'tr-6': 4.3,
+  'dn-1': 4.6, 'dn-2': 4.5, 'dn-3': 4.2, 'dn-4': 4.4, 'dn-5': 4.3, 'dn-6': 4.7,
+  'dn-7': 4.8, 'dn-8': 4.5, 'dn-9': 4.6, 'dn-10': 4.4, 'dn-11': 4.9, 'dn-12': 4.8,
+};
 const RESTAURANT_STORES = d.restaurantVenues
   .filter((v) => !d.storeDirectory.some((s) => s.id === v.id))
   .map((v) => ({
     id: v.id,
     app: 'FOOD',
     name: v.name,
+    categories: [],
+    rating: RESTAURANT_RATING[v.id] ?? 4.5,
+    reviewsCount: 0,
+    deliveryTime: '',
+    distance: '',
+    coverImage: '',
+    emoji: '',
+    desc: '',
     latitude: v.latitude,
     longitude: v.longitude,
   }));
