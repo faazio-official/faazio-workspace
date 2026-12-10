@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AdminAlertBell } from "@/components/admin/AdminAlertBell";
+import { DesktopAlertsToggle } from "@/components/admin/DesktopAlertsToggle";
 import {
   ArrowLeft,
   Bell,
@@ -222,6 +223,7 @@ export function AdminShell({
               </Button>
             </div>
             <div className="ml-auto flex items-center gap-1">
+              <DesktopAlertsToggle />
               <ThemeMenu />
               <Button
                 variant="ghost"

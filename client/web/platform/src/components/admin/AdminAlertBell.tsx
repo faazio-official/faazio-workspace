@@ -2,13 +2,15 @@
 // Super Admin / district admin stale-order bell. Polls `GET /admin/alerts` (30 s) — the same rows
 // admins.order_alerts holds, written by the gateway scanner — and rings until they are acknowledged:
 // one browser notification per new alert, plus a looping chime that only starts after a user
-// gesture, because browsers block audio until then.
+// gesture, because browsers block audio until then. Nothing here asks for notification permission:
+// the console header's "Enable desktop alerts" button is the only place that prompts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BellRing, Check } from "lucide-react";
 import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import { useLiveJson } from "@/lib/api/live";
+import { showDesktopAlert } from "@/lib/notifications/desktopAlerts";
 
 export type OrderAlert = {
   alertId: string;
@@ -78,17 +80,17 @@ export function AdminAlertBell() {
     };
   }, [alerts.length, chime]);
 
-  // One browser notification per alert we have not announced yet.
+  // One browser notification per alert we have not announced yet. Nothing is asked for here: the
+  // header's "Enable desktop alerts" button owns the permission prompt, so merely opening a console
+  // never trips Chrome's quieter notification UI. An alert stays unannounced until then.
   useEffect(() => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    if (Notification.permission === "default") void Notification.requestPermission();
-    if (Notification.permission !== "granted") return;
     for (const alert of alerts) {
       if (seen.current.has(alert.alertId)) continue;
-      seen.current.add(alert.alertId);
-      new Notification(TITLES[alert.kind] ?? "Order needs attention", {
-        body: alert.detail || alert.customerOrderId,
-      });
+      const shown = showDesktopAlert(
+        TITLES[alert.kind] ?? "Order needs attention",
+        alert.detail || alert.customerOrderId,
+      );
+      if (shown) seen.current.add(alert.alertId);
     }
   }, [alerts]);
 
