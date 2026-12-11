@@ -560,8 +560,18 @@ func TestFoodStoreActivationRequiresFssai(t *testing.T) {
 		t.Fatalf("approving a Food shop without an FSSAI must hit the check: ok=%v err=%v", ok, err)
 	}
 
-	if _, err := pool.Exec(ctx, `update directory.stores set fssai_number = '12345678901234' where id = $1`, storeID); err != nil {
-		t.Fatalf("set fssai: %v", err)
+	// The admin corrects the licence on the same per-shop write the console uses, and the verdict
+	// stays as it was because it was not sent.
+	if _, ok, err := repo.UpdateStoreApplication(ctx, s.SellerID, storeID, StoreApplicationUpdate{
+		FSSAINumber: "12345678901234", FSSAIFileKey: "kyc/fssai.pdf", FSSAIAssetID: "asset-fssai",
+	}); err != nil || !ok {
+		t.Fatalf("admin licence write: ok=%v err=%v", ok, err)
+	}
+	var number, key string
+	if err := pool.QueryRow(ctx,
+		`select fssai_number, coalesce(fssai_cert_key,'') from directory.stores where id = $1`, storeID).
+		Scan(&number, &key); err != nil || number != "12345678901234" || key != "kyc/fssai.pdf" {
+		t.Fatalf("the licence was not stored: number=%q key=%q err=%v", number, key, err)
 	}
 	if _, ok, err := repo.SetStatus(ctx, s.SellerID, "ACTIVE", "", "admin-test"); err != nil || !ok {
 		t.Fatalf("activation with a valid FSSAI: ok=%v err=%v", ok, err)

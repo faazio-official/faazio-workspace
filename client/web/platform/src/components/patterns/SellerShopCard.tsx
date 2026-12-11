@@ -8,6 +8,7 @@ import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
 import { SectorPill } from "@/components/patterns/Pills";
 import { fetchPrivateDocumentUrl } from "@/lib/api";
+import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { cn } from "@/lib/utils";
 import type { SellerVendorRecord } from "@/data/types";
 
@@ -51,6 +52,7 @@ export function SellerShopCard({
   pendingPhotoRequest = false,
   onRequestLicence,
   onRequestPhotos,
+  onSaveLicence,
 }: {
   vendor: SellerVendorRecord;
   busy: boolean;
@@ -60,11 +62,34 @@ export function SellerShopCard({
   pendingPhotoRequest?: boolean | undefined;
   onRequestLicence?: (() => Promise<void>) | undefined;
   onRequestPhotos?: (() => Promise<void>) | undefined;
+  /** 0207: correct the shop's FSSAI number + certificate (an admin acts for the seller here). */
+  onSaveLicence?:
+    | ((licence: { number: string; fileKey: string; assetId: string }) => Promise<void>)
+    | undefined;
 }) {
   const [fee, setFee] = useState(String(vendor.platformFeePct));
   const [openingLicence, setOpeningLicence] = useState(false);
   const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
   useEffect(() => setFee(String(vendor.platformFeePct)), [vendor.platformFeePct]);
+
+  // 0207: the FSSAI number and its certificate are edited here like any other field — the draft is
+  // local, and Save sends the pair so the gateway can refuse a number without its document.
+  const [licenceNumber, setLicenceNumber] = useState(vendor.fssaiNumber ?? "");
+  const [licenceKey, setLicenceKey] = useState(vendor.fssaiCertKey ?? "");
+  const [licenceAsset, setLicenceAsset] = useState(vendor.fssaiCertAssetId ?? "");
+  const [uploadingLicence, setUploadingLicence] = useState(false);
+  useEffect(() => {
+    setLicenceNumber(vendor.fssaiNumber ?? "");
+    setLicenceKey(vendor.fssaiCertKey ?? "");
+    setLicenceAsset(vendor.fssaiCertAssetId ?? "");
+  }, [vendor.fssaiNumber, vendor.fssaiCertKey, vendor.fssaiCertAssetId]);
+
+  const canEditLicence = Boolean(onSaveLicence) && vendor.app === "FOOD";
+  const licenceNumberOK = /^[0-9]{14}$/.test(licenceNumber.trim());
+  const licenceDirty =
+    licenceNumber.trim() !== (vendor.fssaiNumber ?? "") || licenceKey !== (vendor.fssaiCertKey ?? "");
+  const licenceSaveable =
+    canEditLicence && licenceDirty && licenceNumberOK && licenceKey !== "" && !busy && !uploadingLicence;
 
   const floor = vendor.app === "FOOD" ? 5 : 1;
   const hasPin = typeof vendor.latitude === "number" && typeof vendor.longitude === "number";
@@ -97,6 +122,40 @@ export function SellerShopCard({
       toast.error("Could not open this licence");
     } finally {
       setOpeningLicence(false);
+    }
+  };
+
+  // 0207: the number and its certificate are saved as one pair — the gateway refuses a number
+  // without its document, and a Food shop on an invalid number cannot be left live.
+  const saveLicence = async () => {
+    if (!onSaveLicence) return;
+    try {
+      await onSaveLicence({
+        number: licenceNumber.trim(),
+        fileKey: licenceKey,
+        assetId: licenceAsset,
+      });
+      toast.success("FSSAI licence saved");
+    } catch (err) {
+      toast.error("Could not save the licence", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const uploadLicence = async (file: File) => {
+    setUploadingLicence(true);
+    try {
+      const uploaded = await uploadPrivateDocument(file);
+      setLicenceKey(uploaded.key);
+      setLicenceAsset(uploaded.assetId);
+      toast.success("Certificate uploaded — Save the licence to apply it");
+    } catch (err) {
+      toast.error("Could not upload the certificate", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUploadingLicence(false);
     }
   };
 
@@ -185,18 +244,37 @@ export function SellerShopCard({
         <div className="min-w-0 sm:col-span-2">
           <dt className="text-[12px] text-muted-foreground">{licence.label}</dt>
           <dd className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] leading-5">
-            <span className="num">
-              {licence.number ? (
-                licence.number
-              ) : vendor.app === "FOOD" ? (
-                // 0207: a Food shop is gated on this number, so say it is missing instead of
-                // reading as an optional detail the seller simply skipped.
-                <span className="text-destructive">Missing — required</span>
-              ) : (
-                <span className="text-muted-foreground">Number not provided</span>
-              )}
-            </span>
-            {vendor.app === "FOOD" &&
+            {canEditLicence ? (
+              <Input
+                className="num h-9 w-44"
+                value={licenceNumber}
+                inputMode="numeric"
+                placeholder="14-digit FSSAI number"
+                aria-label={`FSSAI number for ${vendor.name}`}
+                onChange={(e) =>
+                  setLicenceNumber(e.target.value.replace(/\D/g, "").slice(0, 14))
+                }
+              />
+            ) : (
+              <span className="num">
+                {licence.number ? (
+                  licence.number
+                ) : vendor.app === "FOOD" ? (
+                  // 0207: a Food shop is gated on this number, so say it is missing instead of
+                  // reading as an optional detail the seller simply skipped.
+                  <span className="text-destructive">Missing — required</span>
+                ) : (
+                  <span className="text-muted-foreground">Number not provided</span>
+                )}
+              </span>
+            )}
+            {canEditLicence && licenceNumber.trim() !== "" && !licenceNumberOK ? (
+              <span className="text-[12px] text-destructive">
+                The FSSAI number is 14 digits, digits only
+              </span>
+            ) : null}
+            {!canEditLicence &&
+            vendor.app === "FOOD" &&
             licence.number !== "" &&
             !/^[0-9]{14}$/.test(licence.number) ? (
               <span className="text-[12px] text-destructive">
@@ -215,6 +293,36 @@ export function SellerShopCard({
             ) : (
               <span className="text-[12px] text-destructive">No certificate file uploaded</span>
             )}
+            {canEditLicence ? (
+              <>
+                <label className="cursor-pointer text-[12px] font-medium text-primary hover:underline">
+                  {licenceKey ? "Replace certificate" : "Upload certificate"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadLicence(file);
+                    }}
+                  />
+                </label>
+                <Button
+                  size="sm"
+                  disabled={!licenceSaveable}
+                  title={
+                    licenceKey === ""
+                      ? "Upload the FSSAI certificate with the number"
+                      : !licenceNumberOK
+                        ? "The FSSAI number is 14 digits"
+                        : undefined
+                  }
+                  onClick={() => void saveLicence()}
+                >
+                  {uploadingLicence ? "Uploading…" : "Save licence"}
+                </Button>
+              </>
+            ) : null}
             {onRequestLicence && !isInquiry ? (
               <Button
                 size="sm"

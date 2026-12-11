@@ -15,6 +15,7 @@ export function SellerShopList({
   isInquiry,
   onRequestDoc,
   onSaveFee,
+  onSaveLicence,
 }: {
   vendors: SellerVendorRecord[];
   requests: SellerDocumentRequest[];
@@ -22,6 +23,13 @@ export function SellerShopList({
   isInquiry: boolean;
   onRequestDoc: (docType: KycDocument["docType"], storeId?: string) => Promise<void>;
   onSaveFee: (storeId: string, pct: number) => Promise<void>;
+  /** 0207: correct a shop's FSSAI number + certificate (an admin acts for the seller here). */
+  onSaveLicence?:
+    | ((
+        storeId: string,
+        licence: { number: string; fileKey: string; assetId: string },
+      ) => Promise<void>)
+    | undefined;
 }) {
   if (vendors.length === 0) {
     return <p className="text-[13px] text-muted-foreground">No shop attached to this account yet.</p>;
@@ -49,6 +57,9 @@ export function SellerShopList({
             onRequestLicence={() => onRequestDoc(licenceDocType(vendor.app), vendor.storeId)}
             onRequestPhotos={() => onRequestDoc("SHOP_PHOTO", vendor.storeId)}
             onSave={(pct) => onSaveFee(vendor.storeId, pct)}
+            onSaveLicence={
+              onSaveLicence ? (licence) => onSaveLicence(vendor.storeId, licence) : undefined
+            }
           />
         );
       })}

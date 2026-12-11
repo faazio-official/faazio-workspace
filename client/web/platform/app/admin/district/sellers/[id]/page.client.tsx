@@ -40,6 +40,7 @@ import {
   updateSeller,
   upsertBankAccount,
   updateVendorPlatformFee,
+  updateSellerStoreApplication,
   verifySellerDocument,
   verifySellerKyc,
 } from "@/lib/api";
@@ -352,6 +353,21 @@ function SellerReview() {
             setBusy(false);
           }
         }}
+        // 0207: the FSSAI number and its certificate are corrected here like any other field; the
+        // gateway pairs them and the card shows the refusal when a live shop cannot keep the number.
+        onSaveLicence={async (storeId, licence) => {
+          setBusy(true);
+          try {
+            await updateSellerStoreApplication(seller.sellerId, storeId, {
+              fssaiNumber: licence.number,
+              fssaiFileKey: licence.fileKey,
+              fssaiAssetId: licence.assetId,
+            });
+            await loadDetail();
+          } finally {
+            setBusy(false);
+          }
+        }}
       />
 
       <OwnerPanLicenceForm
@@ -458,6 +474,7 @@ function BusinessAccountForm({
   busy,
   onSave,
   onSaveFee,
+  onSaveLicence,
   isInquiry,
   onRequestDoc,
 }: {
@@ -466,6 +483,11 @@ function BusinessAccountForm({
   busy: boolean;
   onSave: (patch: SellerProfilePatch) => Promise<void>;
   onSaveFee: (storeId: string, pct: number) => Promise<void>;
+  /** 0207: correct the shop's FSSAI number + certificate (an admin acts for the seller here). */
+  onSaveLicence: (
+    storeId: string,
+    licence: { number: string; fileKey: string; assetId: string },
+  ) => Promise<void>;
   isInquiry: boolean;
   onRequestDoc: (docType: KycDocument["docType"], storeId?: string) => Promise<void>;
 }) {
@@ -581,6 +603,7 @@ function BusinessAccountForm({
           isInquiry={isInquiry}
           onRequestDoc={onRequestDoc}
           onSaveFee={onSaveFee}
+          onSaveLicence={onSaveLicence}
         />
       </div>
     </SectionCard>

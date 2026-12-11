@@ -44,6 +44,7 @@ import {
   fetchSellerDetail,
   requestSellerDocument,
   updateStoreCustomerVisibility,
+  updateSellerStoreApplication,
   updateVendorPlatformFee,
   verifySellerDocument,
   type SellerDevices,
@@ -199,6 +200,22 @@ export default function SellerLedgerPage() {
           description: err instanceof Error ? err.message : undefined,
         });
       }
+    },
+    [id, loadDetail, refresh],
+  );
+
+  // 0207: an admin corrects a shop's FSSAI licence like any other field. The gateway pairs the
+  // number with its certificate and refuses a write that would leave a live Food shop invalid, so the
+  // error is passed back to the card that raised it.
+  const saveShopLicence = useCallback(
+    async (storeId: string, licence: { number: string; fileKey: string; assetId: string }) => {
+      await updateSellerStoreApplication(id, storeId, {
+        fssaiNumber: licence.number,
+        fssaiFileKey: licence.fileKey,
+        fssaiAssetId: licence.assetId,
+      });
+      refresh();
+      void loadDetail();
     },
     [id, loadDetail, refresh],
   );
@@ -368,6 +385,7 @@ export default function SellerLedgerPage() {
               isInquiry={detail.status === "INQUIRY"}
               onRequestDoc={requestDoc}
               onSaveFee={saveShopFee}
+              onSaveLicence={saveShopLicence}
             />
             <div className="border-t border-border pt-4">
               <SellerDocumentsOnFile

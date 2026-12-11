@@ -18,6 +18,11 @@
    (Pharma) or shop registration certificate (Mart) plus a **View certificate** button that opens the
    private `fssaiCertAssetId`/`drugLicenseCertAssetId` via `GET /media/private/{assetId}`. A missing
    file is flagged inline instead of being silently absent.
+   The FOOD number is also **correctable by the admin** (`0207`): the shop card renders it as a
+   14-digit field plus **Upload certificate** and **Save licence**, written through
+   `PATCH /sellers/{id}/stores/{storeId}` — the gateway refuses a malformed number or a number
+   without its document (`400`), and the database check still refuses a write that would leave a live
+   Food shop on an invalid number (`409 fssai_required`).
 5. **Request a re-upload (not admin-side replace):** each KYC document row has a **Request** button
    (`POST /sellers/{id}/document-requests {docType}`) instead of the old **Replace**. Missing document
    types (GSTIN / PAN / BANK_PROOF / SHOP_LICENSE / PASSBOOK / FSSAI) are listed as **cards** under

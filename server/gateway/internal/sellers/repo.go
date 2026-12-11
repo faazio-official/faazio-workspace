@@ -1345,11 +1345,15 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 }
 
 // StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category
-// binding it was submitted with, and/or the per-shop verdict.
+// binding it was submitted with, and/or the per-shop verdict. The FOOD licence (0207) is corrected on
+// the same write — an empty field keeps the stored value, so a verdict-only adjustment never clears it.
 type StoreApplicationUpdate struct {
 	SellerCategoryID    *string
 	SellerSubCategoryID *string
 	ApprovalStatus      string
+	FSSAINumber         string
+	FSSAIFileKey        string
+	FSSAIAssetID        string
 }
 
 // StoreApp returns the app brand of one shop owned by sellerID, so an admin review validates the
@@ -1391,8 +1395,12 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 		       is_live = case when nullif($5,'') = 'ACTIVE' then true
 		                      when nullif($5,'') is not null then false
 		                      else is_live end,
+		       fssai_number = coalesce(nullif($6,''), fssai_number),
+		       fssai_cert_key = coalesce(nullif($7,''), fssai_cert_key),
+		       fssai_cert_asset_id = coalesce(nullif($8,''), fssai_cert_asset_id),
 		       updated_at = now()
-		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID, in.ApprovalStatus)
+		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID,
+		in.ApprovalStatus, in.FSSAINumber, in.FSSAIFileKey, in.FSSAIAssetID)
 	if err != nil {
 		return Seller{}, false, err
 	}
