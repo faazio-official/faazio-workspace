@@ -1,10 +1,11 @@
-import React, { memo, useCallback, useEffect, useRef } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import React, { memo, useCallback } from 'react';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { hs, vs } from '@/utils/responsive';
 import { useRailCardWidth } from '@/theme/cards';
 import type { MartDeal } from '../../types';
 import MartSectionHeader from './MartSectionHeader';
 import MartDealCard from './MartDealCard';
+import { useInlineAdTracking } from '@/hooks/useInlineAdTracking';
 import { localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 
@@ -22,6 +23,11 @@ interface DealsOfDayRailProps {
   onItemView?: (deal: MartDeal) => void;
 }
 
+/**
+ * Mart deals rail. The server can inject inline sponsored cards into the rows (0208); this rail
+ * reports an impression only when such a card actually scrolls into view, and a click on the tap or the
+ * quick-add with the token the row was served with.
+ */
 const DealsOfDayRail = memo(function DealsOfDayRail({
   deals,
   title = 'Deals of the Day',
@@ -35,17 +41,12 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
 }: DealsOfDayRailProps) {
   const language = useLanguageStore((s) => s.language);
   const cardWidth = useRailCardWidth();
-  const viewedRef = useRef(false);
-  useEffect(() => {
-    if (viewedRef.current || deals.length === 0) return;
-    viewedRef.current = true;
-    deals.forEach((deal) => onItemView?.(deal));
-  }, [deals, onItemView]);
+  const { onViewableItemsChanged, viewabilityConfig, reportClick } =
+    useInlineAdTracking<MartDeal>(onItemView);
 
   const renderCard = useCallback(
-    (item: MartDeal) => (
+    ({ item }: { item: MartDeal }) => (
       <MartDealCard
-        key={item.id}
         image={item.imageUrl}
         name={localizedName(item, language)}
         price={item.price}
@@ -54,26 +55,42 @@ const DealsOfDayRail = memo(function DealsOfDayRail({
         hasOptions={Boolean(item.hasVariants)}
         width={cardWidth}
         quantity={quantityOf?.(item.id) ?? 0}
-        onPress={() => onDealPress?.(item)}
-        onAdd={onAdd ? () => onAdd(item) : undefined}
+        isSponsored={item.isSponsored}
+        slotId={item.slotId}
+        impressionToken={item.impressionToken}
+        onPress={() => {
+          reportClick(item);
+          onDealPress?.(item);
+        }}
+        onAdd={
+          onAdd
+            ? () => {
+                reportClick(item);
+                onAdd(item);
+              }
+            : undefined
+        }
         onIncrement={onIncrement ? () => onIncrement(item.id) : undefined}
         onDecrement={onDecrement ? () => onDecrement(item.id) : undefined}
       />
     ),
-    [onDealPress, language, cardWidth, quantityOf, onAdd, onIncrement, onDecrement],
+    [onDealPress, language, cardWidth, quantityOf, onAdd, onIncrement, onDecrement, reportClick],
   );
 
   return (
     <View style={styles.wrap}>
       <MartSectionHeader title={title} onViewAll={onViewAll} />
-      <ScrollView
+      <FlatList
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
         testID="deals-of-day-rail"
-      >
-        {deals.map(renderCard)}
-      </ScrollView>
+        data={deals}
+        keyExtractor={(deal) => deal.id}
+        renderItem={renderCard}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+      />
     </View>
   );
 });

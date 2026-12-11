@@ -1,39 +1,34 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Check, ImageOff, Megaphone, Search, Wallet } from "lucide-react";
+import { Check, ImageOff, Megaphone, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { HubHeader } from "@/components/sellers/shells";
-import { Card, EmptyState, PrimaryButton, SectionTitle, TextField } from "@/components/sellers/kit";
-import {
-  AdPlacementPreview,
-  AD_PLACEMENTS,
-  type AdPlacement,
-  type AdPreviewProduct,
-} from "@/components/sellers/AdPlacementPreview";
-import { formatINR, formatNumber, formatPercent } from "@/lib/format";
-import { productImage } from "@/lib/media/productImages";
+import { Card, EmptyState, PrimaryButton, TextField } from "@/components/sellers/kit";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { createAdOrder, setAdOrderStatus, topupAdWallet, type AdOrder } from "@/lib/api";
-import { usePortalStore } from "@/lib/api/store";
-import {
-  useAdOrders,
-  useAdRateCard,
-  useAdWallet,
-  useCategoryTree,
-  useProducts,
-  useSellerScope,
-} from "@/lib/api/hooks";
+import { formatINR, formatNumber } from "@/lib/format";
+import { productImage } from "@/lib/media/productImages";
 import type { ProductRecord } from "@/data/types";
+import {
+  createAdOrder,
+  patchAdOrder,
+  setAdOrderStatus,
+  type AdCampaignInput,
+  type AdOrder,
+} from "@/lib/api";
+import { usePortalStore } from "@/lib/api/store";
+import { useAdOrders, useAdRateCard, useAdSummary, useProducts, useSellerScope } from "@/lib/api/hooks";
 
-const PACKS = [299, 999, 2499];
-const STEPS = ["Products", "Where & budget"] as const;
-
+/** Status pill copy: the engine's own four states plus the budget-exhausted one. */
 const STATUS_PILL: Record<string, string> = {
   ACTIVE: "bg-success-soft text-success",
+  SCHEDULED: "bg-info-soft text-info",
   PAUSED: "bg-warning-soft text-warning",
   EXHAUSTED: "bg-brand-soft text-brand",
   ENDED: "bg-muted text-muted-foreground",
 };
+
+const BUDGET_CHIPS = [500, 1000, 2500];
 
 function toPaisa(rupees: string): number {
   const n = Number(rupees);
@@ -41,456 +36,142 @@ function toPaisa(rupees: string): number {
   return Math.round(n * 100);
 }
 
-function ctr(order: AdOrder): string {
-  return order.views ? formatPercent((order.clicks / order.views) * 100, 2) : "—";
+/** "Now" for a running campaign, otherwise the authored window ("12 Dec – 18 Dec"). */
+function scheduleLabel(order: AdOrder): string {
+  const start = new Date(order.startsAt);
+  const end = order.endsAt ? new Date(order.endsAt) : null;
+  const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+  if (!end) return `Now · from ${day(start)}`;
+  return `${day(start)} – ${day(end)}`;
 }
 
 function SellerAds() {
-  const { sellerId, storeId, activeStore } = useSellerScope();
+  const { sellerId, activeStore } = useSellerScope();
   const session = usePortalStore((s) => s.session);
-  const [step, setStep] = useState(0);
-  // One placement is preselected (Home) so the seller makes one choice, not three.
-  const [placements, setPlacements] = useState<AdPlacement["id"][]>(["HOME_TOP"]);
-  const [picked, setPicked] = useState<Record<string, ProductRecord>>({});
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("ALL");
-  const [subcategory, setSubcategory] = useState("ALL");
-  const [budget, setBudget] = useState("999");
-  const [customTopup, setCustomTopup] = useState("299");
-  const [busy, setBusy] = useState(false);
-  // '' = every district; otherwise the seller's own district code (0165).
-  const [districtOnly, setDistrictOnly] = useState(false);
-  const sellerDistrict = session?.districtCode ?? "";
-  const districtCodes = districtOnly && sellerDistrict ? [sellerDistrict] : [];
+  const ordersRead = useAdOrders(sellerId);
+  const summaryRead = useAdSummary(sellerId);
+  const rates = useAdRateCard().data ?? [];
+  const products = useProducts({ sellerId, storeId: activeStore?.storeId ?? undefined });
+  const orders = useMemo(() => ordersRead.data ?? [], [ordersRead.data]);
 
   const sector = activeStore?.sector ?? "MART";
-  const products = useProducts({ sellerId, storeId: storeId || undefined });
-  const tree = useCategoryTree(sector);
-  const rates = useAdRateCard().data ?? [];
-  const walletRead = useAdWallet(sellerId);
-  const ordersRead = useAdOrders(sellerId);
-  const wallet = walletRead.data;
-  const orders = ordersRead.data ?? [];
-
-  const categoryById = useMemo(() => new Map(tree.map((c) => [c.id, c])), [tree]);
-  const pickedList = useMemo(() => Object.values(picked), [picked]);
-  const previewProduct: AdPreviewProduct | undefined = pickedList[0]
-    ? {
-        name: pickedList[0].name,
-        imageUrl: pickedList[0].imageUrl,
-        emoji: pickedList[0].emoji,
-        pricePaisa: pickedList[0].pricePaisa,
-      }
-    : undefined;
-
-  const rateFor = (placement: string): number => {
-    const exact = rates.find((r) => r.placement === placement && r.sector === sector && r.isActive);
-    const fallback = rates.find((r) => r.placement === placement && r.sector === "" && r.isActive);
-    return exact?.cpcPaisa ?? fallback?.cpcPaisa ?? 200;
+  const district = session?.districtCode ?? "";
+  const rateFor = (sectorId: string): number => {
+    const exact = rates.find((r) => r.placement === "SECTOR_RAIL" && r.sector === sectorId && r.isActive);
+    const any = rates.find((r) => r.placement === "SECTOR_RAIL" && r.sector === "" && r.isActive);
+    return exact?.cpcPaisa ?? any?.cpcPaisa ?? (sectorId === "MART" ? 200 : 400);
   };
-  const maxCPC = placements.reduce((m, p) => Math.max(m, rateFor(p)), 0);
-  const budgetPaisa = toPaisa(budget);
-  const estimatedClicks = maxCPC > 0 ? Math.floor(budgetPaisa / maxCPC) : 0;
-  const balancePaisa = wallet?.balancePaisa ?? 0;
-  const canCover = budgetPaisa > 0 && balancePaisa >= budgetPaisa;
+  const cpcPaisa = rateFor(sector);
 
-  const categoryOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of products) if (p.category) set.add(p.category);
-    return ["ALL", ...[...set].sort()];
-  }, [products]);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<AdOrder | null>(null);
+  const [tab, setTab] = useState<"current" | "upcoming">("current");
 
-  const subcategoryOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of products) {
-      const node = p.taxonomyCategoryId ? categoryById.get(p.taxonomyCategoryId) : undefined;
-      if (node?.name) set.add(node.name);
-    }
-    return ["ALL", ...[...set].sort()];
-  }, [products, categoryById]);
+  const current = orders.filter((o) => o.status === "ACTIVE" || o.status === "PAUSED" || o.status === "EXHAUSTED");
+  const upcoming = orders.filter((o) => o.status === "SCHEDULED");
+  const rows = tab === "current" ? current : upcoming;
 
-  const visibleProducts = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return products
-      .filter((p) => p.status === "ACTIVE")
-      .filter((p) => (category === "ALL" ? true : p.category === category))
-      .filter((p) => {
-        if (subcategory === "ALL") return true;
-        const node = p.taxonomyCategoryId ? categoryById.get(p.taxonomyCategoryId) : undefined;
-        return node?.name === subcategory;
-      })
-      .filter((p) => (q ? p.name.toLowerCase().includes(q) : true))
-      .slice(0, 60);
-  }, [products, query, category, subcategory, categoryById]);
+  const activeCount = orders.filter((o) => o.status === "ACTIVE").length;
+  const views = orders.reduce((t, o) => t + o.views, 0);
+  const clicks = orders.reduce((t, o) => t + o.clicks, 0);
+  const deducted = summaryRead.data?.spendPaisa ?? orders.reduce((t, o) => t + o.spentPaisa, 0);
 
-  const togglePlacement = (id: AdPlacement["id"]) =>
-    setPlacements((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const openCreate = () => {
+    setEditing(null);
+    setOpen(true);
+  };
+  const openEdit = (order: AdOrder) => {
+    setEditing(order);
+    setOpen(true);
+  };
 
-  const toggleProduct = (p: ProductRecord) =>
-    setPicked((cur) => {
-      const next = { ...cur };
-      if (next[p.productId]) delete next[p.productId];
-      else next[p.productId] = p;
-      return next;
-    });
-
-  const doTopup = async (amountRupees: number) => {
-    const amountPaisa = amountRupees * 100;
-    if (amountPaisa < 20000) {
-      toast.error("Minimum top-up is ₹200");
-      return;
-    }
-    setBusy(true);
+  const setStatus = async (order: AdOrder, status: string) => {
     try {
-      await topupAdWallet(amountPaisa);
-      await walletRead.refresh();
-      toast.success(`${formatINR(amountPaisa)} added to your ad wallet`);
+      await setAdOrderStatus(order.orderId, status);
+      await ordersRead.refresh();
+      toast.success(status === "ACTIVE" ? "Campaign continued" : `Campaign ${status.toLowerCase()}`);
     } catch {
-      toast.error("Couldn't add wallet credit");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const launch = async () => {
-    if (placements.length === 0) {
-      toast.error("Pick at least one placement");
-      return;
-    }
-    if (pickedList.length === 0) {
-      toast.error("Pick at least one product");
-      return;
-    }
-    if (budgetPaisa < 100) {
-      toast.error("Set a campaign budget");
-      return;
-    }
-    if (!canCover) {
-      toast.error("Top up the wallet to cover this budget");
-      return;
-    }
-    const items = pickedList.flatMap((p) =>
-      placements.map((placement) => ({ productId: p.productId, placement })),
-    );
-    setBusy(true);
-    try {
-      await createAdOrder(budgetPaisa, items, districtCodes);
-      await Promise.all([ordersRead.refresh(), walletRead.refresh()]);
-      toast.success("Campaign is live — views are free, you pay per click");
-      setStep(0);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Couldn't launch the campaign";
-      toast.error(message);
-    } finally {
-      setBusy(false);
+      toast.error("Couldn't update the campaign");
     }
   };
 
   return (
     <>
       <HubHeader />
-      <div className="space-y-4 px-4 pt-3 pb-10">
-        <Card className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft text-brand">
-              <Wallet className="h-4 w-4" />
-            </span>
-            <div>
-              <p className="text-[10px] text-muted-foreground">Ad wallet balance</p>
-              <p className="text-lg font-extrabold">{formatINR(balancePaisa)}</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-[10px] text-muted-foreground">Views</p>
-            <p className="text-xs font-bold text-success">₹0 · free</p>
-            <p className="text-[10px] text-muted-foreground">Clicks billed per CPC</p>
-          </div>
-        </Card>
-
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-border bg-muted/40 p-1">
-          {STEPS.map((label, i) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setStep(i)}
-              className={cn(
-                "rounded-xl px-2 py-2 text-[11px] font-semibold transition-colors",
-                step === i ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
-              )}
-            >
-              <span className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand text-[9px] text-white">
-                {i + 1}
-              </span>
-              {label}
-            </button>
+      <div className="space-y-3 px-4 pt-3 pb-10">
+        <div className="grid grid-cols-4 gap-2">
+          {[
+            { label: "Active", value: formatNumber(activeCount) },
+            { label: "Views", value: formatNumber(views) },
+            { label: "Clicks", value: formatNumber(clicks) },
+            { label: "Sales deducted", value: formatINR(deducted) },
+          ].map((kpi) => (
+            <Card key={kpi.label} className="px-2 py-2">
+              <p className="text-[10px] text-muted-foreground">{kpi.label}</p>
+              <p className="num text-sm font-extrabold">{kpi.value}</p>
+            </Card>
           ))}
         </div>
 
-        {step === 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-bold">
-                Pick products{" "}
-                <span className="text-muted-foreground">({pickedList.length} selected)</span>
-              </p>
+        <div className="flex items-center justify-between">
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
+            {(["current", "upcoming"] as const).map((key) => (
               <button
+                key={key}
                 type="button"
-                className="text-[11px] font-semibold text-info"
-                onClick={() => setStep(1)}
-                disabled={pickedList.length === 0}
+                onClick={() => setTab(key)}
+                className={cn(
+                  "rounded-lg px-3 py-1.5 text-[11px] font-semibold capitalize transition-colors",
+                  tab === key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                )}
               >
-                Next →
+                {key}
               </button>
-            </div>
+            ))}
+          </div>
+          <PrimaryButton onClick={openCreate}>
+            <span className="inline-flex items-center gap-1">
+              <Plus className="h-3.5 w-3.5" /> Create campaign
+            </span>
+          </PrimaryButton>
+        </div>
 
-            <div className="rounded-2xl border border-border bg-card p-3">
-              <div className="flex items-center gap-2 rounded-xl border border-border px-2.5 py-2">
-                <Search className="h-4 w-4 text-muted-foreground" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search your catalog"
-                  className="w-full bg-transparent text-sm outline-none"
-                />
-              </div>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Category
-                  <select
-                    value={category}
-                    onChange={(e) => {
-                      setCategory(e.target.value);
-                      setSubcategory("ALL");
-                    }}
-                    className="mt-1 w-full rounded-xl border border-border bg-card px-2.5 py-2 text-sm text-foreground"
-                  >
-                    {categoryOptions.map((c) => (
-                      <option key={c} value={c}>
-                        {c === "ALL" ? "All categories" : c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Subcategory
-                  <select
-                    value={subcategory}
-                    onChange={(e) => setSubcategory(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-border bg-card px-2.5 py-2 text-sm text-foreground"
-                  >
-                    {subcategoryOptions.map((c) => (
-                      <option key={c} value={c}>
-                        {c === "ALL" ? "All subcategories" : c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            {visibleProducts.length === 0 ? (
-              <EmptyState
-                icon={<Megaphone className="h-10 w-10" strokeWidth={1.2} />}
-                text="No active products match these filters"
-              />
-            ) : (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                {visibleProducts.map((p) => {
-                  const selected = Boolean(picked[p.productId]);
-                  const image = productImage(p);
-                  return (
-                    <button
-                      key={p.productId}
-                      type="button"
-                      onClick={() => toggleProduct(p)}
-                      className={cn(
-                        "rounded-2xl border bg-card p-2 text-left transition-colors",
-                        selected ? "border-brand ring-1 ring-brand/30" : "border-border",
-                      )}
-                    >
-                      <div className="relative flex h-20 items-center justify-center overflow-hidden rounded-xl bg-muted">
-                        {image ? (
-                          <img src={image} alt="" className="h-full w-full object-cover" />
-                        ) : p.emoji ? (
-                          <span className="text-2xl">{p.emoji}</span>
-                        ) : (
-                          <ImageOff className="h-5 w-5 text-muted-foreground" />
-                        )}
-                        {selected && (
-                          <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-brand text-white">
-                            <Check className="h-3.5 w-3.5" />
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1.5 line-clamp-2 text-[11px] font-semibold leading-tight">
-                        {p.name}
-                      </p>
-                      <p className="text-[11px] font-bold text-brand">{formatINR(p.pricePaisa)}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
-        {step === 1 && (
-          <section className="space-y-3">
-            <div>
-              <p className="px-1 pb-2 text-sm font-bold">Where it shows</p>
-              <div className="grid gap-3 lg:grid-cols-3">
-                {AD_PLACEMENTS.map((p) => (
-                  <AdPlacementPreview
-                    key={p.id}
-                    placement={p}
-                    selected={placements.includes(p.id)}
-                    product={previewProduct}
-                    onToggle={() => togglePlacement(p.id)}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <Card>
-              <p className="text-xs font-bold">Who sees it</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDistrictOnly(false)}
-                  className={cn(
-                    "rounded-xl border px-2 py-2 text-[11px] font-semibold",
-                    !districtOnly
-                      ? "border-brand bg-brand-soft text-brand"
-                      : "border-border bg-card",
-                  )}
-                >
-                  All districts
-                </button>
-                <button
-                  type="button"
-                  disabled={!sellerDistrict}
-                  onClick={() => setDistrictOnly(true)}
-                  className={cn(
-                    "rounded-xl border px-2 py-2 text-[11px] font-semibold",
-                    districtOnly && sellerDistrict
-                      ? "border-brand bg-brand-soft text-brand"
-                      : "border-border bg-card",
-                    !sellerDistrict && "opacity-50",
-                  )}
-                >
-                  {sellerDistrict ? `My district · ${sellerDistrict}` : "My district"}
-                </button>
-              </div>
-            </Card>
-
-            <Card>
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold">CPC</p>
-                <p className="text-[11px] text-muted-foreground">Views free · pay per click</p>
-              </div>
-              <div className="mt-2 space-y-1.5">
-                {placements.map((p) => {
-                  const label = AD_PLACEMENTS.find((x) => x.id === p)?.label ?? p;
-                  return (
-                    <div key={p} className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{label}</span>
-                      <span className="font-bold">{formatINR(rateFor(p))} / click</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-
-            <Card>
-              <p className="text-xs font-bold">Budget</p>
-              <TextField
-                label="Budget (₹)"
-                value={budget}
-                onChange={setBudget}
-                type="number"
-                placeholder="999"
-              />
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>≈ clicks</span>
-                <span className="font-bold text-foreground">{formatNumber(estimatedClicks)}</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>Wallet balance</span>
-                <span className={cn("font-bold", canCover ? "text-success" : "text-brand")}>
-                  {formatINR(balancePaisa)}
-                </span>
-              </div>
-            </Card>
-
-            <Card>
-              <p className="text-xs font-bold">Top up</p>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {PACKS.map((pack) => (
-                  <button
-                    key={pack}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void doTopup(pack)}
-                    className="rounded-xl border border-border bg-card px-2 py-2 text-sm font-bold hover:border-brand"
-                  >
-                    ₹{pack}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 flex items-end gap-2">
-                <div className="flex-1">
-                  <TextField
-                    label="Custom amount (₹)"
-                    value={customTopup}
-                    onChange={setCustomTopup}
-                    type="number"
-                  />
-                </div>
-                <PrimaryButton
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void doTopup(Number(customTopup))}
-                >
-                  Add
-                </PrimaryButton>
-              </div>
-              <p className="mt-2 text-[10px] text-muted-foreground">Minimum ₹200</p>
-            </Card>
-
-            <PrimaryButton
-              className="w-full"
-              disabled={busy || !canCover || pickedList.length === 0 || placements.length === 0}
-              onClick={() => void launch()}
-            >
-              {busy ? "Launching…" : "Launch campaign"}
-            </PrimaryButton>
-            {!canCover && budgetPaisa > 0 ? (
-              <p className="text-center text-[11px] text-brand">
-                Top up {formatINR(Math.max(0, budgetPaisa - balancePaisa))} more to cover this
-                budget.
-              </p>
-            ) : null}
-          </section>
-        )}
-
-        <SectionTitle>Active campaigns</SectionTitle>
-        {orders.length === 0 ? (
+        {rows.length === 0 ? (
           <EmptyState
-            icon={<Megaphone className="h-12 w-12" strokeWidth={1.2} />}
-            text="No campaigns yet — pick products, then set where and a budget"
+            icon={<Megaphone className="h-10 w-10" strokeWidth={1.2} />}
+            text={tab === "current" ? "No running campaigns" : "No scheduled campaigns"}
           />
         ) : (
-          <div className="space-y-3">
-            {orders.map((order) => (
-              <Card key={order.orderId}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
+          <div className="space-y-2">
+            {rows.map((order) => (
+              <Card key={order.orderId} className="p-3">
+                <div className="flex items-start gap-2">
+                  <div className="flex -space-x-2">
+                    {order.items.slice(0, 3).map((item) => {
+                      const image = productImage({ imageUrl: item.imageUrl } as ProductRecord);
+                      return (
+                        <span
+                          key={item.slotId}
+                          className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-card bg-muted"
+                        >
+                          {image ? (
+                            <img src={image} alt="" className="h-full w-full object-cover" />
+                          ) : item.emoji ? (
+                            <span className="text-sm">{item.emoji}</span>
+                          ) : (
+                            <ImageOff className="h-3.5 w-3.5 text-muted-foreground" />
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold">
-                      {order.items[0]?.name || "Campaign"}{" "}
-                      {order.items.length > 1 ? `+${order.items.length - 1}` : ""}
+                      {order.title || order.items[0]?.name || "Campaign"}
+                      {order.items.length > 1 ? ` +${order.items.length - 1}` : ""}
                     </p>
-                    <p className="num truncate text-[10px] text-muted-foreground">
-                      {order.orderId}
+                    <p className="truncate text-[10px] text-muted-foreground">
+                      {scheduleLabel(order)} · {order.districtCodes[0] ?? district ?? "—"}
                     </p>
                   </div>
                   <span
@@ -502,81 +183,278 @@ function SellerAds() {
                     {order.status}
                   </span>
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-center text-[10px] sm:grid-cols-5">
-                  <div>
-                    <p className="text-muted-foreground">Views (free)</p>
-                    <b>{formatNumber(order.views)}</b>
+
+                <div className="mt-2">
+                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-brand"
+                      style={{
+                        width: `${Math.min(100, order.budgetPaisa ? (order.spentPaisa / order.budgetPaisa) * 100 : 0)}%`,
+                      }}
+                    />
                   </div>
-                  <div>
-                    <p className="text-muted-foreground">Clicks</p>
-                    <b>{formatNumber(order.clicks)}</b>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">CTR</p>
-                    <b>{ctr(order)}</b>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Spent</p>
-                    <b>{formatINR(order.spentPaisa)}</b>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Revenue</p>
-                    <b className="text-success">{formatINR(order.revenuePaisa)}</b>
+                  <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                    <span className="num">
+                      {formatINR(order.spentPaisa)} / {formatINR(order.budgetPaisa)}
+                    </span>
+                    <span className="num">
+                      {formatNumber(order.views)} · {formatNumber(order.clicks)} ·{" "}
+                      {formatNumber(order.ordersAttributed)}
+                    </span>
                   </div>
                 </div>
-                <div className="mt-2 flex items-center justify-between text-[10px] text-muted-foreground">
-                  <span>
-                    Budget {formatINR(order.budgetPaisa)} ·{" "}
-                    {order.districtCodes?.length ? order.districtCodes.join(", ") : "All districts"}
-                  </span>
-                  <div className="flex gap-2">
-                    {order.status === "ACTIVE" ? (
-                      <button
-                        type="button"
-                        className="font-semibold text-warning"
-                        onClick={() =>
-                          void setAdOrderStatus(order.orderId, "PAUSED").then(() =>
-                            ordersRead.refresh(),
-                          )
-                        }
-                      >
-                        Pause
-                      </button>
-                    ) : null}
-                    {order.status === "PAUSED" ? (
-                      <button
-                        type="button"
-                        className="font-semibold text-success"
-                        onClick={() =>
-                          void setAdOrderStatus(order.orderId, "ACTIVE").then(() =>
-                            ordersRead.refresh(),
-                          )
-                        }
-                      >
-                        Resume
-                      </button>
-                    ) : null}
-                    {order.status !== "ENDED" ? (
-                      <button
-                        type="button"
-                        className="font-semibold text-brand"
-                        onClick={() =>
-                          void setAdOrderStatus(order.orderId, "ENDED").then(() =>
-                            ordersRead.refresh(),
-                          )
-                        }
-                      >
-                        End
-                      </button>
-                    ) : null}
-                  </div>
+
+                <div className="mt-2 flex items-center justify-end gap-3 text-[11px] font-semibold">
+                  {order.status === "ACTIVE" ? (
+                    <button type="button" className="text-warning" onClick={() => void setStatus(order, "PAUSED")}>
+                      Pause
+                    </button>
+                  ) : null}
+                  {order.status === "PAUSED" || order.status === "SCHEDULED" ? (
+                    <button type="button" className="text-success" onClick={() => void setStatus(order, "ACTIVE")}>
+                      Continue
+                    </button>
+                  ) : null}
+                  <button type="button" className="inline-flex items-center gap-1 text-info" onClick={() => openEdit(order)}>
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  {order.status !== "ENDED" ? (
+                    <button type="button" className="text-brand" onClick={() => void setStatus(order, "ENDED")}>
+                      End
+                    </button>
+                  ) : null}
                 </div>
               </Card>
             ))}
           </div>
         )}
       </div>
+
+      <CampaignDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        editing={editing}
+        products={products.filter((p) => p.status === "ACTIVE")}
+        sector={sector}
+        cpcPaisa={cpcPaisa}
+        district={district}
+        onSaved={async () => {
+          await Promise.all([ordersRead.refresh(), summaryRead.refresh()]);
+          setOpen(false);
+        }}
+      />
     </>
+  );
+}
+
+interface CampaignDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  editing: AdOrder | null;
+  products: ProductRecord[];
+  sector: string;
+  cpcPaisa: number;
+  district: string;
+  onSaved: () => Promise<void>;
+}
+
+/**
+ * The one campaign drawer: pick items, confirm the schedule/district, set a budget. Three inputs,
+ * no wallet and no placement choice — the billed clicks are deducted from the sales payout.
+ */
+function CampaignDrawer({
+  open,
+  onClose,
+  editing,
+  products,
+  sector,
+  cpcPaisa,
+  district,
+  onSaved,
+}: CampaignDrawerProps) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [budget, setBudget] = useState("1000");
+  const [launchNow, setLaunchNow] = useState(true);
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // A fresh drawer reads the campaign being edited (or the launch defaults) once it opens.
+  const [seeded, setSeeded] = useState<string | null>(null);
+  const seedKey = editing?.orderId ?? "new";
+  if (open && seeded !== seedKey) {
+    setSeeded(seedKey);
+    setPicked(editing ? editing.items.map((i) => i.productId) : []);
+    setBudget(editing ? String(Math.round(editing.budgetPaisa / 100)) : "1000");
+    const scheduled = Boolean(editing && editing.status === "SCHEDULED");
+    setLaunchNow(!scheduled);
+    setStartsAt(editing ? editing.startsAt.slice(0, 10) : "");
+    setEndsAt(editing?.endsAt ? editing.endsAt.slice(0, 10) : "");
+    setQuery("");
+  }
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return products
+      .filter((p) => (q ? p.name.toLowerCase().includes(q) : true))
+      .slice(0, 60);
+  }, [products, query]);
+
+  const budgetPaisa = toPaisa(budget);
+  const estimatedClicks = cpcPaisa > 0 ? Math.floor(budgetPaisa / cpcPaisa) : 0;
+
+  const toggle = (id: string) =>
+    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+
+  const save = async () => {
+    if (picked.length === 0) {
+      toast.error("Pick at least one item");
+      return;
+    }
+    if (budgetPaisa < 100) {
+      toast.error("Set a campaign budget");
+      return;
+    }
+    const input: AdCampaignInput = {
+      title: editing?.title,
+      budgetPaisa,
+      itemIds: picked,
+      ...(launchNow ? {} : { startsAt: `${startsAt}T00:00:00+05:30` }),
+      ...(!launchNow && endsAt ? { endsAt: `${endsAt}T23:59:59+05:30` } : {}),
+    };
+    setBusy(true);
+    try {
+      if (editing) await patchAdOrder(editing.orderId, input);
+      else await createAdOrder(input);
+      toast.success(editing ? "Campaign updated" : "Campaign launched");
+      await onSaved();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save the campaign");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{editing ? "Edit campaign" : "Create campaign"}</SheetTitle>
+        </SheetHeader>
+
+        <div className="mt-4 space-y-4">
+          <section className="space-y-2">
+            <p className="text-xs font-bold">Items ({picked.length})</p>
+            <div className="flex items-center gap-2 rounded-xl border border-border px-2.5 py-2">
+              <Search className="h-4 w-4 text-muted-foreground" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search your items"
+                className="w-full bg-transparent text-sm outline-none"
+              />
+            </div>
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {visible.map((p) => {
+                const selected = picked.includes(p.productId);
+                const image = productImage(p);
+                return (
+                  <button
+                    key={p.productId}
+                    type="button"
+                    onClick={() => toggle(p.productId)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-xl border px-2 py-1.5 text-left",
+                      selected ? "border-brand bg-brand-soft/40" : "border-border",
+                    )}
+                  >
+                    <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-muted">
+                      {image ? (
+                        <img src={image} alt="" className="h-full w-full object-cover" />
+                      ) : p.emoji ? (
+                        <span className="text-sm">{p.emoji}</span>
+                      ) : (
+                        <ImageOff className="h-3.5 w-3.5 text-muted-foreground" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-semibold">{p.name}</span>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {p.category || "—"} · {formatINR(cpcPaisa)}/click
+                      </span>
+                    </span>
+                    {selected ? <Check className="h-4 w-4 text-brand" /> : null}
+                  </button>
+                );
+              })}
+              {visible.length === 0 ? (
+                <p className="py-4 text-center text-[11px] text-muted-foreground">No live items</p>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-xs font-bold">Schedule & district</p>
+            <div className="flex items-center justify-between rounded-xl border border-border px-2.5 py-2">
+              <span className="text-[11px] font-semibold">{district || "—"}</span>
+              <span className="text-[10px] text-muted-foreground">Runs during item & store hours</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
+              {[
+                { key: true, label: "Launch now" },
+                { key: false, label: "Schedule dates" },
+              ].map((option) => (
+                <button
+                  key={String(option.key)}
+                  type="button"
+                  onClick={() => setLaunchNow(option.key)}
+                  className={cn(
+                    "rounded-lg px-2 py-1.5 text-[11px] font-semibold",
+                    launchNow === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {!launchNow ? (
+              <div className="grid grid-cols-2 gap-2">
+                <TextField label="Starts" type="date" value={startsAt} onChange={setStartsAt} />
+                <TextField label="Ends (optional)" type="date" value={endsAt} onChange={setEndsAt} />
+              </div>
+            ) : null}
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-xs font-bold">Campaign budget</p>
+            <TextField label="Budget (₹)" type="number" value={budget} onChange={setBudget} />
+            <div className="flex gap-2">
+              {BUDGET_CHIPS.map((amount) => (
+                <button
+                  key={amount}
+                  type="button"
+                  onClick={() => setBudget(String(amount))}
+                  className={cn(
+                    "flex-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold",
+                    Number(budget) === amount ? "border-brand bg-brand-soft text-brand" : "border-border",
+                  )}
+                >
+                  ₹{amount}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Deducted from sales payouts · Est. ~{formatNumber(estimatedClicks)} clicks
+            </p>
+          </section>
+
+          <PrimaryButton className="w-full" disabled={busy} onClick={() => void save()}>
+            {busy ? "Saving…" : editing ? "Save & relaunch" : "Launch campaign"}
+          </PrimaryButton>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 

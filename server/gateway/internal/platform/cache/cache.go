@@ -237,10 +237,11 @@ func PromoPublicCoupons(app, state string) string {
 	return fmt.Sprintf("faazio:v1:promo:coupons:public:%s:%s", app, state)
 }
 
-// AdsLive caches the anon-visible LIVE ad projection per placement and shopper district
-// (empty district = unknown location; migration 0165).
-func AdsLive(placement, district string) string {
-	return fmt.Sprintf("faazio:v1:ads:live:%s:%s", placement, district)
+// AdsLive caches the anon-visible servable-ad projection per placement, vertical and shopper district
+// (empty placement/vertical = every one; empty district = unknown location, which serves nothing since
+// 0208 — a campaign only serves in its store's registered district).
+func AdsLive(placement, vertical, district string) string {
+	return fmt.Sprintf("faazio:v1:ads:live:%s:%s:%s", placement, vertical, district)
 }
 
 // AdsSeen de-dupes an impression for (user, slot) within TTLAdSeen so a card re-render never

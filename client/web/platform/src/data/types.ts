@@ -869,9 +869,8 @@ export interface SduiSection {
   activeWindows?: { start: string; end: string }[] | undefined;
   /** Straight-line band (km) from the shopper's lat/lng; 0/absent means unbounded. */
   maxDistanceKm?: number | undefined;
-  /** Promote up to maxAds live SECTOR_RAIL placements already in this rail's taxonomy pool. */
-  allowSponsored?: boolean | undefined;
-  maxAds?: number | undefined;
+  /** Inline sponsored ads inside this rail (0208). Absent = ON; the engine owns the count. */
+  inlineAds?: boolean | undefined;
   /** District codes the section is restricted to; empty means every district. */
   districtIds?: string[] | undefined;
   /** Persisted visibility: the row stays in the document but leaves every compiled feed. */

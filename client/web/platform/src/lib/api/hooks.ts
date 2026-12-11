@@ -1155,25 +1155,35 @@ export function useAdSlots(
   return useMemo(() => api.listAdSlots(filter), [adSlots, key]);
 }
 
-/** Seller prepaid ad wallet, polled live (null path while the seller scope is unknown). */
-export function useAdWallet(sellerId?: string, enabled = true): LiveRead<api.AdWallet | null> {
-  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
-  return useLiveJson<api.AdWallet | null>(enabled && remoteConfigured() ? `/ads/wallet${q}` : null);
-}
-
 /** Seller campaigns with item stats, or every campaign for an admin board. */
 export function useAdOrders(sellerId?: string, enabled = true): LiveRead<api.AdOrder[]> {
   const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
   return useLiveJson<api.AdOrder[]>(enabled && remoteConfigured() ? `/ads/orders${q}` : null);
 }
 
+/** The signed-in seller's sales-deducted spend for the current cycle. */
+export function useAdSummary(sellerId?: string, enabled = true): LiveRead<api.AdSpendSummary | null> {
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return useLiveJson<api.AdSpendSummary | null>(enabled && remoteConfigured() ? `/ads/summary${q}` : null);
+}
+
 export function useAdRateCard(): LiveRead<api.AdRate[]> {
   return useLiveJson<api.AdRate[]>(remoteConfigured() ? "/ads/rate-card" : null, { poll: false });
 }
 
-export function useAdminAdsOverview(): LiveRead<api.AdminAdsOverview | null> {
-  return useLiveJson<api.AdminAdsOverview | null>(
-    remoteConfigured() ? "/ads/admin/overview" : null,
+/** Super Admin: the sellers a campaign can be bought for, searched by shop/owner/phone/email. */
+export function useAdSellerSearch(query: string): LiveRead<api.AdSpendSummary[]> {
+  const q = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : "";
+  return useLiveJson<api.AdSpendSummary[]>(
+    remoteConfigured() ? `/ads/admin/sellers${q}` : null,
+    { poll: false },
+  );
+}
+
+/** Super Admin: one seller's spend, net payable and campaigns. */
+export function useAdminSellerAds(sellerId: string): LiveRead<api.AdminSellerAds | null> {
+  return useLiveJson<api.AdminSellerAds | null>(
+    remoteConfigured() && sellerId ? `/ads/admin/sellers/${encodeURIComponent(sellerId)}` : null,
   );
 }
 

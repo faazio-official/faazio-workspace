@@ -79,6 +79,10 @@ function dealFromProduct(p: ProductView): MartDeal {
     imageUrl: p.image,
     emoji: p.emoji,
     ...(p.hasVariants ? { hasVariants: true } : {}),
+    // An inline sponsored row (0208) keeps its slot + impression token so the card measures itself.
+    ...(p.isSponsored ? { isSponsored: true } : {}),
+    ...(p.slotId ? { slotId: p.slotId } : {}),
+    ...(p.impressionToken ? { impressionToken: p.impressionToken } : {}),
   };
 }
 

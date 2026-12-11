@@ -15,16 +15,13 @@ import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
 import { useQuickAdd, type QuickAddInput } from '@/hooks/useQuickAdd';
 import { useCartStore } from '@/state/cartStore';
 import { useBootCache } from '@/state/bootCacheStore';
-import type { SponsoredProduct } from '@/services/api/GatewayClient';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
-import SponsoredAdsSection from '@/features/home/sections/SponsoredAdsSection';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
 import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
-import SponsoredRailSection from '@/features/home/sections/SponsoredRailSection';
 import MostRatedRestaurantsSection from '@/features/home/sections/MostRatedRestaurantsSection';
 import RecentlyViewedRailSection from '@/features/home/sections/RecentlyViewedRailSection';
 import NearbyOffersSection from '@/features/home/sections/NearbyOffersSection';
@@ -379,13 +376,9 @@ function HomeView({
             />
           );
         case 'adShelves':
-          return (
-            <SponsoredAdsSection
-              {...sectionProps}
-              {...authored}
-              products={products as unknown as SponsoredProduct[]}
-            />
-          );
+          // Retired with 0208: paid items are inline sponsored cards inside the organic rails, so a
+          // document that still carries the old ad shelf renders nothing for it.
+          return null;
         case 'promoPair':
           return onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null;
         case 'productRail':
@@ -393,7 +386,8 @@ function HomeView({
             <DealsOfDaySection {...sectionProps} {...authored} products={products} />
           );
         case 'adRail':
-          return <SponsoredRailSection {...sectionProps} {...authored} />;
+          // Retired with 0208 for the same reason as `adShelves`.
+          return null;
         case 'storeRail':
           return drops && (row.stores?.length ?? 0) === 0 ? null : (
             <MostRatedRestaurantsSection {...sectionProps} {...authored} stores={row.stores} />

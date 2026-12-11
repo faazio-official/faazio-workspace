@@ -242,4 +242,8 @@ export const dishToProduct = (dish: SpecialDish): Product => ({
   shop: dish.restaurant,
   ...(dish.restaurantId ? { storeId: dish.restaurantId } : {}),
   attributes: { brand: dish.restaurant, dietary: dish.isVeg ? 'Vegetarian' : 'Non-Veg' },
+  // An inline sponsored dish (0208) keeps its slot + impression token on the card it renders as.
+  ...(dish.isSponsored ? { isSponsored: true } : {}),
+  ...(dish.slotId ? { slotId: dish.slotId } : {}),
+  ...(dish.impressionToken ? { impressionToken: dish.impressionToken } : {}),
 });

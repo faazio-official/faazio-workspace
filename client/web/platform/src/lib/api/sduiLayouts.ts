@@ -249,8 +249,8 @@ export interface SduiFeedSection {
   activeTo?: string | undefined;
   activeWindows?: { start: string; end: string }[] | undefined;
   maxDistanceKm?: number | undefined;
-  allowSponsored?: boolean | undefined;
-  maxAds?: number | undefined;
+  /** Inline sponsored-ads toggle (0208). Absent = ON; the engine owns the count and placement. */
+  inlineAds?: boolean | undefined;
   districtIds?: string[] | undefined;
   /** Persisted visibility: a hidden section stays in the document, out of every compiled feed. */
   hidden?: boolean | undefined;

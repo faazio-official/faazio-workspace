@@ -70,6 +70,13 @@ func main() {
 		{"0207 stores_live_food_requires_fssai", `select (count(*)=1)::text from pg_constraint where conname='stores_live_food_requires_fssai' and conrelid='directory.stores'::regclass`, "true"},
 		{"0207 no live food store without an FSSAI", `select (count(*)=0)::text from directory.stores where is_live and app = 'FOOD'::app_brand and coalesce(fssai_number,'') !~ '^[0-9]{14}$'`, "true"},
 		{"0207 seed FSSAI numbers are 14 digits", `select (count(*)=0)::text from directory.stores where app = 'FOOD'::app_brand and coalesce(fssai_number,'') <> '' and fssai_number !~ '^[0-9]{14}$'`, "true"},
+		{"0208 ads.sales_deductions table", `select count(*)::text from information_schema.tables where table_schema='ads' and table_name='sales_deductions'`, "1"},
+		{"0208 ad_order_status SCHEDULED", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='ad_order_status' and e.enumlabel='SCHEDULED'`, "true"},
+		{"0208 ad_orders schedule columns", `select (count(*)=3)::text from information_schema.columns where table_schema='ads' and table_name='ad_orders' and column_name in ('title','starts_at','ends_at')`, "true"},
+		{"0208 ad_order_items item_type/sub_category", `select (count(*)=2)::text from information_schema.columns where table_schema='ads' and table_name='ad_order_items' and column_name in ('item_type','sub_category_id')`, "true"},
+		// A billed click must always be a real deduction: the funding row is what the seller's payout
+		// subtracts, so a spend counter ahead of its deductions is money with no ledger.
+		{"0208 every billed click has a deduction", `select (count(*)=0)::text from ads.ad_clicks c where c.billed and not exists (select 1 from ads.sales_deductions d where d.click_id = c.click_id)`, "true"},
 		// A directory row scoped to a district code the master does not know is invisible to a shopper
 		// in that district (the feed filters on district_code) and never appears in any other one.
 		{"no orphan store district_code", `select (count(*)=0)::text from directory.stores s where coalesce(s.district_code,'') <> '' and not exists (select 1 from admins.district_master m where m.district_code = s.district_code)`, "true"},

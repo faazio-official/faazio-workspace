@@ -17,6 +17,10 @@ interface MartDealCardProps {
   onAdd?: () => void;
   onIncrement?: () => void;
   onDecrement?: () => void;
+  /** Inline sponsored card (0208): the server flagged this row, so the card is measured (no visible label). */
+  isSponsored?: boolean;
+  slotId?: string;
+  impressionToken?: string;
 }
 
 /**
@@ -37,6 +41,9 @@ const MartDealCard = memo(function MartDealCard({
   onAdd,
   onIncrement,
   onDecrement,
+  isSponsored = false,
+  slotId,
+  impressionToken,
 }: MartDealCardProps) {
   const product = useMemo(
     () =>
@@ -52,8 +59,11 @@ const MartDealCard = memo(function MartDealCard({
         category: 'mart',
         unit,
         ...(hasOptions ? { hasVariants: true } : {}),
+        ...(isSponsored ? { isSponsored: true } : {}),
+        ...(slotId ? { slotId } : {}),
+        ...(impressionToken ? { impressionToken } : {}),
       }) satisfies Product,
-    [image, name, price, unit, hasOptions],
+    [image, name, price, unit, hasOptions, isSponsored, slotId, impressionToken],
   );
 
   return (

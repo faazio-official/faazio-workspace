@@ -145,7 +145,14 @@ func NewRouter(d Deps) http.Handler {
 	adminsRepo := admins.New(d.Pool)
 	appconfigRepo := appconfig.New(d.Pool)
 	promoRepo := promo.New(d.Pool)
-	adsRepo := ads.New(d.Pool)
+	// Inline ads (0208): a served ad carries an HMAC impression token, and only a click that
+	// presents one is billed. The secret is its own (ADS_TOKEN_SECRET); without one the plane still
+	// serves free impressions and fails closed on billing (never a billable click it cannot verify).
+	adsSecret := d.Config.AdsTokenSecret
+	if adsSecret == "" {
+		adsSecret = d.Config.SupabaseJWTSecret
+	}
+	adsRepo := ads.New(d.Pool).WithSigner(ads.NewTokenSigner(adsSecret))
 	payoutsRepo := payouts.New(d.Pool)
 	supportRepo := support.New(d.Pool)
 	// Gateway-native portal credentials (0032 + 0033) and credential management. Audited through the admins context.
@@ -299,7 +306,9 @@ func NewRouter(d Deps) http.Handler {
 		WithPhotoURLs(d.Signer.PublicURL).
 		WithNotifier(notificationsRepo).Register(r)
 	promo.NewHandler(promoRepo, d.Cache, adminsRepo).Register(r)
-	ads.NewHandler(adsRepo, d.Cache, adminsRepo).Register(r)
+	// The Super Admin's per-seller ad view shows what the billed clicks are deducted from: the same
+	// net sales balance the payouts board pays.
+	ads.NewHandler(adsRepo, d.Cache, adminsRepo).WithSalesBalance(payoutsRepo).Register(r)
 	// Manual seller payouts: super/state board + seller-read ledger. Razorpay Route/settlement was
 	// removed; a payout is a recorded "Mark as Paid" entry with balance carry-forward (0077).
 	payouts.NewHandler(payoutsRepo, d.Cache, adminsRepo).Register(r)
@@ -622,19 +631,34 @@ func corsMiddleware(origins []string) func(http.Handler) http.Handler {
 	}
 }
 
-// railAds adapts the ads context to contracts.SponsoredSource: the SDUI compile pass promotes live
-// SECTOR_RAIL placements into the rails that allow sponsored slots. Keeping the adapter here (the
-// composition root) means neither context imports the other's types.
+// railAds adapts the ads context to contracts.SponsoredSource: the SDUI compile pass interleaves
+// served inline ads into every organic product/food rail. Keeping the adapter here (the composition
+// root) means neither context imports the other's types.
 type railAds struct{ repo *ads.Repo }
 
-func (a railAds) Live(ctx context.Context, placement, district string) ([]contracts.SponsoredAd, error) {
-	rows, err := a.repo.Live(ctx, placement, district)
+func (a railAds) LiveInline(ctx context.Context, vertical, district string) ([]contracts.SponsoredAd, error) {
+	rows, err := a.repo.LiveInline(ctx, vertical, district)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]contracts.SponsoredAd, 0, len(rows))
 	for _, ad := range rows {
-		out = append(out, contracts.SponsoredAd{SlotID: ad.SlotID, ProductID: ad.ProductID, Placement: ad.Placement})
+		// Money crosses this boundary once: the ads context reads paisa, the feed contract shows
+		// whole rupees (the same rule every catalog row follows).
+		var mrp *int64
+		if ad.MRPPaisa != nil && *ad.MRPPaisa > ad.PricePaisa {
+			rupees := *ad.MRPPaisa / 100
+			mrp = &rupees
+		}
+		out = append(out, contracts.SponsoredAd{
+			SlotID: ad.SlotID, SellerID: ad.SellerID, ProductID: ad.ProductID,
+			ItemType: ad.ItemType, Vertical: ad.Vertical, Placement: ad.Placement,
+			StoreID: ad.StoreID, StoreName: ad.StoreName, Name: ad.Name, NameTA: ad.NameTA,
+			Image: ad.ImageURL, Emoji: ad.Emoji, Price: ad.PricePaisa / 100,
+			OriginalPrice: mrp, Rating: ad.Rating, SubCategoryID: ad.SubCategoryID,
+			ParentCategoryID: ad.ParentCategory, OpenTime: ad.OpenTime, CloseTime: ad.CloseTime,
+			Availability: ad.Availability, ImpressionToken: ad.ImpressionToken,
+		})
 	}
 	return out, nil
 }

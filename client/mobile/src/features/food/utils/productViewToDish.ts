@@ -37,5 +37,9 @@ export function productViewToDish(p: ProductView): SpecialDish {
     cuisine: p.category,
     rating: p.rating,
     ...availabilityFields(p),
+    // An inline sponsored dish (0208) keeps its slot + impression token on the card it renders as.
+    ...(p.isSponsored ? { isSponsored: true } : {}),
+    ...(p.slotId ? { slotId: p.slotId } : {}),
+    ...(p.impressionToken ? { impressionToken: p.impressionToken } : {}),
   };
 }

@@ -15,6 +15,7 @@ import AppText from '@/components/AppText';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
+import { reportInlineAdClick } from '@/services/adsInline';
 
 interface ProductCardBaseProps {
   product: Product;
@@ -85,6 +86,18 @@ const ProductCardBase = memo(function ProductCardBase({
   const displayDesc = localizedDesc(product, language);
   const isRail = variant === 'rail' || variant === 'flash';
   const isGrid2 = variant === 'grid2';
+  // Inline sponsored card (0208): the server flagged a bought item inside an organic rail. The card is
+  // deliberately indistinguishable from an organic one — no "Ad" label on the image — and a tap or quick-add
+  // still reports the click with the impression token it was served with (the only billable path).
+  const sponsored = Boolean(product.isSponsored);
+  const handlePress = () => {
+    if (sponsored) reportInlineAdClick(product);
+    onPress?.(product);
+  };
+  const handleAdd = () => {
+    if (sponsored) reportInlineAdClick(product);
+    onAdd?.(product);
+  };
   // Item cards share one body order: unit pill + Add over the image bottom edge, then price, name.
   const usesUnderImageBody = isGrid2 || isRail;
   const unitText =
@@ -107,7 +120,7 @@ const ProductCardBase = memo(function ProductCardBase({
   return (
     <TouchableOpacity
       style={cardStyle}
-      onPress={() => onPress?.(product)}
+      onPress={handlePress}
       activeOpacity={0.9}
       accessibilityRole="button"
       accessibilityLabel={
@@ -199,7 +212,7 @@ const ProductCardBase = memo(function ProductCardBase({
           <View style={styles.imageAdd}>
             <AddToCartControl
               quantity={quantity}
-              onAdd={() => onAdd?.(product)}
+              onAdd={handleAdd}
               onIncrement={onIncrement}
               onDecrement={onDecrement}
               accent={parentRamp.base}
@@ -298,7 +311,7 @@ const ProductCardBase = memo(function ProductCardBase({
                 {showAddButton && (
                   <AddToCartControl
                     quantity={quantity}
-                    onAdd={() => onAdd?.(product)}
+                    onAdd={handleAdd}
                     onIncrement={onIncrement}
                     onDecrement={onDecrement}
                     accent={parentRamp.base}

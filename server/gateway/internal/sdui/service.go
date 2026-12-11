@@ -70,8 +70,9 @@ func (s *Service) WithAutoFill(feeder contracts.ProductFeeder, dishes contracts.
 	return s
 }
 
-// WithSponsored attaches the paid-rail source the compile pass promotes into a section that sets
-// AllowSponsored. Nil (or an empty district) leaves every rail organic.
+// WithSponsored attaches the inline-ads source the compile pass interleaves into every organic
+// product/food rail that has not switched the rail's toggle off. Nil (or an empty district) leaves
+// every rail organic.
 func (s *Service) WithSponsored(source contracts.SponsoredSource) *Service {
 	s.sponsored = source
 	return s
@@ -181,6 +182,14 @@ type railFill struct {
 // railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
 // (the admin editor can override it per rail).
 const railFillLimit = 12
+
+// retiredKinds are the widget presets this plane no longer serves: `adShelves` and `adRail` were the
+// standalone paid shelves, replaced by inline sponsored cards inside the organic rails (0208). The kinds
+// stay valid on the write plane so an old document still validates, but they never compile.
+var retiredKinds = map[string]bool{
+	"adShelves": true,
+	"adRail":    true,
+}
 
 // fillableKinds are the locked widget presets that resolve their own rows from the catalog. A section
 // published with one of these kinds is filled even when it has no id-keyed recipe, so a Studio-created
@@ -622,18 +631,35 @@ func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSe
 	return out, nil
 }
 
-// applySponsored promotes up to MaxAds paid rail placements (ads placement SECTOR_RAIL) into the
-// sections that allow them. Only a product already in the section's own fill pool is promoted, so the
-// paid row is in the rail's sector/category by construction, and only when it is purchasable now
-// (Stock.Available and inside its IST window). Promoted rows sit at slot 2 and slot 5, flagged
-// IsSponsored so the phone renders the "Ad" badge from the server's word, not the card's.
+// maxInlineAds caps how many bought items one rail interleaves, whichever rail it is.
+const maxInlineAds = 4
+
+// inlineAdsWanted reports whether a section may carry inline sponsored cards: only an organic
+// product or food rail, and only while the Studio has not switched the rail's toggle off (nil = ON).
+// A store rail, grid, chip feed or banner plane never carries one.
+func inlineAdsWanted(section contracts.HomeSection) bool {
+	if section.InlineAds != nil && !*section.InlineAds {
+		return false
+	}
+	if section.Kind != "productRail" && section.Kind != "" {
+		return false
+	}
+	rule, ok := sectionFill(section.SduiSection)
+	return ok && !rule.stores
+}
+
+// applySponsored injects up to maxInlineAds bought items into every organic product/food rail that
+// allows them (0208). A candidate is matched strictly by the rail's vertical, the rail's taxonomy when
+// it filters by one, the shopper's district (enforced by the ads read) and the item's own IST window.
+// The cards are interleaved between two or three organic rows and carry the server's "Ad" flag, the
+// slot they were bought through and the impression token a click bills with.
 func (s *Service) applySponsored(ctx context.Context, sections []contracts.HomeSection, district string) ([]contracts.HomeSection, error) {
-	if s.sponsored == nil {
+	if s.sponsored == nil || district == "" {
 		return sections, nil
 	}
 	wanted := false
 	for _, section := range sections {
-		if section.AllowSponsored && section.MaxAds > 0 {
+		if inlineAdsWanted(section) {
 			wanted = true
 			break
 		}
@@ -641,49 +667,159 @@ func (s *Service) applySponsored(ctx context.Context, sections []contracts.HomeS
 	if !wanted {
 		return sections, nil
 	}
-	ads, err := s.sponsored.Live(ctx, "SECTOR_RAIL", district)
-	if err != nil {
-		return nil, err
-	}
-	if len(ads) == 0 {
-		return sections, nil
+	// One ads read per vertical ("" = every vertical, what a Main Home rail asks for).
+	pools := map[string][]contracts.SponsoredAd{}
+	load := func(vertical string) ([]contracts.SponsoredAd, error) {
+		if rows, ok := pools[vertical]; ok {
+			return rows, nil
+		}
+		rows, err := s.sponsored.LiveInline(ctx, vertical, district)
+		if err != nil {
+			return nil, err
+		}
+		pools[vertical] = rows
+		return rows, nil
 	}
 	out := make([]contracts.HomeSection, len(sections))
 	copy(out, sections)
 	for i := range out {
 		section := &out[i]
-		if !section.AllowSponsored || section.MaxAds <= 0 || len(section.Products) == 0 {
+		if !inlineAdsWanted(*section) {
 			continue
 		}
-		slots := section.MaxAds
-		if slots > 2 {
-			slots = 2
+		rule, _ := sectionFill(section.SduiSection)
+		rows, err := load(string(rule.app))
+		if err != nil {
+			return nil, err
 		}
-		chosen := make([]contracts.Product, 0, slots)
-		for _, ad := range ads {
-			if len(chosen) >= slots {
-				break
-			}
-			if containsProduct(chosen, ad.ProductID) {
-				continue
-			}
-			for _, p := range section.Products {
-				if p.ID != ad.ProductID {
-					continue
-				}
-				if !p.IsAvailableNow || p.Stock == nil || !p.Stock.Available {
-					continue
-				}
-				chosen = append(chosen, p)
-				break
-			}
-		}
-		if len(chosen) == 0 {
+		if len(rows) == 0 {
 			continue
 		}
-		section.Products = promoteSponsored(section.Products, chosen)
+		// A dish rail interleaves dishes, a product rail products: the two card shapes are not
+		// interchangeable, so a DISH ad never lands in a product grid (or the reverse).
+		wantDish := len(section.Dishes) > 0 || rule.dishes
+		if wantDish {
+			section.Dishes = interleaveSponsored(section.Dishes,
+				dishAds(rows, section, maxInlineAds))
+			continue
+		}
+		section.Products = interleaveSponsored(section.Products,
+			productAds(rows, section, maxInlineAds))
 	}
 	return out, nil
+}
+
+// productAds builds the sponsored product cards a rail may take: the item is a PRODUCT, it is not
+// already an organic row of this rail, it is inside its own IST window, and — when the rail filters by
+// taxonomy — its leaf or its leaf's parent is one of the rail's categories.
+func productAds(rows []contracts.SponsoredAd, section *contracts.HomeSection, limit int) []contracts.Product {
+	chosen := make([]contracts.Product, 0, limit)
+	for _, ad := range rows {
+		if len(chosen) >= limit {
+			break
+		}
+		if ad.ItemType != "PRODUCT" || ad.ProductID == "" {
+			continue
+		}
+		if !categoryMatches(ad, section.TaxonomyCategoryIDs) {
+			continue
+		}
+		if containsProduct(section.Products, ad.ProductID) || containsProduct(chosen, ad.ProductID) {
+			continue
+		}
+		chosen = append(chosen, contracts.Product{
+			ID:                 ad.ProductID,
+			App:                contracts.App(ad.Vertical),
+			Name:               ad.Name,
+			NameTA:             ad.NameTA,
+			Price:              ad.Price,
+			OriginalPrice:      ad.OriginalPrice,
+			Rating:             ratingOf(ad),
+			Emoji:              ad.Emoji,
+			Image:              ad.Image,
+			Shop:               ad.StoreName,
+			StoreID:            ad.StoreID,
+			OpenTime:           ad.OpenTime,
+			CloseTime:          ad.CloseTime,
+			AvailabilitySlots:  ad.Availability,
+			InStock:            true,
+			TaxonomyCategoryID: ad.SubCategoryID,
+			ParentCategoryID:   ad.ParentCategoryID,
+			IsSponsored:        true,
+			SlotID:             ad.SlotID,
+			ImpressionToken:    ad.ImpressionToken,
+		})
+	}
+	return chosen
+}
+
+// dishAds is productAds for a Food rail: only DISH items, rendered as the rail's own dish card.
+func dishAds(rows []contracts.SponsoredAd, section *contracts.HomeSection, limit int) []contracts.DishCard {
+	chosen := make([]contracts.DishCard, 0, limit)
+	seen := map[string]struct{}{}
+	for _, d := range section.Dishes {
+		seen[d.DishID] = struct{}{}
+	}
+	for _, ad := range rows {
+		if len(chosen) >= limit {
+			break
+		}
+		if ad.ItemType != "DISH" || ad.ProductID == "" {
+			continue
+		}
+		if !categoryMatches(ad, section.TaxonomyCategoryIDs) {
+			continue
+		}
+		if _, dup := seen[ad.ProductID]; dup {
+			continue
+		}
+		seen[ad.ProductID] = struct{}{}
+		chosen = append(chosen, contracts.DishCard{
+			DishID:            ad.ProductID,
+			VenueID:           ad.StoreID,
+			Venue:             ad.StoreName,
+			Name:              ad.Name,
+			NameTA:            ad.NameTA,
+			Price:             ad.Price,
+			Original:          ad.OriginalPrice,
+			Image:             ad.Image,
+			Rating:            ad.Rating,
+			InStock:           true,
+			AvailabilitySlots: ad.Availability,
+			OpenTime:          ad.OpenTime,
+			CloseTime:         ad.CloseTime,
+			IsSponsored:       true,
+			SlotID:            ad.SlotID,
+			ImpressionToken:   ad.ImpressionToken,
+		})
+	}
+	return chosen
+}
+
+// categoryMatches reports whether an ad belongs to a rail's taxonomy filter. A rail with no category
+// filter matches every active campaign of its vertical; a filtered rail matches the ad item's leaf or the
+// leaf's parent category (a rail targeted at a root covers its children).
+func categoryMatches(ad contracts.SponsoredAd, taxonomy []string) bool {
+	if len(taxonomy) == 0 {
+		return true
+	}
+	if ad.SubCategoryID == "" && ad.ParentCategoryID == "" {
+		return false
+	}
+	for _, id := range taxonomy {
+		if id == ad.SubCategoryID || id == ad.ParentCategoryID {
+			return true
+		}
+	}
+	return false
+}
+
+// ratingOf unwraps the optional rating so a card without one keeps the zero value.
+func ratingOf(ad contracts.SponsoredAd) float64 {
+	if ad.Rating == nil {
+		return 0
+	}
+	return *ad.Rating
 }
 
 // containsProduct reports whether id is already in rows.
@@ -696,51 +832,28 @@ func containsProduct(rows []contracts.Product, id string) bool {
 	return false
 }
 
-// promoteSponsored interleaves the chosen paid rows into slot 2 (index 1) and slot 5 (index 4) of the
-// organic order, keeping every organic row and its relative order. A rail shorter than the slot is
-// clamped to its own length.
-func promoteSponsored(rows, chosen []contracts.Product) []contracts.Product {
-	promoted := make(map[string]struct{}, len(chosen))
-	for _, p := range chosen {
-		promoted[p.ID] = struct{}{}
-	}
-	organic := make([]contracts.Product, 0, len(rows))
-	for _, p := range rows {
-		if _, ok := promoted[p.ID]; ok {
+// interleaveSponsored places the paid rows between the organic ones: the first after two organic
+// cards, then after every two or three, alternating — so a rail never opens with an ad and two ads are
+// never adjacent. Every organic row keeps its position relative to the others.
+func interleaveSponsored[T any](organic, paid []T) []T {
+	out := make([]T, 0, len(organic)+len(paid))
+	oi, pi := 0, 0
+	slot, step := 2, 2
+	for oi < len(organic) || pi < len(paid) {
+		if pi < len(paid) && oi > 0 && len(out) >= slot {
+			out = append(out, paid[pi])
+			pi++
+			slot = len(out) + step
+			step = 5 - step
 			continue
 		}
-		organic = append(organic, p)
-	}
-	out := make([]contracts.Product, 0, len(rows))
-	organicAt, chosenAt := 0, 0
-	for len(out) < len(rows) {
-		if chosenAt < len(chosen) {
-			slot := 1
-			if chosenAt == 1 {
-				slot = 4
-			}
-			if slot > len(rows)-1 {
-				slot = len(out)
-			}
-			if len(out) == slot {
-				ad := chosen[chosenAt]
-				ad.IsSponsored = true
-				out = append(out, ad)
-				chosenAt++
-				continue
-			}
-		}
-		if organicAt < len(organic) {
-			out = append(out, organic[organicAt])
-			organicAt++
+		if oi < len(organic) {
+			out = append(out, organic[oi])
+			oi++
 			continue
 		}
-		if chosenAt < len(chosen) {
-			ad := chosen[chosenAt]
-			ad.IsSponsored = true
-			out = append(out, ad)
-			chosenAt++
-		}
+		out = append(out, paid[pi])
+		pi++
 	}
 	return out
 }
@@ -795,6 +908,12 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 		// Hidden sections stay in the document so the Studio's visibility toggle survives publish +
 		// reload; every compiled feed drops them here, so the phone never receives one.
 		if section.Hidden {
+			continue
+		}
+		// Retired ad widgets never reach the phone: a standalone ad shelf/rail is gone with 0208 —
+		// paid items are interleaved into the organic rails instead — so a document that still
+		// carries one serves nothing for it rather than an empty shelf.
+		if retiredKinds[section.Kind] {
 			continue
 		}
 		if !SectionLive(section, district, now) {

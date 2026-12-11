@@ -3865,15 +3865,7 @@ export function setAdStatus(slotId: string, status: import("@/data/types").AdSta
   audit({ action: `AD_${status}`, entity: "ads.sponsored_slots", entityId: slotId, after: { status } });
 }
 
-/* ----------------------- self-serve ads engine (0160) ----------------------- */
-
-/** One seller's prepaid ad wallet (paisa internally). */
-export interface AdWallet {
-  sellerId: string;
-  balancePaisa: number;
-  lifetimeTopupPaisa: number;
-  updatedAt: string;
-}
+/* ----------------------- inline sponsored ads (0208) ----------------------- */
 
 /** One editable rate-card row. `sector` "" is the placement-wide fallback. */
 export interface AdRate {
@@ -3884,15 +3876,18 @@ export interface AdRate {
   isActive: boolean;
 }
 
-/** One served product inside a campaign. */
+/** One promoted item of a campaign: a Mart/Pharma product or a Food dish. */
 export interface AdOrderItem {
   slotId: string;
   productId: string;
+  /** PRODUCT = catalog product (MART/PHARMA); DISH = directory menu dish (FOOD). */
+  itemType: string;
   placement: string;
   name: string;
   imageUrl: string;
   emoji: string;
   storeId?: string;
+  subCategoryId?: string;
   cpcPaisa: number;
   views: number;
   clicks: number;
@@ -3900,15 +3895,18 @@ export interface AdOrderItem {
   revenuePaisa: number;
 }
 
-/** One seller campaign with its items and rolled-up stats. */
+/** One seller campaign: a budget ceiling + a schedule, with its items and rolled-up stats. */
 export interface AdOrder {
   orderId: string;
   sellerId: string;
+  title: string;
   status: string;
   budgetPaisa: number;
   spentPaisa: number;
-  /** Shopper district codes this campaign serves in; empty = all districts (0165). */
+  /** The seller's own district (the only one a campaign serves in); empty = untargeted. */
   districtCodes: string[];
+  startsAt: string;
+  endsAt?: string;
   views: number;
   clicks: number;
   ordersAttributed: number;
@@ -3917,20 +3915,36 @@ export interface AdOrder {
   items: AdOrderItem[];
 }
 
-export interface AdminAdsOverview {
-  wallets: AdWallet[];
+/** The create/edit drawer's payload. Money is paisa; the schedule is RFC3339 ("" = now / open). */
+export interface AdCampaignInput {
+  title?: string;
+  budgetPaisa: number;
+  districtCodes?: string[];
+  startsAt?: string;
+  endsAt?: string;
+  /** The seller's own live product/dish ids; the server derives the type and the CPC. */
+  itemIds: string[];
+}
+
+/** One seller's sales-deducted ad spend for a cycle (`YYYY-MM`, Asia/Kolkata). */
+export interface AdSpendSummary {
+  sellerId: string;
+  shopName: string;
+  ownerName: string;
+  phone?: string;
+  email?: string;
+  districtCode: string;
+  app: string;
+  cycle: string;
+  spendPaisa: number;
+}
+
+/** The Super Admin's per-seller view: the shop, its spend, its net payable and its campaigns. */
+export interface AdminSellerAds {
+  seller: AdSpendSummary;
   orders: AdOrder[];
-  rates: AdRate[];
-}
-
-export async function fetchAdWallet(sellerId?: string): Promise<AdWallet | null> {
-  if (!remoteConfigured()) return null;
-  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
-  return remote.get<AdWallet>(`/ads/wallet${q}`);
-}
-
-export async function topupAdWallet(amountPaisa: number): Promise<AdWallet> {
-  return remote.post<AdWallet>("/ads/wallet/topup", { amountPaisa });
+  /** The payouts-side net sales balance the billed clicks are deducted from. */
+  netPayablePaisa?: number;
 }
 
 export async function fetchAdOrders(sellerId?: string): Promise<AdOrder[]> {
@@ -3939,16 +3953,25 @@ export async function fetchAdOrders(sellerId?: string): Promise<AdOrder[]> {
   return remote.get<AdOrder[]>(`/ads/orders${q}`);
 }
 
-export async function createAdOrder(
-  budgetPaisa: number,
-  items: { productId: string; placement: string }[],
-  districtCodes: string[] = [],
-): Promise<AdOrder> {
-  return remote.post<AdOrder>("/ads/orders", { budgetPaisa, districtCodes, items });
+export async function createAdOrder(input: AdCampaignInput): Promise<AdOrder> {
+  return remote.post<AdOrder>("/ads/orders", input);
 }
 
+/** Edit an ACTIVE, PAUSED or SCHEDULED campaign (budget, schedule, items). */
+export async function patchAdOrder(orderId: string, input: AdCampaignInput): Promise<AdOrder> {
+  return remote.patch<AdOrder>(`/ads/orders/${encodeURIComponent(orderId)}`, input);
+}
+
+/** Pause, continue, end — or relaunch (`ACTIVE`) — one campaign. */
 export async function setAdOrderStatus(orderId: string, status: string): Promise<AdOrder> {
   return remote.put<AdOrder>(`/ads/orders/${encodeURIComponent(orderId)}`, { status });
+}
+
+/** The signed-in seller's sales-deducted spend for the current cycle. */
+export async function fetchAdSummary(sellerId?: string): Promise<AdSpendSummary | null> {
+  if (!remoteConfigured()) return null;
+  const q = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : "";
+  return remote.get<AdSpendSummary>(`/ads/summary${q}`);
 }
 
 export async function fetchAdRateCard(): Promise<AdRate[]> {
@@ -3960,14 +3983,30 @@ export async function updateAdRate(input: {
   placement: string;
   sector: string;
   cpcPaisa: number;
-  minTopupPaisa: number;
+  minTopupPaisa?: number;
 }): Promise<AdRate> {
   return remote.put<AdRate>("/ads/rate-card", input);
 }
 
-export async function fetchAdminAdsOverview(): Promise<AdminAdsOverview | null> {
+/** Super Admin: search the sellers ads can be bought for (shop, owner, phone or email). */
+export async function searchAdSellers(query: string): Promise<AdSpendSummary[]> {
+  if (!remoteConfigured()) return [];
+  const q = query ? `?query=${encodeURIComponent(query)}` : "";
+  return remote.get<AdSpendSummary[]>(`/ads/admin/sellers${q}`);
+}
+
+/** Super Admin: one seller's spend, net payable and campaigns. */
+export async function fetchAdminSellerAds(sellerId: string): Promise<AdminSellerAds | null> {
   if (!remoteConfigured()) return null;
-  return remote.get<AdminAdsOverview>("/ads/admin/overview");
+  return remote.get<AdminSellerAds>(`/ads/admin/sellers/${encodeURIComponent(sellerId)}`);
+}
+
+/** Super Admin: launch a campaign for one seller (the same minimal drawer). */
+export async function createAdOrderForSeller(
+  sellerId: string,
+  input: AdCampaignInput,
+): Promise<AdOrder> {
+  return remote.post<AdOrder>(`/ads/admin/sellers/${encodeURIComponent(sellerId)}/orders`, input);
 }
 
 /* ------------------------------ district admins ----------------------------- */

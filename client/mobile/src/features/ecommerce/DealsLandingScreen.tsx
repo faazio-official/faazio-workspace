@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
-import { useGridMetrics, useRailCardWidth, MART_GRID_COLUMNS } from '@/theme/cards';
+import { useGridMetrics, MART_GRID_COLUMNS } from '@/theme/cards';
 import AppText from '@/components/AppText';
 import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
 import type { Product } from '@data/types';
@@ -23,7 +23,6 @@ import {
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { RootStackParamList } from '@/navigation/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
-import SponsoredRail from '@/components/shared/SponsoredRail';
 import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
@@ -49,7 +48,6 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   const isEssentialsGrid = mode === 'martEssentials';
   const columns = MART_GRID_COLUMNS;
   const grid = useGridMetrics(columns);
-  const railWidth = useRailCardWidth();
   const gridGap = grid.gap;
   const gridCardW = grid.itemWidth;
 
@@ -325,32 +323,8 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         ? (store?.name ?? routeTitle ?? 'Deals')
         : (routeTitle ?? (mode === 'martDeals' ? 'Deals of the Day' : 'Daily Essentials'));
 
-  // Paid sector rail (SECTOR_RAIL) — same ad-server fill/labelling as the Home rail.
-  const sectorRail = (
-    <SponsoredRail
-      placement="SECTOR_RAIL"
-      onProductClick={handleProductPress}
-      addToCart={addToCart}
-      quantityOf={qtyOf}
-      onIncrement={(id) => void updateQuantity(id, 1)}
-      onDecrement={(id) => void updateQuantity(id, -1)}
-      renderCard={(product, h) => (
-        <MartProductCard
-          key={product.id}
-          product={product as unknown as Product}
-          width={railWidth}
-          variant="rail"
-          imageAspect={1}
-          quantity={h.quantity}
-          isAdded={h.isAdded}
-          onPress={h.onPress}
-          onAdd={h.onAdd}
-          onIncrement={h.onIncrement}
-          onDecrement={h.onDecrement}
-        />
-      )}
-    />
-  );
+  // Paid items are inline sponsored cards inside the rails (0208), so the landing screen has no
+  // standalone ad rail: the sector rail that lived here is gone with the wallet.
 
   return (
     <RouteTransitionGate isReady={initialReadDone} variant="store">
@@ -393,15 +367,10 @@ export function DealsLandingScreen({ navigation, route }: Props) {
               ) : null}
             </View>
           ) : mode === 'discounts' ? (
-            <View>
-              <View style={styles.hero}>
-                <AppText style={styles.heroBrand}>{store?.name}</AppText>
-                <AppText style={styles.heroSub}>Discounted Products</AppText>
-              </View>
-              {sectorRail}
+            <View style={styles.hero}>
+              <AppText style={styles.heroBrand}>{store?.name}</AppText>
+              <AppText style={styles.heroSub}>Discounted Products</AppText>
             </View>
-          ) : isListMode ? (
-            sectorRail
           ) : null
         }
         ListEmptyComponent={

@@ -1,10 +1,11 @@
-import React, { memo } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import React, { memo, useCallback } from 'react';
+import { FlatList, StyleSheet } from 'react-native';
 import { hs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useRailCardWidth } from '@/theme/cards';
 import type { Product } from '@data/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
+import { useInlineAdTracking } from '@/hooks/useInlineAdTracking';
 import { SectionHeader, limitRows } from './common';
 import type { SectionProps } from './common';
 import { seeAllHeaderProps } from './seeAll';
@@ -14,7 +15,11 @@ interface DealsOfDaySectionProps extends SectionProps {
   products?: Product[];
 }
 
-/** Home product rail: the authored title, its CTA and its `limit` — nothing defaulted. */
+/**
+ * Home product rail: the authored title, its CTA and its `limit` — nothing defaulted. The server may
+ * have injected inline sponsored cards (0208) into the rows; the rail measures those with the card's own
+ * slot, so an impression is reported only when the card actually scrolls into view.
+ */
 function DealsOfDaySection({
   products,
   title,
@@ -32,6 +37,41 @@ function DealsOfDaySection({
 }: DealsOfDaySectionProps) {
   const rows = limitRows(products ?? [], limit);
   const railWidth = useRailCardWidth();
+  const { onViewableItemsChanged, viewabilityConfig, reportClick } = useInlineAdTracking<Product>();
+
+  const renderCard = useCallback(
+    ({ item: product }: { item: Product }) => {
+      const quantity = quantityOf?.(product.id) ?? 0;
+      return (
+        <MartProductCard
+          product={product}
+          originalPrice={product.originalPrice}
+          variant="rail"
+          width={railWidth}
+          imageAspect={1}
+          showDescription
+          quantity={quantity}
+          isAdded={quantity > 0}
+          showRating={false}
+          showBadge={false}
+          nameLines={2}
+          compactPrice
+          onPress={() => {
+            reportClick(product);
+            onProductClick?.(product);
+          }}
+          onAdd={() => {
+            reportClick(product);
+            onAddToCart?.(product);
+          }}
+          onIncrement={() => onUpdateQuantity?.(product.id, 1)}
+          onDecrement={() => onUpdateQuantity?.(product.id, -1)}
+        />
+      );
+    },
+    [railWidth, quantityOf, onProductClick, onAddToCart, onUpdateQuantity, reportClick],
+  );
+
   if (rows.length === 0) return null;
 
   return (
@@ -42,32 +82,16 @@ function DealsOfDaySection({
         accent={accent}
         {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
       />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {rows.map((product) => {
-          const quantity = quantityOf?.(product.id) ?? 0;
-          return (
-            <MartProductCard
-              key={product.id}
-              product={product}
-              originalPrice={product.originalPrice}
-              variant="rail"
-              width={railWidth}
-              imageAspect={1}
-              showDescription
-              quantity={quantity}
-              isAdded={quantity > 0}
-              showRating={false}
-              showBadge={false}
-              nameLines={2}
-              compactPrice
-              onPress={() => onProductClick?.(product)}
-              onAdd={() => onAddToCart?.(product)}
-              onIncrement={() => onUpdateQuantity?.(product.id, 1)}
-              onDecrement={() => onUpdateQuantity?.(product.id, -1)}
-            />
-          );
-        })}
-      </ScrollView>
+      <FlatList
+        horizontal
+        data={rows}
+        keyExtractor={(product) => product.id}
+        renderItem={renderCard}
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.scroll}
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
+      />
     </>
   );
 }

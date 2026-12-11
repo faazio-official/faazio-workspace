@@ -151,13 +151,14 @@ type Widget struct {
 	// Section knobs mirrored from the feed plane (`contracts.SduiSection`) on the unit the section
 	// publishes as. They are optional, carry no money, and are never evaluated by this plane: keeping
 	// them here means a publish round-trips what the Studio authored instead of silently dropping it.
-	ActiveWindows  []storehours.TimeSlot `json:"activeWindows,omitempty"`
-	MaxDistanceKm  float64               `json:"maxDistanceKm,omitempty"`
-	AllowSponsored bool                  `json:"allowSponsored,omitempty"`
-	MaxAds         int                   `json:"maxAds,omitempty"`
-	Vertical       string                `json:"vertical,omitempty"`
-	Screen         string                `json:"screen,omitempty"`
-	Hidden         bool                  `json:"hidden,omitempty"`
+	ActiveWindows []storehours.TimeSlot `json:"activeWindows,omitempty"`
+	MaxDistanceKm float64               `json:"maxDistanceKm,omitempty"`
+	// InlineAds is the rail's inline sponsored-ads toggle (0208). nil means ON; there is no per-rail
+	// count and no placement choice, so the old allowSponsored/maxAds pair is retired.
+	InlineAds *bool  `json:"inlineAds,omitempty"`
+	Vertical  string `json:"vertical,omitempty"`
+	Screen    string `json:"screen,omitempty"`
+	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 // Payload is the stored/validated layout body (everything except server-injected envelope fields).
@@ -384,9 +385,6 @@ func (p *Payload) Validate() *ValidationError {
 		if w.MaxDistanceKm < 0 || w.MaxDistanceKm > 100 {
 			add(base+".maxDistanceKm", "must be between 0 and 100")
 		}
-		if w.MaxAds < 0 || w.MaxAds > 2 {
-			add(base+".maxAds", "must be between 0 and 2")
-		}
 		if _, err := storehours.NormalizeSlots(&w.ActiveWindows); err != nil {
 			add(base+".activeWindows", err.Error())
 		}
@@ -464,9 +462,6 @@ func validatePayloadSections(sections []contracts.SduiSection) []FieldError {
 		}
 		if section.MaxDistanceKm < 0 || section.MaxDistanceKm > 100 {
 			add(base+".maxDistanceKm", "must be between 0 and 100")
-		}
-		if section.MaxAds < 0 || section.MaxAds > 2 {
-			add(base+".maxAds", "must be between 0 and 2")
 		}
 		if _, err := storehours.NormalizeSlots(&section.ActiveWindows); err != nil {
 			add(base+".activeWindows", err.Error())

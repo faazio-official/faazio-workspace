@@ -16,6 +16,10 @@ type Config struct {
 	MongoURI          string
 	MongoDatabase     string
 	SupabaseJWTSecret string
+	// AdsTokenSecret signs the impression token an inline ad is served with (0208). A click is billed
+	// only when it presents a token this secret signed, so an empty secret fails closed on billing
+	// (impressions stay free). Env-only, never committed.
+	AdsTokenSecret string
 	// PortalJWTSecret signs/verifies the gateway-native SUPER_ADMIN portal session (HS256). Kept
 	// distinct from SupabaseJWTSecret so a portal token can never be minted/verified by the legacy
 	// GoTrue path (blast-radius isolation). Empty disables portal login.
@@ -134,6 +138,7 @@ func Load() Config {
 		MongoURI:                    env("MONGO_URI", ""),
 		MongoDatabase:               env("MONGO_DATABASE", "faazio"),
 		SupabaseJWTSecret:           env("SUPABASE_JWT_SECRET", ""),
+		AdsTokenSecret:              env("ADS_TOKEN_SECRET", ""),
 		PortalJWTSecret:             env("PORTAL_JWT_SECRET", ""),
 		PortalPepper:                env("PORTAL_PEPPER", ""),
 		PortalPublicURL:             env("PORTAL_PUBLIC_URL", ""),

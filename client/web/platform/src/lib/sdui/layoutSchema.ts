@@ -180,8 +180,7 @@ export const sduiWidgetSchema = z
       .max(8)
       .optional(),
     maxDistanceKm: z.number().min(0).max(100).optional(),
-    allowSponsored: z.boolean().optional(),
-    maxAds: z.number().int().min(0).max(2).optional(),
+    inlineAds: z.boolean().optional(),
   })
   .strict();
 
@@ -326,9 +325,8 @@ export const sduiSectionSchema = z.object({
     .optional(),
   // Straight-line band from the shopper's fix; 0 means unbounded. Applied server-side per request.
   maxDistanceKm: z.number().min(0).max(100).optional(),
-  // Promote up to maxAds paid SECTOR_RAIL placements already in this rail's own taxonomy pool.
-  allowSponsored: z.boolean().optional(),
-  maxAds: z.number().int().min(0).max(2).optional(),
+  // Inline sponsored ads inside this rail (0208). Absent = ON; the engine owns the count.
+  inlineAds: z.boolean().optional(),
   // Explicit "View all >" label and its deep link. The category a CTA drills into is the section's
   // own taxonomyCategoryIds, so the CTA never names a second, unread category id.
   seeAllLabel: z.string().max(40).optional(),

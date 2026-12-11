@@ -549,21 +549,21 @@ func TestWidgetSectionKnobsRoundTrip(t *testing.T) {
 	 "widgets":[{"widget_id":"hero_knobs_001","type":"HERO_PROMO_BANNER","slot":"hero_banner","priority":1,
 	  "copy":{"headline":"Knobs"},
 	  "activeWindows":[{"start":"09:00","end":"22:00"}],"maxDistanceKm":12.5,
-	  "allowSponsored":true,"maxAds":2}]}`
+	  "inlineAds":false}]}`
 	p, verr := DecodePayload([]byte(raw))
 	if verr != nil {
 		t.Fatalf("payload rejected: %v", verr.Errors)
 	}
 	w := p.Widgets[0]
 	if len(w.ActiveWindows) != 1 || w.ActiveWindows[0].Start != "09:00" ||
-		w.MaxDistanceKm != 12.5 || !w.AllowSponsored || w.MaxAds != 2 {
+		w.MaxDistanceKm != 12.5 || w.InlineAds == nil || *w.InlineAds {
 		t.Fatalf("section knobs lost in decode: %+v", w)
 	}
 	out, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"activeWindows"`, `"maxDistanceKm"`, `"allowSponsored"`, `"maxAds"`} {
+	for _, key := range []string{`"activeWindows"`, `"maxDistanceKm"`, `"inlineAds"`} {
 		if !strings.Contains(string(out), key) {
 			t.Fatalf("%s dropped on the way out: %s", key, out)
 		}
@@ -607,7 +607,6 @@ func TestDecodePayloadRejectsMalformedLayouts(t *testing.T) {
 			widget(m)["schedule"].(map[string]any)["expires_at_utc"] = "2026-11-28T10:39:00Z"
 		}), "widgets[0].schedule.expires_at_utc"},
 		{"unknown root field", base(func(m map[string]any) { m["surprise"] = true }), "$"},
-		{"maxAds out of range", base(func(m map[string]any) { widget(m)["maxAds"] = float64(5) }), "widgets[0].maxAds"},
 		{"maxDistanceKm out of range", base(func(m map[string]any) { widget(m)["maxDistanceKm"] = float64(250) }), "widgets[0].maxDistanceKm"},
 		{"bad active window", base(func(m map[string]any) {
 			widget(m)["activeWindows"] = []any{map[string]any{"start": "25:00", "end": "22:00"}}
@@ -1072,7 +1071,7 @@ func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 		DistrictIDs:   []string{"TRICHY"},
 		HideWhenEmpty: &keepVisible,
 		SeeAllLabel:   "View all", SeeAllRoute: "faazio://mart",
-		MaxDistanceKm: 12.5, AllowSponsored: true, MaxAds: 2,
+		MaxDistanceKm: 12.5, InlineAds: &keepVisible,
 	}}
 	sectionsJSON, err := json.Marshal(sections)
 	if err != nil {
@@ -1110,7 +1109,7 @@ func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 	if len(section.ActiveWindows) != 1 || section.ActiveWindows[0] != sections[0].ActiveWindows[0] {
 		t.Errorf("activeWindows changed: %+v", section.ActiveWindows)
 	}
-	if section.MaxDistanceKm != 12.5 || !section.AllowSponsored || section.MaxAds != 2 {
+	if section.MaxDistanceKm != 12.5 || section.InlineAds == nil || !*section.InlineAds {
 		t.Errorf("advanced fields changed: %+v", section)
 	}
 	if section.HideWhenEmpty == nil || *section.HideWhenEmpty || len(section.TaxonomyCategoryIDs) != 1 ||

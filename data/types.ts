@@ -68,6 +68,14 @@ export interface Product {
    */
   isAvailableNow?: boolean;
   nextAvailableAt?: string;
+  /**
+   * Inline sponsored card (0208): the server injected this bought item into an organic rail and
+   * flagged it. The card renders a small "Ad" pill and mesures itself with `slotId`, billing a click
+   * with `impressionToken`. Never set by a seller and never set client-side.
+   */
+  isSponsored?: boolean;
+  slotId?: string;
+  impressionToken?: string;
 }
 
 /** One IST selling window on a product or dish (migration 0195). */
@@ -171,6 +179,10 @@ export interface MartDeal {
   storeId?: string;
   /** The item has sibling size/pack SKUs; its Add pill reads "Add ⌃". */
   hasVariants?: boolean;
+  /** Inline sponsored card (0208): the server's "Ad" flag, its slot and its impression token. */
+  isSponsored?: boolean;
+  slotId?: string;
+  impressionToken?: string;
 }
 
 export interface NearbyOffer extends Product {
@@ -434,6 +446,10 @@ export interface SpecialDish {
   availabilitySlots?: AvailabilitySlot[];
   isAvailableNow?: boolean;
   nextAvailableAt?: string;
+  /** Inline sponsored dish (0208): the server's "Ad" flag, its slot and its impression token. */
+  isSponsored?: boolean;
+  slotId?: string;
+  impressionToken?: string;
 }
 
 /** Top-of-week dish rail entry (owner: features/food). */

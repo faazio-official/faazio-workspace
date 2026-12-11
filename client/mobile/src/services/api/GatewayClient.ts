@@ -1961,12 +1961,18 @@ export class GatewayClient {
     slotId: string,
     event: 'impression' | 'click',
     deviceId?: string,
+    impressionToken?: string,
   ): Promise<boolean> {
     if (!slotId || !REMOTE_ENABLED) return false;
     try {
       await this.http<{ ok: boolean }>('/ads/events', {
         method: 'POST',
-        body: JSON.stringify({ slotId, event, ...(deviceId ? { deviceId } : {}) }),
+        body: JSON.stringify({
+          slotId,
+          event,
+          ...(deviceId ? { deviceId } : {}),
+          ...(impressionToken ? { impressionToken } : {}),
+        }),
       });
       return true;
     } catch (err) {

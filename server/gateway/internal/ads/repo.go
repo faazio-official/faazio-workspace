@@ -1,19 +1,22 @@
-// Package ads owns the seller-buyable product rails (ads.ad_order_items, migration 0160). Banners
-// are NOT this context - they are SDUI layout widgets served by internal/sdui. Sellers fund a
-// prepaid wallet, launch CPC campaigns, and only unique valid clicks debit money. Every mutation is
-// audited. Non-PII business data, cached by placement for the anon `/ads/live` read.
+// Package ads owns the seller-buyable inline ads plane (ads.ad_order_items, migration 0160 as
+// reworked by 0208). Banners are NOT this context - they are SDUI layout widgets served by
+// internal/sdui. A seller buys a scheduled campaign capped by a budget; only a unique valid click is
+// billed, and the billed amount is deducted from the seller's sales payout (ads.sales_deductions) rather
+// than from a prepaid wallet. Every mutation is audited. Non-PII business data, cached per district.
 package ads
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -31,29 +34,39 @@ type Slot struct {
 	RequestedAt      string `json:"requestedAt"`
 }
 
-// LiveAd is the anon-visible LIVE ad projection (display fields only; no performance counters).
+// LiveAd is one servable inline ad joined to its catalog/directory row. It is display data only (no
+// seller money, no performance counters) plus the ids the phone needs to measure: the slot it was bought
+// through and the HMAC impression token that makes a click billable.
 type LiveAd struct {
-	SlotID    string `json:"slotId"`
-	SellerID  string `json:"sellerId"`
-	ProductID string `json:"productId"`
-	Placement string `json:"placement"`
+	SlotID          string `json:"slotId"`
+	SellerID        string `json:"sellerId"`
+	ProductID       string `json:"productId"`
+	ItemType        string `json:"itemType"`  // PRODUCT | DISH
+	Placement       string `json:"placement"` // SECTOR_RAIL (the single inline placement)
+	StoreID         string `json:"storeId,omitempty"`
+	Name            string `json:"name"`
+	NameTA          string `json:"nameTa,omitempty"`
+	ImageURL        string `json:"image,omitempty"`
+	Emoji           string `json:"emoji,omitempty"`
+	PricePaisa      int64  `json:"pricePaisa"`
+	MRPPaisa        *int64 `json:"mrpPaisa,omitempty"`
+	Rating          *float64 `json:"rating,omitempty"`
+	SubCategoryID   string `json:"subCategoryId,omitempty"`
+	ParentCategory  string `json:"parentCategoryId,omitempty"`
+	StoreName       string `json:"storeName,omitempty"`
+	Vertical        string `json:"app,omitempty"`
+	OpenTime        string `json:"openTime,omitempty"`
+	CloseTime       string `json:"closeTime,omitempty"`
+	Availability    []storehours.TimeSlot `json:"availabilitySlots"`
+	ImpressionToken string `json:"impressionToken,omitempty"`
 }
 
-// RecordResult reports what a measured event did. Impressions never bill; a click bills only when
-// it is the first billable click for this subject/order/product on the IST day and the wallet can
-// cover it.
+// RecordResult reports what a measured event did. Impressions never bill; a click bills only when it is
+// the first click for this subject/order/product on the IST day and the campaign can pay for it.
 type RecordResult struct {
 	Recorded  bool  `json:"recorded"`
 	Billed    bool  `json:"billed"`
 	CostPaisa int64 `json:"costPaisa"`
-}
-
-// Wallet is a seller's prepaid ad balance (paisa internally).
-type Wallet struct {
-	SellerID           string `json:"sellerId"`
-	BalancePaisa       int64  `json:"balancePaisa"`
-	LifetimeTopupPaisa int64  `json:"lifetimeTopupPaisa"`
-	UpdatedAt          string `json:"updatedAt"`
 }
 
 // Rate is one ads.rate_card row. Sector "" means the placement-wide fallback.
@@ -65,15 +78,17 @@ type Rate struct {
 	IsActive      bool   `json:"isActive"`
 }
 
-// OrderItem is one served product on one placement.
-type OrderItem struct {
+// Item is one promoted item on one campaign: a Mart/Pharma product or a Food dish.
+type Item struct {
 	SlotID           string `json:"slotId"`
 	ProductID        string `json:"productId"`
+	ItemType         string `json:"itemType"`
 	Placement        string `json:"placement"`
 	Name             string `json:"name"`
 	ImageURL         string `json:"imageUrl"`
 	Emoji            string `json:"emoji"`
 	StoreID          string `json:"storeId,omitempty"`
+	SubCategoryID    string `json:"subCategoryId,omitempty"`
 	CPCPaisa         int64  `json:"cpcPaisa"`
 	Views            int64  `json:"views"`
 	Clicks           int64  `json:"clicks"`
@@ -81,51 +96,97 @@ type OrderItem struct {
 	RevenuePaisa     int64  `json:"revenuePaisa"`
 }
 
-// Order is one seller campaign (budget cap) with its served items and rolled-up stats.
+// Order is one seller campaign (a budget cap + a schedule) with its promoted items and rolled-up stats.
 type Order struct {
-	OrderID          string      `json:"orderId"`
-	SellerID         string      `json:"sellerId"`
-	Status           string      `json:"status"`
-	BudgetPaisa      int64       `json:"budgetPaisa"`
-	SpentPaisa       int64       `json:"spentPaisa"`
-	DistrictCodes    []string    `json:"districtCodes"`
-	Views            int64       `json:"views"`
-	Clicks           int64       `json:"clicks"`
-	OrdersAttributed int64       `json:"ordersAttributed"`
-	RevenuePaisa     int64       `json:"revenuePaisa"`
-	CreatedAt        string      `json:"createdAt"`
-	Items            []OrderItem `json:"items"`
+	OrderID          string   `json:"orderId"`
+	SellerID         string   `json:"sellerId"`
+	Title            string   `json:"title"`
+	Status           string   `json:"status"`
+	BudgetPaisa      int64    `json:"budgetPaisa"`
+	SpentPaisa       int64    `json:"spentPaisa"`
+	DistrictCodes    []string `json:"districtCodes"`
+	StartsAt         string   `json:"startsAt"`
+	EndsAt           string   `json:"endsAt,omitempty"`
+	Views            int64    `json:"views"`
+	Clicks           int64    `json:"clicks"`
+	OrdersAttributed int64    `json:"ordersAttributed"`
+	RevenuePaisa     int64    `json:"revenuePaisa"`
+	CreatedAt        string   `json:"createdAt"`
+	Items            []Item   `json:"items"`
 }
 
-// NewItem is one product+placement the seller picked in the wizard.
-type NewItem struct {
-	ProductID string `json:"productId"`
-	Placement string `json:"placement"`
+// OrderInput is a campaign create/update. ItemIDs are the seller's own live product ids (MART/PHARMA) or
+// dish ids (FOOD); the item type and its category are derived server-side from the seller's store.
+// StartsAt/EndsAt are optional: nil starts now and runs until the budget is exhausted.
+type OrderInput struct {
+	Title         string
+	BudgetPaisa   int64
+	DistrictCodes []string
+	StartsAt      *time.Time
+	EndsAt        *time.Time
+	ItemIDs       []string
+}
+
+// SellerAdSummary is one row of the Super Admin per-seller search: the shop and its ad spend.
+type SellerAdSummary struct {
+	SellerID     string `json:"sellerId"`
+	ShopName     string `json:"shopName"`
+	OwnerName    string `json:"ownerName"`
+	Phone        string `json:"phone,omitempty"`
+	Email        string `json:"email,omitempty"`
+	DistrictCode string `json:"districtCode"`
+	App          string `json:"app"`
+	Cycle        string `json:"cycle"`
+	SpendPaisa   int64  `json:"spendPaisa"`
+}
+
+// SalesBalance is the seller's payouts-side net sales balance (implemented by internal/payouts). The
+// admin ads board shows what a campaign's billed clicks are being deducted from.
+type SalesBalance interface {
+	NetPayable(ctx context.Context, sellerID string) (int64, error)
 }
 
 // ErrNotFound is returned when a row is absent.
 var ErrNotFound = errors.New("ads: not found")
 
-// ErrProductNotOwned is returned when a wizard item is not the seller's own ACTIVE product.
-var ErrProductNotOwned = errors.New("ads: product not owned by seller")
+// ErrItemNotOwned is returned when a campaign item is not the seller's own ACTIVE product/dish.
+var ErrItemNotOwned = errors.New("ads: item not owned by seller")
 
-// ErrDistrictNotAllowed is returned when a campaign targets a district the seller does not
-// operate in (migration 0165: targeting is limited to the seller's own district_code).
+// ErrDistrictNotAllowed is returned when a campaign targets a district the seller does not operate in
+// (migration 0165: targeting is limited to the seller's own district_code).
 var ErrDistrictNotAllowed = errors.New("ads: district not served by seller")
 
-// ErrWalletEmpty is returned when the wallet cannot cover the requested campaign budget.
-var ErrWalletEmpty = errors.New("ads: wallet balance too low")
+// ErrInvalidCampaign is returned for a create/update the schema cannot accept.
+var ErrInvalidCampaign = errors.New("ads: invalid campaign")
 
-// minTopupPaisa is the platform floor for a custom top-up (₹200); the rate card can raise it.
-const minTopupPaisa = 20000
+// ErrInvalidStatus is returned for a status transition the engine does not allow.
+var ErrInvalidStatus = errors.New("ads: invalid campaign status")
+
+// inlinePlacement is the single placement an inline campaign buys; the item's own store supplies the
+// sector (MART/FOOD/PHARMA), which is what the rate card prices.
+const inlinePlacement = "SECTOR_RAIL"
+
+// maxCampaignItems caps one campaign's promoted items.
+const maxCampaignItems = 20
 
 // Repo reads/writes the ads schema.
 type Repo struct {
-	pool *db.Pool
+	pool   *db.Pool
+	signer *TokenSigner
 }
 
 // New returns an ads repo.
 func New(pool *db.Pool) *Repo { return &Repo{pool: pool} }
+
+// WithSigner attaches the impression-token signer so a served inline ad carries a token a click can
+// redeem. Nil keeps impressions (free) working and fails closed on billing: no token, no bill.
+func (r *Repo) WithSigner(s *TokenSigner) *Repo {
+	r.signer = s
+	return r
+}
+
+// Signer returns the repo's token signer (nil when no ads secret is configured).
+func (r *Repo) Signer() *TokenSigner { return r.signer }
 
 const slotSelect = `
 	select slot_id, seller_id, product_id, placement::text, coalesce(state_code,''),
@@ -155,53 +216,6 @@ func (r *Repo) List(ctx context.Context, sellerID, stateCode string) ([]Slot, er
 	return out, rows.Err()
 }
 
-// Live lists servable LIVE items, optionally filtered by placement. An item is servable only while
-// its campaign is ACTIVE, the wallet can cover one click, the campaign budget has room, the store is
-// live, and the product is in stock — never serve (or bill) a closed/out-of-stock card.
-// Live returns the anon-visible LIVE ads for a placement, scoped to the shopper's district.
-// district "" (unknown location) serves only campaigns with no district targeting; a known
-// district serves untargeted campaigns plus campaigns that list that district (migration 0165).
-func (r *Repo) Live(ctx context.Context, placement, district string) ([]LiveAd, error) {
-	if r.pool == nil {
-		return nil, fmt.Errorf("ads: database not configured")
-	}
-	rows, err := r.pool.Query(ctx, `
-		select i.slot_id, i.seller_id, i.product_id, i.placement::text
-		  from ads.ad_order_items i
-		  join ads.ad_orders o on o.order_id = i.order_id
-		  join ads.wallets w on w.seller_id = i.seller_id
-		  join catalog.products p on p.id = i.product_id
-		                          and p.status = 'ACTIVE' and p.deleted_at is null
-		  join directory.stores st on st.id = p.store_id
-		                          and st.is_live and st.approval_status = 'ACTIVE'
-		 where o.status = 'ACTIVE'
-		   and w.balance_paisa >= i.cpc_paisa
-		   and o.spent_paisa + i.cpc_paisa <= o.budget_paisa
-		   and (cardinality(o.district_codes) = 0 or $2 = any(o.district_codes))
-		   and exists (
-		     select 1 from inventory.stock s
-		      where s.product_id = p.id
-		        and coalesce(s.available, true)
-		        and coalesce(p.in_stock, true)
-		        and (s.expiry_date is null or s.expiry_date >= current_date))
-		   and ($1 = '' or i.placement::text = $1)
-		 order by o.created_at desc, i.created_at desc
-		 limit 50`, placement, district)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []LiveAd{}
-	for rows.Next() {
-		var a LiveAd
-		if err := rows.Scan(&a.SlotID, &a.SellerID, &a.ProductID, &a.Placement); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
 // ByID returns one legacy slot.
 func (r *Repo) ByID(ctx context.Context, id string) (Slot, bool, error) {
 	if r.pool == nil {
@@ -215,38 +229,6 @@ func (r *Repo) ByID(ctx context.Context, id string) (Slot, bool, error) {
 		return Slot{}, false, err
 	}
 	return s, true, nil
-}
-
-// ProductOwnedBy reports whether the catalog product belongs to the seller (through its store).
-func (r *Repo) ProductOwnedBy(ctx context.Context, productID, sellerID string) (bool, error) {
-	if r.pool == nil {
-		return false, fmt.Errorf("ads: database not configured")
-	}
-	var ok bool
-	err := r.pool.QueryRow(ctx, `
-		select exists (
-			select 1 from catalog.products p
-			  join directory.stores st on st.id = p.store_id
-			 where p.id = $1 and st.seller_id = $2
-			   and p.status = 'ACTIVE' and p.deleted_at is null)`, productID, sellerID).Scan(&ok)
-	return ok, err
-}
-
-// SellerScope returns a seller's district and parent state.
-func (r *Repo) SellerScope(ctx context.Context, sellerID string) (districtCode, stateCode string, ok bool, err error) {
-	if r.pool == nil {
-		return "", "", false, fmt.Errorf("ads: database not configured")
-	}
-	err = r.pool.QueryRow(ctx, `
-		select coalesce(district_code,''), coalesce(state_code,'')
-		  from sellers.sellers where seller_id = $1`, sellerID).Scan(&districtCode, &stateCode)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", false, nil
-		}
-		return "", "", false, err
-	}
-	return districtCode, stateCode, true, nil
 }
 
 // Request inserts a legacy REQUESTED slot.
@@ -282,9 +264,120 @@ func (r *Repo) SetStatus(ctx context.Context, id, status string) (Slot, bool, er
 	return s, true, nil
 }
 
+// Live returns the servable inline ads of one placement for a shopper district. `placement` "" means
+// every placement; `vertical` "" means every catalog app (Main Home merchandises across all three).
+// A row is servable only while its campaign is ACTIVE inside its schedule, the budget still covers one
+// click, the store is live + approved + open now, the item is ACTIVE and in stock, and the store's
+// registered district is the shopper's district (a targeted campaign must also list it).
+func (r *Repo) Live(ctx context.Context, placement, vertical, district string) ([]LiveAd, error) {
+	return r.serve(ctx, placement, vertical, district, true)
+}
+
+// LiveInline is Live for the SDUI compile pass: it always bills through the inline placement and
+// resolves every vertical unless one is named.
+func (r *Repo) LiveInline(ctx context.Context, vertical, district string) ([]LiveAd, error) {
+	return r.serve(ctx, "", vertical, district, true)
+}
+
+// dueCampaigns resigns every due campaign on the serve path (implements contracts.SponsoredSource's
+// scheduled/ended semantics). It is deliberately not exported: the index scans are cheap and the
+// caller has nothing to repair.
+func (r *Repo) serve(ctx context.Context, placement, vertical, district string, sign bool) ([]LiveAd, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("ads: database not configured")
+	}
+	_ = r.tick(ctx)
+	rows, err := r.pool.Query(ctx, `
+		select i.slot_id, i.seller_id, i.product_id, i.item_type, i.placement::text,
+		       coalesce(i.store_id, ''), coalesce(p.name, m.name, ''), coalesce(p.name_ta, m.name_ta, ''),
+		       coalesce(p.image_url, m.image, ''), coalesce(p.emoji, m.emoji, ''),
+		       coalesce(p.price_paisa, m.price_paisa, 0),
+		       coalesce(p.mrp_paisa, m.mrp_paisa),
+		       coalesce(p.rating::float8, m.rating::float8),
+		       coalesce(i.sub_category_id, m.sub_category_id, ''),
+		       coalesce(tc.parent_id, sub.parent_id, ''),
+		       coalesce(st.name, ''), coalesce(st.app::text, ''),
+		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(p.availability_slots, m.availability_slots, '[]'::jsonb)
+		  from ads.ad_order_items i
+		  join ads.ad_orders o on o.order_id = i.order_id
+		  join directory.stores st on st.id = coalesce(
+		         i.store_id,
+		         (select p1.store_id from catalog.products p1 where p1.id = i.product_id limit 1),
+		         (select m1.venue_id from directory.menus m1 where m1.dish_id = i.product_id limit 1))
+		  left join catalog.products p on p.id = i.product_id and i.item_type = 'PRODUCT'
+		  left join directory.menus m on m.dish_id = i.product_id and i.item_type = 'DISH'
+		  left join taxonomy.categories tc on tc.id = p.taxonomy_category_id
+		  left join taxonomy.categories sub on sub.id = m.sub_category_id
+		 where o.status = 'ACTIVE'
+		   and o.starts_at <= now()
+		   and (o.ends_at is null or o.ends_at > now())
+		   and o.spent_paisa + i.cpc_paisa <= o.budget_paisa
+		   and st.is_live and st.approval_status = 'ACTIVE'
+		   and st.district_code = $2
+		   and (cardinality(o.district_codes) = 0 or st.district_code = any(o.district_codes))
+		   and ($1 = '' or i.placement::text = $1)
+		   and ($3 = '' or st.app::text = $3)
+		   and (
+		     (i.item_type = 'PRODUCT'
+		       and p.status = 'ACTIVE' and p.deleted_at is null and coalesce(p.in_stock, true)
+		       and public.is_item_available_ist(st.open_time, st.close_time, p.availability_slots)
+		       and exists (select 1 from inventory.stock s
+		                    where s.product_id = p.id and coalesce(s.available, true)
+		                      and (s.expiry_date is null or s.expiry_date >= current_date)))
+		     or
+		     (i.item_type = 'DISH'
+		       and m.status = 'ACTIVE' and coalesce(m.in_stock, true)
+		       and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots))
+		   )
+		 order by o.created_at desc, i.created_at desc
+		 limit 50`, placement, district, vertical)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LiveAd{}
+	for rows.Next() {
+		var (
+			a        LiveAd
+			slotsRaw []byte
+		)
+		if err := rows.Scan(&a.SlotID, &a.SellerID, &a.ProductID, &a.ItemType, &a.Placement,
+			&a.StoreID, &a.Name, &a.NameTA, &a.ImageURL, &a.Emoji, &a.PricePaisa, &a.MRPPaisa,
+			&a.Rating, &a.SubCategoryID, &a.ParentCategory, &a.StoreName, &a.Vertical,
+			&a.OpenTime, &a.CloseTime, &slotsRaw); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(slotsRaw, &a.Availability)
+		if sign {
+			a.ImpressionToken = r.signer.Issue(a.SlotID, time.Now())
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// tick promotes a campaign whose start arrived and completes one whose end passed, so the seller and
+// the Super Admin always read the status the engine is actually serving.
+func (r *Repo) tick(ctx context.Context) error {
+	if r.pool == nil {
+		return fmt.Errorf("ads: database not configured")
+	}
+	if _, err := r.pool.Exec(ctx, `
+		update ads.ad_orders set status = 'ACTIVE'
+		 where status = 'SCHEDULED' and starts_at <= now()
+		   and (ends_at is null or ends_at > now())`); err != nil {
+		return err
+	}
+	_, err := r.pool.Exec(ctx, `
+		update ads.ad_orders set status = 'ENDED'
+		 where status in ('ACTIVE', 'SCHEDULED') and ends_at is not null and ends_at <= now()`)
+	return err
+}
+
 // RecordEvent measures one impression or click for a subject key ('u:<id>' or 'd:<device>').
-// Impressions dedupe once per (subject, slot, IST day). A click dedupes once per (subject, order,
-// product, IST day) and debits the seller wallet once when billable.
+// Impressions dedupe once per (subject, slot, IST day) and never bill. A click dedupes once per
+// (subject, order, product, IST day); the first one bills when the campaign can pay for it.
 func (r *Repo) RecordEvent(ctx context.Context, subjectKey, slotID, event string) (RecordResult, error) {
 	if r.pool == nil {
 		return RecordResult{}, fmt.Errorf("ads: database not configured")
@@ -321,6 +414,9 @@ func (r *Repo) recordImpression(ctx context.Context, subjectKey, slotID string) 
 	return RecordResult{Recorded: true}, nil
 }
 
+// recordClick is the billing transaction: one click row (deduped per subject/order/product/IST day),
+// then - only when the campaign can still pay - a budget debit and one ads.sales_deductions row, which
+// internal/payouts subtracts from the seller's net sales payable. No wallet is touched.
 func (r *Repo) recordClick(ctx context.Context, subjectKey, slotID string) (res RecordResult, err error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -343,18 +439,20 @@ func (r *Repo) recordClick(ctx context.Context, subjectKey, slotID string) (res 
 	}
 
 	var (
-		orderID, sellerID, productID, status            string
-		cpcPaisa, budgetPaisa, spentPaisa, balancePaisa int64
+		orderID, sellerID, productID, status string
+		cpcPaisa, budgetPaisa, spentPaisa    int64
+		startsAt                             time.Time
+		endsAt                               *time.Time
 	)
 	err = tx.QueryRow(ctx, `
 		select i.order_id, i.seller_id, i.product_id, i.cpc_paisa,
-		       o.budget_paisa, o.spent_paisa, o.status::text, w.balance_paisa
+		       o.budget_paisa, o.spent_paisa, o.status::text, o.starts_at, o.ends_at
 		  from ads.ad_order_items i
 		  join ads.ad_orders o on o.order_id = i.order_id
-		  join ads.wallets w on w.seller_id = i.seller_id
 		 where i.slot_id = $1
-		 for update`, slotID).Scan(
-		&orderID, &sellerID, &productID, &cpcPaisa, &budgetPaisa, &spentPaisa, &status, &balancePaisa)
+		 for update of o`, slotID).Scan(
+		&orderID, &sellerID, &productID, &cpcPaisa, &budgetPaisa, &spentPaisa, &status,
+		&startsAt, &endsAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The slot vanished between the insert and the lookup; the deferred rollback drops the
@@ -369,28 +467,28 @@ func (r *Repo) recordClick(ctx context.Context, subjectKey, slotID string) (res 
 		return RecordResult{}, err
 	}
 
-	billable := status == "ACTIVE" && balancePaisa >= cpcPaisa && spentPaisa+cpcPaisa <= budgetPaisa
+	now := time.Now()
+	inWindow := status == "ACTIVE" && !startsAt.After(now) && (endsAt == nil || endsAt.After(now))
+	billable := inWindow && spentPaisa+cpcPaisa <= budgetPaisa
 	if !billable {
 		return RecordResult{Recorded: true}, tx.Commit(ctx)
 	}
 
 	if _, err := tx.Exec(ctx, `
-		update ads.wallets set balance_paisa = balance_paisa - $1 where seller_id = $2`,
-		cpcPaisa, sellerID); err != nil {
-		return RecordResult{}, err
-	}
-	if _, err := tx.Exec(ctx, `
-		insert into ads.wallet_ledger
-		  (entry_id, seller_id, kind, amount_paisa, balance_after_paisa, order_id, click_id, note)
-		values ($1, $2, 'CLICK', $3, $4, $5, $6, '')`,
-		"wl-"+shortID(), sellerID, -cpcPaisa, balancePaisa-cpcPaisa, orderID, clickID); err != nil {
-		return RecordResult{}, err
-	}
-	if _, err := tx.Exec(ctx, `
-		update ads.ad_orders set spent_paisa = spent_paisa + $1,
+		update ads.ad_orders
+		   set spent_paisa = spent_paisa + $1,
 		       status = case when spent_paisa + $1 >= budget_paisa then 'EXHAUSTED'::ad_order_status
 		                     else status end
 		 where order_id = $2`, cpcPaisa, orderID); err != nil {
+		return RecordResult{}, err
+	}
+	// One deduction row per billed click: the seller's sales payout carries it (0208).
+	if _, err := tx.Exec(ctx, `
+		insert into ads.sales_deductions
+		  (deduction_id, seller_id, order_id, click_id, amount_paisa, cycle)
+		values ($1, $2, $3, $4, $5, to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM'))
+		on conflict (click_id) do nothing`,
+		"sd-"+shortID(), sellerID, orderID, clickID, cpcPaisa); err != nil {
 		return RecordResult{}, err
 	}
 	if _, err := tx.Exec(ctx,
@@ -453,109 +551,6 @@ func (r *Repo) AttributeOrder(ctx context.Context, slotID string, revenuePaisa i
 		       revenue_paisa = revenue_paisa + $2
 		 where slot_id = $1`, slotID, revenuePaisa)
 	return err
-}
-
-// Wallet returns a seller's balance (zero when no wallet exists yet).
-func (r *Repo) Wallet(ctx context.Context, sellerID string) (Wallet, error) {
-	if r.pool == nil {
-		return Wallet{}, fmt.Errorf("ads: database not configured")
-	}
-	var w Wallet
-	var updated time.Time
-	err := r.pool.QueryRow(ctx, `
-		select seller_id, balance_paisa, lifetime_topup_paisa, updated_at
-		  from ads.wallets where seller_id = $1`, sellerID).Scan(
-		&w.SellerID, &w.BalancePaisa, &w.LifetimeTopupPaisa, &updated)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Wallet{SellerID: sellerID, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}, nil
-		}
-		return Wallet{}, err
-	}
-	w.UpdatedAt = updated.UTC().Format(time.RFC3339)
-	return w, nil
-}
-
-// Wallets returns every seller wallet (Super Admin board).
-func (r *Repo) Wallets(ctx context.Context) ([]Wallet, error) {
-	if r.pool == nil {
-		return nil, fmt.Errorf("ads: database not configured")
-	}
-	rows, err := r.pool.Query(ctx, `
-		select seller_id, balance_paisa, lifetime_topup_paisa, updated_at
-		  from ads.wallets order by updated_at desc limit 200`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Wallet{}
-	for rows.Next() {
-		var w Wallet
-		var updated time.Time
-		if err := rows.Scan(&w.SellerID, &w.BalancePaisa, &w.LifetimeTopupPaisa, &updated); err != nil {
-			return nil, err
-		}
-		w.UpdatedAt = updated.UTC().Format(time.RFC3339)
-		out = append(out, w)
-	}
-	return out, rows.Err()
-}
-
-// Topup credits a seller wallet (test/settlement credit — no live card rail is called) and writes a
-// ledger entry. Minimum ₹200 unless the rate card raises it.
-func (r *Repo) Topup(ctx context.Context, sellerID string, amountPaisa int64, note string) (Wallet, error) {
-	if r.pool == nil {
-		return Wallet{}, fmt.Errorf("ads: database not configured")
-	}
-	min := r.minTopup(ctx)
-	if amountPaisa < min {
-		return Wallet{}, fmt.Errorf("ads: top-up below the ₹%d minimum", min/100)
-	}
-	if note == "" {
-		note = "Ad wallet top-up (test settlement)"
-	}
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return Wallet{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var balance int64
-	if err := tx.QueryRow(ctx, `
-		insert into ads.wallets (seller_id, balance_paisa, lifetime_topup_paisa)
-		values ($1, $2, $2)
-		on conflict (seller_id) do update
-		  set balance_paisa = ads.wallets.balance_paisa + excluded.balance_paisa,
-		      lifetime_topup_paisa = ads.wallets.lifetime_topup_paisa + excluded.lifetime_topup_paisa
-		returning balance_paisa`, sellerID, amountPaisa).Scan(&balance); err != nil {
-		return Wallet{}, err
-	}
-	if _, err := tx.Exec(ctx, `
-		insert into ads.wallet_ledger
-		  (entry_id, seller_id, kind, amount_paisa, balance_after_paisa, note)
-		values ($1, $2, 'TOPUP', $3, $4, $5)`,
-		"wt-"+shortID(), sellerID, amountPaisa, balance, note); err != nil {
-		return Wallet{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Wallet{}, err
-	}
-	return r.Wallet(ctx, sellerID)
-}
-
-// minTopup returns the largest minimum top-up configured on any active rate row (₹200 default).
-func (r *Repo) minTopup(ctx context.Context) int64 {
-	if r.pool == nil {
-		return minTopupPaisa
-	}
-	var m int64
-	_ = r.pool.QueryRow(ctx,
-		`select coalesce(max(min_topup_paisa), $1) from ads.rate_card where is_active`,
-		minTopupPaisa).Scan(&m)
-	if m < minTopupPaisa {
-		return minTopupPaisa
-	}
-	return m
 }
 
 // Rates returns the whole rate card.
@@ -649,91 +644,61 @@ func (r *Repo) RateFor(ctx context.Context, placement, sector string) int64 {
 	return cpc
 }
 
-// CreateOrder validates ownership/placement, caps the budget at the prepaid balance, and inserts the
-// campaign with one item per (product, placement). A locked CPC is stored per item. districtCodes
-// targets the campaign to shopper districts (empty = every district).
-func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int64, districtCodes []string, items []NewItem) (Order, error) {
+// CreateOrder validates the picked items (the seller's own live product/dish rows), locks the CPC,
+// keeps the campaign inside the seller's own district, and inserts the campaign + one item per pick.
+// A campaign never touches a wallet: the budget is a ceiling on what billed clicks may deduct.
+func (r *Repo) CreateOrder(ctx context.Context, sellerID string, in OrderInput) (Order, error) {
 	if r.pool == nil {
 		return Order{}, fmt.Errorf("ads: database not configured")
 	}
-	if sellerID == "" || budgetPaisa <= 0 || len(items) == 0 {
-		return Order{}, fmt.Errorf("ads: seller, budget and at least one product are required")
+	if sellerID == "" || in.BudgetPaisa <= 0 || len(in.ItemIDs) == 0 {
+		return Order{}, fmt.Errorf("%w: seller, budget and at least one item are required", ErrInvalidCampaign)
 	}
-	if len(items) > 20 {
-		items = items[:20]
+	if in.EndsAt != nil && in.StartsAt != nil && !in.EndsAt.After(*in.StartsAt) {
+		return Order{}, fmt.Errorf("%w: the end must be after the start", ErrInvalidCampaign)
 	}
-	codes := normalizeDistricts(districtCodes)
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Order{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var balance int64
-	if err := tx.QueryRow(ctx,
-		`select balance_paisa from ads.wallets where seller_id = $1 for update`, sellerID).Scan(&balance); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Order{}, ErrWalletEmpty
-		}
+	codes, err := r.scopeDistricts(ctx, tx, sellerID, in.DistrictCodes)
+	if err != nil {
 		return Order{}, err
 	}
-	if balance <= 0 || budgetPaisa > balance {
-		return Order{}, ErrWalletEmpty
-	}
-
-	// District targeting is limited to the seller's own district (migration 0047): a seller with
-	// no district_code set cannot target; otherwise every listed code must match their own.
-	if len(codes) > 0 {
-		var sellerDistrict string
-		if err := tx.QueryRow(ctx,
-			`select coalesce(district_code,'') from sellers.sellers where seller_id = $1 for update`, sellerID).Scan(&sellerDistrict); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return Order{}, ErrProductNotOwned
-			}
-			return Order{}, err
-		}
-		for _, c := range codes {
-			if sellerDistrict == "" || c != sellerDistrict {
-				return Order{}, ErrDistrictNotAllowed
-			}
-		}
-	}
-
 	orderID := "ad-ord-" + shortID()
+	startsAt, endsAt := in.StartsAt, in.EndsAt
+	status := "ACTIVE"
+	if startsAt == nil {
+		now := time.Now()
+		startsAt = &now
+	}
+	if startsAt.After(time.Now()) {
+		status = "SCHEDULED"
+	}
 	if _, err := tx.Exec(ctx, `
-		insert into ads.ad_orders (order_id, seller_id, budget_paisa, district_codes, status)
-		values ($1, $2, $3, $4, 'ACTIVE')`, orderID, sellerID, budgetPaisa, codes); err != nil {
+		insert into ads.ad_orders
+		  (order_id, seller_id, title, budget_paisa, district_codes, status, starts_at, ends_at)
+		values ($1, $2, $3, $4, $5, $6::ad_order_status, $7, $8)`,
+		orderID, sellerID, strings.TrimSpace(in.Title), in.BudgetPaisa, codes,
+		status, *startsAt, endsAt); err != nil {
 		return Order{}, err
 	}
-
-	for _, it := range items {
-		placement := it.Placement
-		if !validPlacement(placement) {
-			return Order{}, fmt.Errorf("ads: invalid placement %q", placement)
+	seen := map[string]struct{}{}
+	for _, id := range in.ItemIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
 		}
-		var (
-			app, storeID, stateCode string
-		)
-		err := tx.QueryRow(ctx, `
-			select p.app::text, coalesce(p.store_id,''), coalesce(st.state_code,'')
-			  from catalog.products p
-			  join directory.stores st on st.id = p.store_id
-			 where p.id = $1 and st.seller_id = $2
-			   and p.status = 'ACTIVE' and p.deleted_at is null`, it.ProductID, sellerID).Scan(
-			&app, &storeID, &stateCode)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return Order{}, ErrProductNotOwned
-			}
-			return Order{}, err
+		if _, dup := seen[id]; dup {
+			continue
 		}
-		cpc := r.RateFor(ctx, placement, app)
-		if _, err := tx.Exec(ctx, `
-			insert into ads.ad_order_items
-			  (slot_id, order_id, seller_id, product_id, placement, state_code, store_id, cpc_paisa)
-			values ($1, $2, $3, $4, $5::ad_placement, nullif($6,''), nullif($7,''), $8)
-			on conflict (order_id, product_id, placement) do nothing`,
-			"ad-item-"+shortID(), orderID, sellerID, it.ProductID, placement, stateCode, storeID, cpc); err != nil {
+		seen[id] = struct{}{}
+		if len(seen) > maxCampaignItems {
+			break
+		}
+		if err := r.insertItem(ctx, tx, orderID, sellerID, id); err != nil {
 			return Order{}, err
 		}
 	}
@@ -743,13 +708,213 @@ func (r *Repo) CreateOrder(ctx context.Context, sellerID string, budgetPaisa int
 	return r.OrderByID(ctx, orderID)
 }
 
+// insertItem resolves one picked id to the seller's own PRODUCT or DISH row and inserts its served item
+// with the rate locked at launch. A picked id that is not the seller's own ACTIVE row is rejected.
+func (r *Repo) insertItem(ctx context.Context, tx pgx.Tx, orderID, sellerID, itemID string) error {
+	var (
+		itemType, storeID, app, subCategory, stateCode string
+		placement                                      = inlinePlacement
+	)
+	err := tx.QueryRow(ctx, `
+		select 'PRODUCT', st.id, st.app::text, coalesce(p.taxonomy_category_id, ''),
+		       coalesce(st.state_code, '')
+		  from catalog.products p
+		  join directory.stores st on st.id = p.store_id
+		 where p.id = $1 and st.seller_id = $2
+		   and p.status = 'ACTIVE' and p.deleted_at is null
+		 limit 1`, itemID, sellerID).Scan(&itemType, &storeID, &app, &subCategory, &stateCode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `
+			select 'DISH', st.id, st.app::text, coalesce(m.sub_category_id, ''),
+			       coalesce(st.state_code, '')
+			  from directory.menus m
+			  join directory.stores st on st.id = m.venue_id
+			 where m.dish_id = $1 and st.seller_id = $2
+			   and m.status = 'ACTIVE'
+			 limit 1`, itemID, sellerID).Scan(
+			&itemType, &storeID, &app, &subCategory, &stateCode)
+	}
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrItemNotOwned
+		}
+		return err
+	}
+	cpc := r.RateFor(ctx, placement, app)
+	_, err = tx.Exec(ctx, `
+		insert into ads.ad_order_items
+		  (slot_id, order_id, seller_id, product_id, item_type, sub_category_id, placement,
+		   state_code, store_id, cpc_paisa)
+		values ($1, $2, $3, $4, $5, nullif($6,''), $7::ad_placement, nullif($8,''), nullif($9,''), $10)
+		on conflict (order_id, product_id, placement) do nothing`,
+		"ad-item-"+shortID(), orderID, sellerID, itemID, itemType, subCategory, placement,
+		stateCode, storeID, cpc)
+	return err
+}
+
+// UpdateOrder edits an ACTIVE, PAUSED or SCHEDULED campaign: its title, budget, schedule and item
+// list. Money already spent is never refunded; the budget may only be raised above what was spent.
+func (r *Repo) UpdateOrder(ctx context.Context, orderID string, in OrderInput) (Order, error) {
+	if r.pool == nil {
+		return Order{}, fmt.Errorf("ads: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Order{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		sellerID, status            string
+		spentPaisa, budgetPaisa     int64
+		startsAt                    time.Time
+		endsAt                      *time.Time
+	)
+	err = tx.QueryRow(ctx, `
+		select seller_id, status::text, spent_paisa, budget_paisa, starts_at, ends_at
+		  from ads.ad_orders where order_id = $1 for update`, orderID).Scan(
+		&sellerID, &status, &spentPaisa, &budgetPaisa, &startsAt, &endsAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Order{}, ErrNotFound
+		}
+		return Order{}, err
+	}
+	switch status {
+	case "ACTIVE", "PAUSED", "SCHEDULED":
+	default:
+		return Order{}, fmt.Errorf("%w: a %s campaign can no longer be edited", ErrInvalidStatus, status)
+	}
+	if in.BudgetPaisa > 0 && in.BudgetPaisa < spentPaisa {
+		return Order{}, fmt.Errorf("%w: the budget cannot drop below what is already spent", ErrInvalidCampaign)
+	}
+	nextStart := startsAt
+	if in.StartsAt != nil {
+		nextStart = *in.StartsAt
+	}
+	nextEnd := endsAt
+	if in.EndsAt != nil {
+		nextEnd = in.EndsAt
+	}
+	if nextEnd != nil && !nextEnd.After(nextStart) {
+		return Order{}, fmt.Errorf("%w: the end must be after the start", ErrInvalidCampaign)
+	}
+	nextBudget := budgetPaisa
+	if in.BudgetPaisa > 0 {
+		nextBudget = in.BudgetPaisa
+	}
+	nextStatus := status
+	if status == "SCHEDULED" {
+		if nextStart.After(time.Now()) {
+			nextStatus = "SCHEDULED"
+		} else {
+			nextStatus = "ACTIVE"
+		}
+	}
+	codes := []string{}
+	if in.DistrictCodes != nil {
+		codes, err = r.scopeDistricts(ctx, tx, sellerID, in.DistrictCodes)
+		if err != nil {
+			return Order{}, err
+		}
+	}
+	title := strings.TrimSpace(in.Title)
+	if _, err := tx.Exec(ctx, `
+		update ads.ad_orders
+		   set title = case when $2 = '' then title else $2 end,
+		       budget_paisa = $3, district_codes = case when $4 then $5 else district_codes end,
+		       starts_at = $6, ends_at = $7, status = $8::ad_order_status
+		 where order_id = $1`,
+		orderID, title, nextBudget, in.DistrictCodes != nil, codes, nextStart, nextEnd,
+		nextStatus); err != nil {
+		return Order{}, err
+	}
+	if len(in.ItemIDs) > 0 {
+		keep := make([]string, 0, len(in.ItemIDs))
+		for _, id := range in.ItemIDs {
+			if id = strings.TrimSpace(id); id != "" {
+				keep = append(keep, id)
+			}
+		}
+		if len(keep) == 0 {
+			return Order{}, fmt.Errorf("%w: at least one item is required", ErrInvalidCampaign)
+		}
+		// Items already on the campaign keep their locked CPC and counters; a dropped item is deleted
+		// only while it has never been served (a billed click must keep its row for the ledger).
+		if _, err := tx.Exec(ctx, `
+			delete from ads.ad_order_items
+			 where order_id = $1 and product_id <> all($2::text[])
+			   and views = 0 and clicks = 0`, orderID, keep); err != nil {
+			return Order{}, err
+		}
+		existing := map[string]struct{}{}
+		rows, err := tx.Query(ctx, `select product_id from ads.ad_order_items where order_id = $1`, orderID)
+		if err != nil {
+			return Order{}, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return Order{}, err
+			}
+			existing[id] = struct{}{}
+		}
+		rows.Close()
+		for _, id := range keep {
+			if _, ok := existing[id]; ok {
+				continue
+			}
+			if err := r.insertItem(ctx, tx, orderID, sellerID, id); err != nil {
+				return Order{}, err
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Order{}, err
+	}
+	return r.OrderByID(ctx, orderID)
+}
+
+// scopeDistricts normalizes the campaign's district targeting and rejects one outside the seller's own
+// district (0047): a seller with no registered district cannot target. An empty list keeps the store's
+// own district, which is the only district the engine serves the campaign in.
+func (r *Repo) scopeDistricts(ctx context.Context, tx pgx.Tx, sellerID string, want []string) ([]string, error) {
+	var sellerDistrict string
+	if err := tx.QueryRow(ctx,
+		`select coalesce(district_code,'') from sellers.sellers where seller_id = $1`, sellerID).
+		Scan(&sellerDistrict); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrItemNotOwned
+		}
+		return nil, err
+	}
+	codes := normalizeDistricts(want)
+	if len(codes) == 0 {
+		if sellerDistrict == "" {
+			return []string{}, nil
+		}
+		return []string{sellerDistrict}, nil
+	}
+	for _, c := range codes {
+		if sellerDistrict == "" || c != sellerDistrict {
+			return nil, ErrDistrictNotAllowed
+		}
+	}
+	return codes, nil
+}
+
 // ListOrders returns seller campaigns (all campaigns when sellerID is ""), newest first.
 func (r *Repo) ListOrders(ctx context.Context, sellerID string) ([]Order, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("ads: database not configured")
 	}
+	if err := r.tick(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := r.pool.Query(ctx, `
-		select order_id, seller_id, status::text, budget_paisa, spent_paisa, district_codes, created_at
+		select order_id, seller_id, coalesce(title,''), status::text, budget_paisa, spent_paisa,
+		       coalesce(district_codes, '{}'::text[]), starts_at, ends_at, created_at
 		  from ads.ad_orders
 		 where ($1 = '' or seller_id = $1)
 		 order by created_at desc
@@ -760,13 +925,10 @@ func (r *Repo) ListOrders(ctx context.Context, sellerID string) ([]Order, error)
 	defer rows.Close()
 	out := []Order{}
 	for rows.Next() {
-		var o Order
-		var created time.Time
-		if err := rows.Scan(&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &o.DistrictCodes, &created); err != nil {
+		o, err := scanOrder(rows)
+		if err != nil {
 			return nil, err
 		}
-		o.CreatedAt = created.UTC().Format(time.RFC3339)
-		o.Items = []OrderItem{}
 		out = append(out, o)
 	}
 	if err := rows.Err(); err != nil {
@@ -778,12 +940,7 @@ func (r *Repo) ListOrders(ctx context.Context, sellerID string) ([]Order, error)
 			return nil, err
 		}
 		out[i].Items = items
-		for _, it := range items {
-			out[i].Views += it.Views
-			out[i].Clicks += it.Clicks
-			out[i].OrdersAttributed += it.OrdersAttributed
-			out[i].RevenuePaisa += it.RevenuePaisa
-		}
+		rollUp(&out[i], items)
 	}
 	return out, nil
 }
@@ -793,53 +950,47 @@ func (r *Repo) OrderByID(ctx context.Context, orderID string) (Order, error) {
 	if r.pool == nil {
 		return Order{}, fmt.Errorf("ads: database not configured")
 	}
-	var o Order
-	var created time.Time
-	err := r.pool.QueryRow(ctx, `
-		select order_id, seller_id, status::text, budget_paisa, spent_paisa, district_codes, created_at
-		  from ads.ad_orders where order_id = $1`, orderID).Scan(
-		&o.OrderID, &o.SellerID, &o.Status, &o.BudgetPaisa, &o.SpentPaisa, &o.DistrictCodes, &created)
+	o, err := scanOrder(r.pool.QueryRow(ctx, `
+		select order_id, seller_id, coalesce(title,''), status::text, budget_paisa, spent_paisa,
+		       coalesce(district_codes, '{}'::text[]), starts_at, ends_at, created_at
+		  from ads.ad_orders where order_id = $1`, orderID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Order{}, ErrNotFound
 		}
 		return Order{}, err
 	}
-	o.CreatedAt = created.UTC().Format(time.RFC3339)
 	items, err := r.itemsFor(ctx, orderID)
 	if err != nil {
 		return Order{}, err
 	}
 	o.Items = items
-	for _, it := range items {
-		o.Views += it.Views
-		o.Clicks += it.Clicks
-		o.OrdersAttributed += it.OrdersAttributed
-		o.RevenuePaisa += it.RevenuePaisa
-	}
+	rollUp(&o, items)
 	return o, nil
 }
 
-func (r *Repo) itemsFor(ctx context.Context, orderID string) ([]OrderItem, error) {
+func (r *Repo) itemsFor(ctx context.Context, orderID string) ([]Item, error) {
 	rows, err := r.pool.Query(ctx, `
-		select i.slot_id, i.product_id, i.placement::text,
-		       coalesce(p.name,''), coalesce(p.image_url,''), coalesce(p.emoji,''),
-		       coalesce(i.store_id,''), i.cpc_paisa, i.views, i.clicks,
+		select i.slot_id, i.product_id, i.item_type, i.placement::text,
+		       coalesce(p.name, m.name, ''), coalesce(p.image_url, m.image, ''),
+		       coalesce(p.emoji, m.emoji, ''), coalesce(i.store_id, ''),
+		       coalesce(i.sub_category_id, ''), i.cpc_paisa, i.views, i.clicks,
 		       i.orders_attributed, i.revenue_paisa
 		  from ads.ad_order_items i
-		  left join catalog.products p on p.id = i.product_id
+		  left join catalog.products p on p.id = i.product_id and i.item_type = 'PRODUCT'
+		  left join directory.menus m on m.dish_id = i.product_id and i.item_type = 'DISH'
 		 where i.order_id = $1
 		 order by i.created_at`, orderID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []OrderItem{}
+	out := []Item{}
 	for rows.Next() {
-		var it OrderItem
-		if err := rows.Scan(&it.SlotID, &it.ProductID, &it.Placement, &it.Name, &it.ImageURL,
-			&it.Emoji, &it.StoreID, &it.CPCPaisa, &it.Views, &it.Clicks,
-			&it.OrdersAttributed, &it.RevenuePaisa); err != nil {
+		var it Item
+		if err := rows.Scan(&it.SlotID, &it.ProductID, &it.ItemType, &it.Placement, &it.Name,
+			&it.ImageURL, &it.Emoji, &it.StoreID, &it.SubCategoryID, &it.CPCPaisa, &it.Views,
+			&it.Clicks, &it.OrdersAttributed, &it.RevenuePaisa); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -847,20 +998,126 @@ func (r *Repo) itemsFor(ctx context.Context, orderID string) ([]OrderItem, error
 	return out, rows.Err()
 }
 
-// SetOrderStatus pauses/resumes/ends a campaign. It never credits money back.
+// SetOrderStatus transitions a campaign. ACTIVE is "Launch" / "Continue" (a scheduled campaign whose
+// start has not arrived stays SCHEDULED); PAUSED and ENDED stop serving immediately. A campaign never
+// refunds: what was spent is billed, only a budget raise changes what can still be spent.
 func (r *Repo) SetOrderStatus(ctx context.Context, orderID, status string) (Order, error) {
 	if r.pool == nil {
 		return Order{}, fmt.Errorf("ads: database not configured")
 	}
-	tag, err := r.pool.Exec(ctx,
-		`update ads.ad_orders set status = $2::ad_order_status where order_id = $1`, orderID, status)
-	if err != nil {
+	switch status {
+	case "ACTIVE", "PAUSED", "ENDED", "SCHEDULED":
+	default:
+		return Order{}, ErrInvalidStatus
+	}
+	var (
+		current          string
+		startsAt         time.Time
+		endsAt           *time.Time
+		spent, budget    int64
+	)
+	if err := r.pool.QueryRow(ctx, `
+		select status::text, starts_at, ends_at, spent_paisa, budget_paisa
+		  from ads.ad_orders where order_id = $1`, orderID).Scan(
+		&current, &startsAt, &endsAt, &spent, &budget); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Order{}, ErrNotFound
+		}
 		return Order{}, err
 	}
-	if tag.RowsAffected() == 0 {
-		return Order{}, ErrNotFound
+	if status == "ACTIVE" {
+		if endsAt != nil && !endsAt.After(time.Now()) {
+			return Order{}, fmt.Errorf("%w: the schedule has already ended", ErrInvalidStatus)
+		}
+		if spent >= budget {
+			return Order{}, fmt.Errorf("%w: the budget is spent", ErrInvalidStatus)
+		}
+		if startsAt.After(time.Now()) {
+			status = "SCHEDULED"
+		}
+	}
+	if _, err := r.pool.Exec(ctx,
+		`update ads.ad_orders set status = $2::ad_order_status where order_id = $1`,
+		orderID, status); err != nil {
+		return Order{}, err
 	}
 	return r.OrderByID(ctx, orderID)
+}
+
+// Sellers searches the sellers the Super Admin can create ads for: by shop name, owner name, phone or
+// email. An empty query lists the sellers that spent on ads in the current cycle, newest spend first.
+func (r *Repo) Sellers(ctx context.Context, query string) ([]SellerAdSummary, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("ads: database not configured")
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	rows, err := r.pool.Query(ctx, `
+		select s.seller_id, coalesce(max(st.name), ''), coalesce(max(s.owner_name), ''),
+		       coalesce(max(s.phone), ''), coalesce(max(s.contact_email), ''),
+		       coalesce(max(s.district_code), ''), coalesce(max(st.app::text), ''),
+		       coalesce(sum(sd.amount_paisa), 0)::bigint
+		  from sellers.sellers s
+		  left join directory.stores st on st.seller_id = s.seller_id
+		  left join ads.sales_deductions sd
+		         on sd.seller_id = s.seller_id
+		        and sd.cycle = to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM')
+		 where $1 = ''
+		    or lower(coalesce(st.name,'')) like '%' || $1 || '%'
+		    or lower(coalesce(s.owner_name,'')) like '%' || $1 || '%'
+		    or coalesce(s.phone,'') like '%' || $1 || '%'
+		    or lower(coalesce(s.contact_email,'')) like '%' || $1 || '%'
+		 group by s.seller_id
+		 order by sum(sd.amount_paisa) desc nulls last, s.seller_id
+		 limit 30`, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cycle := time.Now().In(istZone).Format("2006-01")
+	out := []SellerAdSummary{}
+	for rows.Next() {
+		var s SellerAdSummary
+		if err := rows.Scan(&s.SellerID, &s.ShopName, &s.OwnerName, &s.Phone, &s.Email,
+			&s.DistrictCode, &s.App, &s.SpendPaisa); err != nil {
+			return nil, err
+		}
+		s.Cycle = cycle
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Summary returns one seller's shop identity plus their sales-deducted ad spend for a cycle ("" = the
+// current IST cycle), for the Super Admin's individual campaign management view.
+func (r *Repo) Summary(ctx context.Context, sellerID, cycle string) (SellerAdSummary, error) {
+	if r.pool == nil {
+		return SellerAdSummary{}, fmt.Errorf("ads: database not configured")
+	}
+	if strings.TrimSpace(cycle) == "" {
+		cycle = time.Now().In(istZone).Format("2006-01")
+	}
+	var s SellerAdSummary
+	err := r.pool.QueryRow(ctx, `
+		select s.seller_id, coalesce((select st.name from directory.stores st
+		                              where st.seller_id = s.seller_id order by st.name limit 1), ''),
+		       coalesce(s.owner_name,''), coalesce(s.phone,''), coalesce(s.contact_email,''),
+		       coalesce(s.district_code,''),
+		       coalesce((select st.app::text from directory.stores st
+		                  where st.seller_id = s.seller_id order by st.name limit 1), ''),
+		       coalesce((select sum(sd.amount_paisa) from ads.sales_deductions sd
+		                  where sd.seller_id = s.seller_id and sd.cycle = $2), 0)::bigint
+		  from sellers.sellers s
+		 where s.seller_id = $1`, sellerID, cycle).Scan(
+		&s.SellerID, &s.ShopName, &s.OwnerName, &s.Phone, &s.Email, &s.DistrictCode, &s.App,
+		&s.SpendPaisa)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerAdSummary{}, ErrNotFound
+		}
+		return SellerAdSummary{}, err
+	}
+	s.Cycle = cycle
+	return s, nil
 }
 
 func scanSlot(row interface{ Scan(...any) error }) (Slot, error) {
@@ -876,14 +1133,43 @@ func scanSlot(row interface{ Scan(...any) error }) (Slot, error) {
 	return s, nil
 }
 
+func scanOrder(row interface{ Scan(...any) error }) (Order, error) {
+	var (
+		o        Order
+		startsAt time.Time
+		endsAt   *time.Time
+		created  time.Time
+	)
+	if err := row.Scan(&o.OrderID, &o.SellerID, &o.Title, &o.Status, &o.BudgetPaisa,
+		&o.SpentPaisa, &o.DistrictCodes, &startsAt, &endsAt, &created); err != nil {
+		return Order{}, err
+	}
+	o.StartsAt = startsAt.UTC().Format(time.RFC3339)
+	if endsAt != nil {
+		o.EndsAt = endsAt.UTC().Format(time.RFC3339)
+	}
+	o.CreatedAt = created.UTC().Format(time.RFC3339)
+	o.Items = []Item{}
+	return o, nil
+}
+
+// rollUp sums the campaign's item counters onto the order (the board reads one row per campaign).
+func rollUp(o *Order, items []Item) {
+	for _, it := range items {
+		o.Views += it.Views
+		o.Clicks += it.Clicks
+		o.OrdersAttributed += it.OrdersAttributed
+		o.RevenuePaisa += it.RevenuePaisa
+	}
+}
+
 func shortID() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
-// normalizeDistricts trims, upper-cases, de-duplicates and caps district codes; nil when empty
-// (stored as '{}' = every district).
+// normalizeDistricts trims, upper-cases, de-duplicates and caps district codes; empty when none.
 func normalizeDistricts(codes []string) []string {
 	if len(codes) > 12 {
 		codes = codes[:12]
@@ -897,9 +1183,6 @@ func normalizeDistricts(codes []string) []string {
 		}
 		seen[c] = true
 		out = append(out, c)
-	}
-	if len(out) == 0 {
-		return []string{}
 	}
 	return out
 }

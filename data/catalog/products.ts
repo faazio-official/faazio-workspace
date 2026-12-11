@@ -55,6 +55,10 @@ export interface CatalogEntry {
   isAvailableNow?: boolean;
   /** Label for the next opening, e.g. "Today, 4:00 PM" (0195). */
   nextAvailableAt?: string;
+  /** Inline sponsored card (0208): the server's "Ad" flag, its slot and its impression token. */
+  isSponsored?: boolean;
+  slotId?: string;
+  impressionToken?: string;
 }
 
 export interface CatalogFacetCategory {

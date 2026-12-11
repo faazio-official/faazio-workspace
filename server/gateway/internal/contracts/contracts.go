@@ -151,9 +151,13 @@ type Product struct {
 	Stock        *Stock         `json:"stock,omitempty"`
 	// IsPrescription is the product-level Rx flag (stock mirrors it for availability reads).
 	IsPrescription bool `json:"isPrescription,omitempty"`
-	// IsSponsored marks a paid rail placement the compile pass promoted into this rail (ads placement
-	// SECTOR_RAIL). Only ever set server-side, so the phone's "Ad" badge cannot be faked by a seller.
-	IsSponsored bool `json:"isSponsored,omitempty"`
+	// IsSponsored marks a paid inline placement the compile pass injected into this rail (0208). Only
+	// ever set server-side, so the phone's "Ad" pill cannot be faked by a seller. SlotID is the ad
+	// slot the card was served through and ImpressionToken is the HMAC proof that it was served —
+	// both required to bill the card's click, both absent on an organic row.
+	IsSponsored      bool   `json:"isSponsored,omitempty"`
+	SlotID           string `json:"slotId,omitempty"`
+	ImpressionToken  string `json:"impressionToken,omitempty"`
 	// Variants is populated on the product-detail read only: sibling SKUs in the same variant group
 	// (sizes/shades). Empty for a single-SKU listing.
 	Variants []ProductVariant `json:"variants,omitempty"`
@@ -431,11 +435,10 @@ type SduiSection struct {
 	// shopper's lat/lng. Zero means unbounded. Evaluated only when the request carries both coords,
 	// and only on sections that declare a limit — the phone never filters these client-side.
 	MaxDistanceKm float64 `json:"maxDistanceKm,omitempty"`
-	// AllowSponsored promotes up to MaxAds paid rail placements (ads placement SECTOR_RAIL) that
-	// already belong to this section's own sector/category pool into slots 2 and 5, flagged
-	// IsSponsored. It never invents a row outside the rail's taxonomy.
-	AllowSponsored bool `json:"allowSponsored,omitempty"`
-	MaxAds         int   `json:"maxAds,omitempty"`
+	// InlineAds turns inline sponsored ads on for this rail (0208). nil means ON: every organic
+	// product/food rail interleaves up to four bought items unless the Studio turned it off.
+	// There is no per-rail count and no placement choice — the engine owns both.
+	InlineAds *bool `json:"inlineAds,omitempty"`
 	// DistrictIDs restricts the section to those district codes. Empty means every district.
 	DistrictIDs []string       `json:"districtIds,omitempty"`
 	ProductIDs  []string       `json:"productIds"`
@@ -576,18 +579,40 @@ type StoreFeeder interface {
 	TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]Store, error)
 }
 
-// SponsoredSource lists the servable paid rail items for one ads placement in a district
-// (implemented by internal/ads over ads.slots + the wallet/click gates).
+// SponsoredSource lists the servable inline ads for one district (implemented by internal/ads over
+// ads.ad_order_items + its schedule/budget/store/district gates). vertical "" means every catalog app,
+// which is what Main Home merchandises.
 type SponsoredSource interface {
-	Live(ctx context.Context, placement, district string) ([]SponsoredAd, error)
+	LiveInline(ctx context.Context, vertical, district string) ([]SponsoredAd, error)
 }
 
-// SponsoredAd is one servable paid rail item: the slot it was bought through and the product it
-// serves. Placement is the ads placement the seller bought (HOME_TOP, SPONSORED_SHOWCASE, SECTOR_RAIL).
+// SponsoredAd is one servable inline ad joined to its catalog/directory row: the slot it was bought
+// through, the item a rail can inject, and the display fields the card needs. Money is display-only
+// (Price/MRP in rupees, like Product); ImpressionToken is the HMAC proof a click redeems.
 type SponsoredAd struct {
-	SlotID    string
-	ProductID string
-	Placement string
+	SlotID          string
+	SellerID        string
+	ProductID       string
+	// ItemType is PRODUCT (catalog.products, MART/PHARMA) or DISH (directory.menus, FOOD).
+	ItemType string
+	// Vertical is the catalog app the item belongs to (MART / FOOD / PHARMA).
+	Vertical         string
+	Placement        string
+	StoreID          string
+	StoreName        string
+	Name             string
+	NameTA           string
+	Image            string
+	Emoji            string
+	Price            int64 // rupees
+	OriginalPrice    *int64
+	Rating           *float64
+	SubCategoryID    string
+	ParentCategoryID string
+	OpenTime         string
+	CloseTime        string
+	Availability     []storehours.TimeSlot
+	ImpressionToken  string
 }
 
 // ProductSalesRanker returns recent paid-order unit volume per product id (implemented by
@@ -630,6 +655,11 @@ type DishCard struct {
 	// IsAvailableNow when it is served (the same reason Product carries them).
 	OpenTime  string `json:"openTime,omitempty"`
 	CloseTime string `json:"closeTime,omitempty"`
+	// Injected sponsored dish (0208): the same three fields a sponsored Product carries — the "Ad"
+	// pill's server-side flag, the slot a click bills through and the impression token it redeems.
+	IsSponsored     bool   `json:"isSponsored,omitempty"`
+	SlotID          string `json:"slotId,omitempty"`
+	ImpressionToken string `json:"impressionToken,omitempty"`
 }
 
 // CuisinePill is one Food cuisine/category pill: the label a shopper taps and the id the drill-in

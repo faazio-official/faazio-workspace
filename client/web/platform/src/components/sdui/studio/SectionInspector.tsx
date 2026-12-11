@@ -694,38 +694,13 @@ export function SectionInspector({
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <Label htmlFor="studio-sponsored">Inline sponsored ads</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Promotes paid sector-rail placements from this rail's own category pool to slots
-                      2 and 5.
-                    </p>
-                  </div>
+                  <Label htmlFor="studio-sponsored">Inline sponsored ads</Label>
                   <Switch
                     id="studio-sponsored"
-                    checked={section.allowSponsored ?? false}
-                    onCheckedChange={(checked) =>
-                      onPatch({ allowSponsored: checked, maxAds: checked ? (section.maxAds ?? 1) : 0 })
-                    }
+                    checked={section.inlineAds ?? true}
+                    onCheckedChange={(checked) => onPatch({ inlineAds: checked })}
                   />
                 </div>
-                {section.allowSponsored ? (
-                  <div className="flex items-center justify-between gap-3">
-                    <Label htmlFor="studio-max-ads">Max ad slots</Label>
-                    <Select
-                      value={String(section.maxAds ?? 1)}
-                      onValueChange={(value) => onPatch({ maxAds: Number(value) })}
-                    >
-                      <SelectTrigger id="studio-max-ads" className="w-24">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="1">1</SelectItem>
-                        <SelectItem value="2">2</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ) : null}
               </div>
 
               <div className="flex items-center justify-between gap-3">

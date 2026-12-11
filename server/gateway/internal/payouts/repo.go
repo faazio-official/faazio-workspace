@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/jackc/pgx/v5"
 )
 
 // LedgerEntry is one per-(seller, order) settlement row derived live from delivered orders (amounts
@@ -81,6 +82,9 @@ type SellerPayoutSummary struct {
 	CommissionPaisa int64  `json:"commissionPaisa"`
 	TCSPaisa        int64  `json:"tcsPaisa"`
 	TDSPaisa        int64  `json:"tdsPaisa"`
+	// AdsDeductedPaisa is the ad spend billed in this cycle (ads.sales_deductions, 0208). NetPaisa
+	// already has it subtracted, so the board shows sales − fees − tax − ads.
+	AdsDeductedPaisa int64  `json:"adsDeductedPaisa"`
 	NetPaisa        int64  `json:"netPaisa"`
 	PaidPaisa       int64  `json:"paidPaisa"`
 	BalancePaisa    int64  `json:"balancePaisa"`
@@ -162,6 +166,18 @@ order_gross as (
    where o.status = 'Delivered' and o.total_charged_paisa > 0
      and oi.store_id is not null
    group by o.order_id
+)
+`
+
+// adSpendCTE is the ads amount billed to each seller in each IST cycle (0208): one row per seller
+// and cycle, summed from `ads.sales_deductions` — the ledger internal/ads writes on every valid billed
+// click. It is subtracted from the seller's net payable, so ad spend is money off the payout rather than
+// a prepaid wallet the seller had to top up.
+const adSpendCTE = `
+, ad_spend as (
+  select seller_id, cycle, sum(amount_paisa)::bigint as ads_paisa
+    from ads.sales_deductions
+   group by seller_id, cycle
 )
 `
 
@@ -260,7 +276,7 @@ func (r *Repo) Summaries(ctx context.Context, district, state string) ([]SellerP
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, sellerEarningsCTE+`
+	rows, err := r.pool.Query(ctx, sellerEarningsCTE+adSpendCTE+`
 		select s.seller_id, max(s.shop_name), max(s.state_code), max(s.district_code), s.cycle,
 		       count(distinct s.order_id)::bigint,
 		       sum(s.gross_paisa),
@@ -271,7 +287,8 @@ func (r *Repo) Summaries(ctx context.Context, district, state string) ([]SellerP
 		         - sum(round(o.tcs_paisa * s.gross_paisa::numeric / nullif(og.gross_paisa, 0)))
 		         - sum(round(o.tds_paisa * s.gross_paisa::numeric / nullif(og.gross_paisa, 0)))::bigint,
 		       coalesce(pp.paid_paisa, 0), coalesce(pp.fully_paid, false),
-		       coalesce(min(pp.payout_id), '')
+		       coalesce(min(pp.payout_id), ''),
+		       coalesce(max(ad.ads_paisa), 0)::bigint
 		  from seller_lines s
 		  join checkout.orders o on o.order_id = s.order_id
 		  join order_gross og on og.order_id = s.order_id
@@ -283,6 +300,7 @@ func (r *Repo) Summaries(ctx context.Context, district, state string) ([]SellerP
 		         group by seller_id, cycle
 		       ) pp on pp.seller_id = s.seller_id
 		          and pp.cycle = s.cycle
+		  left join ad_spend ad on ad.seller_id = s.seller_id and ad.cycle = s.cycle
 		 where ($1 = '' or s.district_code = $1)
 		   and ($2 = '' or s.state_code = $2)
 		 group by s.seller_id, s.cycle, pp.paid_paisa, pp.fully_paid
@@ -297,12 +315,17 @@ func (r *Repo) Summaries(ctx context.Context, district, state string) ([]SellerP
 			s       SellerPayoutSummary
 			paid    int64
 			fully   bool
+			adSpend int64
 		)
 		if err := rows.Scan(&s.SellerID, &s.ShopName, &s.StateCode, &s.DistrictCode,
 			&s.Cycle, &s.OrderCount, &s.GrossPaisa, &s.CommissionPaisa, &s.TCSPaisa, &s.TDSPaisa,
-			&s.NetPaisa, &paid, &fully, &s.PayoutID); err != nil {
+			&s.NetPaisa, &paid, &fully, &s.PayoutID, &adSpend); err != nil {
 			return nil, err
 		}
+		// Billed ad clicks come off the net sales balance (0208): the seller is paid sales minus
+		// commission, tax deducted at source and their ad spend — never from a prepaid wallet.
+		s.AdsDeductedPaisa = adSpend
+		s.NetPaisa -= adSpend
 		s.PaidPaisa = paid
 		s.BalancePaisa = s.NetPaisa - s.PaidPaisa
 		if s.BalancePaisa < 0 {
@@ -357,6 +380,12 @@ func (r *Repo) MarkSellerPayoutPaid(ctx context.Context, sellerID, cycle string,
 		return Payout{}, err
 	}
 	owed := gross - commission - tcs - tds
+	// Billed ad clicks are money off the sales payout (0208), never a prepaid wallet.
+	adsDeducted, err := r.adSpend(ctx, tx, sellerID, cycle)
+	if err != nil {
+		return Payout{}, err
+	}
+	owed -= adsDeducted
 	if owed < 0 {
 		owed = 0
 	}
@@ -401,6 +430,62 @@ func (r *Repo) MarkSellerPayoutPaid(ctx context.Context, sellerID, cycle string,
 	}
 	return p, nil
 }
+
+// rowQuerier is the single-row read shared by the pool and a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// adSpend sums the ads billed to one seller in one IST cycle (ads.sales_deductions, 0208).
+func (r *Repo) adSpend(ctx context.Context, q rowQuerier, sellerID, cycle string) (int64, error) {
+	var total int64
+	if err := q.QueryRow(ctx, `
+		select coalesce(sum(amount_paisa), 0)::bigint
+		  from ads.sales_deductions
+		 where seller_id = $1 and cycle = $2`, sellerID, cycle).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// NetPayable returns a seller's outstanding net sales balance for the current IST cycle: delivered
+// sales − per-store commission − TCS/TDS − billed ad spend − what has already been paid out. It is the
+// same figure the board pays, so the Super Admin's per-seller ad view shows the balance a campaign's
+// clicks are deducted from.
+func (r *Repo) NetPayable(ctx context.Context, sellerID string) (int64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(sellerID) == "" {
+		return 0, nil
+	}
+	cycle := time.Now().In(istZone).Format("2006-01")
+	var gross, commission, tcs, tds, ads, paid int64
+	err := r.pool.QueryRow(ctx, sellerEarningsCTE+adSpendCTE+`
+		select coalesce(sum(s.gross_paisa), 0)::bigint,
+		       coalesce(sum(s.commission_paisa), 0)::bigint,
+		       coalesce(sum(round(o.tcs_paisa * s.gross_paisa::numeric / nullif(og.gross_paisa, 0))), 0)::bigint,
+		       coalesce(sum(round(o.tds_paisa * s.gross_paisa::numeric / nullif(og.gross_paisa, 0))), 0)::bigint,
+		       coalesce((select ads_paisa from ad_spend where seller_id = $1 and cycle = $2 limit 1), 0)::bigint,
+		       coalesce((select sum(paid_amount_paisa) from payments.payouts
+		                  where seller_id = $1 and cycle = $2), 0)::bigint
+		  from seller_lines s
+		  join checkout.orders o on o.order_id = s.order_id
+		  join order_gross og on og.order_id = s.order_id
+		 where s.seller_id = $1 and s.cycle = $2`, sellerID, cycle).Scan(
+		&gross, &commission, &tcs, &tds, &ads, &paid)
+	if err != nil {
+		return 0, err
+	}
+	net := gross - commission - tcs - tds - ads - paid
+	if net < 0 {
+		return 0, nil
+	}
+	return net, nil
+}
+
+// istZone is Asia/Kolkata (UTC+05:30, no DST), the cycle every ledger and deduction keys on.
+var istZone = time.FixedZone("IST", 5*60*60+30*60)
 
 // PayoutInvoices returns the payout invoices for one payout id (superadmin download). PDF keys are
 // intentionally not serialized — the portal renders the invoice JSON natively until a PDF exists.
