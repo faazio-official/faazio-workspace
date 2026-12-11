@@ -1,4 +1,4 @@
--- 0207 — inline, scheduled, sales-deducted ads (no prepaid wallet top-ups).
+-- 0208 — inline, scheduled, sales-deducted ads (no prepaid wallet top-ups).
 --
 -- Authority: docs/architecture/ads-system-audit.md (the trace this replaces),
 -- docs/architecture/db-schema.md §12.17 (ads), docs/architecture/monolith-breakdown.md §1.
@@ -86,7 +86,7 @@ do $$
 begin
   if not exists (select 1 from pg_namespace where nspname = 'auth')
      or not exists (select 1 from pg_roles where rolname = 'authenticated') then
-    raise notice 'auth schema or Supabase roles absent — skipping 0207 RLS + grants (non-Supabase environment)';
+    raise notice 'auth schema or Supabase roles absent — skipping 0208 RLS + grants (non-Supabase environment)';
     return;
   end if;
 
