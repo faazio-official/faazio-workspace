@@ -19,8 +19,11 @@ func seedAdSeller(t *testing.T, pool *pgxpool.Pool, ctx context.Context) (seller
 	productID = "prod-ads-" + shortID()
 	mustExec(t, pool, ctx, `insert into sellers.sellers (seller_id, owner_name, state_code, district_code)
 		values ($1,'Advertiser','TN','TTC')`, sellerID)
-	mustExec(t, pool, ctx, `insert into directory.stores (id, app, name, seller_id, state_code, district_code, is_live, approval_status, latitude, longitude)
-		values ($1,'MART','Ad Store',$2,'TN','TTC',true,'ACTIVE',17.44,78.38)`, storeID, sellerID)
+	// Open all day: the serve read really does drop a closed store, so the fixture must not inherit
+	// the 09:00–21:00 IST default (every test here would then fail after 21:00 IST).
+	mustExec(t, pool, ctx, `insert into directory.stores (id, app, name, seller_id, state_code, district_code, is_live, approval_status, latitude, longitude, open_time, close_time)
+		values ($1,'MART','Ad Store',$2,'TN','TTC',true,'ACTIVE',17.44,78.38,'00:00','23:59')`,
+		storeID, sellerID)
 	mustExec(t, pool, ctx, `insert into catalog.products (id, app, category, name, price_paisa, store_id, status, variant_group_id)
 		values ($1,'MART','Snacks & Beverages','Ad Chips',5000,$2,'ACTIVE',$1)`, productID, storeID)
 	mustExec(t, pool, ctx, `insert into inventory.stock (product_id, available, price_paisa, eta)
