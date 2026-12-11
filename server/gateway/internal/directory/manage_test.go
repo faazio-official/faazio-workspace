@@ -529,13 +529,14 @@ func TestFoodStoreLiveRequiresFssai(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id=$1`, sellerID) })
 
-	// One approved seller with a Food and a Mart shop, both unpublished and unlicensed.
+	// One approved seller with a Food and a Mart shop, both unpublished and unlicensed. `is_live` is
+	// set explicitly: it defaults to true, and 0207 refuses that on a Food shop without a licence.
 	foodID := "store-food-" + manageID("")
 	martID := "store-mart-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
-		values ($1,'FOOD','Gate Kitchen',$3,'TN','ACTIVE'),
-		       ($2,'MART','Gate Mart',$3,'TN','ACTIVE')`, foodID, martID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status, is_live)
+		values ($1,'FOOD','Gate Kitchen',$3,'TN','ACTIVE', false),
+		       ($2,'MART','Gate Mart',$3,'TN','ACTIVE', false)`, foodID, martID, sellerID); err != nil {
 		t.Fatalf("seed stores: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where seller_id=$1`, sellerID) })

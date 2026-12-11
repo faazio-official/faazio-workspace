@@ -545,10 +545,11 @@ func TestFoodStoreActivationRequiresFssai(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id = $1`, s.SellerID)
 		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
 	})
-	// A Food shop filed for review: no licence yet, which every insert stores as NULL.
+	// A Food shop filed for review: no licence yet (every insert stores an absent number as NULL) and
+	// deliberately unpublished, because `is_live` defaults to true and 0207 refuses that without one.
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status)
-		values ($1, 'FOOD'::app_brand, 'Gate Kitchen', $2, 8, 'PENDING_REVIEW')`, storeID, s.SellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status, is_live)
+		values ($1, 'FOOD'::app_brand, 'Gate Kitchen', $2, 8, 'PENDING_REVIEW', false)`, storeID, s.SellerID); err != nil {
 		t.Fatalf("insert store: %v", err)
 	}
 
