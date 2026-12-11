@@ -138,6 +138,13 @@ type userDTO struct {
 	DelegationFlags map[string]bool `json:"delegationFlags,omitempty"`
 	GrantExpiresAt  string          `json:"grantExpiresAt,omitempty"`
 	GrantVersion    int             `json:"grantVersion,omitempty"`
+	// Seller identity for the credentials board only (the list read joins it): the shop name(s), the
+	// owner name, the phone and the shop contact email. Empty for a login with no seller account.
+	ShopName     string `json:"shopName,omitempty"`
+	StoreNames   string `json:"storeNames,omitempty"`
+	OwnerName    string `json:"ownerName,omitempty"`
+	ContactPhone string `json:"contactPhone,omitempty"`
+	ContactEmail string `json:"contactEmail,omitempty"`
 }
 
 type tokenDTO struct {
@@ -181,6 +188,17 @@ func toUserDTO(u PortalUser) userDTO {
 	if u.DeletedAt != nil {
 		dto.DeletedAt = u.DeletedAt.UTC().Format(time.RFC3339)
 		dto.PurgeAt = u.DeletedAt.Add(CredentialTrashWindow).UTC().Format(time.RFC3339)
+	}
+	// Seller identity joined by the credentials board. ShopName is the account's first shop (the same
+	// server-derived label GET /sellers/me uses); StoreNames keeps every shop for the row's subtitle.
+	dto.StoreNames = u.StoreNames
+	dto.OwnerName = u.OwnerName
+	dto.ContactPhone = u.ContactPhone
+	dto.ContactEmail = u.ContactEmail
+	if i := strings.Index(u.StoreNames, ", "); i > 0 {
+		dto.ShopName = u.StoreNames[:i]
+	} else {
+		dto.ShopName = u.StoreNames
 	}
 	return dto
 }
@@ -535,7 +553,8 @@ func (h *Handler) listCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	// Run the trash sweep first so a credential past its 7-day window never lingers as restorable.
 	_, _ = h.repo.PurgeDeleted(r.Context(), CredentialTrashWindow)
-	users, err := h.repo.List(r.Context())
+	// The board's single search box: shop name, owner name, phone or email (see credentialSearch).
+	users, err := h.repo.List(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		failUnavailable(w, "credentials_list", "credentials unavailable", err)
 		return
@@ -555,7 +574,7 @@ func (h *Handler) listDeletedCredentials(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_, _ = h.repo.PurgeDeleted(r.Context(), CredentialTrashWindow)
-	users, err := h.repo.ListDeleted(r.Context())
+	users, err := h.repo.ListDeleted(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		failUnavailable(w, "credentials_trash_list", "credentials unavailable", err)
 		return

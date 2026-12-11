@@ -11,6 +11,7 @@ import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import * as api from "@/lib/api";
 import { mapSellerProductRow, applyLiveSellerOrders } from "@/lib/api/sync";
+import { recordActiveStore, recordSellerProfile } from "@/lib/portal/accountSlots";
 import type {
   BankAccount,
   CustomerRecord,
@@ -416,6 +417,9 @@ export function useSellerMe(): { me: SellerRecord | null; loading: boolean } {
       .fetchSellerMe()
       .then((row) => {
         if (!cancelled) setMe(row);
+        // The account switcher's card: shop, owner, phone and contact email, so a saved account is
+        // recognisable before it is the active one (never a token — display metadata only).
+        if (!cancelled && row) recordSellerProfile(row);
       })
       .catch(() => {
         if (!cancelled) setMe(null);
@@ -1078,6 +1082,10 @@ export function useActiveStore(): {
   }, [activeStoreId, stores, setActiveStoreId]);
   const activeStore =
     stores.find((s) => s.storeId === activeStoreId) ?? (stores.length > 0 ? stores[0]! : null);
+  useEffect(() => {
+    // Keep the active account's card current (shop name + sector pill) for the switcher.
+    if (activeStore) recordActiveStore({ name: activeStore.name, sector: activeStore.sector });
+  }, [activeStore]);
   return { stores, loading, activeStore, storeScopeVersion, setActiveStoreId };
 }
 

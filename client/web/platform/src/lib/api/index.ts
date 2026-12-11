@@ -14,7 +14,16 @@ import {
   loginPortal,
   logoutPortal,
   restorePortalSession,
+  switchPortalSession,
+  type LoginOptions,
 } from "@/lib/portal/auth";
+import {
+  activeAccountSlot,
+  clearAccounts,
+  recordSignedInAccount,
+  removeAccount,
+  setActiveSlot,
+} from "@/lib/portal/accountSlots";
 import type {
   AddonRecord,
   AdStatus,
@@ -159,16 +168,27 @@ function audit(input: {
 
 /**
  * Signs in against the gateway-native portal credentials (any role). `remember` mirrors the
- * GCP-style "Stay signed in" checkbox (default on). On success the proactive keep-alive timer
- * arms at ~80% of the access token's life so the { 401 → silent refresh } path is rare.
+ * GCP-style "Stay signed in" checkbox (default on). `opts` places the session among the saved
+ * accounts: `addAccount` takes the next free slot, `slot` re-authenticates that saved account, and
+ * neither means a clean slot-0 sign-in. On success the proactive keep-alive timer arms at ~80% of the
+ * access token's life so the { 401 → silent refresh } path is rare.
  */
 export async function signIn(
   email: string,
   password: string,
   remember = true,
+  opts: LoginOptions = {},
 ): Promise<AuthUser> {
-  const { user, expiresIn } = await loginPortal(email, password, remember);
+  const { user, expiresIn, slot } = await loginPortal(email, password, remember, opts);
   state().set(() => ({ session: user, sessionStatus: "signed-in" }));
+  // A plain sign-in is a clean session: the gateway cleared every other slot, so drop their cards.
+  if (!opts.addAccount && opts.slot === undefined) clearAccounts();
+  recordSignedInAccount({
+    slot,
+    accountId: user.accountId,
+    sellerId: user.sellerId ?? "",
+    email: user.email,
+  });
   armProactiveRefresh(Math.round(expiresIn * 1000 * 0.8));
   return user;
 }
@@ -187,6 +207,12 @@ export async function restoreSession(): Promise<SessionRestore> {
   const outcome = await restorePortalSession();
   if (outcome.status === "ok") {
     state().set(() => ({ session: outcome.user, sessionStatus: "signed-in" }));
+    recordSignedInAccount({
+      slot: outcome.slot,
+      accountId: outcome.user.accountId,
+      sellerId: outcome.user.sellerId ?? "",
+      email: outcome.user.email,
+    });
     armProactiveRefresh(Math.round(outcome.expiresIn * 1000 * 0.8));
     return { status: "signed-in", user: outcome.user };
   }
@@ -209,14 +235,63 @@ async function dropLiveData(): Promise<void> {
   await mutateSWRCache(() => true, undefined, { revalidate: false });
 }
 
-export async function signOut(): Promise<void> {
+export interface SignOutResult {
+  /** The saved account that became active, or null when none is left (→ /login). */
+  nextSlot: number | null;
+}
+
+/**
+ * Smart sign-out: leaves only the account that is showing. When another saved account remains, this
+ * becomes that account in place (its own HttpOnly cookies are already in their slot), so the console
+ * never flashes the sign-in form; otherwise the session is cleared and the caller goes to /login.
+ */
+export async function signOut(): Promise<SignOutResult> {
+  const slot = activeAccountSlot();
   // Drop this device's push token first: otherwise the next seller login on the same phone
   // would inherit the previous session's order notifications.
   await remote.delete("/notifications/register").catch(() => undefined);
-  await logoutPortal();
+  const nextSlot = await logoutPortal();
+  cancelProactiveRefresh();
+  // Both caches are scoped to the account that just left.
+  clearLiveCache();
+  await mutateSWRCache(() => true, undefined, { revalidate: false });
+  if (slot !== null) removeAccount(slot);
+  if (nextSlot === null) {
+    setActiveSlot(null);
+    state().set(() => ({ session: null, sessionStatus: "signed-out", activeStoreId: null }));
+    return { nextSlot: null };
+  }
+  const switched = await switchPortalSession(nextSlot).catch(() => null);
+  if (!switched) {
+    setActiveSlot(null);
+    state().set(() => ({ session: null, sessionStatus: "signed-out", activeStoreId: null }));
+    return { nextSlot: null };
+  }
+  recordSignedInAccount({
+    slot: switched.slot,
+    accountId: switched.user.accountId,
+    sellerId: switched.user.sellerId ?? "",
+    email: switched.user.email,
+  });
+  // The new account must resolve its own shop, never inherit the previous one's scope.
+  state().set(() => ({
+    session: switched.user,
+    sessionStatus: "signed-in",
+    activeStoreId: null,
+  }));
+  armProactiveRefresh(Math.round(switched.expiresIn * 1000 * 0.8));
+  return { nextSlot };
+}
+
+/** Sign out every saved account and forget the saved cards. */
+export async function signOutAll(): Promise<void> {
+  await remote.delete("/notifications/register").catch(() => undefined);
+  await logoutPortal({ all: true });
   cancelProactiveRefresh();
   await dropLiveData();
-  state().set(() => ({ session: null, sessionStatus: "signed-out" }));
+  clearAccounts();
+  setActiveSlot(null);
+  state().set(() => ({ session: null, sessionStatus: "signed-out", activeStoreId: null }));
 }
 
 /* ----------------------------- portal credentials ----------------------------- */
@@ -232,15 +307,23 @@ export interface CreatePortalCredentialInput {
   forceChange?: boolean | undefined;
 }
 
-/** Superadmin-only: every issued portal login. */
-export async function listPortalCredentials(): Promise<PortalCredential[]> {
-  const res = await remote.get<{ users?: PortalCredential[] }>("/admin/portal-users");
+/**
+ * Superadmin-only: every issued portal login, optionally narrowed by `q` — the board's single search
+ * box (shop name, owner name, phone or email). The gateway joins sellers.sellers and directory.stores,
+ * so a phone matches with or without +91 / spaces and a shop matches by any of its store names.
+ */
+export async function listPortalCredentials(q = ""): Promise<PortalCredential[]> {
+  const res = await remote.get<{ users?: PortalCredential[] }>("/admin/portal-users", {
+    query: { q: q.trim() || undefined },
+  });
   return res.users ?? [];
 }
 
-/** Superadmin-only: trashed logins still inside the 7-day restore window. */
-export async function listDeletedPortalCredentials(): Promise<PortalCredential[]> {
-  const res = await remote.get<{ users?: PortalCredential[] }>("/admin/portal-users/trash");
+/** Superadmin-only: trashed logins still inside the 7-day restore window (same `q` search). */
+export async function listDeletedPortalCredentials(q = ""): Promise<PortalCredential[]> {
+  const res = await remote.get<{ users?: PortalCredential[] }>("/admin/portal-users/trash", {
+    query: { q: q.trim() || undefined },
+  });
   return res.users ?? [];
 }
 

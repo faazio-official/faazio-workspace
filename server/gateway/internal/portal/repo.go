@@ -67,6 +67,14 @@ type PortalUser struct {
 	GrantExpiresAt  *time.Time
 	GrantLimits     map[string]any
 	GrantedBy       string
+
+	// Seller identity joined for the superadmin credentials board only (the List/ListDeleted reads).
+	// Empty for a login with no seller_id (district/super admins) and for a seller row that is gone.
+	// StoreNames is every directory.stores name for the seller, comma-joined.
+	OwnerName    string
+	ContactPhone string
+	ContactEmail string
+	StoreNames   string
 }
 
 // Grant is the 0179 hierarchy grant a portal token carries: minted claims only, never recomputed
@@ -121,6 +129,52 @@ const userColumns = `user_id, email, display_name, password_hash, role, active, 
 	coalesce(capabilities, '{}'), coalesce(scope_districts, '{}'), coalesce(parent_user_id, ''),
 	coalesce(delegation_flags, '{}'::jsonb), coalesce(grant_version, 0), grant_expires_at,
 	coalesce(grant_limits, '{}'::jsonb), coalesce(granted_by, '')`
+
+// userColumnsOnU is userColumns qualified with the `u` alias. The credentials board joins
+// sellers.sellers and a directory.stores aggregate, both of which carry seller_id / created_at, so an
+// unqualified column list is ambiguous there. Keep this byte-identical to userColumns apart from the
+// `u.` qualifiers.
+const userColumnsOnU = `u.user_id, u.email, u.display_name, u.password_hash, u.role, u.active, u.must_change,
+	u.failed_attempts, u.locked_until, u.last_login_at, u.password_changed_at,
+	coalesce(u.seller_id, ''), coalesce(u.state_code, ''), coalesce(u.district_code, ''),
+	coalesce(u.sub_role, ''), coalesce(u.sub_user_id, ''), coalesce(u.invite_status, 'active'),
+	u.invite_expires_at, u.created_at, u.deleted_at, coalesce(u.delete_reason, ''),
+	coalesce(u.capabilities, '{}'), coalesce(u.scope_districts, '{}'), coalesce(u.parent_user_id, ''),
+	coalesce(u.delegation_flags, '{}'::jsonb), coalesce(u.grant_version, 0), u.grant_expires_at,
+	coalesce(u.grant_limits, '{}'::jsonb), coalesce(u.granted_by, '')`
+
+// credentialColumns adds the seller account + shop identity the superadmin searches by: every shop
+// name for the account, the owner name, the phone and the shop contact email.
+const credentialColumns = userColumnsOnU + `,
+	coalesce(s.owner_name, ''), coalesce(s.phone, ''), coalesce(s.contact_email, ''),
+	coalesce(sn.store_names, '')`
+
+// credentialFrom joins the seller account and its shops. The shop names are aggregated once per seller
+// in a grouped subquery, so the 200-row board read stays a single pass and cannot multiply rows.
+const credentialFrom = ` from admins.portal_users u
+	left join sellers.sellers s on s.seller_id = u.seller_id
+	left join (
+		select seller_id, string_agg(distinct name, ', ' order by name) as store_names
+		  from directory.stores
+		 group by seller_id
+	) sn on sn.seller_id = u.seller_id`
+
+// credentialSearch is the board's 4-field search, applied only when $1 is non-empty (an empty query
+// matches every row). It covers the shop name(s), the owner name, the credential's own display name,
+// the login email, the shop contact email, and the phone by digits only — so a number matches with or
+// without +91, spaces, dashes or brackets.
+const credentialSearch = `(
+	coalesce(sn.store_names, '') ilike '%' || $1 || '%'
+	or coalesce(s.owner_name, '') ilike '%' || $1 || '%'
+	or coalesce(u.display_name, '') ilike '%' || $1 || '%'
+	or u.email ilike '%' || $1 || '%'
+	or coalesce(s.contact_email, '') ilike '%' || $1 || '%'
+	or (
+		regexp_replace($1, '[^0-9]', '', 'g') <> ''
+		and regexp_replace(coalesce(s.phone, ''), '[^0-9]', '', 'g')
+			like '%' || regexp_replace($1, '[^0-9]', '', 'g') || '%'
+	)
+)`
 
 // ByEmailLower looks an account up case-insensitively. ok=false when absent or trashed — a deleted
 // credential must never authenticate, and its email is free to be re-issued immediately (0128).
@@ -246,25 +300,25 @@ func (r *Repo) BySubUserID(ctx context.Context, subUserID string) (PortalUser, b
 	return u, true, nil
 }
 
-// List returns every live portal credential (never the password hash), newest first. Trashed rows are
-// excluded — they surface through ListDeleted.
-func (r *Repo) List(ctx context.Context) ([]PortalUser, error) {
+// List returns every live portal credential (never the password hash), newest first, optionally
+// narrowed by the superadmin board's search: shop name, owner name, phone or email (q). Trashed rows
+// are excluded — they surface through ListDeleted.
+func (r *Repo) List(ctx context.Context, q string) ([]PortalUser, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, `
-		select `+userColumns+`
-		  from admins.portal_users
-		 where deleted_at is null
-		 order by created_at desc
-		 limit 200`)
+	rows, err := r.pool.Query(ctx, `select `+credentialColumns+credentialFrom+`
+		 where u.deleted_at is null
+		   and `+credentialSearch+`
+		 order by u.created_at desc
+		 limit 200`, strings.TrimSpace(q))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []PortalUser{}
 	for rows.Next() {
-		u, err := scanUser(rows)
+		u, err := scanCredential(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -274,24 +328,23 @@ func (r *Repo) List(ctx context.Context) ([]PortalUser, error) {
 }
 
 // ListDeleted returns the trashed credentials still inside the 7-day undo window (newest deletion
-// first), so the superadmin can restore one.
-func (r *Repo) ListDeleted(ctx context.Context) ([]PortalUser, error) {
+// first), narrowed by the same search, so the superadmin can restore one.
+func (r *Repo) ListDeleted(ctx context.Context, q string) ([]PortalUser, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, `
-		select `+userColumns+`
-		  from admins.portal_users
-		 where deleted_at is not null
-		 order by deleted_at desc
-		 limit 200`)
+	rows, err := r.pool.Query(ctx, `select `+credentialColumns+credentialFrom+`
+		 where u.deleted_at is not null
+		   and `+credentialSearch+`
+		 order by u.deleted_at desc
+		 limit 200`, strings.TrimSpace(q))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []PortalUser{}
 	for rows.Next() {
-		u, err := scanUser(rows)
+		u, err := scanCredential(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -308,6 +361,26 @@ func scanUser(row pgx.Row) (PortalUser, error) {
 		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
 		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
 		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy)
+	if u.DelegationFlags == nil {
+		u.DelegationFlags = map[string]bool{}
+	}
+	if u.GrantLimits == nil {
+		u.GrantLimits = map[string]any{}
+	}
+	return u, err
+}
+
+// scanCredential scans one credentials-board row: the credential plus the four joined seller fields
+// credentialColumns appends, in the same order.
+func scanCredential(row pgx.Row) (PortalUser, error) {
+	var u PortalUser
+	err := row.Scan(&u.UserID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Active,
+		&u.MustChange, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.PasswordChangedAt,
+		&u.SellerID, &u.StateCode, &u.DistrictCode, &u.SubRole, &u.SubUserID, &u.InviteStatus,
+		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
+		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
+		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy,
+		&u.OwnerName, &u.ContactPhone, &u.ContactEmail, &u.StoreNames)
 	if u.DelegationFlags == nil {
 		u.DelegationFlags = map[string]bool{}
 	}

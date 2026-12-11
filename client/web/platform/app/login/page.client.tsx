@@ -1,11 +1,13 @@
 "use client";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { signIn, signOut } from "@/lib/api";
 import { hydrateFromGateway } from "@/lib/api/sync";
 import { fetchPortalStatus, portalErrorMessage, type PortalStatus } from "@/lib/portal/auth";
+import { activeAccount, MAX_ACCOUNTS } from "@/lib/portal/accountSlots";
 import { homeFor, ROLE_LABEL } from "@/lib/auth/permissions";
 import { isBlockedInNativeSellerApp } from "@/lib/appContext";
 import { config } from "@/lib/config";
@@ -75,9 +77,18 @@ function initialNext(): string {
 
 function LoginPage() {
   const router = useRouter();
+  const params = useSearchParams();
   const hydrated = useHydrated();
   const session = useSession();
   const sessionStatus = useSessionStatus();
+  // `?mode=add` is the account switcher's "add another account": it must not bounce an already
+  // signed-in seller away, and it keeps the current shop on screen behind a Back link.
+  const addMode = params.get("mode") === "add";
+  const slotParam = Number.parseInt(params.get("slot") ?? "", 10);
+  const targetSlot =
+    Number.isInteger(slotParam) && slotParam >= 0 && slotParam < MAX_ACCOUNTS ? slotParam : null;
+  const emailParam = params.get("email")?.trim() ?? "";
+  const [backShop, setBackShop] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -87,6 +98,15 @@ function LoginPage() {
   const [diagnostic, setDiagnostic] = useState<Diagnostic | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const submittedRef = useRef(false);
+
+  // Read the active account's shop name and the prefilled email after mount: both come from
+  // localStorage / the URL, which must never disagree with the server-rendered form.
+  useEffect(() => {
+    setBackShop(activeAccount()?.shopName ?? "");
+  }, []);
+  useEffect(() => {
+    if (emailParam) setEmail(emailParam);
+  }, [emailParam]);
 
   const checkStatus = useCallback(async () => {
     setStatusBusy(true);
@@ -103,8 +123,9 @@ function LoginPage() {
   }, [checkStatus]);
 
   // Returning users (e.g. the seller app re-opening on /login with a live cookie) skip the form.
+  // In `?mode=add` a live session is expected: the form is the point, never a redirect.
   useEffect(() => {
-    if (!hydrated || submittedRef.current || !session) return;
+    if (addMode || !hydrated || submittedRef.current || !session) return;
     // A stale non-seller cookie inside the seller app (e.g. from before this guard shipped): clear
     // it and stay on the seller sign-in rather than bouncing to a blocked admin route.
     if (isBlockedInNativeSellerApp(session.role)) {
@@ -120,14 +141,19 @@ function LoginPage() {
         ? "/security"
         : initialNext() || homeFor(session.role);
     router.replace(target);
-  }, [hydrated, session, router]);
+  }, [addMode, hydrated, session, router]);
 
   async function submit(nextEmail: string, nextPassword: string) {
     submittedRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const user = await signIn(nextEmail, nextPassword, remember);
+      const user = await signIn(
+        nextEmail,
+        nextPassword,
+        remember,
+        addMode ? { addAccount: true, slot: targetSlot ?? undefined } : {},
+      );
       // The seller app never accepts an admin session: sign straight back out (clears the HttpOnly
       // cookies) and show the generic bad-credentials copy — no role disclosure. The web portal is
       // unaffected (isBlockedInNativeSellerApp is false without `window.__faazio`).
@@ -153,7 +179,8 @@ function LoginPage() {
       await hydrateFromGateway();
       toast.success(`Signed in as ${ROLE_LABEL[user.role]}`);
       // `replace` (not `push`) so Back cannot land the freshly-signed-in user on the form again.
-      router.replace(next || homeFor(user.role));
+      // An added account always lands on its own console, never on the previous account's deep link.
+      router.replace(addMode ? "/seller" : next || homeFor(user.role));
     } catch (err) {
       submittedRef.current = false;
       setError(portalErrorMessage(err));
@@ -179,11 +206,11 @@ function LoginPage() {
   // genuine "signed-out" (or "reconnecting", which the RemoteStatus banner/offline state covers)
   // shows the form so a truly logged-out user is never stuck behind a skeleton.
   const restoringSession = !hydrated || (session === null && sessionStatus === "unknown");
-  // A live session must never see the form. `submit()` sets the session and the redirect effect then
-  // navigates away; if that navigation is ever a no-op (e.g. `next` resolved back to /login) the user
-  // would sit on a form they already submitted — signed in, toast shown, still "logged out" on screen
-  // until a manual reload. Hold the branded state instead.
-  const redirecting = session !== null;
+  // A live session must never see the form — except in `?mode=add`, where the form is the point.
+  // `submit()` sets the session and the redirect effect then navigates away; if that navigation is
+  // ever a no-op (e.g. `next` resolved back to /login) the user would sit on a form they already
+  // submitted — signed in, toast shown, still "logged out" on screen — until a manual reload.
+  const redirecting = session !== null && !addMode;
   if (restoringSession || redirecting) {
     return (
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
@@ -226,11 +253,22 @@ function LoginPage() {
           }}
         >
           <div>
+            {addMode ? (
+              <Link
+                href="/seller"
+                className="mb-4 inline-flex items-center gap-1 text-[12px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <ArrowLeft aria-hidden className="size-3.5" />
+                Back to {backShop || "your shop"}
+              </Link>
+            ) : null}
             <FaazioWordmark className="h-[22px] w-auto text-primary" />
             <h1 className="mt-4 text-[26px] font-semibold leading-tight tracking-tight text-foreground">
-              Welcome back
+              {addMode ? "Add seller account" : "Welcome back"}
             </h1>
-            <p className="mt-1 text-[14px] text-muted-foreground">Sign in to continue to Faazio</p>
+            {addMode ? null : (
+              <p className="mt-1 text-[14px] text-muted-foreground">Sign in to continue to Faazio</p>
+            )}
           </div>
 
           <div className="space-y-1.5">

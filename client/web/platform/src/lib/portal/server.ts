@@ -16,6 +16,59 @@ export const REFRESH_MAX_AGE = 30 * 24 * 60 * 60;
  * HttpOnly invariant never weakens for a preference.
  */
 export const REMEMBER_COOKIE = "faazio_remember";
+/** Which account slot (0..4) every route reads. Holds only the index, never a token. */
+export const ACTIVE_SLOT_COOKIE = "faazio_active_slot";
+/**
+ * Up to five seller accounts can stay signed in side by side in one browser (an Instagram-style
+ * switcher). Slot 0 keeps the legacy unsuffixed cookie names, so a session minted before this shipped —
+ * and every older build — stays signed in; slots 1..4 use `faazio_pat.<slot>` / `faazio_prt.<slot>` /
+ * `faazio_remember.<slot>`. Tokens stay HttpOnly in every slot; the browser only ever learns the slot
+ * index.
+ */
+export const MAX_ACCOUNT_SLOTS = 5;
+
+/** A slot index, or null when the value is not one of the five account slots. */
+export function slotIndex(value: unknown): number | null {
+  const n = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  return Number.isInteger(n) && n >= 0 && n < MAX_ACCOUNT_SLOTS ? n : null;
+}
+
+/** Every slot index, lowest first. */
+export function allSlots(): number[] {
+  return Array.from({ length: MAX_ACCOUNT_SLOTS }, (_, i) => i);
+}
+
+/** The cookie name for a slot. Slot 0 is the legacy, unsuffixed name. */
+export function slotCookieName(base: string, slot: number): string {
+  return slot === 0 ? base : `${base}.${slot}`;
+}
+
+/** The account every route reads and every gateway call runs as. Defaults to slot 0. */
+export function activeSlot(req: NextRequest): number {
+  return slotIndex(req.cookies.get(ACTIVE_SLOT_COOKIE)?.value) ?? 0;
+}
+
+/** One slot's cookies. Empty strings mean "this slot is not signed in". */
+export interface SlotCookies {
+  slot: number;
+  access: string;
+  refresh: string;
+  remember: boolean;
+}
+
+export function getAuthCookies(req: NextRequest, slot: number = activeSlot(req)): SlotCookies {
+  return {
+    slot,
+    access: req.cookies.get(slotCookieName(ACCESS_COOKIE, slot))?.value ?? "",
+    refresh: req.cookies.get(slotCookieName(REFRESH_COOKIE, slot))?.value ?? "",
+    remember: req.cookies.get(slotCookieName(REMEMBER_COOKIE, slot))?.value !== "0",
+  };
+}
+
+/** The slots that hold a refresh token right now, lowest first. */
+export function occupiedSlots(req: NextRequest): number[] {
+  return allSlots().filter((slot) => getAuthCookies(req, slot).refresh !== "");
+}
 
 export interface PortalUserPayload {
   id: string;
@@ -68,43 +121,81 @@ function cookieOptions(maxAge: number, persist: boolean): {
   };
 }
 
+export interface SlotTokens {
+  accessToken?: string | undefined;
+  refreshToken?: string | undefined;
+}
+
+/** Writes one slot's cookies. Other slots are untouched, so signing in a second account is additive. */
 export function setAuthCookies(
   res: NextResponse,
-  accessToken?: string | undefined,
-  refreshToken?: string | undefined,
+  tokens: SlotTokens,
+  slot = 0,
   persist = true,
 ): void {
-  if (accessToken) res.cookies.set(ACCESS_COOKIE, accessToken, cookieOptions(ACCESS_MAX_AGE, true));
-  if (refreshToken) res.cookies.set(REFRESH_COOKIE, refreshToken, cookieOptions(REFRESH_MAX_AGE, persist));
-}
-
-export function clearAuthCookies(res: NextResponse): void {
-  res.cookies.set(ACCESS_COOKIE, "", cookieOptions(0, true));
-  res.cookies.set(REFRESH_COOKIE, "", cookieOptions(0, true));
-  res.cookies.set(REMEMBER_COOKIE, "", cookieOptions(0, true));
-}
-
-/** True unless the user explicitly un-checked "Stay signed in" (cookie value is "0"). */
-export function rememberPersisted(req: NextRequest): boolean {
-  return req.cookies.get(REMEMBER_COOKIE)?.value !== "0";
-}
-
-export function setRememberCookie(res: NextResponse, remember: boolean): void {
-  // The flag is only read server-side (rememberPersisted), so HttpOnly is fine — it is a
-  // preference, never a secret.
-  if (remember) {
-    res.cookies.set(REMEMBER_COOKIE, "", cookieOptions(0, true));
-  } else {
-    res.cookies.set(REMEMBER_COOKIE, "0", cookieOptions(REFRESH_MAX_AGE, true));
+  if (tokens.accessToken) {
+    res.cookies.set(
+      slotCookieName(ACCESS_COOKIE, slot),
+      tokens.accessToken,
+      cookieOptions(ACCESS_MAX_AGE, true),
+    );
+  }
+  if (tokens.refreshToken) {
+    res.cookies.set(
+      slotCookieName(REFRESH_COOKIE, slot),
+      tokens.refreshToken,
+      cookieOptions(REFRESH_MAX_AGE, persist),
+    );
   }
 }
 
-export function accessCookie(req: NextRequest): string {
-  return req.cookies.get(ACCESS_COOKIE)?.value ?? "";
+/**
+ * Clears one slot, or every slot when `slot` is omitted (a full sign-out). Clearing a single slot
+ * leaves the other signed-in accounts and their refresh tokens intact.
+ */
+export function clearAuthCookies(res: NextResponse, slot?: number): void {
+  for (const s of slot === undefined ? allSlots() : [slot]) {
+    res.cookies.set(slotCookieName(ACCESS_COOKIE, s), "", cookieOptions(0, true));
+    res.cookies.set(slotCookieName(REFRESH_COOKIE, s), "", cookieOptions(0, true));
+    res.cookies.set(slotCookieName(REMEMBER_COOKIE, s), "", cookieOptions(0, true));
+  }
+  if (slot === undefined) clearActiveSlot(res);
 }
 
+/** Points every route at a slot. Long-lived like the refresh cookie: a reload keeps the account. */
+export function setActiveSlot(res: NextResponse, slot: number): void {
+  res.cookies.set(ACTIVE_SLOT_COOKIE, String(slot), cookieOptions(REFRESH_MAX_AGE, true));
+}
+
+/** Drops the active-slot pointer so the next request starts at slot 0 instead of a dead slot. */
+export function clearActiveSlot(res: NextResponse): void {
+  res.cookies.set(ACTIVE_SLOT_COOKIE, "", cookieOptions(0, true));
+}
+
+/** True unless the user explicitly un-checked "Stay signed in" for that slot ("0"). */
+export function rememberPersisted(req: NextRequest, slot: number = activeSlot(req)): boolean {
+  return getAuthCookies(req, slot).remember;
+}
+
+export function setRememberCookie(res: NextResponse, remember: boolean, slot = 0): void {
+  // The flag is only read server-side (rememberPersisted), so HttpOnly is fine — it is a
+  // preference, never a secret.
+  const name = slotCookieName(REMEMBER_COOKIE, slot);
+  if (remember) {
+    res.cookies.set(name, "", cookieOptions(0, true));
+  } else {
+    res.cookies.set(name, "0", cookieOptions(REFRESH_MAX_AGE, true));
+  }
+}
+
+/** The active slot's access token (shortcut for the single-slot routes). */
+export function accessCookie(req: NextRequest): string {
+  return getAuthCookies(req).access;
+}
+
+/** The active slot's refresh token (shortcut for the single-slot routes). */
 export function refreshCookie(req: NextRequest): string {
-  return req.cookies.get(REFRESH_COOKIE)?.value ?? "";
+  return getAuthCookies(req).refresh;
 }
 
 /** True when the gateway origin is configured (portal auth is the only auth mode). */
@@ -227,17 +318,22 @@ export async function refreshTokens(refreshToken: string, reqId = ""): Promise<R
 
 /**
  * Server-side single-flight rotation (P3.1): N concurrent request handlers that hit a 401 with the
- * same refresh cookie coalesce onto ONE upstream /auth/portal/refresh. This removes the rotation
- * race from the Next layer entirely — and even with the gateway's 30 s reuse-grace (0038), fewer
- * rotations means fewer rows and less DB/Valkey churn. Keyed by a 16-hex sha256 of the token (never
- * the raw token); the winner's in-flight promise is shared and the entry is dropped on settle.
+ * same slot's refresh cookie coalesce onto ONE upstream /auth/portal/refresh. This removes the
+ * rotation race from the Next layer entirely — and even with the gateway's 30 s reuse-grace (0038),
+ * fewer rotations means fewer rows and less DB/Valkey churn. The key is the slot plus a 16-hex sha256
+ * of that slot's token (never the raw token), so five signed-in accounts rotate independently and can
+ * never share — or steal — each other's session.
  */
 const singleFlight = new Map<string, Promise<RefreshResult>>();
 const SINGLE_FLIGHT_TTL_MS = 10_000;
 
-export function refreshTokensSingleflight(refreshToken: string, reqId = ""): Promise<RefreshResult> {
+export function refreshTokensSingleflight(
+  refreshToken: string,
+  reqId = "",
+  slot = 0,
+): Promise<RefreshResult> {
   if (!refreshToken) return refreshTokens("", reqId);
-  const key = createHash("sha256").update(refreshToken).digest("hex").slice(0, 16);
+  const key = `${slot}:${createHash("sha256").update(refreshToken).digest("hex").slice(0, 16)}`;
   const inflight = singleFlight.get(key);
   if (inflight) return inflight;
   const promise = refreshTokens(refreshToken, reqId);

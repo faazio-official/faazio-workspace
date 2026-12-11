@@ -41,7 +41,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/hooks/useSession";
 import { useConnectivityStore } from "@/lib/connectivityStore";
-import { signOut } from "@/lib/api";
+import { signOutAll } from "@/lib/api";
 import { useDistricts, useNotifications } from "@/lib/api/hooks";
 import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
@@ -257,7 +257,9 @@ export function AdminShell({
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => {
-                      void signOut().finally(() => router.push("/login"));
+                      // An admin console signs the browser out of everything: the saved seller
+                      // accounts belong to the seller switcher, never to an admin session.
+                      void signOutAll().finally(() => router.push("/login"));
                     }}
                   >
                     <LogOut className="size-4" /> Sign out

@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/sellers/kit";
+import { StoreSwitcher } from "@/components/sellers/StoreSwitcher";
 import { signOut } from "@/lib/api";
 import { useSession } from "@/lib/hooks/useSession";
 import { useSellerScope } from "@/lib/api/hooks";
@@ -109,9 +110,11 @@ function Explore() {
             >
               {searching ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </button>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-[10px] font-bold text-muted-foreground">
-              {(session?.name ?? "S").slice(0, 1).toUpperCase()}
-            </span>
+            <StoreSwitcher className="flex-none" align="end" showChevron={false}>
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-[10px] font-bold text-muted-foreground">
+                {(session?.name ?? "S").slice(0, 1).toUpperCase()}
+              </span>
+            </StoreSwitcher>
           </div>
         }
       />
@@ -155,14 +158,18 @@ function Explore() {
         ))}
         <button
           onClick={() => {
-            void signOut().finally(() => router.push("/login"));
+            // Only this account leaves; another saved account takes over in place when one remains.
+            void signOut().then(({ nextSlot }) => {
+              if (nextSlot === null) router.push("/login");
+              else router.refresh();
+            });
           }}
           className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-border bg-card px-3 py-3 text-left shadow-sm"
         >
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card">
             <LogOut className="h-5 w-5" strokeWidth={1.6} />
           </span>
-          <span className="text-xs font-medium text-muted-foreground">Sign out</span>
+          <span className="text-xs font-medium text-muted-foreground">Log out</span>
         </button>
       </div>
     </>

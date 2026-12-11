@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
@@ -111,6 +111,10 @@ function CredentialsPage() {
   const states = useStates();
   const [creds, setCreds] = useState<PortalCredential[]>([]);
   const [trashed, setTrashed] = useState<PortalCredential[]>([]);
+  // Server-side search boards. `null` means "this board is showing the full read".
+  const [remoteRows, setRemoteRows] = useState<PortalCredential[] | null>(null);
+  const [remoteTrash, setRemoteTrash] = useState<PortalCredential[] | null>(null);
+  const [searchTick, setSearchTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -159,9 +163,58 @@ function CredentialsPage() {
     }
   }, []);
 
+  /** A write landed: a live search must re-read, so the board matches the database again. */
+  const refreshSearch = useCallback(() => {
+    if (query.trim()) setSearchTick((n) => n + 1);
+  }, [query]);
+
+  // The mount load above already fills both boards: the first search run must not repeat it.
+  const firstSearchRun = useRef(true);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The search box is answered by the gateway: only it can join the seller account and its shops,
+  // which is what makes a shop name, owner name or phone number searchable at all. Typing is
+  // debounced; the local predicate below keeps the list responsive until the answer lands, and a
+  // failed search leaves the board that is already on screen untouched.
+  useEffect(() => {
+    const q = query.trim();
+    const firstRun = firstSearchRun.current;
+    firstSearchRun.current = false;
+    if (!remoteConfigured()) {
+      setRemoteRows(null);
+      setRemoteTrash(null);
+      return;
+    }
+    // Nothing typed yet and the mount load already answered: nothing to ask the gateway.
+    if (firstRun && !q) return;
+    let cancelled = false;
+    const timer = window.setTimeout(
+      () => {
+        const request = showTrash ? listDeletedPortalCredentials(q) : listPortalCredentials(q);
+        void request
+          .then((next) => {
+            if (cancelled) return;
+            if (showTrash) setRemoteTrash(next);
+            else setRemoteRows(next);
+          })
+          .catch(() => {
+            /* keep the board that is already on screen */
+          });
+      },
+      q ? 220 : 0,
+    );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, showTrash, searchTick]);
+
+  // Until a search answers, the board is the full hydrated read.
+  const boardLive = remoteRows ?? creds;
+  const boardTrash = remoteTrash ?? trashed;
 
   // Seller roster: the store is hydrated once at login (hydrateFromGateway); the DB is the
   // authority, so re-fetch live on mount so the seller <Select> reflects the DB. Best-effort —
@@ -204,12 +257,12 @@ function CredentialsPage() {
   }, []);
 
   const visible = useMemo(
-    () => (tab === "ALL" ? creds : creds.filter((c) => c.role === tab)),
-    [creds, tab],
+    () => (tab === "ALL" ? boardLive : boardLive.filter((c) => c.role === tab)),
+    [boardLive, tab],
   );
   const visibleTrash = useMemo(
-    () => (tab === "ALL" ? trashed : trashed.filter((c) => c.role === tab)),
-    [trashed, tab],
+    () => (tab === "ALL" ? boardTrash : boardTrash.filter((c) => c.role === tab)),
+    [boardTrash, tab],
   );
   const rows = showTrash ? visibleTrash : visible;
 
@@ -243,9 +296,17 @@ function CredentialsPage() {
         if (stateFilter !== "ALL" && stateOf(c) !== stateFilter) return false;
       }
       if (!q) return true;
+      // Four-field search: shop, owner, phone, email. The phone matches on digits only, so a number
+      // finds its row with or without +91, spaces or dashes.
+      const digits = q.replace(/\D/g, "");
       return (
+        (c.shopName ?? "").toLowerCase().includes(q) ||
+        (c.storeNames ?? "").toLowerCase().includes(q) ||
+        (c.ownerName ?? "").toLowerCase().includes(q) ||
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
+        (c.contactEmail ?? "").toLowerCase().includes(q) ||
+        (digits.length > 0 && (c.contactPhone ?? "").replace(/\D/g, "").includes(digits)) ||
         roleLabel(c.role).toLowerCase().includes(q) ||
         scopeLabel(c).toLowerCase().includes(q)
       );
@@ -278,6 +339,7 @@ function CredentialsPage() {
         forceChange: form.forceChange,
       });
       setCreds((prev) => [created, ...prev]);
+      refreshSearch();
       setCreateOpen(false);
       setForm({
         email: "",
@@ -307,6 +369,7 @@ function CredentialsPage() {
     try {
       await setPortalCredentialActive(c.id, !c.active);
       setCreds((prev) => prev.map((x) => (x.id === c.id ? { ...x, active: !c.active } : x)));
+      refreshSearch();
       toast.success(c.active ? "Credential deactivated" : "Credential reactivated");
     } catch (err) {
       toast.error("Could not update the credential", {
@@ -379,6 +442,7 @@ function CredentialsPage() {
     try {
       const { purgeAt } = await deletePortalCredential(deleting.id, deleteReason.trim());
       setCreds((prev) => prev.filter((x) => x.id !== deleting.id));
+      refreshSearch();
       setTrashed((prev) => [
         {
           ...deleting,
@@ -411,6 +475,7 @@ function CredentialsPage() {
       setTrashed((prev) => prev.filter((x) => x.id !== c.id));
       const { deletedAt: _deletedAt, purgeAt: _purgeAt, deleteReason: _deleteReason, ...live } = c;
       setCreds((prev) => [{ ...live, active: false }, ...prev]);
+      refreshSearch();
       toast.success("Credential restored", {
         description: "It is deactivated — reactivate it when the holder should sign in again.",
       });
@@ -481,9 +546,9 @@ function CredentialsPage() {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by name, email or scope..."
-            className="h-8 w-64 text-[12px]"
-            aria-label="Search credentials"
+            placeholder="Search shop, owner, phone, or email…"
+            className="h-8 w-72 text-[12px]"
+            aria-label="Search by shop, owner, phone or email"
           />
           {tab === "SELLER" || tab === "DISTRICT_ADMIN" ? (
             <Select value={stateFilter} onValueChange={setStateFilter}>
@@ -556,8 +621,9 @@ function CredentialsPage() {
               <TableRow>
                 <TableHead>Role</TableHead>
                 <TableHead>Scope</TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead>Email</TableHead>
+                <TableHead>Shop</TableHead>
+                <TableHead>Owner · Phone</TableHead>
+                <TableHead>Login</TableHead>
                 <TableHead>{showTrash ? "Deleted" : "Last sign-in"}</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">
@@ -581,8 +647,28 @@ function CredentialsPage() {
                 <TableRow key={c.id} className="h-12">
                   <TableCell className="text-[13px] font-medium">{roleLabel(c.role)}</TableCell>
                   <TableCell className="num text-[12px]">{scopeLabel(c)}</TableCell>
-                  <TableCell className="text-[13px]">{c.name}</TableCell>
-                  <TableCell className="num text-[12px]">{c.email}</TableCell>
+                  <TableCell className="text-[13px]">
+                    <span className="block max-w-[180px] truncate">{c.shopName || "—"}</span>
+                    {c.storeNames && c.storeNames !== c.shopName ? (
+                      <span className="num block max-w-[180px] truncate text-[11px] text-muted-foreground">
+                        {c.storeNames}
+                      </span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="text-[13px]">
+                    <span className="block max-w-[160px] truncate">{c.ownerName || "—"}</span>
+                    {c.contactPhone ? (
+                      <span className="num block text-[11px] text-muted-foreground">
+                        {c.contactPhone}
+                      </span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    <span className="block max-w-[180px] truncate text-[13px]">{c.name}</span>
+                    <span className="num block max-w-[180px] truncate text-[11px] text-muted-foreground">
+                      {c.email}
+                    </span>
+                  </TableCell>
                   <TableCell className="num text-[12px] text-muted-foreground">
                     {showTrash
                       ? c.deletedAt

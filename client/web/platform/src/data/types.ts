@@ -650,6 +650,15 @@ export interface PortalCredential {
   deleteReason?: string | undefined;
   /** deletedAt + 7 days — when the purge removes the row for good. */
   purgeAt?: string | undefined;
+  /** Seller identity, joined by the credentials board: the account's first shop (the same label
+   *  GET /sellers/me derives). Empty for a login with no seller account. */
+  shopName?: string | undefined;
+  /** Every shop name on the seller account, comma-joined — the row's "all shops" detail. */
+  storeNames?: string | undefined;
+  ownerName?: string | undefined;
+  contactPhone?: string | undefined;
+  /** The shop's contact email (distinct from the login `email`). */
+  contactEmail?: string | undefined;
 }
 
 /** admins.app_config category allowlist (checked in the DB constraint). */

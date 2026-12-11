@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   accessCookie,
+  activeSlot,
   callGateway,
   clearAuthCookies,
   portalEnabled,
@@ -88,7 +89,7 @@ export async function PUT(req: NextRequest) {
   if (!res.ok) {
     const data = await readJSON(res);
     const failed = NextResponse.json(data, { status: res.status });
-    if (rotated) setAuthCookies(failed, rotated.accessToken, rotated.refreshToken);
+    if (rotated) setAuthCookies(failed, rotated, activeSlot(req));
     return failed;
   }
   // The login identifier changed: the gateway revoked every refresh session and denylisted the

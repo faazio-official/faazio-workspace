@@ -4,6 +4,7 @@
 // When `NEXT_PUBLIC_GATEWAY_URL` is unset this is a no-op.
 import { remoteConfigured } from "@/lib/config";
 import { remote, toCamel } from "@/lib/api/http";
+import { recordActiveStore } from "@/lib/portal/accountSlots";
 import {
   fetchNotificationPreferences,
   fetchSellerInventory,
@@ -381,8 +382,8 @@ export async function hydrateFromGateway(): Promise<boolean> {
       // `StoreRecord.city` stays empty: the store wire carries no city column.
       safe(() =>
         role === "SELLER"
-          ? fetchSellerStores().then((rows) =>
-              rows.map(
+          ? fetchSellerStores().then((rows) => {
+              const stores = rows.map(
                 (r): StoreRecord => ({
                   storeId: r.storeId,
                   sellerId: cur.session?.sellerId ?? "",
@@ -397,8 +398,13 @@ export async function hydrateFromGateway(): Promise<boolean> {
                   isLive: r.isLive,
                   rating: 0,
                 }),
-              ),
-            )
+              );
+              // Keep the active account's switcher card current (shop name + sector pill) right
+              // after a sign-in, before any console page has read /seller/stores itself.
+              const first = stores[0];
+              if (first) recordActiveStore({ name: first.name, sector: first.sector });
+              return stores;
+            })
           : Promise.resolve<StoreRecord[] | undefined>(undefined),
       ),
       // Seller self-service settings (0097): alert preferences + staff sub-users. Owner only.

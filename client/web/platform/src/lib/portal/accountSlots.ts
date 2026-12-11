@@ -1,0 +1,248 @@
+"use client";
+// Instagram-style account cards for the seller console.
+//
+// Only NON-SECRET display metadata lives here. The tokens themselves stay in per-slot HttpOnly
+// cookies (`faazio_pat.<slot>` / `faazio_prt.<slot>`) and the browser only ever learns the slot
+// index, so nothing in localStorage can be replayed as a session.
+//
+//   faazio.seller.accounts.v1     — up to MAX_ACCOUNTS account cards
+//   faazio.seller.active-slot.v1  — which card this browser is showing
+import type { SellerRecord, Sector } from "@/data/types";
+import { switchPortalSession } from "@/lib/portal/auth";
+import { usePortalStore } from "@/lib/api/store";
+
+/** Mirrors MAX_ACCOUNT_SLOTS in src/lib/portal/server.ts. */
+export const MAX_ACCOUNTS = 5;
+
+const ACCOUNTS_KEY = "faazio.seller.accounts.v1";
+const ACTIVE_SLOT_KEY = "faazio.seller.active-slot.v1";
+
+export interface SavedAccount {
+  slot: number;
+  accountId: string;
+  sellerId: string;
+  shopName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  sector: Sector | "";
+  /** This slot's refresh token is dead: the card needs the password again before it can be used. */
+  expired?: boolean | undefined;
+}
+
+function storage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    // Private mode / storage disabled: the console still works, just without saved cards.
+    return null;
+  }
+}
+
+function isSlot(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < MAX_ACCOUNTS;
+}
+
+/** Every saved card, lowest slot first. Never throws on malformed storage. */
+export function readAccounts(): SavedAccount[] {
+  const raw = storage()?.getItem(ACCOUNTS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<number>();
+    const out: SavedAccount[] = [];
+    for (const row of parsed) {
+      if (!row || typeof row !== "object") continue;
+      const candidate = row as Partial<SavedAccount>;
+      if (!isSlot(candidate.slot) || seen.has(candidate.slot)) continue;
+      seen.add(candidate.slot);
+      out.push({
+        slot: candidate.slot,
+        accountId: candidate.accountId ?? "",
+        sellerId: candidate.sellerId ?? "",
+        shopName: candidate.shopName ?? "",
+        ownerName: candidate.ownerName ?? "",
+        email: candidate.email ?? "",
+        phone: candidate.phone ?? "",
+        sector: (candidate.sector ?? "") as Sector | "",
+        expired: candidate.expired === true,
+      });
+    }
+    return out.sort((a, b) => a.slot - b.slot);
+  } catch {
+    return [];
+  }
+}
+
+function writeAccounts(accounts: SavedAccount[]): void {
+  try {
+    storage()?.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    // Quota / disabled storage: the cards are a convenience, never a requirement.
+  }
+}
+
+/**
+ * Adds or patches one card. Only the fields the caller passes are touched, so a shop-name update from
+ * `/seller/stores` cannot blank the phone a `/sellers/me` read filled in. An explicit empty string
+ * clears the field.
+ */
+export function upsertAccount(patch: Partial<SavedAccount> & { slot: number }): void {
+  if (!isSlot(patch.slot)) return;
+  const accounts = readAccounts();
+  const index = accounts.findIndex((a) => a.slot === patch.slot);
+  const base: SavedAccount =
+    index >= 0
+      ? accounts[index]!
+      : {
+          slot: patch.slot,
+          accountId: "",
+          sellerId: "",
+          shopName: "",
+          ownerName: "",
+          email: "",
+          phone: "",
+          sector: "",
+        };
+  const next: SavedAccount = {
+    ...base,
+    ...(patch.accountId !== undefined ? { accountId: patch.accountId } : {}),
+    ...(patch.sellerId !== undefined ? { sellerId: patch.sellerId } : {}),
+    ...(patch.shopName !== undefined ? { shopName: patch.shopName } : {}),
+    ...(patch.ownerName !== undefined ? { ownerName: patch.ownerName } : {}),
+    ...(patch.email !== undefined ? { email: patch.email } : {}),
+    ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+    ...(patch.sector !== undefined ? { sector: patch.sector } : {}),
+    ...(patch.expired !== undefined ? { expired: patch.expired } : {}),
+  };
+  if (index >= 0) accounts[index] = next;
+  else accounts.push(next);
+  writeAccounts(accounts.sort((a, b) => a.slot - b.slot).slice(0, MAX_ACCOUNTS));
+}
+
+export function removeAccount(slot: number): void {
+  writeAccounts(readAccounts().filter((a) => a.slot !== slot));
+}
+
+/** The slot's refresh token is dead: keep the card (so the email can be prefilled) but say so. */
+export function markAccountExpired(slot: number): void {
+  upsertAccount({ slot, expired: true });
+}
+
+/** Forget every card (a full "log out all accounts"). */
+export function clearAccounts(): void {
+  try {
+    storage()?.removeItem(ACCOUNTS_KEY);
+    storage()?.removeItem(ACTIVE_SLOT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** The slot the console is showing, or null before a sign-in has been recorded. */
+export function activeAccountSlot(): number | null {
+  const raw = storage()?.getItem(ACTIVE_SLOT_KEY);
+  if (!raw) return null;
+  const n = Number.parseInt(raw, 10);
+  return isSlot(n) ? n : null;
+}
+
+export function setActiveSlot(slot: number | null): void {
+  try {
+    if (slot === null) storage()?.removeItem(ACTIVE_SLOT_KEY);
+    else storage()?.setItem(ACTIVE_SLOT_KEY, String(slot));
+  } catch {
+    // ignore
+  }
+}
+
+export function activeAccount(): SavedAccount | null {
+  const slot = activeAccountSlot();
+  if (slot === null) return null;
+  return readAccounts().find((a) => a.slot === slot) ?? null;
+}
+
+/** Record the account a sign-in / restore just made active (identity comes from the login response). */
+export function recordSignedInAccount(input: {
+  slot: number;
+  accountId: string;
+  sellerId: string;
+  email: string;
+}): void {
+  setActiveSlot(input.slot);
+  upsertAccount({
+    slot: input.slot,
+    accountId: input.accountId,
+    sellerId: input.sellerId,
+    email: input.email,
+    expired: false,
+  });
+}
+
+/** `GET /sellers/me` resolved: fill the card's shop, owner, phone and contact email. */
+export function recordSellerProfile(me: SellerRecord): void {
+  const slot = activeAccountSlot() ?? 0;
+  upsertAccount({
+    slot,
+    ...(me.sellerId ? { sellerId: me.sellerId } : {}),
+    ...(me.shopName ? { shopName: me.shopName } : {}),
+    ...(me.ownerName ? { ownerName: me.ownerName } : {}),
+    ...(me.contactPhone ? { phone: me.contactPhone } : {}),
+    ...(me.contactEmail ? { email: me.contactEmail } : {}),
+  });
+}
+
+/** `GET /seller/stores` resolved: fill the card's sector and, when the seller row had no name, the
+ *  active shop's name. */
+export function recordActiveStore(store: { name?: string | undefined; sector?: Sector } | null): void {
+  if (!store) return;
+  const slot = activeAccountSlot() ?? 0;
+  upsertAccount({
+    slot,
+    ...(store.sector ? { sector: store.sector } : {}),
+    ...(store.name ? { shopName: store.name } : {}),
+  });
+}
+
+export interface SwitchResult {
+  ok: boolean;
+  /** That slot's refresh token is dead; the console already sent the seller to sign in again. */
+  expired?: boolean;
+}
+
+/**
+ * Make a saved account the active one.
+ *
+ * The switch route verifies/rotates that slot's own cookies and points `faazio_active_slot` at it. A
+ * full navigation then reloads the console, which is what guarantees no cache, store slice or in-flight
+ * poll from the previous account survives — and re-scopes the shop from the new seller's own stores.
+ */
+export async function switchAccount(slot: number): Promise<SwitchResult> {
+  let restored: Awaited<ReturnType<typeof switchPortalSession>>;
+  try {
+    restored = await switchPortalSession(slot);
+  } catch {
+    // The gateway could not answer: keep every cookie and card as they are and let the seller retry.
+    return { ok: false };
+  }
+  if (!restored) {
+    markAccountExpired(slot);
+    const card = readAccounts().find((a) => a.slot === slot);
+    const query = new URLSearchParams({ mode: "add", slot: String(slot) });
+    if (card?.email) query.set("email", card.email);
+    if (typeof window !== "undefined") window.location.assign(`/login?${query.toString()}`);
+    return { ok: false, expired: true };
+  }
+  recordSignedInAccount({
+    slot: restored.slot,
+    accountId: restored.user.accountId,
+    sellerId: restored.user.sellerId ?? "",
+    email: restored.user.email,
+  });
+  // The previous account's chosen shop must not carry over: the next load resolves the new seller's.
+  usePortalStore.getState().setActiveStoreId(null);
+  if (typeof window !== "undefined") window.location.assign("/seller");
+  return { ok: true };
+}

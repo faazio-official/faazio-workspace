@@ -27,6 +27,10 @@ interface PortalResponse {
   code?: string;
   requestId?: string;
   expiresIn?: number;
+  /** Which account slot (0..4) answered — the console labels the active saved account from it. */
+  slot?: number;
+  /** logout only: the signed-in account to become after this one signs out, if any. */
+  nextSlot?: number | null;
 }
 
 export class PortalError extends Error {
@@ -135,20 +139,43 @@ const ACCESS_FLOOR_SECONDS = 15 * 60;
 export interface AuthSessionData {
   user: AuthUser;
   expiresIn: number;
+  /** The account slot this session lives in (0..4). */
+  slot: number;
+}
+
+/** How a sign-in should be placed among the saved accounts. */
+export interface LoginOptions {
+  /** Take the next free slot, leaving the accounts already signed in untouched. */
+  addAccount?: boolean | undefined;
+  /** Re-authenticate one known slot (an account card whose refresh token expired). */
+  slot?: number | undefined;
 }
 
 /**
  * Signs in against the gateway; throws a user-facing Error on failure. `remember` mirrors the
  * GCP-style "Stay signed in" checkbox — unchecked means a browser-session-only refresh cookie.
+ * `opts` places the session in a slot: `addAccount` takes the next free one, `slot` re-authenticates
+ * that saved account, and neither means a clean slot-0 sign-in.
  */
 export async function loginPortal(
   email: string,
   password: string,
   remember = true,
+  opts: LoginOptions = {},
 ): Promise<AuthSessionData> {
-  const data = await call("/api/auth/portal/login", "POST", { email, password, remember });
+  const data = await call("/api/auth/portal/login", "POST", {
+    email,
+    password,
+    remember,
+    ...(opts.addAccount ? { addAccount: true } : {}),
+    ...(opts.slot !== undefined ? { slot: opts.slot } : {}),
+  });
   if (!data.user) throw new Error("Sign-in failed.");
-  return { user: toAuthUser(data.user), expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS };
+  return {
+    user: toAuthUser(data.user),
+    expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
+    slot: data.slot ?? opts.slot ?? 0,
+  };
 }
 
 /**
@@ -156,7 +183,7 @@ export async function loginPortal(
  * briefly unreachable (network / 5xx / timeout) — retry, do NOT treat the user as signed out.
  */
 export type RestoreOutcome =
-  | { status: "ok"; user: AuthUser; expiresIn: number }
+  | { status: "ok"; user: AuthUser; expiresIn: number; slot: number }
   | { status: "transient" }
   | { status: "signed_out" };
 
@@ -170,6 +197,7 @@ export async function restorePortalSession(): Promise<RestoreOutcome> {
         status: "ok",
         user: toAuthUser(data.user),
         expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
+        slot: data.slot ?? 0,
       };
     }
     return { status: "signed_out" };
@@ -193,7 +221,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingProactive: Promise<ProactiveRefreshResult> | null = null;
 
 export type ProactiveRefreshResult =
-  | { status: "ok"; user: AuthUser; expiresIn: number }
+  | { status: "ok"; user: AuthUser; expiresIn: number; slot: number }
   | { status: "transient" }
   | { status: "signed_out" };
 
@@ -206,7 +234,7 @@ async function proactiveRefresh(): Promise<ProactiveRefreshResult> {
       if (data.user) {
         const expiresIn = data.expiresIn ?? ACCESS_FLOOR_SECONDS;
         armProactiveRefresh(Math.round(expiresIn * 1000 * PROACTIVE_REFRESH_RATIO));
-        return { status: "ok", user: toAuthUser(data.user), expiresIn };
+        return { status: "ok", user: toAuthUser(data.user), expiresIn, slot: data.slot ?? 0 };
       }
       return { status: "signed_out" };
     } catch (err) {
@@ -257,11 +285,53 @@ export function armVisibilityRefresh(restore: () => void): () => void {
   };
 }
 
-export async function logoutPortal(): Promise<void> {
+export interface LogoutOptions {
+  /** Sign out this saved account (the active one by default). */
+  slot?: number | undefined;
+  /** Sign out every saved account. */
+  all?: boolean | undefined;
+}
+
+/**
+ * Signs out one saved account — the active one unless `slot` says otherwise — or all of them with
+ * `all: true`. Returns the slot that became active, or null when no signed-in account remains.
+ */
+export async function logoutPortal(opts: LogoutOptions = {}): Promise<number | null> {
   try {
-    await call("/api/auth/portal/logout", "POST", {});
+    const data = await call("/api/auth/portal/logout", "POST", {
+      ...(opts.all ? { all: true } : {}),
+      ...(opts.slot !== undefined ? { slot: opts.slot } : {}),
+    });
+    return data.nextSlot ?? null;
   } catch {
     // best-effort: the local session is cleared regardless
+    return null;
+  }
+}
+
+export interface SwitchedSession {
+  user: AuthUser;
+  expiresIn: number;
+  slot: number;
+}
+
+/**
+ * Makes a saved account the active one: the switch route verifies (and rotates) that slot's own
+ * HttpOnly cookies, then points every later request at it. `null` means that slot's refresh token is
+ * dead (`slot_expired`) and the seller has to enter its password again.
+ */
+export async function switchPortalSession(slot: number): Promise<SwitchedSession | null> {
+  try {
+    const data = await call("/api/auth/portal/switch", "POST", { slot });
+    if (!data.user) return null;
+    return {
+      user: toAuthUser(data.user),
+      expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
+      slot: data.slot ?? slot,
+    };
+  } catch (err) {
+    if (err instanceof PortalError && err.code === "slot_expired") return null;
+    throw err;
   }
 }
 

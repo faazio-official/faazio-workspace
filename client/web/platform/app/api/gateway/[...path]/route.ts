@@ -1,14 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  accessCookie,
+  activeSlot,
   callGateway,
+  clearActiveSlot,
   clearAuthCookies,
   failJSON,
   gatewayBase,
+  getAuthCookies,
   ipHash8,
   logRoute,
   portalEnabled,
-  refreshCookie,
   refreshTokensSingleflight,
   rememberPersisted,
   requestID,
@@ -60,7 +61,11 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const body = req.method === "GET" ? undefined : await req.arrayBuffer();
   const contentType = req.headers.get("content-type") ?? "";
 
-  let access = accessCookie(req);
+  // Every call runs as the account the switcher made active; its own slot's tokens are used and
+  // rotated, so a second signed-in seller never borrows — or invalidates — the first one's session.
+  const slot = activeSlot(req);
+  const cookies = getAuthCookies(req, slot);
+  let access = cookies.access;
   let rotated: { accessToken: string; refreshToken: string } | null = null;
 
   const call = (token: string) => {
@@ -80,7 +85,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   try {
     upstream = await call(access);
     if (upstream.status === 401) {
-      const refreshed = await refreshTokensSingleflight(refreshCookie(req), id);
+      const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot);
       if (!refreshed.ok || !refreshed.data) {
         if (!refreshed.terminal) {
           // Transient (gateway blip / timeout): keep the long-lived refresh cookie and surface a
@@ -94,7 +99,9 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
         const code = refreshed.code ?? "invalid_refresh";
         log(code, 401);
         const expired = failJSON(401, code, "Session expired.", id);
-        clearAuthCookies(expired);
+        // Only the active account died: its slot is cleared, the other signed-in accounts stay.
+        clearAuthCookies(expired, slot);
+        clearActiveSlot(expired);
         return withRequestID(expired, id);
       }
       access = refreshed.data.accessToken;
@@ -125,7 +132,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // A 304 carries no body; NextResponse rejects a stream on that status.
   if (upstream.status === 304) {
     const empty = new NextResponse(null, { status: 304, headers });
-    if (rotated) setAuthCookies(empty, rotated.accessToken, rotated.refreshToken, rememberPersisted(req));
+    if (rotated) setAuthCookies(empty, rotated, slot, rememberPersisted(req, slot));
     return withRequestID(empty, id);
   }
 
@@ -150,7 +157,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     status: upstream.status,
     headers,
   });
-  if (rotated) setAuthCookies(out, rotated.accessToken, rotated.refreshToken, rememberPersisted(req));
+  if (rotated) setAuthCookies(out, rotated, slot, rememberPersisted(req, slot));
   return withRequestID(out, id);
 }
 

@@ -69,11 +69,16 @@ export function SellerDesktopShell({ className }: { className?: string }) {
       <div className="border-t border-border p-2">
         <button
           onClick={() => {
-            void signOut().finally(() => router.push("/login"));
+            // Leaves only this account: when another saved account remains the console becomes it,
+            // otherwise the seller lands on the sign-in form.
+            void signOut().then(({ nextSlot }) => {
+              if (nextSlot === null) router.push("/login");
+              else router.refresh();
+            });
           }}
           className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
         >
-          <LogOut className="size-4" /> Sign out
+          <LogOut className="size-4" /> Log out
         </button>
       </div>
     </aside>
