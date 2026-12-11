@@ -67,6 +67,9 @@ func main() {
 		{"0201 no live store without ACTIVE", `select (count(*)=0)::text from directory.stores where is_live and approval_status <> 'ACTIVE'`, "true"},
 		{"0206 dining_venues dropped", `select (count(*)=0)::text from information_schema.tables where table_schema='directory' and table_name='dining_venues'`, "true"},
 		{"0206 no orphan menu venue_id", `select (count(*)=0)::text from directory.menus m where not exists (select 1 from directory.stores s where s.id = m.venue_id)`, "true"},
+		{"0207 stores_live_food_requires_fssai", `select (count(*)=1)::text from pg_constraint where conname='stores_live_food_requires_fssai' and conrelid='directory.stores'::regclass`, "true"},
+		{"0207 no live food store without an FSSAI", `select (count(*)=0)::text from directory.stores where is_live and app = 'FOOD'::app_brand and coalesce(fssai_number,'') !~ '^[0-9]{14}$'`, "true"},
+		{"0207 seed FSSAI numbers are 14 digits", `select (count(*)=0)::text from directory.stores where app = 'FOOD'::app_brand and coalesce(fssai_number,'') <> '' and fssai_number !~ '^[0-9]{14}$'`, "true"},
 		// A directory row scoped to a district code the master does not know is invisible to a shopper
 		// in that district (the feed filters on district_code) and never appears in any other one.
 		{"no orphan store district_code", `select (count(*)=0)::text from directory.stores s where coalesce(s.district_code,'') <> '' and not exists (select 1 from admins.district_master m where m.district_code = s.district_code)`, "true"},

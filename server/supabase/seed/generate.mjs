@@ -162,6 +162,16 @@ const STORE_FEE = {
   'store-p1': 7, 'store-p2': 6, 'store-p3': 8, 'store-p4': 7, 'store-p5': 6, 'store-p6': 9,
 };
 const feeForStore = (id) => STORE_FEE[id] ?? 10;
+// The demo FOOD shops are seeded live, and 0207's `stores_live_food_requires_fssai` check refuses a
+// live Food row without a valid 14-digit number — so the placeholder these shops used to carry
+// (`FSSAI-STORE-F1`) would abort the seed on a fresh database. Deterministic per store id, so a
+// re-seed keeps the same licence: 'store-f3' → 11000000000003, 'tr-2' → 22000000000002,
+// 'dn-12' → 33000000000012.
+const fssaiForStore = (id) => {
+  const seq = id.match(/(\d+)$/)?.[1] ?? '0';
+  const prefix = id.startsWith('tr-') ? '22' : id.startsWith('dn-') ? '33' : '11';
+  return prefix + seq.padStart(12, '0');
+};
 // Primary taxonomy category per vendor (seller_category_id, 0069): a best-fit **active** root of the
 // store fixture's own app. Deterministic and small; a vendor whose label has no active root stays
 // NULL (the FK is nullable — the seller picks one in the console).
@@ -321,7 +331,7 @@ sql.push(inserts(
       q(s.deliveryTime), q(s.distance), q(s.coverImage), q(cover?.key), q(cover?.id), q(s.emoji),
       q(s.desc), q(s.offerTag), b(s.isVeg), q(s.address), q(s.phone), q(s.hours), n(s.latitude), n(s.longitude),
       q(ownerForStore(s.id)), q('TN'), n(feeForStore(s.id)), q(topCategoryFor(s)),
-      q(isFood ? `FSSAI-${s.id.toUpperCase()}` : ''), q(''), q(''),
+      q(isFood ? fssaiForStore(s.id) : ''), q(''), q(''),
     ];
   }),
   100,
