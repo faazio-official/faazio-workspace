@@ -1059,6 +1059,9 @@ func doReadLayout(t *testing.T, store ControlStore, query string) LayoutResponse
 func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 	store := &fakeControlStore{}
 	keepVisible := false
+	// Its own value, the opposite of keepVisible, so the round-trip proves the two booleans are not
+	// swapped on the way through the control plane.
+	inlineAds := true
 	sections := []contracts.SduiSection{{
 		ID: "studioRail", Title: "Fresh picks", TitleTa: "நிலையான பகுதி", Subtitle: "Persisted subtitle",
 		Accent: "#1162D3", Kind: "productRail", FillMode: "pinned_auto", Sort: "top_rated", Limit: 8,
@@ -1071,7 +1074,7 @@ func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 		DistrictIDs:   []string{"TRICHY"},
 		HideWhenEmpty: &keepVisible,
 		SeeAllLabel:   "View all", SeeAllRoute: "faazio://mart",
-		MaxDistanceKm: 12.5, InlineAds: &keepVisible,
+		MaxDistanceKm: 12.5, InlineAds: &inlineAds,
 	}}
 	sectionsJSON, err := json.Marshal(sections)
 	if err != nil {
