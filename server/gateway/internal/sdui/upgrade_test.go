@@ -38,11 +38,13 @@ func TestLegacySectionsNormalizeKindAndCarryCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A retired paid shelf (0208) is dropped, not compiled: `hotBrandDeals` still normalizes to
+	// `adShelves`, but the standalone shelf is gone — paid items are interleaved into the organic
+	// rails instead — so the document serves three sections, never an empty shelf.
 	want := map[string]string{
-		"adBanner":      "heroCarousel",
-		"dealsOfDay":    "productRail",
-		"filterFeed":    "chipGrid",
-		"hotBrandDeals": "adShelves",
+		"adBanner":   "heroCarousel",
+		"dealsOfDay": "productRail",
+		"filterFeed": "chipGrid",
 	}
 	if len(sections) != len(want) {
 		t.Fatalf("sections = %d, want %d", len(sections), len(want))

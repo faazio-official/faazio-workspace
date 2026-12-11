@@ -742,7 +742,9 @@ func productAds(rows []contracts.SponsoredAd, section *contracts.HomeSection, li
 			OpenTime:           ad.OpenTime,
 			CloseTime:          ad.CloseTime,
 			AvailabilitySlots:  ad.Availability,
-			InStock:            true,
+			// No stock row: the serve read already dropped a closed store, an out-of-stock item and
+			// an item outside its IST window, and restampAvailability recomputes IsAvailableNow for
+			// this injected row — so the card claims nothing the ads read did not verify.
 			TaxonomyCategoryID: ad.SubCategoryID,
 			ParentCategoryID:   ad.ParentCategoryID,
 			IsSponsored:        true,

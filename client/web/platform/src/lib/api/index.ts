@@ -3917,7 +3917,9 @@ export interface AdOrder {
 
 /** The create/edit drawer's payload. Money is paisa; the schedule is RFC3339 ("" = now / open). */
 export interface AdCampaignInput {
-  title?: string;
+  // The drawer seeds this from the campaign being edited, which has no title when the seller never set
+  // one, so `undefined` is a valid value here (exactOptionalPropertyTypes is on).
+  title?: string | undefined;
   budgetPaisa: number;
   districtCodes?: string[];
   startsAt?: string;

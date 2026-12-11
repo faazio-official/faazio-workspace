@@ -876,6 +876,24 @@ func (r *Repo) UpdateOrder(ctx context.Context, orderID string, in OrderInput) (
 	return r.OrderByID(ctx, orderID)
 }
 
+// SellerScope returns a seller's district and parent state (for admin scope checks), the same read the
+// payouts board and promo opt-ins use. A seller row that does not exist is `ok == false`, not an error.
+func (r *Repo) SellerScope(ctx context.Context, sellerID string) (districtCode, stateCode string, ok bool, err error) {
+	if r.pool == nil {
+		return "", "", false, fmt.Errorf("ads: database not configured")
+	}
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(district_code,''), coalesce(state_code,'')
+		  from sellers.sellers where seller_id = $1`, sellerID).Scan(&districtCode, &stateCode)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	return districtCode, stateCode, true, nil
+}
+
 // scopeDistricts normalizes the campaign's district targeting and rejects one outside the seller's own
 // district (0047): a seller with no registered district cannot target. An empty list keeps the store's
 // own district, which is the only district the engine serves the campaign in.
