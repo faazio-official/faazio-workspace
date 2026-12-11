@@ -1,0 +1,208 @@
+"use client";
+// One-line shop status for the Orders tab: is the shop taking orders, the Food rush window, and the
+// two queues that are not order statuses (return requests, pharmacy prescriptions). Absorbs the
+// standalone /seller/restaurant-status and /seller/rush-hour screens into the page the seller is
+// already on, so pausing for a shift costs no navigation.
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { FileText, RotateCcw, Zap } from "lucide-react";
+import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
+import { storeIsOpen } from "@/components/sellers/shells";
+import { setStoreAvailability, type SellerStoreSummary } from "@/lib/api";
+import { useActiveStore } from "@/lib/api/hooks";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
+import { cn } from "@/lib/utils";
+
+export const FOOD_CLOSE_REASONS = [
+  "Kitchen is full",
+  "Staff shortage",
+  "Closing early today",
+  "Technical issue",
+  "Other",
+];
+export const SHOP_CLOSE_REASONS = [
+  "Staff shortage",
+  "Closing early today",
+  "Inventory unavailable",
+  "Technical issue",
+  "Other",
+];
+
+const RUSH_PRESETS = [30, 60, 90, 120] as const;
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+export function ShopStatusStrip() {
+  const { activeStore } = useActiveStore();
+  // The gateway row is the origin; the mirror flips only after a written response comes back.
+  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
+  useEffect(() => setRow(activeStore), [activeStore]);
+
+  const storeId = row?.storeId ?? "";
+  const sector = row?.sector;
+  const isFood = sector === "FOOD";
+  const reasons = isFood ? FOOD_CLOSE_REASONS : SHOP_CLOSE_REASONS;
+  const closed = row?.manualClosed === true;
+  const online = storeIsOpen(row);
+  const rush = row?.rushUntil ? new Date(row.rushUntil) : null;
+  const rushLive = rush ? rush.getTime() > Date.now() : false;
+
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [reason, setReason] = useState(reasons[0]!);
+  const [rushOpen, setRushOpen] = useState(false);
+  const [minutes, setMinutes] = useState<number>(60);
+
+  useEffect(() => {
+    setReason((cur) => (reasons.includes(cur) ? cur : reasons[0]!));
+  }, [reasons]);
+
+  const save = useSellerMutation(setStoreAvailability, {
+    success: "Shop status saved",
+    errorTitle: "Could not change the shop status",
+    onSuccess: setRow,
+  });
+
+  const statusLabel = closed ? "Paused" : online ? "Accepting orders" : "Not live yet";
+
+  return (
+    <>
+      <div className="no-scrollbar flex items-center gap-3 overflow-x-auto rounded-xl border border-border bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-2">
+          <Toggle
+            label="Accepting orders"
+            checked={!closed}
+            disabled={!storeId || save.pending}
+            onChange={(v) => {
+              if (!storeId) return;
+              if (v) void save.run(storeId, { manualClosed: false, reason: "" });
+              else setCloseOpen(true);
+            }}
+          />
+          <span
+            className={cn("text-[11px] font-semibold", closed ? "text-brand" : "text-success")}
+          >
+            {statusLabel}
+          </span>
+        </div>
+
+        {isFood ? (
+          <button
+            onClick={() => setRushOpen(true)}
+            className={cn(
+              "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold",
+              rushLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
+            )}
+          >
+            <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
+            {rushLive && rush ? `Rush till ${clock(rush.toISOString())}` : "Rush"}
+          </button>
+        ) : null}
+
+        <Link
+          href="/seller/returns"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+        >
+          <RotateCcw className="h-3 w-3" />
+          Returns
+        </Link>
+
+        {sector === "PHARMA" ? (
+          <Link
+            href="/seller/prescriptions"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+          >
+            <FileText className="h-3 w-3" />
+            Prescriptions
+          </Link>
+        ) : null}
+      </div>
+
+      <Sheet
+        open={closeOpen}
+        onClose={() => setCloseOpen(false)}
+        title="Why are you closing?"
+        footer={
+          <div className="flex gap-2">
+            <button
+              onClick={() => setCloseOpen(false)}
+              className="min-h-11 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-semibold"
+            >
+              Keep open
+            </button>
+            <button
+              disabled={save.pending || !storeId}
+              onClick={() => {
+                if (!storeId) return;
+                void save.run(storeId, { manualClosed: true, reason });
+                setCloseOpen(false);
+              }}
+              className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
+            >
+              {save.pending ? "Closing…" : "Close shop"}
+            </button>
+          </div>
+        }
+      >
+        {reasons.map((r) => (
+          <RadioRow key={r} label={r} checked={reason === r} onClick={() => setReason(r)} />
+        ))}
+      </Sheet>
+
+      <Sheet
+        open={rushOpen}
+        onClose={() => setRushOpen(false)}
+        title="Rush hour"
+        footer={
+          <div className="flex gap-2">
+            {rushLive ? (
+              <button
+                disabled={!storeId || save.pending}
+                onClick={() => {
+                  if (!storeId) return;
+                  void save.run(storeId, { manualClosed: false, rushMinutes: 0 });
+                  setRushOpen(false);
+                }}
+                className="min-h-11 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-semibold disabled:opacity-40"
+              >
+                End rush now
+              </button>
+            ) : null}
+            <button
+              disabled={!storeId || save.pending}
+              onClick={() => {
+                if (!storeId) return;
+                void save.run(storeId, { manualClosed: false, rushMinutes: minutes });
+                setRushOpen(false);
+              }}
+              className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
+            >
+              {save.pending ? "Starting…" : rushLive ? `Extend by ${minutes} min` : `Start ${minutes} min`}
+            </button>
+          </div>
+        }
+      >
+        <p className="pb-2 text-xs text-muted-foreground">
+          {rushLive && rush
+            ? `Rush mode is on until ${clock(rush.toISOString())} — you take orders outside your hours.`
+            : "Take orders outside your normal hours while you can handle the extra load."}
+        </p>
+        <div className="grid grid-cols-4 gap-2">
+          {RUSH_PRESETS.map((m) => (
+            <button
+              key={m}
+              onClick={() => setMinutes(m)}
+              className={cn(
+                "min-h-11 rounded-xl border text-sm font-semibold tabular-nums",
+                minutes === m ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+              )}
+            >
+              {m < 60 ? `${m}m` : `${m / 60}h`}
+            </button>
+          ))}
+        </div>
+      </Sheet>
+    </>
+  );
+}

@@ -33,6 +33,10 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // Android Chrome honours this: the layout viewport resizes with the keyboard instead of being
+  // covered by it, so a seller sheet's fields stay reachable. iOS ignores it and shrinks the
+  // visual viewport instead — the seller `Sheet` reads whichever one the device gives it.
+  interactiveWidget: "resizes-content",
   // Both themes get a matching browser chrome colour; the media queries pick
   // the one that matches the OS, and the resolved theme class overrides it.
   themeColor: [

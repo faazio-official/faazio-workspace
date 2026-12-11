@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Payments", "Settlement ledger per cycle: order value minus commission and TCS equals net payout.");
-
+// Payments is the Money tab now (ledger, payouts, invoices and the account shortcuts on one screen).
+// The old route keeps working by forwarding instead of rendering a second copy.
 export default function Page() {
-  return <PageClient />;
+  redirect("/seller/money");
 }

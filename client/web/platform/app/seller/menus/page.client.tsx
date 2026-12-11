@@ -8,11 +8,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   ChevronDown,
+  ChevronRight,
   ImagePlus,
   Loader2,
   Plus,
   Search,
   SlidersHorizontal,
+  Store,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,6 +30,7 @@ import {
   Toggle,
   VegMark,
 } from "@/components/sellers/kit";
+import { CategoryPicker } from "@/components/sellers/CategoryPicker";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
@@ -43,6 +46,7 @@ import {
   linkAddonToDish,
   listAddons,
   listMenuAddons,
+  setMenuInStock,
   setMenuStatus,
   unlinkAddonFromDish,
   upsertMenu,
@@ -286,6 +290,7 @@ function SellerMenus() {
   const [tamilOpen, setTamilOpen] = useState(false);
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [categoryPicker, setCategoryPicker] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Facet tags: groups come from the superadmin definition for the picked sub-category. Selections
@@ -592,6 +597,19 @@ function SellerMenus() {
     }
   }
 
+  /**
+   * Stock is its own fact: a sold-out dish stays on the menu (shoppers see it as sold out) and is
+   * only hidden from ordering. Delisting is the separate switch beside it.
+   */
+  async function toggleInStock(m: MenuItemRecord, next: boolean) {
+    try {
+      await setMenuInStock(m.venueId, m.dishId, next);
+      toast.success(next ? `${m.name} is back in stock` : `${m.name} marked sold out — still listed`);
+    } catch {
+      toast.error("Could not change the dish stock");
+    }
+  }
+
   async function toggleAddonLive(a: AddonRecord, next: boolean) {
     try {
       if (next) await approveAddon(a.addonId);
@@ -613,6 +631,16 @@ function SellerMenus() {
   }
 
   const subCategoriesFor = (sectionId: string) => bySection.get(sectionId) ?? [];
+  // One picker for where the dish sits: every active leaf under its section header, so one tap picks
+  // both the section and the sub-category instead of two separate native pickers.
+  const categoryOptions = sections.flatMap((section) =>
+    subCategoriesFor(section.id).map((c) => ({
+      id: c.id,
+      name: c.name,
+      group: section.name,
+      hint: c.atomicCategory ?? undefined,
+    })),
+  );
   const discountPct = (() => {
     const p = parseRupeesToPaisa(form.price);
     const m = form.mrp.trim() ? parseRupeesToPaisa(form.mrp) : 0;
@@ -681,13 +709,22 @@ function SellerMenus() {
     <>
       <HubHeader
         actions={
-          <button
-            onClick={tab === "dishes" ? openCreate : () => setTab("addons")}
-            className="flex items-center gap-1 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {tab === "dishes" ? "Add dish" : "Add-ons"}
-          </button>
+          <>
+            <Link
+              href="/seller/stores"
+              aria-label="Store hours and FSSAI"
+              className="rounded-full p-2 text-muted-foreground hover:bg-muted"
+            >
+              <Store className="h-4 w-4" />
+            </Link>
+            <button
+              onClick={tab === "dishes" ? openCreate : () => setTab("addons")}
+              className="flex items-center gap-1 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {tab === "dishes" ? "Add dish" : "Add-ons"}
+            </button>
+          </>
         }
       />
 
@@ -786,20 +823,32 @@ function SellerMenus() {
                                 </div>
                               </div>
                             </div>
-                            <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2.5">
-                              <div className="flex items-center gap-2">
-                                <Toggle
-                                  label={`${m.name} available`}
-                                  checked={m.status === "ACTIVE"}
-                                  onChange={(v) => void toggleAvailability(m, v)}
-                                />
-                                <span className="text-[11px] text-muted-foreground">
-                                  {m.status === "ACTIVE" ? "Available" : "Unavailable today"}
-                                </span>
+                            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                                <div className="flex items-center gap-1.5">
+                                  <Toggle
+                                    label={`${m.name} in stock`}
+                                    checked={m.inStock !== false}
+                                    onChange={(v) => void toggleInStock(m, v)}
+                                  />
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {m.inStock === false ? "Sold out" : "In stock"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <Toggle
+                                    label={`${m.name} listed`}
+                                    checked={m.status === "ACTIVE"}
+                                    onChange={(v) => void toggleAvailability(m, v)}
+                                  />
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {m.status === "ACTIVE" ? "Listed" : "Delisted"}
+                                  </span>
+                                </div>
                               </div>
                               <button
                                 onClick={() => openEdit(m)}
-                                className="text-xs font-semibold text-info"
+                                className="shrink-0 text-xs font-semibold text-info"
                               >
                                 Edit
                               </button>
@@ -978,59 +1027,47 @@ function SellerMenus() {
             placeholder="Slow-cooked mutton with seeraga samba rice"
           />
 
-          {/* Section → sub-category (leaf only) */}
-          <label className="block py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Menu section</span>
-            <select
-              value={form.sectionId}
-              onChange={(e) => {
-                setForm({ ...form, sectionId: e.target.value, subCategoryId: "" });
-                resetAttributes();
-              }}
-              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info"
-            >
-              <option value="">Select a section…</option>
-              {sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block text-[10px] text-muted-foreground">
-              A section is a header only — the dish is placed in a sub-category below it.
+          {/* Section → sub-category (leaf only), picked in one sheet */}
+          <div className="py-2">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              Menu section &amp; sub-category
             </span>
-          </label>
-
-          <label className="block py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Sub-category</span>
-            <select
-              value={form.subCategoryId}
-              disabled={!form.sectionId}
-              onChange={(e) => {
-                setForm({ ...form, subCategoryId: e.target.value });
-                resetAttributes();
-              }}
-              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info disabled:opacity-50"
+            <button
+              type="button"
+              onClick={() => setCategoryPicker(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
             >
-              <option value="">{form.sectionId ? "Select a sub-category…" : "Pick a section first"}</option>
-              {subCategoriesFor(form.sectionId).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              <span className="min-w-0">
+                <span
+                  className={cn(
+                    "block truncate text-sm",
+                    !pickedCategory && "text-muted-foreground",
+                  )}
+                >
+                  {pickedCategory ? pickedCategory.name : "Pick a sub-category"}
+                </span>
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  {pickedCategory
+                    ? `${
+                        sections.find((s) => s.id === form.sectionId)?.name ?? "Section"
+                      } · GST ${pickedCategory.gstRatePct ?? 5}%`
+                    : "A section is a header only — the dish goes in a sub-category."}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
             {pickedCategory?.atomicCategory ? (
               <span className="mt-1 block text-[10px] text-muted-foreground">
                 {pickedCategory.atomicCategory}
                 {pickedCategory.atomicSubcategory ? ` · ${pickedCategory.atomicSubcategory}` : ""}
               </span>
             ) : null}
-            {form.sectionId && subCategoriesFor(form.sectionId).length === 0 ? (
+            {sections.length > 0 && categoryOptions.length === 0 ? (
               <span className="mt-1 block text-[10px] text-brand">
-                This section has no sub-categories yet — ask the superadmin to add one.
+                No sub-categories are configured yet — ask the superadmin to add one.
               </span>
             ) : null}
-          </label>
+          </div>
 
           {/* Dynamic facet tags — the card swaps cleanly when the sub-category changes. */}
           {form.subCategoryId ? (
@@ -1260,6 +1297,21 @@ function SellerMenus() {
           ) : null}
         </div>
       </Sheet>
+
+      <CategoryPicker
+        open={categoryPicker}
+        onClose={() => setCategoryPicker(false)}
+        value={form.subCategoryId}
+        options={categoryOptions}
+        placeholder="Search sections and sub-categories"
+        emptyText="No sub-category matches that search."
+        emptyNote="No sub-categories are configured yet — ask the superadmin to add one."
+        onChange={(id) => {
+          const sectionId = sections.find((s) => subCategoriesFor(s.id).some((c) => c.id === id))?.id;
+          setForm((f) => ({ ...f, sectionId: sectionId ?? f.sectionId, subCategoryId: id }));
+          resetAttributes();
+        }}
+      />
 
       <Sheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Status">
         {STATUSES.map((option) => (

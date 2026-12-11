@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { PageHeader, Card, EmptyState, Sheet, RadioRow, SectorBadge, FixedActionBar } from "@/components/sellers/kit";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { acceptOrder, advanceOrder, packOrder, rejectOrder } from "@/lib/api";
@@ -50,6 +50,27 @@ function OrderDetail() {
       setActiveStoreId(order.storeId);
     }
   }, [order?.storeId, stores, setActiveStoreId]);
+
+  // Same single-flight discipline as the order list: the toast and the new status appear only once
+  // the gateway has committed the write, so a double tap cannot send two transitions.
+  const advance = useSellerMutation(
+    (current: OrderRecord) => {
+      if (current.status === "NEW") return acceptOrder(current.orderId);
+      if (current.status === "ACCEPTED") return packOrder(current.orderId);
+      const target = NEXT_STATUS[current.status];
+      if (!target) return Promise.resolve(undefined);
+      return advanceOrder(current.orderId, target);
+    },
+    { success: "Order updated", errorTitle: "Could not update the order" },
+  );
+  const reject = useSellerMutation(
+    (current: OrderRecord, why: string) => rejectOrder(current.orderId, why),
+    {
+      success: "Order rejected — the customer is refunded",
+      errorTitle: "Could not reject the order",
+      onSuccess: () => setRejecting(false),
+    },
+  );
 
   if (!order) {
     return (
@@ -166,21 +187,11 @@ function OrderDetail() {
             </button>
           )}
           <button
-            onClick={() => {
-              if (order.status === "NEW") {
-                acceptOrder(order.orderId);
-                toast.success("Order accepted");
-              } else if (order.status === "ACCEPTED") {
-                packOrder(order.orderId);
-                toast.success("Order packed — rider dispatched");
-              } else if (next) {
-                advanceOrder(order.orderId, next);
-                toast.success(`Moved to ${next}`);
-              }
-            }}
-            className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
+            onClick={() => void advance.run(order)}
+            disabled={advance.pending}
+            className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
           >
-            {order.status === "NEW" ? "Accept order" : NEXT_LABEL[order.status]}
+            {order.status === "NEW" ? "Accept order" : advance.pending ? "Saving…" : NEXT_LABEL[order.status]}
           </button>
         </FixedActionBar>
       ) : null}
@@ -198,14 +209,11 @@ function OrderDetail() {
               Back
             </button>
             <button
-              onClick={() => {
-                rejectOrder(order.orderId, reason);
-                toast.success("Order rejected — customer refunded");
-                setRejecting(false);
-              }}
-              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background"
+              onClick={() => void reject.run(order, reason)}
+              disabled={reject.pending}
+              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
             >
-              Reject order
+              {reject.pending ? "Rejecting…" : "Reject order"}
             </button>
           </div>
         }

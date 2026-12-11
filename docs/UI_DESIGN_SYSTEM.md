@@ -543,6 +543,15 @@ Primitives to reuse rather than re-implement, all under
 `ProductThumb`, `SeedModeBanner`. Tables use `@/components/ui/table` — never a
 raw `<table>`.
 
+**Layers are fixed:** sticky header `30`, fixed action bar / floating nav / FAB `40`,
+sheet or dialog `50`, mode-switch overlay `60`. Anything above the content must be
+rendered through a portal into `document.body` — a `z-50` sheet that is a child of a
+`sticky z-30` header is painted *inside* that header's stacking context and lands under
+the `z-40` bottom nav. Seller sheets come from `src/components/sellers/kit.tsx`
+(`Sheet`), which also anchors itself to the visible viewport box so the on-screen
+keyboard can never cover its body or footer, and single-select popups apply on the same
+tap that closes them (`CategoryPicker` for every category/sub-category choice).
+
 ### 6.2 `client/web/landingpage` — the storefront
 
 **Tokens live in `src/styles.css`**, same `:root` / `.dark` contract. Warm paper

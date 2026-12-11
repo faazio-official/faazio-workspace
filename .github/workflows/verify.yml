@@ -3,10 +3,24 @@ name: Verify
 # One gate for the whole monorepo: the same targets `make verify-all` runs locally.
 # Server job applies every migration to a throwaway Postgres, then runs cmd/dbcheck,
 # which exits 1 on any schema/data mismatch — so a migration without its probe fails here.
+#
+# Triggers are deliberately broad: **every branch push**, every pull request, and a manual dispatch.
+# A shell-less agent (no terminal — see AGENTS.md → "Shell-Less / Mobile Agent Protocol") works on a
+# `feat/*` or `fix/*` branch, so its very first push gets the full gate without waiting for a PR to
+# be opened; a TERMINAL agent's branch is gated the same way before its PR is reviewed. A branch that
+# also has a PR open runs twice (push ref + PR merge ref); that is intended — the push run is the one
+# an agent reads, and `concurrency` cancels a superseded run on the same ref.
+#
+# The three checks this gate must always run:
+#   cd server/gateway       && go build/vet/test ./...            (server job)
+#   cd client/web/platform  && npx tsc --noEmit && next build    (web job)
+#   cd client/mobile        && npm run ts:check                   (mobile job, + boundaries)
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ["**"]
+  # Lets a shell-less agent start the gate on its branch without inventing an empty commit.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -64,9 +78,9 @@ jobs:
           fi
       # Compile before the database gate: a Go build error must be reported as one, not hidden
       # behind a fixture/migration failure that stops the job earlier.
-      - name: Build
+      - name: Build (go build ./...)
         run: go build ./...
-      - name: Vet
+      - name: Vet (go vet ./...)
         run: go vet ./...
       - name: Apply migrations
         run: |
@@ -78,7 +92,7 @@ jobs:
         run: go run ./cmd/dbcheck
       - name: Seed
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
-      - name: Test
+      - name: Test (go test -count=1 -p 1 ./...)
         run: go test -count=1 -p 1 ./...
       - name: Boundary lint
         run: go run ./tools/importlint
@@ -93,12 +107,17 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: client/web/platform/package-lock.json
-      - run: npm ci
+      - name: Install
+        run: npm ci
         working-directory: client/web/platform
-      - run: make verify-web
+      # `make verify-web` is exactly `cd client/web/platform && npx tsc --noEmit`, the same target
+      # `make verify-all` runs — CI and the local gate cannot drift.
+      - name: Typecheck (npx tsc --noEmit)
+        run: make verify-web
       # The typecheck alone does not catch a Next-only failure (a prerender or a build-time env
       # guard), which is what a hosting build reports as a red deployment. Build it here too.
-      - run: npm run build
+      - name: Build (next build)
+        run: npm run build
         working-directory: client/web/platform
         env:
           NEXT_PUBLIC_GATEWAY_URL: https://api.faazio.com
@@ -113,6 +132,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: client/mobile/package-lock.json
-      - run: npm ci
+      - name: Install
+        run: npm ci
         working-directory: client/mobile
-      - run: make verify-mobile
+      # `make verify-mobile` is `cd client/mobile && npm run ts:check && npm run check:boundaries`.
+      - name: Typecheck (npm run ts:check) + boundaries
+        run: make verify-mobile

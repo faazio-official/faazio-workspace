@@ -13,7 +13,7 @@ it wastes the user's RAM. Local `npm run start` (Metro) is fine — it is the JS
 
 ## 📐 Pipeline overview
 
-Three active GitHub Actions workflows plus one Codemagic workflow:
+The GitHub Actions workflows that build, verify and release — plus one Codemagic workflow:
 
 - [`.github/workflows/release-apk.yml`](../../.github/workflows/release-apk.yml) — signed release
   APK → GitHub Release. `app: customer|delivery|seller` picks the product; delivery/seller releases
@@ -25,6 +25,12 @@ Three active GitHub Actions workflows plus one Codemagic workflow:
 - [`.github/workflows/server-gateway.yml`](../../.github/workflows/server-gateway.yml) — Go monolith
   `build` / `vet` / `test` / `importlint` with Postgres + Valkey service containers (integration
   tests run; they skip cleanly when the services are absent). Triggers on `server/**` changes.
+- [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) — **the one gate**, the same
+  targets `make verify-all` runs: migration-prefix check, Go `build`/`vet`/`test`/`importlint` +
+  `cmd/dbcheck` + seed against throwaway Postgres/Valkey, web `npx tsc --noEmit` + `next build`, and
+  mobile `npm run ts:check` + `check:boundaries`. Runs on **every branch push**, every pull request
+  and on manual dispatch, so a shell-less agent (no terminal) pushes a `feat/*` or `fix/*` branch and
+  reads the run instead of running it — see root `AGENTS.md` → "Shell-Less / Mobile Agent Protocol".
 - [`codemagic.yaml`](../../codemagic.yaml) (repo root) — signed release `.ipa` for the **customer
   app** on Codemagic (macOS M2, Xcode 27) → TestFlight. Started manually from the Codemagic UI;
   the delivery/seller partner apps are Android/Play releases, not iOS (see "🍎 iOS release" below).

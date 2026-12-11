@@ -1,12 +1,30 @@
 "use client";
+// The Money tab: what the shop earns — settlement ledger, payouts, tax documents and ad spend — and
+// every account surface, on one screen. It replaces both the standalone /seller/payments page and the
+// retired Explore tile grid; /seller/payments and /seller/explore redirect here.
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Calendar, ChevronDown, ChevronRight, Download, Receipt, Wallet } from "lucide-react";
+import {
+  BarChart3,
+  Bell,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  LifeBuoy,
+  LogOut,
+  Megaphone,
+  MessageSquare,
+  Receipt,
+  Settings,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
-import { HubHeader } from "@/components/sellers/shells";
-import { Card, PillTabs, Sheet, EmptyState } from "@/components/sellers/kit";
+import { Card, EmptyState, PageHeader, PillTabs, SectionTitle, Sheet } from "@/components/sellers/kit";
 import { formatDate, formatINR } from "@/lib/format";
-import { useLedger, usePortalLoading, usePayouts } from "@/lib/api/hooks";
-import { getSellerPayoutInvoice } from "@/lib/api";
+import { getSellerPayoutInvoice, signOut } from "@/lib/api";
+import { useAdSummary, useLedger, usePayouts, usePortalLoading } from "@/lib/api/hooks";
 import { useSession } from "@/lib/hooks/useSession";
 import { config } from "@/lib/config";
 import { cn } from "@/lib/utils";
@@ -18,6 +36,15 @@ const PAYOUT_PILL: Record<PayoutRecord["status"], string> = {
   ON_HOLD: "bg-warning-soft text-warning",
   PARTIAL: "bg-warning-soft text-warning",
 };
+
+const OPS: { label: string; hint: string; to: string; icon: typeof BarChart3 }[] = [
+  { label: "Analytics", hint: "Sales, categories and top products", to: "/seller/analytics", icon: BarChart3 },
+  { label: "Reviews", hint: "Ratings, complaints and replies", to: "/seller/reviews", icon: MessageSquare },
+  { label: "Fee requests", hint: "Ask for a platform-fee change", to: "/seller/fee-change-request", icon: Receipt },
+  { label: "Notifications", hint: "Everything the platform told you", to: "/seller/notifications", icon: Bell },
+  { label: "Settings", hint: "Profile, bank, team and security", to: "/seller/settings", icon: Settings },
+  { label: "Support", hint: "Raise a ticket with partner support", to: "/seller/support", icon: LifeBuoy },
+];
 
 /** Download the separate payout invoice (0078) for a PAID payout as a JSON settlement document. */
 async function downloadPayoutInvoice(payout: PayoutRecord) {
@@ -39,12 +66,14 @@ async function downloadPayoutInvoice(payout: PayoutRecord) {
   }
 }
 
-function SellerPayments() {
+function SellerMoney() {
   const session = useSession();
+  const router = useRouter();
   const sellerId = session?.sellerId ?? "";
   const loading = usePortalLoading();
   const ledger = useLedger(sellerId);
   const payouts = usePayouts(sellerId);
+  const ads = useAdSummary(sellerId);
   const [tab, setTab] = useState<"payouts" | "invoices">("payouts");
   const [detail, setDetail] = useState<LedgerEntry | null>(null);
   const [cycle, setCycle] = useState<string | null>(null);
@@ -60,21 +89,55 @@ function SellerPayments() {
   const cycles = Array.from(new Set(ledger.map((l) => l.cycle))).sort().reverse();
   const active = cycle ?? cycles[0] ?? null;
   const cycleLedger = active ? ledger.filter((l) => l.cycle === active) : [];
+  const adSpend = ads.data?.spendPaisa ?? 0;
 
   return (
     <>
-      <HubHeader
-        actions={
+      <PageHeader
+        title="Money"
+        sub="Earnings & account"
+        back={false}
+        right={
           <button
             onClick={() => window.print()}
             className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold"
           >
-            Print statement
+            Print
           </button>
         }
       />
 
-      <div className="mt-3 px-4">
+      <div className="space-y-3 px-4 pt-3 pb-8">
+        <Card>
+          <p className="text-[11px] text-muted-foreground">
+            All-time settlement · {cycles.length} cycles
+          </p>
+          <p className="mt-1 text-2xl font-bold">{formatINR(net)}</p>
+          <p className="text-[11px] text-muted-foreground">Net payout after commission &amp; taxes</p>
+          <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
+            <div>
+              <p className="text-muted-foreground">Gross order value</p>
+              <b>{formatINR(gross)}</b>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Platform commission</p>
+              <b className="text-brand">−{formatINR(commission)}</b>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Product GST</p>
+              <b>{formatINR(productTax)}</b>
+            </div>
+            <div>
+              <p className="text-muted-foreground">TCS {config.tcsPercent}%</p>
+              <b className="text-brand">−{formatINR(tcs)}</b>
+            </div>
+            <div>
+              <p className="text-muted-foreground">TDS 0.1%</p>
+              <b className="text-brand">−{formatINR(tds)}</b>
+            </div>
+          </div>
+        </Card>
+
         <PillTabs
           tabs={[
             { key: "payouts", label: "Payouts" },
@@ -83,39 +146,9 @@ function SellerPayments() {
           value={tab}
           onChange={setTab}
         />
-      </div>
 
-      <div className="space-y-3 px-4 pt-3 pb-8">
         {tab === "payouts" ? (
           <>
-            <Card>
-              <p className="text-[11px] text-muted-foreground">All-time settlement · {cycles.length} cycles</p>
-              <p className="mt-1 text-2xl font-bold">{formatINR(net)}</p>
-              <p className="text-[11px] text-muted-foreground">Net payout after commission & taxes</p>
-              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
-                <div>
-                  <p className="text-muted-foreground">Gross order value</p>
-                  <b>{formatINR(gross)}</b>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Platform commission</p>
-                  <b className="text-brand">−{formatINR(commission)}</b>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Product GST</p>
-                  <b>{formatINR(productTax)}</b>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">TCS {config.tcsPercent}%</p>
-                  <b className="text-brand">−{formatINR(tcs)}</b>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">TDS 0.1%</p>
-                  <b className="text-brand">−{formatINR(tds)}</b>
-                </div>
-              </div>
-            </Card>
-
             {ledger.length === 0 ? (
               <EmptyState
                 icon={<Wallet className="h-12 w-12" strokeWidth={1.2} />}
@@ -123,7 +156,7 @@ function SellerPayments() {
               />
             ) : (
               <>
-                <div className="flex items-center gap-2 pt-2">
+                <div className="flex items-center gap-2 pt-1">
                   {active && (
                     <>
                       <button
@@ -139,7 +172,7 @@ function SellerPayments() {
                         className="flex items-center gap-1 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        Get report
+                        Report
                       </button>
                     </>
                   )}
@@ -279,6 +312,84 @@ function SellerPayments() {
             </Card>
           </>
         )}
+
+        <Card>
+          <div className="flex items-center gap-2">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-primary-foreground">
+              <Megaphone className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">Ads &amp; promotions</p>
+              <p className="text-[10px] text-muted-foreground">Sales deducted this cycle</p>
+            </div>
+            <p className="shrink-0 text-lg font-bold">{formatINR(adSpend)}</p>
+          </div>
+          <Link
+            href="/seller/ads"
+            className="mt-3 flex items-center justify-between rounded-xl bg-muted/60 px-3 py-2 text-xs font-semibold"
+          >
+            Manage campaigns
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+          </Link>
+        </Card>
+
+        <Card>
+          <div className="flex items-center gap-2">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success text-primary-foreground">
+              <Wallet className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold">Bank &amp; payout cycle</p>
+              <p className="text-[10px] text-muted-foreground">
+                Settlement account, weekly or monthly payouts
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/seller/settings"
+            className="mt-3 flex items-center justify-between rounded-xl bg-muted/60 px-3 py-2 text-xs font-semibold"
+          >
+            Open in Settings
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+          </Link>
+        </Card>
+
+        <SectionTitle>More</SectionTitle>
+        <Card className="p-0">
+          {OPS.map((row) => {
+            const Icon = row.icon;
+            return (
+              <Link
+                key={row.to}
+                href={row.to}
+                className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-0"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{row.label}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{row.hint}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </Link>
+            );
+          })}
+        </Card>
+
+        <button
+          onClick={() => {
+            // Only this account leaves; another saved account takes over in place when one remains.
+            void signOut().then(({ nextSlot }) => {
+              if (nextSlot === null) router.push("/login");
+              else router.refresh();
+            });
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-sm font-semibold text-muted-foreground"
+        >
+          <LogOut className="h-4 w-4" />
+          Sign out
+        </button>
       </div>
 
       <Sheet open={detail !== null} onClose={() => setDetail(null)} title="Cycle details">
@@ -328,4 +439,4 @@ function SellerPayments() {
   );
 }
 
-export default SellerPayments;
+export default SellerMoney;

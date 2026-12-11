@@ -61,9 +61,11 @@ make verify-all           # repo root: go build/vet/test + schema probes + ts:ch
 `make verify-all` is the single gate before "done": migration-prefix uniqueness, Go
 build/vet/test/importlint, web `tsc --noEmit`, and mobile `ts:check` + `check:boundaries`. Run the
 schema probes separately with `make verify-db` (needs `DATABASE_URL`). It is the same gate CI runs
-(`.github/workflows/verify.yml`), so a harness without a shell or toolchain (a phone or web chat agent)
-pushes and reads the `Verify` run instead of running it — see root `AGENTS.md` → "Verification
-runner". Per-app minimums:
+(`.github/workflows/verify.yml`, which also runs `next build` for the web platform), and that workflow
+runs on **every branch push**, every pull request and on manual dispatch. A harness without a shell or
+toolchain (a phone or web chat agent) therefore pushes a `feat/*` or `fix/*` branch — never `main` —
+and reads the `Verify` run instead of running the gate; see root `AGENTS.md` → "Verification runner"
+and "Shell-Less / Mobile Agent Protocol". Per-app minimums:
 
 ```bash
 npm run ts:check          # TypeScript typecheck

@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { Check, ImageOff, Megaphone, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { HubHeader } from "@/components/sellers/shells";
-import { Card, EmptyState, PrimaryButton, TextField } from "@/components/sellers/kit";
+import { Card, EmptyState, PrimaryButton, TextField, Sheet as PhoneSheet } from "@/components/sellers/kit";
+import { useIsDesktop } from "@/components/sellers/useIsDesktop";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { formatINR, formatNumber } from "@/lib/format";
@@ -279,6 +280,7 @@ function CampaignDrawer({
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [busy, setBusy] = useState(false);
+  const desktop = useIsDesktop();
 
   // A fresh drawer reads the campaign being edited (or the launch defaults) once it opens.
   const [seeded, setSeeded] = useState<string | null>(null);
@@ -336,6 +338,136 @@ function CampaignDrawer({
     }
   };
 
+  const fields = (
+    <div className="space-y-4">
+      <section className="space-y-2">
+        <p className="text-xs font-bold">Items ({picked.length})</p>
+        <div className="flex items-center gap-2 rounded-xl border border-border px-2.5 py-2">
+          <Search className="h-4 w-4 text-muted-foreground" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search your items"
+            className="w-full bg-transparent text-[16px] outline-none md:text-sm"
+          />
+        </div>
+        <div className="max-h-64 space-y-1 overflow-y-auto">
+          {visible.map((p) => {
+            const selected = picked.includes(p.productId);
+            const image = productImage(p);
+            return (
+              <button
+                key={p.productId}
+                type="button"
+                onClick={() => toggle(p.productId)}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-xl border px-2 py-1.5 text-left",
+                  selected ? "border-brand bg-brand-soft/40" : "border-border",
+                )}
+              >
+                <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-muted">
+                  {image ? (
+                    <img src={image} alt="" className="h-full w-full object-cover" />
+                  ) : p.emoji ? (
+                    <span className="text-sm">{p.emoji}</span>
+                  ) : (
+                    <ImageOff className="h-3.5 w-3.5 text-muted-foreground" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px] font-semibold">{p.name}</span>
+                  <span className="block truncate text-[10px] text-muted-foreground">
+                    {p.category || "—"} · {formatINR(cpcPaisa)}/click
+                  </span>
+                </span>
+                {selected ? <Check className="h-4 w-4 text-brand" /> : null}
+              </button>
+            );
+          })}
+          {visible.length === 0 ? (
+            <p className="py-4 text-center text-[11px] text-muted-foreground">No live items</p>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <p className="text-xs font-bold">Schedule & district</p>
+        <div className="flex items-center justify-between rounded-xl border border-border px-2.5 py-2">
+          <span className="text-[11px] font-semibold">{district || "—"}</span>
+          <span className="text-[10px] text-muted-foreground">Runs during item & store hours</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
+          {[
+            { key: true, label: "Launch now" },
+            { key: false, label: "Schedule dates" },
+          ].map((option) => (
+            <button
+              key={String(option.key)}
+              type="button"
+              onClick={() => setLaunchNow(option.key)}
+              className={cn(
+                "rounded-lg px-2 py-1.5 text-[11px] font-semibold",
+                launchNow === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        {!launchNow ? (
+          <div className="grid grid-cols-2 gap-2">
+            <TextField label="Starts" type="date" value={startsAt} onChange={setStartsAt} />
+            <TextField label="Ends (optional)" type="date" value={endsAt} onChange={setEndsAt} />
+          </div>
+        ) : null}
+      </section>
+
+      <section className="space-y-2">
+        <p className="text-xs font-bold">Campaign budget</p>
+        <TextField label="Budget (₹)" type="number" value={budget} onChange={setBudget} />
+        <div className="flex gap-2">
+          {BUDGET_CHIPS.map((amount) => (
+            <button
+              key={amount}
+              type="button"
+              onClick={() => setBudget(String(amount))}
+              className={cn(
+                "flex-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold",
+                Number(budget) === amount ? "border-brand bg-brand-soft text-brand" : "border-border",
+              )}
+            >
+              ₹{amount}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Deducted from sales payouts · Est. ~{formatNumber(estimatedClicks)} clicks
+        </p>
+      </section>
+    </div>
+  );
+
+  const action = (
+    <PrimaryButton className="w-full" disabled={busy} onClick={() => void save()}>
+      {busy ? "Saving…" : editing ? "Save & relaunch" : "Launch campaign"}
+    </PrimaryButton>
+  );
+
+  // Phones get the bottom sheet with the action pinned in its footer, so the budget field and the
+  // Launch button stay above the keyboard; a wide screen keeps the campaign side drawer.
+  if (!desktop) {
+    return (
+      <PhoneSheet
+        open={open}
+        onClose={onClose}
+        title={editing ? "Edit campaign" : "Create campaign"}
+        footer={action}
+      >
+        {fields}
+      </PhoneSheet>
+    );
+  }
+
   return (
     <Sheet open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
@@ -343,116 +475,8 @@ function CampaignDrawer({
           <SheetTitle>{editing ? "Edit campaign" : "Create campaign"}</SheetTitle>
         </SheetHeader>
 
-        <div className="mt-4 space-y-4">
-          <section className="space-y-2">
-            <p className="text-xs font-bold">Items ({picked.length})</p>
-            <div className="flex items-center gap-2 rounded-xl border border-border px-2.5 py-2">
-              <Search className="h-4 w-4 text-muted-foreground" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search your items"
-                className="w-full bg-transparent text-sm outline-none"
-              />
-            </div>
-            <div className="max-h-64 space-y-1 overflow-y-auto">
-              {visible.map((p) => {
-                const selected = picked.includes(p.productId);
-                const image = productImage(p);
-                return (
-                  <button
-                    key={p.productId}
-                    type="button"
-                    onClick={() => toggle(p.productId)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-xl border px-2 py-1.5 text-left",
-                      selected ? "border-brand bg-brand-soft/40" : "border-border",
-                    )}
-                  >
-                    <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-muted">
-                      {image ? (
-                        <img src={image} alt="" className="h-full w-full object-cover" />
-                      ) : p.emoji ? (
-                        <span className="text-sm">{p.emoji}</span>
-                      ) : (
-                        <ImageOff className="h-3.5 w-3.5 text-muted-foreground" />
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12px] font-semibold">{p.name}</span>
-                      <span className="block truncate text-[10px] text-muted-foreground">
-                        {p.category || "—"} · {formatINR(cpcPaisa)}/click
-                      </span>
-                    </span>
-                    {selected ? <Check className="h-4 w-4 text-brand" /> : null}
-                  </button>
-                );
-              })}
-              {visible.length === 0 ? (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">No live items</p>
-              ) : null}
-            </div>
-          </section>
-
-          <section className="space-y-2">
-            <p className="text-xs font-bold">Schedule & district</p>
-            <div className="flex items-center justify-between rounded-xl border border-border px-2.5 py-2">
-              <span className="text-[11px] font-semibold">{district || "—"}</span>
-              <span className="text-[10px] text-muted-foreground">Runs during item & store hours</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
-              {[
-                { key: true, label: "Launch now" },
-                { key: false, label: "Schedule dates" },
-              ].map((option) => (
-                <button
-                  key={String(option.key)}
-                  type="button"
-                  onClick={() => setLaunchNow(option.key)}
-                  className={cn(
-                    "rounded-lg px-2 py-1.5 text-[11px] font-semibold",
-                    launchNow === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            {!launchNow ? (
-              <div className="grid grid-cols-2 gap-2">
-                <TextField label="Starts" type="date" value={startsAt} onChange={setStartsAt} />
-                <TextField label="Ends (optional)" type="date" value={endsAt} onChange={setEndsAt} />
-              </div>
-            ) : null}
-          </section>
-
-          <section className="space-y-2">
-            <p className="text-xs font-bold">Campaign budget</p>
-            <TextField label="Budget (₹)" type="number" value={budget} onChange={setBudget} />
-            <div className="flex gap-2">
-              {BUDGET_CHIPS.map((amount) => (
-                <button
-                  key={amount}
-                  type="button"
-                  onClick={() => setBudget(String(amount))}
-                  className={cn(
-                    "flex-1 rounded-xl border px-2 py-1.5 text-[11px] font-semibold",
-                    Number(budget) === amount ? "border-brand bg-brand-soft text-brand" : "border-border",
-                  )}
-                >
-                  ₹{amount}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Deducted from sales payouts · Est. ~{formatNumber(estimatedClicks)} clicks
-            </p>
-          </section>
-
-          <PrimaryButton className="w-full" disabled={busy} onClick={() => void save()}>
-            {busy ? "Saving…" : editing ? "Save & relaunch" : "Launch campaign"}
-          </PrimaryButton>
-        </div>
+        <div className="mt-4">{fields}</div>
+        <div className="mt-4">{action}</div>
       </SheetContent>
     </Sheet>
   );

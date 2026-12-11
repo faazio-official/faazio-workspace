@@ -6,6 +6,7 @@ import {
   BadgePercent,
   Banknote,
   BarChart3,
+  Bell,
   BookOpen,
   CheckSquare,
   ClipboardList,
@@ -32,11 +33,13 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   ShoppingCart,
+  Store,
   Tags,
   Ticket,
   Truck,
   UserCog,
   Users,
+  Wallet,
 } from "lucide-react";
 
 export interface NavItem {
@@ -75,36 +78,42 @@ export function activeNavHref(pathname: string, nav: NavItem[]) {
 }
 
 /**
- * Seller console sidebar. Food shops get the dish-menu editor; Mart and Pharmacy shops get the
- * product-first offers surface instead, so a non-food shop never sees a "Menu" entry that leads to
- * a food-only editor.
+ * Seller console sidebar. The same three groups the mobile bar shows — Orders, Shop, Money & Account
+ * — so the two shells never disagree and no route is left reachable on only one of them. Shop lands
+ * on the unified catalog screen for the sector (dishes for Food, pack listings for Mart/Pharmacy),
+ * which is also where stock lives.
  */
 export function sellerNavItems(sector?: Sector | null): NavItem[] {
-  const catalogMenu: NavItem =
-    sector === "FOOD"
-      ? { label: "Menu", to: "/seller/menus", icon: BookOpen, group: "Catalog" }
-      : { label: "Offers", to: "/seller/offers", icon: BadgePercent, group: "Catalog" };
   const items: NavItem[] = [
-    { label: "Products", to: "/seller/products", icon: Package, group: "Catalog" },
-    { label: "Price history", to: "/seller/pricing", icon: Tags, group: "Catalog" },
-    catalogMenu,
-    { label: "Orders", to: "/seller/orders", icon: ShoppingCart, group: "Operations" },
-    { label: "Returns", to: "/seller/returns", icon: RotateCcw, group: "Operations" },
+    { label: "Orders", to: "/seller/orders", icon: ShoppingCart, group: "Orders" },
+    { label: "Returns", to: "/seller/returns", icon: RotateCcw, group: "Orders" },
     ...(sector === "PHARMA"
       ? [
           {
             label: "Prescriptions",
             to: "/seller/prescriptions",
             icon: FileText,
-            group: "Operations",
+            group: "Orders",
           } satisfies NavItem,
         ]
       : []),
-    { label: "Payments", to: "/seller/payments", icon: Receipt, group: "Operations" },
-    { label: "Ads", to: "/seller/ads", icon: Megaphone, group: "Growth" },
-    { label: "Reviews", to: "/seller/reviews", icon: MessageSquare, group: "Account" },
-    { label: "Settings", to: "/seller/settings", icon: Settings, group: "Account" },
-    { label: "Support", to: "/seller/support", icon: LifeBuoy, group: "Account" },
+    {
+      label: sector === "FOOD" ? "Menu & stock" : "Products & stock",
+      to: sector === "FOOD" ? "/seller/menus" : "/seller/products",
+      icon: Package,
+      group: "Shop",
+    },
+    { label: "Offers", to: "/seller/offers", icon: BadgePercent, group: "Shop" },
+    { label: "Pricing", to: "/seller/pricing", icon: Tags, group: "Shop" },
+    { label: "Store hours & info", to: "/seller/stores", icon: Store, group: "Shop" },
+    { label: "Money", to: "/seller/money", icon: Wallet, group: "Money & Account" },
+    { label: "Ads", to: "/seller/ads", icon: Megaphone, group: "Money & Account" },
+    { label: "Analytics", to: "/seller/analytics", icon: BarChart3, group: "Money & Account" },
+    { label: "Reviews", to: "/seller/reviews", icon: MessageSquare, group: "Money & Account" },
+    { label: "Fee requests", to: "/seller/fee-change-request", icon: Receipt, group: "Money & Account" },
+    { label: "Notifications", to: "/seller/notifications", icon: Bell, group: "Money & Account" },
+    { label: "Settings", to: "/seller/settings", icon: Settings, group: "Money & Account" },
+    { label: "Support", to: "/seller/support", icon: LifeBuoy, group: "Money & Account" },
   ];
   return items;
 }

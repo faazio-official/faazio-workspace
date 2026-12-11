@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Order history", "Search past and closed orders across your outlet.");
-
+// Order history was a filtered subset of the Orders screen. Orders keeps every order in scope, so
+// the duplicate page forwards back to it.
 export default function Page() {
-  return <PageClient />;
+  redirect("/seller/orders");
 }

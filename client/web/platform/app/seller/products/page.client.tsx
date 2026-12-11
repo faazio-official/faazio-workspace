@@ -1,10 +1,15 @@
 "use client";
+// The Shop screen for Mart and Pharmacy: one card per product, with the stock controls that used to
+// live on the separate /seller/inventory screen folded onto the card itself. A listing is orderable
+// or it is not (`in_stock`), plus the restock ETA and the batch/expiry lot for regulated SKUs.
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   ImageOff,
+  Layers,
   Loader2,
   Package,
   Plus,
@@ -14,12 +19,20 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { PageHeader, Card, EmptyState, Sheet } from "@/components/sellers/kit";
-import { deleteProduct, deleteProductGroup } from "@/lib/api";
+import { PageHeader, Card, EmptyState, Sheet, Toggle } from "@/components/sellers/kit";
+import {
+  LotSheet,
+  OosSheet,
+  RESTOCK_ETA_MINUTES,
+  isExpired,
+  type LotItem,
+  type OosItem,
+} from "@/components/sellers/inventory/stock-sheets";
+import { deleteProduct, deleteProductGroup, updateGroupStock, updateStock } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
 import { refreshSellerProducts } from "@/lib/api/sync";
-import { usePortalLoading, useProducts, useSellerScope } from "@/lib/api/hooks";
+import { usePortalLoading, useProducts, useSellerScope, useStock } from "@/lib/api/hooks";
 import { sectorLabel } from "@/lib/sector";
 import { productImage } from "@/lib/media/productImages";
 import { foldGroups, packLabelOf, type VariantGroup } from "@/lib/variants/group";
@@ -45,14 +58,23 @@ const STATUS_PILL: Record<ProductStatus, string> = {
   DELISTED: "bg-muted text-muted-foreground",
 };
 
+/** One stock row per option, as `useStock` returns it. */
+type StockRow = ReturnType<typeof useStock>[number];
+
+const chipCls =
+  "flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-muted-foreground";
+
 function SellerProducts() {
   const { sellerId, storeId, activeStore } = useSellerScope();
   const loading = usePortalLoading();
   const [query, setQuery] = useState("");
   const [sector, setSector] = useState<Sector | "ALL">(activeStore?.sector ?? "ALL");
   const [status, setStatus] = useState<ProductStatus | "ALL">("ALL");
+  const [onlyOut, setOnlyOut] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [limit, setLimit] = useState(10);
+  const [oos, setOos] = useState<OosItem>(null);
+  const [lot, setLot] = useState<LotItem>(null);
 
   // The page stays mounted across a StoreSwitcher change, so a Mart → Food switch would otherwise
   // leave the dropdown stuck on the previous sector. Re-derive it from the newly active shop.
@@ -61,15 +83,28 @@ function SellerProducts() {
   }, [activeStore?.storeId, activeStore?.sector]);
 
   const products = useProducts({ sellerId, storeId, query, sector, status });
+  const stock = useStock(sellerId, storeId);
+  const stockById = useMemo(
+    () => new Map(stock.map((row) => [row.productId, row])),
+    [stock],
+  );
+
+  // Stock is the row's inventory join; an unknown row never counts as "out". An expired lot is not
+  // sellable either, exactly as the server treats it.
+  const usableOf = useCallback(
+    (p: ProductRecord) => {
+      const row = stockById.get(p.productId);
+      if (!row) return p.inStock !== false;
+      return row.inStock && !isExpired(row.expiryDate);
+    },
+    [stockById],
+  );
+
   // The gateway list is one row per option; the page is one card per product, so fold by
   // variant_group_id before the limit and count products — Ghee appears once, not per pack.
-  // Availability comes from the row's inventory join; an unknown stock never counts as "out".
-  const groups = foldGroups(
-    products,
-    (p) => p,
-    (p) => p.inStock !== false,
-  );
-  const rows = groups.slice(0, limit);
+  const groups = foldGroups(products, (p) => p, usableOf);
+  const visible = onlyOut ? groups.filter((g) => !g.inStock) : groups;
+  const rows = visible.slice(0, limit);
   // The active store's own sector is the default, not a user-applied filter.
   const filtersActive = (sector !== "ALL" && sector !== activeStore?.sector) || status !== "ALL";
   // A single shop has exactly one sector, so the pills only offer that sector (plus "All" for the
@@ -114,30 +149,33 @@ function SellerProducts() {
 
   return (
     <>
-      <PageHeader
-        title="Products"
-        sub="Catalog"
-        right={
-          <div className="flex shrink-0 items-center gap-2">
-            <Link
-              href="/seller/products/trash"
-              className="flex items-center gap-1 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Trash
-            </Link>
-            <Link
-              href="/seller/products/new"
-              className="flex items-center gap-1 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add
-            </Link>
-          </div>
-        }
-      />
+      <PageHeader title="Products" sub="Shop" />
 
       <div className="space-y-3 px-4 pt-3 pb-6">
+        {/* The Shop action bar: every catalog surface one tap from the list, no hub page. */}
+        <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1">
+          <Link
+            href="/seller/products/new"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add
+          </Link>
+          <Link href="/seller/offers" className={chipCls}>
+            Offers
+          </Link>
+          <Link href="/seller/pricing" className={chipCls}>
+            Pricing
+          </Link>
+          <Link href="/seller/stores" className={chipCls}>
+            Store hours &amp; info
+          </Link>
+          <Link href="/seller/products/trash" className={chipCls}>
+            <Trash2 className="h-3 w-3" />
+            Trash
+          </Link>
+        </div>
+
         <div className="flex items-center gap-2">
           <div className="flex flex-1 items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
             <Search className="h-4 w-4 text-muted-foreground" />
@@ -181,6 +219,18 @@ function SellerProducts() {
               {sector === option && option !== "ALL" && <X className="h-3 w-3" />}
             </button>
           ))}
+          <button
+            onClick={() => setOnlyOut((v) => !v)}
+            aria-pressed={onlyOut}
+            className={cn(
+              "flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium",
+              onlyOut
+                ? "border-foreground bg-foreground text-background"
+                : "border-border bg-card",
+            )}
+          >
+            Out of stock only
+          </button>
         </div>
 
         {loading && rows.length === 0 ? (
@@ -192,23 +242,33 @@ function SellerProducts() {
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<Package className="h-12 w-12" strokeWidth={1.2} />}
-            text="No products match — clear the filters or add a new product"
+            text={
+              onlyOut
+                ? "Nothing is out of stock — every listing is orderable"
+                : "No products match — clear the filters or add a new product"
+            }
           />
         ) : (
           <div className="grid gap-3">
             {rows.map((group) => (
-              <ProductRow key={group.key} group={group} />
+              <ProductRow
+                key={group.key}
+                group={group}
+                stockById={stockById}
+                onOos={setOos}
+                onLot={setLot}
+              />
             ))}
           </div>
         )}
 
-        {groups.length > rows.length && (
+        {visible.length > rows.length && (
           <button
             onClick={() => setLimit((l) => l + 10)}
             className="w-full rounded-xl border border-border bg-card py-3 text-sm font-semibold"
           >
-            Load more ({groups.length - rows.length} product
-            {groups.length - rows.length === 1 ? "" : "s"} remaining)
+            Load more ({visible.length - rows.length} product
+            {visible.length - rows.length === 1 ? "" : "s"} remaining)
           </button>
         )}
 
@@ -234,8 +294,12 @@ function SellerProducts() {
         {STATUSES.map((option) => (
           <button
             key={option}
-            onClick={() => setStatus(option === status ? "ALL" : option)}
-            className="flex w-full items-center justify-between border-b border-border py-3 text-left text-sm last:border-0"
+            // One tap: the filter applies and the sheet closes, so there is no separate "Done".
+            onClick={() => {
+              setStatus(option === status ? "ALL" : option);
+              setFiltersOpen(false);
+            }}
+            className="flex min-h-12 w-full items-center justify-between border-b border-border py-3 text-left text-sm last:border-0"
           >
             {option.replace(/_/g, " ")}
             <span
@@ -246,20 +310,43 @@ function SellerProducts() {
             />
           </button>
         ))}
-        <div className="flex gap-2 pt-4">
-          <button
-            onClick={() => setFiltersOpen(false)}
-            className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold"
-          >
-            Done
-          </button>
-        </div>
       </Sheet>
+
+      <OosSheet
+        item={oos}
+        onSave={(productId, etaMinutes) => {
+          updateStock(productId, false, etaMinutes);
+          toast.success("Marked out of stock");
+        }}
+        onClose={() => setOos(null)}
+      />
+      <LotSheet
+        item={lot}
+        onSave={(productId, batchNo, expiryDate) => {
+          const row = stockById.get(productId);
+          updateStock(productId, row?.inStock ?? true, row?.etaMinutes ?? RESTOCK_ETA_MINUTES, {
+            batchNo,
+            expiryDate,
+          });
+          toast.success("Batch details saved");
+        }}
+        onClose={() => setLot(null)}
+      />
     </>
   );
 }
 
-function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
+function ProductRow({
+  group,
+  stockById,
+  onOos,
+  onLot,
+}: {
+  group: VariantGroup<ProductRecord>;
+  stockById: Map<string, StockRow>;
+  onOos: (item: Exclude<OosItem, null>) => void;
+  onLot: (item: Exclude<LotItem, null>) => void;
+}) {
   const primary = group.primary;
   const image = productImage(primary);
   const status: ProductStatus = group.status ?? primary.status;
@@ -270,10 +357,30 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
   const groupId = primary.variantGroupId;
   // A real multi-option product leaves the list as one unit; a standalone listing deletes row-only.
   const composite = group.multi && !!groupId;
-  const trackStock = group.options.some((o) => typeof o.inStock === "boolean");
+  const stockRow = stockById.get(primary.productId);
+  const eta = stockRow?.etaMinutes ?? RESTOCK_ETA_MINUTES;
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
+
+  /** One switch for the card: the whole group when it has packs, else the single listing. */
+  const setStock = (next: boolean) => {
+    if (group.multi) {
+      updateGroupStock(group.key, next, next ? RESTOCK_ETA_MINUTES : undefined);
+      toast.success(
+        next
+          ? `${primary.name}: all ${group.options.length} packs are in stock`
+          : `${primary.name}: all ${group.options.length} packs are out of stock`,
+      );
+      return;
+    }
+    if (next) {
+      updateStock(primary.productId, true, RESTOCK_ETA_MINUTES);
+      toast.success(`${primary.name} is back in stock`);
+    } else {
+      onOos({ productId: primary.productId, name: primary.name });
+    }
+  };
 
   const remove = async () => {
     const note = reason.trim() || "Removed by seller";
@@ -321,6 +428,20 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
             <p className="min-w-0 truncate text-[11px] text-muted-foreground">
               {primary.category} · {group.labels.join(" · ")}
             </p>
+            {stockRow && (stockRow.batchNo || stockRow.expiryDate) && !group.multi ? (
+              <p
+                className={cn(
+                  "min-w-0 truncate text-[10px]",
+                  isExpired(stockRow.expiryDate)
+                    ? "font-semibold text-brand"
+                    : "text-muted-foreground",
+                )}
+              >
+                {stockRow.batchNo ? `Batch ${stockRow.batchNo}` : "No batch"}
+                {stockRow.expiryDate ? ` · Exp ${stockRow.expiryDate}` : ""}
+                {isExpired(stockRow.expiryDate) ? " · expired" : ""}
+              </p>
+            ) : null}
             <div className="mt-1 flex min-w-0 items-center gap-2 text-xs">
               <b className="min-w-0 truncate">{formatINR(primary.pricePaisa)}</b>
               {discount > 0 ? (
@@ -332,11 +453,6 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
                     {discount}% OFF
                   </span>
                 </>
-              ) : null}
-              {trackStock && !group.inStock ? (
-                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
-                  Out of stock
-                </span>
               ) : null}
               <span
                 className={cn(
@@ -356,8 +472,42 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         </Link>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-border px-3 py-2 text-[11px] font-semibold">
-          {group.multi && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3 py-2 text-[11px] font-semibold">
+          <div className="flex items-center gap-1.5">
+            <Toggle
+              label={`${primary.name} in stock`}
+              checked={group.inStock}
+              onChange={setStock}
+            />
+            <span className={group.inStock ? "text-success" : "text-brand"}>
+              {group.inStock ? "In stock" : "Out of stock"}
+            </span>
+          </div>
+          {!group.multi ? (
+            <>
+              <button
+                onClick={() => onOos({ productId: primary.productId, name: primary.name })}
+                className="flex items-center gap-1 text-muted-foreground"
+              >
+                <Clock className="h-3 w-3" />
+                ETA {eta}m
+              </button>
+              <button
+                onClick={() =>
+                  onLot({
+                    productId: primary.productId,
+                    name: primary.name,
+                    batchNo: stockRow?.batchNo ?? "",
+                    expiryDate: stockRow?.expiryDate ?? "",
+                  })
+                }
+                className="flex items-center gap-1 text-muted-foreground"
+              >
+                <Layers className="h-3 w-3" />
+                Lot
+              </button>
+            </>
+          ) : (
             <button
               onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
@@ -421,15 +571,19 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
         {open && group.multi && (
           <ul className="divide-y divide-border border-t border-border">
             {group.options.map((option) => {
+              const optionStock = stockById.get(option.productId);
+              const optionUsable = optionStock
+                ? optionStock.inStock && !isExpired(optionStock.expiryDate)
+                : option.inStock !== false;
               const optionDiscount =
                 option.mrpPaisa && option.mrpPaisa > option.pricePaisa
                   ? Math.round(((option.mrpPaisa - option.pricePaisa) / option.mrpPaisa) * 100)
                   : 0;
               return (
-                <li key={option.productId}>
+                <li key={option.productId} className="flex items-center gap-2 px-3 py-2">
                   <Link
                     href={`/seller/products/${option.productId}/edit`}
-                    className="flex min-w-0 items-start gap-2 px-3 py-2"
+                    className="flex min-w-0 flex-1 items-start gap-2"
                   >
                     <span className="w-16 shrink-0 truncate text-[11px] font-semibold">
                       {packLabelOf(option)}
@@ -442,11 +596,6 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
                             {formatINR(option.mrpPaisa ?? 0)}
                           </span>
                         ) : null}
-                        {typeof option.inStock === "boolean" && !option.inStock ? (
-                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
-                            Out
-                          </span>
-                        ) : null}
                         <span
                           className={cn(
                             "ml-auto shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase",
@@ -456,7 +605,8 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
                           {option.status.replace(/_/g, " ")}
                         </span>
                       </span>
-                      {(option.status === "REJECTED" || option.status === "CHANGES_REQUESTED") &&
+                      {(option.status === "REJECTED" ||
+                        option.status === "CHANGES_REQUESTED") &&
                       option.reviewReason ? (
                         <span className="mt-1 block rounded bg-brand-soft px-2 py-1 text-[11px] break-words text-brand">
                           {option.reviewReason}
@@ -465,6 +615,35 @@ function ProductRow({ group }: { group: VariantGroup<ProductRecord> }) {
                     </span>
                     <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </Link>
+                  <button
+                    aria-label={`Batch and expiry for ${primary.name} ${packLabelOf(option)}`}
+                    onClick={() =>
+                      onLot({
+                        productId: option.productId,
+                        name: `${primary.name} ${packLabelOf(option)}`,
+                        batchNo: optionStock?.batchNo ?? "",
+                        expiryDate: optionStock?.expiryDate ?? "",
+                      })
+                    }
+                    className="shrink-0 rounded-lg border border-border px-2 py-1 text-[10px] font-semibold text-muted-foreground"
+                  >
+                    Lot
+                  </button>
+                  <Toggle
+                    label={`${primary.name} ${packLabelOf(option)} in stock`}
+                    checked={optionUsable}
+                    onChange={(next) => {
+                      if (next) {
+                        updateStock(option.productId, true, RESTOCK_ETA_MINUTES);
+                        toast.success(`${primary.name} ${packLabelOf(option)} is back in stock`);
+                      } else {
+                        onOos({
+                          productId: option.productId,
+                          name: `${primary.name} ${packLabelOf(option)}`,
+                        });
+                      }
+                    }}
+                  />
                 </li>
               );
             })}

@@ -18,21 +18,8 @@ import {
   switchAccount,
   type SavedAccount,
 } from "@/lib/portal/accountSlots";
-
-/** Desktop gets the anchored popover; phones get the bottom sheet. Read after mount, so the server
- *  and the first client render agree on the (still closed) trigger. */
-function useIsDesktop(): boolean {
-  const [desktop, setDesktop] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const query = window.matchMedia("(min-width: 768px)");
-    const apply = () => setDesktop(query.matches);
-    apply();
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, []);
-  return desktop;
-}
+import { Sheet } from "./kit";
+import { useIsDesktop } from "./useIsDesktop";
 
 /** First 2 initials of a shop name (the same monogram the header avatar uses). */
 const initialsFor = (name: string) =>
@@ -61,7 +48,7 @@ function AccountRow({
       onClick={() => onSwitch(account.slot)}
       aria-current={active ? "true" : undefined}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/60",
+        "flex min-h-11 w-full items-center gap-2 rounded-md px-1.5 py-2 text-left transition-colors hover:bg-muted/60",
         active && "bg-muted/40",
       )}
     >
@@ -151,44 +138,55 @@ export function StoreSwitcher({
     });
   };
 
+  const rowsList = (
+    <div className="flex flex-col gap-0.5">
+      {rows.map((account) => (
+        <AccountRow
+          key={account.slot}
+          account={account}
+          active={account.slot === activeSlot}
+          onSwitch={switchTo}
+        />
+      ))}
+    </div>
+  );
+
+  // On phones these two actions sit in the sheet's own footer, so "Add account" is never the last row
+  // that ends up behind the floating bottom nav.
+  const actions = (
+    <div className="flex flex-col gap-1">
+      {rows.length < MAX_ACCOUNTS ? (
+        <Link
+          href="/login?mode=add"
+          onClick={() => setOpen(false)}
+          className="flex min-h-11 w-full items-center gap-2 rounded-md px-1.5 py-2 text-[13px] font-medium transition-colors hover:bg-muted/60"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-dashed border-border">
+            <Plus className="size-4" />
+          </span>
+          Add account
+        </Link>
+      ) : null}
+      {rows.length > 1 ? (
+        <button
+          type="button"
+          onClick={logOutAll}
+          className="flex min-h-11 w-full items-center gap-2 rounded-md px-1.5 py-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-full">
+            <LogOut className="size-4" />
+          </span>
+          Log out all accounts
+        </button>
+      ) : null}
+    </div>
+  );
+
+  // Desktop keeps one popover with the rows and the actions stacked inside it.
   const list = (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-0.5">
-        {rows.map((account) => (
-          <AccountRow
-            key={account.slot}
-            account={account}
-            active={account.slot === activeSlot}
-            onSwitch={switchTo}
-          />
-        ))}
-      </div>
-      <div className="mt-1 border-t border-border pt-1">
-        {rows.length < MAX_ACCOUNTS ? (
-          <Link
-            href="/login?mode=add"
-            onClick={() => setOpen(false)}
-            className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-muted/60"
-          >
-            <span className="grid size-8 shrink-0 place-items-center rounded-full border border-dashed border-border">
-              <Plus className="size-4" />
-            </span>
-            Add account
-          </Link>
-        ) : null}
-        {rows.length > 1 ? (
-          <button
-            type="button"
-            onClick={logOutAll}
-            className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <span className="grid size-8 shrink-0 place-items-center rounded-full">
-              <LogOut className="size-4" />
-            </span>
-            Log out all accounts
-          </button>
-        ) : null}
-      </div>
+      {rowsList}
+      <div className="mt-1 border-t border-border pt-1">{actions}</div>
     </div>
   );
 
@@ -236,19 +234,15 @@ export function StoreSwitcher({
       ) : (
         trigger
       )}
-      {!desktop && open ? (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Accounts">
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={() => setOpen(false)}
-            className="absolute inset-0 bg-overlay"
-          />
-          <div className="absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-border bg-background p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg">
-            <p className="px-1 pb-1 text-[13px] font-semibold">Accounts</p>
-            {list}
-          </div>
-        </div>
+      {!desktop ? (
+        <Sheet
+          open={open}
+          onClose={() => setOpen(false)}
+          title={rows.length > 1 ? `Accounts · ${rows.length}/${MAX_ACCOUNTS}` : "Accounts"}
+          footer={actions}
+        >
+          {rowsList}
+        </Sheet>
       ) : null}
     </>
   );

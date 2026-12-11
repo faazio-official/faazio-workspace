@@ -7,15 +7,15 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronRight, Trash2 } from "lucide-react";
 import {
   Card,
   EmptyState,
   PrimaryButton,
-  SelectField,
   TextField,
   Toggle,
 } from "@/components/sellers/kit";
+import { CategoryPicker } from "@/components/sellers/CategoryPicker";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
@@ -90,6 +90,7 @@ export default function EditProduct() {
   const [isVeg, setIsVeg] = useState(true);
   const [isPrescription, setIsPrescription] = useState(false);
   const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
+  const [taxPicker, setTaxPicker] = useState(false);
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
   // Selling windows (0195): loaded from the listing; empty = inherit the store's open/close hours.
   const [slots, setSlots] = useState<TimeSlot[]>([]);
@@ -157,6 +158,13 @@ export default function EditProduct() {
   const parentName = (id: string | null) =>
     id ? (tree.find((c) => c.id === id)?.name ?? "") : "";
   const selectedLeaf = leaves.find((c) => c.id === taxonomyCategoryId);
+  // Same picker as the create screen: tap the card, then search and pick the leaf in one tap.
+  const categoryOptions = boundLeaves.map((c) => ({
+    id: c.id,
+    name: c.name,
+    group: parentName(c.parentId) || "Top level",
+    hint: `GST ${c.gstRatePct ?? product?.gstRatePct ?? 5}%`,
+  }));
 
   const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
@@ -372,30 +380,39 @@ export default function EditProduct() {
               <span className="mt-1 block text-[11px] text-brand">{descriptionTaError}</span>
             ) : null}
           </label>
-          <SelectField
-            label="Category"
-            value={taxonomyCategoryId}
-            onChange={setTaxonomyCategoryId}
-            required
-          >
-            <option value="">Pick a sub-category</option>
-            {boundLeaves.map((c) => (
-              <option key={c.id} value={c.id}>
-                {parentName(c.parentId) ? `${parentName(c.parentId)} · ` : ""}
-                {c.name}
-              </option>
-            ))}
-          </SelectField>
+          <div className="py-2">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              Category<span className="ml-0.5 text-brand">*</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setTaxPicker(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
+            >
+              <span className="min-w-0">
+                <span
+                  className={cn(
+                    "block truncate text-sm",
+                    !selectedLeaf && "text-muted-foreground",
+                  )}
+                >
+                  {selectedLeaf ? selectedLeaf.name : "Pick a sub-category"}
+                </span>
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  {selectedLeaf
+                    ? `${parentName(selectedLeaf.parentId) || "Top level"} · GST ${
+                        selectedLeaf.gstRatePct ?? product?.gstRatePct ?? 5
+                      }%`
+                    : `${boundLeaves.length} sub-categor${boundLeaves.length === 1 ? "y" : "ies"} under this shop`}
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
+          </div>
           {outsideBound ? (
             <p className="text-[11px] text-brand">
               This listing is outside {boundCategoryName || "your registered category"} and cannot be saved
               until it moves to one of its sub-categories.
-            </p>
-          ) : null}
-          {selectedLeaf ? (
-            <p className="text-[11px] text-muted-foreground">
-              {parentName(selectedLeaf.parentId) || "Top level"} · GST{" "}
-              {selectedLeaf.gstRatePct ?? product.gstRatePct ?? 5}%
             </p>
           ) : null}
           <div className="space-y-1.5 pt-2">
@@ -467,6 +484,15 @@ export default function EditProduct() {
           <Trash2 className="size-3.5" /> Removed listings move to the trash
         </Link>
       </div>
+
+      <CategoryPicker
+        open={taxPicker}
+        onClose={() => setTaxPicker(false)}
+        value={taxonomyCategoryId}
+        options={categoryOptions}
+        onChange={(id) => setTaxonomyCategoryId(id)}
+        emptyNote="No sub-categories are configured for this shop yet. Ask an admin to add one."
+      />
     </SellerPageFrame>
   );
 }

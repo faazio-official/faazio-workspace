@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, Search } from "lucide-react";
 import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
+import { CategoryPicker } from "@/components/sellers/CategoryPicker";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
@@ -233,7 +234,6 @@ export function ProductFormView({
 
   const [storePicker, setStorePicker] = useState(false);
   const [taxPicker, setTaxPicker] = useState(false);
-  const [taxQuery, setTaxQuery] = useState("");
 
   const mainRow = packRows[0] ?? emptyPackRow();
   const pricePaisa = parseRupeesToPaisa(mainRow.price);
@@ -289,7 +289,6 @@ export function ProductFormView({
       ? `"${sourceVariantLabel}" already exists on this product`
       : "";
 
-  const taxQueryNormalized = taxQuery.trim().toLowerCase();
   // 0192 — a Mart shop sells only under the root category it registered for. The console mirrors the
   // gateway rule, so the seller is never offered a leaf the API would refuse with 403.
   const boundCategoryId = sector === "MART" ? activeStore?.sellerCategoryId ?? "" : "";
@@ -308,13 +307,13 @@ export function ProductFormView({
     setTaxonomyCategoryId(only.id);
     setTaxonomyName(only.name);
   }, [boundCategoryId, boundLeaves, taxonomyCategoryId]);
-  const filteredLeaves = taxQueryNormalized
-    ? boundLeaves.filter(
-        (c) =>
-          c.name.toLowerCase().includes(taxQueryNormalized) ||
-          taxonomyParentName(c.parentId).toLowerCase().includes(taxQueryNormalized),
-      )
-    : boundLeaves;
+  // One picker for every listing form: each leaf with the section it sits under and its GST rate.
+  const categoryOptions = boundLeaves.map((c) => ({
+    id: c.id,
+    name: c.name,
+    group: taxonomyParentName(c.parentId) || "Top level",
+    hint: `GST ${c.gstRatePct ?? 5}%`,
+  }));
 
   const taxablePaisa =
     taxRatePct > 0 ? Math.round((pricePaisa * 100) / (100 + taxRatePct)) : pricePaisa;
@@ -764,48 +763,23 @@ export function ProductFormView({
         )}
       </Sheet>
 
-      <Sheet open={taxPicker} onClose={() => { setTaxPicker(false); setTaxQuery(""); }} title="Category">
-        {boundLeaves.length === 0 ? (
-          <p className="px-1 py-3 text-[12px] text-muted-foreground">
-            {boundCategoryId
-              ? `${boundCategoryName || "Your assigned category"} has no sub-category yet. Ask an admin to add one.`
-              : `No sub-categories are configured for ${sectorLabel(sector)} yet. Ask an admin to add one.`}
-          </p>
-        ) : (
-          <>
-            <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
-              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <input
-                autoFocus
-                value={taxQuery}
-                onChange={(e) => setTaxQuery(e.target.value)}
-                placeholder="Search categories"
-                className="w-full bg-transparent text-sm outline-none"
-              />
-            </div>
-            {filteredLeaves.length === 0 ? (
-              <p className="px-1 py-3 text-[12px] text-muted-foreground">
-                No sub-categories match “{taxQuery.trim()}”.
-              </p>
-            ) : (
-              filteredLeaves.map((c) => (
-                <RadioRow
-                  key={c.id}
-                  label={c.name}
-                  sub={`${taxonomyParentName(c.parentId) || "Top level"} · GST ${c.gstRatePct ?? 5}%`}
-                  checked={taxonomyCategoryId === c.id}
-                  onClick={() => {
-                    setTaxonomyCategoryId(c.id);
-                    setTaxonomyName(c.name);
-                    setTaxPicker(false);
-                    setTaxQuery("");
-                  }}
-                />
-              ))
-            )}
-          </>
-        )}
-      </Sheet>
+      <CategoryPicker
+        open={taxPicker}
+        onClose={() => setTaxPicker(false)}
+        value={taxonomyCategoryId}
+        options={categoryOptions}
+        placeholder="Search sub-categories"
+        emptyText="No sub-category matches that search."
+        emptyNote={
+          boundCategoryId
+            ? `${boundCategoryName || "Your assigned category"} has no sub-category yet. Ask an admin to add one.`
+            : `No sub-categories are configured for ${sectorLabel(sector)} yet. Ask an admin to add one.`
+        }
+        onChange={(id, name) => {
+          setTaxonomyCategoryId(id);
+          setTaxonomyName(name);
+        }}
+      />
     </>
   );
 }

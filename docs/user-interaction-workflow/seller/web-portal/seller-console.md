@@ -93,7 +93,31 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
   [products.md](./products.md).
 - All fixed action bars use the shared `FixedActionBar` (`src/components/sellers/kit.tsx`), which
   also aligns to the content column (right of the sidebar) at `md` and sits at `z-40`.
-- `Sheet` uses `88dvh`, respects the bottom safe area, and is offset by the sidebar at `md`.
+- Overlays are layered **header 30 · fixed bar / nav 40 · sheet 50 · mode-switch overlay 60**, and the
+  seller `Sheet` is rendered through a portal into `document.body`. That portal is not cosmetic: a
+  sheet opened from a sticky header (`OrdersTopBar`, `HubHeader`, `PageHeader` — all `sticky z-30`) is
+  otherwise painted inside the header's stacking context and lands **under** the floating bottom nav,
+  which hides and click-throughs its last rows (this is what hid the account switcher's
+  **Add account** and **Log out all accounts** rows).
+- **Keyboard rule.** The sheet is positioned from the *visible viewport box*
+  (`useVisibleViewport`: `top = visualViewport.offsetTop`, `height = min(layout, visualViewport.height)`),
+  never from `innerHeight - visualViewport.height - offsetTop` — that sum collapses to zero as soon as
+  the browser scrolls the visual viewport to reveal the focused field, which is how the category sheet
+  ended up under the keyboard. The panel is `max-h-[calc(100%-0.5rem)]` of that box, its body is the
+  only scroller (`overscroll-contain`), a focused field is scrolled into view, and the footer stays
+  pinned above the keyboard. `app/layout.tsx` asks Android Chrome for
+  `interactive-widget=resizes-content`.
+- **One-tap popups.** A single-select popup applies and closes on the same tap — the products status
+  filter dropped its separate **Done**; payments *Select cycle*, order-history *date range* and the menus
+  *Status* sheet already behaved that way. The account switcher keeps **Add account** / **Log out all
+  accounts** in the sheet footer, never as the last scrolled rows.
+- **One picker per job.** `CategoryPicker` (`src/components/sellers/CategoryPicker.tsx`) is the only
+  category picker: it opens on the list (no auto-focused keyboard), searches on demand, ticks the
+  current pick and closes on one tap. `products/new`, `products/[id]/edit` and the food dish form use
+  it, so the dish form picks section + sub-category in one sheet instead of two native pickers.
+- Sheets carry `role="dialog"` / `aria-modal`, lock the page behind them, restore focus to the trigger
+  on close, and only the topmost sheet answers Escape (a picker opened from a dish form never closes
+  the form too).
 - Sticky headers (`HubHeader`, `OrdersTopBar`, `PageHeader`, order-history) respect
   `env(safe-area-inset-top)`. `PageHeader` always ends with an Explore escape (except on Explore
   itself), so no detail/settings page is a mobile dead end.

@@ -1,26 +1,21 @@
 "use client";
-// Sector router only. A Food shop gets the dish-availability + add-on surface; Mart/Pharmacy get
-// unit-count stock with ETA. The two views are separate components so no restaurant state (veg
-// marks, add-on links, menu status) ever reaches a retail shop, and vice versa.
-import { useSearchParams } from "next/navigation";
+// Stock lives on the unified Shop screen now: dish availability for a Food shop, pack-level stock
+// for Mart/Pharmacy. This route only survives so old deep links (a notification pointing at
+// /seller/inventory?tab=addons) land on the right catalog instead of a duplicate screen.
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { useSellerScope } from "@/lib/api/hooks";
-import { FoodInventoryView } from "@/components/sellers/inventory/food-view";
-import { RetailStockInventoryView } from "@/components/sellers/inventory/retail-view";
 
-function SellerInventory() {
-  const { sellerId, storeId, activeStore } = useSellerScope();
-  const initialTab = useSearchParams().get("tab") === "addons" ? "addons" : "menu";
+function SellerInventoryRedirect() {
+  const router = useRouter();
+  const { activeStore, loading } = useSellerScope();
 
-  if (activeStore?.sector === "FOOD") {
-    return <FoodInventoryView sellerId={sellerId} storeId={storeId} initialTab={initialTab} />;
-  }
-  return (
-    <RetailStockInventoryView
-      sellerId={sellerId}
-      storeId={storeId}
-      sector={activeStore?.sector ?? "MART"}
-    />
-  );
+  useEffect(() => {
+    if (loading) return;
+    router.replace(activeStore?.sector === "FOOD" ? "/seller/menus" : "/seller/products");
+  }, [activeStore?.sector, loading, router]);
+
+  return null;
 }
 
-export default SellerInventory;
+export default SellerInventoryRedirect;

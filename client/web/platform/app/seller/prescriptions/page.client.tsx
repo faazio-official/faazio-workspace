@@ -196,6 +196,35 @@ function SellerPrescriptions() {
         open={selected !== null}
         onClose={() => setOpenId(null)}
         title={selected ? `${selected.prescriptionId} · ${selected.status}` : ""}
+        // Pinned: the status actions stay reachable while the seller types a quote into the row
+        // fields above them.
+        footer={
+          selected ? (
+            <div className="flex gap-2">
+              <button
+                disabled={selected.status !== "RECEIVED" && selected.status !== "QUOTED"}
+                onClick={() => advance(selected.prescriptionId, "PROCESSING")}
+                className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold disabled:opacity-40"
+              >
+                Process
+              </button>
+              <button
+                disabled={selected.status !== "READY"}
+                onClick={() => advance(selected.prescriptionId, "FULFILLED")}
+                className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
+              >
+                Fulfil
+              </button>
+              <button
+                disabled={selected.status === "FULFILLED" || selected.status === "CANCELLED"}
+                onClick={() => advance(selected.prescriptionId, "CANCELLED")}
+                className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold text-brand disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : null
+        }
       >
         {selected ? (
           <div className="space-y-4 pb-6">
@@ -345,30 +374,6 @@ function SellerPrescriptions() {
                 )}
               </div>
             )}
-
-            <div className="flex gap-2 border-t border-border pt-3">
-              <button
-                disabled={selected.status !== "RECEIVED" && selected.status !== "QUOTED"}
-                onClick={() => advance(selected.prescriptionId, "PROCESSING")}
-                className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold disabled:opacity-40"
-              >
-                Process
-              </button>
-              <button
-                disabled={selected.status !== "READY"}
-                onClick={() => advance(selected.prescriptionId, "FULFILLED")}
-                className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                Fulfil
-              </button>
-              <button
-                disabled={selected.status === "FULFILLED" || selected.status === "CANCELLED"}
-                onClick={() => advance(selected.prescriptionId, "CANCELLED")}
-                className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold text-brand disabled:opacity-40"
-              >
-                Cancel
-              </button>
-            </div>
 
             {selected.history && selected.history.length > 0 && (
               <div>

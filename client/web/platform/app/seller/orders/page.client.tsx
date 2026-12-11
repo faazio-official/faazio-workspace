@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ClipboardList, Clock, Copy, Receipt } from "lucide-react";
 import { OrdersHeaderIcons, OrdersTopBar } from "@/components/sellers/shells";
+import { ShopStatusStrip } from "@/components/sellers/ShopStatusStrip";
 import { EmptyState, PillTabs, RadioRow, SectorBadge, Sheet } from "@/components/sellers/kit";
 import {
   acceptOrder,
@@ -158,7 +159,6 @@ function OrderCard({
 function SellerOrders() {
   const { sellerId, storeId, activeStore } = useSellerScope();
   const sector = activeStore?.sector;
-  const online = activeStore ? activeStore.manualClosed !== true : true;
   const orders = useOrders({ sellerId, storeId });
   const [tab, setTab] = useState<TabKey>("NEW");
   const [search, setSearch] = useState(false);
@@ -255,23 +255,8 @@ function SellerOrders() {
         }
       />
       <div className="space-y-3 px-4 pt-3">
-        {!online && (
-          <Link
-            href="/seller/restaurant-status"
-            className="block rounded-xl bg-brand-soft px-4 py-2.5 text-xs font-semibold text-brand"
-          >
-            You are offline and not receiving new orders. Tap to go online →
-          </Link>
-        )}
+        <ShopStatusStrip />
         <PillTabs tabs={tabs} value={tab} onChange={setTab} />
-        {tab === "DELIVERED" && (
-          <Link
-            href="/seller/order-history"
-            className="block rounded-xl bg-info-soft px-4 py-2.5 text-xs text-info"
-          >
-            Want to see orders older than today? <b>View order history</b>
-          </Link>
-        )}
         {list.length === 0 ? (
           <EmptyState
             text={`No ${tabs.find((t) => t.key === tab)?.label.toLowerCase()} orders right now`}

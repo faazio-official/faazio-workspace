@@ -5,21 +5,15 @@
 // these — the seller shell owns the frame + nav, pages are just content.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
-  ArrowLeftRight,
-  BadgePercent,
   Bell,
-  BookOpen,
-  Boxes,
   ChevronRight,
   ClipboardList,
   Menu as MenuIcon,
-  MessageSquareText,
-  Package,
   ScanLine,
   Search,
-  TrendingUp,
+  Store,
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -38,133 +32,128 @@ import { StoreSwitcher } from "@/components/sellers/StoreSwitcher";
 import { sectorLabel } from "@/lib/sector";
 import type { Sector } from "@/data/types";
 
-type NavItem = { to: string; label: string; icon: typeof ClipboardList };
+type SellerTab = {
+  key: "orders" | "shop" | "money";
+  label: string;
+  icon: typeof ClipboardList;
+  /** Where the tab lands. Shop is sector-aware: a Food shop sells dishes, the rest sell pack listings. */
+  to: string;
+  /** Every route that keeps this tab lit, so no screen is ever left with an empty tab bar. */
+  matches: string[];
+};
 
-/** Orders-mode tab bar (reference OrdersShell). Short, plain words shop owners already use.
- *  Food shops get Menu (dish editor); Mart/Pharmacy shops get the product-first Offers surface. */
-function ordersNav(sector?: Sector | null): NavItem[] {
+/**
+ * The three console tabs, and the only navigation the mobile bar and the desktop sidebar share.
+ * Orders = daily operations, Shop = catalog plus stock, Money = earnings plus every account surface.
+ * One definition, so the two shells can never disagree about where a route belongs.
+ */
+export function sellerTabs(sector?: Sector | null): SellerTab[] {
   return [
-    { to: "/seller/orders", label: "Orders", icon: ClipboardList },
-    { to: "/seller/inventory", label: "Stock", icon: Boxes },
-    sector === "FOOD"
-      ? { to: "/seller/menus", label: "Menu", icon: BookOpen }
-      : { to: "/seller/offers", label: "Offers", icon: BadgePercent },
-    { to: "/seller/reviews", label: "Reviews", icon: MessageSquareText },
+    {
+      key: "orders",
+      label: "Orders",
+      icon: ClipboardList,
+      to: "/seller/orders",
+      matches: ["/seller/orders", "/seller/returns", "/seller/prescriptions"],
+    },
+    {
+      key: "shop",
+      label: "Shop",
+      icon: Store,
+      to: sector === "FOOD" ? "/seller/menus" : "/seller/products",
+      matches: [
+        "/seller/products",
+        "/seller/menus",
+        "/seller/inventory",
+        "/seller/offers",
+        "/seller/pricing",
+        "/seller/stores",
+        "/seller/outlet-info",
+      ],
+    },
+    {
+      key: "money",
+      label: "Money",
+      icon: Wallet,
+      to: "/seller/money",
+      matches: [
+        "/seller/money",
+        "/seller/payments",
+        "/seller/ads",
+        "/seller/analytics",
+        "/seller/reviews",
+        "/seller/settings",
+        "/seller/support",
+        "/seller/notifications",
+        "/seller/explore",
+        "/seller/fee-change-request",
+        "/seller/fee-history",
+      ],
+    },
   ];
 }
 
-/** Hub-mode tab bar (reference HubShell). Products anchors the bar; Ads/Payments map onto the
- *  platform's routes. There is no Home tab — /seller/hub is gone and seller analytics is not a
- *  nav destination. */
-function hubNav(sector?: Sector | null): NavItem[] {
-  return [
-    { to: "/seller/products", label: "Products", icon: Package },
-    { to: "/seller/ads", label: "Ads", icon: TrendingUp },
-    sector === "FOOD"
-      ? { to: "/seller/menus", label: "Menu", icon: BookOpen }
-      : { to: "/seller/offers", label: "Offers", icon: BadgePercent },
-    { to: "/seller/payments", label: "Payments", icon: Wallet },
-  ];
-}
-
-/** Routes that render with the hub-mode tab bar.
- *  /seller/analytics, /seller/products and /seller/pricing could also be considered catalog (hub)
- *  surfaces; they share the hub bar so the catalog group feels consistent on mobile. Notifications
- *  and outlet-info are reached from the HubHeader (bell + shop avatar), so they keep hub mode too. */
-const HUB_MODE_PATHS = [
-  "/seller/ads",
-  "/seller/analytics",
-  "/seller/products",
-  "/seller/pricing",
-  "/seller/payments",
-  "/seller/menus",
-  "/seller/notifications",
-  "/seller/outlet-info",
-  "/seller/onboarding",
-  "/seller/fee-change-request",
-  "/seller/fee-history",
-];
-
-export function sellerNavMode(pathname: string): "orders" | "hub" {
-  return HUB_MODE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ? "hub" : "orders";
-}
-
-/** Full-screen transition shown while switching between the Orders and Shop modes (reference pattern).
- *  The copy matches the tab each mode lands on: shop mode opens Products (/seller/products), orders
- *  mode opens Orders (/seller/orders). */
-export function SwitchingOverlay({ to }: { to: "hub" | "orders" }) {
+/** The tab a pathname belongs to. `/seller` is the console root and belongs to Orders. */
+export function activeSellerTab(pathname: string, tabs: SellerTab[]): SellerTab | null {
+  if (pathname === "/seller") return tabs.find((t) => t.key === "orders") ?? null;
   return (
-    <div className="fixed inset-0 z-[60] flex animate-fade flex-col items-center justify-center bg-card px-10 text-center font-seller">
-      <div className="mb-4 flex h-12 w-12 animate-pulse items-center justify-center rounded-full bg-foreground text-background">
-        <ArrowLeftRight className="h-5 w-5" />
-      </div>
-      <p className="text-lg font-bold">Opening {to === "hub" ? "Shop" : "Orders"}</p>
-      <p className="mt-1 text-xs text-muted-foreground">Loading your shop…</p>
-    </div>
+    tabs.find(
+      (t) => t.to === pathname || t.matches.some((m) => pathname === m || pathname.startsWith(`${m}/`)),
+    ) ?? null
   );
 }
 
 /**
- * Floating dark pill tab bar, fixed above the bottom edge. Renders either the orders-mode or the
- * hub-mode tab set; the round switch button (left in hub mode, right in orders mode) flips modes.
+ * One definition of "accepting orders" for the whole console: the shop is live in the app and the
+ * seller has not paused it. The header chip, the Orders status strip and the order list all read it.
+ */
+export function storeIsOpen(
+  store?: { isLive?: boolean | undefined; manualClosed?: boolean | undefined } | null,
+): boolean {
+  return Boolean(store?.isLive) && !store?.manualClosed;
+}
+
+/**
+ * The floating three-tab bar, fixed above the bottom edge: Orders, Shop, Money. One destination per
+ * job — no mode switch, no intermediate hub, and a tab stays lit on every screen it owns.
  */
 export function SellerBottomNav({
-  mode,
   sector,
-  onSwitch,
   className,
 }: {
-  mode: "orders" | "hub";
   sector?: Sector | null | undefined;
-  onSwitch: () => void;
   className?: string;
 }) {
   const pathname = usePathname();
-  const items = mode === "orders" ? ordersNav(sector) : hubNav(sector);
-  // Single short word on the switch button: the arrow icon already says "switch".
-  const switchLabel = mode === "orders" ? "Shop" : "Orders";
-  const switchLeft = mode === "hub";
-  const sw = (
-    <button
-      onClick={onSwitch}
-      aria-label={mode === "orders" ? "Switch to Shop" : "Switch to Orders"}
-      className="flex h-[var(--seller-nav-h)] w-[var(--seller-nav-h)] shrink-0 flex-col items-center justify-center gap-1 rounded-full bg-nav text-[11px] font-semibold leading-none text-nav-foreground shadow-lg"
-    >
-      <ArrowLeftRight className="h-4 w-4" />
-      <span>{switchLabel}</span>
-    </button>
-  );
+  const tabs = sellerTabs(sector);
+  const current = activeSellerTab(pathname, tabs);
   return (
     <nav
       className={cn(
-        "fixed bottom-[calc(var(--seller-nav-gap)+env(safe-area-inset-bottom))] left-1/2 z-40 flex h-[var(--seller-nav-h)] w-full max-w-[430px] -translate-x-1/2 items-center gap-2 px-4",
+        "fixed bottom-[calc(var(--seller-nav-gap)+env(safe-area-inset-bottom))] left-1/2 z-40 w-full max-w-[430px] -translate-x-1/2 px-4",
         className,
       )}
     >
-      {switchLeft && sw}
-      <div className="flex h-full flex-1 items-center justify-around gap-1 rounded-full bg-nav p-1 shadow-lg">
-        {items.map((item) => {
-          const Icon = item.icon;
-          const active =
-            pathname === item.to ||
-            pathname.startsWith(`${item.to}/`) ||
-            (item.to === "/seller/orders" && pathname === "/seller");
+      <div className="flex h-[var(--seller-nav-h)] items-center justify-around gap-1 rounded-full bg-nav p-1 shadow-lg">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = current?.key === tab.key;
           return (
             <Link
-              key={item.to}
-              href={item.to}
+              key={tab.key}
+              href={tab.to}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "flex h-full flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 text-[11px] font-semibold leading-none transition-colors",
                 active ? "bg-background/15 text-background" : "text-nav-foreground",
               )}
             >
               <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
+              <span>{tab.label}</span>
             </Link>
           );
         })}
       </div>
-      {!switchLeft && sw}
     </nav>
   );
 }
@@ -210,8 +199,8 @@ export function OutletHeader({
           )}
         </Link>
         <Link
-          href="/seller/outlet-info"
-          aria-label="Profile"
+          href="/seller/stores"
+          aria-label="Store profile"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-info text-[11px] font-bold text-primary-foreground"
         >
           {initialsFor(name)}
@@ -227,7 +216,7 @@ export function OutletHeader({
   );
 }
 
-/** Sticky hub-mode header (reference HubShell): shop context + bell/avatar + optional actions + explore + optional tabs. */
+/** Sticky hub-mode header (reference HubShell): shop context + bell/avatar + optional actions + money hub. */
 export function HubHeader({
   actions,
   sticky,
@@ -241,8 +230,8 @@ export function HubHeader({
         <OutletHeader showData />
         {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
         <Link
-          href="/seller/explore"
-          aria-label="Explore more"
+          href="/seller/money"
+          aria-label="Money and account"
           className="shrink-0 rounded-full p-1.5 hover:bg-muted"
         >
           <MenuIcon className="h-5 w-5" />
@@ -256,7 +245,7 @@ export function HubHeader({
 /** Sticky orders header: outlet name + open/closed chip + header icons + hamburger. */
 export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
   const { activeStore } = useActiveStore();
-  const online = Boolean(activeStore?.isLive) && !activeStore?.manualClosed;
+  const online = storeIsOpen(activeStore);
   const closedBySeller = Boolean(activeStore?.manualClosed);
   const area = activeStore ? (activeStore.address ?? sectorLabel(activeStore.sector)) : "Seller console";
   return (
@@ -285,8 +274,8 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
         </Link>
         {extra ? <div className="flex shrink-0 items-center gap-1">{extra}</div> : null}
         <Link
-          href="/seller/explore"
-          aria-label="Explore more"
+          href="/seller/money"
+          aria-label="Money and account"
           className="shrink-0 rounded-full p-1.5 hover:bg-muted"
         >
           <MenuIcon className="h-5 w-5" />
@@ -363,7 +352,6 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
   const session = useSession();
   const router = useRouter();
   const pathname = usePathname();
-  const [switching, setSwitching] = useState<null | "hub" | "orders">(null);
   const scopeSwitching = useStoreSwitching();
   const { activeStore } = useActiveStore();
   // One 6 s poll for the whole seller console: the orders slice stays live on every page, and a
@@ -375,16 +363,6 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
       router.replace("/security");
     }
   }, [pathname, router, session?.mustChange, session?.role]);
-
-  const mode = sellerNavMode(pathname);
-
-  const go = (to: "hub" | "orders") => {
-    setSwitching(to);
-    setTimeout(() => {
-      router.push(to === "hub" ? "/seller/products" : "/seller/orders");
-      setSwitching(null);
-    }, 900);
-  };
 
   return (
     <RoleGate allow={["SELLER"]}>
@@ -405,15 +383,9 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
             ) : null}
             {children}
           </main>
-          <SellerBottomNav
-            mode={mode}
-            sector={activeStore?.sector}
-            onSwitch={() => go(mode === "orders" ? "hub" : "orders")}
-            className="md:hidden"
-          />
+          <SellerBottomNav sector={activeStore?.sector} className="md:hidden" />
         </div>
       </div>
-      {switching && <SwitchingOverlay to={switching} />}
     </RoleGate>
   );
 }

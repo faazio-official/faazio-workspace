@@ -70,7 +70,8 @@ npm run ts:check
 npm run check:boundaries
 ```
 
-`make verify-mobile` runs exactly these from the repo root. A REMOTE harness (no shell or toolchain,
-see root `AGENTS.md` → "Verification runner") does not run them here: it pushes and reads the
+`make verify-mobile` runs exactly these from the repo root. A shell-less harness (no shell or
+toolchain, see root `AGENTS.md` → "Verification runner" and "Shell-Less / Mobile Agent Protocol")
+does not run them here: it pushes a `feat/*` or `fix/*` branch (never `main`) and reads the
 `Verify` → `mobile app` job instead. Never run Gradle locally — builds are CI-only (see root
 `AGENTS.md`).

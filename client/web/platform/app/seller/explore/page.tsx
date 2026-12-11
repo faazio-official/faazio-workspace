@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Explore more", "Every seller console tool in one grouped grid.");
-
+// "Explore more" is retired: its tile grid became the operations list on the Money tab, and every
+// console screen now lives under Orders, Shop or Money. Old links land on Money.
 export default function Page() {
-  return <PageClient />;
+  redirect("/seller/money");
 }

@@ -6,8 +6,10 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, Languages, Menu as MenuIcon, Package, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { useVisibleViewport } from "./useVisibleViewport";
 import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
 import type { TamilWord } from "@/lib/transliterateLive";
 import { sectorChip, sectorLabel } from "@/lib/sector";
@@ -66,50 +68,87 @@ export function Sheet({
   children: ReactNode;
   footer?: ReactNode;
 }) {
-  // Keep the footer reachable above the on-screen keyboard: visualViewport tells us how much of the
-  // window the keyboard covers (--kb). Body scroll locks while the sheet is open so the page behind
-  // cannot move under it.
+  // Portalled out of the page: a seller sheet is often opened from a sticky header (`z-30`), and a
+  // `position: sticky` + `z-index` header is a stacking context — anything inside it paints below
+  // the floating bottom nav (`z-40`) no matter its own `z-50`. The portal is what keeps the whole
+  // sheet, footer included, above the nav and stops the nav being tapped behind the scrim.
+  const box = useVisibleViewport(open);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  // Pages pass an inline `onClose`, so it is read through a ref: the effect below must not re-run on
+  // every parent render, or its cleanup would keep handing focus back to the opener mid-typing.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
-    if (!open) return;
-    const vv = window.visualViewport;
-    const root = document.documentElement;
-    const update = () => {
-      const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
-      root.style.setProperty("--kb", `${Math.round(kb)}px`);
+    if (!open || typeof document === "undefined") return;
+    const active = document.activeElement;
+    restoreFocus.current = active instanceof HTMLElement ? active : null;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Only the topmost sheet answers Escape, so a picker opened from inside another sheet does
+      // not close the form behind it at the same time.
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      if (dialogs[dialogs.length - 1] !== panelRef.current) return;
+      closeRef.current();
     };
+    // Body scroll locks while the sheet is open so the page behind cannot move under it.
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    update();
-    vv?.addEventListener("resize", update);
-    vv?.addEventListener("scroll", update);
-    window.addEventListener("resize", update);
+    window.addEventListener("keydown", onKey);
     return () => {
-      vv?.removeEventListener("resize", update);
-      vv?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
+      window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
-      root.style.removeProperty("--kb");
+      restoreFocus.current?.focus();
     };
   }, [open]);
 
+  // A field the keyboard would cover is scrolled to the middle of the sheet's own scroller once
+  // the keyboard's resize has landed. This is the only thing that helps a pan-only WebView, which
+  // reports no smaller viewport at all.
+  const keepFieldVisible = (event: FocusEvent<HTMLDivElement>) => {
+    const field = event.target;
+    if (!(field instanceof HTMLElement)) return;
+    if (!field.matches("input, select, textarea, [contenteditable='true']")) return;
+    window.setTimeout(() => field.scrollIntoView({ block: "center", inline: "nearest" }), 250);
+  };
+
   if (!open) return null;
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex justify-center md:left-60"
-      style={{ paddingBottom: "var(--kb, 0px)" }}
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ?? "Options"}
+      className="fixed inset-x-0 z-50 flex justify-center md:left-60"
+      // The visible box, not the window: with the keyboard up the sheet still ends above it.
+      style={{ top: box ? box.top : 0, height: box ? box.height : "100%" }}
     >
-      <div className="absolute inset-0 animate-fade bg-foreground/50" onClick={onClose} />
-      <div className="relative mt-auto flex max-h-[calc(88dvh-var(--kb,0px))] w-full max-w-[430px] flex-col">
+      <button
+        type="button"
+        aria-label="Close"
+        tabIndex={-1}
+        onClick={onClose}
+        className="absolute inset-0 animate-fade bg-foreground/50"
+      />
+      <div className="relative mt-auto flex max-h-[calc(100%-0.5rem)] w-full max-w-[430px] flex-col">
         <button
           onClick={onClose}
           aria-label="Close"
-          className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-foreground text-background"
+          className="mx-auto mb-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background"
         >
           <X className="h-4 w-4" />
         </button>
         <div className="animate-sheet flex min-h-0 flex-col rounded-t-3xl bg-card">
           {title && <h3 className="px-5 pt-5 text-lg font-bold">{title}</h3>}
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">{children}</div>
+          <div
+            onFocus={keepFieldVisible}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3 [scroll-padding-block:0.75rem]"
+          >
+            {children}
+          </div>
           {footer && (
             <div className="shrink-0 border-t border-border px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
               {footer}
@@ -117,7 +156,8 @@ export function Sheet({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -187,10 +227,10 @@ export function PageHeader({
       {/* The actions sit on one line: they keep their natural width and the title truncates first,
           so a long shop/page name never pushes a button onto a second row. */}
       {right ? <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">{right}</div> : null}
-      {pathname === "/seller/explore" ? null : (
+      {pathname === "/seller/money" ? null : (
         <Link
-          href="/seller/explore"
-          aria-label="Explore more"
+          href="/seller/money"
+          aria-label="Money and account"
           className="shrink-0 rounded-full p-1.5 hover:bg-muted"
         >
           <MenuIcon className="h-5 w-5" />

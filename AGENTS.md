@@ -66,7 +66,7 @@ Anyone doing UI work reads `docs/UI_DESIGN_SYSTEM.md` first.
 12. **Refactor-doc freshness** — any new server function/handler/package, DB table/column/index, cache key/TTL, endpoint, or `GatewayClient` method MUST update `docs/architecture/monolith-breakdown.md` (ownership table + extraction checklist) in the same change. PRs that add server code without the doc touch fail review. If no doc change is needed, state why in the PR.
 13. **User Interaction Workflow freshness** — any code change that touches a user-facing flow (screen, route, tab, bottom sheet, action, store, `GatewayClient` method, endpoint, or DB read/write in a flow) MUST update the matching page under `docs/user-interaction-workflow/<app>/<domain>/` in the same change. A PR that ships behavior without the workflow page is incomplete and fails review. No **undocumented** partial or half-built user-interaction workflows may exist: if a route/screen/endpoint exists, its end-to-end flow (trigger → steps → screens → state → API → DB → success/error/empty) is documented before or alongside the code, and every partial flow is marked **Status: Partial** on its page and listed in `docs/user-interaction-workflow/KNOWN_GAPS.md`. Deleting a flow removes its page in the same change. New pages are added to `docs/user-interaction-workflow/README.md` and its app README; new folders are also added to `docs/README.md` and this Documentation map.
 14. **No mocked setup — DB-driven data only** — no fixture, fake latency, hardcoded response, or in-memory seed may act as the online origin on the client or the server. `@data/*` fixtures are explicitly labelled offline/error shells or type/seed sources only; `GatewayClient` is server-only and never substitutes fixtures on a remote failure. See "No mocked setup" below.
-15. **No new branches without asking** — never create a git branch (`git branch`, `git switch -c`, `git checkout -b`, or a worktree branch) unless the user explicitly asks for one. Work on the existing checked-out branch; only `main` is permanent. Deleting branches also requires an explicit request. **REMOTE harnesses** (no shell — see "Verification runner": FreeMilK, DeepSeek web, any phone/chat agent): do not create a branch for each change — work directly on `main` and push to `origin/main` in the same session.
+15. **No new branches without asking** — never create a git branch (`git branch`, `git switch -c`, `git checkout -b`, or a worktree branch) unless the user explicitly asks for one. Work on the existing checked-out branch; only `main` is permanent. Deleting branches also requires an explicit request. **Shell-less harnesses** (no shell — FreeMilK, DeepSeek web, any phone/chat agent) are the one standing exception and the one inverse rule: they must push a `feat/*` or `fix/*` branch and never `main`, because CI is the only gate they have (see "Shell-Less / Mobile Agent Protocol").
 16. **User Flow Guide freshness (every agent)** — `docs/FAAZIO_USER_FLOW_GUIDE.md` is the canonical, client-facing visual map of the customer app + partner web portal (screens, buttons, Mermaid diagrams, quick-reference tables). **Any** agent or agent harness — opencode, Cline, Claude Code, or any other — that adds, changes, or removes a user-facing flow, screen, route, tab, bottom sheet, button/control, or its destination MUST update this guide in the same change (the matching diagram **and** the button/table rows). Bump the change-log version and date when the flow surface changes. A change that alters a flow without touching this guide is incomplete and fails review. If a genuinely flow-neutral change is made, state why no flow update was needed.
 
 ## No mocked setup — DB-driven data only (client + server)
@@ -139,8 +139,8 @@ make verify-db         # cmd/dbcheck schema gate (needs server/gateway/.env with
 **REMOTE** — no shell, or a shell without the toolchain (`node`/`go`/`make` absent: a phone or web
 chat agent, e.g. FreeMilk on iPhone/iPad). Never run the gate, never simulate it, and never report it
 as passed:
-1. Push — `main` directly (rule 15), or the branch of the open PR. Both `push: branches: [main]` and
-   `pull_request` trigger `Verify`.
+1. Push the `feat/*` or `fix/*` branch (rule 15 + "Shell-Less / Mobile Agent Protocol") — never
+   `main`. `Verify` runs on **every branch push**, on every `pull_request`, and on `workflow_dispatch`.
 2. Read the run with whatever GitHub access you have: `gh run watch` + `gh run view --log-failed` when
    `gh` exists, or the harness's own checks tool (status / failed-job log / re-run) when it does not.
 3. Fix what the log names, push, read the new run.
@@ -150,6 +150,51 @@ as passed:
 Either runner, one rule is unchanged: a check nobody saw pass is not a pass. Name the target that ran
 in here, or the run that ran it in CI — never report a skip (no `DATABASE_URL`, missing
 `node_modules`, no run watched) as green.
+
+## Shell-Less / Mobile Agent Protocol
+
+A **shell-less agent** is any harness with no terminal (FreeMilK on iPhone/iPad, DeepSeek web, any
+phone/chat agent). It has file, git and GitHub tools but cannot run `make`, `tsc`, `go`, `npm` or
+`next`, so the terminal gate above is not available to it. These three rules replace that gate — they
+never relax it, they move it to CI, which is the only place the code is ever compiled for these agents.
+
+1. **Branches: `feat/*` or `fix/*` only — never `main`.** Work on `feat/<slug>` for a feature or
+   `fix/<slug>` for a repair (`feat/seller-mobile-overlays`, `fix/portal-sheet-stacking`). A shell-less
+   agent never pushes to `main`, never force-pushes, and never merges a branch into `main` itself. The
+   branch is what CI watches: `Verify` runs on every branch push, so the first push already gets the
+   full gate. Open a PR (draft is fine) once the branch has its first run, and merge only after all
+   three jobs are green (rule 3) and the user has asked for the merge.
+   > The earlier "REMOTE harnesses push straight to `main`" allowance is **withdrawn**: a push nobody
+   > could compile locally reaches `main` unchecked, and a branch + PR is the only place a check can run.
+
+2. **Static signature pass before every commit.** No compiler runs in the harness, so the agent is the
+   compiler for one pass. Before committing, re-open every file the change touched **and every file that
+   calls a symbol it changed**, and confirm:
+   - **Imports resolve.** Each named import is actually exported by that module (default vs named,
+     `type` imports for types, no import of a deleted file or a renamed symbol), and no import is left
+     unused after the edit — an unused import is the first sign a whole block was replaced.
+   - **Signatures match every caller.** A changed prop, parameter, return value, hook dependency or
+     exported constant is updated at every call site in the repo, not only the file in front of you.
+     Optional props stay optional: `exactOptionalPropertyTypes` is on, so an optional field is typed
+     `foo?: string | undefined` and never passed an accidental `undefined` through a required prop.
+   - **Symbols still exist.** Every reference to a renamed, moved or removed function, component, prop,
+     field or file was found and updated; no duplicate declaration, no orphaned `export`, no
+     `useState`/`useEffect` left behind for a state that was deleted.
+   - **Structure is intact.** Balanced braces/JSX in each edited file, hooks called unconditionally and
+     in the same order, `"use client"` present where a client API is used, and no `any`,
+     `@ts-ignore` or commented-out code used to paper over a mismatch.
+   A mismatch the agent cannot resolve is a **stop-and-ask**, never a cast, a stub or a "TODO".
+
+3. **Iterate against the GitHub Actions log until every job is green.** The gate is
+   `.github/workflows/verify.yml`; read its run, do not guess its result:
+   - **server** — `go build`, `go vet`, `go test`, migration-prefix check, `cmd/dbcheck`, boundary lint;
+   - **web** — `npx tsc --noEmit` and `next build` for `client/web/platform`;
+   - **mobile** — `npm run ts:check` and `check:boundaries` for `client/mobile`.
+   Push the branch, read the run (the harness's checks tool — status and failed-job log — or
+   `gh run view --log-failed` when `gh` exists), fix exactly what the log names, push again, and
+   repeat until **all** jobs pass.
+   Never report a run that was not read, call a red or still-running job green, or merge while one is
+   red. If no run appears on the branch at all, say that plainly — a missing run is not a pass.
 
 ## Native builds are CI-only — never run Gradle locally (any runner)
 **Never run `npm run android` / `react-native run-android` / `./gradlew` on this machine.** Local Gradle

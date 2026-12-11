@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("Outlet info", "Your shop's profile, address and operating details.");
-
+// Outlet info was a read-only echo of the shop profile. Stores owns those facts and lets the seller
+// edit them, so the old route forwards there.
 export default function Page() {
-  return <PageClient />;
+  redirect("/seller/stores");
 }
