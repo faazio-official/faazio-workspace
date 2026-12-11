@@ -9,6 +9,9 @@ when a rule changes.
 
 ## Claude Code specifics
 
+- **Runner: TERMINAL.** This harness runs on the dev machine, so `make verify-probe` is not needed:
+  run `make verify-all` here before reporting done, never delegate a check this shell can run to CI
+  (root `AGENTS.md` → "Verification runner").
 - Sub-tree rule files also apply: `client/web/AGENTS.md` for anything under `client/web/` and
   `client/mobile/AGENTS.md` for the app. A more specific file wins over the root file.
 - **Working memory:** during multi-file audits or multi-step implementations keep

@@ -1,9 +1,21 @@
 # Faazio — one gate for "done". `make verify-all` must exit 0 before a change is reported complete.
+# A harness without this toolchain runs the same gate as `.github/workflows/verify.yml` — see AGENTS.md.
 SHELL := /bin/bash
 
-.PHONY: verify-all verify-migrations verify-go verify-web verify-mobile verify-db graphify
+.PHONY: verify-all verify-probe verify-migrations verify-go verify-web verify-mobile verify-db graphify
 
 verify-all: verify-migrations verify-go verify-web verify-mobile
+
+# 0) Which verification runner is this harness? TERMINAL = the toolchain is here, so run
+# verify-all before reporting done. REMOTE = no node/go/make here (a phone or web chat agent):
+# push and read the `Verify` workflow instead — never fake a local pass (see AGENTS.md).
+verify-probe:
+	@ok=1; for c in go node npx; do command -v "$$c" >/dev/null 2>&1 || ok=0; done; \
+	if [ "$$ok" = 1 ]; then \
+		echo "TERMINAL: run 'make verify-all' before reporting done"; \
+	else \
+		echo "REMOTE: do not run the gate here — push and read the 'Verify' run"; \
+	fi
 
 # 1) Every migration file has a unique numeric prefix; a duplicate means two changes race the same slot.
 verify-migrations:

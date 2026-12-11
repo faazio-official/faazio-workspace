@@ -10,7 +10,9 @@ npm install
 gh workflow run android-debug.yml -f app=customer   # CI build; native Gradle is CI-only
 ```
 
-Verify: `npm run ts:check` and `npm run check:boundaries` (run from `client/mobile/`).
+Verify: `npm run ts:check` and `npm run check:boundaries` (run from `client/mobile/`), or from
+the repo root `make verify-probe` then `make verify-all` — a harness without a shell reads the
+`Verify` workflow instead (AGENTS.md → "Verification runner").
 
 ## Docs
 

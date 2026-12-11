@@ -54,12 +54,16 @@ produce the Play-bound AAB (see `docs/RUNBOOKS/RELEASE.md`).
 ## 4. Verify every change
 
 ```bash
+make verify-probe         # TERMINAL (run the gate here) or REMOTE (read CI instead)
 make verify-all           # repo root: go build/vet/test + schema probes + ts:check + boundaries
 ```
 
 `make verify-all` is the single gate before "done": migration-prefix uniqueness, Go
 build/vet/test/importlint, web `tsc --noEmit`, and mobile `ts:check` + `check:boundaries`. Run the
-schema probes separately with `make verify-db` (needs `DATABASE_URL`). Per-app minimums:
+schema probes separately with `make verify-db` (needs `DATABASE_URL`). It is the same gate CI runs
+(`.github/workflows/verify.yml`), so a harness without a shell or toolchain (a phone or web chat agent)
+pushes and reads the `Verify` run instead of running it — see root `AGENTS.md` → "Verification
+runner". Per-app minimums:
 
 ```bash
 npm run ts:check          # TypeScript typecheck
