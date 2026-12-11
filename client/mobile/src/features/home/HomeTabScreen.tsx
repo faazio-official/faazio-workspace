@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { StyleSheet, View, TouchableOpacity, StatusBar, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -666,6 +667,7 @@ nudgeBody: {
     borderColor: 'rgba(0,0,0,0.05)',
   },
   searchText: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(12),
     fontWeight: '600',

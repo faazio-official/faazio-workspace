@@ -5,6 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Search } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { foodTheme } from '../constants/theme';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
 import type { SpecialDish } from '../types';
@@ -162,12 +163,11 @@ const styles = StyleSheet.create({
     borderColor: foodTheme.divider,
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(14),
     marginLeft: hs(8),
     color: foodTheme.textPrimary,
-    paddingVertical: vs(10),
-    paddingHorizontal: 0,
   },
   listContent: {
     paddingTop: vs(4),

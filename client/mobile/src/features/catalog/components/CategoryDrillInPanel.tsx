@@ -24,6 +24,7 @@ import { useCategoryTree } from '@/features/catalog/hooks/useCategoryTree';
 import type { VendorApp } from '@/services/categoryVendors';
 import SubCategorySection from './SubCategorySection';
 import { neutral, parentRamp } from '@/theme/brandTokens';
+import { SEARCH_FIELD } from '@/theme/tokens';
 
 /** Faazio brand blue — the category drill-in page is a brand surface. */
 const FAAZIO_BLUE = parentRamp.base;
@@ -418,10 +419,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(12),
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(12),
     color: neutral.ink,
-    paddingVertical: 0,
   },
   railWrap: {
     borderBottomWidth: StyleSheet.hairlineWidth,

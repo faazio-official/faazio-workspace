@@ -20,6 +20,7 @@ import MartImage from '../mart-home/MartImage';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { useCartStore } from '@/state/cartStore';
 import { useGridMetrics, useRailCardWidth } from '@/theme/cards';
 import type { CartItem } from '@/state/cartStore';
@@ -306,6 +307,7 @@ const styles = StyleSheet.create({
     backgroundColor: neutral.surfaceAlt,
   },
   searchPlaceholder: {
+    ...SEARCH_FIELD,
     fontSize: ms(13),
     color: TEXT_LIGHT,
     fontWeight: '500',

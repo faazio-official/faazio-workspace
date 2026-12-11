@@ -20,6 +20,7 @@ import { VendorReviewsSection } from '@/components/shared';
 import { gateway } from '@/services/api/GatewayClient';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import type { Product, StoreProfile } from '@data/types';
 import { matchesQuery } from '@/services/categoryVendors';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
@@ -380,7 +381,7 @@ const styles = StyleSheet.create({
     flex: 1, height: 44, borderRadius: 22, backgroundColor: brandRamp.PHARMA.tint,
     flexDirection: 'row', alignItems: 'center', gap: hs(8), paddingHorizontal: hs(14),
   },
-  searchInput: { flex: 1, fontSize: ms(12), color: PHARMA_INK, paddingVertical: 0 },
+  searchInput: { ...SEARCH_FIELD, flex: 1, fontSize: ms(12), color: PHARMA_INK },
   infoSection: { paddingHorizontal: hs(16), paddingTop: SPACE.BLOCK },
   cover: { width: '100%', height: vs(130), borderRadius: ms(16) },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: hs(12), marginTop: SPACE.BLOCK },

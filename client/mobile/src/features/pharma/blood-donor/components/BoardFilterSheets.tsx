@@ -9,6 +9,7 @@ import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { gateway } from '@/services/api/GatewayClient';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { OptionChipGrid } from './OptionChipGrid';
 import {
   BLOOD_RED,
@@ -213,7 +214,7 @@ const styles = StyleSheet.create({
     borderRadius: BLOOD_RADII.pill,
     backgroundColor: '#ffffff',
   },
-  input: { flex: 1, minHeight: ms(44), color: BLOOD_TEXT, fontSize: ms(13) },
+  input: { ...SEARCH_FIELD, flex: 1, minHeight: ms(44), color: BLOOD_TEXT, fontSize: ms(13) },
   scroll: { width: '100%', maxHeight: vs(360) },
   content: { paddingTop: SPACE.ITEM, paddingBottom: SPACE.BLOCK },
   gridBlock: { width: '100%', paddingTop: SPACE.BLOCK, paddingBottom: SPACE.ITEM },

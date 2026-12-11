@@ -8,6 +8,7 @@ import { SCREEN_W, hs, vs, ms } from '@/utils/responsive';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
+import { SEARCH_FIELD } from '@/theme/tokens';
 
 const SUB_HEADER_TOP_GAP = vs(12);
 const SUB_HEADER_ROW_H = vs(24);
@@ -206,10 +207,10 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(12),
     fontWeight: '600',
     color: '#0f172a',
-    padding: 0,
   },
 });

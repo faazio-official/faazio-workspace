@@ -4,6 +4,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Search, X } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
@@ -282,11 +283,11 @@ const styles = StyleSheet.create({
     borderColor: '#E5E7EB',
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(14),
     marginLeft: hs(8),
     color: foodTheme.textPrimary,
-    padding: 0,
   },
   stickyBar: {
     backgroundColor: foodTheme.background,

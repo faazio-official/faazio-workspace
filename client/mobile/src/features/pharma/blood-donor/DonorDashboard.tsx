@@ -9,6 +9,7 @@ import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { ASK_BLOOD_COPY, BLOOD_GROUPS, type BloodGroup } from '@data/index';
 import type { DistrictInfo } from '@data/districts';
 import { gateway } from '@/services/api/GatewayClient';
@@ -631,11 +632,11 @@ const styles = StyleSheet.create({
     gap: hs(10),
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(12),
     fontWeight: '600',
     color: BLOOD_TEXT,
-    padding: 0,
   },
   pillRow: {
     flexDirection: 'row',

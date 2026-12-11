@@ -5,6 +5,7 @@ import type { SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { neutral } from '@/theme/brandTokens';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { hs, vs, ms } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
 import type { MenuSection } from '../utils/menuSections';
@@ -140,7 +141,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: neutral.border,
   },
-  searchInput: { flex: 1, fontSize: ms(14), marginLeft: hs(8), color: foodTheme.textPrimary, padding: 0 },
+  searchInput: {
+    ...SEARCH_FIELD,
+    flex: 1,
+    fontSize: ms(14),
+    marginLeft: hs(8),
+    color: foodTheme.textPrimary,
+  },
   list: { alignSelf: 'stretch', marginTop: vs(8) },
   row: {
     flexDirection: 'row',

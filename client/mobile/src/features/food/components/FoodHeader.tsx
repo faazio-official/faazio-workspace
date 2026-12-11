@@ -3,6 +3,7 @@ import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { ArrowLeft, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hs, ms, vs } from '@/utils/responsive';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import AppTextInput from '@/components/AppTextInput';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 import { foodTheme } from '../constants/theme';
@@ -143,9 +144,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(14),
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(13),
-    padding: 0,
   },
   searchInputThemed: {
     color: '#FFFFFF',

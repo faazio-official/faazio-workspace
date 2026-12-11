@@ -8,6 +8,7 @@ import {
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
 import PharmaProductCard from '@/features/pharma/cards/PharmaProductCard';
 import AppTextInput from '@/components/AppTextInput';
@@ -774,11 +775,11 @@ const styles = StyleSheet.create({
     marginBottom: vs(12),
   },
   searchFilterInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(12),
     color: '#0f172a',
     fontWeight: '600',
-    padding: 0,
   },
   catProductsGrid: {
     flexDirection: 'row',

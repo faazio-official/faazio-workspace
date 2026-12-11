@@ -5,6 +5,7 @@ import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { hs, ms, vs } from '@/utils/responsive';
 import { neutral, parentRamp } from '@/theme/brandTokens';
+import { SEARCH_FIELD } from '@/theme/tokens';
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -153,7 +154,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(12),
     minHeight: Math.max(42, vs(42)),
   },
-  searchInput: { flex: 1, fontSize: ms(14), fontWeight: '600', color: neutral.ink, paddingVertical: 0 },
+  searchInput: { ...SEARCH_FIELD, flex: 1, fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   sheetTitle: { fontSize: ms(15), fontWeight: '900', color: neutral.ink },
   sheetList: { alignSelf: 'stretch', maxHeight: vs(360) },
   option: {

@@ -4,6 +4,7 @@ import { ChevronLeft, Search, X, PackageOpen } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
+import { SEARCH_FIELD } from '@/theme/tokens';
 import type { StoreProfile } from '@data/types';
 import type { FulfillmentMode } from '@data/types';
 import PharmaVendorCard from './PharmaVendorCard';
@@ -188,11 +189,11 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(13),
     fontWeight: '500',
     color: '#1E2022',
-    padding: 0,
   },
   scroll: {
     flex: 1,

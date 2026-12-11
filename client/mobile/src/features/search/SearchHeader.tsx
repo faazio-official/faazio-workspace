@@ -6,6 +6,7 @@ import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { semantic } from '@/theme/brandTokens';
+import { SEARCH_FIELD } from '@/theme/tokens';
 
 interface SearchHeaderProps {
   onBack: () => void;
@@ -142,12 +143,10 @@ const styles = StyleSheet.create({
     borderColor: '#E5E5E5',
   },
   searchInput: {
+    ...SEARCH_FIELD,
     flex: 1,
     fontSize: ms(13),
     color: '#111827',
-    paddingVertical: 0,
-    height: vs(26),
-    textAlignVertical: 'center',
   },
   clearBtn: {
     width: ms(22),

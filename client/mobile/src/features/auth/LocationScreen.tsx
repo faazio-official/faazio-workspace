@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { neutral } from '@/theme/brandTokens';
-import { SHADOW_COLOR } from '@/theme/tokens';
+import { SEARCH_FIELD, SHADOW_COLOR } from '@/theme/tokens';
 import { View, StyleSheet, Pressable, Image, ScrollView, Platform, KeyboardAvoidingView, Animated, Linking, ActivityIndicator } from 'react-native';
 import { hs, vs, ms, wp, hp } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
@@ -814,7 +814,7 @@ const styles = StyleSheet.create({
     backgroundColor: neutral.card,
   },
   searchIcon: { marginRight: hs(10) },
-  searchInput: { flex: 1, fontSize: ms(12), fontWeight: '600', color: neutral.ink },
+  searchInput: { ...SEARCH_FIELD, flex: 1, fontSize: ms(12), fontWeight: '600', color: neutral.ink },
   clearBtn: {
     width: ms(20),
     height: ms(20),
