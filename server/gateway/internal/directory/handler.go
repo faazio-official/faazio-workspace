@@ -19,6 +19,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -656,6 +657,12 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		ScheduleSlots:           req.ScheduleSlots,
 	})
 	if err != nil {
+		// 0207: an edit that leaves the shop live on an invalid FSSAI is refused by the check.
+		if isFoodFssaiViolation(err) {
+			httpx.Fail(w, http.StatusConflict, "fssai_required",
+				"a Food shop needs a valid 14-digit FSSAI licence to stay live")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "vendor_update_failed", "could not update vendor")
 		return
 	}
@@ -789,6 +796,16 @@ func (h *Handler) storeApproved(w http.ResponseWriter, r *http.Request, id, sell
 	return true
 }
 
+// isFoodFssaiViolation reports the 0207 check `stores_live_food_requires_fssai`: a FOOD shop may
+// only be live with a valid 14-digit FSSAI number. Every write that can publish a shop hits it at
+// once, so the handlers only have to translate it into a readable 409.
+func isFoodFssaiViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) &&
+		pgErr.Code == "23514" &&
+		pgErr.ConstraintName == "stores_live_food_requires_fssai"
+}
+
 func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
@@ -821,6 +838,12 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	}
 	store, ok, err := h.repo.SetStoreLive(r.Context(), id, sellerID, district, *body.Live)
 	if err != nil {
+		// 0207: a FOOD shop cannot be put online without a valid 14-digit FSSAI.
+		if isFoodFssaiViolation(err) {
+			httpx.Fail(w, http.StatusConflict, "fssai_required",
+				"a Food shop needs a valid 14-digit FSSAI licence to go live")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
 	}

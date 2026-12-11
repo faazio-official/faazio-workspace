@@ -67,14 +67,25 @@ function AddVendor() {
     }
   }
 
-  const hasFssai = form.fssaiNumber.trim() !== "" && form.fssaiFileKey !== "";
+  // 0207: a Food shop is filed with its licence — the mobile "Sell with us" form asks for the
+  // same two (14-digit number + certificate), and the shop cannot go live without them.
+  const fssaiNumberOK = /^[0-9]{14}$/.test(form.fssaiNumber.trim());
+  const hasFssai = form.app !== "FOOD" || (fssaiNumberOK && form.fssaiFileKey !== "");
   const hasPin = pin.latitude !== undefined && pin.longitude !== undefined;
-  const valid = sellerId !== "" && form.name.trim().length > 2 && hasPin;
+  const valid = sellerId !== "" && form.name.trim().length > 2 && hasPin && hasFssai;
 
   async function submit() {
     if (!valid || busy) return;
     if (!hasPin) {
       toast.error("Set the shop location so riders can find it.");
+      return;
+    }
+    if (form.app === "FOOD" && !fssaiNumberOK) {
+      toast.error("Enter the shop's 14-digit FSSAI number.");
+      return;
+    }
+    if (form.app === "FOOD" && form.fssaiFileKey === "") {
+      toast.error("Upload the FSSAI certificate.");
       return;
     }
     const nameTaError = tamilFieldError(form.nameTa, 160, "Tamil shop name");
@@ -100,7 +111,7 @@ function AddVendor() {
         isLive: form.isLive,
         latitude: pin.latitude!,
         longitude: pin.longitude!,
-        ...(form.app === "FOOD" && hasFssai
+        ...(form.app === "FOOD"
           ? {
               fssaiNumber: form.fssaiNumber.trim(),
               fssaiFileKey: form.fssaiFileKey,
@@ -198,15 +209,22 @@ function AddVendor() {
 
         {form.app === "FOOD" && (
           <Card>
-            <p className="text-sm font-bold">FSSAI compliance (optional)</p>
+            <p className="text-sm font-bold">FSSAI compliance (required)</p>
             <p className="mb-1 text-[10px] text-muted-foreground">
-              Add both now or later; an admin verifies compliance during review.
+              A Food shop cannot be published without a valid 14-digit FSSAI number and its
+              certificate. An admin checks them during review.
             </p>
             <TextField
               label="FSSAI number"
               value={form.fssaiNumber}
-              onChange={(v) => field("fssaiNumber", v.toUpperCase())}
+              placeholder="14 digits"
+              onChange={(v) => field("fssaiNumber", v.replace(/\D/g, "").slice(0, 14))}
             />
+            {form.fssaiNumber.trim() !== "" && !fssaiNumberOK ? (
+              <p className="mb-1 text-[10px] text-destructive">
+                The FSSAI number is 14 digits, digits only.
+              </p>
+            ) : null}
             <label className="block py-2">
               <span className="mb-1 block text-xs font-medium text-muted-foreground">
                 FSSAI certificate

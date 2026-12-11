@@ -204,9 +204,10 @@ export function StoreCreateScreen({ activeTarget }: ScreenProps) {
         </PortalCard>
 
         <PortalCard>
-          <p className="tp-card-title">FSSAI compliance (optional)</p>
+          <p className="tp-card-title">FSSAI compliance (required)</p>
           <p className="tp-card-note">
-            Add both now or later; an admin verifies compliance during review.
+            A Food shop is filed with both; an admin verifies them during review, and the shop cannot go
+            live without a valid number.
           </p>
           <PortalField
             label="FSSAI number"

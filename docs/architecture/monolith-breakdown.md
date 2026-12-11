@@ -128,8 +128,10 @@ change needs **no ownership, table, cache-key, or endpoint update** in §1.
 (`sellers.sellers`) owns exactly ONE VENDOR (`directory.stores`) — the earlier brand-agnostic
 multi-vendor model is retired and enforced by `stores_one_per_seller_uniq` on
 `directory.stores(seller_id)`. The vendor carries `platform_fee_pct`, `seller_category_id`,
- optional `fssai_*` (FOOD) and `drug_license_*` (`0076`, opt-in PHARMA; both optional at submission,
- verified by an admin during review) and has a NOT NULL `seller_id` FK. `catalog.products.seller_id` and `directory.menus.seller_id`
+ `fssai_*` (FOOD) and `drug_license_*` (`0076`, opt-in PHARMA; the drug licence is
+ optional at submission and verified by an admin during review, while `0207` makes the FOOD licence a
+ precondition of `is_live` — a Food shop cannot be published without a valid 14-digit number) and has a
+ NOT NULL `seller_id` FK. `catalog.products.seller_id` and `directory.menus.seller_id`
  were dropped — ownership derives through the store; `0074` drops the account-level
  `category`/`platform_fee_pct`/`seller_category_id`/`fssai_*` columns. New portal-only endpoints: `POST /seller/stores`
  (create the account's single vendor under the caller; a second attempt returns `409 vendor_exists`

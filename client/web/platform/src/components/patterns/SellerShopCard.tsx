@@ -186,8 +186,23 @@ export function SellerShopCard({
           <dt className="text-[12px] text-muted-foreground">{licence.label}</dt>
           <dd className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] leading-5">
             <span className="num">
-              {licence.number || <span className="text-muted-foreground">Number not provided</span>}
+              {licence.number ? (
+                licence.number
+              ) : vendor.app === "FOOD" ? (
+                // 0207: a Food shop is gated on this number, so say it is missing instead of
+                // reading as an optional detail the seller simply skipped.
+                <span className="text-destructive">Missing — required</span>
+              ) : (
+                <span className="text-muted-foreground">Number not provided</span>
+              )}
             </span>
+            {vendor.app === "FOOD" &&
+            licence.number !== "" &&
+            !/^[0-9]{14}$/.test(licence.number) ? (
+              <span className="text-[12px] text-destructive">
+                Not a valid 14-digit FSSAI number, so this shop cannot be live
+              </span>
+            ) : null}
             {licence.assetId ? (
               <Button
                 size="sm"

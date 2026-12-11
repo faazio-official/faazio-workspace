@@ -29,6 +29,9 @@ type StoreFee struct {
 	SellerCategoryName    string `json:"sellerCategoryName,omitempty"`
 	SellerSubCategoryID   string `json:"sellerSubCategoryId,omitempty"`
 	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
+	// 0207: a Food shop cannot be live without a valid 14-digit FSSAI, so the admin page shows
+	// the number it is gated on instead of leaving the reviewer to guess.
+	FSSAINumber string `json:"fssaiNumber,omitempty"`
 }
 
 // ProductInsight is one live product of the seller with its traffic and sales for the window.
@@ -124,7 +127,8 @@ func (r *Repo) SellerLedger(ctx context.Context, sellerID string, days int) (*Se
 		select s.id, s.name, s.platform_fee_pct, s.show_seller_name, s.show_address,
 		       coalesce(s.app::text, ''), coalesce(s.approval_status::text, ''),
 		       coalesce(s.seller_category_id::text, ''), coalesce(cat.name, ''),
-		       coalesce(s.seller_subcategory_id::text, ''), coalesce(sub.name, '')
+		       coalesce(s.seller_subcategory_id::text, ''), coalesce(sub.name, ''),
+		       coalesce(s.fssai_number, '')
 		  from directory.stores s
 		  left join taxonomy.categories cat on cat.id = s.seller_category_id
 		  left join taxonomy.categories sub on sub.id = s.seller_subcategory_id
@@ -136,7 +140,7 @@ func (r *Repo) SellerLedger(ctx context.Context, sellerID string, days int) (*Se
 		var s StoreFee
 		if err := storeRows.Scan(&s.StoreID, &s.ShopName, &s.PlatformFeePct, &s.ShowSellerName, &s.ShowAddress,
 			&s.App, &s.ApprovalStatus, &s.SellerCategoryID, &s.SellerCategoryName,
-			&s.SellerSubCategoryID, &s.SellerSubCategoryName); err != nil {
+			&s.SellerSubCategoryID, &s.SellerSubCategoryName, &s.FSSAINumber); err != nil {
 			storeRows.Close()
 			return nil, fmt.Errorf("analytics: seller ledger store scan: %w", err)
 		}

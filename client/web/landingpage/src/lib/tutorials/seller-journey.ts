@@ -168,7 +168,7 @@ export const SELLER_JOURNEY_CHAPTERS: readonly SellerJourneyChapter[] = [
         control: "FSSAI number",
         title: "Add the shop's licence",
         detail:
-          "Food shops record FSSAI details; pharmacy shops record a drug licence. Both are optional here and can be added later.",
+          "A Food shop files its 14-digit FSSAI number and certificate here, and both are required: the shop cannot go live without them. A pharmacy files its drug licence instead.",
         holdMs: 2000,
       },
       {

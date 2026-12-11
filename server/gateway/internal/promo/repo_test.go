@@ -359,8 +359,8 @@ func TestProductInSellerStoreSectorGuard(t *testing.T) {
 	martID := "store-mart-" + shortID()
 	foodID := "store-food-" + shortID()
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
-		values ($1,'MART','Guard Mart',$3,'TN','ACTIVE'), ($2,'FOOD','Guard Food',$4,'TN','ACTIVE')`,
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status, fssai_number)
+		values ($1,'MART','Guard Mart',$3,'TN','ACTIVE',''), ($2,'FOOD','Guard Food',$4,'TN','ACTIVE','12345678901234')`,
 		martID, foodID, sellerID, foodSellerID); err != nil {
 		t.Fatalf("seed stores: %v", err)
 	}

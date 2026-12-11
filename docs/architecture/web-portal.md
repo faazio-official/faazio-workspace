@@ -121,14 +121,17 @@ is no seller-scoped reviews hydration/endpoint, so it stays seller-wide (inert i
 reviews slice is added). The subtle 2px bar under the seller shell header after a switch ("Showing
 data for" re-scope cue) comes from `useStoreSwitching`.
 
-**Licences (0069, 0076).** `directory.stores` persists the FOOD FSSAI (`fssai_number`/`fssai_cert_key`/
+**Licences (0069, 0076, 0207).** `directory.stores` persists the FOOD FSSAI (`fssai_number`/`fssai_cert_key`/
 `fssai_cert_asset_id`) and the PHARMA drug-selling licence
-(`drug_license_number`/`drug_license_cert_key`/`drug_license_cert_asset_id`). Both are **optional at
-submission** and may be attached later; when one half is supplied the gateway requires the number +
-document together, and an admin verifies them during review. The onboarding form uploads documents to
+(`drug_license_number`/`drug_license_cert_key`/`drug_license_cert_asset_id`). The drug licence is
+**optional at submission** and may be attached later; when one half is supplied the gateway requires
+the number + document together, and an admin verifies them during review. The FOOD licence is
+**mandatory**: the onboarding form (portal and mobile) will not file a Food shop without a 14-digit
+number and its certificate, and since `0207` the database refuses to publish one (`is_live`) without
+them — a Food shop can be filed and reviewed without a licence only if it was filed before that
+constraint, and the Stores console is where it is attached. The onboarding form uploads documents to
 the seller's private Storage; `POST /seller/stores` persists the trio and `PUT /seller/stores/{id}` /
-the Stores console let the seller edit it after creation. Mobile seller onboarding captures the
-optional FOOD FSSAI only; the seller app's WebView over this console can attach either licence.
+the Stores console let the seller edit it after creation.
 
 **Sector-aware console chrome.** The seller UI is sector-aware rather than Zomato-flavoured. A shared
 vocabulary (`src/lib/sector.ts` — `sectorLabel` / `sectorIcon` / `sectorChip` / `orderStatusLabel`) plus

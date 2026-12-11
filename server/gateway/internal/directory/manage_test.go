@@ -149,8 +149,8 @@ func TestMenuLifecycle(t *testing.T) {
 	dishID := "dish-" + manageID("")
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.menus where venue_id=$1`, venueID) })
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Menu Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Menu Venue',$2,'TN', true, 'ACTIVE', '12345678901234')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, venueID) })
@@ -292,8 +292,8 @@ func TestMenuInsertRequiresVenueOwnership(t *testing.T) {
 
 	venueID := "venue-own-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Owned Venue',$2,'TN', true, 'ACTIVE')`, venueID, ownerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Owned Venue',$2,'TN', true, 'ACTIVE', '12345678901234')`, venueID, ownerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -377,8 +377,8 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 
 	venueID := "venue-leaf-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Leaf Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Leaf Venue',$2,'TN', true, 'ACTIVE', '12345678901234')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {
@@ -479,8 +479,8 @@ func TestSellerOwnsVenue(t *testing.T) {
 
 	venueID := "venue-ownprobe-" + manageID("")
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Own Probe Venue',$2,'TN', true, 'ACTIVE')`, venueID, ownerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Own Probe Venue',$2,'TN', true, 'ACTIVE', '12345678901234')`, venueID, ownerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where id=$1`, venueID) })
@@ -511,3 +511,68 @@ func TestSlugDishID(t *testing.T) {
 		t.Fatalf("non-latin name must still yield a usable id: %q", got)
 	}
 }
+
+
+// TestFoodStoreLiveRequiresFssai guards the 0207 check `stores_live_food_requires_fssai`: publishing
+// a Food shop — the seller's own switch, or an edit that leaves it live — is refused while the shop
+// holds no valid 14-digit FSSAI number, and a Mart shop keeps its optional registration certificate.
+func TestFoodStoreLiveRequiresFssai(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	sellerID := "sel-fssai-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into sellers.sellers (seller_id, owner_name, state_code, district_code)
+		values ($1,'L','TN','TCH')`, sellerID); err != nil {
+		t.Fatalf("seed seller: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id=$1`, sellerID) })
+
+	// One approved seller with a Food and a Mart shop, both unpublished and unlicensed.
+	foodID := "store-food-" + manageID("")
+	martID := "store-mart-" + manageID("")
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
+		values ($1,'FOOD','Gate Kitchen',$3,'TN','ACTIVE'),
+		       ($2,'MART','Gate Mart',$3,'TN','ACTIVE')`, foodID, martID, sellerID); err != nil {
+		t.Fatalf("seed stores: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from directory.stores where seller_id=$1`, sellerID) })
+
+	// A Mart shop stays ungated: its certificate is optional at filing.
+	if s, ok, err := repo.SetStoreLive(ctx, martID, sellerID, "", true); err != nil || !ok || !s.IsLive {
+		t.Fatalf("mart go-live must stay allowed: ok=%v err=%v live=%v", ok, err, s.IsLive)
+	}
+
+	// The Food shop was seeded without a licence, which every write path stores as NULL.
+	if _, ok, err := repo.SetStoreLive(ctx, foodID, sellerID, "", true); !isFoodFssaiViolation(err) || ok {
+		t.Fatalf("food go-live without an FSSAI must hit the check: ok=%v err=%v", ok, err)
+	}
+
+	// A placeholder number is not a licence either.
+	if _, err := pool.Exec(ctx, `update directory.stores set fssai_number='FSSAI-TR-1' where id=$1`, foodID); err != nil {
+		t.Fatalf("set placeholder fssai: %v", err)
+	}
+	if _, ok, err := repo.SetStoreLive(ctx, foodID, sellerID, "", true); !isFoodFssaiViolation(err) || ok {
+		t.Fatalf("food go-live with a malformed FSSAI must hit the check: ok=%v err=%v", ok, err)
+	}
+
+	// An edit that leaves the shop online is the same publish, so it is refused the same way …
+	if _, ok, err := repo.UpdateStore(ctx, foodID, sellerID, "", VendorInput{Name: "Gate Kitchen", IsLive: boolPtr(true)}); !isFoodFssaiViolation(err) || ok {
+		t.Fatalf("food edit that keeps it live must hit the check: ok=%v err=%v", ok, err)
+	}
+	// … while keeping it offline and recording the licence both stay allowed.
+	if _, ok, err := repo.UpdateStore(ctx, foodID, sellerID, "", VendorInput{Name: "Gate Kitchen", IsLive: boolPtr(false)}); err != nil || !ok {
+		t.Fatalf("food edit that keeps it offline: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := repo.UpdateStore(ctx, foodID, sellerID, "", VendorInput{FSSAINumber: "12345678901234"}); err != nil || !ok {
+		t.Fatalf("food edit that adds the licence: ok=%v err=%v", ok, err)
+	}
+	if s, ok, err := repo.SetStoreLive(ctx, foodID, sellerID, "", true); err != nil || !ok || !s.IsLive {
+		t.Fatalf("food go-live with a licence: ok=%v err=%v live=%v", ok, err, s.IsLive)
+	}
+}
+
+// boolPtr is the optional-flag form VendorInput takes for an edit (IsLive, IsVeg).
+func boolPtr(v bool) *bool { return &v }

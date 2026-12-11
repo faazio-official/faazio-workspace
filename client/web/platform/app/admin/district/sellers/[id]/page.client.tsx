@@ -1,13 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Eye, EyeOff } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { KpiStrip } from "@/components/patterns/KpiCard";
-import { EmptyState } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
@@ -35,8 +34,6 @@ import { licenceDocType, licenceLabel } from "@/lib/sellerLicence";
 import {
   fetchPrivateDocumentUrl,
   fetchSellerDetail,
-  getBankAccount,
-  listKyc,
   rejectSellerApplication,
   requestSellerDocument,
   setSellerStatus,
@@ -46,7 +43,7 @@ import {
   verifySellerDocument,
   verifySellerKyc,
 } from "@/lib/api";
-import { useAnalyticsSeries, useSeller } from "@/lib/api/hooks";
+import { useAnalyticsSeries } from "@/lib/api/hooks";
 import type {
   BankAccountInput,
   KycDocument,
@@ -90,9 +87,10 @@ function gstinValid(gstin?: string): boolean {
 
 function SellerReview() {
   const { id } = useParams<{ id: string }>();
-  const local = useSeller(id);
   const series = useAnalyticsSeries("seller", id, 30);
   const [detail, setDetail] = useState<SellerDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [credential, setCredential] = useState<SellerLoginCredential | null>(null);
@@ -101,11 +99,23 @@ function SellerReview() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const loadDetail = useCallback(async () => {
+    setDetailLoading(true);
+    setDetailError(null);
     try {
       const next = await fetchSellerDetail(id);
-      if (next) setDetail(next);
-    } catch {
-      toast.error("Could not refresh the live review");
+      if (next) {
+        setDetail(next);
+      } else {
+        setDetailError("No seller record came back for this seller.");
+      }
+    } catch (err) {
+      setDetailError(
+        err instanceof Error && err.message
+          ? err.message
+          : "The seller's application could not be loaded.",
+      );
+    } finally {
+      setDetailLoading(false);
     }
   }, [id]);
 
@@ -113,32 +123,31 @@ function SellerReview() {
     void loadDetail();
   }, [loadDetail]);
 
-  const seller = useMemo<SellerDetail | undefined>(
-    () =>
-      detail ??
-      (local
-        ? {
-            ...local,
-            bankAccount: getBankAccount(local.sellerId),
-            kycDocuments: listKyc(local.sellerId),
-            verificationLog: [],
-            vendors: [],
-          }
-        : undefined),
-    [detail, local],
-  );
+  // 0207: this console renders the live application only. The seed fallback that stood here (a local
+  // seller with `vendors: []`) is gone — it hid the shop row, and with it the FSSAI number the
+  // admin has to check before the shop can be approved live.
+  const seller = detail;
 
   if (!seller) {
+    if (detailLoading) {
+      return (
+        <p className="text-[13px] text-muted-foreground">Loading the seller's application…</p>
+      );
+    }
     return (
-      <EmptyState
-        title="Seller not found"
-        description="This application may have been removed."
-        action={
+      <div className="space-y-3">
+        <p className="text-[13px] text-destructive">
+          {detailError ?? "The seller's application could not be loaded."}
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="outline" onClick={() => void loadDetail()}>
+            Retry
+          </Button>
           <Link href="/admin/district/sellers" className="text-[13px] font-medium text-primary">
             Back to sellers
           </Link>
-        }
-      />
+        </div>
+      </div>
     );
   }
 

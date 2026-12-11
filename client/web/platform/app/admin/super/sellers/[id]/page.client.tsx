@@ -96,15 +96,31 @@ export default function SellerLedgerPage() {
   // console renders: read it from the seller detail endpoint and write through the same gateway actions,
   // so a Super Admin can inspect and chase a licence without bouncing to another console.
   const [detail, setDetail] = useState<SellerDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [docsBusy, setDocsBusy] = useState(false);
   const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
 
+  // 0207: a read that fails here has to say so. It used to be swallowed, which left the card on
+  // "Loading the seller's documents…" forever — the reason a missing FSSAI number never showed.
   const loadDetail = useCallback(async () => {
+    setDetailLoading(true);
+    setDetailError(null);
     try {
       const next = await fetchSellerDetail(id);
-      if (next) setDetail(next);
-    } catch {
-      // The ledger below still renders; the document card simply keeps its last known state.
+      if (next) {
+        setDetail(next);
+      } else {
+        setDetailError("No seller record came back for this seller.");
+      }
+    } catch (err) {
+      setDetailError(
+        err instanceof Error && err.message
+          ? err.message
+          : "The seller's documents could not be loaded.",
+      );
+    } finally {
+      setDetailLoading(false);
     }
   }, [id]);
 
@@ -374,8 +390,17 @@ export default function SellerLedgerPage() {
               />
             </div>
           </div>
-        ) : (
+        ) : detailLoading ? (
           <p className="text-[13px] text-muted-foreground">Loading the seller's documents…</p>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[13px] text-destructive">
+              {detailError ?? "The seller's documents could not be loaded."}
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void loadDetail()}>
+              Retry
+            </Button>
+          </div>
         )}
       </SectionCard>
 

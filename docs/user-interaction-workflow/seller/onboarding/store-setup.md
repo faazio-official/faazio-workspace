@@ -12,8 +12,9 @@
    `PageHeader` `right` slot, whose title truncates first), so the label never wraps under the plus
    icon on a narrow phone.
 3. Seller creates a vendor with `POST /seller/stores` (name, app, address, phone, hours, live flag,
-   **shop geo pin**; FSSAI/drug licence where applicable). The portal form does not send a platform
-   fee. The form also
+   **shop geo pin**; the FOOD FSSAI number + certificate, which are **required** for a Food shop —
+   number and document together — or the optional PHARMA drug licence). The portal form does not send a
+   platform fee. The form also
    asks for two optional Tamil fields — **Tamil shop name** and **Tamil description** (`0108`,
    `nameTa`/`descTa`, ≤160 / ≤2000 characters). Both validate with `tamilFieldError`
    (`src/lib/tamil.ts`, Tamil letters/digits/light punctuation only, blank = untranslated) and the
@@ -35,7 +36,11 @@
    `restockEtaMinutes` (0..600) on `directory.stores`, edited from `/seller/stores` and applied by
    `/seller/inventory` when a SKU is turned back on. Omitted fields keep the current values; a new
    shop defaults to 10 units / 30 min.
-5. Seller toggles live/offline with `PUT /seller/stores/{id}/live`. `PUT /seller/stores/{id}/cover`
+5. Seller toggles live/offline with `PUT /seller/stores/{id}/live`. A FOOD shop cannot go online
+   without a valid 14-digit FSSAI: the gateway answers `409 fssai_required`, the database refuses the
+   row (`0207`, constraint `stores_live_food_requires_fssai`), and `/seller/stores` carries the
+   **FSSAI licence** block that attaches or fixes the number + certificate for an existing shop.
+   `PUT /seller/stores/{id}/cover`
    exists on the gateway but no client calls it yet.
 6. A vendor is a `directory.stores` row with a NOT NULL `seller_id`; products/menus derive ownership
    through the store.

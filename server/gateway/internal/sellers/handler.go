@@ -1020,6 +1020,13 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	after, ok, err := h.repo.SetStatus(r.Context(), id, req.Status, req.Reason, h.actor(r))
 	if err != nil {
+		// 0207: a FOOD shop cannot go live without a valid 14-digit FSSAI, so activating an
+		// account that owns one is refused as a readable conflict instead of a 500.
+		if isFoodFssaiViolation(err) {
+			httpx.Fail(w, http.StatusConflict, "fssai_required",
+				"a Food shop on this account has no valid 14-digit FSSAI licence, so it cannot go live")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "seller_update_failed", "could not update seller")
 		return
 	}
@@ -2119,6 +2126,12 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 	}
 	after, found, err := h.repo.UpdateStoreApplication(r.Context(), id, storeID, upd)
 	if err != nil {
+		// 0207: approving a FOOD shop publishes it, which it cannot be without a valid FSSAI.
+		if isFoodFssaiViolation(err) {
+			httpx.Fail(w, http.StatusConflict, "fssai_required",
+				"this Food shop has no valid 14-digit FSSAI licence, so it cannot be approved live")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
 		return
 	}
@@ -2704,6 +2717,16 @@ func validSellerStatus(s string) bool {
 	default:
 		return false
 	}
+}
+
+// isFoodFssaiViolation reports the 0207 check `stores_live_food_requires_fssai`: a FOOD shop may
+// only be live with a valid 14-digit FSSAI number. Every write that can publish a shop hits it at
+// once, so the handlers only have to translate it into a readable 409.
+func isFoodFssaiViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) &&
+		pgErr.Code == "23514" &&
+		pgErr.ConstraintName == "stores_live_food_requires_fssai"
 }
 
 func validDocType(d string) bool {

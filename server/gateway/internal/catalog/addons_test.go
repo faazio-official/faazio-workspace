@@ -23,8 +23,8 @@ func setupFoodVenue(t *testing.T) (sellerID, storeID string) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, approval_status)
-		values ($1,'FOOD','Addon Kitchen',$2,'TN','ACTIVE')`, storeID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status, fssai_number)
+		values ($1,'FOOD','Addon Kitchen',$2,'TN','ACTIVE','12345678901234')`, storeID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

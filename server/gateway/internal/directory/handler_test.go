@@ -159,8 +159,8 @@ func TestMenuIncludesDisplayFields(t *testing.T) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Display Venue',$2,'TN', true, 'ACTIVE')`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Display Venue',$2,'TN', true, 'ACTIVE', '12345678901234')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

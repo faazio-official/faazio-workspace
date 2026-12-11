@@ -261,16 +261,17 @@ export default function ShopCard({
 
       {vendor.app === 'FOOD' ? (
         <>
+          {/* A Food shop cannot go live without its licence (0207), and the step-2 check already
+              requires both, so the card no longer offers them as optional. */}
           <TextInputField
-            label="FSSAI licence number (optional)"
+            label="FSSAI licence number"
             placeholder="14-digit licence number"
             value={vendor.fssaiNumber}
             onChangeText={(value) => onChange({ fssaiNumber: value })}
             keyboardType="number-pad"
           />
           <DocumentRow
-            label="FSSAI certificate (optional)"
-            optional
+            label="FSSAI certificate"
             uri={vendor.fssaiUri}
             onCapture={() => onCaptureDoc('fssai')}
             onRemove={() => onChange({ fssaiUri: null })}

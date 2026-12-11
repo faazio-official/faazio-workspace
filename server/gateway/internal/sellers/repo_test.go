@@ -301,8 +301,8 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
 	})
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status)
-		values ($1, 'FOOD'::app_brand, 'Fee Test Kitchen', $2, 8, 'ACTIVE')`, storeID, s.SellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status, fssai_number)
+		values ($1, 'FOOD'::app_brand, 'Fee Test Kitchen', $2, 8, 'ACTIVE', '12345678901234')`, storeID, s.SellerID); err != nil {
 		t.Fatalf("insert store: %v", err)
 	}
 
@@ -520,5 +520,53 @@ func TestVendorsProjectShopLocation(t *testing.T) {
 	}
 	if v.Latitude == nil || *v.Latitude != lat || v.Longitude == nil || *v.Longitude != lng {
 		t.Fatalf("vendor pin not projected: %+v", v)
+	}
+}
+
+// TestFoodStoreActivationRequiresFssai guards 0207 from the account side: activating a seller
+// publishes every shop it owns, so the check refuses the activation while a Food shop carries no
+// valid 14-digit FSSAI number — on the account verdict and on the per-shop approval alike — and
+// lets it through once the licence is recorded.
+func TestFoodStoreActivationRequiresFssai(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	s, err := repo.Create(ctx, "user-fssai-gate-1", Seller{
+		OwnerName: "G. Gate",
+		GSTIN:     "33ABCDE1234F1Z5", PAN: "ABCDE1234F", BusinessAddress: "1 Gate St",
+		ContactPhone: "+91 9000000010", ContactEmail: "fssai-gate@example.com", StateCode: "TN",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	storeID := "store-fssai-gate-1"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id = $1`, s.SellerID)
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
+	})
+	// A Food shop filed for review: no licence yet, which every insert stores as NULL.
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status)
+		values ($1, 'FOOD'::app_brand, 'Gate Kitchen', $2, 8, 'PENDING_REVIEW')`, storeID, s.SellerID); err != nil {
+		t.Fatalf("insert store: %v", err)
+	}
+
+	if _, ok, err := repo.SetStatus(ctx, s.SellerID, "ACTIVE", "", "admin-test"); !isFoodFssaiViolation(err) || ok {
+		t.Fatalf("activation without an FSSAI must hit the check: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := repo.UpdateStoreApplication(ctx, s.SellerID, storeID, StoreApplicationUpdate{ApprovalStatus: "ACTIVE"}); !isFoodFssaiViolation(err) || ok {
+		t.Fatalf("approving a Food shop without an FSSAI must hit the check: ok=%v err=%v", ok, err)
+	}
+
+	if _, err := pool.Exec(ctx, `update directory.stores set fssai_number = '12345678901234' where id = $1`, storeID); err != nil {
+		t.Fatalf("set fssai: %v", err)
+	}
+	if _, ok, err := repo.SetStatus(ctx, s.SellerID, "ACTIVE", "", "admin-test"); err != nil || !ok {
+		t.Fatalf("activation with a valid FSSAI: ok=%v err=%v", ok, err)
+	}
+	var live bool
+	if err := pool.QueryRow(ctx, `select is_live from directory.stores where id = $1`, storeID).Scan(&live); err != nil || !live {
+		t.Fatalf("the food shop was not published: live=%v err=%v", live, err)
 	}
 }

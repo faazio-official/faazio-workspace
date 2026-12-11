@@ -215,7 +215,7 @@ function SuperSellers() {
                 <TableRow key={seller.sellerId} className="h-12">
                   <TableCell className="text-[13px] font-medium">
                     <Link
-                      href={`/admin/district/sellers/${seller.sellerId}`}
+                      href={`/admin/super/sellers/${seller.sellerId}`}
                       className="text-primary hover:underline"
                     >
                       {seller.shopName}

@@ -104,6 +104,7 @@ export function ShopCategoryReview({
               <TableHead>App</TableHead>
               <TableHead>Mart category</TableHead>
               <TableHead>Sub-category</TableHead>
+              <TableHead>FSSAI</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Review</TableHead>
             </TableRow>
@@ -126,6 +127,9 @@ export function ShopCategoryReview({
                   )}
                 </TableCell>
                 <TableCell>
+                  <ShopFssaiCell store={store} />
+                </TableCell>
+                <TableCell>
                   <ShopStatusBadge status={store.approvalStatus} />
                 </TableCell>
                 <TableCell className="text-right">
@@ -142,7 +146,12 @@ export function ShopCategoryReview({
                       <Button
                         size="sm"
                         onClick={() => setVerdict(store, "ACTIVE")}
-                        disabled={busyId === store.storeId}
+                        disabled={busyId === store.storeId || !shopCanGoLive(store)}
+                        title={
+                          shopCanGoLive(store)
+                            ? undefined
+                            : "This Food shop has no valid 14-digit FSSAI licence, so it cannot be approved live."
+                        }
                         className="h-8"
                       >
                         Approve
@@ -186,6 +195,23 @@ function ShopStatusBadge({ status }: { status: string | null | undefined }) {
   if (status === "REJECTED") return <Badge variant="destructive">Rejected</Badge>;
   if (status === "PENDING_REVIEW") return <Badge>Under review</Badge>;
   return <span className="text-[12px] text-muted-foreground">—</span>;
+}
+
+/**
+ * 0207: a Food shop can only be live with a valid 14-digit FSSAI number, so the verdict buttons
+ * carry the same rule the server enforces instead of letting the approval fail on the round trip.
+ */
+function shopCanGoLive(store: SellerLedgerStore) {
+  if (store.app !== "FOOD") return true;
+  return /^[0-9]{14}$/.test((store.fssaiNumber ?? "").trim());
+}
+
+function ShopFssaiCell({ store }: { store: SellerLedgerStore }) {
+  if (store.app !== "FOOD") return <span className="text-muted-foreground">—</span>;
+  if (!shopCanGoLive(store)) {
+    return <span className="text-destructive">Missing — required</span>;
+  }
+  return <span className="num">{store.fssaiNumber}</span>;
 }
 
 function AdjustCategoryDialog({

@@ -407,6 +407,8 @@ export interface SellerLedgerStore {
   sellerCategoryName?: string;
   sellerSubCategoryId?: string;
   sellerSubCategoryName?: string;
+  /** 0207: a Food shop cannot be live without a valid 14-digit FSSAI number. */
+  fssaiNumber?: string;
 }
 
 /** A live product with the window's visits, orders and the fee those orders earn the platform. */
