@@ -1278,6 +1278,16 @@ function SellerMenus() {
                 </button>
               ))}
             </div>
+            {/* 0211: a Pure Veg shop declares its diet on the shop, so a dish that contradicts it
+                is a real problem, not a preference — say so instead of silently saving it. */}
+            {activeStore?.dietaryMode === "VEG" && form.dietaryType !== "VEG" ? (
+              <p className="mt-2 rounded-xl border border-brand/40 bg-brand-soft px-3 py-2 text-[11px] font-medium text-brand">
+                This shop is set to Pure Veg, so a{" "}
+                {form.dietaryType === "EGG" ? "contains-egg" : "non-vegetarian"} dish contradicts the
+                shop's diet and customers filtering for Pure Veg will not see the shop correctly. Pick
+                Veg here, or change the shop's diet under Stores.
+              </p>
+            ) : null}
           </div>
 
           <div className="flex gap-2">

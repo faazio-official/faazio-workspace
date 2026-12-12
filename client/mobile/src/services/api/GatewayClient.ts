@@ -84,8 +84,16 @@ export interface SellerDraftDetails {
   shopPhoneSameAsOwner?: boolean;
   shopAddress?: string;
   category?: string;
+  /** 0211: the taxonomy root the merchant picked (the leaves below are `subCategoryIds`). */
+  categoryId?: string;
   categoryLabel?: string;
   categoryPath?: string;
+  /** 0211: the leaves picked under the category, with the labels the merchant saw, and the diet. */
+  subCategoryIds?: string[];
+  subCategoryLabels?: string[];
+  /** The single leaf an older build mirrored (0211 keeps the whole set in `subCategoryIds`). */
+  subCategoryId?: string;
+  dietaryMode?: string;
   stateCode?: string;
   districtCode?: string;
   pinAddress?: string;
@@ -101,6 +109,17 @@ export interface SellerDraftDetails {
   bankAccount?: string;
   bankIfsc?: string;
   photos?: { shop?: string; licence?: string; passbook?: string };
+}
+
+/** One `sellers.drafts` row as `GET /seller-drafts/me` returns it (the caller's own autosave). */
+export interface SellerDraftRecord {
+  userId: string;
+  ownerName: string;
+  contactPhone: string;
+  shopName: string;
+  step: number;
+  details?: SellerDraftDetails;
+  updatedAt: string;
 }
 
 /** Token pair issued by the gateway-native portal auth endpoints. */
@@ -785,6 +804,13 @@ export interface SellerApplicationVendorInput {
   categoryId?: string;
   /** Finer taxonomy row under `categoryId`; must be an active child of it in the same app. */
   subCategoryId?: string;
+  /**
+   * 0211: every leaf the shop sells under, all children of `categoryId`. The gateway keeps
+   * `subCategoryId` as the first element, so older reads keep their single binding.
+   */
+  subCategoryIds?: string[];
+  /** 0211: a FOOD shop's diet (VEG / NON_VEG / BOTH); other verticals stay BOTH. */
+  dietaryMode?: string;
   /** Server-owned split percentage; admin may edit per vendor before approval. */
   platformFeePct: number;
   fssaiNumber?: string;
@@ -871,6 +897,9 @@ export interface SellerApplicationVendor {
   platformFeePct: number;
   sellerCategoryId?: string;
   sellerSubCategoryId?: string;
+  /** 0211: every leaf the shop is bound to, with its Food diet. */
+  sellerSubCategoryIds?: string[];
+  dietaryMode?: string;
   /** Names resolved server-side from the taxonomy, so the app never re-reads the tree. */
   sellerCategoryName?: string;
   sellerSubCategoryName?: string;
@@ -2490,6 +2519,17 @@ export class GatewayClient {
   async clearSellerDraft(): Promise<void> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     await this.http<null>('/seller-drafts/me', { method: 'DELETE' });
+  }
+
+  /**
+   * The caller's own server-side draft, so a merchant restoring on another device (or after a
+   * reinstall) continues the application instead of starting over. `null` means this account has no
+   * saved draft (the gateway answers 204) — the device copy, if any, is the only one.
+   */
+  async getSellerDraft(): Promise<SellerDraftRecord | null> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    const row = await this.http<SellerDraftRecord | undefined>('/seller-drafts/me');
+    return row ?? null;
   }
 
   /**

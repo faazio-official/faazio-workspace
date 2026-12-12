@@ -47,7 +47,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
        show_seller_name, show_address,
-       coalesce(manual_closed, false), rush_until, approval_status::text
+       coalesce(manual_closed, false), rush_until, approval_status::text,
+       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
   from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
@@ -61,7 +62,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
        show_seller_name, show_address,
-       coalesce(manual_closed, false), rush_until, approval_status::text
+       coalesce(manual_closed, false), rush_until, approval_status::text,
+       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
   from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
@@ -212,7 +214,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
 		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
 		       show_seller_name, show_address,
-		       coalesce(manual_closed, false), rush_until, approval_status::text
+		       coalesce(manual_closed, false), rush_until, approval_status::text,
+		       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
 		from directory.stores
 		where is_live
 		  and approval_status = 'ACTIVE'
@@ -721,6 +724,7 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&s.OpenTime, &s.CloseTime, &s.FSSAINumber, &s.DrugLicenseNumber,
 			&showSellerName, &showAddress,
 			&manualClosed, &rushUntil, &approvalStatus,
+			&s.SellerSubCategoryIDs, &s.DietaryMode,
 		); err != nil {
 			return nil, err
 		}
@@ -812,6 +816,11 @@ type SellerStore struct {
 	SellerSubCategoryID   string `json:"sellerSubCategoryId,omitempty"`
 	SellerCategoryName    string `json:"sellerCategoryName,omitempty"`
 	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
+	// 0211: every leaf the shop registered under, with seller_subcategory_id kept as the first
+	// element so the catalogue binding and the older console reads are unchanged. DietaryMode is the
+	// Food shop's own diet (VEG / NON_VEG / BOTH) — BOTH for every other vertical.
+	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
+	DietaryMode          string   `json:"dietaryMode,omitempty"`
 	// ApprovalStatus is the per-shop review verdict (0192): a shop added by an approved seller waits
 	// as PENDING_REVIEW while that seller's live shops keep selling.
 	ApprovalStatus   string `json:"approvalStatus,omitempty"`
@@ -928,6 +937,7 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 			&s.ShowSellerName, &s.ShowAddress,
 			&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
+			&s.SellerSubCategoryIDs, &s.DietaryMode,
 			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName, &s.ApprovalStatus); err != nil {
 			return nil, err
 		}
@@ -1150,7 +1160,8 @@ const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''),
 	coalesce(s.open_time,'09:00'), coalesce(s.close_time,'21:00'),
 	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
 	s.show_seller_name, s.show_address,
-	s.manual_closed, coalesce(s.manual_close_reason,''), s.rush_until`
+	s.manual_closed, coalesce(s.manual_close_reason,''), s.rush_until,
+	coalesce(s.seller_subcategory_ids,'{}'::text[]), coalesce(s.dietary_mode,'BOTH')`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
 	var (
@@ -1166,7 +1177,8 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.OpenTime, &s.CloseTime,
 		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 		&s.ShowSellerName, &s.ShowAddress,
-		&s.ManualClosed, &s.ManualCloseReason, &rushUntil); err != nil {
+		&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
+		&s.SellerSubCategoryIDs, &s.DietaryMode); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
@@ -1198,6 +1210,13 @@ type VendorInput struct {
 	// PlatformFeePct 0 means "keep existing" on update; on create 0 falls back to the default.
 	PlatformFeePct   int
 	SellerCategoryID string
+	// 0211: every taxonomy leaf the merchant picked under SellerCategoryID. A nil slice keeps the
+	// stored set on update; a non-empty set becomes the whole binding, and the gateway/DB guard
+	// keeps seller_subcategory_id synced to its first element so older reads keep working.
+	SellerSubCategoryIDs []string
+	// DietaryMode is the FOOD shop's diet (VEG / NON_VEG / BOTH). Empty keeps the stored value and
+	// a new store starts at BOTH; every other vertical stays BOTH.
+	DietaryMode       string
 	FSSAINumber      string
 	FSSAICertKey     string
 	FSSAICertAssetID string
@@ -1265,19 +1284,20 @@ func (r *Repo) CreateStore(ctx context.Context, sellerID, stateCode string, in V
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id, is_veg, is_live,
 		   name_ta, desc_text_ta, open_time, close_time,
 		  instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-		  show_seller_name, show_address)
+		  show_seller_name, show_address, seller_subcategory_ids, dietary_mode)
 		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''),
 		        coalesce($22,'09:00') || ' – ' || coalesce($23,'21:00'),
 		        $8, $9, $10, nullif($11,''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 		        coalesce($22,'09:00'), coalesce($23,'21:00'),
 		        coalesce($24, true), coalesce($25, false), coalesce($26, 60), coalesce($27, '{}'::text[]),
-		        true, true)
+		        true, true, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))
 		returning `+sellerStoreColumns,
 		"store-"+storeID(), in.App, in.Name, sellerID, stateCode, in.Address, in.Phone,
 		in.Latitude, in.Longitude, fee, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey,
 		in.FSSAICertAssetID, in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID,
 		veg, live, in.NameTA, in.DescTA, in.OpenTime, in.CloseTime,
-		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots))
+		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots,
+		in.SellerSubCategoryIDs, in.DietaryMode))
 }
 
 // UpdateStore edits a vendor, scoped to the caller's seller_id or district (strict) exactly like
@@ -1315,6 +1335,8 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		  schedule_slots = coalesce($26, s.schedule_slots),
 		  show_seller_name = coalesce($27, s.show_seller_name),
 		  show_address = coalesce($28, s.show_address),
+		  seller_subcategory_ids = coalesce($29, s.seller_subcategory_ids),
+		  dietary_mode = coalesce(nullif($30,''), s.dietary_mode),
 		  updated_at = now()
 		 where s.id = $1 and (
 		       ($2 <> '' and s.seller_id = $2) or
@@ -1328,7 +1350,7 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID, in.IsLive, district,
 		in.NameTA, in.DescTA, in.IsVeg, in.CloseTime,
 		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots,
-		in.ShowSellerName, in.ShowAddress))
+		in.ShowSellerName, in.ShowAddress, in.SellerSubCategoryIDs, in.DietaryMode))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -1354,6 +1376,24 @@ func (r *Repo) SetCustomerVisibility(ctx context.Context, id string, showSellerN
 		return SellerStore{}, false, err
 	}
 	return s, true, nil
+}
+
+// ValidVendorSubCategories reports whether every id is an active taxonomy category that is a direct
+// child of rootID (0211). A shop may bind several leaves, but they all belong to the one root it
+// registered under — the same rule migration 0192's guard enforces in the database.
+func (r *Repo) ValidVendorSubCategories(ctx context.Context, rootID string, ids []string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("directory: database not configured")
+	}
+	if len(ids) == 0 {
+		return true, nil
+	}
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		select count(*) = cardinality($2::text[])
+		  from taxonomy.categories
+		 where id = any($2::text[]) and parent_id = $1 and is_active`, rootID, ids).Scan(&ok)
+	return ok, err
 }
 
 // ValidVendorCategory reports whether id is an active taxonomy category for the vendor's app.

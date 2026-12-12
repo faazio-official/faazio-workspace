@@ -3040,6 +3040,10 @@ export interface SellerStoreSummary {
   sellerCategoryName?: string;
   sellerSubCategoryId?: string;
   sellerSubCategoryName?: string;
+  /** 0211: every leaf the shop is bound to (`sellerSubCategoryId` stays the first one). */
+  sellerSubCategoryIds?: string[];
+  /** 0211: the Food shop's declared diet (VEG / NON_VEG / BOTH); other verticals are BOTH. */
+  dietaryMode?: string;
   /** Per-shop review verdict (0192): a shop added by an approved seller waits as PENDING_REVIEW. */
   approvalStatus?: SellerStatus;
   /** Per-shop licences: FOOD FSSAI (0069) and PHARMA drug licence (0076). */
@@ -3094,6 +3098,9 @@ interface RawSellerStore {
   sellerCategoryName?: string;
   sellerSubCategoryId?: string;
   sellerSubCategoryName?: string;
+  /** 0211: every leaf the shop is bound to, and its Food diet (VEG / NON_VEG / BOTH). */
+  sellerSubCategoryIds?: string[];
+  dietaryMode?: string;
   approvalStatus?: SellerStatus;
   fssaiNumber?: string;
   fssaiCertKey?: string;
@@ -3162,6 +3169,10 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
     ...(raw.sellerCategoryName ? { sellerCategoryName: raw.sellerCategoryName } : {}),
     ...(raw.sellerSubCategoryId ? { sellerSubCategoryId: raw.sellerSubCategoryId } : {}),
     ...(raw.sellerSubCategoryName ? { sellerSubCategoryName: raw.sellerSubCategoryName } : {}),
+    ...(raw.sellerSubCategoryIds && raw.sellerSubCategoryIds.length > 0
+      ? { sellerSubCategoryIds: raw.sellerSubCategoryIds }
+      : {}),
+    ...(raw.dietaryMode ? { dietaryMode: raw.dietaryMode } : {}),
     ...(raw.approvalStatus ? { approvalStatus: raw.approvalStatus } : {}),
     ...(raw.fssaiNumber ? { fssaiNumber: raw.fssaiNumber } : {}),
     ...(raw.fssaiCertKey ? { fssaiCertKey: raw.fssaiCertKey } : {}),
@@ -3461,6 +3472,8 @@ export async function updateSellerStore(
     scheduleSlots?: string[];
     isLive?: boolean;
     isVeg?: boolean;
+    /** 0211: the Food shop's declared diet; other verticals keep BOTH. */
+    dietaryMode?: string;
     fssaiNumber?: string;
     fssaiFileKey?: string;
     fssaiAssetId?: string;

@@ -264,6 +264,10 @@ export interface SellerVendorRecord {
   platformFeePct: number;
   sellerCategoryId?: string | undefined;
   sellerSubCategoryId?: string | undefined;
+  /** 0211: every leaf the shop is bound to (`sellerSubCategoryId` is still the first one). */
+  sellerSubCategoryIds?: string[] | undefined;
+  /** 0211: a Food shop's declared diet; every other vertical is BOTH. */
+  dietaryMode?: string | undefined;
   /** Names resolved from taxonomy.categories on the gateway read (never re-derived client-side). */
   sellerCategoryName?: string | undefined;
   sellerSubCategoryName?: string | undefined;
@@ -1108,6 +1112,10 @@ export interface SellerDraftDetails {
   category?: string | undefined;
   categoryLabel?: string | undefined;
   categoryPath?: string | undefined;
+  /** 0211: every leaf the merchant picked, with the labels they saw, plus the Food diet. */
+  subCategoryIds?: string[] | undefined;
+  subCategoryLabels?: string[] | undefined;
+  dietaryMode?: string | undefined;
   stateCode?: string | undefined;
   districtCode?: string | undefined;
   pinAddress?: string | undefined;

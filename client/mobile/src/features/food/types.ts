@@ -20,6 +20,11 @@ export interface FoodRestaurant {
   isFavourite: boolean;
   /** Zomato-style venue diet classification for the Veg / Non-Veg filter. */
   dietType: 'veg' | 'nonveg' | 'both';
+  /**
+   * 0211: the diet the shop itself declared (VEG / NON_VEG / BOTH). `dietType` is the filter
+   * vocabulary derived from it; this keeps the shop's own words for the card's badge.
+   */
+  dietaryMode?: 'VEG' | 'NON_VEG' | 'BOTH';
   /** Advance-order availability (0142). */
   instantDelivery?: boolean;
   acceptsScheduledOrders?: boolean;

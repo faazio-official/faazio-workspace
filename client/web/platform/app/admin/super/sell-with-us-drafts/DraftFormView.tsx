@@ -42,6 +42,19 @@ function stepLabel(step: number): string {
   return "Reached step 2 of 2 — licence & payout";
 }
 
+/** The Food diet the merchant picked (0211), as the same words the app showed them. */
+const DIET_LABELS: Record<string, string> = {
+  VEG: "Pure Veg",
+  NON_VEG: "Non-Veg",
+  BOTH: "Veg & Non-Veg",
+};
+
+/** The sub-categories a draft carries: the labels it mirrored, else the ids it stored (0211). */
+function subCategoryPills(d: SellerDraftDetails): string[] {
+  if (d.subCategoryLabels && d.subCategoryLabels.length > 0) return d.subCategoryLabels;
+  return d.subCategoryIds ?? [];
+}
+
 function savedLabel(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "Last saved —";
@@ -141,6 +154,7 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
   const photos = d.photos ?? {};
   const pct = Math.round((answered / total) * 100);
   const categoryName = d.categoryLabel || d.category || "";
+  const pills = subCategoryPills(d);
   const pin =
     d.pinned && typeof d.latitude === "number" && typeof d.longitude === "number"
       ? `${d.latitude.toFixed(5)}, ${d.longitude.toFixed(5)}`
@@ -195,6 +209,29 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
             label="Category"
             value={[categoryName, d.categoryPath].filter(Boolean).join(" · ")}
           />
+          {pills.length > 0 ? (
+            <div className="sm:col-span-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.09em] text-statement-muted">
+                Sub-categories
+              </dt>
+              <dd className="mt-1 flex flex-wrap gap-1.5">
+                {pills.map((label) => (
+                  <span
+                    key={label}
+                    className="rounded-full border border-statement-rule px-2 py-0.5 text-[12px] text-statement-foreground"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ) : null}
+          {d.dietaryMode ? (
+            <Field
+              label="Diet"
+              value={DIET_LABELS[d.dietaryMode] ?? d.dietaryMode}
+            />
+          ) : null}
           <Field label="Shop address" value={d.shopAddress} wide />
         </dl>
 

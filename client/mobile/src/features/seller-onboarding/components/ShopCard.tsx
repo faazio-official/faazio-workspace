@@ -8,6 +8,7 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { neutral, parentRamp, semantic, semanticTint } from '@/theme/brandTokens';
 import type { AppBrand } from '@data/types';
 import type { Category } from '@/services/api/GatewayClient';
+import type { ShopDiet } from '../sellerDraft';
 import { DocumentRow, TextInputField } from './FormControls';
 
 /** One shop (vendor) the account applies to carry. */
@@ -23,6 +24,10 @@ export interface VendorDraft {
   categoryId: string | null;
   /** Finer taxonomy row under `categoryId`; cleared whenever the category changes. */
   subCategoryId: string | null;
+  /** 0211: every leaf picked under `categoryId`; `subCategoryId` mirrors the first one. */
+  subCategoryIds: string[];
+  /** 0211: a FOOD shop's diet; every other vertical keeps BOTH. */
+  dietaryMode: ShopDiet;
   /** The app's whole category tree (top-level rows plus their children), from one gateway read. */
   categories: Category[];
   categoriesLoading: boolean;
@@ -56,6 +61,8 @@ export function newVendorDraft(app: AppBrand = 'MART'): VendorDraft {
     platformFee: '10',
     categoryId: null,
     subCategoryId: null,
+    subCategoryIds: [],
+    dietaryMode: 'BOTH',
     categories: [],
     categoriesLoading: false,
     fssaiNumber: '',

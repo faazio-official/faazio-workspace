@@ -72,9 +72,18 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onPress }: Res
         </View>
 
         <View style={styles.details}>
-          <AppText style={styles.name} numberOfLines={1}>
-            {restaurantName}
-          </AppText>
+          <View style={styles.nameRow}>
+            <AppText style={styles.name} numberOfLines={1}>
+              {restaurantName}
+            </AppText>
+            {/* 0211: the shop declared a pure-vegetarian kitchen — say so on the card itself, the
+                same words the seller picked under Stores. */}
+            {restaurant.dietaryMode === 'VEG' ? (
+              <View style={styles.dietBadge}>
+                <AppText style={styles.dietBadgeText}>Pure Veg</AppText>
+              </View>
+            ) : null}
+          </View>
           <AppText style={styles.cuisine} numberOfLines={1}>
             {restaurant.cuisine}
           </AppText>
@@ -117,6 +126,15 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onPress }: Res
 export default RestaurantCard;
 
 const styles = StyleSheet.create({
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: hs(6) },
+  dietBadge: {
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(1),
+    borderRadius: ms(4),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#15803D',
+  },
+  dietBadgeText: { fontSize: ms(9), fontWeight: '700', color: '#15803D' },
   wrap: {
     marginBottom: vs(12),
     borderRadius: ms(14),

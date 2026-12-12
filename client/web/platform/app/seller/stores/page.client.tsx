@@ -31,6 +31,13 @@ type VendorDraft = {
   closeTime: string;
 };
 
+/** 0211: the three diets a Food shop declares, in the order the customer app shows them. */
+const DIETS: { value: string; label: string }[] = [
+  { value: "VEG", label: "Pure Veg" },
+  { value: "NON_VEG", label: "Non-Veg" },
+  { value: "BOTH", label: "Veg & Non-Veg" },
+];
+
 function draftFor(store: {
   openTime?: string | undefined;
   closeTime?: string | undefined;
@@ -102,6 +109,8 @@ function SellerStores() {
       descTa?: string;
       isLive?: boolean;
       isVeg?: boolean;
+      /** 0211: the Food shop's declared diet. Saves with isVeg so both reads agree. */
+      dietaryMode?: string;
       fssaiNumber?: string;
       fssaiFileKey?: string;
       fssaiAssetId?: string;
@@ -257,6 +266,14 @@ function SellerStores() {
                       {store.address || "Address not set"}
                       {store.sector === "FOOD" ? ` · ${store.platformFeePct}% platform fee` : ""}
                     </p>
+                    {store.sellerSubCategoryName || (store.sellerSubCategoryIds?.length ?? 0) > 0 ? (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        Sub-category: {store.sellerSubCategoryName || "—"}
+                        {(store.sellerSubCategoryIds?.length ?? 0) > 1
+                          ? ` · sells under ${store.sellerSubCategoryIds?.length} sub-categories`
+                          : ""}
+                      </p>
+                    ) : null}
                     {store.latitude === undefined || store.longitude === undefined ? (
                       <p className="mt-1 text-[11px] font-semibold text-destructive">
                         No location pin — this shop cannot be auto-assigned a rider and quotes the
@@ -305,13 +322,41 @@ function SellerStores() {
                     </p>
                   </div>
                   {store.sector === "FOOD" ? (
-                    <div className="flex items-center justify-between border-b border-border py-3">
-                      <span className="text-sm font-medium">Pure vegetarian</span>
-                      <Toggle
-                        label="Pure vegetarian"
-                        checked={store.isVeg}
-                        onChange={(v) => void save(store.storeId, { isVeg: v })}
-                      />
+                    <div className="border-b border-border py-3">
+                      <p className="text-sm font-medium">Dietary mode</p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Customers see this on the restaurant card and can filter Food by it. Changing it
+                        here publishes nothing else about the shop.
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {DIETS.map((diet) => {
+                          const current = store.dietaryMode ?? (store.isVeg ? "VEG" : "BOTH");
+                          const on = current === diet.value;
+                          return (
+                            <button
+                              key={diet.value}
+                              type="button"
+                              aria-pressed={on}
+                              disabled={saving[store.storeId] === true}
+                              onClick={() =>
+                                void save(store.storeId, {
+                                  dietaryMode: diet.value,
+                                  // Keep the older `is_veg` flag in step: Pure Veg is the only
+                                  // diet that means "vegetarian only" on the older reads.
+                                  isVeg: diet.value === "VEG",
+                                })
+                              }
+                              className={`rounded-full border px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
+                                on
+                                  ? "border-foreground bg-foreground text-background"
+                                  : "border-border text-muted-foreground"
+                              }`}
+                            >
+                              {diet.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   ) : null}
                   <div className="pt-2">

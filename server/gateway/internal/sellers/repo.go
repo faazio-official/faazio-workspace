@@ -117,6 +117,10 @@ type Seller struct {
 	// and sub-category a seller is registered under without opening the detail page.
 	VendorCategoryName    string `json:"vendorCategoryName,omitempty"`
 	VendorSubCategoryName string `json:"vendorSubCategoryName,omitempty"`
+	// 0211: the first shop's whole leaf set + Food diet, alongside the single sub-category name
+	// above (kept for the admin list's one-line summary).
+	VendorSubCategoryIDs []string `json:"vendorSubCategoryIds,omitempty"`
+	VendorDietaryMode    string   `json:"vendorDietaryMode,omitempty"`
 	// LoginState is the portal-login provisioning verdict (0209): PENDING_APPROVAL until an approval
 	// runs the provisioner, then PROVISIONED, or SKIPPED/FAILED with LoginBlockReason saying why.
 	// It is what tells the credentials board that this seller still has no login to sign in with.
@@ -152,6 +156,12 @@ type VendorSeed struct {
 	PlatformFeePct         int
 	SellerCategoryID       string
 	SellerSubCategoryID    string
+	// 0211: every leaf the merchant picked under SellerCategoryID. When it is non-empty the first
+	// element is written to seller_subcategory_id as well (the catalogue binding older reads use).
+	SellerSubCategoryIDs []string
+	// DietaryMode is a FOOD shop's diet (VEG / NON_VEG / BOTH). Empty writes BOTH; other verticals
+	// stay BOTH.
+	DietaryMode            string
 	FSSAINumber            string
 	FSSAICertKey           string
 	FSSAICertAssetID       string
@@ -244,6 +254,10 @@ type Vendor struct {
 	SellerSubCategoryID    string `json:"sellerSubCategoryId,omitempty"`
 	SellerCategoryName     string `json:"sellerCategoryName,omitempty"`
 	SellerSubCategoryName  string `json:"sellerSubCategoryName,omitempty"`
+	// 0211: every leaf the shop registered under (seller_subcategory_id is still the first one) and
+	// its Food diet (VEG / NON_VEG / BOTH).
+	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
+	DietaryMode          string   `json:"dietaryMode,omitempty"`
 	FSSAINumber            string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey           string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID       string `json:"fssaiCertAssetId,omitempty"`
@@ -356,6 +370,24 @@ func (r *Repo) ValidSubCategoryID(ctx context.Context, app, id, parentID string)
 		               where id = $1 and app::text = $2 and is_active and parent_id = $3)`,
 		id, app, parentID).Scan(&exists)
 	return exists, err
+}
+
+// ValidSubCategoryIDs reports whether every id is an active child of parentID in the app's pool
+// (0211). A shop may register under several leaves of one root, but never across roots.
+func (r *Repo) ValidSubCategoryIDs(ctx context.Context, app, parentID string, ids []string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	if len(ids) == 0 {
+		return true, nil
+	}
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		select count(*) = cardinality($3::text[])
+		  from taxonomy.categories
+		 where id = any($3::text[]) and app::text = $1 and is_active and parent_id = $2`,
+		app, parentID, ids).Scan(&ok)
+	return ok, err
 }
 
 // ValidStateCode reports whether code is an active ISO 3166-2:IN state/UT (admins.states, 0073).
@@ -487,7 +519,8 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 	coalesce(v.show_seller_name, true), coalesce(v.show_address, true),
 	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 	           order by st.created_at limit 1), s.owner_name),
-	coalesce(vcat.name, ''), coalesce(vsub.name, '')`
+	coalesce(vcat.name, ''), coalesce(vsub.name, ''),
+	coalesce(vst.seller_subcategory_ids, '{}'::text[]), coalesce(vst.dietary_mode, 'BOTH')`
 
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
 // and the admin detail so every seller read exposes vendorCount/vendorApps consistently. The base
@@ -854,7 +887,8 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.state_code,''), coalesce(s.district_code,''),
 		       coalesce(st.address,''), coalesce(st.phone,''), coalesce(st.hours,''),
 		       st.latitude, st.longitude,
-		       coalesce(st.photo_keys,'{}'), coalesce(st.photo_asset_ids,'{}')
+		       coalesce(st.photo_keys,'{}'), coalesce(st.photo_asset_ids,'{}'),
+		       coalesce(st.seller_subcategory_ids,'{}'), coalesce(st.dietary_mode,'BOTH')
 		  from directory.stores st
 		  join sellers.sellers s on s.seller_id = st.seller_id
 		  left join taxonomy.categories c1 on c1.id = st.seller_category_id
@@ -873,7 +907,8 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 			&v.FSSAINumber, &v.FSSAICertKey, &v.FSSAICertAssetID,
 			&v.DrugLicenseNumber, &v.DrugLicenseCertKey, &v.DrugLicenseCertAssetID,
 			&v.StateCode, &v.DistrictCode, &v.Address, &v.Phone, &v.Hours,
-			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs); err != nil {
+			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs,
+			&v.SellerSubCategoryIDs, &v.DietaryMode); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -1150,16 +1185,16 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 			   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-			   photo_keys, photo_asset_ids)
+			   photo_keys, photo_asset_ids, seller_subcategory_ids, dietary_mode)
 			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10,
 			        $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false,
-			        $26, $27)`,
+			        $26, $27, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 			defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-			photoKeys, photoIDs); err != nil {
+			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode); err != nil {
 			return Seller{}, err
 		}
 	}
@@ -1169,6 +1204,15 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	// is a valid response, so we keep it rather than rolling back a successful submission.
 	if enriched, rerr := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, created.SellerID)); rerr == nil {
 		created = enriched
+	}
+	// The submitted application replaces the merchant's mirrored draft (0163). Dropping the row inside
+	// this transaction means a successful submit can never leave a half-filled draft on the superadmin
+	// board, even when the client's own best-effort DELETE /seller-drafts/me never arrives. A public
+	// landing-page submit has no account to match, so there is no row to clear.
+	if userID != "" {
+		if _, derr := tx.Exec(ctx, `delete from sellers.drafts where user_id = $1`, userID); derr != nil {
+			return Seller{}, derr
+		}
 	}
 	stage = "commit"
 	if err := tx.Commit(ctx); err != nil {
@@ -1234,14 +1278,14 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 		   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-		   photo_keys, photo_asset_ids, approval_status)
-		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status)`,
+		   photo_keys, photo_asset_ids, approval_status, seller_subcategory_ids, dietary_mode)
+		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))`,
 		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 		defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-		photoKeys, photoIDs); err != nil {
+		photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode); err != nil {
 		return Seller{}, err
 	}
 
@@ -1460,6 +1504,9 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 		update directory.stores set
 		       seller_category_id = coalesce($3, seller_category_id),
 		       seller_subcategory_id = case when $3 is not null then $4 else seller_subcategory_id end,
+		       -- 0211: the console still adjusts one leaf, so the set follows it instead of going stale.
+		       seller_subcategory_ids = case when $3 is not null and $4 is not null
+		                                     then array[$4::text] else seller_subcategory_ids end,
 		       approval_status = coalesce(nullif($5,'')::seller_status, approval_status),
 		       is_live = case when nullif($5,'') = 'ACTIVE' then true
 		                      when nullif($5,'') is not null then false
@@ -2220,7 +2267,8 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	dest := append(sc.dest(), &sc.s.VendorCount)
 	var apps []string
 	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName,
-		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName)
+		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName,
+		&sc.s.VendorSubCategoryIDs, &sc.s.VendorDietaryMode)
 	if err := row.Scan(dest...); err != nil {
 		return Seller{}, err
 	}

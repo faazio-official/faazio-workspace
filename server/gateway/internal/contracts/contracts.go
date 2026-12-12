@@ -285,6 +285,12 @@ type Store struct {
 	DescTA   string `json:"descTa,omitempty"`
 	OfferTag string `json:"offerTag,omitempty"`
 	IsVeg    *bool  `json:"isVeg,omitempty"`
+	// A shop may register under several leaves of one root (0211). SellerSubCategoryIDs is the whole
+	// set the merchant picked at "Sell with us"; the customer app uses it to show every leaf a shop
+	// sells under. DietaryMode (VEG / NON_VEG / BOTH) is the Food shop's own diet statement, which
+	// the app badges the restaurant with and filters by; every other vertical keeps BOTH.
+	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
+	DietaryMode          string   `json:"dietaryMode,omitempty"`
 	Address  string `json:"address,omitempty"` // PII — auth-scoped only
 	Phone    string `json:"phone,omitempty"`   // PII
 	Hours    string `json:"hours,omitempty"`

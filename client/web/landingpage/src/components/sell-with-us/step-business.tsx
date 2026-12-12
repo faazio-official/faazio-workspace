@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
-import { HiOutlineArrowPath } from "react-icons/hi2";
+import { useEffect, useMemo, useState } from "react";
+import { HiOutlineArrowPath, HiOutlineChevronDown, HiOutlineXMark } from "react-icons/hi2";
 import { MapLocationPicker, type PickedLocation } from "./map-location-picker";
 import { ShopPhotosField } from "./shop-photos-field";
 import { fetchCategories, type Category } from "@/lib/gateway-client";
 import {
+  DIET_OPTIONS,
+  shopLeaves,
   validateBusiness,
+  withShopLeaves,
   type BusinessDraft,
   type ShopApp,
+  type ShopDiet,
   type VendorDraft,
 } from "@/lib/seller-registration";
 import type { ShopArea } from "@/lib/seller-geo";
@@ -115,6 +119,33 @@ export function StepBusiness({
     onNext();
   }
 
+  // 0211: a shop may sell under several leaves of the one root it registered for. The picker keeps
+  // its own open/query state; the picked ids live on the draft (`subCategoryIds`), with
+  // `subCategoryId` mirroring the first one so the gateway's single-field read still holds.
+  const [leafOpen, setLeafOpen] = useState(false);
+  const [leafQuery, setLeafQuery] = useState("");
+  const pickedLeaves = shopLeaves(vendor);
+  const leafRows = useMemo(() => {
+    const query = leafQuery.trim().toLowerCase();
+    const rows = subCategories.rows;
+    return query ? rows.filter((row) => row.name.toLowerCase().includes(query)) : rows;
+  }, [subCategories.rows, leafQuery]);
+  const allPicked = subCategories.rows.length > 0 && pickedLeaves.length === subCategories.rows.length;
+  const rootName = categories.rows.find((row) => row.id === vendor.categoryId)?.name ?? "category";
+
+  function toggleLeaf(id: string, on: boolean) {
+    const next = on
+      ? [...pickedLeaves, id]
+      : pickedLeaves.filter((leaf) => leaf !== id);
+    onVendorChange(withShopLeaves({ subCategoryIds: next }));
+    setError("");
+  }
+
+  function toggleAll(on: boolean) {
+    onVendorChange(withShopLeaves({ subCategoryIds: on ? subCategories.rows.map((row) => row.id) : [] }));
+    setError("");
+  }
+
   function applyLocation(place: PickedLocation) {
     if (place.latitude == null || place.longitude == null || !place.address.trim()) return;
     onVendorChange({
@@ -132,6 +163,7 @@ export function StepBusiness({
       app,
       categoryId: "",
       subCategoryId: "",
+      subCategoryIds: [],
       licenceNumber: "",
       licenceDocument: null,
     });
@@ -395,7 +427,11 @@ export function StepBusiness({
               value={vendor.categoryId}
               disabled={categories.rows.length === 0}
               onChange={(event) => {
-                onVendorChange({ categoryId: event.target.value, subCategoryId: "" });
+                onVendorChange({
+                  categoryId: event.target.value,
+                  subCategoryId: "",
+                  subCategoryIds: [],
+                });
                 setError("");
               }}
             >
@@ -427,23 +463,91 @@ export function StepBusiness({
           </div>
 
           <div className="field">
-            <label htmlFor="sell-shop-subcategory">Sub-category</label>
-            <select
+            <span className="sell-location-label" id="sell-shop-subcategory-label">
+              Sub-category
+            </span>
+            <button
+              type="button"
               id="sell-shop-subcategory"
-              value={vendor.subCategoryId}
+              className="sell-leaf-trigger"
+              aria-labelledby="sell-shop-subcategory-label"
+              aria-expanded={leafOpen}
               disabled={!vendor.categoryId || subCategories.rows.length === 0}
-              onChange={(event) => {
-                onVendorChange({ subCategoryId: event.target.value });
+              onClick={() => {
+                setLeafOpen((open) => !open);
                 setError("");
               }}
             >
-              <option value="">{subCategoryPlaceholder}</option>
-              {subCategories.rows.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
+              <span className={pickedLeaves.length === 0 ? "sell-leaf-placeholder" : undefined}>
+                {pickedLeaves.length === 0
+                  ? subCategoryPlaceholder
+                  : `${pickedLeaves.length} selected`}
+              </span>
+              <HiOutlineChevronDown aria-hidden="true" />
+            </button>
+
+            {pickedLeaves.length > 0 ? (
+              <ul className="sell-leaf-chips" aria-label="Selected sub-categories">
+                {pickedLeaves.map((id) => {
+                  const label = subCategories.rows.find((row) => row.id === id)?.name ?? id;
+                  return (
+                    <li key={id}>
+                      <span className="sell-leaf-chip">
+                        {label}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${label}`}
+                          onClick={() => toggleLeaf(id, false)}
+                        >
+                          <HiOutlineXMark aria-hidden="true" />
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+
+            {leafOpen ? (
+              <div className="sell-leaf-menu">
+                <input
+                  type="search"
+                  className="sell-leaf-search"
+                  placeholder={`Search ${rootName} sub-categories`}
+                  value={leafQuery}
+                  onChange={(event) => setLeafQuery(event.target.value)}
+                />
+                <label className="sell-check sell-leaf-all">
+                  <input
+                    type="checkbox"
+                    checked={allPicked}
+                    onChange={(event) => toggleAll(event.target.checked)}
+                  />
+                  <span>All {rootName}</span>
+                </label>
+                <ul className="sell-leaf-list">
+                  {leafRows.map((row) => (
+                    <li key={row.id}>
+                      <label className="sell-check">
+                        <input
+                          type="checkbox"
+                          checked={pickedLeaves.includes(row.id)}
+                          onChange={(event) => toggleLeaf(row.id, event.target.checked)}
+                        />
+                        <span>{row.name}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                {leafRows.length === 0 ? (
+                  <p className="field-hint">No sub-category matches “{leafQuery.trim()}”.</p>
+                ) : null}
+                <p className="field-hint">
+                  Pick every sub-category this shop sells — or “All {rootName}” to cover the whole
+                  category.
+                </p>
+              </div>
+            ) : null}
             {subCategories.status === "error" ? (
               <div className="field-retry-row">
                 <span className="field-error" role="alert">
@@ -461,6 +565,36 @@ export function StepBusiness({
             ) : null}
           </div>
         </div>
+
+        {vendor.app === "FOOD" ? (
+          <div className="field">
+            <span className="sell-location-label" id="sell-diet-label">
+              What does the restaurant serve?
+            </span>
+            <div className="sell-chips" role="radiogroup" aria-labelledby="sell-diet-label">
+              {DIET_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={vendor.dietaryMode === option.value}
+                  className="sell-chip"
+                  data-on={vendor.dietaryMode === option.value ? "" : undefined}
+                  onClick={() => {
+                    onVendorChange({ dietaryMode: option.value as ShopDiet });
+                    setError("");
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <span className="field-hint">
+              Customers see this on the restaurant card and can filter Food by it. Pick “Veg &amp; Non-Veg”
+              if the kitchen serves both.
+            </span>
+          </div>
+        ) : null}
 
         <ShopPhotosField
           photos={vendor.photos}
