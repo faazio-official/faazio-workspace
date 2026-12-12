@@ -107,16 +107,16 @@ func TestSellerRoleGating(t *testing.T) {
 		t.Fatalf("seller status change status = %d, want 403", rec.Code)
 	}
 
-	// A state admin in the seller's state can activate.
+	// A district admin in the seller's district can activate.
 	admin := do(t, h, http.MethodPatch, "/sellers/"+created.SellerID+"/status", `{"status":"ACTIVE"}`,
-		map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"})
+		map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"})
 	if admin.Code != http.StatusOK {
 		t.Fatalf("admin status change status = %d body=%s", admin.Code, admin.Body.String())
 	}
 
-	// A state admin from another state cannot see the seller.
+	// A district admin from another district cannot see the seller.
 	other := do(t, h, http.MethodGet, "/sellers/"+created.SellerID, "",
-		map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "MH"})
+		map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TCO", "X-Dev-State": "TN"})
 	if other.Code != http.StatusNotFound {
 		t.Fatalf("out-of-state read status = %d, want 404", other.Code)
 	}
@@ -299,11 +299,11 @@ func TestRejectResubmit(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := handlerRouter(t, pool)
 	s := createTestSeller(t, pool, h, "Reject Test")
-	adminH := map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"}
+	adminH := map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"}
 
 	// A short/no reason is rejected.
 	short := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/reject", `{"reason":"no"}`,
-		map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"})
+		map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"})
 	if short.Code != http.StatusBadRequest {
 		t.Fatalf("short reason status = %d, want 400", short.Code)
 	}
@@ -329,9 +329,9 @@ func TestRejectResubmit(t *testing.T) {
 		t.Fatalf("rejection history length = %d, want 1", len(hist))
 	}
 
-	// A state admin from another state cannot moderate this seller.
+	// A district admin from another district cannot moderate this seller.
 	illegal := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/reject",
-		`{"reason":"outside scope"}`, map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "MH"})
+		`{"reason":"outside scope"}`, map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TCO", "X-Dev-State": "TN"})
 	if illegal.Code != http.StatusNotFound {
 		t.Fatalf("out-of-state reject status = %d, want 404", illegal.Code)
 	}
@@ -378,7 +378,7 @@ func TestVerifyDoc(t *testing.T) {
 	s := createTestSeller(t, pool, h, "Verify Doc Test")
 
 	verified := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/verify-doc/PASSBOOK", `{}`,
-		map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"})
+		map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"})
 	if verified.Code != http.StatusOK {
 		t.Fatalf("verify-doc status = %d body=%s", verified.Code, verified.Body.String())
 	}
@@ -403,7 +403,7 @@ func TestVerifyDoc(t *testing.T) {
 
 	// An invalid docType is 400.
 	bad := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/verify-doc/DRIVING_LICENCE", `{}`,
-		map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"})
+		map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"})
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("invalid docType status = %d, want 400", bad.Code)
 	}
@@ -415,7 +415,7 @@ func TestSetStatusRecordsReason(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := handlerRouter(t, pool)
 	s := createTestSeller(t, pool, h, "Status Reason Test")
-	adminH := map[string]string{"X-Dev-Role": "STATE_ADMIN", "X-Dev-State": "TN"}
+	adminH := map[string]string{"X-Dev-Role": "DISTRICT_ADMIN", "X-Dev-District": "TTC", "X-Dev-State": "TN"}
 
 	rec := do(t, h, http.MethodPatch, "/sellers/"+s.SellerID+"/status",
 		`{"status":"REJECTED","reason":"blurry shop licence"}`, adminH)
