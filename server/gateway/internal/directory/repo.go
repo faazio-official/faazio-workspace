@@ -138,7 +138,7 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, taxonom
 		  and (upper($1) <> 'FOOD' or not $3::bool or (select count(*) from directory.menus m
 		                         where m.venue_id = directory.stores.id
 		                           and m.status = 'ACTIVE'::product_status) >= $4)
-		  and ($6::text[] is null or exists (
+		  and (upper($1) <> 'FOOD' or $6::text[] is null or exists (
 		        select 1 from directory.menus tm
 		          left join taxonomy.categories tsub on tsub.id = tm.sub_category_id
 		         where tm.venue_id = directory.stores.id

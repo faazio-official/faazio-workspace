@@ -1,5 +1,7 @@
 export { default as FeaturedDishCarousel } from './FeaturedDishCarousel';
 export { default as SpecialDishCard } from './SpecialDishCard';
+export { default as MenuItemRow } from './MenuItemRow';
+export { default as SearchDishRow } from './SearchDishRow';
 export { default as RestaurantGrid } from './RestaurantGrid';
 export { default as RestaurantCard } from './RestaurantCard';
 export { default as RatingBadge } from './RatingBadge';

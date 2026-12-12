@@ -2,12 +2,13 @@ import React from 'react';
 import { LayoutGrid, Package, Stethoscope } from 'lucide-react-native';
 import { martProducts } from '@data/mart/products';
 import { pharmaProducts } from '@data/pharma/products';
-import type { Product } from '@data/types';
+import type { Product, SpecialDish } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
 import { withActiveDiscounts } from '@/services/pricing';
 import { parentRamp } from '@/theme/brandTokens';
 import SearchMartProductCard from '@/features/ecommerce/components/SearchMartProductCard';
 import SearchPharmaProductCard from '@/features/pharma/components/SearchPharmaProductCard';
+import SearchDishRow from '@/features/food/components/SearchDishRow';
 import { buildProductSuggestions } from '../suggestions';
 import { storeDistanceKm } from '../storeDistance';
 import type { ActiveFacets, SearchScreenConfig } from '../types';
@@ -51,6 +52,37 @@ const predicate = (p: Product, query: string, _chipIds: string[], activeFacets: 
   return true;
 };
 
+/**
+ * A searched dish arrives Product-shaped (the gateway merges `directory.menus` rows into the result
+ * list with `isDish`). The Food card needs the dish model, so the row is mapped back here — the
+ * cross-app search never invents a field the dish row does not have.
+ */
+const dishFromProduct = (p: Product): SpecialDish => {
+  const dietary = p.attributes?.['dietary'];
+  const veg =
+    typeof dietary === 'string'
+      ? dietary === 'VEG' || dietary === 'Vegetarian'
+      : p.isVeg;
+  return {
+    id: p.id,
+    dishName: p.name,
+    ...(p.nameTa ? { dishNameTa: p.nameTa } : {}),
+    ...(p.descTa ? { descriptionTa: p.descTa } : {}),
+    restaurant: p.shop ?? '',
+    ...(p.storeId ? { restaurantId: p.storeId } : {}),
+    price: p.price,
+    ...(p.originalPrice !== undefined && p.originalPrice > p.price
+      ? { mrp: p.originalPrice }
+      : {}),
+    image: p.image ?? '',
+    isVeg: veg ?? true,
+    description: p.desc ?? '',
+    ...(p.category ? { cuisine: p.category } : {}),
+    ...(p.isDish ? { isDish: true } : {}),
+    ...(p.inStock === false ? { inStock: false } : {}),
+  };
+};
+
 const renderCardByApp = (
   item: Product,
   onPress?: (p: Product) => void,
@@ -60,6 +92,10 @@ const renderCardByApp = (
       return <SearchMartProductCard product={item} onPress={onPress} />;
     case 'PHARMA':
       return <SearchPharmaProductCard product={item} onPress={onPress} />;
+    case 'FOOD':
+      // A Food dish (a `directory.menus` row) renders with the wide dish row and adds from here;
+      // the cross-app search never drops it as "no card for this app".
+      return <SearchDishRow dish={dishFromProduct(item)} />;
     default:
       return null;
   }

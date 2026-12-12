@@ -190,6 +190,13 @@ export interface MartDeal {
   isSponsored?: boolean;
   slotId?: string;
   impressionToken?: string;
+  /**
+   * True when this row is a `directory.menus` dish returned by search, not a catalogue listing. The
+   * result card then opens the dish's restaurant and shows its "Sold out" state instead of a PDP.
+   */
+  isDish?: boolean;
+  /** The dish's seller stock toggle (`directory.menus.in_stock`); absent on a catalogue row. */
+  inStock?: boolean;
 }
 
 export interface NearbyOffer extends Product {
