@@ -69,7 +69,9 @@ export function ShopStatusStrip() {
         manualClosed: row.manualClosed,
         manualCloseReason: row.manualCloseReason ?? "",
         isOpen: row.isOpen,
-        rushUntil: row.rushUntil,
+        // `exactOptionalPropertyTypes` forbids passing an explicit `undefined`: the gateway omits
+        // the field when no rush window is running, so mirror that as the empty string instead.
+        rushUntil: row.rushUntil ?? "",
       }),
   });
 

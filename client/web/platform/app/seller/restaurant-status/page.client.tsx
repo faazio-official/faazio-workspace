@@ -49,7 +49,9 @@ export function RestaurantStatus() {
         manualClosed: written.manualClosed,
         manualCloseReason: written.manualCloseReason ?? "",
         isOpen: written.isOpen,
-        rushUntil: written.rushUntil,
+        // The gateway omits `rushUntil` when no window is running; `exactOptionalPropertyTypes`
+        // forbids mirroring that as `undefined`, so an empty string clears it instead.
+        rushUntil: written.rushUntil ?? "",
       }),
   });
 

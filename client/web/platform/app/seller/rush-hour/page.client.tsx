@@ -36,7 +36,9 @@ export function RushHour() {
     // The written row is the truth: mirror the window and the re-derived open flag.
     onSuccess: (result: SellerStoreSummary) =>
       patchSellerStore(result.storeId, {
-        rushUntil: result.rushUntil,
+        // A cleared rush window arrives as an omitted field; `exactOptionalPropertyTypes` forbids
+        // mirroring that as `undefined`, so the empty string is what clears it here.
+        rushUntil: result.rushUntil ?? "",
         manualClosed: result.manualClosed,
         isOpen: result.isOpen,
       }),

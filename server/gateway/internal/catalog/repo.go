@@ -165,7 +165,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
                   and v.id <> p.id
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
-       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
 		from catalog.products p
 		left join inventory.stock s on s.product_id = p.id
 		join directory.stores d on d.id = p.store_id
