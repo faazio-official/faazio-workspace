@@ -37,7 +37,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Onboarding | Registration / application | mobile `SellWithUs` (customer app) | [onboarding/index.md](./onboarding/index.md) · [seller-registration.md](./onboarding/seller-registration.md) |
 | Onboarding | KYC document upload + admin review | mobile `SellWithUs` upload; admin `/admin/district/sellers/[id]` | [kyc-documents.md](./onboarding/kyc-documents.md) |
 | Onboarding | Store/vendor setup | portal `/seller/onboarding` (adds a vendor), `/seller/stores` | [store-setup.md](./onboarding/store-setup.md) |
-| Account | Platform-fee change request + own history | portal `/seller/fee-change-request`, `/seller/fee-history` | [web-portal/fee-change-requests.md](./web-portal/fee-change-requests.md) |
+| Account | Platform-fee request history (read-only; seller filing removed) | portal `/seller/fee-history` | [web-portal/fee-change-requests.md](./web-portal/fee-change-requests.md) |
 | Catalog | Add product | portal `/seller/products/new` | [catalog/index.md](./catalog/index.md) · [add-product.md](./catalog/add-product.md) |
 | Catalog | Products list (+ scroll-to-reload) | portal `/seller/products` | [web-portal/products.md](./web-portal/products.md) |
 | Catalog | Price update | portal `/seller/pricing` | [price-update.md](./catalog/price-update.md) |

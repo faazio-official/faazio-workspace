@@ -40,7 +40,6 @@ const PAYOUT_PILL: Record<PayoutRecord["status"], string> = {
 const OPS: { label: string; hint: string; to: string; icon: typeof BarChart3 }[] = [
   { label: "Analytics", hint: "Sales, categories and top products", to: "/seller/analytics", icon: BarChart3 },
   { label: "Reviews", hint: "Ratings, complaints and replies", to: "/seller/reviews", icon: MessageSquare },
-  { label: "Fee requests", hint: "Ask for a platform-fee change", to: "/seller/fee-change-request", icon: Receipt },
   { label: "Notifications", hint: "Everything the platform told you", to: "/seller/notifications", icon: Bell },
   { label: "Settings", hint: "Profile, bank, team and security", to: "/seller/settings", icon: Settings },
   { label: "Support", hint: "Raise a ticket with partner support", to: "/seller/support", icon: LifeBuoy },

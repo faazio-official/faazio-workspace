@@ -2,9 +2,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ClipboardList, Clock, Copy, Receipt } from "lucide-react";
+import { ClipboardList, Clock, Copy, Receipt, Search } from "lucide-react";
 import { OrdersHeaderIcons, OrdersTopBar } from "@/components/sellers/shells";
 import { ShopStatusStrip } from "@/components/sellers/ShopStatusStrip";
+import { useVisibleViewport } from "@/components/sellers/useVisibleViewport";
 import { EmptyState, PillTabs, RadioRow, SectorBadge, Sheet } from "@/components/sellers/kit";
 import {
   acceptOrder,
@@ -18,6 +19,7 @@ import { useOrders, useSellerScope } from "@/lib/api/hooks";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { orderStatusLabel } from "@/lib/sector";
+import { cn } from "@/lib/utils";
 import type { OrderRecord, OrderStatus } from "@/data/types";
 
 type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED" | "RETURNS";
@@ -161,13 +163,13 @@ function SellerOrders() {
   const sector = activeStore?.sector;
   const orders = useOrders({ sellerId, storeId });
   const [tab, setTab] = useState<TabKey>("NEW");
-  const [search, setSearch] = useState(false);
   const [otpFor, setOtpFor] = useState<OrderRecord | null>(null);
   const [pickupOtp, setPickupOtp] = useState<SellerPickupOtp | null>(null);
   const [otpLoading, setOtpLoading] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [q, setQ] = useState("");
+  const [searching, setSearching] = useState(false);
   const [rejecting, setRejecting] = useState<OrderRecord | null>(null);
   const rejectReasons = REJECT_BY_SECTOR[sector ?? "DEFAULT"] ?? REJECT_BY_SECTOR["DEFAULT"]!;
   const [reason, setReason] = useState<string>(rejectReasons[0]!);
@@ -227,25 +229,34 @@ function SellerOrders() {
   }, [rejectReasons]);
 
   const sorted = [...orders].sort((a, b) => b.placedAt.localeCompare(a.placedAt));
-  const list = sorted.filter((o) => TAB_STATUSES[tab].includes(o.status));
+  // One search field for the whole board: it narrows the open tab and the closed strip together, by
+  // order id or customer name.
+  const ql = q.trim().toLowerCase();
+  const matchesQuery = (o: OrderRecord) =>
+    !ql || o.orderId.toLowerCase().includes(ql) || o.customerName.toLowerCase().includes(ql);
+  const list = sorted.filter((o) => TAB_STATUSES[tab].includes(o.status) && matchesQuery(o));
   // Returned orders get their own tab, so the closed strip is cancellations only.
-  const closed = sorted.filter((o) => o.status === "CANCELLED");
+  const closed = sorted.filter((o) => o.status === "CANCELLED" && matchesQuery(o));
   const tabs = TAB_KEYS.map((key) => {
     const label = key === "RETURNS" ? "Returns & RTO" : orderStatusLabel(key, sector);
     const count = orders.filter((o) => TAB_STATUSES[key].includes(o.status)).length;
     return count > 0 ? { key, label, count } : { key, label };
   });
-  const ql = q.toLowerCase();
-  const found = sorted.filter(
-    (o) => ql && (o.orderId.toLowerCase().includes(ql) || o.customerName.toLowerCase().includes(ql)),
-  );
+  // On a phone the keyboard covers the bottom of the page, so a focused field near it would be typed
+  // blind. While the field has focus and the visible box is shorter than the window, pin the field just
+  // above the keyboard instead of leaving it in the flow.
+  const viewport = useVisibleViewport(searching);
+  const lifted = searching && viewport?.covered === true;
+  const liftStyle =
+    lifted && viewport && typeof window !== "undefined"
+      ? { bottom: Math.max(8, window.innerHeight - (viewport.top + viewport.height) + 8) }
+      : undefined;
 
   return (
     <>
       <OrdersTopBar
         extra={
           <OrdersHeaderIcons
-            onSearch={() => setSearch(true)}
             onScan={() => {
               const packed = sorted.find((o) => o.status === "PACKED");
               if (packed) void openPickupOtp(packed);
@@ -256,10 +267,33 @@ function SellerOrders() {
       />
       <div className="space-y-3 px-4 pt-3">
         <ShopStatusStrip />
+        <div
+          className={cn(
+            "flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2",
+            lifted && "fixed inset-x-4 z-40 shadow-lg",
+          )}
+          style={liftStyle}
+        >
+          <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
+            placeholder="Search by order ID or customer name"
+            aria-label="Search orders"
+            className="w-full bg-transparent text-[16px] outline-none md:text-sm"
+          />
+        </div>
         <PillTabs tabs={tabs} value={tab} onChange={setTab} />
         {list.length === 0 ? (
           <EmptyState
-            text={`No ${tabs.find((t) => t.key === tab)?.label.toLowerCase()} orders right now`}
+            text={
+              ql
+                ? "No orders match that search"
+                : `No ${tabs.find((t) => t.key === tab)?.label.toLowerCase()} orders right now`
+            }
           />
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
@@ -310,42 +344,6 @@ function SellerOrders() {
           </section>
         )}
       </div>
-
-      <Sheet
-        open={search}
-        onClose={() => {
-          setSearch(false);
-          setQ("");
-        }}
-        title="Search orders"
-      >
-        <input
-          autoFocus
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search by order ID or customer name"
-          className="w-full rounded-xl border border-border px-3 py-2.5 text-sm outline-none focus:border-info"
-        />
-        <div className="mt-3 space-y-2 pb-4">
-          {found.map((o) => (
-            <Link
-              key={o.orderId}
-              href={`/seller/orders/${encodeURIComponent(o.orderId)}`}
-              className="flex justify-between rounded-xl border border-border p-3 text-sm"
-            >
-              <span className="min-w-0 truncate">
-                #{o.orderId} • {o.customerName}
-              </span>
-              <span className="shrink-0 pl-2 text-xs text-muted-foreground">
-                {orderStatusLabel(o.status, sector)}
-              </span>
-            </Link>
-          ))}
-          {q && !found.length && (
-            <p className="py-6 text-center text-xs text-muted-foreground">No matching orders</p>
-          )}
-        </div>
-      </Sheet>
 
       <Sheet open={otpFor !== null} onClose={closePickupOtp} title="Pickup OTP">
         <div className="pb-4">

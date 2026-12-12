@@ -57,7 +57,6 @@ describe("seller journey walkthrough", () => {
       "settings-signin",
       "ads",
       "prescriptions",
-      "platform-fee",
       "home",
       "reviews",
       "explore-outlet",

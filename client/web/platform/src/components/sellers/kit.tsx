@@ -3,9 +3,8 @@
 // reference/src/components/app/kit.tsx). Only consumer is @/components/sellers + app/seller/*.
 // Money note: the portal stores integer paisa everywhere; `inr()` here mirrors the reference and
 // takes RUPEE float — pages convert paisa with `paisa / 100` or use formatINR() instead.
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, Languages, Menu as MenuIcon, Package, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Languages, Package, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -202,7 +201,6 @@ export function PageHeader({
   back?: boolean | undefined;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
   return (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
       {back === false ? (
@@ -227,15 +225,6 @@ export function PageHeader({
       {/* The actions sit on one line: they keep their natural width and the title truncates first,
           so a long shop/page name never pushes a button onto a second row. */}
       {right ? <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">{right}</div> : null}
-      {pathname === "/seller/money" ? null : (
-        <Link
-          href="/seller/money"
-          aria-label="Money and account"
-          className="shrink-0 rounded-full p-1.5 hover:bg-muted"
-        >
-          <MenuIcon className="h-5 w-5" />
-        </Link>
-      )}
     </header>
   );
 }

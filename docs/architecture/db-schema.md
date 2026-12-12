@@ -2544,8 +2544,8 @@ is retired; `state_code` is derived from the district). Per-vertical scope and t
   `directory.stores.platform_fee_pct` for that store; one `PENDING` request per **store** is
   enforced by `seller_fee_requests_one_pending_per_store_idx`, and the seller can read only their
   own history. The seller's optional "why" is `seller_note` (`0106`, `text not null default ''`,
-  ≤ 500 chars) — the seller's words, distinct from the reviewer's `review_reason`. Portal surfaces:
-  `/seller/fee-change-request`, `/seller/fee-history`.
+  ≤ 500 chars) — the seller's words, distinct from the reviewer's `review_reason`. Portal surface:
+  `/seller/fee-history` (read-only; sellers no longer file requests).
 - Cache keys/TTLs are unchanged (no district cache). RLS: district master is read-only to
   authenticated roles; seller rows, KYC/bank documents, verification history, festival opt-ins and
   fee requests are readable by the owning seller or an admin whose district matches (legacy rows with

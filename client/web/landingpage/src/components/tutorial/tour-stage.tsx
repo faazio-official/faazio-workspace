@@ -5,7 +5,6 @@ import type { SellerJourneyScreen, SellerJourneyStep } from "@/lib/tutorials/sel
 import { TourCursor } from "./tour-cursor";
 import {
   AccountScreen,
-  FeeRequestScreen,
   RegistrationScreen,
   ReviewScreen,
   type ScreenProps,
@@ -92,7 +91,6 @@ export const SCREENS: Record<SellerJourneyScreen, ComponentType<ScreenProps>> = 
   "status-offline": StatusOfflineScreen,
   "rush-hour": RushHourScreen,
   support: SupportScreen,
-  "fee-request": FeeRequestScreen,
   "invite-accept": InviteAcceptScreen,
 };
 
@@ -107,12 +105,7 @@ const ACTION_VERB: Record<SellerJourneyStep["action"], string> = {
 type TargetRect = { x: number; y: number; width: number; height: number };
 
 /** Screens that render the real mobile app: no stage padding, app chrome. */
-const DEVICE_SCREENS = new Set<SellerJourneyScreen>([
-  "account",
-  "registration",
-  "review",
-  "fee-request",
-]);
+const DEVICE_SCREENS = new Set<SellerJourneyScreen>(["account", "registration", "review"]);
 
 /**
  * Where the step's target sits vertically in the phone, as a fraction of the
@@ -121,7 +114,6 @@ const DEVICE_SCREENS = new Set<SellerJourneyScreen>([
 const FOCUS: Partial<Record<SellerJourneyScreen, number>> = {
   account: 0.58,
   review: 0.52,
-  "fee-request": 0.5,
 };
 
 export function TourStage({

@@ -27,10 +27,9 @@
 4. Seller edits the profile with `PUT /seller/stores/{id}` — `/seller/stores` carries the opening
    hours, the same two Tamil fields (clearing a field clears the translation), the **Pure vegetarian**
    toggle (`isVeg`) and the shop pin (set or move; the pin is never cleared from the portal, and an
-   omitted pin keeps the stored one). Platform fee is **not** seller-editable:
-   `PUT /seller/stores/{id}/fee` is admin-only (`403 forbidden`) and a seller-supplied fee is
-   zeroed. Sellers file `POST /sellers/{id}/platform-fee-request` from the portal page
-   `/seller/fee-change-request` instead — see
+   omitted pin keeps the stored one). Platform fee is **not** seller-editable and there is no seller
+   fee-change request: `PUT /seller/stores/{id}/fee` is admin-only (`403 forbidden`) and a
+   seller-supplied fee is zeroed, so only an admin changes a shop's fee. See
    [`../web-portal/fee-change-requests.md`](../web-portal/fee-change-requests.md).
    A Mart/Pharmacy shop also carries **restock defaults** (0123) — `restockQty` (1..100000) and
    `restockEtaMinutes` (0..600) on `directory.stores`, edited from `/seller/stores` and applied by
@@ -65,7 +64,7 @@ field at creation rather than a nice-to-have, and why `/seller/stores` warns whe
 - `GET /seller/stores`, `POST /seller/stores`, `PUT /seller/stores/{id}` →
   `directory.stores` (including `latitude`/`longitude`).
 - `PUT /seller/stores/{id}/fee` → admin-only, per-vendor `platform_fee_pct`.
-- `POST /sellers/{id}/platform-fee-request` → seller fee-change request.
+- `GET /sellers/{id}/platform-fee-requests` → the seller's own fee-change request history (read-only).
 - `PUT /seller/stores/{id}/live` → `directory.stores.is_live`; purges the store's geo/catalog cache
   keys. `POST`/`PUT /seller/stores` flush the geo:nearby store+product tiles for both the previous
   and the new pin, so a created/moved shop is visible to nearby shoppers immediately.
@@ -79,8 +78,8 @@ field at creation rather than a nice-to-have, and why `/seller/stores` warns whe
 
 ## Known gaps
 
-- Platform fee is admin-controlled; the seller only files a fee-change request from
-  `/seller/fee-change-request` (mobile `SellerPlatformFeeRequestScreen` is the customer-app path).
+- Platform fee is admin-controlled; sellers cannot file a fee-change request (the portal page, the
+  mobile `SellerPlatformFeeRequest` screen and `POST /sellers/{id}/platform-fee-request` were removed).
 - Cover-image upload has no seller UI even though the endpoint exists.
 - The create-vendor form does not collect a platform fee.
 - The portal can set or move a pin but cannot **clear** one (`UpdateStore` uses

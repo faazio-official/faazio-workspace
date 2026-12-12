@@ -38,14 +38,9 @@ describe("seller journey screens", () => {
     }
     expect(missing).toEqual([]);
   });
-  // The portal screens mark the pressed control. The customer-app screens (chapter 1
-  // and the fee request) rely on the ring alone — the app kit has no `data-active`.
-  const APP_SCREENS = new Set<SellerJourneyScreen>([
-    "account",
-    "registration",
-    "review",
-    "fee-request",
-  ]);
+  // The portal screens mark the pressed control. The customer-app screens (chapter 1)
+  // rely on the ring alone — the app kit has no `data-active`.
+  const APP_SCREENS = new Set<SellerJourneyScreen>(["account", "registration", "review"]);
 
   it("highlights the control the step presses", () => {
     const missing: string[] = [];

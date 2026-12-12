@@ -2637,26 +2637,6 @@ export class GatewayClient {
     });
   }
 
-  /** Seller: ask for a new platform fee for one vendor (a district/super admin must approve it). */
-  async requestSellerPlatformFeeChange(
-    sellerId: string,
-    storeId: string,
-    platformFeePct: number,
-    reason?: string,
-  ): Promise<FeeChangeRequest> {
-    return this.http<FeeChangeRequest>(
-      `/sellers/${encodeURIComponent(sellerId)}/platform-fee-request`,
-      { method: 'POST', body: JSON.stringify({ storeId, platformFeePct, reason: reason ?? '' }) },
-    );
-  }
-
-  /** Seller: own platform-fee request history (pending/approved/rejected). */
-  async listSellerFeeChangeRequests(sellerId: string): Promise<FeeChangeRequest[]> {
-    return this.http<FeeChangeRequest[]>(
-      `/sellers/${encodeURIComponent(sellerId)}/platform-fee-requests`,
-    );
-  }
-
   /**
    * Admin: platform-fee review queue. The server scopes a district admin to their district and a
    * super admin to all districts; optional filters narrow further.

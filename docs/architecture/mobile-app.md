@@ -353,10 +353,10 @@ the **portal's seller console** rendered in the WebView: it lands `/seller` → 
 (orders-first), sends every hub link to Home = `/seller/analytics` (`/seller/hub` redirects there),
  mirrors the reference tab bars
 (Orders / Inventory / Menu / Feedback in orders mode; Hub / Growth / Menu / Finance in hub mode), and
-reaches the seller's own fee surfaces — `/seller/fee-change-request` and `/seller/fee-history` — as
-portal routes, not native screens (the native `SellerPlatformFeeRequestScreen` /
-`FeeChangeRequestsScreen` in `features/seller-onboarding/` belong to the customer SuperApp's Account
-tab and are never mounted in this product). The app is
+reaches the seller's own fee history — `/seller/fee-history` — as
+a portal route, not a native screen (the native
+`FeeChangeRequestsScreen` in `features/seller-onboarding/` belongs to the customer SuperApp's Account
+tab and is never mounted in this product; the seller `SellerPlatformFeeRequestScreen` was removed). The app is
 **seller-only**: an admin (district/super) credential is rejected at sign-in inside the WebView —
 signed straight back out with the generic "Invalid email or password." copy (no role disclosure),
 and any pre-existing admin cookie is cleared on load. Delivery riders keep their separate
@@ -1878,13 +1878,11 @@ SUPER_ADMIN reaches every district) and the mobile app:
   filters and approve / reject-with-reason actions. Reachable from the Account "Fee change requests"
   card.
 
-Sellers never edit the live fee directly. `SellerPlatformFeeRequestScreen` (route
-`SellerPlatformFeeRequest`, opened from the Account "Request a fee change" card for `SELLER` sessions)
-loads the seller's vendors via `GET /seller/stores` (fee is per **shop**, not per account), lets the
-seller pick the store, shows request history
-(`GET /sellers/{id}/platform-fee-requests`) and files a `PENDING` request
-(`POST /sellers/{id}/platform-fee-request` with the chosen `storeId`). Only an admin approval mutates
-a vendor's `platformFeePct`; one pending request per vendor is enforced by the server.
+Sellers never edit the live fee directly and can no longer ask for a change: the
+`SellerPlatformFeeRequestScreen` (route `SellerPlatformFeeRequest`), its Account card and the
+gateway `POST /sellers/{id}/platform-fee-request` were removed. Existing requests stay readable on
+the portal `/seller/fee-history` (`GET /sellers/{id}/platform-fee-requests`). Only an admin approval
+mutates a vendor's `platformFeePct`, from the district/super admin fee-change board.
 
 ## FaazioRewards (coins + streak)
 

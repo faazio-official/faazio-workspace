@@ -192,8 +192,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.With(auth.RequireSellerOwner).Get("/sellers/{id}/bank-account", h.getBank)
 		g.With(auth.RequireSellerOwner).Put("/sellers/{id}/bank-account", h.putBank)
 		g.Patch("/sellers/{id}/status", h.setStatus)
-		// Seller-initiated platform-fee change (the fee itself is immutable once set at registration).
-		g.Post("/sellers/{id}/platform-fee-request", h.requestPlatformFeeChange)
+		// The seller's own platform-fee request history (requests are no longer filed by sellers).
 		g.Get("/sellers/{id}/platform-fee-requests", h.listSellerFeeChangeRequests)
 		// Admin review actions (DISTRICT_ADMIN in-district, SUPER_ADMIN anywhere; sellers are rejected).
 		g.Patch("/sellers/{id}/platform-fee", h.updatePlatformFee)
@@ -1824,83 +1823,6 @@ func validEmailAddress(v string) bool {
 func shortEmailHash(v string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(v))))
 	return hex.EncodeToString(sum[:8])
-}
-
-type feeChangeRequestBody struct {
-	StoreID        string `json:"storeId"`
-	PlatformFeePct int    `json:"platformFeePct"`
-	// Reason is the seller's optional explanation, stored on the request row as seller_note (0106).
-	Reason string `json:"reason"`
-}
-
-// feeRequestReasonMaxLen mirrors the seller_note check constraint in 0106.
-const feeRequestReasonMaxLen = 500
-
-// requestPlatformFeeChange lets a seller ASK for a new platform fee for one of their VENDORS. It never
-// mutates the live fee; that only happens when a district/super admin approves the request.
-func (h *Handler) requestPlatformFeeChange(w http.ResponseWriter, r *http.Request) {
-	if auth.Role(r.Context()) != auth.RoleSeller || auth.SellerID(r.Context()) != chi.URLParam(r, "id") {
-		httpx.Fail(w, http.StatusForbidden, "forbidden", "only the seller can request a fee change")
-		return
-	}
-	s, ok, err := h.repo.ByID(r.Context(), chi.URLParam(r, "id"))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
-		return
-	}
-	if !ok {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
-		return
-	}
-	var req feeChangeRequestBody
-	if err := httpx.Decode(r, &req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
-		return
-	}
-	// The fee is a property of the vendor: resolve the current fee + app from the named store and
-	// screen the requested value against that app's floor.
-	storeID := strings.TrimSpace(req.StoreID)
-	if storeID == "" {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId is required")
-		return
-	}
-	currentFee, app, owned, err := h.repo.StoreFeeForSeller(r.Context(), storeID, s.SellerID)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
-		return
-	}
-	if !owned {
-		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
-		return
-	}
-	if !validPlatformFee(app, req.PlatformFeePct) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "platform fee is outside the allowed range for this app")
-		return
-	}
-	if req.PlatformFeePct == currentFee {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "requested fee is the current fee")
-		return
-	}
-	// The seller's "why" is optional. Trim it and refuse anything past the DB column bound instead of
-	// silently truncating the seller's words.
-	sellerNote := strings.TrimSpace(req.Reason)
-	if len(sellerNote) > feeRequestReasonMaxLen {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "reason is too long (max 500 characters)")
-		return
-	}
-	f, err := h.repo.CreateFeeChangeRequest(r.Context(), s.SellerID, storeID, s.DistrictCode, sellerNote, currentFee, req.PlatformFeePct)
-	if err != nil {
-		if errors.Is(err, ErrPendingRequest) {
-			httpx.Fail(w, http.StatusConflict, "request_pending", "a fee-change request is already pending")
-			return
-		}
-		httpx.Fail(w, http.StatusInternalServerError, "request_create_failed", "could not create the fee-change request")
-		return
-	}
-	h.log(r, "SELLER_PLATFORM_FEE_REQUEST", s.SellerID,
-		map[string]int{"platformFeePct": currentFee},
-		map[string]int{"requestedFeePct": req.PlatformFeePct})
-	httpx.JSON(w, http.StatusCreated, f)
 }
 
 // listSellerFeeChangeRequests returns the caller's own history (seller, or an admin with scope).

@@ -10,9 +10,7 @@ import {
   Bell,
   ChevronRight,
   ClipboardList,
-  Menu as MenuIcon,
   ScanLine,
-  Search,
   Store,
   Wallet,
 } from "lucide-react";
@@ -86,7 +84,6 @@ export function sellerTabs(sector?: Sector | null): SellerTab[] {
         "/seller/support",
         "/seller/notifications",
         "/seller/explore",
-        "/seller/fee-change-request",
         "/seller/fee-history",
       ],
     },
@@ -229,20 +226,13 @@ export function HubHeader({
       <div className="flex min-w-0 items-center gap-2">
         <OutletHeader showData />
         {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
-        <Link
-          href="/seller/money"
-          aria-label="Money and account"
-          className="shrink-0 rounded-full p-1.5 hover:bg-muted"
-        >
-          <MenuIcon className="h-5 w-5" />
-        </Link>
       </div>
       {sticky && <div className="mt-3">{sticky}</div>}
     </header>
   );
 }
 
-/** Sticky orders header: outlet name + open/closed chip + header icons + hamburger. */
+/** Sticky orders header: outlet name + open/closed chip + page actions. */
 export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
   const { activeStore } = useActiveStore();
   const online = storeIsOpen(activeStore);
@@ -273,41 +263,19 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
           {online ? "Online" : closedBySeller ? "Closed" : "Offline"} <ChevronRight className="h-3 w-3" />
         </Link>
         {extra ? <div className="flex shrink-0 items-center gap-1">{extra}</div> : null}
-        <Link
-          href="/seller/money"
-          aria-label="Money and account"
-          className="shrink-0 rounded-full p-1.5 hover:bg-muted"
-        >
-          <MenuIcon className="h-5 w-5" />
-        </Link>
       </div>
     </header>
   );
 }
 
-export const OrdersHeaderIcons = ({
-  onSearch,
-  onScan,
-}: {
-  onSearch: () => void;
-  onScan: () => void;
-}) => (
-  <>
-    <button
-      aria-label="Pickup QR"
-      onClick={onScan}
-      className="rounded-full p-1.5 hover:bg-muted"
-    >
-      <ScanLine className="h-5 w-5" />
-    </button>
-    <button
-      aria-label="Search orders"
-      onClick={onSearch}
-      className="rounded-full p-1.5 hover:bg-muted"
-    >
-      <Search className="h-5 w-5" />
-    </button>
-  </>
+export const OrdersHeaderIcons = ({ onScan }: { onScan: () => void }) => (
+  <button
+    aria-label="Pickup QR"
+    onClick={onScan}
+    className="rounded-full p-1.5 hover:bg-muted"
+  >
+    <ScanLine className="h-5 w-5" />
+  </button>
 );
 
 /**

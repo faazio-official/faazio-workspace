@@ -53,17 +53,16 @@ portal row are the same code path; only the entry point differs.
 | 28 | Change email / password | Portal → Settings → Security | `PUT /auth/portal/email`, `/password` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
 | 29 | Run an ad campaign | Portal → Ads → `New hero campaign` | `POST /ads` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
 | 30 | Fill a prescription | Portal → Prescriptions | `PUT /seller/prescriptions/{id}/quote`, status | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 31 | Ask for a platform-fee change | Portal → Account → Platform fee (`/seller/fee-change-request`), or `/seller/fee-history` to review | `POST /sellers/{id}/platform-fee-request` → `PENDING` | [fee-change-requests.md](docs/user-interaction-workflow/seller/web-portal/fee-change-requests.md) |
-| 32 | Approve a fee change | Admin → Fee change requests board | `PATCH /seller/fee-change-requests/{id}/approve` or `…/reject` | [fee-change-requests.md](docs/user-interaction-workflow/seller/web-portal/fee-change-requests.md) |
-| 33 | Home, tabs and range | Portal → Home | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 34 | Analytics | Portal → Analytics | `GET /analytics/series|ranks` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 35 | Answer or flag a review | Portal → Reviews | `POST /vendors/{id}/reviews/{id}/reply`, `…/flag` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 36 | Explore + sign out | Portal → Explore | session end | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 37 | Outlet profile (read-only) | Portal → Outlet info | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 38 | Go offline with a reason | Portal → Restaurant/Store status | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 39 | Delivery settings | Portal → Status → Delivery settings | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 40 | Rush mode | Portal → Rush in kitchen | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 41 | Support ticket | Portal → Support | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 31 | Approve a fee change | Admin → Fee change requests board | `PATCH /seller/fee-change-requests/{id}/approve` or `…/reject` | [fee-change-requests.md](docs/user-interaction-workflow/seller/web-portal/fee-change-requests.md) |
+| 32 | Home, tabs and range | Portal → Home | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 33 | Analytics | Portal → Analytics | `GET /analytics/series|ranks` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 34 | Answer or flag a review | Portal → Reviews | `POST /vendors/{id}/reviews/{id}/reply`, `…/flag` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 35 | Explore + sign out | Portal → Explore | session end | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 36 | Outlet profile (read-only) | Portal → Outlet info | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 37 | Go offline with a reason | Portal → Restaurant/Store status | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 38 | Delivery settings | Portal → Status → Delivery settings | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 39 | Rush mode | Portal → Rush in kitchen | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 40 | Support ticket | Portal → Support | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
 
 ## Gap analysis (as of this revision)
 
@@ -75,7 +74,8 @@ portal row are the same code path; only the entry point differs.
   reason, delivery settings, rush mode, support tickets. They are labelled as local in the step
   copy and listed in `docs/user-interaction-workflow/KNOWN_GAPS.md`.
 - **Manual payout marking** — an admin marks a payout paid; nothing on the seller side triggers it.
-- **Fee change is request-only** — one pending request per store; approval is the only write.
+- **Fee change is admin-only** — sellers no longer file a request (page, mobile screen and
+  endpoint removed); they read `/seller/fee-history`, and an admin approval is the only write.
 
 ## Click-target spec for the animations
 

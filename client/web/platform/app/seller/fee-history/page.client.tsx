@@ -2,7 +2,6 @@
 // The seller's own platform-fee request history (`GET /sellers/{id}/platform-fee-requests`). The
 // gateway scopes the read to the caller's seller_id, so this page never filters client-side and
 // never shows another seller's rows.
-import Link from "next/link";
 import { Receipt } from "lucide-react";
 import { PageHeader, Card, EmptyState } from "@/components/sellers/kit";
 import { StatusPill } from "@/components/patterns/Pills";
@@ -31,15 +30,7 @@ function FeeHistoryPage() {
 
   return (
     <>
-      <PageHeader
-        title="Fee request history"
-        sub="Account"
-        right={
-          <Link href="/seller/fee-change-request" className="text-xs font-semibold text-info">
-            New request
-          </Link>
-        }
-      />
+      <PageHeader title="Fee request history" sub="Account" />
       <div className="space-y-3 px-4 pt-3 pb-8">
         <Card className="p-0">
           {loading && requests.length === 0 ? (

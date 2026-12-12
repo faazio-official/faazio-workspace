@@ -48,7 +48,7 @@ application) reuses `seller-onboarding.ts` unchanged.
 | 14 | Sign-in and security | 4 | settings (Security) | [settings.md](./web-portal/settings.md) |
 | 15 | Run a hero campaign | 6 | ads → ads-wizard | [seller-console.md](./web-portal/seller-console.md) |
 | 16 | Fill a prescription | 6 | prescriptions → rx-detail | [seller-console.md](./web-portal/seller-console.md) |
-| 17 | Ask for a fee change | 6 | account → fee-change-request, fee-history | [fee-change-requests.md](./web-portal/fee-change-requests.md) |
+| 17 | Platform fee and fee request history (read-only) | 1 | fee-history | [fee-change-requests.md](./web-portal/fee-change-requests.md) |
 | 18 | Home and analytics | 5 | hub, analytics | [seller-console.md](./web-portal/seller-console.md) |
 | 19 | Reviews | 3 | reviews | [seller-console.md](./web-portal/seller-console.md) |
 | 20 | Explore and the outlet card | 4 | explore, outlet-info | [seller-console.md](./web-portal/seller-console.md) |
@@ -257,19 +257,21 @@ The wizard is one five-step form — `What → Where → Creative → When → R
 | Mark READY | tap | disabled until the total is above zero; surfaces the quote to the customer |
 | PII revealed (audited) | tap | contact details appear only at `READY`/`FULFILLED`; the reveal is stamped and audit-logged |
 
-### 17. Ask for a fee change (portal `/seller/fee-change-request` → `/sellers/{id}/platform-fee-request`)
+### 17. Platform fee and fee request history (portal `/seller/fee-history`)
+
+The seller can no longer **file** a fee change — the `/seller/fee-change-request` page, its Money
+and Stores entry links, the Explore entry and the seller-app screen/endpoint were removed. What
+remains is the read-only history of requests already filed.
 
 | Step | Action | Route / endpoint |
 |---|---|---|
-| Platform fee | tap | Account → Platform fee (portal sidebar, Explore, or the Stores row link); the seller app reaches the same page through its WebView |
-| Vendor store | tap | the shop that needs a new rate — the fee is per shop, not per account (`GET /seller/stores`) |
-| Current fee | read | the selected store's `platformFeePct`, read from the record |
-| Requested fee % | type | one whole percent between 1 and 100, ≥ 5 for a Food shop, and different from the current fee |
-| Why (optional) | type | up to 500 characters, stored as `seller_note` and shown to the reviewer under the shop name |
-| Submit request | tap | `POST /sellers/{id}/platform-fee-request` `{storeId, platformFeePct, reason}` → `PENDING`; one pending per shop |
-| Fee history | tap | `/seller/fee-history` → `GET /sellers/{id}/platform-fee-requests` — `old% → requested%` with the seller's own note and status; an admin approves on `FeeChangeRequestsBoard` |
+| Fee history | tap | `/seller/fee-history` → `GET /sellers/{id}/platform-fee-requests` — `old% → requested%` with the seller's own note and status |
+| Request a change | — | removed: the seller portal page and `POST /sellers/{id}/platform-fee-request` no longer exist |
+| Decide a request | — | an admin approves or rejects on the district/super `FeeChangeRequestsBoard`; approval is the only write to the shop's fee |
 
-> The reason is optional (`seller_note`, `0106`); omission sends an empty string, never a fabricated note.
+> The fee is fixed when a shop is approved. A pending request can still be approved or rejected by an
+> admin, so the history page keeps showing its outcome.
+
 
 ### 18. Home and analytics (portal `/seller/analytics`)
 

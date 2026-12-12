@@ -62,7 +62,6 @@ export type SellerJourneyScreen =
   | "status-offline"
   | "rush-hour"
   | "support"
-  | "fee-request"
   | "invite-accept";
 
 export type SellerJourneyAction = "tap" | "type" | "scan" | "swipe";
@@ -1155,79 +1154,6 @@ export const SELLER_JOURNEY_CHAPTERS: readonly SellerJourneyChapter[] = [
         title: "Contact details, audited",
         detail:
           "The customer's phone and address appear only once the request is READY or FULFILLED, and the reveal is stamped with its time and written to the audit trail. Prescription details never reach the logs.",
-        holdMs: 2800,
-      },
-    ],
-  },
-  {
-    id: "platform-fee",
-    title: "Ask for a fee change",
-    subtitle: "The per-store platform fee, and who approves a change.",
-    steps: [
-      {
-        id: "fee-entry",
-        screen: "account",
-        target: "fee-request-entry",
-        action: "tap",
-        control: "Request a fee change",
-        title: "Find the request in the app",
-        detail:
-          "A signed-in seller sees Request a fee change on the You page, below the account rows. It is the only place a seller can ask for a different platform fee.",
-        holdMs: 2400,
-      },
-      {
-        id: "fee-current",
-        screen: "fee-request",
-        target: "fee-current",
-        action: "tap",
-        control: "Platform fee",
-        title: "See the fee in force",
-        detail:
-          "The screen opens on the store's current platform fee, read from the store record. A request already waiting shows as pending review under it.",
-        holdMs: 2400,
-      },
-      {
-        id: "fee-amount",
-        screen: "fee-request",
-        target: "fee-amount",
-        action: "type",
-        control: "Requested fee %",
-        title: "Type the fee you want",
-        detail:
-          "One whole percent, and it must differ from the fee in force — an identical value is refused before anything is sent.",
-        holdMs: 2500,
-      },
-      {
-        id: "fee-reason",
-        screen: "fee-request",
-        target: "fee-reason",
-        action: "type",
-        control: "Why should the fee change?",
-        title: "Say why",
-        detail:
-          "The reason is what the reviewer reads. It is stored with the request and shown on the admin's fee-change board.",
-        holdMs: 2500,
-      },
-      {
-        id: "fee-submit",
-        screen: "fee-request",
-        target: "fee-submit",
-        action: "tap",
-        control: "Submit request",
-        title: "Submit the request",
-        detail:
-          "Submit request creates one PENDING request for this store and says an admin will review it. Only one request per store can be pending, so a second submit is refused.",
-        holdMs: 2600,
-      },
-      {
-        id: "fee-history",
-        screen: "fee-request",
-        target: "fee-history",
-        action: "tap",
-        control: "Request history",
-        title: "Track it, and who decides",
-        detail:
-          "History lists each request as old → requested percent with its status. A district or superadmin approves or rejects it on the Fee change requests board; approval is what rewrites the store's fee.",
         holdMs: 2800,
       },
     ],

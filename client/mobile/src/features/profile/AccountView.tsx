@@ -114,7 +114,6 @@ export interface AccountViewProps {
   onOpenSellWithUs?: () => void;
   onOpenSellerRequests?: () => void;
   onOpenFeeChangeRequests?: () => void;
-  onOpenPlatformFeeRequest?: () => void;
   /** Guest mode: opens the root Login screen; no account rows are rendered. */
   onSignIn: () => void;
   onLogout: () => void;
@@ -141,7 +140,6 @@ export function AccountView({
   onOpenSellWithUs,
   onOpenSellerRequests,
   onOpenFeeChangeRequests,
-  onOpenPlatformFeeRequest,
   onSignIn,
   onLogout,
 }: AccountViewProps) {
@@ -618,23 +616,6 @@ export function AccountView({
                   ? 'Review platform-fee requests from every district'
                   : 'Review platform-fee requests in your district'}
               </AppText>
-            </View>
-            <ChevronRight size={ms(18)} color={palette.accent} strokeWidth={2.2} />
-          </TouchableOpacity>
-        ) : null}
-
-        {authUser?.role === 'SELLER' && authUser.sellerId && onOpenPlatformFeeRequest ? (
-          <TouchableOpacity
-            style={styles.adminCard}
-            activeOpacity={0.7}
-            onPress={onOpenPlatformFeeRequest}
-          >
-            <View style={styles.adminIcon}>
-              <Percent size={ms(18)} color={palette.accent} strokeWidth={2.2} />
-            </View>
-            <View style={styles.adminText}>
-              <AppText style={styles.adminTitle}>Request a fee change</AppText>
-              <AppText style={styles.adminSubtitle}>Ask an admin to update your platform fee</AppText>
             </View>
             <ChevronRight size={ms(18)} color={palette.accent} strokeWidth={2.2} />
           </TouchableOpacity>

@@ -1627,9 +1627,9 @@ flowchart LR
 | Settings | Profile, bank, notifications, sub-users, security |
 | Support | Help centre |
 
-> Analytics, Inventory, Promotions, Stores and Platform fee have no sidebar or hamburger entry;
-> `/seller/analytics`, `/seller/inventory`, `/seller/promotions`, `/seller/stores` and
-> `/seller/fee-change-request` still render when opened by URL (the **Stock** tab in the mobile tab bar
+> Analytics, Inventory, Promotions and Stores have no sidebar or hamburger entry;
+> `/seller/analytics`, `/seller/inventory`, `/seller/promotions` and `/seller/stores` still render
+> when opened by URL (the **Stock** tab in the mobile tab bar
 > and in-page shortcuts still reach some of them). The separate Business Hub page (`/seller/hub`) is
 > removed; the mobile tab bar has no Home/Analytics tab — hub mode anchors on **Products**
 > (`/seller/products`), and `/seller/hub` permanently redirects to `/seller/analytics`.

@@ -276,9 +276,9 @@ func TestNotificationPreferencesAndSubUsers(t *testing.T) {
 	}
 }
 
-// TestFeeChangeRequestLifecycle exercises the full fee-change SQL path: create with a seller note,
-// read it back, approve it (which must carry seller_note through its RETURNING list), then create a
-// second request and reject that one. This is the only test that runs the real column lists — a
+// TestFeeChangeRequestLifecycle drives the admin review path over a real fee-change row: read it back
+// through the seller history, approve it (which must carry seller_note through its RETURNING list), then
+// seed a second request and reject that one. This is the only test that runs the real column lists — a
 // mismatch between scanFeeRequest's destinations and any RETURNING clause only fails here.
 func TestFeeChangeRequestLifecycle(t *testing.T) {
 	pool := testenv.Pool(t)
@@ -307,32 +307,31 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 	}
 
 	const note = "Rent and packaging costs went up"
-	created, err := repo.CreateFeeChangeRequest(ctx, s.SellerID, storeID, s.DistrictCode, note, 8, 6)
-	if err != nil {
-		t.Fatalf("create fee request: %v", err)
-	}
-	if created.SellerNote != note || created.CurrentFeePct != 8 || created.RequestedFeePct != 6 {
-		t.Fatalf("created row lost the seller note or fees: %+v", created)
-	}
-	if created.Status != "PENDING" || created.StoreID != storeID {
-		t.Fatalf("created row has the wrong status/store: %+v", created)
-	}
-
-	// One PENDING row per store.
-	if _, err := repo.CreateFeeChangeRequest(ctx, s.SellerID, storeID, s.DistrictCode, "", 8, 7); !errors.Is(err, ErrPendingRequest) {
-		t.Fatalf("second pending request must be refused, got %v", err)
+	// Sellers no longer file fee-change requests, so the row is seeded directly: only the admin review
+	// path (read history → approve → reject) is left to exercise.
+	var requestID string
+	if err := pool.QueryRow(ctx, `
+		insert into sellers.seller_fee_change_requests
+		  (request_id, seller_id, store_id, district_code, current_fee_pct, requested_fee_pct, seller_note)
+		values ($1,$2,$3,$4,$5,$6,$7)
+		returning request_id`,
+		"fee-"+shortID(), s.SellerID, storeID, s.DistrictCode, 8, 6, note).Scan(&requestID); err != nil {
+		t.Fatalf("insert fee request: %v", err)
 	}
 
 	history, err := repo.ListSellerFeeChangeRequests(ctx, s.SellerID)
 	if err != nil || len(history) != 1 {
 		t.Fatalf("history: len=%d err=%v", len(history), err)
 	}
-	if history[0].SellerNote != note {
-		t.Fatalf("history lost the seller note: %+v", history[0])
+	if history[0].SellerNote != note || history[0].CurrentFeePct != 8 || history[0].RequestedFeePct != 6 {
+		t.Fatalf("history lost the seller note or fees: %+v", history[0])
+	}
+	if history[0].Status != "PENDING" || history[0].StoreID != storeID {
+		t.Fatalf("history row has the wrong status/store: %+v", history[0])
 	}
 
 	// Approval rewrites the store fee and must return seller_note without a column mismatch.
-	_, approved, ok, err := repo.ApproveFeeChangeRequest(ctx, created.RequestID, "admin-test", "looks fine")
+	_, approved, ok, err := repo.ApproveFeeChangeRequest(ctx, requestID, "admin-test", "looks fine")
 	if err != nil || !ok {
 		t.Fatalf("approve: ok=%v err=%v", ok, err)
 	}
@@ -348,11 +347,16 @@ func TestFeeChangeRequestLifecycle(t *testing.T) {
 	}
 
 	// A fresh request after approval, then reject it (the second RETURNING list).
-	second, err := repo.CreateFeeChangeRequest(ctx, s.SellerID, storeID, s.DistrictCode, "", 6, 9)
-	if err != nil {
+	var secondID string
+	if err := pool.QueryRow(ctx, `
+		insert into sellers.seller_fee_change_requests
+		  (request_id, seller_id, store_id, district_code, current_fee_pct, requested_fee_pct)
+		values ($1,$2,$3,$4,$5,$6)
+		returning request_id`,
+		"fee-"+shortID(), s.SellerID, storeID, s.DistrictCode, 6, 9).Scan(&secondID); err != nil {
 		t.Fatalf("second request after approval: %v", err)
 	}
-	rejected, ok, err := repo.RejectFeeChangeRequest(ctx, second.RequestID, "admin-test", "too high")
+	rejected, ok, err := repo.RejectFeeChangeRequest(ctx, secondID, "admin-test", "too high")
 	if err != nil || !ok {
 		t.Fatalf("reject: ok=%v err=%v", ok, err)
 	}

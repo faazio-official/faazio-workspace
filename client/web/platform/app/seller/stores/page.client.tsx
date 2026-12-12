@@ -233,14 +233,6 @@ function SellerStores() {
                         base delivery fee. Set it below.
                       </p>
                     ) : null}
-                    {store.sector === "FOOD" ? (
-                      <Link
-                        href="/seller/fee-change-request"
-                        className="mt-1 inline-block text-[11px] font-semibold text-info"
-                      >
-                        Request a fee change
-                      </Link>
-                    ) : null}
                   </div>
                   <span className="shrink-0">
                     <SectorBadge sector={store.sector} />

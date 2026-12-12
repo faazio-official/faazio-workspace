@@ -7,7 +7,7 @@
 `Cart`, `CategoryDrillIn`, `SubApp` vendor profile, `DealsLanding`, `MyOrders`, `OrderDetails`,
 `Notifications`, `SavedAddresses`, `UserDetails`, `FaazioRewards`, `PrescriptionFlow`,
 `MedicalShopDetails`, `BloodDonor*`, `SellWithUs`, `SellerRequests`, `SellerRequestDetail`,
-`SellerPlatformFeeRequest`, `FeeChangeRequests`, `RateVendor`, `DeleteAccount`,
+`FeeChangeRequests`, `RateVendor`, `DeleteAccount`,
 `RequestDataDeletion`, `Theme`, `PaymentCallback`,
 `ActiveCall` (masked call to the delivery partner).
 
@@ -100,7 +100,7 @@ only — there is no fixture substitution. The Home hub does not render that rai
 ## Not yet documented (tracked in KNOWN_GAPS.md)
 
 `Favourites`, root `Search`, `DeleteAccount`, `RequestDataDeletion`, `Notifications`,
-`SellerRequests` / `SellerRequestDetail` / `SellerPlatformFeeRequest` / `FeeChangeRequests`,
+`SellerRequests` / `SellerRequestDetail` / `FeeChangeRequests`,
 `DealsLanding`, and the Food venue screens (`RestaurantProfile`, `RestaurantOffers`,
 `RestaurantMenu`). `MedicalShopDetails` and `SellWithUs` are described only inside their domain
 indexes. See [`../KNOWN_GAPS.md`](../KNOWN_GAPS.md) → "Documentation coverage gaps".

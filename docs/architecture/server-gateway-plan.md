@@ -358,14 +358,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   payout_cycle`; superadmins only read it. Portal pages: `/admin/super/sellers/[id]` (reached by the
   "View" button on `/admin/super/sellers`, embeds the manual payout board scoped to that seller),
   `/admin/super/product-views`, and the seller settings Bank tab.
-- **Platform-fee change requests:** sellers file `POST /sellers/{id}/platform-fee-request`
-  (`{storeId, platformFeePct, reason}` — `storeId` and the whole percent are required, `reason` is an
-  optional ≤ 500-character seller note stored as `seller_note` (`0106`); `httpx.Decode` rejects
-  unknown keys) and read `GET /sellers/{id}/platform-fee-requests`; the review queue is
+- **Platform-fee change requests:** sellers no longer file a request — `POST /sellers/{id}/platform-fee-request`
+  and the seller `SellerPlatformFeeRequestScreen` were removed. A seller reads their own history with
+  `GET /sellers/{id}/platform-fee-requests` (portal `/seller/fee-history`); the review queue is
   `GET /seller/fee-change-requests` (district-scoped) with
   `PATCH /seller/fee-change-requests/{id}/approve|reject`. Only approval mutates the named vendor
-  store's `directory.stores.platform_fee_pct`; one `PENDING` row per **store**
-  (`0049` + `0072`). Portal pages: `/seller/fee-change-request`, `/seller/fee-history`.
+  store's `directory.stores.platform_fee_pct`; existing `PENDING` rows (one per **store**, enforced by
+  the partial unique index) stay reviewable (`0049` + `0072`).
 - **Tax + invoicing (`internal/tax` + `internal/platform/taxmath`, `0051` + `0053` + `0117`–`0120`):** every order is priced server-side from
   `tax.category_gst_rates` + `tax.platform_settings` (GST-inclusive split, TCS 1% / TDS 0.1% withheld).
   A line's rate is resolved by `catalog.products.taxonomy_category_id` (FOOD is pinned to 5%, an

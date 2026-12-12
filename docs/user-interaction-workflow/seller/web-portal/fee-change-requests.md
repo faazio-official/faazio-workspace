@@ -1,69 +1,50 @@
-# Platform-fee change request (seller)
+# Platform-fee change requests (seller surface removed)
 
-**App / route:** portal `/seller/fee-change-request`, `/seller/fee-history` (also the seller app
-WebView, which loads the same portal routes)
-**Also reachable from:** `/seller/stores` row link, `/seller/explore` → Account → Platform fee,
-desktop sidebar → Account → Platform fee
-**Status:** Shipped (submission + own history).
-**Trigger:** A seller wants a different platform fee for one of their shops.
+**App / route:** none. The seller portal page `/seller/fee-change-request`, its Money/Stores entry
+links, the seller mobile `SellerPlatformFeeRequest` screen and the gateway endpoint
+`POST /sellers/{id}/platform-fee-request` were **removed**. `/seller/fee-history` remains, read-only.
 
-## Why the fee is per-vendor
+**Status:** Removed on the seller side. The admin review boards are unchanged.
 
-`directory.stores.platform_fee_pct` is a property of the **shop**, not the account
-(`0069`/`0072`). A seller who owns a 6% Food kitchen and a 12% Mart electronics shop requests one
-without touching the other, and the reviewer decides against the specific shop.
+## What a seller can no longer do
 
-## Steps
+- Open `/seller/fee-change-request` (the page no longer exists) or reach it from
+  `/seller/stores`, `/seller/money`, the Explore tiles or `/seller/fee-history`.
+- Open the account card "Request a fee change" in the seller mobile app, or the "Request change"
+  action on a live shop row in the seller registration screen.
+- File a request: the gateway no longer mounts `POST /sellers/{id}/platform-fee-request`, so no
+  seller client can insert a new `PENDING` row.
 
-1. Page loads the caller's vendors from `GET /seller/stores` (`useSellerScope`) and their own request
-   history from `GET /sellers/{id}/platform-fee-requests` (`useSellerFeeChangeRequests`).
-2. Seller picks the vendor. The current fee and the app brand come from that store row; the input
-   mirrors the store's live fee until the seller types.
-3. Seller types a new whole percent. Client-side guards mirror the server's `validPlatformFee`:
-   1–100, and **≥ 5 for a FOOD vendor**; the value must differ from the current fee.
-4. Seller may add an optional "why" (≤ 500 characters, trimmed). It is stored on the request row as
-   `seller_note` (`0106`) — the seller's words, distinct from the admin's `review_reason`.
-5. Submit calls `POST /sellers/{id}/platform-fee-request` with only
-   `{storeId, platformFeePct, reason}` (the gateway decodes with `DisallowUnknownFields` and resolves
-   the current fee + app itself; `reason` may be empty).
-6. On success the request is `PENDING`, the history reloads, and the form is re-armed. A second
-   pending request for the same store is refused by the gateway (`409 request_pending`, partial
-   unique index `seller_fee_requests_one_pending_per_store_idx`).
-7. Approval happens out of band on `/admin/district/fee-change-requests` or
-   `/admin/super/fee-change-requests`; only `APPROVED` writes `directory.stores.platform_fee_pct`.
-   The reviewer sees the seller's reason under the shop name.
+## What still works
 
-## State
-
-- Portal `usePortalStore` session (`sellerId`) + `useSellerScope` (vendors + active store).
-- Nothing is cached locally; the history is re-read from the gateway after each submit.
+- `/seller/fee-history` lists the caller's own requests from
+  `GET /sellers/{id}/platform-fee-requests` (`old% → requested%`, requested-at, the seller's own
+  `seller_note` and the status). It is a read: there is no create action on it.
+- The district and super admin boards (`/admin/district/fee-change-requests`,
+  `/admin/super/fee-change-requests`, and the mobile `FeeChangeRequestsScreen`) still list pending
+  requests and approve or reject them.
 
 ## Data path
 
-- `GET /seller/stores` → `directory.stores`.
 - `GET /sellers/{id}/platform-fee-requests` → `sellers.seller_fee_change_requests`
   (RLS/scope: the owning seller, or an admin for the seller's district/state).
-- `POST /sellers/{id}/platform-fee-request` → one `PENDING` row (`seller_note` holds the seller's
-  optional reason); never mutates the live fee.
 - `PATCH /seller/fee-change-requests/{id}/approve|reject` → `APPROVED` copies `requested_fee_pct`
-  onto the store; `REJECTED` stores `review_reason`.
+  onto `directory.stores.platform_fee_pct`; `REJECTED` stores `review_reason`.
+- No endpoint inserts a seller-filed request any more; existing `PENDING` rows (0049/0072/0106) are
+  still reviewable, so the approval path stays live.
 
 ## Success / error / empty
 
-- **Success:** toast "Request submitted — an admin will review it"; the row appears as Pending.
-- **Error:** the gateway message is surfaced verbatim (e.g. `a fee-change request is already
-  pending`, `platform fee is outside the allowed range for this app`, `the shop owner only` for a
-  STAFF/VIEWER sub-user).
-- **Empty:** no vendors → "Create a shop" path to `/seller/onboarding`; no requests → "No fee change
-  requests found" on the history page.
-- **Read-only sub-users:** a `VIEWER` credential gets `403 read_only` from the gateway on submit;
-  the history read still works.
+- **Success:** the history page reads the caller's rows; there is no submit action to succeed.
+- **Error:** the gateway message is surfaced verbatim when the history read fails.
+- **Empty:** "No fee change requests found" on `/seller/fee-history`.
 
 ## Known gaps
 
 - **No cancel.** Status `CANCELLED` exists in the schema, but no endpoint or UI cancels a pending
   request.
-- Fee/cover still have no seller editor: `PUT /seller/stores/{id}/fee` is admin-only by design.
+- Fee/cover still have no seller editor: `PUT /seller/stores/{id}/fee` is admin-only by design, which
+  is now the only way a shop's fee changes outside an admin approval.
 
 ## Linked docs
 

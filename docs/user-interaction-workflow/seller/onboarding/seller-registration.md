@@ -144,9 +144,8 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
     form on the same account (the `addingShop` branch always wins over the status card, so an
     under-review or approved seller can reach the form) with a cancel bar back to this card. Each
     account's shops render in two labeled sections — **Active shops** (each row: name, category ›
-    sub-category, **Live**, and **Request change**, which opens `SellerPlatformFeeRequest` for that
-    one store) and **Under review** (name, category, **Under review**; no change action until it is
-    live). Submitting the second form returns here with the new shop under **Under review** while
+    sub-category, **Live**) and **Under review** (name, category, **Under review**). Submitting the
+    second form returns here with the new shop under **Under review** while
     the live ones stay in **Active shops**.
 12. **Rejected card** shows the moderator's `rejectionReason` and, when `complianceStatus` is
     `FAILED`, the compliance note. Below it, **What to fix** names each submitted field that is

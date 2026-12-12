@@ -2159,9 +2159,6 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	return s, nil
 }
 
-// ErrPendingRequest is returned when a seller already has a PENDING fee-change request.
-var ErrPendingRequest = errors.New("sellers: a platform-fee request is already pending")
-
 // FeeChangeRequest is one sellers.seller_fee_change_requests row (joined with the seller's name).
 type FeeChangeRequest struct {
 	RequestID       string `json:"requestId"`
@@ -2221,30 +2218,6 @@ func (r *Repo) StoreFeeForSeller(ctx context.Context, storeID, sellerID string) 
 		return 0, "", false, err
 	}
 	return feePct, app, true, nil
-}
-
-// CreateFeeChangeRequest inserts a PENDING request for a VENDOR (store_id). A second pending row for
-// the same store is rejected by the partial unique index and surfaces as ErrPendingRequest.
-// sellerNote is the seller's own explanation (already trimmed/capped by the handler).
-func (r *Repo) CreateFeeChangeRequest(ctx context.Context, sellerID, storeID, districtCode, sellerNote string, currentPct, requestedPct int) (FeeChangeRequest, error) {
-	if r.pool == nil {
-		return FeeChangeRequest{}, fmt.Errorf("sellers: database not configured")
-	}
-	f, err := scanFeeRequest(r.pool.QueryRow(ctx, `
-		insert into sellers.seller_fee_change_requests
-		  (request_id, seller_id, store_id, district_code, current_fee_pct, requested_fee_pct, seller_note)
-		values ($1,$2,nullif($3,''),$4,$5,$6,$7)
-		returning request_id, seller_id, coalesce(store_id,''), '', coalesce(district_code,''), current_fee_pct,
-		          requested_fee_pct, status, admin_note, coalesce(seller_note,''), requested_at,
-		          coalesce(reviewed_by,''), reviewed_at, review_reason`,
-		"fee-"+shortID(), sellerID, storeID, nullIfEmpty(districtCode), currentPct, requestedPct, sellerNote))
-	if err != nil {
-		if isUniqueViolation(err) {
-			return FeeChangeRequest{}, ErrPendingRequest
-		}
-		return FeeChangeRequest{}, err
-	}
-	return f, nil
 }
 
 // ListFeeChangeRequests returns requests newest first, optionally scoped to a district/state and

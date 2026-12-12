@@ -13,7 +13,6 @@ import {
   HiOutlineLockClosed,
   HiOutlineMapPin,
   HiOutlinePlus,
-  HiOutlineReceiptPercent,
   HiOutlineShieldCheck,
   HiOutlineShoppingBag,
   HiOutlineSwatch,
@@ -202,41 +201,6 @@ export function AccountScreen({ activeTarget }: ScreenProps) {
         ))}
 
         <div className="ta-nav-group">
-          <p className="ta-nav-group-title">Partner</p>
-          <div className="ta-nav-card">
-            <div
-              className="ta-nav-row"
-              data-tour-target="fee-request-entry"
-              data-active={activeTarget === "fee-request-entry" || undefined}
-            >
-              <span className="ta-nav-icon" aria-hidden="true">
-                <HiOutlineReceiptPercent />
-              </span>
-              <span className="ta-nav-text">
-                <span className="ta-nav-name">Request a fee change</span>
-                <span className="ta-nav-sub">Ask for a new platform fee per shop</span>
-              </span>
-              <svg
-                className="ta-nav-chevron"
-                viewBox="0 0 24 24"
-                width="15"
-                height="15"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M9 5.5 15.5 12 9 18.5"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-          </div>
-        </div>
-
-        <div className="ta-nav-group">
           <p className="ta-nav-group-title">Preferences</p>
           <div className="ta-nav-card">
             <div className="ta-nav-row">
@@ -384,75 +348,6 @@ export function ReviewScreen({ activeTarget }: ScreenProps) {
       <AppHeader title="Sell with us" back />
       <AppScroll>
         <AppReviewCard active={activeTarget === "review-done"} />
-      </AppScroll>
-    </AppPhone>
-  );
-}
-
-/**
- * Seller app `SellerPlatformFeeRequestScreen`
- * (`features/seller-onboarding/SellerPlatformFeeRequestScreen.tsx`): the store's
- * current platform fee, the requested-percent field, the reason, `Submit
- * request`, then the request history as old → requested percent with a status.
- * One pending request per store; a second submit is refused.
- */
-export function FeeRequestScreen({ activeTarget }: ScreenProps) {
-  return (
-    <AppPhone>
-      <AppHeader title="Platform fee" back />
-      <AppScroll>
-        <AppSection
-          title="Request a fee change"
-          note="Your platform fee is fixed when your store is approved. Ask for a new rate per shop here and an admin will review it."
-        >
-          <div
-            className="ta-field"
-            data-tour-target="fee-current"
-            data-active={activeTarget === "fee-current" || undefined}
-          >
-            <span className="ta-field-label">Current fee · Sharma Mart</span>
-            <span className="ta-field-box">10%</span>
-          </div>
-          <AppField
-            label="Requested fee (%)"
-            value="12"
-            target="fee-amount"
-            active={activeTarget === "fee-amount"}
-          />
-          <div
-            className="ta-field"
-            data-tour-target="fee-reason"
-            data-active={activeTarget === "fee-reason" || undefined}
-          >
-            <span className="ta-field-label">Why should the fee change?</span>
-            <span className="ta-field-box">
-              Higher packaging and delivery costs in our area this quarter.
-            </span>
-          </div>
-          <p className="ta-note">A request for 12% is pending review.</p>
-          <span
-            className="ta-submit"
-            data-tour-target="fee-submit"
-            data-active={activeTarget === "fee-submit" || undefined}
-          >
-            Submit request
-          </span>
-        </AppSection>
-
-        <AppSection title="History" note="One request per store can be pending at a time.">
-          <div
-            className="ta-field"
-            data-tour-target="fee-history"
-            data-active={activeTarget === "fee-history" || undefined}
-          >
-            <span className="ta-field-label">10% → 12%</span>
-            <span className="ta-field-box">PENDING · 17 Nov 2026</span>
-          </div>
-          <div className="ta-field">
-            <span className="ta-field-label">10% → 8%</span>
-            <span className="ta-field-box">REJECTED · 4 Sep 2026</span>
-          </div>
-        </AppSection>
       </AppScroll>
     </AppPhone>
   );

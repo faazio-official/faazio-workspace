@@ -110,7 +110,6 @@ export function sellerNavItems(sector?: Sector | null): NavItem[] {
     { label: "Ads", to: "/seller/ads", icon: Megaphone, group: "Money & Account" },
     { label: "Analytics", to: "/seller/analytics", icon: BarChart3, group: "Money & Account" },
     { label: "Reviews", to: "/seller/reviews", icon: MessageSquare, group: "Money & Account" },
-    { label: "Fee requests", to: "/seller/fee-change-request", icon: Receipt, group: "Money & Account" },
     { label: "Notifications", to: "/seller/notifications", icon: Bell, group: "Money & Account" },
     { label: "Settings", to: "/seller/settings", icon: Settings, group: "Money & Account" },
     { label: "Support", to: "/seller/support", icon: LifeBuoy, group: "Money & Account" },

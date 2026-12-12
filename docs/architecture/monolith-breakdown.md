@@ -148,12 +148,10 @@ projection includes the pin so the console can warn when a shop is unroutable. T
 `GET /sellers/{id}` vendor projection also carries each shop's `address`/`phone`/`hours`/pin and its
 AVIF `photo_keys` resolved to `photoUrls`, so the review page shows where every shop is and its
 gallery (not only its fee).
-The seller portal files a request from `/seller/fee-change-request` (vendor picker over
-`GET /seller/stores`, submit `POST /sellers/{id}/platform-fee-request` with
-`{storeId, platformFeePct, reason}` where `reason` is the optional `seller_note`) and reads
-`/seller/fee-history` (`GET /sellers/{id}/platform-fee-requests`); both are portal-only
-`src/lib/api` calls — no `GatewayClient` method is required and there is no new endpoint, table, or
-cache key (`0106` only adds the `seller_note` column).
+The seller portal no longer files platform-fee requests: `/seller/fee-change-request` and
+`POST /sellers/{id}/platform-fee-request` were removed. `/seller/fee-history` still reads the
+seller's own rows (`GET /sellers/{id}/platform-fee-requests`), and the admin board still approves or
+rejects the rows already filed (`0049` + `0072` + `0106`).
 
 **Customer visibility (0169):** the Super Admin seller ledger gets one switch per store
 (`PUT /admin/seller-stores/{id}/customer-visibility` in `internal/directory`, SUPER_ADMIN only) that

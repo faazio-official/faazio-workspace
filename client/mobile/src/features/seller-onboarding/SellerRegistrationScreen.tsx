@@ -999,8 +999,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   ).filter(Boolean);
 
   // Shops already on this account, split so an approved shop is never mixed with one still
-  // waiting (0192). Each live row carries its own change request; each waiting row states its
-  // status instead of offering an action that cannot run yet.
+  // waiting (0192). Each row states its status; the platform fee is admin-set and there is no
+  // seller fee-request action.
   const renderShopRow = (shop: (typeof myShops)[number]) => (
     <View key={shop.key} style={styles.shopRow}>
       <View style={styles.shopRowCopy}>
@@ -1015,24 +1015,6 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         <AppText style={[styles.shopRowState, shop.live ? styles.shopRowStateLive : null]}>
           {shop.live ? 'Live' : 'Under review'}
         </AppText>
-        {shop.live ? (
-          <TouchableOpacity
-            style={styles.shopRowAction}
-            onPress={() =>
-              navigation.navigate('SellerPlatformFeeRequest', {
-                sellerId: result?.sellerId,
-                storeId: shop.key,
-                app: shop.app,
-                currentFeePct: shop.feePct,
-              })
-            }
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={`Request a platform fee change for ${shop.name}`}
-          >
-            <AppText style={styles.shopRowActionText}>Request change</AppText>
-          </TouchableOpacity>
-        ) : null}
       </View>
     </View>
   );
@@ -2171,13 +2153,6 @@ const styles = StyleSheet.create({
   shopRowEnd: { alignItems: 'flex-end' },
   shopRowState: { fontSize: ms(11), fontWeight: '600', color: neutral.inkMuted },
   shopRowStateLive: { color: semantic.success },
-  shopRowAction: { minHeight: 44, justifyContent: 'center', marginTop: vs(2) },
-  shopRowActionText: {
-    fontSize: ms(11),
-    fontWeight: '600',
-    color: parentRamp.base,
-    textTransform: 'uppercase',
-  },
   workspaceEyebrow: {
     alignSelf: 'stretch',
     textAlign: 'center',

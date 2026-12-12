@@ -113,10 +113,6 @@ export function AccountScreen({ navigation }: Props) {
     navigation.navigate('FeeChangeRequests');
   }, [navigation]);
 
-  const handleOpenPlatformFeeRequest = useCallback(() => {
-    navigation.navigate('SellerPlatformFeeRequest', {});
-  }, [navigation]);
-
   return (
     <View style={[styles.container, { backgroundColor: palette.canvas }]}>
       <AccountView
@@ -133,7 +129,6 @@ export function AccountScreen({ navigation }: Props) {
         onOpenSellWithUs={handleOpenSellWithUs}
         onOpenSellerRequests={handleOpenSellerRequests}
         onOpenFeeChangeRequests={handleOpenFeeChangeRequests}
-        onOpenPlatformFeeRequest={handleOpenPlatformFeeRequest}
         onSignIn={handleSignIn}
         onLogout={handleLogout}
       />

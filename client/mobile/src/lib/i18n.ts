@@ -973,7 +973,6 @@ export const TAMIL_UI: Record<string, string> = {
   '7-day replacement': '7 நாள் மாற்று',
   '7-day streak reward': '7 நாள் தொடர் வெகுமதி',
   'A document was rejected': 'ஒரு ஆவணம் நிராகரிக்கப்பட்டது',
-  'A fee request is already pending approval.': 'கட்டணக் கோரிக்கை ஏற்கனவே அனுமதிக்காகக் காத்திருக்கிறது.',
   'A nearby requester': 'அருகிலுள்ள கோரிக்கையாளர்',
   'A pharmacist will verify your Rx': 'மருந்தாளர் உங்கள் மருந்துச் சீட்டைச் சரிபார்ப்பார்',
   'A shop that breaches food-safety or listing rules can be suspended.': 'உணவுப் பாதுகாப்பு அல்லது பட்டியல் விதிமுறைகளை மீறும் கடை இடைநிறுத்தப்படலாம்.',

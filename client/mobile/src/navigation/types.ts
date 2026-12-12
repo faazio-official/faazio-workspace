@@ -145,13 +145,6 @@ export type RootStackParamList = {
   FaazioRewards: undefined;
   /** Seller onboarding wizard: business, payout, private-bucket KYC and OTP signature. */
   SellWithUs: undefined;
-  /** Seller: file a platform-fee change request for one vendor (admin approval required). */
-  SellerPlatformFeeRequest: {
-    sellerId?: string;
-    storeId?: string;
-    app?: string;
-    currentFeePct?: number;
-  };
   /** Admin platform-fee review queue (DISTRICT_ADMIN scoped / SUPER_ADMIN all). Role-gated in-screen. */
   FeeChangeRequests: undefined;
   /** Admin application queue (DISTRICT_ADMIN scoped / SUPER_ADMIN all). Role-gated in-screen. */
