@@ -195,7 +195,10 @@ support/admin contexts above. Every write is scoped to the caller's `seller_id` 
 `DISTRICT_ADMIN`/`SUPER_ADMIN`. The sellers-context writes exposed to the mobile client are
 `POST /sellers` (partner onboarding, `GatewayClient.submitSellerApplication`) — any authenticated
 applicant may create a `PENDING_REVIEW` seller — and `GET /sellers/me` (`GatewayClient.getMySellerApplication`,
-`auth.Require`) so a still-shopper applicant can read their own application status across sessions (`404` = none). For `DISTRICT_ADMIN`/`SUPER_ADMIN` callers in the
+`auth.Require`) so a still-shopper applicant can read their own application status across sessions (`404` = none).
+A portal `SELLER` credential is resolved by its token's `seller_id` (`Repo.GetBySellerID`) instead of
+`sellers.user_id` — the portal credential id is `pu-…` while `user_id` is the customer-app identity or
+NULL — so the seller app and the web console read their own row for a seller approved by any route. For `DISTRICT_ADMIN`/`SUPER_ADMIN` callers in the
 Account "Seller applications" queue (`SellerRequestsScreen`/`SellerRequestDetailScreen`), the
 role-scoped review methods `GET /sellers`, `GET /sellers/{id}`, `PATCH /sellers/{id}/platform-fee`,
 `POST /sellers/{id}/verify-doc/{docType}`, `POST /sellers/{id}/verify-kyc`, `POST /sellers/{id}/reject`

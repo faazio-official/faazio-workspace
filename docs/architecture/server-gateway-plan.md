@@ -239,11 +239,16 @@ caller) and are event-purged on store live toggle and product edit/status change
   vendors and persist the fresh verdict (`Repo.SaveCompliance`), so a corrected IFSC clears a stale
   `FAILED`. Activation returns `409 compliance_failed` only when the recomputed status is still
   `FAILED` (PENDING still allows the district admin's manual review).
-  **Shopper self-read (`0084`):** `POST /sellers` stores `auth.UserID()` as `sellers.sellers.user_id`,
-  and `GET /sellers/me` (mounted under `auth.Require`, **not** `RequireRole`) returns the caller's
-  newest application or `404 not_found`. This lets a still-shopper applicant read their status
-  across app sessions (`GatewayClient.getMySellerApplication`); the role-gated `GET /sellers/{id}`
-  is unchanged. **Vendor rollup:** `GET /sellers/me`, the `POST /sellers` create response, the admin
+  **Caller self-read (`0084` + portal `seller_id`):** `POST /sellers` stores `auth.UserID()` as
+  `sellers.sellers.user_id`, and `GET /sellers/me` (mounted under `auth.Require`, **not**
+  `RequireRole`) returns the caller's newest application or `404 not_found`. A portal `SELLER`
+  credential (the seller app and the web console) is resolved by `auth.SellerID()` instead
+  (`Repo.GetBySellerID`, `where s.seller_id = $1`): its token id is the portal credential row
+  (`pu-…`) while `sellers.user_id` holds the customer-app identity — or NULL for a landing-page
+  submission — so the `user_id` read alone answered `404` for every seller, whichever route had
+  approved it. A customer-app applicant still reads by `user_id`, so a still-shopper applicant keeps
+  their status across app sessions (`GatewayClient.getMySellerApplication`); the role-gated
+  `GET /sellers/{id}` is unchanged. **Vendor rollup:** `GET /sellers/me`, the `POST /sellers` create response, the admin
   `GET /sellers` list and `GET /sellers/{id}` all carry `vendorCount` + `vendorApps` aggregated from
   `directory.stores`, so the applicant's "Shops" row survives a cross-session reload instead of
   falling back to an empty local draft.

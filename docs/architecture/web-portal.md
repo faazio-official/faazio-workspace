@@ -79,7 +79,9 @@ the session teardown itself is server-side.
 resolves its shop through `useActiveStore` (`fetchSellerStores` → `GET /seller/stores`), which
 returns the account's single store; `activeStoreId` (localStorage) is still persisted so the
 native seller shell can inject `window.__faazio.vendorId` and the store-scoped hooks keep one
-shape. `StoreSwitcher` (`src/components/sellers/StoreSwitcher.tsx`) is now a fixed label: the hub
+shape. `signIn` clears it (with `sellerStores`, its sequence and the per-shop write epochs) before
+the console boots, so an account added or switched in this browser never inherits the previous
+seller's shop. `StoreSwitcher` (`src/components/sellers/StoreSwitcher.tsx`) is now a fixed label: the hub
 header, the orders header and the desktop sidebar render the shop name with no popover and no
 `setActiveStoreId` affordance. `setActiveStoreId` remains the single scope funnel (bumps
 `storeScopeVersion`, calls `notifyVendorChange` to sync `window.__faazio.vendorId`, fires
@@ -706,6 +708,23 @@ the real customer name/phone. Either way the board reflects real gateway rows.
   handlers. The tokens live in HttpOnly cookies and every data call goes through
   `/api/gateway/*`, so no bearer token is readable by JavaScript (see the next section).
   There is no demo directory, no GoTrue/Supabase Auth client and no `X-Dev-*` override.
+- **Multi-account sign-in is a full reload.** `?mode=add` keeps the form up for an already
+  signed-in seller, and the login route places the session in its own slot (`faazio_pat.<slot>` /
+  `faazio_prt.<slot>`, with `faazio_active_slot` pointing at it; a re-login of an account that is
+  already signed in joins its own slot instead of taking a second one). `signIn` records that slot as
+  the active card (`recordSignedInAccount`) **before** any profile or store read — `recordSellerProfile`
+  and `recordActiveStore` key their write on `activeAccountSlot()`, so a slot left over from the
+  previous account stamped the new seller's shop onto the previous card — and clears `activeStoreId` +
+  `sellerStores`, bumping `sellerStoresSeq` so a `GET /seller/stores` still in the air cannot repaint
+  the old shops. The console then lands through `window.location.assign(…)`, not a route push, so no
+  slice of the previous account survives the switch; `switchAccount` does the same.
+- **Sign-in errors are user-friendly; the ref is developer-only.** `portalErrorMessage` never appends
+  the `(ref: <uuid>)` request id: `invalid_credentials` (and the gateway's raw
+  `invalid email or password`) read as `Invalid email or password.`, a `5xx` or a dead connection
+  reads `Unable to sign in right now. Please try again.`, and `rate_limited` asks the user to wait a
+  minute. The full verdict — `code`, `status`, `message` and `requestId` — goes to
+  `console.error("[portal-login]", …)` via `logPortalError`, where the ref matches the gateway's own
+  `X-Request-Id` log line.
 - **Media** — `src/lib/media/productImages.ts` uploads through the gateway media registry to
   Cloudflare R2 and stores an `r2:<key>` reference, resolving it to the CDN origin at render.
   Without a configured gateway it falls back to a data URL for local development.

@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "luc
 import { toast } from "sonner";
 import { signIn, signOut } from "@/lib/api";
 import { hydrateFromGateway } from "@/lib/api/sync";
-import { fetchPortalStatus, portalErrorMessage, type PortalStatus } from "@/lib/portal/auth";
+import { fetchPortalStatus, logPortalError, portalErrorMessage, type PortalStatus } from "@/lib/portal/auth";
 import {
   activeAccount,
   findSavedAccountByEmail,
@@ -208,7 +208,9 @@ function LoginPage() {
         }
         await hydrateFromGateway();
         toast.success("Already logged in to this account — switched to your active session.");
-        router.replace("/seller");
+        // A full navigation, not a route push: every cache and store slice in memory belongs to the
+        // account that was showing, so only a fresh boot guarantees none of it survives the switch.
+        window.location.assign("/seller");
         return;
       }
       const next = initialNext();
@@ -226,11 +228,17 @@ function LoginPage() {
       }
       await hydrateFromGateway();
       toast.success(`Signed in as ${ROLE_LABEL[user.role]}`);
-      // `replace` (not `push`) so Back cannot land the freshly-signed-in user on the form again.
-      // An added account always lands on its own console, never on the previous account's deep link.
-      router.replace(addMode ? "/seller" : next || homeFor(user.role));
+      // `assign`, not `replace`: the console boots from scratch as the account that just signed in, so
+      // no slice of the previous one (its shops, its chosen store) can be left in memory — that stale
+      // scope is what showed an added account the previous seller's store.
+      // `replace` semantics are kept: Back cannot land the freshly-signed-in user on the form again,
+      // and an added account always lands on its own console, never on the previous account's deep link.
+      window.location.assign(addMode ? "/seller" : next || homeFor(user.role));
     } catch (err) {
       submittedRef.current = false;
+      // The form gets the friendly copy; the full verdict (code, status, message and the gateway
+      // `requestId`) goes to the console, so a reported ref matches the gateway's own log line.
+      logPortalError("portal-login", err);
       setError(portalErrorMessage(err));
     } finally {
       setBusy(false);

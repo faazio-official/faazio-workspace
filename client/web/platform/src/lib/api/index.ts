@@ -23,7 +23,6 @@ import {
   recordSignedInAccount,
   removeAccount,
   setActiveSlot,
-  upsertAccountSlot,
 } from "@/lib/portal/accountSlots";
 import type {
   AddonRecord,
@@ -200,17 +199,34 @@ export async function signIn(
     remember,
     opts,
   );
-  state().set(() => ({ session: user, sessionStatus: "signed-in" }));
-  // A plain sign-in is a clean session: the gateway cleared every other slot, so drop their cards.
+  // A plain sign-in is a clean session: the gateway cleared every other slot, so drop their cards
+  // first — `clearAccounts` also drops the active-slot pointer, which the new card writes back below.
   if (!alreadyLoggedIn && !opts.addAccount && opts.slot === undefined) clearAccounts();
-  // One card per seller: a sign-in for an account already on file replaces that card (and removes
-  // any duplicate an older build left behind), so the switcher can never show it twice.
-  upsertAccountSlot({
+  // The account that just signed in is the active one *before* anything reads or writes a card:
+  // `recordSellerProfile`/`recordActiveStore` key their write on `activeAccountSlot()`, so a slot left
+  // over from the previous account would stamp the new seller's shop onto that account's card.
+  // One card per seller: a sign-in for an account already on file replaces that card (and removes any
+  // duplicate an older build left behind), so the switcher can never show it twice.
+  recordSignedInAccount({
     slot,
     accountId: user.accountId,
     sellerId: user.sellerId ?? "",
     email: user.email,
   });
+  // No store-scoped slice may survive the switch: the previous account's shops, the reads still in
+  // the air for them and its chosen `activeStoreId` all belong to the seller who just left. Resetting
+  // here is what lets /seller scope to the *new* seller's first shop instead of painting the old one.
+  state().set((s) => ({
+    session: user,
+    sessionStatus: "signed-in",
+    activeStoreId: null,
+    sellerStores: [],
+    sellerStoresLoaded: false,
+    // A bump, never a reset: `setSellerStores` drops a response whose captured seq no longer matches,
+    // so a read issued before this sign-in can never repaint the previous account's shops.
+    sellerStoresSeq: s.sellerStoresSeq + 1,
+    sellerStoreWrites: {},
+  }));
   armProactiveRefresh(Math.round(expiresIn * 1000 * 0.8));
   return { user, slot, alreadyLoggedIn };
 }

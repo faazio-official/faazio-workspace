@@ -358,14 +358,26 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // me returns the authenticated shopper's latest seller application, or 404 when none exists.
-// callerSeller resolves the application that belongs to the authenticated caller. When the account
-// has none, it claims a submission that was filed without an account — a landing-page ("sell with
-// us") application is written with user_id NULL, so the verified phone on the token is the only thing
-// that identifies it (0197). The claim binds user_id + otp_verified, writes a SELLER_CLAIM audit entry
-// and returns the row, so the app immediately shows "Registration under review" (or "Rejected") and
-// loads the document requests Super Admin queued while the row was unclaimed.
+// callerSeller resolves the application that belongs to the authenticated caller. A portal SELLER
+// credential (the seller app / web console) is resolved by its token's seller_id: its token id is the
+// portal credential row ("pu-…") while sellers.user_id holds the customer-app identity, so the
+// user_id lookup below can never answer for it. A customer-app caller (a still-shopper applicant) is
+// resolved by user_id and, when the account has none, claims a submission that was filed without an
+// account — a landing-page ("sell with us") application is written with user_id NULL, so the verified
+// phone on the token is the only thing that identifies it (0197). The claim binds user_id +
+// otp_verified, writes a SELLER_CLAIM audit entry and returns the row, so the app immediately shows
+// "Registration under review" (or "Rejected") and loads the document requests Super Admin queued while
+// the row was unclaimed.
 func (h *Handler) callerSeller(r *http.Request) (Seller, bool, error) {
 	ctx := r.Context()
+	if auth.Role(ctx) == auth.RoleSeller {
+		// A seller token always names its seller (the verifier rejects one without it), so this is
+		// the whole read: it answers every approved seller — landing page, mobile app or Super
+		// Admin — instead of a 404 the console cannot tell apart from "no application".
+		if sellerID := strings.TrimSpace(auth.SellerID(ctx)); sellerID != "" {
+			return h.repo.GetBySellerID(ctx, sellerID)
+		}
+	}
 	userID := auth.UserID(ctx)
 	s, ok, err := h.repo.GetByUserID(ctx, userID)
 	if err != nil || ok {
