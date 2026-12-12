@@ -101,8 +101,15 @@ func TestProvisionSellerLoginForceOverrideReassigns(t *testing.T) {
 	if !row.Active || !row.MustChange || row.FailedAttempts != 0 || row.LockedUntil != nil {
 		t.Fatalf("want active, must_change, attempts=0 and no lockout, got %+v", row)
 	}
-	if row.PasswordView == "" {
-		t.Fatalf("want the sealed display copy resealed, got %+v", row)
+	// PasswordView is write-only on the row, so the resealed display copy is read back through the
+	// repository and must open to the password the override just returned.
+	sealed, found, err := repo.PasswordView(ctx, seeded.UserID)
+	if err != nil || !found {
+		t.Fatalf("want a resealed display copy: found=%v err=%v", found, err)
+	}
+	shown, err := NewVault("test-pepper").Open(sealed)
+	if err != nil || shown != override.TemporaryPassword {
+		t.Fatalf("want the display copy to be the new password, got %q (err %v)", shown, err)
 	}
 
 	// The previous owner has no login any more, so a re-provision mints a brand-new one for them.
