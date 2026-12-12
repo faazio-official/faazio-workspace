@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
 
@@ -323,14 +324,21 @@ func (h *Handler) clearDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listDrafts(w http.ResponseWriter, r *http.Request) {
-	items, err := h.repo.ListDrafts(r.Context(), 200)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "draft_unavailable", "drafts unavailable")
-		return
-	}
-	// Bare array: the portal reads this as `SellerDraftRecord[]` (useSellerDrafts), unlike the
-	// paginated `{items, nextCursor}` reads it uses for cursor lists.
-	httpx.JSON(w, http.StatusOK, items)
+	// The superadmin console polls this list while it is open, and the row carries the applicant's
+	// typed answers, so it is cached for half a minute under one fixed key and purged by every draft
+	// save/clear/dismiss — a lead that just started typing is on the next read, not a TTL later.
+	httpx.ServeCachedJSONCode(w, r, h.cache, cache.SellerDrafts(), cache.TTLSellerDrafts,
+		"draft_unavailable", "drafts unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.ListDrafts(ctx, 200)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []Draft{}
+			}
+			return items, nil
+		})
 }
 
 // dismissDraft clears another account's draft from the superadmin console (a dead lead the applicant

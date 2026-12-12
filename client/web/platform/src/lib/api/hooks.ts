@@ -105,12 +105,14 @@ export interface LiveProductsState {
  * Authoritative moderation board read (`GET /seller/pricing`, scoped by the gateway: a super admin
  * sees every district, a district admin their own). It is polled live, so a newly submitted seller
  * request or a status change another admin just made lands without a manual refresh; `refresh` still
- * revalidates immediately after this tab's own moderation writes.
+ * revalidates immediately after this tab's own moderation writes. The cadence is 15 s and stretches
+ * to 45 s once the board stops moving, and the read is conditional (an unchanged board answers 304).
  */
 export function useLiveProducts(filter: api.ProductFilter = {}): LiveProductsState {
   const key = JSON.stringify(filter);
   const { data: raw, error, loading, refresh } = useLiveJson<api.SellerConsoleRow[]>(
     remoteConfigured() ? "/seller/pricing" : null,
+    { intervalMs: 15_000, idleIntervalMs: 45_000 },
   );
 
   const data = useMemo(() => {
@@ -141,9 +143,11 @@ export function useOrders(
 }
 
 /**
- * Seller board live poll (`GET /seller/orders`, 6 s). Each successful body is merged into the
- * portal `orders` slice, so an order the store just placed — or its status change made on another
- * device — appears without a manual reload. A failed poll keeps the last good slice.
+ * Seller board live poll (`GET /seller/orders`, 12 s, stretching to 30 s when idle). Each successful
+ * body is merged into the portal `orders` slice, so an order the store just placed — or its status
+ * change made on another device — appears without a manual reload. A failed poll keeps the last good
+ * slice. The read is conditional: the gateway answers an ETag, so an unchanged board is a bodyless
+ * 304 instead of the full history every 6 s.
  *
  * Inside the native seller WebView a newly arrived NEW order also posts `faazio:new-order` to the
  * shell, which plays the native ring; the portal itself never claims the sound played.
@@ -153,7 +157,7 @@ export function useLiveSellerOrders(enabled = true): void {
   const alarm = useRef<"start" | "stop">("stop");
   const { data } = useLiveJson<unknown[]>(
     enabled && remoteConfigured() ? "/seller/orders" : null,
-    { intervalMs: 6_000, idleIntervalMs: 15_000 },
+    { intervalMs: 12_000, idleIntervalMs: 30_000 },
   );
   useEffect(() => {
     if (!Array.isArray(data)) return;
@@ -365,8 +369,13 @@ export function useSellerStores(): {
   return { stores, loading: remoteConfigured() && !loaded && !error, reload };
 }
 
-/** How often the console re-reads the shop list while it is on screen. */
-const SELLER_STORES_POLL_MS = 15_000;
+/**
+ * How often the console re-reads the shop list while it is on screen. Every shop write (live, fee,
+ * availability, cover, menu) purges the cached list, so this poll only has to catch a change made
+ * on another device — which converges within a minute. The read is conditional (`GET /seller/stores`
+ * answers an ETag), so an unchanged list costs one Valkey GET and a bodyless 304 per open console.
+ */
+const SELLER_STORES_POLL_MS = 60_000;
 
 let sellerStoresReaders = 0;
 let sellerStoresTimer: ReturnType<typeof setInterval> | null = null;

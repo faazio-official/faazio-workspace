@@ -29,6 +29,9 @@ export async function resetLocalUserState(): Promise<void> {
   useRewardsStore.getState().reset();
   useNotificationsStore.getState().reset();
   useVendorRatingStore.getState().reset();
+  // The revalidated GET bodies are per-account (a feed carries that shopper's own rails), so the
+  // next account must never be served the previous one's copy when a revalidation answers 304.
+  gateway.clearHeldGets();
   resetProductViews();
   await clearSavedCards();
 }

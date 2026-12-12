@@ -221,6 +221,10 @@ func NewRouter(d Deps) http.Handler {
 	// this same router when a second admin approves, so audit/cache side effects stay single-pathed.
 	approvalsStore := approvals.NewStore(d.Pool, approvals.Registry{})
 	r.Use(approvals.NewGate(approvalsStore, r, grantLimits{pool: d.Pool}).Middleware())
+	// Every successful write drops the cached console reads it can move, so an edit is on the next
+	// read instead of on the next TTL. Installed after auth and the approvals gate, so a write that
+	// was never allowed cannot purge anything.
+	r.Use(purgeOnWrite(d.Cache))
 
 	r.Get("/health", healthHandler(d))
 
@@ -314,7 +318,8 @@ func NewRouter(d Deps) http.Handler {
 	payouts.NewHandler(payoutsRepo, d.Cache, adminsRepo).Register(r)
 	tax.NewHandler(tax.NewRepo(d.Pool)).Register(r)
 	// Central superadmin category taxonomy (0067): read tree/rail for every app + CRUD for the portal.
-	categories.NewHandler(categories.NewRepo(d.Pool)).Register(r)
+	// The list reads are read-through cached per filter (see categories.WithCache).
+	categories.NewHandler(categories.NewRepo(d.Pool)).WithCache(d.Cache).Register(r)
 	districts.NewHandler(districts.NewRepo(d.Pool), adminsRepo, func() error {
 		return geo.Reload(context.Background(), d.Pool)
 	}).Register(r)
@@ -353,6 +358,107 @@ func publicAssetRedirect(signer *r2.Signer) http.HandlerFunc {
 		w.Header().Set("CDN-Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
 		http.Redirect(w, r, url, http.StatusFound)
+	}
+}
+
+// writeInvalidation maps a write subtree to the cached console reads it can move. It is a table,
+// matched with a plain path prefix, for one reason: a write is user-initiated and rare while the poll
+// it invalidates is not, so dropping the whole subtree of every read a write can change is cheaper to
+// maintain than one key per handler — and a route added inside one of these subtrees inherits its
+// invalidation for free. A write that never reaches the gateway over HTTP (a background worker, a
+// rider's in-app handover) is bounded by the read's own TTL instead; that is what the TTLs are for.
+var writeInvalidation = []struct {
+	match []string
+	purge []string
+}{
+	{
+		// Order boards: a placed order, a status move, a payment settle, a prescription checkout,
+		// the Razorpay order/webhook. POST /checkout/validate-coupon is deliberately absent — it is
+		// a read that happens per keystroke and moves nothing.
+		match: []string{
+			"/orders", "/seller/orders", "/admin/orders", "/admin/district/orders",
+			"/prescriptions/", "/razorpay/customer/orders", "/webhooks/razorpay/payments",
+		},
+		purge: []string{cache.OrdersPrefix(), cache.SellerOrdersPrefix(), cache.AdminOrdersPrefix()},
+	},
+	{
+		// Seller console: a shop, its fee/live/availability/cover, a dish, and the public pause
+		// projection a customer screen polls (which embeds the live flag and the menu hours).
+		match: []string{
+			"/seller/stores", "/admin/seller-stores", "/seller/menus",
+		},
+		purge: []string{
+			cache.SellerStoresPrefix(), cache.SellerMenusPrefix(),
+			cache.StoreStatusPrefix(), cache.MenuPrefix(),
+		},
+	},
+	{
+		// Seller catalogue: a product, its stock/Eta/batch/expiry, its price, an addon link. All
+		// three console boards (/seller/products, /seller/inventory, /seller/pricing) read one key.
+		match: []string{
+			"/seller/products", "/seller/inventory", "/seller/pricing",
+			"/seller/addons", "/seller/menu-addons", "/seller/product-addons", "/admin/products",
+		},
+		purge: []string{cache.SellerProductsPrefix()},
+	},
+	{
+		// Onboarding: an application, a decision, a KYC document, a document request, a login
+		// provision, a profile/store-application edit, an autosaved draft.
+		match: []string{"/sellers", "/public/sellers", "/seller-drafts"},
+		purge: []string{cache.SellersPrefix},
+	},
+	{
+		// Taxonomy: a category, its children, its header tags, the rail shape.
+		match: []string{"/categories", "/admin/categories", "/admin/food-master"},
+		purge: []string{cache.TaxonomyCategoriesPrefix()},
+	},
+	{
+		// Portal credentials: a login, its password, its active flag, its agency grants.
+		match: []string{"/admin/portal-users", "/admin/seller-credentials"},
+		purge: []string{cache.PortalUserBoardPrefix()},
+	},
+}
+
+// purgeOnWrite drops the cached console reads a successful write can move. It runs after the
+// handler, so a rejected write (4xx) or a failed one (5xx) purges nothing — that keeps an
+// unauthorised or invalid request from turning into a cache-miss storm — and a 2xx means the row is
+// committed, so the reads must not wait for their TTL.
+func purgeOnWrite(c *cache.Cache) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if c == nil || !c.Enabled() {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			next.ServeHTTP(ww, r)
+			switch r.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				return
+			}
+			if status := ww.Status(); status < 200 || status >= 300 {
+				return
+			}
+			// Detached from the request: the purge must still land when the client hung up after
+			// its write was committed.
+			ctx := context.WithoutCancel(r.Context())
+			path := r.URL.Path
+			for _, rule := range writeInvalidation {
+				matched := false
+				for _, m := range rule.match {
+					if strings.HasPrefix(path, m) {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+				for _, prefix := range rule.purge {
+					c.DelPrefix(ctx, prefix)
+				}
+				return
+			}
+		})
 	}
 }
 

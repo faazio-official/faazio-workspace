@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/go-chi/chi/v5"
@@ -17,10 +19,21 @@ import (
 // any signed-in account; every mutation is SUPER_ADMIN only.
 type Handler struct {
 	repo *Repo
+	// cache is the Valkey read-through cache for the taxonomy list reads. Optional (nil in the
+	// unit tests): a disabled cache just costs the query, which is the documented degradation.
+	cache *cache.Cache
 }
 
 // NewHandler builds the categories handler.
 func NewHandler(repo *Repo) *Handler { return &Handler{repo: repo} }
+
+// WithCache attaches the shared Valkey cache. The taxonomy list is read by the customer filter
+// drawer and the seller form on every open, so it is cached per filter until a category write
+// purges the subtree.
+func (h *Handler) WithCache(c *cache.Cache) *Handler {
+	h.cache = c
+	return h
+}
 
 // Register mounts the category routes.
 func (h *Handler) Register(r chi.Router) {
@@ -134,17 +147,39 @@ func (h *Handler) adminTrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts.Trash = true
-	_, _ = h.repo.PurgeDeleted(r.Context(), CategoryTrashWindow)
+	// A GET must not run a DELETE sweep on every page load: one pass an hour keeps the Deleted tab
+	// honest, and the 7-day undo window means a row swept late is harmless. The lock is the mutex
+	// (SET NX EX); a held lock means another request already swept, so this one just lists.
+	if err := h.cache.AcquireLock(r.Context(), cache.CategoriesPurgeCooldown(), cache.TTLPurgeCooldown); !errors.Is(err, cache.ErrLockHeld) {
+		_, _ = h.repo.PurgeDeleted(r.Context(), CategoryTrashWindow)
+	}
 	h.respond(w, r, opts)
 }
 
 func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptions) {
-	items, err := h.repo.List(r.Context(), opts)
-	if err != nil {
-		httpx.FailServer(w, r, "categories_unavailable", "categories unavailable", err)
-		return
+	parentID := ""
+	if opts.ParentID != nil {
+		parentID = *opts.ParentID
 	}
-	httpx.JSON(w, http.StatusOK, items)
+	// The taxonomy list is a wide scan (a parent join plus two header EXISTS sub-queries) that the
+	// customer filter drawer and the seller form re-read on every open, so it is cached per filter
+	// shape and revalidated by ETag. Any category write purges the subtree (see purgeOnWrite).
+	key := cache.TaxonomyCategories(cache.QueryKey(
+		opts.App, parentID,
+		strconv.FormatBool(opts.TopLevel), strconv.FormatBool(opts.ActiveOnly),
+		opts.Header, strconv.FormatBool(opts.HomeRailOnly), strconv.FormatBool(opts.Trash)))
+	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLTaxonomyList,
+		"categories_unavailable", "categories unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.List(ctx, opts)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []Category{}
+			}
+			return items, nil
+		})
 }
 
 // validTamil reports whether a translated field is Tamil-only (blank means "not translated") and

@@ -4,7 +4,14 @@
 import { usePortalStore, type PortalState } from "@/lib/api/store";
 import { groupKeyOf } from "@/lib/variants/group";
 import { remoteConfigured } from "@/lib/config";
-import { ApiError, remote, toCamel, writeAwaited } from "@/lib/api/http";
+import {
+  ApiError,
+  clearConditionalBodies,
+  getConditional,
+  remote,
+  toCamel,
+  writeAwaited,
+} from "@/lib/api/http";
 import { clearLiveCache } from "@/lib/api/live";
 import { mutate as mutateSWRCache } from "swr";
 import { toast } from "sonner";
@@ -275,9 +282,10 @@ export async function restoreSession(): Promise<SessionRestore> {
   return { status: "signed-out", user: null };
 }
 
-/** Drop every polled body: the ETag cache and SWR's own store. Called on sign-out and dead session. */
+/** Drop every polled body: the ETag caches and SWR's own store. Called on sign-out and a dead session. */
 async function dropLiveData(): Promise<void> {
   clearLiveCache();
+  clearConditionalBodies();
   await mutateSWRCache(() => true, undefined, { revalidate: false });
 }
 
@@ -3206,7 +3214,9 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
  */
 export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<RawSellerStore[]>("/seller/stores");
+  // Conditional: the console polls this every 60 s and the gateway answers an ETag, so an unchanged
+  // shop list is a bodyless 304 that replays the held body instead of re-downloading the rows.
+  const rows = await getConditional<RawSellerStore[]>("/seller/stores");
   return rows.map(mapSellerStoreRow);
 }
 

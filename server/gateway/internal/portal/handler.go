@@ -566,19 +566,34 @@ func (h *Handler) listCredentials(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
 		return
 	}
-	// Run the trash sweep first so a credential past its 7-day window never lingers as restorable.
-	_, _ = h.repo.PurgeDeleted(r.Context(), CredentialTrashWindow)
+	// Sweep the trash first so a credential past its 7-day window never lingers as restorable —
+	// but a GET must not run that DELETE on every page load: once an hour is enough, and a row
+	// swept late is still inside the undo window. A held lock means another request already swept.
+	if err := h.cache.AcquireLock(r.Context(), cache.PortalPurgeCooldown(), cache.TTLPurgeCooldown); !errors.Is(err, cache.ErrLockHeld) {
+		_, _ = h.repo.PurgeDeleted(r.Context(), CredentialTrashWindow)
+	}
 	// The board's single search box: shop name, owner name, phone or email (see credentialSearch).
-	users, err := h.repo.List(r.Context(), r.URL.Query().Get("q"))
-	if err != nil {
+	// It is read through Valkey and revalidated by ETag — the console re-reads it per page, and an
+	// unchanged page is one Valkey GET plus a bodyless 304 instead of a 200-row projection.
+	q := r.URL.Query().Get("q")
+	key := cache.PortalUserBoard(cache.QueryKey(strings.TrimSpace(q)))
+	load := func(ctx context.Context) (any, error) {
+		users, err := h.repo.List(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]userDTO, 0, len(users))
+		for _, u := range users {
+			out = append(out, toUserDTO(u))
+		}
+		return map[string]any{"users": out}, nil
+	}
+	var page map[string]any
+	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLPortalUsers, load, &page); err != nil {
 		failUnavailable(w, "credentials_list", "credentials unavailable", err)
 		return
 	}
-	out := make([]userDTO, 0, len(users))
-	for _, u := range users {
-		out = append(out, toUserDTO(u))
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"users": out})
+	httpx.ConditionalJSON(w, r, http.StatusOK, page)
 }
 
 // listDeletedCredentials returns the trashed credentials still inside the undo window

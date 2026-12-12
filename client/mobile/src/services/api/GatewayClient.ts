@@ -1171,6 +1171,20 @@ export class GatewayClient {
   private refreshInFlight: Promise<boolean> | null = null;
 
   /**
+   * Last body per GET path, with the validator the gateway answered. Every gateway GET is now
+   * conditional (`httpx.ConditionalJSON` / the SDUI feed ETags), so a repeat read — a tab switch, a
+   * foreground return, the 20 s shop-status poll — revalidates with `If-None-Match` and replays this
+   * body on a `304 Not Modified` instead of downloading it again. Dropped on sign-out so the next
+   * account can never read the previous one's rows.
+   */
+  private readonly heldGets = new Map<string, { etag: string; body: unknown }>();
+
+  /** Drop every held GET body (sign-out, account switch). */
+  clearHeldGets(): void {
+    this.heldGets.clear();
+  }
+
+  /**
    * The shopper's active district code (`IN-…`/`DL-…`), pushed here by `serviceabilityStore` whenever
    * coverage resolves. Feeds send it as `X-District-Code` so the gateway fills auto rails with that
    * district's newest approved products/dishes only.
@@ -1452,14 +1466,22 @@ export class GatewayClient {
   }
 
   private async http<T>(path: string, init?: RequestInit): Promise<T> {
+    // Only a GET is revalidated: a write must always reach the server, and its answer is a fresh
+    // body anyway. The held body is keyed by path, which already carries the query string.
+    const conditional = ((init?.method ?? 'GET').toUpperCase()) === 'GET';
+    const held = conditional ? this.heldGets.get(path) : undefined;
     const send = async (): Promise<Response> => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(await this.authHeader()), ...(init?.headers as Record<string, string> | undefined) };
+      if (held?.etag) headers['If-None-Match'] = held.etag;
       return fetch(`${GATEWAY_URL}${path}`, { ...init, headers });
     };
     let res = await send();
     if (res.status === 401 && (await this.recoverSession())) {
       res = await send();
     }
+    // The validator still matches, so the body this device holds is current: replay it and skip the
+    // download. That is what makes the SDUI feed / shop-status refreshes cheap.
+    if (res.status === 304 && held) return held.body as T;
     if (!res.ok) {
       // The gateway error envelope is { error: <message>, code: <machine_code> }. Parse it so the
       // caller can map codes to precise copy; a non-JSON/empty body degrades to the status.
@@ -1489,6 +1511,11 @@ export class GatewayClient {
     // Every product row mirrors its store's open window; one pass here keeps the closed flags that
     // grey a shut shop's cards current on every surface (feeds, search, batch, nearby).
     registerHoursFromPayload(parsed);
+    if (conditional) {
+      const etag = res.headers.get('etag') ?? '';
+      // Only a validated body is worth replaying: with no ETag the next read must refetch anyway.
+      if (etag) this.heldGets.set(path, { etag, body: parsed });
+    }
     return parsed;
   }
 

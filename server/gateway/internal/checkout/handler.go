@@ -542,6 +542,9 @@ func (h *Handler) purgeUserCache(r *http.Request, userID, authUID string, vendor
 		keys = append(keys, cache.ProductReviews(productID))
 	}
 	h.cache.Del(r.Context(), keys...)
+	// The order boards name the deleted account, so they move with it.
+	h.cache.DelPrefix(r.Context(), cache.SellerOrdersPrefix())
+	h.cache.DelPrefix(r.Context(), cache.AdminOrdersPrefix())
 }
 
 // deleteStoredObjects best-effort removes the private prescription blobs after their rows are gone.
@@ -611,6 +614,9 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httpx.Fail(w, http.StatusInternalServerError, "order_failed", "could not place order")
 	default:
+		// A new order must be on both boards on the very next read: the seller's poll would
+		// otherwise show it up to one TTL later.
+		h.purgeOrderBoards(r.Context(), order.UserID)
 		h.notifySellerNewOrder(r, order)
 		httpx.JSON(w, http.StatusCreated, order)
 	}
@@ -1137,35 +1143,45 @@ func (h *Handler) sellerOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	filterSellerID := strings.TrimSpace(r.URL.Query().Get("sellerId"))
 	status := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status")))
+	// The board is read through Valkey and revalidated by ETag: a seller console polls it every 12 s
+	// and an unchanged board then costs one Valkey GET plus a bodyless 304, not a query per poll.
+	// `dbStatus` is the stored label the SQL filters on. The NEW board is the portal projection of
+	// the legacy Processing rows as well, so it deliberately reads every status and filters below —
+	// mapping it to the stored label first would hide those rows from the board.
+	dbStatus := canonicalOrderStatus(status)
 	if status == "NEW" {
-		// NEW is the portal projection of the legacy mobile Processing rows.
-		orders, err := h.repo.SellerOrders(r.Context(), scope, "", filterSellerID)
-		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
-			return
-		}
-		filtered := []Order{}
-		for i := range orders {
-			if portalStatus(orders[i].Status) == "NEW" {
-				orders[i].Status = "NEW"
-				filtered = append(filtered, orders[i])
-			}
-		}
-		httpx.JSON(w, http.StatusOK, filtered)
-		return
+		dbStatus = ""
 	}
-	orders, err := h.repo.SellerOrders(r.Context(), scope, canonicalOrderStatus(status), filterSellerID)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+	var orders []Order
+	key := cache.SellerOrders(orderScopeKey(scope), cache.QueryKey(r.URL.Query().Encode()))
+	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLSellerOrders,
+		func(ctx context.Context) (any, error) {
+			rows, err := h.repo.SellerOrders(ctx, scope, dbStatus, filterSellerID)
+			if err != nil {
+				return nil, err
+			}
+			if rows == nil {
+				rows = []Order{}
+			}
+			return rows, nil
+		}, &orders); err != nil {
+		httpx.FailServer(w, r, "orders_unavailable", "orders unavailable", err)
 		return
 	}
 	if orders == nil {
 		orders = []Order{}
 	}
+	// The cached rows keep their stored status labels so the same list serves every status filter;
+	// the rows are a per-request copy (decoded from JSON), so projecting here is safe.
+	filtered := orders[:0]
 	for i := range orders {
+		if status == "NEW" && portalStatus(orders[i].Status) != "NEW" {
+			continue
+		}
 		orders[i].Status = portalStatus(orders[i].Status)
+		filtered = append(filtered, orders[i])
 	}
-	httpx.JSON(w, http.StatusOK, orders)
+	httpx.ConditionalJSON(w, r, http.StatusOK, filtered)
 }
 
 // sellerScope resolves the caller's order-visibility scope. A SELLER is limited to their stores; a
@@ -1180,19 +1196,55 @@ func sellerScope(r *http.Request) SellerScope {
 	}
 }
 
+// orderScopeKey is the cache-key segment for one caller's order visibility: a super admin sees every
+// order, a district admin their district (or the legacy state), a seller only their own. The claims
+// are hashed so no raw seller/district id is ever used as a key segment.
+func orderScopeKey(s SellerScope) string {
+	return cache.QueryKey(strconv.FormatBool(s.SuperAdmin), s.SellerID, s.DistrictCode, s.StateCode)
+}
+
+// purgeOrderBoards drops every cached order board after an order write, so a placed order or a moved
+// status is on the next read instead of on the next TTL. The customer board is an exact key; the
+// seller and admin boards are per-scope/per-query keys and are purged by prefix, because a write is
+// user-initiated and rare while a poll is not.
+func (h *Handler) purgeOrderBoards(ctx context.Context, userID string) {
+	if h.cache == nil || !h.cache.Enabled() {
+		return
+	}
+	if userID != "" {
+		h.cache.Del(ctx, cache.Orders(userID))
+	}
+	h.cache.DelPrefix(ctx, cache.SellerOrdersPrefix())
+	h.cache.DelPrefix(ctx, cache.AdminOrdersPrefix())
+}
+
 // adminOrders serves the SUPER_ADMIN "All orders" board: every order across all districts/states,
 // newest first, with the real customer name/phone. Optional narrowing (status, seller, store,
 // state, district, q, from/to) is applied but never restricts below "all".
 func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
-	orders, err := h.repo.AllOrders(r.Context(), parseAdminOrderFilter(r))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+	f := parseAdminOrderFilter(r)
+	// Read through Valkey per query shape and revalidated by ETag: the admin board polls, and a
+	// filter that has not moved then answers 304 without a query.
+	var orders []AdminOrderRow
+	key := cache.AdminOrders(cache.QueryKey("all", r.URL.Query().Encode()))
+	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLAdminOrders,
+		func(ctx context.Context) (any, error) {
+			rows, err := h.repo.AllOrders(ctx, f)
+			if err != nil {
+				return nil, err
+			}
+			if rows == nil {
+				rows = []AdminOrderRow{}
+			}
+			return rows, nil
+		}, &orders); err != nil {
+		httpx.FailServer(w, r, "orders_unavailable", "orders unavailable", err)
 		return
 	}
 	if orders == nil {
 		orders = []AdminOrderRow{}
 	}
-	httpx.JSON(w, http.StatusOK, orders)
+	httpx.ConditionalJSON(w, r, http.StatusOK, orders)
 }
 
 // districtAdminOrders serves the DISTRICT_ADMIN board. The district/state come from the caller's
@@ -1202,9 +1254,23 @@ func (h *Handler) districtAdminOrders(w http.ResponseWriter, r *http.Request) {
 	f := parseAdminOrderFilter(r)
 	f.StateCode = ""
 	f.DistrictCode = ""
-	orders, err := h.repo.DistrictOrders(r.Context(), auth.DistrictCode(r.Context()), auth.StateCode(r.Context()), f)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+	district, state := auth.DistrictCode(r.Context()), auth.StateCode(r.Context())
+	// The key carries the caller's own scope, so two districts never share a cached page. The
+	// vertical projection below stays per request (it is claims-derived, not row-derived).
+	var orders []AdminOrderRow
+	key := cache.AdminOrders(cache.QueryKey("district", district, state, r.URL.Query().Encode()))
+	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLAdminOrders,
+		func(ctx context.Context) (any, error) {
+			rows, err := h.repo.DistrictOrders(ctx, district, state, f)
+			if err != nil {
+				return nil, err
+			}
+			if rows == nil {
+				rows = []AdminOrderRow{}
+			}
+			return rows, nil
+		}, &orders); err != nil {
+		httpx.FailServer(w, r, "orders_unavailable", "orders unavailable", err)
 		return
 	}
 	// Vertical scope (0130): a district admin only sees orders from the verticals they manage.
@@ -1220,7 +1286,7 @@ func (h *Handler) districtAdminOrders(w http.ResponseWriter, r *http.Request) {
 	if orders == nil {
 		orders = []AdminOrderRow{}
 	}
-	httpx.JSON(w, http.StatusOK, orders)
+	httpx.ConditionalJSON(w, r, http.StatusOK, orders)
 }
 
 // adminOrderDetail is the SUPER_ADMIN single-order drill-in (line items + latest delivery job).
@@ -1382,7 +1448,7 @@ func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
 		return
 	}
-	h.cache.Del(r.Context(), cache.Orders(updated.UserID))
+	h.purgeOrderBoards(r.Context(), updated.UserID)
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_ACCEPTED", orderID)
 	h.notifyStatus(r, updated, "ACCEPTED")
@@ -1422,7 +1488,7 @@ func (h *Handler) packSellerOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
 		return
 	}
-	h.cache.Del(r.Context(), cache.Orders(updated.UserID))
+	h.purgeOrderBoards(r.Context(), updated.UserID)
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_PACKED", orderID)
 	h.notifyStatus(r, updated, "PACKED")
@@ -1474,7 +1540,7 @@ func (h *Handler) rejectSellerOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated.RefundedPaisa = refunded
-	h.cache.Del(r.Context(), cache.Orders(updated.UserID))
+	h.purgeOrderBoards(r.Context(), updated.UserID)
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_REJECTED", orderID)
 	h.notifyStatus(r, updated, "REJECTED")
@@ -1572,7 +1638,7 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "order not found")
 		return
 	}
-	h.cache.Del(r.Context(), cache.Orders(order.UserID))
+	h.purgeOrderBoards(r.Context(), order.UserID)
 	order.Status = portalStatus(order.Status)
 	h.log(r, "ORDER_"+status, orderID)
 	h.notifyStatus(r, order, status)

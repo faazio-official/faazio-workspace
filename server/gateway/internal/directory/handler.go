@@ -335,33 +335,37 @@ func (h *Handler) setCustomerVisibility(w http.ResponseWriter, r *http.Request) 
 // orderable on a cheap conditional GET, instead of reloading a whole screen. The body is tiny and
 // carries no PII, and its ETag is a hash of the four flags — so a poll that finds nothing changed
 // answers 304.
+// storeStatusEntry carries the "not found" verdict through the cache, so a hit answers 404 exactly
+// like the miss does — an unknown shop id must never become a stale 200 or a 500.
+type storeStatusEntry struct {
+	Found  bool        `json:"found"`
+	Status StoreStatus `json:"status"`
+}
+
 func (h *Handler) storeStatus(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	status, ok, err := h.repo.StoreStatus(r.Context(), id)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+	// Cached before the ETag is computed. That is the whole point of this endpoint: a screen polls
+	// it every 20 s per visible shop, so a cached four-flag body is one Valkey GET and an
+	// unchanged answer is a bodyless 304 — never a Postgres read per poll.
+	var entry storeStatusEntry
+	if err := httpx.CachedValue(r.Context(), h.cache, cache.StoreStatus(id), cache.TTLStoreStatus,
+		func(ctx context.Context) (any, error) {
+			status, ok, err := h.repo.StoreStatus(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return storeStatusEntry{Found: ok, Status: status}, nil
+		}, &entry); err != nil {
+		httpx.FailServer(w, r, "directory_unavailable", "directory unavailable", err)
 		return
 	}
-	if !ok {
+	if !entry.Found {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
 		return
 	}
-	body, err := json.Marshal(status)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
-		return
-	}
-	sum := sha1.Sum(body)
-	etag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
-	w.Header().Set("ETag", etag)
 	// A status read is only useful fresh: it is the one endpoint whose whole point is to notice a
 	// pause the moment it happens, so no shared cache may answer it from a stored body.
-	w.Header().Set("Cache-Control", "no-cache")
-	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && match == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, status)
+	httpx.ConditionalJSON(w, r, http.StatusOK, entry.Status)
 }
 
 func (h *Handler) sellerStores(w http.ResponseWriter, r *http.Request) {
@@ -373,12 +377,22 @@ func (h *Handler) sellerStores(w http.ResponseWriter, r *http.Request) {
 	if auth.Role(r.Context()) != auth.RoleSeller {
 		sellerID = strings.TrimSpace(r.URL.Query().Get("sellerId"))
 	}
-	items, err := h.repo.SellerStores(r.Context(), sellerID, district)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
-		return
-	}
-	httpx.JSON(w, http.StatusOK, items)
+	// The console polls this list, so it is read through Valkey and revalidated by ETag: an
+	// unchanged shop list is one Valkey GET and a bodyless 304 instead of a full projection per
+	// poll. Every store/availability/fee/cover write purges this subtree (see purgeConsoleReads).
+	key := cache.SellerStores(cache.QueryKey(sellerID, district))
+	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLSellerStores,
+		"directory_unavailable", "directory unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.SellerStores(ctx, sellerID, district)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []SellerStore{}
+			}
+			return items, nil
+		})
 }
 
 type vendorRequest struct {
@@ -1175,12 +1189,23 @@ func (h *Handler) sellerMenus(w http.ResponseWriter, r *http.Request) {
 	if auth.Role(r.Context()) != auth.RoleSeller {
 		sellerID = strings.TrimSpace(r.URL.Query().Get("sellerId"))
 	}
-	items, err := h.repo.SellerMenus(r.Context(), sellerID, district, strings.TrimSpace(r.URL.Query().Get("venueId")))
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
-		return
-	}
-	httpx.JSON(w, http.StatusOK, items)
+	venueID := strings.TrimSpace(r.URL.Query().Get("venueId"))
+	// Same read-through as the shop list: the dish list is the heavily joined one (two taxonomy
+	// joins plus a per-dish attribute aggregate), so caching it is worth more than caching
+	// /seller/stores. A menu write purges this subtree.
+	key := cache.SellerMenus(cache.QueryKey(sellerID, district, venueID))
+	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLSellerMenus,
+		"directory_unavailable", "directory unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.SellerMenus(ctx, sellerID, district, venueID)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []SellerMenu{}
+			}
+			return items, nil
+		})
 }
 
 type menuRequest struct {

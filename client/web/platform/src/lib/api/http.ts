@@ -35,6 +35,8 @@ interface RequestOptions {
    * Both writes of one publish carry the same value; a later, separate publish generates a new one.
    */
   idempotencyKey?: string | undefined;
+  /** Extra request headers (a conditional read's If-None-Match). */
+  headers?: Record<string, string> | undefined;
 }
 
 /**
@@ -82,7 +84,7 @@ function url(path: string, query?: RequestOptions["query"]): string {
 }
 
 async function attempt(path: string, options: RequestOptions): Promise<Response> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", ...(options.headers ?? {}) };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey) headers["X-Idempotency-Key"] = options.idempotencyKey;
 
@@ -202,6 +204,50 @@ export const remote = {
   postBinary: <T>(path: string, body: Blob, contentType: string) =>
     requestBinary<T>(path, body, contentType),
 };
+
+// Last body per conditional GET, keyed by the same-origin gateway URL. The console boards answer a
+// weak ETag (Valkey read + `httpx.ConditionalJSON`), so a repeated read — a poll, a tab focus, a
+// resume — revalidates with If-None-Match and replays the held body on a 304: no payload, no parse,
+// no re-render. A read the gateway does not ETag stores no validator and behaves exactly as before.
+const conditionalBodies = new Map<string, { etag: string; body: unknown }>();
+
+/** Drop every held body (sign-out, account switch): the next read starts clean. */
+export function clearConditionalBodies(): void {
+  conditionalBodies.clear();
+}
+
+/**
+ * GET a gateway path that answers an ETag. On `304 Not Modified` the previously held body is
+ * returned unchanged, so the caller keeps its data without a download. Everything else matches
+ * `remote.get` (same error envelope, same single 503 retry, same media-URL normalisation).
+ */
+export async function getConditional<T>(
+  path: string,
+  opts?: Omit<RequestOptions, "method" | "body">,
+): Promise<T> {
+  if (!remoteConfigured()) {
+    throw new ApiError(0, "offline", "Gateway is not configured");
+  }
+  const target = url(path, opts?.query);
+  const held = conditionalBodies.get(target);
+  const send = () =>
+    attempt(path, {
+      ...opts,
+      method: "GET",
+      headers: held?.etag ? { "If-None-Match": held.etag } : undefined,
+    });
+  let res = await send();
+  if (res.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    res = await send();
+    if (res.status === 503) reconnectingToast();
+  }
+  if (res.status === 304 && held) return held.body as T;
+  if (!res.ok) await failFromResponse(res);
+  const body = normalizeMediaUrls((await res.json()) as T);
+  conditionalBodies.set(target, { etag: res.headers.get("etag") ?? "", body });
+  return body;
+}
 
 /**
  * Awaited write to the gateway. The returned promise rejects on failure, so a caller can roll back

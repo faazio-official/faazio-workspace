@@ -320,6 +320,82 @@ func PortalLoginEmail(emailHash string) string {
 // remaining lifetime, so the key never outlives the token it blocks.
 func PortalDeny(jti string) string { return "faazio:v1:auth:deny:" + jti }
 
+// QueryKey hashes a caller's query shape (a filter, a page parameter, an admin's scope) into one
+// short key segment. The reads below are PII-bearing or auth-scoped, so the key has to distinguish
+// every caller-visible variant without ever carrying a raw identifier or filter value.
+func QueryKey(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:12])
+}
+
+// Console read-through keys (egress cut). These wrap the hot console boards that used to hit
+// Postgres on every poll — seller onboarding, the seller shop/menu console, the seller catalog
+// boards and the order boards. Every key has a prefix companion because the traffic is asymmetric:
+// a write is user-initiated and rare, a poll is not. The writer therefore purges the whole subtree
+// (one SCAN, no key bookkeeping) and the poller pays one Valkey GET instead of a query, which is
+// what keeps an approval/rejection/edit visible on the very next read rather than on the next TTL.
+
+// SellerList is one page of the seller onboarding directory (filter-scoped).
+func SellerList(key string) string { return "faazio:v1:sellers:list:" + key }
+
+// SellerMe is one caller's own seller application (identity-scoped: a portal credential's seller id
+// is a different caller from the customer-app user id of the same account).
+func SellerMe(identity string) string { return "faazio:v1:sellers:me:" + identity }
+
+func SellerDrafts() string            { return "faazio:v1:sellers:drafts" }
+func SellerActivity(key string) string { return "faazio:v1:sellers:activity:" + key }
+
+// SellersPrefix is the single purge root for every cached seller-console read (list, me, drafts,
+// activity). One approval, rejection, profile edit, credential provisioning or draft save moves more
+// than one of them, so dropping the subtree is cheaper than tracking which of the four reads moved.
+const SellersPrefix = "faazio:v1:sellers:"
+
+// SellerOrders / AdminOrders are the order boards (scope + filter hashed into the key suffix).
+// Customer orders already cache under Orders(userID) with TTLOrders.
+func SellerOrders(scope, key string) string {
+	return "faazio:v1:checkout:seller-orders:" + scope + ":" + key
+}
+func SellerOrdersPrefix() string { return "faazio:v1:checkout:seller-orders:" }
+func AdminOrders(key string) string {
+	return "faazio:v1:checkout:admin-orders:" + key
+}
+func AdminOrdersPrefix() string { return "faazio:v1:checkout:admin-orders:" }
+
+// OrdersPrefix is every cached customer order board. A write that moves an order from another context
+// (a rider handover, a webhook) does not carry the order's user id, so the board is purged by prefix.
+func OrdersPrefix() string { return "faazio:v1:checkout:orders:" }
+
+// SellerStores / SellerMenus are the seller console's own shop and dish lists (scope-scoped).
+// StoreStatus is the public four-flag pause projection a customer screen re-reads every 20 s.
+func SellerStores(scope string) string { return "faazio:v1:directory:seller-stores:" + scope }
+func SellerStoresPrefix() string       { return "faazio:v1:directory:seller-stores:" }
+func SellerMenus(scope string) string  { return "faazio:v1:directory:seller-menus:" + scope }
+func SellerMenusPrefix() string        { return "faazio:v1:directory:seller-menus:" }
+func StoreStatus(id string) string     { return "faazio:v1:directory:store-status:" + id }
+func StoreStatusPrefix() string        { return "faazio:v1:directory:store-status:" }
+
+// MenuPrefix is every cached public menu (`Menu(venueID)`), purged when a dish is written.
+func MenuPrefix() string { return "faazio:v1:directory:menu:" }
+
+// SellerProducts is the seller console's product/inventory/pricing board (scope + filter hashed).
+func SellerProducts(key string) string { return "faazio:v1:catalog:seller-products:" + key }
+func SellerProductsPrefix() string    { return "faazio:v1:catalog:seller-products:" }
+
+// TaxonomyCategories is one page of the category taxonomy (filter hashed: app, parent, header,
+// trash and the rail rules all select a different list).
+func TaxonomyCategories(key string) string { return "faazio:v1:tax:categories:" + key }
+func TaxonomyCategoriesPrefix() string    { return "faazio:v1:tax:categories:" }
+
+// PortalUserBoard is one page of the superadmin credentials board (search hashed).
+func PortalUserBoard(key string) string { return "faazio:v1:portal:users:" + key }
+func PortalUserBoardPrefix() string    { return "faazio:v1:portal:users:" }
+
+// Purge cooldowns. A GET that reclaims expired rows (portal credential trash, category trash)
+// holds this lock, so the sweep runs at most once per window instead of once per page load. A held
+// lock means "another request already swept" — the read then just lists what is left.
+func PortalPurgeCooldown() string     { return "faazio:v1:portal:purge-cooldown" }
+func CategoriesPurgeCooldown() string { return "faazio:v1:tax:purge-cooldown" }
+
 // TTL helpers.
 const (
 	TTLSearch = 600 * time.Second
@@ -444,6 +520,27 @@ const (
 
 	TTLPortalLoginWindow = 60 * time.Second
 	TTLPortalDeny        = 15 * time.Minute
+
+	// Console read-through TTLs (egress cut). Each bounds how stale a console board may be if a
+	// write's purge is missed (a background worker, a crashed request); a normal write purges the
+	// subtree instead, so an edit is never hidden behind these. Order boards are the shortest
+	// because an order moving is the change a seller acts on.
+	TTLSellerOrders   = 15 * time.Second
+	TTLAdminOrders    = 15 * time.Second
+	TTLStoreStatus    = 20 * time.Second
+	TTLSellerProducts = 30 * time.Second
+	TTLSellerDrafts   = 30 * time.Second
+	TTLSellerActivity = 30 * time.Second
+	TTLSellerList     = 45 * time.Second
+	TTLSellerMe       = 60 * time.Second
+	TTLSellerStores   = 60 * time.Second
+	TTLSellerMenus    = 60 * time.Second
+	TTLPortalUsers    = 60 * time.Second
+	TTLTaxonomyList   = 300 * time.Second
+
+	// TTLPurgeCooldown is the "at most one sweep per window" lock for a GET that reclaims
+	// expired rows (portal credential trash, category trash).
+	TTLPurgeCooldown = time.Hour
 )
 
 // Cache is a JSON read-through cache. A nil/disabled cache (no Valkey client) is safe to call.

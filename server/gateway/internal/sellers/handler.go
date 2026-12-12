@@ -26,8 +26,12 @@ import (
 )
 
 // Handler serves the seller directory + onboarding. Reads and writes are role-gated; every mutation
-// writes an admins.audit_logs row via contracts.AuditWriter. Seller records carry PII, so they are
-// never cached (caching-cloudflare-valkey.md §8).
+// writes an admins.audit_logs row via contracts.AuditWriter.
+//
+// Seller records carry PII, so what is cached here stays deliberately narrow: the four console reads
+// only (the onboarding list, the caller's own application, the drafts list and the operator activity
+// feed), each under a hashed key with a 30–60 s TTL, and purged by every seller write — so an
+// approval or rejection is on the very next read, and no other seller read is ever cached.
 type Handler struct {
 	repo  *Repo
 	cache *cache.Cache
@@ -280,12 +284,21 @@ func (h *Handler) sellerActivity(w http.ResponseWriter, r *http.Request) {
 			state = auth.StateCode(r.Context())
 		}
 	}
-	items, err := h.repo.SellerActivity(r.Context(), district, state, 100)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "seller_activity_unavailable", "seller activity unavailable")
-		return
-	}
-	httpx.JSON(w, http.StatusOK, items)
+	// The operator activity feed is polled every 30 s while the console bell is mounted, and it is a
+	// union over the seller tables, so it is cached per scope and revalidated by ETag.
+	key := cache.SellerActivity(cache.QueryKey(district, state))
+	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLSellerActivity,
+		"seller_activity_unavailable", "seller activity unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.SellerActivity(ctx, district, state, 100)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []SellerActivity{}
+			}
+			return items, nil
+		})
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -314,10 +327,28 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 			f.StateCode = auth.StateCode(r.Context())
 		}
 	}
-	items, err := h.repo.List(r.Context(), f)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+	// The onboarding queue is the widest seller read (the whole applicant row plus a rollup over
+	// every shop) and the console re-reads it on open and after every landed write, so it is cached
+	// per filter shape and revalidated by ETag. The key carries the filter hashed, never a raw id.
+	// The vertical scope below is claims-derived, so it stays per request and is not cached.
+	var items []Seller
+	key := cache.SellerList(cache.QueryKey(f.SellerID, f.StateCode, f.DistrictCode, f.Status))
+	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLSellerList,
+		func(ctx context.Context) (any, error) {
+			rows, err := h.repo.List(ctx, f)
+			if err != nil {
+				return nil, err
+			}
+			if rows == nil {
+				rows = []Seller{}
+			}
+			return rows, nil
+		}, &items); err != nil {
+		httpx.FailServer(w, r, "sellers_unavailable", "sellers unavailable", err)
 		return
+	}
+	if items == nil {
+		items = []Seller{}
 	}
 	if allowed := auth.AllowedVerticals(r.Context()); allowed != nil {
 		filtered := items[:0]
@@ -328,7 +359,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		items = filtered
 	}
-	httpx.JSON(w, http.StatusOK, h.withPhotoURLsList(items))
+	httpx.ConditionalJSON(w, r, http.StatusOK, h.withPhotoURLsList(items))
 }
 
 // listContractTiers returns the active server-owned rate cards.
@@ -403,17 +434,39 @@ func (h *Handler) callerSeller(r *http.Request) (Seller, bool, error) {
 	return claimed, true, nil
 }
 
+// meEntry carries the "no application" verdict through the cache, so a cached hit answers 404
+// exactly like the miss does. A created application is never masked by it: every seller write purges
+// the sellers subtree (see purgeOnWrite in the composition root).
+type meEntry struct {
+	Found  bool   `json:"found"`
+	Seller Seller `json:"seller"`
+}
+
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
-	s, ok, err := h.callerSeller(r)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+	// The console status banner and the mobile app both read this on every boot, and it carries the
+	// same wide applicant row as the list, so it is cached per caller. The key is a hash of the
+	// caller's own identity — never a raw user/seller id — and the TTL is a minute.
+	identity := strings.TrimSpace(auth.SellerID(r.Context()))
+	if identity == "" {
+		identity = strings.TrimSpace(auth.UserID(r.Context()))
+	}
+	var entry meEntry
+	if err := httpx.CachedValue(r.Context(), h.cache, cache.SellerMe(cache.QueryKey(identity)), cache.TTLSellerMe,
+		func(ctx context.Context) (any, error) {
+			s, ok, err := h.callerSeller(r)
+			if err != nil {
+				return nil, err
+			}
+			return meEntry{Found: ok, Seller: s}, nil
+		}, &entry); err != nil {
+		httpx.FailServer(w, r, "sellers_unavailable", "sellers unavailable", err)
 		return
 	}
-	if !ok {
+	if !entry.Found {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "no seller application")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, h.withPhotoURLs(s))
+	httpx.ConditionalJSON(w, r, http.StatusOK, h.withPhotoURLs(entry.Seller))
 }
 
 // vendorApplication is one VENDOR (shop) created with the account. The account itself is

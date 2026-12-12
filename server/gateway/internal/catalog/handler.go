@@ -1029,12 +1029,24 @@ func (h *Handler) sellerProducts(w http.ResponseWriter, r *http.Request) {
 	if auth.Role(r.Context()) != auth.RoleSeller {
 		sellerID = strings.TrimSpace(r.URL.Query().Get("sellerId"))
 	}
-	items, err := h.repo.SellerProducts(r.Context(), sellerID, district, strings.TrimSpace(r.URL.Query().Get("status")))
-	if err != nil {
-		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, items)
+	status := strings.TrimSpace(r.URL.Query().Get("status"))
+	// GET /seller/products, /seller/inventory and /seller/pricing all read this one projection,
+	// and it is the widest list read in the gateway (jsonb attributes, gallery keys, availability
+	// slots plus three taxonomy sub-queries per row). It is therefore cached per scope+filter and
+	// revalidated by ETag; a product/stock/pricing write purges the subtree.
+	key := cache.SellerProducts(cache.QueryKey(sellerID, district, status))
+	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLSellerProducts,
+		"catalog_unavailable", "catalog unavailable",
+		func(ctx context.Context) (any, error) {
+			items, err := h.repo.SellerProducts(ctx, sellerID, district, status)
+			if err != nil {
+				return nil, err
+			}
+			if items == nil {
+				items = []SellerProduct{}
+			}
+			return items, nil
+		})
 }
 
 // sellerInventory lists the caller's product stock rows (GET /seller/inventory). The projection is
@@ -1092,6 +1104,9 @@ func (h *Handler) setGroupStock(w http.ResponseWriter, r *http.Request) {
 // purgeGroupCaches drops every cached read that a group-wide stock change can stale: the store product
 // page and each option's product + stock entry.
 func (h *Handler) purgeGroupCaches(ctx context.Context, groupID, storeID string) {
+	// The console's own product/inventory/pricing boards carry every option of the group, so one
+	// group-wide stock change moves the whole cached read (a write is rare, this is one SCAN).
+	h.cache.DelPrefix(ctx, cache.SellerProductsPrefix())
 	if storeID != "" {
 		h.cache.Del(ctx, cache.StoreProducts(storeID))
 	}
@@ -1212,6 +1227,10 @@ func (h *Handler) setSellerPricing(w http.ResponseWriter, r *http.Request) {
 // purgeProductCaches drops the detail/stock/store rows for a product and every sibling in its
 // variant group. The product detail read embeds variants, so editing one size must refresh them all.
 func (h *Handler) purgeProductCaches(ctx context.Context, p SellerProduct) {
+	// The console boards (/seller/products, /seller/inventory, /seller/pricing) share one cached
+	// projection that carries every row, so an edit moves all of them: one prefix purge, not one
+	// key per board variant.
+	h.cache.DelPrefix(ctx, cache.SellerProductsPrefix())
 	h.cache.Del(ctx, cache.Product(p.ID), cache.Stock(p.ID), cache.StoreProducts(p.StoreID))
 	if p.VariantGroupID == "" {
 		return
