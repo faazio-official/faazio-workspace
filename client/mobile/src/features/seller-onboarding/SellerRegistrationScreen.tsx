@@ -1703,7 +1703,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: allLeavesPicked }}
                     >
-                      <Checkbox checked={allLeavesPicked} onChange={(v) => toggleAllLeaves(shop, v)} />
+                      <Checkbox checked={allLeavesPicked} onToggle={() => toggleAllLeaves(shop, !allLeavesPicked)} />
                       <AppText style={styles.leafRowText}>
                         All {shop.categoryId ? (categoryOptions.find((o) => o.value === shop.categoryId)?.label ?? 'category') : 'category'}
                       </AppText>
@@ -1727,7 +1727,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                           >
                             <Checkbox
                               checked={on}
-                              onChange={(v) => toggleLeaf(shop, option.value, v)}
+                              onToggle={() => toggleLeaf(shop, option.value, !on)}
                             />
                             <AppText style={styles.leafRowText}>{option.label}</AppText>
                           </TouchableOpacity>
