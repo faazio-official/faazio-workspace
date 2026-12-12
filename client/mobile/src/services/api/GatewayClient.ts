@@ -1467,9 +1467,13 @@ export class GatewayClient {
 
   private async http<T>(path: string, init?: RequestInit): Promise<T> {
     // Only a GET is revalidated: a write must always reach the server, and its answer is a fresh
-    // body anyway. The held body is keyed by path, which already carries the query string.
+    // body anyway. The held body is keyed by path + district, because the SDUI feeds carry the
+    // shopper's district in a header (not in the path) — one district's body must never be replayed
+    // for another after a district change.
     const conditional = ((init?.method ?? 'GET').toUpperCase()) === 'GET';
-    const held = conditional ? this.heldGets.get(path) : undefined;
+    const district = ((init?.headers as Record<string, string> | undefined)?.['X-District-Code']) ?? '';
+    const heldKey = `${district}\u0000${path}`;
+    const held = conditional ? this.heldGets.get(heldKey) : undefined;
     const send = async (): Promise<Response> => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(await this.authHeader()), ...(init?.headers as Record<string, string> | undefined) };
       if (held?.etag) headers['If-None-Match'] = held.etag;
@@ -1479,8 +1483,8 @@ export class GatewayClient {
     if (res.status === 401 && (await this.recoverSession())) {
       res = await send();
     }
-    // The validator still matches, so the body this device holds is current: replay it and skip the
-    // download. That is what makes the SDUI feed / shop-status refreshes cheap.
+    // The validator still matches, so the body this device holds is current: replay it instead of
+    // downloading it again. That is what makes the per-focus feed and 20 s shop-status reads cheap.
     if (res.status === 304 && held) return held.body as T;
     if (!res.ok) {
       // The gateway error envelope is { error: <message>, code: <machine_code> }. Parse it so the
@@ -1514,7 +1518,7 @@ export class GatewayClient {
     if (conditional) {
       const etag = res.headers.get('etag') ?? '';
       // Only a validated body is worth replaying: with no ETag the next read must refetch anyway.
-      if (etag) this.heldGets.set(path, { etag, body: parsed });
+      if (etag) this.heldGets.set(heldKey, { etag, body: parsed });
     }
     return parsed;
   }

@@ -159,7 +159,18 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 // ETag — is what bounds that staleness.
 func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64, geo *GeoPoint) {
 	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
-	h.writeJSON(w, r, tag+geoTag(geo), h.cdnSections(sections), version)
+	h.writeJSON(w, r, tag+districtTag(districtOf(r))+geoTag(geo), h.cdnSections(sections), version)
+}
+
+// districtTag names the applied district in a feed's ETag. The body is district-scoped (every rail is
+// compiled for one district), so a validator minted for one district must never answer another
+// district's read with a 304 — and a client that keeps the last body must not replay it after the
+// shopper moved. Empty when the district is unresolved, which is the nationwide fallback.
+func districtTag(district string) string {
+	if district == "" {
+		return ""
+	}
+	return "-d:" + district
 }
 
 // cdnSections rewrites stored legacy gateway /assets banner media onto the CDN origin on read. The
