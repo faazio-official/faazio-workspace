@@ -45,6 +45,13 @@ export interface StoreRecord {
    */
   openTime?: string;
   closeTime?: string;
+  /**
+   * The seller's manual pause (0199) and the server's resolved orderable flag (published, approved,
+   * not paused, rush or hours). Both travel on every Store read now, so a card greys a paused shop
+   * the moment the seller stops — no reload, no clock arithmetic (see `utils/storeHours`).
+   */
+  manualClosed?: boolean;
+  isOpen?: boolean;
   /** Advance-order availability (0142): instant delivery / scheduled pre-orders. */
   instantDelivery?: boolean;
   acceptsScheduledOrders?: boolean;

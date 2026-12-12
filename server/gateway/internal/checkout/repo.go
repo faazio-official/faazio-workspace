@@ -1433,6 +1433,31 @@ func (r *Repo) StoreCoordinates(ctx context.Context, storeIDs []string) (map[str
 	return out, rows.Err()
 }
 
+// AssertStoresOpenTx re-reads the pause and publication flags INSIDE the order transaction. The gate
+// at the top of CreateOrder can be a second old by the time the row is written, so a shop paused in
+// that window would still take the order; this closes the gap at commit time and returns
+// ErrStoreClosed for the first shop that is no longer orderable.
+func (r *Repo) AssertStoresOpenTx(ctx context.Context, tx pgx.Tx, storeIDs []string) error {
+	if len(storeIDs) == 0 {
+		return nil
+	}
+	var closed string
+	err := tx.QueryRow(ctx, `
+		select id from directory.stores
+		 where id = any($1)
+		   and (coalesce(manual_closed, false)
+		        or not coalesce(is_live, false)
+		        or coalesce(approval_status::text, '') <> 'ACTIVE')
+		 limit 1`, storeIDs).Scan(&closed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: store %s", ErrStoreClosed, closed)
+}
+
 // StoreFeeProfile is the per-vendor commercial identity needed for commission and invoicing. The fee
 // is a property of the SHOP (0069), not of the seller account, so checkout resolves it per vendor.
 type StoreFeeProfile struct {
@@ -1447,6 +1472,11 @@ type StoreFeeProfile struct {
 	// inside its window; a running rush window keeps it orderable outside the window.
 	ManualClosed bool
 	RushUntil    *time.Time
+	// Publication state (0201). `is_live` is the seller's own listing switch and the approval is the
+	// Super Admin's verdict; either one off means the shop is not orderable, so checkout refuses it
+	// exactly like a manual pause. Unlisting a shop is the same red line as pausing it.
+	IsLive         bool
+	ApprovalStatus string
 }
 
 // ItemSlots returns the per-item IST selling windows (0195) keyed by "venueID/productID" for menu
@@ -1512,8 +1542,10 @@ func (r *Repo) ItemSlots(ctx context.Context, productIDs, venueIDs []string) (ma
 	return out, dishRows.Err()
 }
 
-// StoreFeeProfiles returns the platform fee for each vendor store, keyed by store id. A store with no
-// owning seller is not returned (it cannot be paid out).
+// StoreFeeProfiles returns the platform fee for each vendor store, keyed by store id, together with
+// the three columns that decide whether the shop may take an order at all: its published flag, its
+// approval verdict and the seller's manual pause. A store with no owning seller is not returned (it
+// cannot be paid out).
 func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[string]StoreFeeProfile, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("checkout: database not configured")
@@ -1525,7 +1557,8 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	rows, err := r.pool.Query(ctx, `
 		select id, seller_id, platform_fee_pct,
 		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'),
-		       manual_closed, rush_until
+		       manual_closed, rush_until,
+		       coalesce(is_live, false), coalesce(approval_status::text, '')
 		  from directory.stores
 		 where id = any($1) and seller_id is not null and seller_id <> ''`, storeIDs)
 	if err != nil {
@@ -1535,7 +1568,7 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	for rows.Next() {
 		var p StoreFeeProfile
 		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct, &p.OpenTime, &p.CloseTime,
-			&p.ManualClosed, &p.RushUntil); err != nil {
+			&p.ManualClosed, &p.RushUntil, &p.IsLive, &p.ApprovalStatus); err != nil {
 			return nil, err
 		}
 		out[p.StoreID] = p

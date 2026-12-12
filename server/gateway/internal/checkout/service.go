@@ -508,8 +508,12 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		// Active hours gate (0155): MART / FOOD / PHARMA refuse an instant order outside the seller's
 		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
 		// The seller's manual switch (0199) outranks the window: a manually closed shop refuses
-		// every order, and a running rush window keeps it orderable outside the window.
+		// every order, and a running rush window keeps it orderable outside the window. The
+		// publication gate (0201) is the same red line: an unlisted or unapproved shop cannot sell.
 		if sf.ManualClosed {
+			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
+		}
+		if !sf.IsLive || sf.ApprovalStatus != "ACTIVE" {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
 		rushActive := sf.RushUntil != nil && sf.RushUntil.After(time.Now())
@@ -726,6 +730,11 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	// transaction. Stock is a boolean (in_stock) now, not a count: nothing is decremented at
 	// checkout, and out-of-stock lines fail before the order row is written.
 	if err := s.repo.WithTx(ctx, func(tx pgx.Tx) error {
+		// Re-check the pause/publication gate in the same transaction that writes the order: a shop
+		// the seller paused between the price pass and this commit must not take the order.
+		if err := s.repo.AssertStoresOpenTx(ctx, tx, storeIDs); err != nil {
+			return err
+		}
 		for _, it := range req.Items {
 			// `directory.menus` dishes are made-to-order and have no inventory.stock row; only
 			// catalog products participate in the availability check.

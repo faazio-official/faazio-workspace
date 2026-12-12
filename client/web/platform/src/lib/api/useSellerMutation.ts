@@ -13,6 +13,12 @@ export interface SellerMutationOptions<TResult> {
   onSuccess?: (result: TResult) => void;
   /** Overrides the error title ("Could not save"). */
   errorTitle?: string;
+  /**
+   * Runs when the write failed, with the error that produced the toast. An optimistic caller uses
+   * this (or the `undefined` return of `run`) to roll its mirrored state back and show an inline
+   * error, instead of leaving a switch looking like it silently reverted.
+   */
+  onError?: (err: unknown) => void;
 }
 
 export function useSellerMutation<TArgs extends unknown[], TResult>(
@@ -42,6 +48,7 @@ export function useSellerMutation<TArgs extends unknown[], TResult>(
       const description =
         err instanceof Error && err.message ? err.message : "The server rejected the change.";
       toast.error(optsRef.current.errorTitle ?? "Could not save", { description });
+      optsRef.current.onError?.(err);
       return undefined;
     } finally {
       inFlight.current = false;

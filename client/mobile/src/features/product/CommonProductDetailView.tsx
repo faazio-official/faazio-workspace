@@ -46,6 +46,7 @@ import type { ProductReviewSummary, PublicCoupon, MenuDish } from '@/services/ap
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { useAddressesStore } from '@/state/addressesStore';
 
 interface ProductDetailViewProps {
@@ -248,6 +249,9 @@ export default function CommonProductDetailView({
   // Active hours (0155): a product whose selling shop is outside its window greys its photo and
   // reads black + disabled on the footer Add, matching the card surfaces.
   const storeClosed = useStoreClosed(product?.storeId);
+  // Keep that shop's pause state live while the page is open (focus + foreground + 20s), so the
+  // Add control greys the moment the seller stops instead of at the next feed read.
+  useStoreStatus([product?.storeId]);
   // Per-item selling windows (0195) arrive precomputed on the product; absent = inherit the shop.
   const itemOutsideWindow = product?.isAvailableNow === false;
   // Stock is one boolean toggle, so there is no per-line quantity ceiling any more.

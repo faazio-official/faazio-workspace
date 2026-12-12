@@ -44,6 +44,8 @@ import PaymentStatusScreen from '@/features/cart/payment/PaymentStatusScreen';
 import PaymentFailedScreen from '@/features/cart/payment/PaymentFailedScreen';
 import { buildUpiIntent, launchUpiPayment } from '@/features/cart/payment/UpiIntent';
 import { askForNotificationPermission } from '@/state/notificationPermissionStore';
+import { useStoreHoursStore } from '@/state/storeHoursStore';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { detectUpiApps, type UpiApp } from '@/services/upi';
 import BreakdownCard from '@/features/cart/payment/components/BreakdownCard';
 import { checkoutErrorMessage, computeTotals, DEFAULT_DELIVERY_FEE_PAISA } from './utils';
@@ -406,6 +408,15 @@ export default function CartView({
     [cartItems, deselectedIds],
   );
   const storeIdsForQuote = useMemo(() => getStoreIdsForItems(selectedItems), [selectedItems]);
+  // Live pause check: while this cart is open, re-verify every shop it holds on focus, on
+  // foreground and every 20s. The read lands in the shared store-hours store, so `pausedStoreIds`
+  // flips the moment a seller stops — no screen reload, and no failed payment.
+  useStoreStatus(storeIdsForQuote);
+  const closedShops = useStoreHoursStore((s) => s.closed);
+  const pausedStoreIds = useMemo(
+    () => storeIdsForQuote.filter((id) => closedShops[id] === true),
+    [storeIdsForQuote, closedShops],
+  );
   const { subtotal, deliveryFee, tax, finalTotal } = computeTotals(
     selectedItems,
     discountAmount,
@@ -1127,6 +1138,15 @@ export default function CartView({
 
         {cartItems.length > 0 && (
           <View style={[styles.bottomBar, { marginBottom: Math.max(tabBarClearance, insets.bottom) }]}>
+            {pausedStoreIds.length > 0 && (
+              // The shop paused while this cart was open: say so plainly and keep the cart, so the
+              // shopper never reaches a pay screen that can only fail with store_closed.
+              <View style={styles.pausedBanner} accessibilityRole="alert">
+                <AppText style={styles.pausedBannerText}>
+                  This store just paused orders. Your cart is saved for when they reopen.
+                </AppText>
+              </View>
+            )}
             {estimatedCoins > 0 && (
               <View style={styles.coinEstimatePill}>
                 <Coins size={ms(12)} color={categorical.amber} strokeWidth={2.2} />
@@ -1134,17 +1154,24 @@ export default function CartView({
               </View>
             )}
             <TouchableOpacity
-              style={[styles.proceedBtn, selectedItems.length === 0 && styles.proceedBtnDisabled]}
+              style={[
+                styles.proceedBtn,
+                (selectedItems.length === 0 || pausedStoreIds.length > 0) && styles.proceedBtnDisabled,
+              ]}
               onPress={() => {
                 // Swiggy-style gate: adding to the cart is open to guests, but paying needs an
                 // account. The pending action re-opens this step after a successful sign-in.
                 if (runAuthGate(() => setStep('FULFILLMENT'))) setStep('FULFILLMENT');
               }}
               activeOpacity={0.88}
-              disabled={selectedItems.length === 0}
+              disabled={selectedItems.length === 0 || pausedStoreIds.length > 0}
             >
               <AppText style={styles.proceedText}>
-                {selectedItems.length === 0 ? 'Select items to pay' : 'Continue'}
+                {pausedStoreIds.length > 0
+                  ? 'Store paused — try again shortly'
+                  : selectedItems.length === 0
+                    ? 'Select items to pay'
+                    : 'Continue'}
               </AppText>
             </TouchableOpacity>
           </View>
@@ -1261,6 +1288,7 @@ export default function CartView({
           contactPhone={accountPhone || savedAddress?.phone}
           processing={paymentProcessing}
           error={paymentError}
+          storeClosed={pausedStoreIds.length > 0}
           onBack={() => setStep('FULFILLMENT')}
           onPlaceOrder={handlePlaceOrder}
         />
@@ -2607,6 +2635,21 @@ const styles = StyleSheet.create({
   },
   proceedBtnDisabled: {
     backgroundColor: neutral.inkSubtle,
+  },
+  pausedBanner: {
+    borderRadius: ms(12),
+    backgroundColor: neutral.surface,
+    borderWidth: 1,
+    borderColor: neutral.inkSubtle,
+    paddingHorizontal: ms(12),
+    paddingVertical: vs(8),
+    marginBottom: vs(8),
+  },
+  pausedBannerText: {
+    color: neutral.ink,
+    fontSize: ms(12),
+    fontWeight: '600',
+    textAlign: 'center',
   },
   proceedText: {
     fontSize: ms(16),

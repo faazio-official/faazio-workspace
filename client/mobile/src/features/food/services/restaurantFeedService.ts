@@ -100,6 +100,8 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
     scheduleSlots: s.scheduleSlots ?? [],
     openTime: s.openTime,
     closeTime: s.closeTime,
+    ...(s.manualClosed !== undefined ? { manualClosed: s.manualClosed } : {}),
+    ...(s.isOpen !== undefined ? { isOpen: s.isOpen } : {}),
   };
 }
 

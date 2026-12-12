@@ -46,7 +46,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
-       show_seller_name, show_address
+       show_seller_name, show_address,
+       coalesce(manual_closed, false), rush_until, approval_status::text
   from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
@@ -59,7 +60,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
        coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
-       show_seller_name, show_address
+       show_seller_name, show_address,
+       coalesce(manual_closed, false), rush_until, approval_status::text
   from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
@@ -196,7 +198,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
 		       coalesce(open_time::text,''), coalesce(close_time::text,''), coalesce(fssai_number,''),
 		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
-		       show_seller_name, show_address
+		       show_seller_name, show_address,
+		       coalesce(manual_closed, false), rush_until, approval_status::text
 		from directory.stores
 		where is_live
 		  and approval_status = 'ACTIVE'
@@ -382,7 +385,8 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		       m.price_paisa, m.mrp_paisa, coalesce(m.image_key, ''), coalesce(m.image, ''),
 		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(m.availability_slots, '[]'::jsonb)
+		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
 		 where m.status = 'ACTIVE'::product_status
@@ -411,15 +415,22 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 			openTime  string
 			closeTime string
 			slotsRaw  []byte
+			manualOut bool
+			rushUntil *time.Time
+			live      bool
+			approval  string
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
-			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
+			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw,
+			&manualOut, &rushUntil, &live, &approval); err != nil {
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
 		// The venue window travels with the card so the SDUI rail can re-evaluate the flag when the
-		// five-minute cached feed is served.
+		// five-minute cached feed is served; the pause flag travels with it for the same reason.
 		d.OpenTime, d.CloseTime = openTime, closeTime
+		d.ManualClosed = manualOut
+		d.IsOpen = storeOrderable(live, approval, manualOut, rushUntil, openTime, closeTime)
 		d.Price = price / 100
 		if mrp != nil && *mrp > price {
 			orig := *mrp / 100
@@ -525,6 +536,9 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			showSellerName bool
 			showAddress    bool
 			rating         float64
+			manualClosed   bool
+			rushUntil      *time.Time
+			approvalStatus string
 		)
 		if err := rows.Scan(
 			&s.ID, &s.App, &s.Name, &s.Categories, &rating, &reviews,
@@ -534,9 +548,12 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 			&s.OpenTime, &s.CloseTime, &s.FSSAINumber, &s.DrugLicenseNumber,
 			&showSellerName, &showAddress,
+			&manualClosed, &rushUntil, &approvalStatus,
 		); err != nil {
 			return nil, err
 		}
+		s.ManualClosed = manualClosed
+		s.IsOpen = storeOrderable(s.IsLive, approvalStatus, manualClosed, rushUntil, s.OpenTime, s.CloseTime)
 		// The registry key wins when it resolves; otherwise the stored cover text is used, moved onto
 		// the current media base if it is a legacy `/assets/{key}` reference.
 		if coverKey != nil && *coverKey != "" && cdnBase != "" {
@@ -788,6 +805,50 @@ func (r *Repo) SetStoreLive(ctx context.Context, id, sellerID, district string, 
 	return s, true, nil
 }
 
+// StoreStatus is the public pause projection (0199): the two flags a customer screen needs to know
+// whether a shop is taking orders, without the PII and commercial fields a full store row carries.
+type StoreStatus struct {
+	StoreID      string `json:"storeId"`
+	IsLive       bool   `json:"isLive"`
+	ManualClosed bool   `json:"manualClosed"`
+	IsOpen       bool   `json:"isOpen"`
+	Reason       string `json:"reason,omitempty"`
+	RushUntil    string `json:"rushUntil,omitempty"`
+}
+
+// StoreStatus reads one store's pause state for the public status endpoint. It is deliberately
+// UNSCOPED — a shopper must be able to ask about the shop in their cart without owning it — and it
+// returns display flags only, never the address/phone columns.
+func (r *Repo) StoreStatus(ctx context.Context, id string) (StoreStatus, bool, error) {
+	if r.pool == nil {
+		return StoreStatus{}, false, fmt.Errorf("directory: database not configured")
+	}
+	var (
+		s         StoreStatus
+		approval  string
+		openTime  string
+		closeTime string
+		rushUntil *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		select id, is_live, coalesce(manual_closed, false), coalesce(manual_close_reason, ''),
+		       coalesce(open_time::text, '09:00'), coalesce(close_time::text, '21:00'),
+		       rush_until, approval_status::text
+		  from directory.stores where id = $1`, id).
+		Scan(&s.StoreID, &s.IsLive, &s.ManualClosed, &s.Reason, &openTime, &closeTime, &rushUntil, &approval)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return StoreStatus{}, false, nil
+		}
+		return StoreStatus{}, false, err
+	}
+	s.IsOpen = storeOrderable(s.IsLive, approval, s.ManualClosed, rushUntil, openTime, closeTime)
+	if rushUntil != nil {
+		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+	}
+	return s, true, nil
+}
+
 // SetStoreAvailability writes the seller's manual open/close switch and rush window (0199), scoped
 // to the caller's seller_id or district (strict). Closed writes both the flag and the reason;
 // opening clears the reason. rushMinutes > 0 starts (or refreshes) a rush window, 0 clears it, and
@@ -895,6 +956,17 @@ func (r *Repo) SetStoreCover(ctx context.Context, id, sellerID, district, key, a
 // platform/storehours so checkout enforces exactly what the store cards render.
 func StoreOpenNow(open, close string, now time.Time) bool {
 	return storehours.OpenNow(open, close, now)
+}
+
+// storeOrderable is the ONE place a customer-facing "can I order right now?" flag is built for a
+// directory row: the shop must be published (is_live), approved, not paused by its seller (0199), and
+// either inside a running rush window or inside its active hours. Every store and product projection
+// in this package calls it, so the flag a card greys on is the flag checkout refuses on.
+func storeOrderable(live bool, approval string, manualClosed bool, rushUntil *time.Time, open, close string) bool {
+	if !live || approval != "ACTIVE" {
+		return false
+	}
+	return storehours.IsOpen(manualClosed, rushUntil, open, close, time.Now())
 }
 
 const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''), coalesce(s.state_code,''),

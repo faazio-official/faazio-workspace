@@ -4,17 +4,18 @@ name: Verify
 # Server job applies every migration to a throwaway Postgres, then runs cmd/dbcheck,
 # which exits 1 on any schema/data mismatch — so a migration without its probe fails here.
 #
-# Triggers are deliberately broad: **every branch push**, every pull request, and a manual dispatch.
-# A shell-less agent (no terminal — see AGENTS.md → "Shell-Less / Mobile Agent Protocol") works on a
-# `feat/*` or `fix/*` branch, so its very first push gets the full gate without waiting for a PR to
-# be opened; a TERMINAL agent's branch is gated the same way before its PR is reviewed. A branch that
-# also has a PR open runs twice (push ref + PR merge ref); that is intended — the push run is the one
-# an agent reads, and `concurrency` cancels a superseded run on the same ref.
+# Triggers are deliberately broad: **every branch push** (`main`, `feat/**`, `fix/**` — "**" covers
+# all three), every pull request, and a manual dispatch. A shell-less agent (no terminal — see
+# AGENTS.md → "Shell-Less / Mobile Agent Protocol") works on a `feat/*` or `fix/*` branch, so its
+# very first push gets the full gate without waiting for a PR to be opened; a TERMINAL agent's branch
+# is gated the same way before its PR is reviewed. A branch that also has a PR open runs twice (push
+# ref + PR merge ref); that is intended — the push run is the one an agent reads, and `concurrency`
+# cancels a superseded run on the same ref.
 #
-# The three checks this gate must always run:
-#   cd server/gateway       && go build/vet/test ./...            (server job)
-#   cd client/web/platform  && npx tsc --noEmit && next build    (web job)
-#   cd client/mobile        && npm run ts:check                   (mobile job, + boundaries)
+# The checks this gate must always run (never delete or narrow one to make a branch pass):
+#   cd server/gateway      && go vet ./... && go test ./internal/{directory,checkout,sdui,ads,catalog,cartstock}/...   (server job, then ./...)
+#   cd client/web/platform && npx tsc --noEmit && next build                                                         (web job)
+#   cd client/mobile       && npm run ts:check && check:boundaries                                                    (mobile job)
 on:
   pull_request:
   push:
@@ -92,6 +93,12 @@ jobs:
         run: go run ./cmd/dbcheck
       - name: Seed
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
+      # The availability/checkout contract first, by name: a store-pause/catalogue regression then
+      # fails in its own step instead of somewhere inside the full `./...` run.
+      - name: Targeted tests (directory + checkout + catalogue)
+        run: |
+          go test -count=1 -p 1 ./internal/directory/... ./internal/checkout/... \
+            ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
       - name: Test (go test -count=1 -p 1 ./...)
         run: go test -count=1 -p 1 ./...
       - name: Boundary lint

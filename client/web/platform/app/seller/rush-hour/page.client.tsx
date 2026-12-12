@@ -1,11 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Zap } from "lucide-react";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { Card, SectionTitle } from "@/components/sellers/kit";
 import { setStoreAvailability } from "@/lib/api";
 import type { SellerStoreSummary } from "@/lib/api";
 import { useSellerScope } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 
 const PRESETS = [30, 60, 90, 120] as const;
@@ -16,8 +17,10 @@ function clock(iso: string): string {
 
 export function RushHour() {
   const { activeStore } = useSellerScope();
-  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
-  useEffect(() => setRow(activeStore), [activeStore]);
+  const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
+  // The shared store slice is the mirror: this page, the Orders strip and the header chip all read
+  // the same row, so a rush window started here shows everywhere at once.
+  const row = activeStore;
 
   const storeId = row?.storeId ?? "";
   const [minutes, setMinutes] = useState<number>(60);
@@ -30,7 +33,13 @@ export function RushHour() {
         ? `Rush on until ${clock(result.rushUntil)}`
         : "Rush mode off",
     errorTitle: "Could not change rush mode",
-    onSuccess: setRow,
+    // The written row is the truth: mirror the window and the re-derived open flag.
+    onSuccess: (result: SellerStoreSummary) =>
+      patchSellerStore(result.storeId, {
+        rushUntil: result.rushUntil,
+        manualClosed: result.manualClosed,
+        isOpen: result.isOpen,
+      }),
   });
 
   function start(mins: number) {

@@ -106,6 +106,12 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusConflict, "seller_deleting", "this seller is no longer available")
 			return
 		}
+		// The shop paused or unlisted between the shopper opening the menu and tapping Add. Same
+		// machine code checkout returns, so the app shows its existing "this store closed" copy.
+		if errors.Is(err, ErrStorePaused) {
+			httpx.Fail(w, http.StatusConflict, "store_closed", "this store is not taking orders right now")
+			return
+		}
 		if errors.Is(err, ErrItemUnavailable) {
 			httpx.FailDetails(w, http.StatusConflict, "item_unavailable",
 				unavailableMessage(err), unavailableDetails(err))

@@ -153,48 +153,70 @@ in here, or the run that ran it in CI — never report a skip (no `DATABASE_URL`
 
 ## Shell-Less / Mobile Agent Protocol
 
-A **shell-less agent** is any harness with no terminal (FreeMilK on iPhone/iPad, DeepSeek web, any
+A **shell-less agent** is any harness with no terminal (FreeMilk on iPhone/iPad, DeepSeek web, any
 phone/chat agent). It has file, git and GitHub tools but cannot run `make`, `tsc`, `go`, `npm` or
-`next`, so the terminal gate above is not available to it. These three rules replace that gate — they
-never relax it, they move it to CI, which is the only place the code is ever compiled for these agents.
+`next`, so the terminal gate above is not available to it. **GitHub Actions CI is its build/test
+loop** — these rules never relax the gate, they move it to CI, which is the only place the code is
+ever compiled for these agents.
 
-1. **Branches: `feat/*` or `fix/*` only — never `main`.** Work on `feat/<slug>` for a feature or
-   `fix/<slug>` for a repair (`feat/seller-mobile-overlays`, `fix/portal-sheet-stacking`). A shell-less
-   agent never pushes to `main`, never force-pushes, and never merges a branch into `main` itself. The
-   branch is what CI watches: `Verify` runs on every branch push, so the first push already gets the
-   full gate. Open a PR (draft is fine) once the branch has its first run, and merge only after all
-   three jobs are green (rule 3) and the user has asked for the merge.
-   > The earlier "REMOTE harnesses push straight to `main`" allowance is **withdrawn**: a push nobody
-   > could compile locally reaches `main` unchecked, and a branch + PR is the only place a check can run.
+- **Never stop at "no shell available".** A missing shell is a routing instruction, not a reason to
+  hand back unverified work: the loop below is what replaces the compiler.
+- **Never push directly to `main`.** Never force-push, never commit to `main`, never merge a branch
+  into `main` yourself.
 
-2. **Static signature pass before every commit.** No compiler runs in the harness, so the agent is the
-   compiler for one pass. Before committing, re-open every file the change touched **and every file that
-   calls a symbol it changed**, and confirm:
-   - **Imports resolve.** Each named import is actually exported by that module (default vs named,
-     `type` imports for types, no import of a deleted file or a renamed symbol), and no import is left
-     unused after the edit — an unused import is the first sign a whole block was replaced.
-   - **Signatures match every caller.** A changed prop, parameter, return value, hook dependency or
-     exported constant is updated at every call site in the repo, not only the file in front of you.
-     Optional props stay optional: `exactOptionalPropertyTypes` is on, so an optional field is typed
-     `foo?: string | undefined` and never passed an accidental `undefined` through a required prop.
-   - **Symbols still exist.** Every reference to a renamed, moved or removed function, component, prop,
+### Mandatory Branch-and-CI Loop
+
+1. **Branch: `feat/<topic>` or `fix/<topic>`.** Always commit and push to a dedicated branch
+   (`feat/seller-mobile-overlays`, `fix/store-pause-sync`). `Verify` runs on every branch push, so
+   the first push already gets the full gate. Open a PR (draft is fine) once the branch has its
+   first run.
+2. **Static signature pass before every push.** No compiler runs in the harness, so the agent is the
+   compiler for one pass. Re-open every touched file **and every file that calls a symbol it
+   changed**, and confirm:
+   - **Every SQL `SELECT` column count matches its `rows.Scan(...)` destination count, in order.**
+     Count them by hand and write the numbers down: `directory/repo.go` (`storeSelect` +
+     `storeListSelect` + `Nearby` → `scanStores`; `NewestDishes` → its own scan), `catalog/repo.go`
+     (`productSelect` + `productListSelect` → `scanProducts`), `checkout/repo.go`
+     (`StoreFeeProfiles`, `AssertStoresOpenTx`), `ads/repo.go` (`serve` → the `LiveAd` scan). A
+     column added to one query and not its scan is a runtime scan error the compiler cannot see —
+     this count is the only check that catches it.
+   - **Every TypeScript import and prop type resolves.** Each named import is actually exported
+     (default vs named, `type` imports for types), no import is left unused after an edit, and every
+     changed prop, parameter or return value is updated at every call site in the repo. Optional
+     props stay optional — `exactOptionalPropertyTypes` is on, so an optional field is typed
+     `foo?: string | undefined` and never handed an accidental `undefined`.
+   - **Symbols and structure are intact.** Every reference to a renamed, moved or removed function,
      field or file was found and updated; no duplicate declaration, no orphaned `export`, no
-     `useState`/`useEffect` left behind for a state that was deleted.
-   - **Structure is intact.** Balanced braces/JSX in each edited file, hooks called unconditionally and
-     in the same order, `"use client"` present where a client API is used, and no `any`,
-     `@ts-ignore` or commented-out code used to paper over a mismatch.
+     `useState`/`useEffect` left behind for a state that was deleted; balanced braces/JSX, hooks
+     called unconditionally in the same order, `"use client"` where a client API is used, and no
+     `any`, `@ts-ignore` or commented-out code used to paper over a mismatch.
    A mismatch the agent cannot resolve is a **stop-and-ask**, never a cast, a stub or a "TODO".
-
-3. **Iterate against the GitHub Actions log until every job is green.** The gate is
-   `.github/workflows/verify.yml`; read its run, do not guess its result:
-   - **server** — `go build`, `go vet`, `go test`, migration-prefix check, `cmd/dbcheck`, boundary lint;
-   - **web** — `npx tsc --noEmit` and `next build` for `client/web/platform`;
-   - **mobile** — `npm run ts:check` and `check:boundaries` for `client/mobile`.
-   Push the branch, read the run (the harness's checks tool — status and failed-job log — or
-   `gh run view --log-failed` when `gh` exists), fix exactly what the log names, push again, and
-   repeat until **all** jobs pass.
+3. **Trigger and inspect the GitHub Actions CI workflow on that branch** — status and failed-job
+   log, via the harness's checks tool (`status` / `logs`) or `gh run view --log-failed` when `gh`
+   exists. `workflow_dispatch` on `verify.yml` also works when a run is needed without a new commit.
+4. **Any red → read the exact failure, fix it, push to the same branch, repeat.** A Go compile
+   error, a SQL scan mismatch, a failing `go test`, a `tsc` error or a failed `next build` is fixed
+   from the log that names it — never by re-running CI hoping for a different result, never by
+   deleting the assertion.
+5. **Merge only when every check is green.** Merge into `main` (or present the branch as ready to
+   merge) only after **all** jobs of `Verify` pass, and only when the user has asked for the merge.
    Never report a run that was not read, call a red or still-running job green, or merge while one is
    red. If no run appears on the branch at all, say that plainly — a missing run is not a pass.
+
+### The gate CI must run for this loop
+
+`.github/workflows/verify.yml` triggers on `push` to **every** branch (so `main`, `feat/**` and
+`fix/**` alike), on `pull_request`, and on `workflow_dispatch`, and runs:
+
+```bash
+cd server/gateway && go build ./... && go vet ./... && go test ./internal/directory/... \
+  ./internal/checkout/... ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
+cd client/web/platform && npx tsc --noEmit
+cd client/mobile      && npm run ts:check
+```
+
+Never delete or narrow a job to make a branch pass. A change to the workflow's trigger or targets is
+a change to the gate itself: keep the three checks above in it.
 
 ## Native builds are CI-only — never run Gradle locally (any runner)
 **Never run `npm run android` / `react-native run-android` / `./gradlew` on this machine.** Local Gradle

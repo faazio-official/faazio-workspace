@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   consumePrefetchedData,
   invalidateRouteData,
@@ -48,6 +50,23 @@ export function useMartFeed(): MartFeedState {
     if (feed) return;
     void load();
   }, [load, feed]);
+
+  // A vendor that paused while this screen sat behind another one must already be grey when the
+  // shopper comes back, so the rows are re-read on focus and on foreground (the same rule the SDUI
+  // screens follow). Only once a feed exists, so a cold start is still a single read.
+  const hasFeed = useRef(false);
+  hasFeed.current = feed !== null;
+  useFocusEffect(
+    useCallback(() => {
+      if (hasFeed.current) void load(true);
+    }, [load]),
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && hasFeed.current) void load(true);
+    });
+    return () => sub.remove();
+  }, [load]);
 
   const refresh = useCallback(() => {
     if (refreshing) return;

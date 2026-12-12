@@ -135,6 +135,11 @@ type Product struct {
 	// read. Empty means the store has no window → the card never guesses a closure.
 	OpenTime  string `json:"openTime,omitempty"`
 	CloseTime string `json:"closeTime,omitempty"`
+	// The selling store's manual switch (0199) and its resolved orderable flag. A paused shop's
+	// items keep their own catalogue state but read closed here, so a card greys immediately
+	// instead of waiting for the schedule to close.
+	ManualClosed bool `json:"manualClosed"`
+	IsOpen       bool `json:"isOpen"`
 	// AvailabilitySlots are the item's IST selling windows (0195), e.g.
 	// [{"start":"07:00","end":"10:30"}]. Empty means "inherit the store window". IsAvailableNow and
 	// NextAvailableAt are evaluated at read time so a card never computes a window itself.
@@ -286,6 +291,11 @@ type Store struct {
 	// serialized — unlike Hours, which is display text.
 	OpenTime  string `json:"openTime"`
 	CloseTime string `json:"closeTime"`
+	// Manual open/close switch (0199) and the resulting orderable flag. ManualClosed is the seller's
+	// own pause, so a customer surface can say "paused" rather than "outside its hours"; IsOpen is
+	// the whole rule evaluated server-side (storehours.IsOpen) so no client re-derives it.
+	ManualClosed bool `json:"manualClosed"`
+	IsOpen       bool `json:"isOpen"`
 	// Advance-order availability (0142). A shop may offer instant delivery, pre-orders, or both.
 	InstantDelivery         bool     `json:"instantDelivery"`
 	AcceptsScheduledOrders  bool     `json:"acceptsScheduledOrders"`
@@ -611,6 +621,10 @@ type SponsoredAd struct {
 	ParentCategoryID string
 	OpenTime         string
 	CloseTime        string
+	// The serving shop's manual pause (0199) and its resolved orderable flag. Serve never picks a
+	// paused shop; the flag travels so a sponsored card already compiled can grey in place.
+	ManualClosed    bool
+	IsOpen          bool
 	Availability     []storehours.TimeSlot
 	ImpressionToken  string
 }
@@ -655,6 +669,10 @@ type DishCard struct {
 	// IsAvailableNow when it is served (the same reason Product carries them).
 	OpenTime  string `json:"openTime,omitempty"`
 	CloseTime string `json:"closeTime,omitempty"`
+	// The venue's manual switch (0199) and the resolved orderable flag, so a cached rail card can
+	// grey a paused kitchen without a second venue read.
+	ManualClosed bool `json:"manualClosed"`
+	IsOpen       bool `json:"isOpen"`
 	// Injected sponsored dish (0208): the same three fields a sponsored Product carries — the "Ad"
 	// pill's server-side flag, the slot a click bills through and the impression token it redeems.
 	IsSponsored     bool   `json:"isSponsored,omitempty"`

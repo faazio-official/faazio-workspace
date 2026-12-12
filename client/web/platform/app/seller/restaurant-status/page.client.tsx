@@ -5,8 +5,8 @@ import { ChevronRight, Info } from "lucide-react";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { Card, RadioRow, SectionTitle, Sheet, Toggle } from "@/components/sellers/kit";
 import { setStoreAvailability } from "@/lib/api";
-import type { SellerStoreSummary } from "@/lib/api";
 import { useSellerScope } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 
 const FOOD_REASONS = ["Kitchen is full", "Staff shortage", "Closing early today", "Technical issue", "Other"];
@@ -18,14 +18,16 @@ function clock(iso: string): string {
 
 export function RestaurantStatus() {
   const { activeStore } = useSellerScope();
+  const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
+  const [error, setError] = useState<string | null>(null);
   const reasons = useMemo(
     () => (activeStore?.sector === "FOOD" ? FOOD_REASONS : OTHER_REASONS),
     [activeStore?.sector],
   );
 
-  // The gateway row is the origin; the mirror flips only after a written response comes back.
-  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
-  useEffect(() => setRow(activeStore), [activeStore]);
+  // The gateway row is the origin; the mirror is the shared store slice, so this page, the Orders
+  // strip and the header chip can never show two different states for the same shop.
+  const row = activeStore;
 
   const storeId = row?.storeId ?? "";
   const closed = row?.manualClosed === true;
@@ -41,15 +43,43 @@ export function RestaurantStatus() {
   const save = useSellerMutation(setStoreAvailability, {
     success: "Status saved",
     errorTitle: "Could not change status",
-    onSuccess: setRow,
+    // The written row is the truth: mirror what the gateway stored.
+    onSuccess: (written) =>
+      patchSellerStore(written.storeId, {
+        manualClosed: written.manualClosed,
+        manualCloseReason: written.manualCloseReason ?? "",
+        isOpen: written.isOpen,
+        rushUntil: written.rushUntil,
+      }),
   });
 
-  function setStatus(open: boolean, why?: string) {
-    if (!storeId) return;
-    void save.run(
+  /** Flip now, write behind it, and restore the previous snapshot when the write is refused. */
+  async function setStatus(open: boolean, why?: string) {
+    if (!storeId || !activeStore) return;
+    const before = {
+      manualClosed: activeStore.manualClosed,
+      manualCloseReason: activeStore.manualCloseReason ?? "",
+      isOpen: activeStore.isOpen,
+    };
+    setError(null);
+    patchSellerStore(
+      storeId,
+      open
+        ? { manualClosed: false, manualCloseReason: "", isOpen: true }
+        : { manualClosed: true, manualCloseReason: why ?? "Closed by seller", isOpen: false },
+    );
+    const result = await save.run(
       storeId,
       open ? { manualClosed: false, reason: "" } : { manualClosed: true, reason: why ?? "Closed by seller" },
     );
+    if (result === undefined) {
+      patchSellerStore(storeId, before);
+      setError(
+        open
+          ? "Could not open the shop. It is still closed — check your connection and try again."
+          : "Could not close the shop. It is still taking orders — check your connection and try again.",
+      );
+    }
   }
 
   return (
@@ -85,9 +115,19 @@ export function RestaurantStatus() {
           <Toggle
             label="Accepting orders"
             checked={!closed}
-            onChange={(v) => (v ? setStatus(true) : setSheet(true))}
+            disabled={!storeId || save.pending}
+            onChange={(v) => (v ? void setStatus(true) : setSheet(true))}
           />
         </div>
+
+        {error ? (
+          <p
+            role="alert"
+            className="border-t border-destructive/40 bg-destructive/10 p-3 text-[11px] font-semibold text-destructive"
+          >
+            {error}
+          </p>
+        ) : null}
 
         {activeStore?.sector === "FOOD" && (
           <Link href="/seller/rush-hour" className="flex items-center justify-between border-t border-border p-4">
@@ -149,7 +189,7 @@ export function RestaurantStatus() {
             <button
               disabled={save.pending || !storeId}
               onClick={() => {
-                setStatus(false, reason);
+                void setStatus(false, reason);
                 setSheet(false);
               }}
               className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"

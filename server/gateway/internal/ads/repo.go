@@ -57,6 +57,11 @@ type LiveAd struct {
 	Vertical        string `json:"app,omitempty"`
 	OpenTime        string `json:"openTime,omitempty"`
 	CloseTime       string `json:"closeTime,omitempty"`
+	// The serving store's manual pause (0199) and its resolved orderable flag. A paused shop never
+	// serves an ad (serve filters it), but the flag still travels so a card already on screen can
+	// grey the sponsored tile the moment the shop pauses.
+	ManualClosed    bool   `json:"manualClosed"`
+	IsOpen          bool   `json:"isOpen"`
 	Availability    []storehours.TimeSlot `json:"availabilitySlots"`
 	ImpressionToken string `json:"impressionToken,omitempty"`
 }
@@ -298,7 +303,8 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 		       coalesce(tc.parent_id, sub.parent_id, ''),
 		       coalesce(st.name, ''), coalesce(st.app::text, ''),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(p.availability_slots, m.availability_slots, '[]'::jsonb)
+		       coalesce(p.availability_slots, m.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.rush_until
 		  from ads.ad_order_items i
 		  join ads.ad_orders o on o.order_id = i.order_id
 		  join directory.stores st on st.id = coalesce(
@@ -314,6 +320,7 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 		   and (o.ends_at is null or o.ends_at > now())
 		   and o.spent_paisa + i.cpc_paisa <= o.budget_paisa
 		   and st.is_live and st.approval_status = 'ACTIVE'
+		   and not coalesce(st.manual_closed, false)
 		   and st.district_code = $2
 		   and (cardinality(o.district_codes) = 0 or st.district_code = any(o.district_codes))
 		   and ($1 = '' or i.placement::text = $1)
@@ -341,13 +348,15 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 		var (
 			a        LiveAd
 			slotsRaw []byte
+			rushTill *time.Time
 		)
 		if err := rows.Scan(&a.SlotID, &a.SellerID, &a.ProductID, &a.ItemType, &a.Placement,
 			&a.StoreID, &a.Name, &a.NameTA, &a.ImageURL, &a.Emoji, &a.PricePaisa, &a.MRPPaisa,
 			&a.Rating, &a.SubCategoryID, &a.ParentCategory, &a.StoreName, &a.Vertical,
-			&a.OpenTime, &a.CloseTime, &slotsRaw); err != nil {
+			&a.OpenTime, &a.CloseTime, &slotsRaw, &a.ManualClosed, &rushTill); err != nil {
 			return nil, err
 		}
+		a.IsOpen = storehours.IsOpen(a.ManualClosed, rushTill, a.OpenTime, a.CloseTime, time.Now())
 		_ = json.Unmarshal(slotsRaw, &a.Availability)
 		if sign {
 			a.ImpressionToken = r.signer.Issue(a.SlotID, time.Now())

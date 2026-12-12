@@ -66,6 +66,18 @@ export function getStoreOpenStatus(hours?: string, now: Date = new Date()): Stor
 export interface StoreHours {
   openTime?: string;
   closeTime?: string;
+  /**
+   * The seller's manual pause (0199), straight off the gateway. `true` closes the shop whatever the
+   * clock says — this is the flag that makes a pause take effect on every card at once.
+   */
+  manualClosed?: boolean;
+  /**
+   * The server's own verdict (`storehours.IsOpen`): online, approved, not paused, and either in a
+   * rush window or inside the active hours. Present on Store/Product/DishCard reads now, so a card
+   * renders the server's answer instead of re-deriving it. `undefined` (an older row) falls back to
+   * the local clock rule below.
+   */
+  isOpen?: boolean;
 }
 
 const IST_OFFSET_MINUTES = 5 * 60 + 30;
@@ -85,11 +97,18 @@ function istMinutes(now: Date): number {
 }
 
 /**
- * True when the shop accepts orders at `now` (default: right now). Mirrors the gateway's
- * `internal/directory.StoreOpenNow` rule (IST, wrap-around for overnight windows); absent or
- * unparseable clocks mean "always open" — never invent a closure.
+ * True when the shop accepts orders at `now` (default: right now).
+ *
+ * The server's own answer wins whenever it travelled with the row: `manualClosed` (0199) closes the
+ * shop immediately, whatever the clock says, and `isOpen` is the whole rule (published, approved,
+ * not paused, rush or hours) already evaluated by `storehours.IsOpen`. Only a row that carries
+ * neither falls back to the local IST window rule — which mirrors `internal/directory.StoreOpenNow`,
+ * and treats absent or unparseable clocks as "always open", so a data gap never invents a closure.
  */
 export function isStoreOpenNow(hours: StoreHours, now: Date = new Date()): boolean {
+  if (hours.manualClosed === true) return false;
+  if (hours.isOpen === false) return false;
+  if (hours.isOpen === true) return true;
   const open = clockMinutes(hours.openTime);
   const close = clockMinutes(hours.closeTime);
   if (open === null || close === null || open === close) return true;
