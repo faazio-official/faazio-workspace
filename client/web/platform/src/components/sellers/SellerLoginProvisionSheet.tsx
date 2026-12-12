@@ -47,6 +47,9 @@ export function SellerLoginProvisionSheet({
   const [busy, setBusy] = useState(false);
   const [issued, setIssued] = useState<SellerLoginCredential | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set only when the refusal is another seller's login, so the warning can offer the override that
+  // reassigns and resets it. A different address drops it again: it no longer applies.
+  const [override, setOverride] = useState(false);
 
   // A sheet reopened for another seller starts from that seller's own address, never the last one.
   useEffect(() => {
@@ -54,12 +57,14 @@ export function SellerLoginProvisionSheet({
     setEmail(seller?.contactEmail ?? "");
     setIssued(null);
     setError(null);
+    setOverride(false);
   }, [open, seller?.sellerId, seller?.contactEmail]);
 
   async function submit() {
     if (!seller) return;
     setBusy(true);
     setError(null);
+    setOverride(false);
     try {
       const { credential } = await provisionSellerLogin(seller.sellerId, email);
       if (credential?.email) {
@@ -73,15 +78,49 @@ export function SellerLoginProvisionSheet({
         return;
       }
       // The provisioner answered without a credential: the verdict is recorded, so the board re-reads.
+      setOverride(Boolean(credential?.existingUserId));
       setError(seller.loginBlockReason || "No login was created. Try an alternate login email.");
       onProvisioned?.();
     } catch (err) {
       if (err instanceof ApiError && err.code === "login_skipped") {
-        // A refusal is not a bug: the reason is the fix (an email that already has a login).
+        // A refusal is not a bug: the reason is the fix (an email that already has a login), and
+        // another seller's login is additionally one click away from being reassigned here.
         setError(err.message);
+        setOverride(err.conflictingRole === "SELLER");
         onProvisioned?.();
       } else {
         toast.error("Could not provision the login", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The override the refusal offers: reassign that login to this seller and reset its password, so
+  // the fresh credential is handed over in the same card as a normal provisioning.
+  async function overrideLogin() {
+    if (!seller) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { credential } = await provisionSellerLogin(seller.sellerId, email.trim(), true);
+      onProvisioned?.();
+      if (credential?.email) {
+        setOverride(false);
+        setIssued(credential);
+        toast.success("Login reassigned — share the temporary password once.");
+        return;
+      }
+      setOverride(Boolean(credential?.existingUserId));
+      setError(credential?.reason || "No login was reassigned. Try an alternate login email.");
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "login_skipped") {
+        setError(err.message);
+        setOverride(err.conflictingRole === "SELLER");
+      } else {
+        toast.error("Could not reassign the login", {
           description: err instanceof Error ? err.message : undefined,
         });
       }
@@ -122,7 +161,12 @@ export function SellerLoginProvisionSheet({
                   type="email"
                   className="num"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    // A new address is a new mint, so the refusal (and its override) no longer applies.
+                    setEmail(e.target.value);
+                    setError(null);
+                    setOverride(false);
+                  }}
                   placeholder="partner@example.com"
                 />
                 <p className="text-[11px] text-muted-foreground">
@@ -130,9 +174,20 @@ export function SellerLoginProvisionSheet({
                 </p>
               </div>
               {error ? (
-                <p className="rounded-md border border-border bg-muted/50 p-3 text-[12px] text-muted-foreground">
-                  {error}
-                </p>
+                <div className="space-y-2 rounded-md border border-border bg-muted/50 p-3">
+                  <p className="text-[12px] text-muted-foreground">{error}</p>
+                  {override ? (
+                    <>
+                      <p className="text-[11px] text-muted-foreground">
+                        That login belongs to another seller. Overriding reassigns it to this seller
+                        and resets its password — the other seller loses it and needs a new login.
+                      </p>
+                      <Button size="sm" disabled={busy} onClick={() => void overrideLogin()}>
+                        {busy ? "Overriding…" : "Override & Reset Login for This Seller"}
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
               ) : null}
               <div className="flex items-center justify-end gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>

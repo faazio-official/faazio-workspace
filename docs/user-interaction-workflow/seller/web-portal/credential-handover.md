@@ -73,11 +73,22 @@ persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `
 3. On a row with no login, **Approve & create login** approves and opens that dialog, and
    **Create login** opens the sheet pre-filled for that seller.
 4. A refused provisioning answers `409 login_skipped`: the sheet shows the exact reason and keeps the
-   alternate login email editable.
+   alternate login email editable. When the reason is **another seller's login** on that email, the
+   warning carries one inline action — **Override & Reset Login for This Seller** — beside the still
+   editable email input (`0209`). It calls the same endpoint with `forceOverride: true`, which
+   reassigns that `admins.portal_users` row to this seller with a fresh password, and the **Credential
+   ready** dialog opens at once. The seller who lost the login records `SKIPPED` ("Login reassigned by
+   super admin") and reappears on the board as a seller that needs one. An email that belongs to an
+   admin login, or to a seller **staff** credential, is refused just the same and never offers the
+   override.
 5. Every verdict is audited (`SELLER_LOGIN_SKIPPED` on a skip/failure, `SELLER_LOGIN_PROVISIONED` on
-   success) and the board re-reads, so a retried seller moves out of the list the moment a login exists.
+   success, `SELLER_LOGIN_REASSIGNED` on the seller that lost a reassigned login) and the board
+   re-reads, so a retried seller moves out of the list the moment a login exists.
 6. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
    **No portal login — <reason>** warning plus a **Retry Login** action that opens the same sheet.
+7. The retry sheet (**Provision login**, opened from a row or **Retry Login**) offers the same
+   **Override & Reset Login for This Seller** button on that refusal, so a super admin never hits a
+   dead end there either.
 
 ### B. View a credential password (`/admin/super/credentials`)
 
@@ -134,6 +145,8 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
 - `provisioning` (the alternate-email retry) is page-local too.
 - `provisioning` (the retry sheet target) and `handover` (the credential a provisioning retry minted) are
   page-local, like `issued`.
+- `override` (the colliding-login offer) is page-local in both provision sheets: a refusal that names
+  another seller's login sets it, and editing the email or reopening the sheet clears it.
 
 ## Data path
 
@@ -144,8 +157,12 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   one mint's address only — `contact_email` is never rewritten and the mint sends no notification.
 - `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner + verdict write.
 - `provisionSellerLogin()` → `POST /sellers/{id}/provision-login` → `sellers/handler.go
-  provisionSellerLogin` (admin-scoped, `ACTIVE` only, optional `{email}`) → the same provisioner →
-  `200 {seller, credential}` or `409 login_skipped {reason}`.
+  provisionSellerLogin` (admin-scoped, `ACTIVE` only, optional `{email, forceOverride}`) → the same
+  provisioner → `200 {seller, credential}` or `409 login_skipped {reason, credential, conflictingRole,
+  conflictingId}`. `forceOverride` calls `portal/repo.go ReassignSellerLogin` (the row is repointed at
+  the seller with a fresh hash + sealed `password_view`, `must_change = true`, lockout/failure counter
+  cleared), records `SKIPPED` on the seller that lost it and audits `SELLER_LOGIN_REASSIGNED`; an admin
+  or seller staff login is never reassigned.
 - `listSellerCredentials()` → `GET /admin/seller-credentials` → `portal/handler.go listSellerCredentials`
   → `repo.List` (issued logins, with `source`/`status`/`login_state`/`login_block_reason` joined from
   `sellers.sellers`) + `repo.ListUnprovisioned` (`sellers.sellers` rows with no live login, tagged
@@ -184,6 +201,11 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   answers 500; Reset re-seals). The Argon2id `password_hash` remains the sign-in authority.
 - Every reveal is audit-logged (`PORTAL_USER_PASSWORD_VIEW`); the log holds actor, role and IP hash
   only.
+- The override never crosses roles: an admin login (`role != 'SELLER'`) and a seller staff credential
+  (`sub_role` set) are refused even with `forceOverride`, so a seller application can never take over
+  an admin sign-in or a staff login. The reassignment is audited (`SELLER_LOGIN_REASSIGNED`), the
+  previous owner's row records `SKIPPED`, and the dark corner is the previous owner's live sessions:
+  the override resets the password but, like every superadmin reset, does not revoke them.
 - Every seller must change the password at first sign-in (`must_change`); the new password is sealed
   for superadmin View and the previous ciphertext is replaced.
 - A trashed credential cannot authenticate (`deleted_at is null` guards every lookup) and no longer

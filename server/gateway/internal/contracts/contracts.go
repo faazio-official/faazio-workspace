@@ -865,13 +865,24 @@ type SellerLogin struct {
 	Created           bool   `json:"created"`
 	Skipped           bool   `json:"skipped,omitempty"`
 	Reason            string `json:"reason,omitempty"`
+	// ExistingSellerID / ExistingUserID name the other seller's live login that already owns the
+	// requested email, set on a refusal so the superadmin console can offer the one-click override
+	// (0209). Both are empty when nothing collided, and for an admin or staff login — those are
+	// never overridable.
+	ExistingSellerID string `json:"existingSellerId,omitempty"`
+	ExistingUserID   string `json:"existingUserId,omitempty"`
+	// ReassignedFromSellerID is the seller that owned the login before a force override moved it to
+	// the requested account and reset its password. Empty on every other outcome.
+	ReassignedFromSellerID string `json:"reassignedFromSellerId,omitempty"`
 }
 
 // SellerLoginProvisioner auto-creates a scoped SELLER portal credential on approval (implemented by
 // internal/portal). Provisioning must be idempotent: a seller that already has this login is reused,
-// never duplicated or re-passworded.
+// never duplicated or re-passworded. forceOverride is the superadmin's deliberate override of an
+// email that already belongs to ANOTHER seller's login: that row is reassigned to this seller and
+// reset with a fresh password. It never applies to an admin or staff login.
 type SellerLoginProvisioner interface {
-	ProvisionSellerLogin(ctx context.Context, sellerID, email, displayName string) (SellerLogin, error)
+	ProvisionSellerLogin(ctx context.Context, sellerID, email, displayName string, forceOverride bool) (SellerLogin, error)
 }
 
 // Sub-user invite/credential errors (portal implements the provisioner; sellers maps them to HTTP).

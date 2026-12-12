@@ -1059,7 +1059,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		// seller is visible on the credentials board with a one-click retry instead of being stranded.
 		// An alternate loginEmail mints on that address in the same request, so an admin who already
 		// knows the contact address collides never needs the retry at all.
-		resp.Credential = h.provisionLogin(r.Context(), after, req.LoginEmail)
+		resp.Credential = h.provisionLogin(r, after, req.LoginEmail, false)
 		state, reason := loginVerdict(resp.Credential)
 		// `after` was read before the verdict was persisted, so the response carries the fresh state
 		// itself (reason is empty once the login exists, which clears a stale block reason).
@@ -1210,7 +1210,7 @@ func (h *Handler) verifyKYC(w http.ResponseWriter, r *http.Request) {
 	h.notifyStatus(r.Context(), after.SellerID, after.Status, "")
 	// verifyKYC is the activation shortcut, so it mints the login exactly like setStatus does (0209):
 	// a refused provisioning is recorded on the account and shows on the credentials board.
-	credential := h.provisionLogin(r.Context(), after, "")
+	credential := h.provisionLogin(r, after, "", false)
 	if state, reason := loginVerdict(credential); state != LoginStateProvisioned {
 		h.log(r, "SELLER_LOGIN_SKIPPED", after.SellerID, nil, map[string]string{
 			"status": after.Status, "reason": reason,
@@ -1241,6 +1241,11 @@ type sellerDetailResponse struct {
 // failure, not a refusal). It carries no PII and is retryable from POST /sellers/{id}/provision-login.
 const loginFailedReason = "login provisioning failed"
 
+// loginReassignedReason is the verdict recorded on the seller whose login a superadmin override
+// reassigned to another account (0209): they no longer have a sign-in, so the credentials board
+// lists them again as a seller that needs one.
+const loginReassignedReason = "Login reassigned by super admin"
+
 // loginVerdict maps a provisioning outcome onto the persisted sellers.sellers.login_state + its reason
 // (0209). A nil credential means no provisioner is wired, so nothing was attempted.
 func loginVerdict(c *contracts.SellerLogin) (state, reason string) {
@@ -1259,9 +1264,11 @@ func loginVerdict(c *contracts.SellerLogin) (state, reason string) {
 // provisionLogin creates (or reuses) the seller's portal login and records the verdict on the account
 // (0209). overrideEmail replaces the application's contact email for the retry path, where that address
 // already belongs to another portal login — the reason the automatic provisioning was skipped.
+// forceOverride reassigns and resets that other seller's login instead of refusing (the superadmin's
+// one-click override); the seller who lost it records the skip and the reassignment is audited.
 // It is best-effort: a provisioning failure must never roll back an approval the admin already
 // committed, so it is reported in the response instead. The temporary password is never logged.
-func (h *Handler) provisionLogin(ctx context.Context, s Seller, overrideEmail string) *contracts.SellerLogin {
+func (h *Handler) provisionLogin(r *http.Request, s Seller, overrideEmail string, forceOverride bool) *contracts.SellerLogin {
 	if h.logins == nil {
 		return nil
 	}
@@ -1269,13 +1276,22 @@ func (h *Handler) provisionLogin(ctx context.Context, s Seller, overrideEmail st
 	if email == "" {
 		email = s.ContactEmail
 	}
-	login, err := h.logins.ProvisionSellerLogin(ctx, s.SellerID, email, s.OwnerName)
+	ctx := r.Context()
+	login, err := h.logins.ProvisionSellerLogin(ctx, s.SellerID, email, s.OwnerName, forceOverride)
 	if err != nil {
 		h.recordLoginState(ctx, s.SellerID, LoginStateFailed, loginFailedReason)
 		return &contracts.SellerLogin{Skipped: true, Reason: loginFailedReason}
 	}
 	state, reason := loginVerdict(&login)
 	h.recordLoginState(ctx, s.SellerID, state, reason)
+	// A force override took that login away from the seller who owned it (0209): their account has
+	// no sign-in any more, so it records the skip and the reassignment is audited on that row.
+	if login.ReassignedFromSellerID != "" {
+		h.recordLoginState(ctx, login.ReassignedFromSellerID, LoginStateSkipped, loginReassignedReason)
+		h.log(r, "SELLER_LOGIN_REASSIGNED", login.ReassignedFromSellerID, nil, map[string]string{
+			"loginReassignedTo": s.SellerID,
+		})
+	}
 	return &login
 }
 
@@ -1291,9 +1307,14 @@ func (h *Handler) recordLoginState(ctx context.Context, sellerID, state, reason 
 
 // provisionLoginRequest is the optional body of POST /sellers/{id}/provision-login. Email is the
 // alternate login address, used when the application's own contact email already belongs to another
-// portal login — the only refusal an admin can actually fix.
+// portal login — the only refusal an admin can actually fix. ForceOverride is the superadmin's
+// deliberate override of that collision: the other seller's login is reassigned to this seller and
+// reset with a fresh password.
 type provisionLoginRequest struct {
 	Email string `json:"email"`
+	// ForceOverride reassigns and resets a seller login that already owns the email (0209). It never
+	// applies to an admin or staff login, so a seller can never take over an admin sign-in.
+	ForceOverride bool `json:"forceOverride,omitempty"`
 }
 
 // sellerLoginResponse is the seller row plus the one-time credential a provisioning minted. A refused
@@ -1330,7 +1351,7 @@ func (h *Handler) provisionSellerLogin(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "provide a valid alternate login email")
 		return
 	}
-	credential := h.provisionLogin(r.Context(), s, override)
+	credential := h.provisionLogin(r, s, override, req.ForceOverride)
 	if credential == nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "login_provisioning_unavailable",
 			"login provisioning is not enabled on this deployment")
@@ -1344,18 +1365,28 @@ func (h *Handler) provisionSellerLogin(w http.ResponseWriter, r *http.Request) {
 		// the gateway's error envelope, so the console shows the verdict, not a bare status.
 		h.log(r, "SELLER_LOGIN_SKIPPED", s.SellerID, nil, map[string]string{
 			"reason": reason, "alternateEmail": strconv.FormatBool(override != ""),
+			"forceOverride": strconv.FormatBool(req.ForceOverride),
 		})
-		httpx.JSON(w, http.StatusConflict, map[string]any{
+		conflict := map[string]any{
 			"code":       "login_skipped",
 			"error":      "no login was created: " + reason,
 			"reason":     reason,
 			"seller":     s,
 			"credential": credential,
-		})
+		}
+		if credential.ExistingUserID != "" {
+			// The address belongs to another seller's login, so it is the one refusal a superadmin
+			// can override. Naming it in the conflict envelope is what lets the console offer that
+			// one-click override; an admin or staff login names nobody and offers nothing.
+			conflict["conflictingRole"] = auth.RoleSeller
+			conflict["conflictingId"] = credential.ExistingUserID
+		}
+		httpx.JSON(w, http.StatusConflict, conflict)
 		return
 	}
 	h.log(r, "SELLER_LOGIN_PROVISIONED", s.SellerID, nil, map[string]string{
 		"created": strconv.FormatBool(credential.Created), "alternateEmail": strconv.FormatBool(override != ""),
+		"reassigned": strconv.FormatBool(credential.ReassignedFromSellerID != ""),
 	})
 	httpx.JSON(w, http.StatusOK, sellerLoginResponse{Seller: s, Credential: credential})
 }

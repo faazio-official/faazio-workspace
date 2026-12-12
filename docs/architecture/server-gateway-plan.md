@@ -188,7 +188,11 @@ caller) and are event-purged on store live toggle and product edit/status change
   /sellers/:id/provision-login` re-runs the provisioner for an `ACTIVE` seller (super/district admin;
   optional `{email}` overrides the contact email that collided) and returns the fresh one-time
   credential, so a skipped login is recoverable without re-running the status change (a refusal answers
-  `409 login_skipped` with the exact reason).
+  `409 login_skipped` with the exact reason, plus `conflictingRole`/`conflictingId` when the address
+  belongs to another seller's login). `forceOverride: true` reassigns that seller login to this account
+  and resets it (`portal.Repo.ReassignSellerLogin`: new Argon2id hash + sealed view, `must_change`,
+  lockout cleared), records `SKIPPED` on the seller that lost it and audits
+  `SELLER_LOGIN_REASSIGNED`; an admin or seller staff login is refused even with the flag.
   `POST /sellers/:id/reject`, seller `POST /sellers/:id/edit` (rejected rows only; field history),
   and seller self-service `PATCH /sellers/:id` (editable business profile; a KYC-bearing
   GSTIN/PAN/address change re-queues the account to `PENDING_REVIEW`).

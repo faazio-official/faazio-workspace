@@ -425,17 +425,23 @@ export async function listSellerCredentials(
 /**
  * Re-run a seller's portal-login provisioning (`POST /sellers/{id}/provision-login`, 0209). `email`
  * overrides the application's contact email when that address already belongs to another portal login —
- * the one refusal an admin can actually fix. Resolves with the one-time credential (share it now: it is
- * never stored in the clear) and the updated seller row; a refused provisioning rejects with the
- * gateway's `login_skipped` conflict and the exact reason.
+ * the one refusal an admin can actually fix. `forceOverride` is the superadmin's override of that
+ * collision: the other seller's login is reassigned to this seller and reset with a fresh password.
+ * Resolves with the one-time credential (share it now: it is never stored in the clear) and the
+ * updated seller row; a refused provisioning rejects with the gateway's `login_skipped` conflict and
+ * the exact reason.
  */
 export async function provisionSellerLogin(
   sellerId: string,
   email = "",
+  forceOverride = false,
 ): Promise<{ credential?: SellerLoginCredential | undefined; seller: SellerRecord }> {
   const res = await remote.post<SellerRecord & { credential?: SellerLoginCredential }>(
     `/sellers/${encodeURIComponent(sellerId)}/provision-login`,
-    email.trim() ? { email: email.trim() } : {},
+    {
+      ...(email.trim() ? { email: email.trim() } : {}),
+      ...(forceOverride ? { forceOverride: true } : {}),
+    },
   );
   const { credential, ...seller } = res;
   return {

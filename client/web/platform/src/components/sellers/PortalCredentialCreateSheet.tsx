@@ -36,11 +36,20 @@ import {
   setSellerStatus,
 } from "@/lib/api";
 import { useDistricts } from "@/lib/api/hooks";
-import type { Role, SellerCredentialGap } from "@/data/types";
+import type { Role, SellerCredentialGap, SellerLoginCredential } from "@/data/types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 12;
 const PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*";
+
+/**
+ * True when a refusal is another seller's live login — the one collision a super admin can override.
+ * The gateway names it on the skipped credential and again on the 409 (`conflictingRole`), and names
+ * nobody for an admin or staff login, so those never offer the override.
+ */
+function overridable(credential: SellerLoginCredential | null | undefined): boolean {
+  return Boolean(credential?.existingUserId);
+}
 
 function generatePassword(): string {
   const bytes = new Uint8Array(16);
@@ -223,6 +232,9 @@ export function PortalCredentialCreateSheet({
   const [forceChange, setForceChange] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set only when the refusal is another seller's login, so the warning box can offer the one-click
+  // override that reassigns and resets it. Editing the email drops it again: it no longer applies.
+  const [override, setOverride] = useState(false);
 
   // Opening the sheet for a row (or a district-admins deep link) starts from that row, never from the
   // last credential: a stale seller or address would mint the wrong login.
@@ -235,6 +247,7 @@ export function PortalCredentialCreateSheet({
     setPassword(generatePassword());
     setForceChange(true);
     setError(null);
+    setOverride(false);
     if (preselectAdmin) setRole("DISTRICT_ADMIN");
     else setRole("SELLER");
   }, [open, preselectSellerId, preselectAdmin]);
@@ -277,6 +290,7 @@ export function PortalCredentialCreateSheet({
   async function submit() {
     setBusy(true);
     setError(null);
+    setOverride(false);
     try {
       if (role === "SELLER") {
         const gap = picked;
@@ -327,6 +341,7 @@ export function PortalCredentialCreateSheet({
               onOpenChange(false);
               return;
             }
+            setOverride(overridable(minted ?? credential));
             setError(
               minted?.reason ??
                 credential?.reason ??
@@ -334,6 +349,7 @@ export function PortalCredentialCreateSheet({
             );
             return;
           }
+          setOverride(overridable(credential));
           setError(credential?.reason ?? "Seller approved, but no login was created.");
           return;
         }
@@ -351,6 +367,7 @@ export function PortalCredentialCreateSheet({
           onOpenChange(false);
           return;
         }
+        setOverride(overridable(credential));
         setError(gap.loginBlockReason ?? "No login was created. Try another login email.");
         return;
       }
@@ -373,8 +390,10 @@ export function PortalCredentialCreateSheet({
       onOpenChange(false);
     } catch (err) {
       if (err instanceof ApiError && err.code === "login_skipped") {
-        // A refusal is not a bug: the reason is the fix (an address that already has a login).
+        // A refusal is not a bug: the reason is the fix (an address that already has a login), and
+        // another seller's login is additionally one click away from being reassigned here.
         setError(err.message);
+        setOverride(err.conflictingRole === "SELLER");
         onBoardChanged();
         return;
       }
@@ -386,6 +405,44 @@ export function PortalCredentialCreateSheet({
             ? err.message
             : "Could not create the credential.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The override the refusal offers: reassign that login to this seller and reset its password, then
+  // hand the fresh credential over in the ready dialog. The email stays editable for a new address.
+  async function overrideAndReset() {
+    const gap = picked;
+    if (!gap) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { credential } = await provisionSellerLogin(gap.sellerId, email.trim(), true);
+      onBoardChanged();
+      if (credential?.email) {
+        setOverride(false);
+        onReady({
+          email: credential.email,
+          password: credential.temporaryPassword ?? undefined,
+          role: "SELLER",
+          shopName: gap.shopName ?? gap.ownerName,
+          phone: gap.contactPhone,
+          mustChange: true,
+        });
+        onOpenChange(false);
+        return;
+      }
+      setOverride(overridable(credential));
+      setError(credential?.reason ?? "No login was reassigned. Try another login email.");
+    } catch (err) {
+      onBoardChanged();
+      if (err instanceof ApiError && err.code === "login_skipped") {
+        setError(err.message);
+        setOverride(err.conflictingRole === "SELLER");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Could not reassign the login. Try again.");
     } finally {
       setBusy(false);
     }
@@ -480,12 +537,17 @@ export function PortalCredentialCreateSheet({
               id="cred-email"
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                // A new address is a new mint, so the refusal (and its override) no longer applies.
+                setEmail(e.target.value);
+                setError(null);
+                setOverride(false);
+              }}
               placeholder="partner@example.com"
             />
             <p className="text-[11px] text-muted-foreground">
               {role === "SELLER"
-                ? "Defaults to contact email. Edit to assign a different login email."
+                ? "Must be unique across portal logins. Edit email or override an existing seller login."
                 : "This is the address the admin signs in with."}
             </p>
           </div>
@@ -538,9 +600,20 @@ export function PortalCredentialCreateSheet({
           ) : null}
 
           {error ? (
-            <p className="rounded-md border border-border bg-muted/50 p-3 text-[12px] text-muted-foreground">
-              {error}
-            </p>
+            <div className="space-y-2 rounded-md border border-border bg-muted/50 p-3">
+              <p className="text-[12px] text-muted-foreground">{error}</p>
+              {override ? (
+                <>
+                  <p className="text-[11px] text-muted-foreground">
+                    That login belongs to another seller. Overriding reassigns it to this seller and
+                    resets its password — the other seller loses it and needs a new login.
+                  </p>
+                  <Button size="sm" disabled={busy} onClick={() => void overrideAndReset()}>
+                    {busy ? "Overriding…" : "Override & Reset Login for This Seller"}
+                  </Button>
+                </>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="flex items-center justify-end gap-2">

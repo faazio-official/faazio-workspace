@@ -580,6 +580,35 @@ func (r *Repo) ResetPassword(ctx context.Context, userID, hash, passwordView str
 	return err
 }
 
+// ReassignSellerLogin hands an existing seller owner login to another seller and resets it: the row
+// is repointed at the target account with a fresh password, so the superadmin's one-click override
+// re-issues a credential that collided instead of being refused forever (0209). The previous
+// owner's password stops working immediately and must_change forces a rotation at first sign-in.
+// The address itself is unchanged, so the live-only unique index cannot collide. ok=false when the
+// row is gone, trashed, or not a seller owner login (a sub-user credential is never reassigned).
+func (r *Repo) ReassignSellerLogin(ctx context.Context, userID, sellerID, displayName, hash, passwordView string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update admins.portal_users
+		   set seller_id = $2,
+		       display_name = $3,
+		       password_hash = $4,
+		       password_view = nullif($5, ''),
+		       active = true,
+		       must_change = true,
+		       failed_attempts = 0,
+		       locked_until = null,
+		       updated_at = now()
+		 where user_id = $1 and role = 'SELLER' and sub_role is null and deleted_at is null`,
+		userID, strings.TrimSpace(sellerID), strings.TrimSpace(displayName), hash, passwordView)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // PasswordView returns the sealed display copy of the credential's password (0181). Empty and
 // ok=false when the superadmin console never issued the current password; trashed rows are excluded.
 func (r *Repo) PasswordView(ctx context.Context, userID string) (string, bool, error) {

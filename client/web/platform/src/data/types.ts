@@ -296,6 +296,12 @@ export interface SellerLoginCredential {
   created: boolean;
   skipped?: boolean | undefined;
   reason?: string | undefined;
+  /** The other seller whose live login owns the address — set on an overridable refusal (0209). */
+  existingSellerId?: string | undefined;
+  /** That login's user id, so the console can offer the one-click override. */
+  existingUserId?: string | undefined;
+  /** Set when a force override moved that login to this seller and reset its password. */
+  reassignedFromSellerId?: string | undefined;
 }
 
 export interface SellerDetail extends SellerRecord {
