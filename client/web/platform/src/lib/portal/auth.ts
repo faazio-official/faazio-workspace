@@ -49,24 +49,73 @@ export class PortalError extends Error {
   }
 }
 
-/** User-facing copy for the three distinct 503 origins (build config / gateway / gateway secret). */
+/**
+ * What the form says for a rejected credential. The gateway answers every one of them (wrong
+ * password, disabled row, pending invite, lockout) with the same generic copy, so the form must not
+ * distinguish them either — and it never reveals whether the email exists.
+ */
+const INVALID_CREDENTIALS = "Invalid email or password.";
+
+/** What the form says when the failure is not about the credentials (gateway down, 5xx, unknown). */
+const SIGN_IN_UNAVAILABLE = "Unable to sign in right now. Please try again.";
+
+/**
+ * The gateway's own copy for a rejected credential, normalised to the form's sentence. Anything else
+ * it says is a real, specific reason and is passed through untouched.
+ */
+function normalizeSignInMessage(message: string): string {
+  const lowered = message.trim().toLowerCase().replace(/\.$/, "");
+  if (lowered === "invalid email or password" || lowered === "invalid credentials") {
+    return INVALID_CREDENTIALS;
+  }
+  return message.trim();
+}
+
+/**
+ * User-facing copy for a failed sign-in — never the request reference. The `(ref: <uuid>)` suffix is
+ * a developer detail that belongs in the console log (`logPortalError`), not on the sign-in form.
+ */
 export function portalErrorMessage(err: unknown): string {
   if (!(err instanceof PortalError)) {
-    return err instanceof Error ? err.message : "Could not sign in.";
+    // A thrown fetch (offline / DNS) or an unexpected throw: retryable, never "wrong password".
+    return SIGN_IN_UNAVAILABLE;
   }
-  const ref = err.requestId ? ` (ref: ${err.requestId})` : "";
   switch (err.code) {
     case "not_configured":
-      return `This portal build has no gateway URL — rebuild/redeploy with NEXT_PUBLIC_GATEWAY_URL.${ref}`;
+      return "This portal build has no gateway URL — rebuild/redeploy with NEXT_PUBLIC_GATEWAY_URL.";
     case "gateway_unavailable":
-      return `The gateway is unreachable — check the gateway status and retry.${ref}`;
+      return "The gateway is unreachable — check the gateway status and retry.";
     case "portal_auth_unavailable":
-      return `Gateway auth is not configured (PORTAL_JWT_SECRET missing on Render).${ref}`;
+      return "Gateway auth is not configured (PORTAL_JWT_SECRET missing on Render).";
     case "portal_unavailable":
-      return `The gateway could not read the portal credential tables — apply migrations 0032 + 0033.${ref}`;
+      return "The gateway could not read the portal credential tables — apply migrations 0032 + 0033.";
+    case "invalid_credentials":
+      return INVALID_CREDENTIALS;
+    case "rate_limited":
+      return "Too many sign-in attempts. Please wait a minute and try again.";
     default:
-      return `${err.message}${ref}`;
+      // A 5xx or a dead connection is a transient outage, never a verdict on the password.
+      if (err.status === 0 || err.status >= 500) return SIGN_IN_UNAVAILABLE;
+      return err.message ? normalizeSignInMessage(err.message) : SIGN_IN_UNAVAILABLE;
   }
+}
+
+/**
+ * The developer's record of a failed sign-in: the full verdict, including the gateway `requestId`
+ * the form no longer shows. `[portal-login]` plus that id is what matches a reported ref to the
+ * gateway's own `X-Request-Id` log line, so both fields are logged together.
+ */
+export function logPortalError(scope: string, err: unknown): void {
+  if (err instanceof PortalError) {
+    console.error(`[${scope}]`, {
+      code: err.code,
+      status: err.status,
+      message: err.message,
+      requestId: err.requestId,
+    });
+    return;
+  }
+  console.error(`[${scope}]`, err);
 }
 
 export interface PortalStatus {

@@ -24,6 +24,10 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
    (`faazio_prt` / `__Host-faazio_prt`) on `/seller/*` and `/admin/*`; absent → redirect to
    `/login?next=…`.
 3. `/login` calls `signIn` → `POST /api/auth/portal/login` → gateway `POST /auth/portal/login`.
+   In `?mode=add` the form stays up for an already signed-in seller, and the route puts the session
+   in its own slot (`faazio_pat.<slot>` / `faazio_prt.<slot>`, with `faazio_active_slot` pointing at
+   it); re-entering an account that is already signed in joins that account's own slot instead of
+   taking a second one.
 4. The gateway verifies credentials (`admins.portal_users`) and mints a portal HS256 JWT
    (`iss=faazio-portal`, `aud=portal`) + rotating refresh session.
 5. `setAuthCookies` stores `faazio_pat` (15 min) and `faazio_prt` (30 d) as HttpOnly cookies.
@@ -37,6 +41,19 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
 8. Seller console pages read/write via `src/lib/api/*` → `/api/gateway/[...path]` (the proxy
    forwards cookies and retries once after rotation).
 9. Logout calls `POST /api/auth/portal/logout` and clears cookies.
+
+**An added or switched account is the active one immediately.** `signIn` records the slot the login
+route returned (`recordSignedInAccount`) before any profile or store read — `recordSellerProfile`
+(`GET /sellers/me`) and `recordActiveStore` (`GET /seller/stores`) write to `activeAccountSlot()`, so
+a slot left over from the previous account stamped the new seller's shop onto the previous card. It
+also clears the account-scoped store state (`activeStoreId`, `sellerStores`, `sellerStoresLoaded`, and
+a bumped `sellerStoresSeq` so a read still in the air is dropped), then enters the console by a
+**full navigation** (`window.location.assign("/seller")`) rather than a route push: the page boots as
+the new account, so no slice or poll of the previous one paints its shop or its orders. `/seller`
+itself redirects to `/seller/orders`. `switchAccount` does the same. Until the new account's
+`GET /seller/stores` answers, no page is scoped to a shop at all (`useActiveStore` has no list to
+reconcile against), which is why the reload — not a soft push — is what guarantees the previous
+seller's shop never appears.
 
 ## State
 
@@ -136,7 +153,10 @@ identifies the role (on sign-in or on session restore) and sends the user to `ho
   splash → dashboard (auth resolved before the splash drops).
 - **Error:** `not_configured` / `gateway_unreachable` / `portal_auth_unavailable` diagnostics on the
   login page; 401 bounces to login. If auth never resolves, the splash releases after the 5 s
-  fallback and the sign-in page shows.
+  fallback and the sign-in page shows. A rejected credential shows `Invalid email or password.`; a
+  `5xx` or an unreachable gateway shows `Unable to sign in right now. Please try again.` — the form
+  never shows the request reference, which is logged with the full verdict
+  (`console.error("[portal-login]", {code, status, message, requestId})`).
 - **Empty:** honest empty states.
 
 ## Sector isolation (client + server)

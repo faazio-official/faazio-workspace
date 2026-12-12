@@ -3222,8 +3222,10 @@ serve their own-status read.
 1. `sellers.sellers` gains a nullable `user_id text` column, linked to `checkout.users.user_id` via
    `auth.UserID()` at `POST /sellers` (0084).
 2. `sellers_user_id_idx` (partial, `where user_id is not null`) backs the "my application" lookup.
-3. `GET /sellers/me` (`auth.Require`) returns the newest application for the caller's `user_id`, or
-   `404 not_found` when none exists. The customer app calls `GatewayClient.getMySellerApplication`
+3. `GET /sellers/me` (`auth.Require`) returns the newest application for the caller: by `seller_id`
+   (`Repo.GetBySellerID`) when the token is a portal `SELLER` credential, which carries
+   `admins.portal_users.seller_id` and never the `user_id` below, else by `user_id` — or
+   `404 not_found` when neither names a row. The customer app calls `GatewayClient.getMySellerApplication`
    on mount, so status survives an app restart.
 
 ### 12.36 Seller self-service settings + sub-user invites (migrations `0097`, `0098`)
@@ -3468,8 +3470,10 @@ drop table sellers.seller_leads;
   (`Repo.matchOpenInquiry`) and **updates that row** to `PENDING_REVIEW` / `source = 'app'`, keeping
   `inquiry_*` as the historical record and seeding the vendor's gallery from `shop_photos` when the
   application brings no new photos. One merchant, one row, one id from first enquiry to live seller.
-- **No `user_id` means no app surface:** `GET /sellers/me` reads by `user_id`, so a web enquiry (which
-  has none) can never surface as the caller's own application.
+- **No `user_id` still has a portal surface:** `GET /sellers/me` reads by `user_id` for a customer-app
+  caller, so a web enquiry (which has none) can never surface as *that* caller's application. A portal
+  `SELLER` credential reads by its token's `seller_id` instead (`Repo.GetBySellerID`), so the seller app
+  and the web console always answer their own row — whichever route created it — instead of `404`.
 - **Shop photos are AVIF only.** They are `media.assets` rows with `owner_type = 'SHOP'`, `kind =
   'PUBLIC'`, claimed inside the same transaction that writes the seller row — so a row can never point
   at an asset the submitter did not upload. Bytes are produced solely by `POST /media/avif`

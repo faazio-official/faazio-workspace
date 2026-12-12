@@ -148,6 +148,43 @@ func TestSellerMeRead(t *testing.T) {
 	}
 }
 
+// TestSellerMePortalSellerRead covers GET /sellers/me for a portal SELLER credential (the seller app
+// and the web console). Its token carries the seller it is signed in as and its token id is the
+// portal credential row ("pu-…"), never the customer-app id in sellers.user_id — or NULL, as a
+// landing-page submission stores it — so the user_id read alone answers 404 for every approved
+// seller. The seller_id read must answer the row, whichever route created it.
+func TestSellerMePortalSellerRead(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+	created := createTestSeller(t, pool, h, "Portal Me Test")
+
+	rec := do(t, h, http.MethodGet, "/sellers/me", "", map[string]string{
+		"X-Dev-Role":   "SELLER",
+		"X-Dev-Seller": created.SellerID,
+		"X-Dev-User":   "pu-portal-me-1",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("portal seller me status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	var got Seller
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SellerID != created.SellerID {
+		t.Fatalf("portal seller me sellerId = %q, want %q", got.SellerID, created.SellerID)
+	}
+
+	// A seller token that names no live row is an honest 404, never a guessed row.
+	missing := do(t, h, http.MethodGet, "/sellers/me", "", map[string]string{
+		"X-Dev-Role":   "SELLER",
+		"X-Dev-Seller": "sel-does-not-exist",
+		"X-Dev-User":   "pu-portal-me-2",
+	})
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown portal seller me status = %d, want 404", missing.Code)
+	}
+}
+
 // TestSellerCreateRejectsInvalidState covers the write-authority check: a code that is not an
 // active ISO 3166-2:IN state/UT (admins.states) is rejected instead of persisted.
 func TestSellerCreateRejectsInvalidState(t *testing.T) {

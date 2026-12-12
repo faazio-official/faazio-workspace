@@ -589,6 +589,28 @@ func (r *Repo) GetByUserID(ctx context.Context, userID string) (Seller, bool, er
 	return s, true, nil
 }
 
+// GetBySellerID returns the seller the caller is signed in as, by `seller_id`. It is the read a
+// portal SELLER credential uses: its token carries `seller_id` (`admins.portal_users.seller_id`),
+// while `sellers.user_id` holds the customer-app identity instead — NULL for a landing-page
+// submission, a `checkout.users.id` for an app applicant — so the user_id lookup can never answer
+// for a portal login, whichever route created the seller.
+func (r *Repo) GetBySellerID(ctx context.Context, sellerID string) (Seller, bool, error) {
+	if r.pool == nil {
+		return Seller{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	if sellerID == "" {
+		return Seller{}, false, nil
+	}
+	s, err := scanSellerWithVendors(r.pool.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1 limit 1`, sellerID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Seller{}, false, nil
+		}
+		return Seller{}, false, err
+	}
+	return s, true, nil
+}
+
 // GetByPhone returns the application whose owner phone matches the normalised number, preferring a
 // live application over a rejected one. It is the phone-side twin of GetByUserID: a landing-page
 // submission is written with user_id NULL, so the number is the only handle on it until the merchant
