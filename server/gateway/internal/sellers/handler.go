@@ -987,6 +987,15 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Status = strings.ToUpper(strings.TrimSpace(req.Status))
 	req.Reason = strings.TrimSpace(req.Reason)
+	// An optional alternate sign-in address for this activation's login (0209). The application's
+	// contact_email may already belong to another portal login — the one provisioning refusal an admin
+	// can actually fix — so the activation mints on the address the admin picked instead. It shapes
+	// this mint only: sellers.sellers.contact_email is never rewritten.
+	req.LoginEmail = strings.TrimSpace(req.LoginEmail)
+	if req.LoginEmail != "" && !validEmailAddress(req.LoginEmail) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid alternate login email")
+		return
+	}
 	if !validSellerStatus(req.Status) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid seller status")
 		return
@@ -1048,7 +1057,9 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		// The activation mints the portal login (0209). When it is refused — a missing contact email,
 		// or one that already belongs to another login — the verdict is recorded on the account so the
 		// seller is visible on the credentials board with a one-click retry instead of being stranded.
-		resp.Credential = h.provisionLogin(r.Context(), after, "")
+		// An alternate loginEmail mints on that address in the same request, so an admin who already
+		// knows the contact address collides never needs the retry at all.
+		resp.Credential = h.provisionLogin(r.Context(), after, req.LoginEmail)
 		state, reason := loginVerdict(resp.Credential)
 		// `after` was read before the verdict was persisted, so the response carries the fresh state
 		// itself (reason is empty once the login exists, which clears a stale block reason).
@@ -1068,6 +1079,11 @@ type setStatusRequest struct {
 	// Reason is an optional moderator note (e.g. a suspension/rejection reason). Persisted to the
 	// rejection trail only on a REJECTED transition; always recorded in the audit entry.
 	Reason string `json:"reason"`
+	// LoginEmail is an optional alternate sign-in address for the ACTIVE activation's portal login
+	// (0209), used when the application's contact email already belongs to another portal login. It is
+	// applied to that one mint only — sellers.sellers.contact_email is never rewritten — and minting a
+	// credential never sends a notification of its own.
+	LoginEmail string `json:"loginEmail,omitempty"`
 }
 
 type platformFeeRequest struct {

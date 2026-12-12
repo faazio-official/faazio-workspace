@@ -59,11 +59,17 @@ persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `
    email) and the **Filter** popover (state, district) apply to the whole board.
 2. **Create credential** in the header opens one sheet. A **Seller** is picked from a searchable list
    of the sellers on this board that have no login (their shop and contact email fill in; the login
-   email stays editable) and is minted with `POST /sellers/{id}/provision-login` — a seller still
+   email stays editable) and is minted with `POST /sellers/{id}/provision-login`. A seller still
    awaiting approval is approved first (`PATCH /sellers/{id}/status` with `ACTIVE`) and the credential
-   that approval minted is shown instead. A **District admin** takes a district, a name, an email and a
-   generated temporary password, minted with `POST /admin/portal-users`. Both end in the **Credential
-   ready** dialog (copy email/password, WhatsApp hand-over).
+   that approval minted is shown instead; an edited login email is sent with that same `PATCH` as
+   `loginEmail`, so an address that already belongs to another portal login is overridden in one step
+   (the seller's `contact_email` is never rewritten). When the approval's provisioning still comes
+   back without a credential, the sheet immediately retries `POST /sellers/{id}/provision-login` with
+   the typed address and opens **Credential ready** — never a second sheet and never an automatic
+   notification or WhatsApp send (the hand-over stays a manual button). A **District admin** takes a
+   district, a name, an email and a generated temporary password, minted with
+   `POST /admin/portal-users`. Both end in the **Credential ready** dialog (copy email/password,
+   WhatsApp hand-over).
 3. On a row with no login, **Approve & create login** approves and opens that dialog, and
    **Create login** opens the sheet pre-filled for that seller.
 4. A refused provisioning answers `409 login_skipped`: the sheet shows the exact reason and keeps the
@@ -131,10 +137,11 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
 
 ## Data path
 
-- `setSellerStatus()` → `PATCH /sellers/{id}/status` → `sellers/handler.go setStatus` →
-  `portal/seller_login.go ProvisionSellerLogin` → `admins.portal_users` (Argon2id via `PORTAL_PEPPER`),
-  then `Repo.SaveLoginProvision` records the verdict in `sellers.sellers.login_state` /
-  `login_block_reason` (`0209`).
+- `setSellerStatus()` → `PATCH /sellers/{id}/status` (optional `{reason, loginEmail}`) →
+  `sellers/handler.go setStatus` → `portal/seller_login.go ProvisionSellerLogin` →
+  `admins.portal_users` (Argon2id via `PORTAL_PEPPER`), then `Repo.SaveLoginProvision` records the
+  verdict in `sellers.sellers.login_state` / `login_block_reason` (`0209`). A `loginEmail` shapes that
+  one mint's address only — `contact_email` is never rewritten and the mint sends no notification.
 - `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner + verdict write.
 - `provisionSellerLogin()` → `POST /sellers/{id}/provision-login` → `sellers/handler.go
   provisionSellerLogin` (admin-scoped, `ACTIVE` only, optional `{email}`) → the same provisioner →

@@ -126,8 +126,7 @@ export function SellerLoginProvisionSheet({
                   placeholder="partner@example.com"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Defaults to the application&apos;s contact email. Change it only when that address
-                  already has a portal login.
+                  Defaults to contact email. Edit to assign a different login email.
                 </p>
               </div>
               {error ? (

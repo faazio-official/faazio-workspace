@@ -2444,11 +2444,17 @@ export async function upsertBankAccount(sellerId: string, input: BankAccountInpu
  * so the approving admin can actually share it — dropping it would leave the seller activated with
  * a login nobody knows the password to. An existing login is reused (`created: false`), and a
  * seller with no usable email is reported as `skipped` with a reason.
+ *
+ * `loginEmail` is the alternate sign-in address for that one mint, for the only refusal an admin can
+ * fix: a contact email that already belongs to another portal login (`loginEmail`). It shapes the
+ * minted credential only — the seller's `contactEmail` on the account is never rewritten — and no
+ * notification or message is sent for the credential itself.
  */
 export async function setSellerStatus(
   sellerId: string,
   status: SellerStatus,
   reason?: string,
+  loginEmail?: string,
 ): Promise<SellerLoginCredential | null> {
   const before = getSeller(sellerId);
   state().set((s) => ({
@@ -2458,9 +2464,14 @@ export async function setSellerStatus(
   }));
   try {
     if (!remoteConfigured()) return null;
+    const alternate = loginEmail?.trim() ?? "";
     const res = await remote.patch<SellerRecord & { credential?: SellerLoginCredential }>(
       `/sellers/${encodeURIComponent(sellerId)}/status`,
-      { status, ...(reason ? { reason } : {}) },
+      {
+        status,
+        ...(reason ? { reason } : {}),
+        ...(alternate ? { loginEmail: alternate } : {}),
+      },
     );
     // The gateway is the authority on the resulting status (it can refuse an activation).
     patchSellerLocal(sellerId, { status: (res.status as SellerStatus | undefined) ?? status });
