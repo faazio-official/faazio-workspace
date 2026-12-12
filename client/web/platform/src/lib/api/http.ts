@@ -43,6 +43,8 @@ interface RequestOptions {
 
 /**
  * Codes that mean the refresh family is *actually* dead (the proxy already cleared the cookies).
+ * `session_expired` is the proxy's own verdict for a missing pointer — or one whose slot holds no
+ * tokens — so the console lands on /login instead of reading as whichever slot 0 still has.
  * Any other 401, and every 403 (role denial), is an authorization failure — the session is alive
  * and must NOT bounce the user to /login.
  */
@@ -50,6 +52,7 @@ const DEAD_SESSION_CODES = new Set([
   "no_refresh_token",
   "invalid_refresh",
   "invalid_refresh_reuse",
+  "session_expired",
   "session_expired_absolute",
   "session_expired_idle",
 ]);
