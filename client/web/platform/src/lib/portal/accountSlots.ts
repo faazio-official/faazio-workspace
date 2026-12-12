@@ -362,8 +362,12 @@ export function healActiveAccountCard(facts: AccountCardFacts): void {
     upsertAccount({ slot, sellerId: owner, shopName: shop.name, sector: shop.sector });
     return;
   }
-  // A read that succeeded but listed no shop is the truth too: the card drops the shop it named.
-  if (storesLoaded) upsertAccount({ slot, sellerId: owner, shopName: "", sector: "" });
+  // A read that succeeded but listed no shop at all is the truth too: the card drops the shop it
+  // named. A list holding only other sellers' rows is not an answer about this card, so it is
+  // ignored rather than used to blank it.
+  if (storesLoaded && stores.length === 0) {
+    upsertAccount({ slot, sellerId: owner, shopName: "", sector: "" });
+  }
 }
 
 /**
