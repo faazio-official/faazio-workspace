@@ -71,7 +71,7 @@ func TestReturnApprovalMovesOrderToReturned(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `delete from checkout.returns where return_id=$1`, ret.ReturnID) })
 
-	scopeSeller, _, found, err := repo.ReturnScope(ctx, ret.ReturnID)
+	scopeSeller, _, _, found, err := repo.ReturnScope(ctx, ret.ReturnID)
 	if err != nil || !found {
 		t.Fatalf("ReturnScope: found=%v err=%v", found, err)
 	}

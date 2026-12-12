@@ -128,24 +128,24 @@ func TestDefaultForceChange(t *testing.T) {
 
 func TestNormalizeScope(t *testing.T) {
 	cases := []struct {
-		role, seller, district, state string
-		ok                            bool
-		wantState                     string
+		role, seller, district string
+		ok                     bool
+		wantState              string
 	}{
-		{"SELLER", "slr-1", "", "", true, ""},
-		{"seller", "slr-1", "", "", true, ""},
-		{"SELLER", "", "", "", false, ""},
-		{"SELLER", "slr-1", "", "TN", false, ""},
-		{"DISTRICT_ADMIN", "", "tch", "", true, "TN"},
-		{"DISTRICT_ADMIN", "", "TCH", "TN", true, "TN"},
-		{"DISTRICT_ADMIN", "", "", "TN", true, "TN"},
-		{"DISTRICT_ADMIN", "", "XX", "", false, ""},
-		{"DISTRICT_ADMIN", "slr-1", "TCH", "TN", false, ""},
-		{"SUPER_ADMIN", "", "", "", false, ""},
-		{"", "", "", "", false, ""},
+		{"SELLER", "slr-1", "", true, ""},
+		{"seller", "slr-1", "", true, ""},
+		{"SELLER", "", "", false, ""},
+		{"SELLER", "slr-1", "TCH", false, ""},
+		{"DISTRICT_ADMIN", "", "tch", true, "TN"},
+		{"DISTRICT_ADMIN", "", "TCH", true, "TN"},
+		{"DISTRICT_ADMIN", "", "", false, ""},
+		{"DISTRICT_ADMIN", "", "XX", false, ""},
+		{"DISTRICT_ADMIN", "slr-1", "TCH", false, ""},
+		{"SUPER_ADMIN", "", "", false, ""},
+		{"", "", "", false, ""},
 	}
 	for _, c := range cases {
-		role, seller, district, state, err := normalizeScope(c.role, c.seller, c.district, c.state)
+		role, seller, district, state, err := normalizeScope(c.role, c.seller, c.district)
 		if c.ok {
 			if err != nil {
 				t.Fatalf("%+v: unexpected error: %v", c, err)
