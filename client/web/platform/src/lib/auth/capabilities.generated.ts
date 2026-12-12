@@ -80,13 +80,6 @@ export const CAPABILITIES = [
     "risk": "normal"
   },
   {
-    "key": "stateAdmins.manage",
-    "label": "Manage state admins",
-    "description": "Owner-only legacy state admin management.",
-    "scope": "global",
-    "risk": "owner-only"
-  },
-  {
     "key": "appConfig.read",
     "label": "View app config",
     "description": "View platform app configuration.",
@@ -655,13 +648,6 @@ export const ROLE_BASELINE = {
     "blood.manage"
   ],
   "DISTRICT_SUB_ADMIN": [],
-  "STATE_ADMIN": [
-    "orders.read",
-    "delivery.read",
-    "riders.read",
-    "sellers.read",
-    "reports.read"
-  ],
   "SELLER": []
 } as const;
 

@@ -41,7 +41,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/seller/payout-invoices/{payoutId}", h.sellerPayoutInvoices)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/admin/seller/payouts", h.adminSummaries)
 	})
 	r.Group(func(g chi.Router) {
@@ -133,7 +133,7 @@ func (h *Handler) adminSummaries(w http.ResponseWriter, r *http.Request) {
 	district := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district")))
 	state := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state")))
 	role := auth.Role(r.Context())
-	if role == auth.RoleStateAdmin {
+	if role == auth.RoleDistrictAdmin {
 		if state = strings.ToUpper(strings.TrimSpace(auth.StateCode(r.Context()))); state == "" {
 			httpx.Fail(w, http.StatusForbidden, "forbidden", "no state scope on this account")
 			return

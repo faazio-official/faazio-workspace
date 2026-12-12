@@ -57,7 +57,7 @@ func (h *Handler) Register(r chi.Router) {
 	// Product add-ons (Mart/Pharmacy, and Food packaged SKUs) — same ACTIVE-only rule.
 	r.Get("/venues/{venueId}/products/{productId}/addons", h.productAddons)
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Post("/seller/products", h.createProduct)
 		g.Get("/seller/products", h.sellerProducts)
 		g.Get("/seller/products/trash", h.sellerTrash)

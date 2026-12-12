@@ -82,7 +82,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/donor-match-requests/{id}/status", h.respondMatch)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Delete("/blood-requests/{id}", h.moderateRequest)
 	})
 }
@@ -459,7 +459,7 @@ func (h *Handler) log(r *http.Request, entityID string) {
 	}
 	role := auth.Role(r.Context())
 	if role == "" {
-		role = auth.RoleStateAdmin
+		role = auth.RoleDistrictAdmin
 	}
 	raw, _ := json.Marshal(map[string]string{"action": "BLOOD_REQUEST_REMOVE"})
 	_ = h.audit.Audit(r.Context(), contracts.AuditEntry{

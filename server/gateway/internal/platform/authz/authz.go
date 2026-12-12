@@ -57,9 +57,6 @@ func build() map[string]string {
 		"POST /district-admins", "PUT /district-admins/{id}", "DELETE /district-admins/{id}",
 		"POST /district-admins/{id}/resend-invite")
 
-	add("stateAdmins.manage", "GET /state-admins", "POST /state-admins", "PUT /state-admins/{id}",
-		"DELETE /state-admins/{id}")
-
 	add("audit.read", "GET /audit-logs")
 	add("audit.purge", "POST /audit-logs/purge")
 

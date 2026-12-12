@@ -2139,7 +2139,8 @@ those values.
 ### 12.18 Portal auth — gateway-native credentials + rotating refresh (migrations `0032` + `0033` + `0034` + `0038`; invite state `0131`)
 
 The Partner Portal sign-in is gateway-native: `0032` adds the durable credential + session store,
-`0033` widens the issued roles to `SELLER` and `STATE_ADMIN` with a scope, and `0034` clears the
+`0033` widens the issued roles to `SELLER` and the scoped admin with a scope (the state-wide role went
+in `0210`), and `0034` clears the
 forced-rotation flag on seeded `SUPER_ADMIN` rows (superadmins are never confined). No GoTrue/Firebase-Web
 dependency, because the gateway already owns the role gate and the audit trail.
 
@@ -2151,9 +2152,9 @@ CREATE TABLE admins.portal_users (
   password_hash       text NOT NULL,               -- Argon2id PHC (pepper applied upstream)
   password_view       text,                        -- 0181: AES-256-GCM sealed copy of the current password (superadmin View; refreshed on every password set/change/reset)
   role                text NOT NULL DEFAULT 'SUPER_ADMIN'
-                        CHECK (role IN ('SUPER_ADMIN','STATE_ADMIN','SELLER')),   -- 0033
+                        CHECK (role IN ('SUPER_ADMIN','DISTRICT_ADMIN','SELLER')),   -- 0210
   seller_id           text REFERENCES sellers.sellers(seller_id) ON DELETE CASCADE, -- 0033, SELLER only
-  state_code          text CHECK (state_code IS NULL OR state_code ~ '^[A-Z]{2}$'),  -- 0033, STATE_ADMIN only
+  state_code          text CHECK (state_code IS NULL OR state_code ~ '^[A-Z]{2}$'),  -- derived parent state
   active              boolean NOT NULL DEFAULT true,
   must_change         boolean NOT NULL DEFAULT true,   -- forced rotation; not applied to SUPER_ADMIN (0034)
   failed_attempts     int4 NOT NULL DEFAULT 0,
@@ -2180,7 +2181,7 @@ CREATE TABLE admins.portal_users (
   CONSTRAINT portal_users_scope_check CHECK (
     (role = 'SUPER_ADMIN' AND seller_id IS NULL AND state_code IS NULL) OR
     (role = 'SELLER'      AND seller_id IS NOT NULL AND state_code IS NULL) OR
-    (role = 'STATE_ADMIN' AND seller_id IS NULL AND state_code IS NOT NULL)
+    (role = 'DISTRICT_ADMIN' AND seller_id IS NULL AND district_code IS NOT NULL)
   )
 );
 CREATE UNIQUE INDEX portal_users_email_lower_live_uniq ON admins.portal_users (lower(email))
@@ -2215,11 +2216,11 @@ WHERE rotated_to_hash IS NOT NULL` (0038), `portal_sessions(user_id, last_seen_a
 NULL` (0183 — the superadmin signed-in-devices read).
 RLS is enabled and `anon`/`authenticated` are revoked: the gateway (service_role) is the only writer and
 direct Supabase clients never see credential/session rows. **No seed INSERT ships** — the two accounts
-are provisioned manually with `tools/hash-password` (runbook `PORTAL_AUTH.md`); seller and state-admin
+are provisioned manually with `tools/hash-password` (runbook `PORTAL_AUTH.md`); seller and district-admin
 logins are issued at runtime by `POST /admin/portal-users` (superadmin only) and can be disabled,
 password-reset or soft-deleted per `PUT /admin/portal-users/{id}`, `PUT /admin/portal-users/{id}/password`
 and `DELETE /admin/portal-users/{id}` (+ `POST /admin/portal-users/{id}/restore`).
-`must_change` confines only scoped roles: a new/reset `SELLER`/`STATE_ADMIN` defaults to a forced first
+`must_change` confines only scoped roles: a new/reset `SELLER`/`DISTRICT_ADMIN` defaults to a forced first
 rotation (the request may set `forceChange:false`), while `SUPER_ADMIN` is never forced — its password
 is active immediately, and `0034_portal_superadmin_no_force.sql` repairs any seeded superadmin row.
 
@@ -2247,12 +2248,12 @@ sets `must_change` to the effective `forceChange` (default false for `SUPER_ADMI
 also clearing the lockout and revoking every session. Cache keys/TTLs:
 caching doc §5, endpoints + ownership: `monolith-breakdown.md` §1 (`portal auth` row).
 
-### 12.19 State-admin identity guard — duplicates become impossible (migration `0036`)
+### 12.19 Admin roster identity guard — duplicates become impossible (migration `0036`)
 
 **Authority:** `monolith-breakdown.md` §1 (`admins` row), `web-portal.md` (the `/admin/super/district-admins`
 unified creation), `PORTAL_AUTH.md` §3.
 
-Why: `0015` shipped `admins.state_admins` with **no** uniqueness constraint, so two roster rows could
+Why: `0015` shipped the admin roster with **no** uniqueness constraint, so two roster rows could
 share `Admin@x.com` / `ADMIN@x.com`, and portal login + roster were two disconnected inserts
 (`POST /admin/portal-users` after `POST /district-admins`) that could diverge (orphan roster / orphan
 login). This migration makes duplicate emails durable-impossible and backs the `POST /district-admins`
@@ -2264,16 +2265,16 @@ warnings[]` notice.
 ```sql
 -- Roster email uniqueness (case-insensitive) — the missing guard. A->B API checks race; this is
 -- the for-sure rule: two rows can never share an email again.
-CREATE UNIQUE INDEX IF NOT EXISTS state_admins_email_lower_uniq
-  ON admins.state_admins (lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS district_admins_email_lower_uniq
+  ON admins.district_admins (lower(email));
 
 -- Roster phone lookup — NOT unique (shared phones are allowed by policy). Digits-only equality so
 -- '+91 90000 00000' / '919000000000' / '09000000000' are the same person; the soft shared-phone
 -- warning uses this index to find pre-existing rows fast (incl. legacy formatted ones). The older
 -- draft's UNIQUE index is dropped (idempotent) so creation can never hard-block on phone.
 DROP INDEX IF EXISTS admins.state_admins_phone_digits_uniq;
-CREATE INDEX IF NOT EXISTS state_admins_phone_digits_idx
-  ON admins.state_admins (regexp_replace(phone, '\D', '', 'g'));
+CREATE INDEX IF NOT EXISTS district_admins_phone_digits_idx
+  ON admins.district_admins (regexp_replace(phone, '\D', '', 'g'));
 
 -- Seller phone digit lookup (soft warning: a district-admin phone already owned by a seller).
 CREATE INDEX IF NOT EXISTS sellers_phone_digits_idx
@@ -2283,10 +2284,10 @@ CREATE INDEX IF NOT EXISTS sellers_phone_digits_idx
 
 New confirms:
 - `admins.portal_users` has `portal_users_email_lower_live_uniq` (`lower(email)` over live rows,
-  `0128`, replacing the `0032` full index) — the **cross-role gate**: a `STATE_ADMIN`/`SELLER` email
+  `0128`, replacing the `0032` full index) — the **cross-role gate**: a `DISTRICT_ADMIN`/`SELLER` email
   can never shadow a `SUPER_ADMIN` email. A trashed row does not block the address (it is re-issuable
   the moment the credential is deleted).
-  `state_admins` roster rows do **not** FK to `portal_users` (a roster can be pre-provisioned
+  `district_admins` roster rows do **not** FK to `portal_users` (a roster can be pre-provisioned
   without a login); the link is the shared `lower(email)`, joined at write time by
   `internal/admins` (Provisioner). An invite-created login is `invite_status='pending'` with a hashed
   one-time token and cannot sign in until `POST /district-admins/accept-invite` activates it (§12.46).
@@ -2294,7 +2295,7 @@ New confirms:
   phone digits (`sellers_phone_digits_idx`) — and that is a warning, not a 409. A seller-belonging
   email is caught via `portal_users` (a SELLER credential row uses the same email table), hence
   `email_used_by_seller`.
-- Phone storage: `admins.state_admins.phone` is normalized to the bare 10 digits going forward
+- Phone storage: `admins.district_admins.phone` is normalized to the bare 10 digits going forward
   (backend `NormalisePhone`: strip non-digits, drop one leading `91`/`0`, require exactly 10); legacy
   rows keep their format and are matched by the digits expression. Duplicate phones across roster rows
   are expected and allowed.
@@ -2307,7 +2308,7 @@ New confirms:
 `0015` shipped `admins.audit_logs` as **append-only by convention** — no RLS UPDATE/DELETE policy, so
 the portal promise "nothing here can be edited or deleted" held forever. This retention migration
 converts the trail into a **rolling 7-day window** (`DELETE > 7d`, **all roles** — SELLER,
-STATE_ADMIN, SUPER_ADMIN; no archive): rows older than 7 days are deleted, so a mass un-OOP-able
+DISTRICT_ADMIN, SUPER_ADMIN; no archive): rows older than 7 days are deleted, so a mass un-OOP-able
 forensics/log table is instead bounded. The portal stays read-only (no new RLS policy; no DELETE grant).
 
 ```sql
@@ -2484,12 +2485,15 @@ CREATE TABLE admins.district_master (
 ALTER TABLE sellers.sellers ADD COLUMN district_code TEXT REFERENCES admins.district_master(district_code);
 CREATE INDEX sellers_district_idx ON sellers.sellers (district_code);
 
--- 0048: state admins -> district admins (rename + nullable backfill; legacy state scope retained)
+-- 0048: state admins -> district admins (rename + nullable backfill)
 ALTER TABLE admins.state_admins RENAME TO district_admins;
 ALTER TABLE admins.district_admins ADD COLUMN district_code TEXT REFERENCES admins.district_master(district_code);
--- scope CHECK: district_code IS NOT NULL OR state_code IS NOT NULL
--- portal_users: role STATE_ADMIN -> DISTRICT_ADMIN, add district_code, scope CHECK mirrors above
+-- scope CHECK: district_code IS NOT NULL OR state_code IS NOT NULL (tightened by 0210)
+-- portal_users: add district_code, scope CHECK mirrors above
 -- audit_logs actor_role CHECK widened to include DISTRICT_ADMIN
+
+-- 0210: no state admin — role/actor_role vocabularies lose STATE_ADMIN, a DISTRICT_ADMIN row
+-- requires district_code, and the `is_state_admin_for` predicates + their policies are dropped.
 
 -- 0049: seller-initiated platform-fee change requests
 CREATE TABLE sellers.seller_fee_change_requests (
@@ -2504,8 +2508,9 @@ CREATE UNIQUE INDEX seller_fee_change_requests_one_pending
 
 -- 0050: district-precise RLS for seller data (the 0048 helper compared state only)
 CREATE FUNCTION sellers.is_admin_for(p_state char(2), p_district text) RETURNS boolean;
--- SUPER_ADMIN all; STATE_ADMIN/DISTRICT_ADMIN same state + district claim match (empty row district
--- or empty claim falls back to state). seller/kyc/bank/opt-in/fee-request policies repointed.
+-- SUPER_ADMIN all; DISTRICT_ADMIN district claim match (a row/claim without a district is not
+-- claimable — the state fallback was removed by 0210). seller/kyc/bank/opt-in/fee-request policies
+-- repointed (the 0210 predicate closures are dropped).
 ```
 
 **Read path:** `GET /geo/districts?state=` (`internal/districts`, any signed-in account) serves the
@@ -2526,12 +2531,10 @@ is retired; `state_code` is derived from the district). Per-vertical scope and t
 
 **Rules**
 
-- **Wire role is `DISTRICT_ADMIN`.** `auth.RoleStateAdmin` remains a Go alias of
-  `RoleDistrictAdmin` and the gateway canonicalises any legacy `STATE_ADMIN` claim/header to
-  `DISTRICT_ADMIN`; no token or DB row is written as `STATE_ADMIN` after `0048`. Existing non-TN/PY
-  admins stay **state-scoped** (`district_code` NULL) because coverage is TN/PY only;
-  `auth.CanActForSellerDistrict` prefers the district claim and falls back to the parent `state_code`
-  (and to state for sellers with no district).
+- **Wire role is `DISTRICT_ADMIN`.** `0210` removed the retired `STATE_ADMIN` spelling, its role and
+  audit CHECK values, and the state-wide admin login: a district admin always names a district, its
+  parent `state_code` is derived, and a row/claim without a district is not an admin of anything — the
+  state fallbacks are gone from `auth.CanActForDistrict` / `auth.CanActForSellerDistrict`.
 - `district_code` on sellers is **required on create** — `POST /sellers` returns `400 bad_request`
   (`district is required`) when it is missing, `400 unknown_district` when the code is not in
   `admins.district_master`, and `400 bad_request` when the district's parent state does not match
@@ -3134,7 +3137,7 @@ Razorpay UPI rail (`0066`) is unchanged. Additions:
     delivery read selected it and would error (`column does not exist`); the column shipped later in
     migration `0080` (permissive `text`, default `PAID`, mirroring `checkout.payments.status`, not
     the checkout order-gate vocabulary).
-3. `delivery.delivery_payouts.paid_amount_paisa` + `paid_by`/`paid_at` — superadmin/state-admin
+3. `delivery.delivery_payouts.paid_amount_paisa` + `paid_by`/`paid_at` — superadmin/district-admin
    "Mark as Paid" (`POST /admin/delivery/payouts/{orderId}/mark-paid`, body `{amountPaisa}`)
    accumulates `paid_amount_paisa`; status is `PARTIAL` until fully paid and the balance carries
    forward. `POST /delivery/payouts/{orderId}/settle` still works and now accepts an optional amount.
@@ -3250,7 +3253,7 @@ each toggle/invite optimistically updated then rolled back. `0097` gives the las
    `notifications.EnqueueSeller` joins `sellers.notification_preferences` and gates delivery by kind
    (`SELLER_ORDER_NEW`→`new_order`, `SELLER_LOW_STOCK`→`low_stock`, `SELLER_SLA_BREACH`→`sla_breach`,
    `SELLER_CAMPAIGN`→`campaigns`); only the seller owner login is targeted.
-5. RLS mirrors `0049`/`0050`: the owning seller reads their own rows; super/state admins read in
+5. RLS mirrors `0049`/`0050`: the owning seller reads their own rows; super/district admins read in
    district scope; writes stay service_role only.
 
 ### 12.37 Dish add-ons (migration `0099`)

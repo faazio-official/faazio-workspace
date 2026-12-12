@@ -67,7 +67,7 @@ func (h *Handler) Register(r chi.Router) {
 
 	// Seller + admins: their own campaigns, the rate card read, and the spend summary.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/ads/slots", h.list)
 		g.Get("/ads/slots/{id}", h.get)
 		g.Post("/ads/slots", h.request)
@@ -238,7 +238,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	case auth.RoleSeller:
 		sellerID = auth.SellerID(r.Context())
 		stateCode = ""
-	case auth.RoleStateAdmin:
+	case auth.RoleDistrictAdmin:
 		stateCode = auth.StateCode(r.Context())
 	}
 	items, err := h.repo.List(r.Context(), sellerID, stateCode)
@@ -293,7 +293,7 @@ func (h *Handler) request(w http.ResponseWriter, r *http.Request) {
 	productID := strings.TrimSpace(req.ProductID)
 	placement := strings.ToUpper(strings.TrimSpace(req.Placement))
 	stateCode := strings.ToUpper(strings.TrimSpace(req.StateCode))
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		stateCode = auth.StateCode(r.Context())
 	}
 	if sellerID == "" || productID == "" || len(productID) > 64 || !validPlacement(placement) {
@@ -335,7 +335,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "ads_unavailable", "ads unavailable")
 		return
 	}
-	if !ok || (auth.Role(r.Context()) == auth.RoleStateAdmin && before.StateCode != auth.StateCode(r.Context())) {
+	if !ok || (auth.Role(r.Context()) == auth.RoleDistrictAdmin && before.StateCode != auth.StateCode(r.Context())) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "ad slot not found")
 		return
 	}
@@ -581,7 +581,7 @@ func (h *Handler) loadOrder(w http.ResponseWriter, r *http.Request, id string) (
 		httpx.Fail(w, http.StatusNotFound, "not_found", "campaign not found")
 		return Order{}, false
 	}
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		district, state, found, err := h.repo.SellerScope(r.Context(), o.SellerID)
 		if err != nil || !found || !auth.CanActForSellerDistrict(r.Context(), o.SellerID, district, state) {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "campaign not found")

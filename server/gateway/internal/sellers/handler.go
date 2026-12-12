@@ -177,7 +177,7 @@ func (h *Handler) Register(r chi.Router) {
 	// Seller-scoped reads/writes + admin moderation. Admin-only actions re-check the role and the
 	// state scope inside the handler so a seller can never moderate their own application.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/sellers", h.list)
 		g.Get("/sellers/{id}", h.get)
 		g.Get("/sellers/{id}/detail", h.get)

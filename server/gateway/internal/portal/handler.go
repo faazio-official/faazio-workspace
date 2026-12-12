@@ -676,7 +676,6 @@ type createCredentialRequest struct {
 	Name         string `json:"name"`
 	Role         string `json:"role"`
 	SellerID     string `json:"sellerId"`
-	StateCode    string `json:"stateCode"`
 	DistrictCode string `json:"districtCode"`
 	Password     string `json:"password"`
 	ForceChange  *bool  `json:"forceChange"`
@@ -706,7 +705,7 @@ func (h *Handler) createCredential(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a name is required")
 		return
 	}
-	role, sellerID, districtCode, stateCode, err := normalizeScope(req.Role, req.SellerID, req.DistrictCode, req.StateCode)
+	role, sellerID, districtCode, stateCode, err := normalizeScope(req.Role, req.SellerID, req.DistrictCode)
 	if err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -1018,45 +1017,29 @@ func defaultForceChange(role string, override *bool) bool {
 }
 
 // normalizeScope validates the role/scope pairing accepted by the credential-management surface.
-// SUPER_ADMIN is intentionally absent: those rows are seeded by tools/hash-password + SQL.
-func normalizeScope(role, sellerID, districtCode, stateCode string) (string, string, string, string, error) {
+// SUPER_ADMIN is intentionally absent: those rows are seeded by tools/hash-password + SQL. A district
+// admin always names a district and its parent state is derived from the master — there is no
+// state-wide admin login.
+func normalizeScope(role, sellerID, districtCode string) (string, string, string, string, error) {
 	role = strings.ToUpper(strings.TrimSpace(role))
 	sellerID = strings.TrimSpace(sellerID)
 	districtCode = geo.Normalise(districtCode)
-	stateCode = strings.ToUpper(strings.TrimSpace(stateCode))
 	switch role {
 	case auth.RoleSeller:
-		if sellerID == "" || districtCode != "" || stateCode != "" || len(sellerID) > 80 {
-			return "", "", "", "", errors.New("seller logins require sellerId and no district/state scope")
+		if sellerID == "" || districtCode != "" || len(sellerID) > 80 {
+			return "", "", "", "", errors.New("seller logins require sellerId and no district scope")
 		}
 	case auth.RoleDistrictAdmin:
 		if sellerID != "" {
 			return "", "", "", "", errors.New("district-admin logins take no sellerId")
 		}
-		if districtCode != "" {
-			if !geo.IsValid(districtCode) {
-				return "", "", "", "", errors.New("unknown districtCode")
-			}
-			stateCode = geo.StateForDistrict(districtCode)
-		} else if !validStateCode(stateCode) {
-			return "", "", "", "", errors.New("district-admin logins require a districtCode (or legacy 2-letter stateCode)")
+		if !geo.IsValid(districtCode) {
+			return "", "", "", "", errors.New("district-admin logins require a known districtCode")
 		}
 	default:
 		return "", "", "", "", errors.New("role must be SELLER or DISTRICT_ADMIN")
 	}
-	return role, sellerID, districtCode, stateCode, nil
-}
-
-func validStateCode(v string) bool {
-	if len(v) != 2 {
-		return false
-	}
-	for _, c := range v {
-		if c < 'A' || c > 'Z' {
-			return false
-		}
-	}
-	return true
+	return role, sellerID, districtCode, geo.StateForDistrict(districtCode), nil
 }
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {

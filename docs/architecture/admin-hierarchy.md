@@ -18,7 +18,6 @@ the client mirrors it for navigation only.
 | `SUPER_ZONAL_ADMIN` | owner | `/admin/super` | granted capabilities, narrowed to listed districts |
 | `DISTRICT_ADMIN` | owner (`admins.district_admins`) | `/admin/district` | own district/state |
 | `DISTRICT_SUB_ADMIN` | district admin | `/admin/district` | one district, limited to granted capabilities |
-| `STATE_ADMIN` | seed | `/admin/district` | state |
 | `SELLER` | seller onboarding | `/seller` | own seller |
 
 Only owners can create, edit, expire or delete `SUPER_*` and `DISTRICT_ADMIN` rows. A district admin
@@ -48,7 +47,7 @@ when the two diverge.
 - `SELLER` keeps its existing per-handler ownership checks
 
 `authz` also maps the admin routes that sit outside `/admin` (`/audit-logs`, `/district-admins`,
-`/state-admins`, `/settlements`, `/seller-drafts`, …) — those were role-gated
+`/settlements`, `/seller-drafts`, …) — those were role-gated
 only, which locked every delegated role out.
 
 `internal/server/admin_routes_test.go` walks the real router and fails the build when an admin route

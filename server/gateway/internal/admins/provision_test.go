@@ -12,8 +12,8 @@ import (
 
 func validParams() CreateParams {
 	return CreateParams{
-		Name: "Mumbai Ops", Email: "mh.ops@faazio.in", PhoneDigits: "9000012345",
-		StateCode: "MH", IssueLogin: true, Password: "TrustNo1-SuperSecret!",
+		Name: "Chennai Ops", Email: "mh.ops@faazio.in", PhoneDigits: "9000012345",
+		DistrictCode: "TCH", StateCode: "TN", IssueLogin: true, Password: "TrustNo1-SuperSecret!",
 	}
 }
 
@@ -79,8 +79,9 @@ func TestProvisionCreateIssuesLoginAndRoster(t *testing.T) {
 	if res.Admin.Email != "mh.ops@faazio.in" || !res.Admin.Active {
 		t.Fatalf("roster wrong: %+v", res.Admin)
 	}
-	if res.Credential.Role != "DISTRICT_ADMIN" || res.Credential.StateCode != "MH" || !res.Credential.MustChange || !res.Credential.Active {
-		t.Fatalf("credential not a forced-rotation MH state login: %+v", res.Credential)
+	if res.Credential.Role != "DISTRICT_ADMIN" || res.Credential.StateCode != "TN" ||
+		res.Credential.DistrictCode != "TCH" || !res.Credential.MustChange || !res.Credential.Active {
+		t.Fatalf("credential not a forced-rotation TCH district login: %+v", res.Credential)
 	}
 
 	// The hashed password must verify against the issued credential (password is single-use).
@@ -88,7 +89,8 @@ func TestProvisionCreateIssuesLoginAndRoster(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("portal login lookup: ok=%v err=%v", ok, err)
 	}
-	if !user.Active || user.Role != "DISTRICT_ADMIN" || user.StateCode != "MH" || !user.MustChange {
+	if !user.Active || user.Role != "DISTRICT_ADMIN" || user.StateCode != "TN" ||
+		user.DistrictCode != "TCH" || !user.MustChange {
 		t.Fatalf("portal row unexpected: %+v", user)
 	}
 }

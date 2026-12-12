@@ -16,9 +16,6 @@ func Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			role := strings.ToUpper(strings.TrimSpace(r.Header.Get("X-Dev-Role")))
-			if role == "STATE_ADMIN" {
-				role = auth.RoleDistrictAdmin
-			}
 			id := auth.Identity{
 				UserID:       strings.TrimSpace(r.Header.Get("X-Dev-User")),
 				Role:         role,

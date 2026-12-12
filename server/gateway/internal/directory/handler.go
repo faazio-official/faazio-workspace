@@ -78,7 +78,7 @@ func (h *Handler) Register(r chi.Router) {
 	// a screen polling it every 20s pays a bodyless 304 while nothing moves.
 	r.Get("/stores/{id}/status", h.storeStatus)
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/seller/stores", h.sellerStores)
 		g.Put("/admin/seller-stores/{id}/customer-visibility", h.setCustomerVisibility)
 		// Vendor (shop) creation + edits. Commercial fields (fee/category/FSSAI) are per vendor.

@@ -51,7 +51,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/prescriptions/{id}/images", h.imageURLs)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/seller/prescriptions", h.vendorList)
 		g.Get("/seller/prescriptions/{id}", h.vendorGet)
 		g.Post("/seller/prescriptions/{id}/quotes", h.upsertQuote)

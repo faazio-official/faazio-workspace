@@ -19,7 +19,7 @@ func NewHandler(repo *Repo) *Handler { return &Handler{repo: repo} }
 // district — the scope comes from the token claim, never from a query parameter.
 func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/admin/alerts", h.list)
 		g.Post("/admin/alerts/{alertID}/ack", h.ack)
 	})

@@ -133,7 +133,7 @@ func (h *Handler) Register(r chi.Router) {
 
 	// Admin / internal control plane.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/delivery/register/pending", h.listApplications)
 		g.Get("/delivery/register/{id}", h.getApplication)
 		g.Put("/delivery/register/{id}/verify", h.verifyApplication)
@@ -157,16 +157,16 @@ func (h *Handler) Register(r chi.Router) {
 	})
 	// Money settlement: district admins are scoped to their own district; super admins may settle
 	// anywhere. This is a recorded "Mark Paid" action, never an automatic Razorpay transfer.
-	r.With(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin)).
+	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).
 		Post("/delivery/payouts/{orderId}/settle", h.settlePayout)
-	r.With(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin)).
+	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).
 		Post("/admin/delivery/payouts/{orderId}/mark-paid", h.markDeliveryPayoutPaid)
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).
 		Put("/delivery/payout-settings", h.updatePayoutSettings)
 	// Super-admin-only transitions.
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Put("/delivery/register/{id}/activate", h.activateApplication)
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Put("/delivery/boys/{id}/blacklist", h.blacklist)
-	r.With(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin)).Put("/delivery/boys/{id}/suspend", h.suspend)
+	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).Put("/delivery/boys/{id}/suspend", h.suspend)
 }
 
 // ---------------------------------------------------------------- rider registration
@@ -327,7 +327,7 @@ func (h *Handler) listApplications(w http.ResponseWriter, r *http.Request) {
 		Status:    strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status"))),
 		Limit:     httpx.LimitParam(r, 100, 200),
 	}
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		f.StateCode = auth.StateCode(r.Context())
 	}
 	if f.Status == "ALL" {
@@ -770,7 +770,7 @@ func (h *Handler) onlineRiders(w http.ResponseWriter, r *http.Request) {
 		OnlyOnline: true,
 		Limit:      httpx.LimitParam(r, 100, 200),
 	}
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		f.StateCode = auth.StateCode(r.Context())
 	}
 	riders, err := h.repo.List(r.Context(), f)
@@ -796,7 +796,7 @@ func (h *Handler) adminRiders(w http.ResponseWriter, r *http.Request) {
 		Available: strings.EqualFold(r.URL.Query().Get("available"), "true"),
 		Limit:     httpx.LimitParam(r, 100, 200),
 	}
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		f.StateCode = auth.StateCode(r.Context())
 	}
 	if f.Status != "" && !validRiderStatus(f.Status) {
@@ -956,7 +956,7 @@ func (h *Handler) assign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stateCode := ""
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		stateCode = auth.StateCode(r.Context())
 	}
 	created, otp, assigned, err := h.dispatch(r.Context(), req, stateCode)
@@ -1906,11 +1906,14 @@ func (h *Handler) currentRider(ctx context.Context) (Rider, error) {
 	return rider, nil
 }
 
+// canActForState authorizes an admin action on a rider row, which carries only its parent state
+// (delivery.delivery_boys has no district column yet). A district admin is therefore matched on the
+// state it belongs to; every district-scoped delivery row uses auth.CanActForDistrict instead.
 func canActForState(ctx context.Context, state string) bool {
 	switch auth.Role(ctx) {
 	case auth.RoleSuperAdmin:
 		return true
-	case auth.RoleStateAdmin:
+	case auth.RoleDistrictAdmin:
 		return auth.StateCode(ctx) != "" && auth.StateCode(ctx) == strings.ToUpper(state)
 	default:
 		return false

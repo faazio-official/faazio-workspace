@@ -7,7 +7,7 @@ import (
 )
 
 // SchemaStatus reports whether the portal credential/session tables exist, whether the scoped
-// SELLER/STATE_ADMIN columns (migration 0033) have been applied, and whether the session-lifetime
+// SELLER/DISTRICT_ADMIN columns (migration 0033/0048) have been applied, and whether the session-lifetime
 // columns (migration 0038) exist — login cannot mint a refresh row without them. Used only for a
 // fail-loud startup log so an operator sees an unapplied migration in the Render logs immediately.
 type SchemaStatus struct {

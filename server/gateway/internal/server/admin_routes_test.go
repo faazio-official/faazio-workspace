@@ -33,7 +33,7 @@ func TestAdminRouteCapabilityCoverage(t *testing.T) {
 			return nil
 		}
 		if !strings.HasPrefix(route, "/admin") && !strings.HasPrefix(route, "/audit-logs") &&
-			!strings.HasPrefix(route, "/district-admins") && !strings.HasPrefix(route, "/state-admins") {
+			!strings.HasPrefix(route, "/district-admins") {
 			return nil
 		}
 		checked++

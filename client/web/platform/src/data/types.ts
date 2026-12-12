@@ -4,11 +4,11 @@
 export type Sector = "MART" | "FOOD" | "PHARMA";
 /**
  * Portal roles. SUPER_SUB_ADMIN / SUPER_ZONAL_ADMIN / DISTRICT_SUB_ADMIN are the delegated hierarchy
- * roles added by migration 0179; STATE_ADMIN is the legacy state-scoped login.
+ * roles added by migration 0179. There is no state-wide admin role: a scoped admin is
+ * DISTRICT_ADMIN with its district.
  */
 export type Role =
   | "SELLER"
-  | "STATE_ADMIN"
   | "DISTRICT_ADMIN"
   | "DISTRICT_SUB_ADMIN"
   | "SUPER_ZONAL_ADMIN"

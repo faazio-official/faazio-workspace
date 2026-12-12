@@ -1054,6 +1054,6 @@ runtime, not build time.
   live probe against the real bucket with `RUN_LIVE_R2=1 go test ./internal/platform/r2 -run
   TestLivePresignPut` (reads `R2_*` from `server/gateway/.env`). Redeploy the gateway — the fix ships
   server-side, so a rebuilt mobile app is not required.
-- **Seller's passbook link 404s for an admin** — admin access is role-based; the state admin must
-  match the seller's `state_code` (super admin is global). A seller-created asset is also readable by
+- **Seller's passbook link 404s for an admin** — admin access is role-based; the district admin must
+  match the seller's `district_code` (super admin is global). A seller-created asset is also readable by
   its creator. Expired presigned GETs (300 s) must be re-minted by reopening the document.

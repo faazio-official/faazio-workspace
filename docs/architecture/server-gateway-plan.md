@@ -274,7 +274,7 @@ caller) and are event-purged on store live toggle and product edit/status change
 - **Portal identity writes (`internal/admins` + `internal/portal`):** `POST /district-admins` is the
   unified district-admin creator — a district is **mandatory** (`0065`; state-only scope is retired and
   `state_code` is derived from the district), and `issueLogin` optionally mints the `DISTRICT_ADMIN` portal
-  credential in the same tx (legacy `/state-admins` route alias retained). Duplicate **email** across
+  credential in the same tx. Duplicate **email** across
   `portal_users`, the roster and `sellers.sellers` is hard-blocked (`409 email_has_district_login`
   / `email_has_district_roster`); duplicate **phone** is a soft `201 warnings[]` notice (shared
   lines are allowed by policy). See `0036`, `0048` + `db-schema.md` §12.19/§12.24.

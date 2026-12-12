@@ -140,7 +140,7 @@ func (h *Handler) log(r *http.Request, action, entityID string, after any) {
 	}
 	role := auth.Role(r.Context())
 	if role == "" {
-		role = auth.RoleStateAdmin
+		role = auth.RoleDistrictAdmin
 	}
 	var raw json.RawMessage
 	if b, err := json.Marshal(after); err == nil {

@@ -92,7 +92,7 @@ func loadRegistry() {
 			}
 			baselines[role] = set
 		}
-		for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleStateAdmin, RoleSeller} {
+		for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleSeller} {
 			if _, ok := baselines[role]; !ok {
 				registryErr = fmt.Errorf("capability registry: role %s has no baseline", role)
 				return
@@ -158,7 +158,7 @@ func EffectiveCapabilities(role string, granted []string, grantExpired bool) []s
 			if !ok || c.Risk == RiskOwnerOnly {
 				continue
 			}
-			if role == RoleSeller || role == RoleStateAdmin {
+			if role == RoleSeller || role == RoleDistrictAdmin {
 				// These roles may be narrowed by grants but never widened past their baseline.
 				continue
 			}

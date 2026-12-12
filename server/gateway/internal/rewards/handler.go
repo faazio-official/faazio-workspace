@@ -36,7 +36,7 @@ func (h *Handler) Register(r chi.Router) {
 	})
 	// Admin console: read any ledger + tune the program rates.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/rewards/ledger", h.ledger)
 		g.Get("/rewards/rates", h.getRates)
 		g.Get("/rewards/achievers", h.achievers)

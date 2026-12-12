@@ -13,7 +13,6 @@
     { "key": "portalUsers.manage", "label": "Manage credentials", "description": "Create, edit, pause and delete portal logins.", "scope": "global", "risk": "destructive" },
     { "key": "districtAdmins.read", "label": "View district admins", "description": "View district admin logins and their districts.", "scope": "global", "risk": "normal" },
     { "key": "districtAdmins.manage", "label": "Manage district admins", "description": "Create and manage district admin logins.", "scope": "global", "risk": "normal" },
-    { "key": "stateAdmins.manage", "label": "Manage state admins", "description": "Owner-only legacy state admin management.", "scope": "global", "risk": "owner-only" },
     { "key": "appConfig.read", "label": "View app config", "description": "View platform app configuration.", "scope": "global", "risk": "normal" },
     { "key": "appConfig.manage", "label": "Edit app config", "description": "Owner-only: edit platform app configuration.", "scope": "global", "risk": "owner-only" },
     { "key": "audit.read", "label": "View audit log", "description": "Read the audit trail within scope.", "scope": "district", "risk": "normal" },
@@ -127,7 +126,6 @@
       "coverage.read", "blood.manage"
     ],
     "DISTRICT_SUB_ADMIN": [],
-    "STATE_ADMIN": ["orders.read", "delivery.read", "riders.read", "sellers.read", "reports.read"],
     "SELLER": []
   }
 }

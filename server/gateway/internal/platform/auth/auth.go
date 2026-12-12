@@ -4,9 +4,9 @@
 // checkout context.
 //
 // Partner roles (portal) travel as custom JWT claims — `app_role`, `seller_id`, `state_code`,
-// `district_code` — either top-level or under `app_metadata`. The retired `STATE_ADMIN` spelling is
-// canonicalised to `DISTRICT_ADMIN` on read. There is no header-based identity bypass: every caller
-// must present a verified bearer token.
+// `district_code` — either top-level or under `app_metadata`. There is no state-wide admin role: an
+// admin claim is DISTRICT_ADMIN with its district. There is no header-based identity bypass: every
+// caller must present a verified bearer token.
 package auth
 
 import (
@@ -32,13 +32,11 @@ type identityKey struct{}
 // Role constants (mirror the portal's Role union).
 const (
 	RoleSeller = "SELLER"
-	// RoleDistrictAdmin is the scoped partner admin: one district (state_code is still minted as the
-	// coarse parent scope for legacy read models).
+	// RoleDistrictAdmin is the only scoped partner admin: exactly one district, with state_code
+	// derived from it for the read models that still filter by parent state. A login with no district
+	// claim is not an admin of anything — there is no state-wide admin role.
 	RoleDistrictAdmin = "DISTRICT_ADMIN"
-	// RoleStateAdmin is the deprecated spelling kept as an alias so existing call sites and tests
-	// keep compiling; the wire value is DISTRICT_ADMIN.
-	RoleStateAdmin = RoleDistrictAdmin
-	RoleSuperAdmin = "SUPER_ADMIN"
+	RoleSuperAdmin    = "SUPER_ADMIN"
 	// RoleSuperSubAdmin is a delegated super console login: global scope, capabilities fixed by the
 	// owner's grant (0179). It can never touch owner-only settings, secrets or the last super admin.
 	RoleSuperSubAdmin = "SUPER_SUB_ADMIN"
@@ -69,14 +67,9 @@ func IsSuperFamilyRole(role string) bool {
 	}
 }
 
-// canonicalRole maps the retired STATE_ADMIN wiring value onto its DISTRICT_ADMIN replacement so
-// legacy tokens, dev headers and old tests keep working after the rename.
+// canonicalRole upper-cases a role claim so a lower-case spelling is still recognised.
 func canonicalRole(raw string) string {
-	role := strings.ToUpper(strings.TrimSpace(raw))
-	if role == "STATE_ADMIN" {
-		return RoleDistrictAdmin
-	}
-	return role
+	return strings.ToUpper(strings.TrimSpace(raw))
 }
 
 // Identity is the resolved caller: app user id (may be empty for admins with no checkout.users
@@ -97,7 +90,7 @@ type Identity struct {
 	Portal bool
 	// MustChange is set when a portal user still has the initial password; every route except
 	// /auth/portal/* is refused until they rotate it. SUPER_ADMIN is never issued a forced
-	// rotation, so this is only ever set for SELLER/STATE_ADMIN.
+	// rotation, so this is only ever set for SELLER/DISTRICT_ADMIN.
 	MustChange bool
 	// Phone is the verified `phone_number` claim of a Firebase ID token. Empty for portal/legacy
 	// tokens — a caller with an empty Phone has no server-verified phone, so OTPSigned rejects them.
@@ -480,19 +473,19 @@ func InDistrictScope(ctx context.Context, districtCode string) bool {
 	return false
 }
 
-// IsAdmin reports whether the caller is a state or super admin (any super variant included).
+// IsAdmin reports whether the caller is a district or super admin (any super variant included).
 func IsAdmin(ctx context.Context) bool {
 	switch Role(ctx) {
-	case RoleStateAdmin, RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin:
+	case RoleDistrictAdmin, RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin:
 		return true
 	default:
 		return false
 	}
 }
 
-// CanActForSeller reports whether the caller may act on the given seller's data: the seller
-// themself, a super admin, or a district/state admin whose scope matches. A zonal admin needs the
-// seller's district — use CanActForSellerDistrict.
+// CanActForSeller reports whether the caller may read the given seller's data: the seller themself, a
+// super admin, or a district admin whose parent state matches. It is the coarse read scope the ads and
+// catalogue boards list by; a mutation uses the district-precise CanActForSellerDistrict.
 func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 	switch Role(ctx) {
 	case RoleSuperAdmin, RoleSuperSubAdmin:
@@ -510,7 +503,7 @@ func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 
 // CanActForDistrict reports whether the caller may act on a row scoped to a district. Super admins
 // may act anywhere; a zonal admin only inside their district set; a district admin must match its
-// district; a legacy state-scoped admin (no district claim) falls back to the parent state.
+// district. A row that carries no district (or a login with no district claim) is not actionable here.
 func CanActForDistrict(ctx context.Context, districtCode, stateCode string) bool {
 	switch Role(ctx) {
 	case RoleSuperAdmin, RoleSuperSubAdmin:
@@ -518,26 +511,8 @@ func CanActForDistrict(ctx context.Context, districtCode, stateCode string) bool
 	case RoleSuperZonalAdmin:
 		return InDistrictScope(ctx, districtCode)
 	case RoleDistrictAdmin, RoleDistrictSubAdmin:
-		if d := DistrictCode(ctx); d != "" {
-			return districtCode != "" && d == districtCode
-		}
-		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
-	default:
-		return false
-	}
-}
-
-// CanActForState reports whether the caller may act on a resource that only carries a parent-state
-// scope (e.g. support tickets). Super admins may act anywhere; a district admin must match the
-// state claim. A zonal admin has no state claim, so state-only rows stay super-only for them.
-func CanActForState(ctx context.Context, stateCode string) bool {
-	switch Role(ctx) {
-	case RoleSuperAdmin, RoleSuperSubAdmin:
-		return true
-	case RoleSuperZonalAdmin:
-		return false
-	case RoleStateAdmin:
-		return stateCode != "" && StateCode(ctx) == stateCode
+		d, row := DistrictCode(ctx), districtCode
+		return d != "" && row != "" && d == row
 	default:
 		return false
 	}
@@ -605,9 +580,9 @@ func AllowsVertical(ctx context.Context, verticals ...string) bool {
 }
 
 // CanActForSellerDistrict is the district-precise predicate used by the sellers context. A district
-// admin with a district claim may only act on sellers in that district; a legacy state-scoped admin
-// (district claim empty) falls back to the state match. A zonal admin is limited to their district
-// set. Super admins (including the delegated super variants) may act anywhere.
+// admin with a district claim may only act on sellers in that district; a seller row without a district
+// is super-admin only. A zonal admin is limited to their district set. Super admins (including the
+// delegated super variants) may act anywhere.
 func CanActForSellerDistrict(ctx context.Context, sellerID, districtCode, stateCode string) bool {
 	switch Role(ctx) {
 	case RoleSuperAdmin, RoleSuperSubAdmin:
@@ -615,12 +590,8 @@ func CanActForSellerDistrict(ctx context.Context, sellerID, districtCode, stateC
 	case RoleSuperZonalAdmin:
 		return InDistrictScope(ctx, districtCode)
 	case RoleDistrictAdmin, RoleDistrictSubAdmin:
-		// A district claim is authoritative when the seller has a district; legacy sellers without
-		// one still fall back to the parent-state match (migration 0047 backfill is best-effort).
-		if d := DistrictCode(ctx); d != "" && districtCode != "" {
-			return d == districtCode
-		}
-		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
+		d := DistrictCode(ctx)
+		return d != "" && districtCode != "" && d == districtCode
 	case RoleSeller:
 		return SellerID(ctx) != "" && SellerID(ctx) == sellerID
 	default:

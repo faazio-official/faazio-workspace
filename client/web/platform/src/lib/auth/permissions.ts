@@ -31,8 +31,7 @@ export function can(user: Pick<AuthUser, "capabilities"> | null | undefined, cap
 
 export function homeFor(role: Role): string {
   if (role === "SELLER") return "/seller/orders";
-  if (role === "DISTRICT_ADMIN" || role === "DISTRICT_SUB_ADMIN" || role === "STATE_ADMIN")
-    return "/admin/district";
+  if (role === "DISTRICT_ADMIN" || role === "DISTRICT_SUB_ADMIN") return "/admin/district";
   return "/admin/super";
 }
 
@@ -56,5 +55,4 @@ export const ROLE_LABEL: Record<Role, string> = {
   SUPER_SUB_ADMIN: "Super Sub Admin",
   SUPER_ZONAL_ADMIN: "Super Zonal Admin",
   DISTRICT_SUB_ADMIN: "District Sub Admin",
-  STATE_ADMIN: "State Admin",
 };

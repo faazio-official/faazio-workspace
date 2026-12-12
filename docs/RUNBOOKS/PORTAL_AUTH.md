@@ -160,7 +160,7 @@ A signed-in superadmin uses **Portal credentials** (`/admin/super/credentials`) 
 
 For **district admins** the entry point is **District admins** (`/admin/super/district-admins`): one
 form creates the roster row **and** the login atomically (`issueLogin` default ON,
-`POST /district-admins`, `0036`/`0048`; legacy `POST /state-admins` stays mounted for one release). The
+`POST /district-admins`, `0036`/`0048`; the pre-`0048` `/state-admins` alias is gone in `0210`). The
 page is no longer locked to one district — it lists every district and the creation form picks any of
 them (the district drill-down opens the same drawer with the district fixed). Per-vertical scope
 (Mart/Food/Pharma, `0130`) is part of the same form. Three hand-over modes:

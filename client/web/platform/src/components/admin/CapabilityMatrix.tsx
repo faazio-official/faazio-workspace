@@ -50,7 +50,6 @@ const GROUP_LABEL: Record<string, string> = {
   sdui: "App layout",
   sellerDrafts: "Sell-with-us drafts",
   sellers: "Sellers",
-  stateAdmins: "State admins",
   support: "Support",
   tax: "Tax",
   weather: "Weather",

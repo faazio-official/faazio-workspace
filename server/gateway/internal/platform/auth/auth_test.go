@@ -226,9 +226,6 @@ func TestCanActForDistrict(t *testing.T) {
 	districtAdmin := context.WithValue(context.Background(), identityKey{}, Identity{
 		Role: RoleDistrictAdmin, StateCode: "TN", DistrictCode: "TCH",
 	})
-	legacyStateAdmin := context.WithValue(context.Background(), identityKey{}, Identity{
-		Role: RoleDistrictAdmin, StateCode: "TN",
-	})
 	superAdmin := context.WithValue(context.Background(), identityKey{}, Identity{Role: RoleSuperAdmin})
 
 	cases := []struct {
@@ -240,8 +237,6 @@ func TestCanActForDistrict(t *testing.T) {
 		{"district match", districtAdmin, "TCH", "TN", true},
 		{"other district", districtAdmin, "TCO", "TN", false},
 		{"row without district is not claimable", districtAdmin, "", "TN", false},
-		{"legacy state admin falls back to state", legacyStateAdmin, "TCO", "TN", true},
-		{"legacy state admin other state", legacyStateAdmin, "TCO", "KA", false},
 		{"super admin anywhere", superAdmin, "TCO", "KA", true},
 	}
 	for _, tc := range cases {
@@ -264,41 +259,12 @@ func TestCanActForSellerDistrict(t *testing.T) {
 	}{
 		{"same district", "TCH", "TN", true},
 		{"other district", "TCO", "TN", false},
-		{"legacy seller without district", "", "TN", true},
-		{"legacy seller in another state", "", "KA", false},
+		{"seller row without a district is super-admin only", "", "TN", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := CanActForSellerDistrict(ctx, "sel-1", tc.district, tc.stateCode); got != tc.want {
 				t.Fatalf("CanActForSellerDistrict = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestCanActForState(t *testing.T) {
-	districtAdmin := context.WithValue(context.Background(), identityKey{}, Identity{
-		Role: RoleDistrictAdmin, StateCode: "TN", DistrictCode: "TCH",
-	})
-	superAdmin := context.WithValue(context.Background(), identityKey{}, Identity{Role: RoleSuperAdmin})
-	seller := context.WithValue(context.Background(), identityKey{}, Identity{Role: RoleSeller, SellerID: "sel-1"})
-
-	cases := []struct {
-		name      string
-		ctx       context.Context
-		stateCode string
-		want      bool
-	}{
-		{"district admin same state", districtAdmin, "TN", true},
-		{"district admin other state", districtAdmin, "KA", false},
-		{"district admin unscoped row", districtAdmin, "", false},
-		{"super admin anywhere", superAdmin, "KA", true},
-		{"seller is not an admin", seller, "TN", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := CanActForState(tc.ctx, tc.stateCode); got != tc.want {
-				t.Fatalf("CanActForState = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -452,7 +418,7 @@ func TestCapabilityRegistryAndHierarchyScopes(t *testing.T) {
 	if _, ok := CapabilityByKey("payouts.markPaid"); !ok {
 		t.Fatal("payouts.markPaid missing from registry")
 	}
-	for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleStateAdmin, RoleSeller} {
+	for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleSeller} {
 		// SELLER and DISTRICT_SUB_ADMIN start empty by design: sellers use seller auth, and a
 		// district sub admin only ever holds what its parent grants.
 		if len(RoleBaseline(role)) == 0 && role != RoleDistrictSubAdmin && role != RoleSeller {

@@ -39,7 +39,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/returns", h.createReturn)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/returns", h.listReturns)
 	})
 	r.Group(func(g chi.Router) {
@@ -52,7 +52,7 @@ func (h *Handler) Register(r chi.Router) {
 func (h *Handler) listTickets(w http.ResponseWriter, r *http.Request) {
 	var userID, sellerID, stateCode string
 	switch auth.Role(r.Context()) {
-	case auth.RoleStateAdmin:
+	case auth.RoleDistrictAdmin:
 		stateCode = auth.StateCode(r.Context())
 		userID = strings.TrimSpace(r.URL.Query().Get("userId"))
 		sellerID = strings.TrimSpace(r.URL.Query().Get("sellerId"))
@@ -119,13 +119,14 @@ func (h *Handler) setTicketStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid ticket status")
 		return
 	}
-	// Scope before mutating: a district admin may only touch tickets in their own state.
-	stateCode, found, err := h.repo.TicketScope(r.Context(), id)
+	// Scope before mutating: a district admin may only touch tickets that belong to their own
+	// district, and a seller only tickets for their own store.
+	districtCode, stateCode, found, err := h.repo.TicketScope(r.Context(), id)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "support_unavailable", "support unavailable")
 		return
 	}
-	if !found || !auth.CanActForState(r.Context(), stateCode) {
+	if !found || !auth.CanActForDistrict(r.Context(), districtCode, stateCode) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "ticket not found")
 		return
 	}
@@ -152,7 +153,7 @@ func (h *Handler) listReturns(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusForbidden, "forbidden", "no seller scope on this account")
 			return
 		}
-	case auth.RoleStateAdmin:
+	case auth.RoleDistrictAdmin:
 		// District admins see only their own state's returns (never the national queue).
 		stateCode = auth.StateCode(r.Context())
 		if stateCode == "" {
@@ -226,9 +227,9 @@ func (h *Handler) setReturnStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid return status")
 		return
 	}
-	// Scope before mutating: an admin may only touch returns whose order is in their state, and a
+	// Scope before mutating: an admin may only touch returns whose order is in their district, and a
 	// seller only returns for their own store.
-	returnSeller, stateCode, found, err := h.repo.ReturnScope(r.Context(), id)
+	returnSeller, districtCode, stateCode, found, err := h.repo.ReturnScope(r.Context(), id)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "returns_unavailable", "returns unavailable")
 		return
@@ -239,7 +240,7 @@ func (h *Handler) setReturnStatus(w http.ResponseWriter, r *http.Request) {
 		sellerID := auth.SellerID(r.Context())
 		allowed = sellerID != "" && returnSeller == sellerID
 	default:
-		allowed = auth.CanActForState(r.Context(), stateCode)
+		allowed = auth.CanActForDistrict(r.Context(), districtCode, stateCode)
 	}
 	if !found || !allowed {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "return not found")

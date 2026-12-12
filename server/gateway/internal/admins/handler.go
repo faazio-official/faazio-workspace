@@ -91,16 +91,13 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.Require)
 		g.Post("/audit-logs/purge", h.purgeAuditLogs)
 	})
-	// District-admin directory: super admin only. The legacy /state-admins paths stay mounted for
-	// one release so an older portal build keeps working during the rename.
+	// District-admin directory: super admin only.
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
-		for _, base := range []string{"/district-admins", "/state-admins"} {
-			g.Get(base, h.listAdmins)
-			g.Post(base, h.createAdmin)
-			g.Put(base+"/{id}", h.setAdminActive)
-			g.Delete(base+"/{id}", h.deleteAdmin)
-		}
+		g.Get("/district-admins", h.listAdmins)
+		g.Post("/district-admins", h.createAdmin)
+		g.Put("/district-admins/{id}", h.setAdminActive)
+		g.Delete("/district-admins/{id}", h.deleteAdmin)
 		g.Post("/district-admins/{id}/resend-invite", h.resendInvite)
 	})
 	// Invite acceptance is public (the invitee has no session yet): the one-time token in the body
@@ -157,7 +154,7 @@ func (h *Handler) listCustomers(w http.ResponseWriter, r *http.Request) {
 	}
 	// A scoped admin can never widen the directory with a query param: the state (and district,
 	// when the token carries one) comes from the verified claims.
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		filter.StateCode = strings.ToUpper(strings.TrimSpace(auth.StateCode(r.Context())))
 		if d := strings.TrimSpace(auth.DistrictCode(r.Context())); d != "" {
 			filter.DistrictCode = NormaliseDistrictCode(d)
@@ -205,11 +202,7 @@ type createAdminRequest struct {
 	Email        string `json:"email"`
 	Phone        string `json:"phone"`
 	DistrictCode string `json:"districtCode"`
-	// StateCode is the legacy field accepted from an older portal for wire back-compat; it is IGNORED
-	// as an authorization scope. The creator is district-mandatory and always derives state_code from
-	// the district (state-only scope is retired).
-	StateCode  string `json:"stateCode,omitempty"`
-	IssueLogin *bool  `json:"issueLogin"`
+	IssueLogin   *bool  `json:"issueLogin"`
 	Password   string `json:"password,omitempty"`
 	// ForceChange is accepted for forward-compat but ignored: a DISTRICT_ADMIN login is ALWAYS forced to
 	// rotate its temporary password (must_change locked true) so the temp password is single-use.
@@ -253,7 +246,7 @@ func (h *Handler) createAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Derived display scope only — never a fallback input.
-	req.StateCode = StateForDistrict(req.DistrictCode)
+	stateCode := StateForDistrict(req.DistrictCode)
 	issueLogin := true
 	if req.IssueLogin != nil {
 		issueLogin = *req.IssueLogin
@@ -274,7 +267,7 @@ func (h *Handler) createAdmin(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.provisioner.Create(r.Context(), CreateParams{
 		Name: req.Name, Email: req.Email, PhoneDigits: phoneDigits,
-		DistrictCode: req.DistrictCode, StateCode: req.StateCode,
+		DistrictCode: req.DistrictCode, StateCode: stateCode,
 		IssueLogin: issueLogin, Password: req.Password, InviteMode: inviteMode,
 		MartAccess: martAccess, FoodAccess: foodAccess, PharmaAccess: pharmaAccess,
 	})

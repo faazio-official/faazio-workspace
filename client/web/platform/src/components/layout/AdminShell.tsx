@@ -107,7 +107,7 @@ export function AdminShell({
     <RoleGate
       allow={
         scope === "DISTRICT"
-          ? ["DISTRICT_ADMIN", "DISTRICT_SUB_ADMIN", "STATE_ADMIN", "SUPER_ADMIN"]
+          ? ["DISTRICT_ADMIN", "DISTRICT_SUB_ADMIN", "SUPER_ADMIN"]
           : ["SUPER_ADMIN", "SUPER_SUB_ADMIN", "SUPER_ZONAL_ADMIN"]
       }
     >

@@ -127,27 +127,33 @@ func (r *Repo) ticketState(ctx context.Context, userID, sellerID string) string 
 	return ""
 }
 
-// TicketScope returns a ticket's parent state (used to authorize an admin mutation).
-func (r *Repo) TicketScope(ctx context.Context, id string) (string, bool, error) {
+// TicketScope returns a ticket's district (the owning seller's) and its parent state, so an admin
+// mutation can be authorized against the district the ticket actually belongs to. A customer-only
+// ticket has no seller, so its district is empty and only a super admin may act on it.
+func (r *Repo) TicketScope(ctx context.Context, id string) (districtCode, stateCode string, found bool, err error) {
 	if r.pool == nil {
-		return "", false, fmt.Errorf("support: database not configured")
+		return "", "", false, fmt.Errorf("support: database not configured")
 	}
-	var state string
-	err := r.pool.QueryRow(ctx, `select coalesce(state_code,'') from support.tickets where ticket_id = $1`, id).Scan(&state)
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(s.district_code,''), coalesce(t.state_code,'')
+		  from support.tickets t
+		  left join sellers.sellers s on s.seller_id = t.seller_id
+		 where t.ticket_id = $1`, id).Scan(&districtCode, &stateCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, nil
+			return "", "", false, nil
 		}
-		return "", false, err
+		return "", "", false, err
 	}
-	return state, true, nil
+	return districtCode, stateCode, true, nil
 }
 
 // ReturnScope resolves who may decide a return: the owning seller (explicit seller_id, else the
-// order's vendor seller) and the order's state for district-admin scoping.
-func (r *Repo) ReturnScope(ctx context.Context, id string) (sellerID, stateCode string, found bool, err error) {
+// order's vendor seller), that vendor's district and the order's parent state, so a district admin is
+// authorized against a district rather than a whole state.
+func (r *Repo) ReturnScope(ctx context.Context, id string) (sellerID, districtCode, stateCode string, found bool, err error) {
 	if r.pool == nil {
-		return "", "", false, fmt.Errorf("support: database not configured")
+		return "", "", "", false, fmt.Errorf("support: database not configured")
 	}
 	err = r.pool.QueryRow(ctx, `
 		select coalesce(nullif(ret.seller_id,''), (
@@ -158,19 +164,25 @@ func (r *Repo) ReturnScope(ctx context.Context, id string) (sellerID, stateCode 
 		          where o.order_id = ret.order_id
 		          limit 1), ''),
 		       coalesce((
+			select s.district_code
+			  from checkout.orders o
+			  join directory.stores s on s.id = any(o.vendor_store_ids)
+			 where o.order_id = ret.order_id and coalesce(s.district_code,'') <> ''
+			 limit 1), ''),
+		       coalesce((
 			select s.state_code
 			  from checkout.orders o
 			  join directory.stores s on s.id = any(o.vendor_store_ids)
 			 where o.order_id = ret.order_id and coalesce(s.state_code,'') <> ''
 			 limit 1), '')
-		  from checkout.returns ret where ret.return_id = $1`, id).Scan(&sellerID, &stateCode)
+		  from checkout.returns ret where ret.return_id = $1`, id).Scan(&sellerID, &districtCode, &stateCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", false, nil
+			return "", "", "", false, nil
 		}
-		return "", "", false, err
+		return "", "", "", false, err
 	}
-	return sellerID, stateCode, true, nil
+	return sellerID, districtCode, stateCode, true, nil
 }
 
 // OrderReturnScope verifies the caller owns the order and returns its vendor seller + state. Used by

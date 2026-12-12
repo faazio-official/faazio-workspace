@@ -36,7 +36,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.Get("/promo/active-discounts", h.activeDiscounts)
 	// Seller + admin reads/writes.
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/promo/campaigns", h.listCampaigns)
 		g.Get("/promo/optins", h.listOptins)
 		g.Put("/promo/optins", h.upsertOptin)
@@ -85,7 +85,7 @@ func (h *Handler) setCap(w http.ResponseWriter, r *http.Request) {
 	req.Sector = strings.ToUpper(strings.TrimSpace(req.Sector))
 	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
 	// A state admin may only set their own state's override (super may set global/any).
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		req.StateCode = auth.StateCode(r.Context())
 	}
 	if !validSector(req.Sector) || (req.StateCode != "" && len(req.StateCode) != 2) ||
@@ -111,7 +111,7 @@ func (h *Handler) setCap(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	stateCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state")))
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		stateCode = auth.StateCode(r.Context())
 	}
 	if auth.Role(r.Context()) == auth.RoleSeller {
@@ -317,7 +317,7 @@ func (h *Handler) createCampaign(w http.ResponseWriter, r *http.Request) {
 	if req.Status == "" {
 		req.Status = "DRAFT"
 	}
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		req.Scope = "STATE"
 		req.StateCode = auth.StateCode(r.Context())
 	}
@@ -593,7 +593,7 @@ func (h *Handler) setOptinStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) listCoupons(w http.ResponseWriter, r *http.Request) {
 	stateCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state")))
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		stateCode = auth.StateCode(r.Context())
 	}
 	coupons, err := h.repo.Coupons(r.Context(), stateCode, strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("scope"))))
@@ -626,7 +626,7 @@ func (h *Handler) createCoupon(w http.ResponseWriter, r *http.Request) {
 	req.Scope = strings.ToUpper(strings.TrimSpace(req.Scope))
 	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
 	req.Sector = strings.ToUpper(strings.TrimSpace(req.Sector))
-	if auth.Role(r.Context()) == auth.RoleStateAdmin {
+	if auth.Role(r.Context()) == auth.RoleDistrictAdmin {
 		req.Scope = "STATE"
 		req.StateCode = auth.StateCode(r.Context())
 	}
