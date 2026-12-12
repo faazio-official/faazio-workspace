@@ -40,9 +40,11 @@ func TestProvisionSellerLoginForceOverrideReassigns(t *testing.T) {
 		{fromSeller, "Override Test A"},
 		{toSeller, "Override Test B"},
 	} {
+		// business_name and category are gone (0150 / 0068): an account is its owner's name and the
+		// shops it owns, so these three columns are the whole application identity.
 		if _, err := pool.Exec(ctx, `
-			insert into sellers.sellers (seller_id, business_name, owner_name, state_code)
-			values ($1, $2, $3, 'TN')`, s.id, s.owner, s.owner); err != nil {
+			insert into sellers.sellers (seller_id, owner_name, state_code)
+			values ($1, $2, 'TN')`, s.id, s.owner); err != nil {
 			t.Fatalf("seed seller %s: %v", s.id, err)
 		}
 	}
