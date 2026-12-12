@@ -65,6 +65,12 @@ export interface PaymentOptionsScreenProps {
   app?: AppBrand;
   /** Inline checkout error from the order request. */
   error?: string | null;
+  /**
+   * True when a shop in this cart has paused or unlisted (0199/0201) while the shopper was here.
+   * The pay bar is disabled and the reason is shown inline, so nobody pays for an order the gateway
+   * would refuse with `store_closed`.
+   */
+  storeClosed?: boolean;
   onBack?: () => void;
   /** Fired with the chosen method + coins being redeemed when the shopper pays. */
   onPlaceOrder?: (payload: PlaceOrderPayload) => void;
@@ -90,6 +96,7 @@ export default function PaymentOptionsScreen({
   processing = false,
   app,
   error = null,
+  storeClosed = false,
   onBack,
   onPlaceOrder,
 }: PaymentOptionsScreenProps) {
@@ -135,7 +142,9 @@ export default function PaymentOptionsScreen({
   }, [showCoins]);
 
   const handlePay = () => {
-    if (!selected || !onPlaceOrder || processing) return;
+    // A paused shop must never take money: the bar is already disabled, and this is the second
+    // guard for a tap that raced the status flip.
+    if (!selected || !onPlaceOrder || processing || storeClosed) return;
     const coins = redeemableRupees > 0 ? coinsForRedemption(redeemableRupees) : 0;
     if (selected.kind === 'cod') {
       onPlaceOrder({ method: 'COD', coinsRedeemed: coins });
@@ -222,11 +231,22 @@ export default function PaymentOptionsScreen({
           />
         </PaymentSectionCard>
 
-        {error ? <AppText style={styles.errorText}>{error}</AppText> : null}
+        {storeClosed ? (
+          <AppText style={styles.errorText} accessibilityRole="alert">
+            This store just paused orders. Your cart is saved for when they reopen.
+          </AppText>
+        ) : error ? (
+          <AppText style={styles.errorText}>{error}</AppText>
+        ) : null}
       </ScrollView>
 
       {selected ? (
-        <BottomPayBar total={payableTotal} onPay={handlePay} loading={processing} />
+        <BottomPayBar
+          total={payableTotal}
+          onPay={handlePay}
+          loading={processing}
+          disabled={storeClosed === true}
+        />
       ) : null}
     </View>
   );

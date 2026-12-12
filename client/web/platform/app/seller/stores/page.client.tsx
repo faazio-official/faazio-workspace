@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Store, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Card, TextField, Toggle, EmptyState, SectorBadge, TamilTextField } from "@/components/sellers/kit";
 import { StorePinPicker, type PinValue } from "@/components/sellers/StorePinPicker";
 import { updateSellerStore } from "@/lib/api";
 import { useSellerStores } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { tamilFieldError } from "@/lib/tamil";
 
@@ -66,7 +67,12 @@ function draftFor(store: {
 
 function SellerStores() {
   const { stores, loading, reload } = useSellerStores();
+  const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
   const [drafts, setDrafts] = useState<Record<string, VendorDraft>>({});
+  // The live switch has no other guard, so a double tap must not send two PUTs for one shop. The
+  // ref is the real gate (it is checked and set in the same tick); the state only disables the UI.
+  const inFlight = useRef<Set<string>>(new Set());
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setDrafts((current) => {
@@ -105,14 +111,38 @@ function SellerStores() {
       latitude?: number;
       longitude?: number;
     },
-  ) => {
+  ): Promise<boolean> => {
+    // Single-flight per shop: one write in the air, so a double tap cannot publish twice.
+    if (inFlight.current.has(storeId)) return false;
+    inFlight.current.add(storeId);
+    setSaving((s) => ({ ...s, [storeId]: true }));
     try {
       await updateSellerStore(storeId, patch);
       toast.success("Vendor saved");
       reload();
+      return true;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save the vendor");
+      return false;
+    } finally {
+      inFlight.current.delete(storeId);
+      setSaving((s) => {
+        const next = { ...s };
+        delete next[storeId];
+        return next;
+      });
     }
+  };
+
+  /**
+   * "Vendor live in the app": flip the shared store slice first so the chip and every console page
+   * follow instantly, then write. A refused write restores the row the gateway last sent.
+   */
+  const toggleLive = async (store: { storeId: string; isLive: boolean; isOpen: boolean }, live: boolean) => {
+    const before = { isLive: store.isLive, isOpen: store.isOpen };
+    patchSellerStore(store.storeId, live ? { isLive: true } : { isLive: false, isOpen: false });
+    if (await save(store.storeId, { isLive: live })) return;
+    patchSellerStore(store.storeId, before);
   };
 
   async function attachFssaiLicence(storeId: string, file: File) {
@@ -245,8 +275,11 @@ function SellerStores() {
                       <Toggle
                         label="Vendor live"
                         checked={store.isLive}
-                        disabled={store.approvalStatus !== "ACTIVE" && !store.isLive}
-                        onChange={(v) => void save(store.storeId, { isLive: v })}
+                        disabled={
+                          saving[store.storeId] === true ||
+                          (store.approvalStatus !== "ACTIVE" && !store.isLive)
+                        }
+                        onChange={(v) => void toggleLive(store, v)}
                       />
                     </div>
                     {store.approvalStatus !== "ACTIVE" && !store.isLive ? (

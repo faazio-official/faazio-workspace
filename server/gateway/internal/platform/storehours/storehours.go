@@ -70,6 +70,20 @@ func OpenNow(open, close string, now time.Time) bool {
 	return windowContains(openM, closeM, minuteOfDay(now))
 }
 
+// IsOpen reports whether a shop is taking orders at now. The seller's manual switch (0199) outranks
+// everything: a paused shop is closed even inside its hours. A running rush window keeps it orderable
+// outside those hours. This is the ONE rule directory cards, the cart and checkout share, so a pause
+// can never be honoured on one surface and ignored on another.
+func IsOpen(manualClosed bool, rushUntil *time.Time, open, close string, now time.Time) bool {
+	if manualClosed {
+		return false
+	}
+	if rushUntil != nil && rushUntil.After(now) {
+		return true
+	}
+	return OpenNow(open, close, now)
+}
+
 // IsItemAvailable reports whether an item is sellable at now, plus the label of its next window
 // when it is not ("Today, 4:00 PM" / "Tomorrow, 7:00 AM"). The store window gates every item; an
 // item with slots is sellable only inside one of them, and an empty slot list inherits the store

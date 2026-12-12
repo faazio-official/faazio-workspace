@@ -657,6 +657,7 @@ func (a railAds) LiveInline(ctx context.Context, vertical, district string) ([]c
 			Image: ad.ImageURL, Emoji: ad.Emoji, Price: ad.PricePaisa / 100,
 			OriginalPrice: mrp, Rating: ad.Rating, SubCategoryID: ad.SubCategoryID,
 			ParentCategoryID: ad.ParentCategory, OpenTime: ad.OpenTime, CloseTime: ad.CloseTime,
+			ManualClosed: ad.ManualClosed, IsOpen: ad.IsOpen,
 			Availability: ad.Availability, ImpressionToken: ad.ImpressionToken,
 		})
 	}

@@ -31,7 +31,7 @@ import {
   updateSessionTokens,
 } from '../secureSession';
 import { refreshIdToken } from '../firebaseAuth';
-import { registerHoursFromPayload, registerStoreHours } from '@/state/storeHoursStore';
+import { registerHoursFromPayload, registerProductHours, registerStoreHours } from '@/state/storeHoursStore';
 import { useAuthStore } from '@/state/authStore';
 import { useLanguageStore } from '@/state/languageStore';
 import { selectOrigin, useLocationStore } from '@/state/locationStore';
@@ -1089,6 +1089,19 @@ function toSavedAddress(a: AddressRecord): SavedAddress {
   };
 }
 
+/**
+ * One shop's public pause projection (`GET /stores/{id}/status`). Four flags and no PII: exactly
+ * what an open cart or product page needs to know whether the shop is still taking orders.
+ */
+export interface StoreStatus {
+  storeId: string;
+  isLive: boolean;
+  manualClosed: boolean;
+  isOpen: boolean;
+  reason?: string;
+  rushUntil?: string;
+}
+
 export class GatewayClient {
   /** Single-flight 401 recovery so parallel rejected requests share one refresh round-trip. */
   private refreshInFlight: Promise<boolean> | null = null;
@@ -1589,6 +1602,23 @@ export class GatewayClient {
     return this.serverOnly(
       () => this.http<StoreRecord>(`/store/${encodeURIComponent(id)}`),
     );
+  }
+
+  /**
+   * Public pause projection for one shop (`GET /stores/{id}/status`). Four flags and no PII, so an
+   * open cart, restaurant page or product page can re-verify that the shop is still taking orders
+   * without re-reading a screen. The result is written straight into the shared store-hours store,
+   * so every card that shop owns greys at the same instant (`useStoreStatus`).
+   */
+  async fetchStoreStatus(storeId: string): Promise<StoreStatus> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    const status = await this.http<StoreStatus>(
+      `/stores/${encodeURIComponent(storeId)}/status`,
+    );
+    registerProductHours([
+      { storeId: status.storeId, manualClosed: status.manualClosed, isOpen: status.isOpen },
+    ]);
+    return status;
   }
 
   /**

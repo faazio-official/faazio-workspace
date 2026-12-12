@@ -152,6 +152,13 @@ export interface StoreProfile {
    */
   openTime?: string;
   closeTime?: string;
+  /**
+   * The seller's manual pause (0199) and the server's resolved orderable flag. Both travel on every
+   * store read, so a card greys a paused shop immediately instead of waiting for its hours to close
+   * (see `utils/storeHours`).
+   */
+  manualClosed?: boolean;
+  isOpen?: boolean;
   latitude?: number;
   longitude?: number;
   /** Straight-line distance from the shopper's live location (nearby reads). */

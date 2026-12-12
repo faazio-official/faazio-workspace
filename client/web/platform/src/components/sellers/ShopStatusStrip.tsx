@@ -8,8 +8,9 @@ import { useEffect, useState } from "react";
 import { FileText, RotateCcw, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
 import { storeIsOpen } from "@/components/sellers/shells";
-import { setStoreAvailability, type SellerStoreSummary } from "@/lib/api";
+import { setStoreAvailability } from "@/lib/api";
 import { useActiveStore } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { cn } from "@/lib/utils";
 
@@ -36,17 +37,18 @@ function clock(iso: string): string {
 
 export function ShopStatusStrip() {
   const { activeStore } = useActiveStore();
-  // The gateway row is the origin; the mirror flips only after a written response comes back.
-  const [row, setRow] = useState<SellerStoreSummary | null>(activeStore);
-  useEffect(() => setRow(activeStore), [activeStore]);
+  // The gateway row is the origin; the switch flips on the shared store slice the moment it is
+  // tapped, and rolls back to the previous snapshot if the write is refused.
+  const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
+  const [error, setError] = useState<string | null>(null);
 
-  const storeId = row?.storeId ?? "";
-  const sector = row?.sector;
+  const storeId = activeStore?.storeId ?? "";
+  const sector = activeStore?.sector;
   const isFood = sector === "FOOD";
   const reasons = isFood ? FOOD_CLOSE_REASONS : SHOP_CLOSE_REASONS;
-  const closed = row?.manualClosed === true;
-  const online = storeIsOpen(row);
-  const rush = row?.rushUntil ? new Date(row.rushUntil) : null;
+  const closed = activeStore?.manualClosed === true;
+  const online = storeIsOpen(activeStore);
+  const rush = activeStore?.rushUntil ? new Date(activeStore.rushUntil) : null;
   const rushLive = rush ? rush.getTime() > Date.now() : false;
 
   const [closeOpen, setCloseOpen] = useState(false);
@@ -61,8 +63,48 @@ export function ShopStatusStrip() {
   const save = useSellerMutation(setStoreAvailability, {
     success: "Shop status saved",
     errorTitle: "Could not change the shop status",
-    onSuccess: setRow,
+    // The written row is the truth: mirror it (the gateway trims the reason and re-derives isOpen).
+    onSuccess: (row) =>
+      patchSellerStore(row.storeId, {
+        manualClosed: row.manualClosed,
+        manualCloseReason: row.manualCloseReason ?? "",
+        isOpen: row.isOpen,
+        // `exactOptionalPropertyTypes` forbids passing an explicit `undefined`: the gateway omits
+        // the field when no rush window is running, so mirror that as the empty string instead.
+        rushUntil: row.rushUntil ?? "",
+      }),
   });
+
+  /** Flip the switch now, write behind it, and put it back with an inline error if refused. */
+  async function setStatus(open: boolean, why?: string) {
+    if (!storeId || !activeStore) return;
+    const before = {
+      manualClosed: activeStore.manualClosed,
+      manualCloseReason: activeStore.manualCloseReason ?? "",
+      isOpen: activeStore.isOpen,
+    };
+    setError(null);
+    patchSellerStore(
+      storeId,
+      open
+        ? { manualClosed: false, manualCloseReason: "", isOpen: true }
+        : { manualClosed: true, manualCloseReason: why ?? "Closed by seller", isOpen: false },
+    );
+    const result = await save.run(
+      storeId,
+      open ? { manualClosed: false, reason: "" } : { manualClosed: true, reason: why ?? "Closed by seller" },
+    );
+    if (result === undefined) {
+      // Refused (scope, network, a 5xx): restore what the gateway last told us and say so on the
+      // strip itself, so the switch never looks like it silently reverted.
+      patchSellerStore(storeId, before);
+      setError(
+        open
+          ? "Could not open the shop. It is still closed — check your connection and try again."
+          : "Could not close the shop. It is still taking orders — check your connection and try again.",
+      );
+    }
+  }
 
   const statusLabel = closed ? "Paused" : online ? "Accepting orders" : "Not live yet";
 
@@ -76,7 +118,7 @@ export function ShopStatusStrip() {
             disabled={!storeId || save.pending}
             onChange={(v) => {
               if (!storeId) return;
-              if (v) void save.run(storeId, { manualClosed: false, reason: "" });
+              if (v) void setStatus(true);
               else setCloseOpen(true);
             }}
           />
@@ -119,6 +161,15 @@ export function ShopStatusStrip() {
         ) : null}
       </div>
 
+      {error ? (
+        <p
+          role="alert"
+          className="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] font-semibold text-destructive"
+        >
+          {error}
+        </p>
+      ) : null}
+
       <Sheet
         open={closeOpen}
         onClose={() => setCloseOpen(false)}
@@ -135,7 +186,7 @@ export function ShopStatusStrip() {
               disabled={save.pending || !storeId}
               onClick={() => {
                 if (!storeId) return;
-                void save.run(storeId, { manualClosed: true, reason });
+                void setStatus(false, reason);
                 setCloseOpen(false);
               }}
               className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"

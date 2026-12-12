@@ -29,15 +29,23 @@ interface StoreHoursState {
   recompute: () => void;
   reset: () => void;
 }
-
 /** Cards redeclare their closed state at most once a minute; store hours move in minutes. */
 export const STORE_HOURS_TICK_MS = 60_000;
 
 function windows(list: StoreHoursEntry[]): Record<string, StoreHours> {
   const next: Record<string, StoreHours> = {};
   for (const entry of list) {
-    if (!entry.openTime || !entry.closeTime) continue;
-    next[entry.id] = { openTime: entry.openTime, closeTime: entry.closeTime };
+    // The pause flags (0199) are the whole point of the entry now: a shop can be registered with
+    // its seller's pause and no clocks at all, and it must still read closed.
+    if (!entry.manualClosed && entry.isOpen === undefined && (!entry.openTime || !entry.closeTime)) {
+      continue;
+    }
+    next[entry.id] = {
+      ...(entry.openTime ? { openTime: entry.openTime } : {}),
+      ...(entry.closeTime ? { closeTime: entry.closeTime } : {}),
+      ...(entry.manualClosed !== undefined ? { manualClosed: entry.manualClosed } : {}),
+      ...(entry.isOpen !== undefined ? { isOpen: entry.isOpen } : {}),
+    };
   }
   return next;
 }
@@ -75,7 +83,15 @@ export const useStoreHoursStore = create<StoreHoursState>((set) => ({
   register: (list) => {
     const patch = windows(list);
     if (Object.keys(patch).length === 0) return;
-    set((state) => withEntries(state, { ...state.entries, ...patch }));
+    // MERGE per shop, never replace: a status poll carries only the pause flags, and replacing the
+    // entry would drop the window it was registered with — which would then read "always open".
+    set((state) => {
+      const merged: Record<string, StoreHours> = { ...state.entries };
+      for (const id of Object.keys(patch)) {
+        merged[id] = { ...merged[id], ...patch[id] };
+      }
+      return withEntries(state, merged);
+    });
   },
   recompute: () => set((state) => withEntries(state, state.entries)),
   reset: () => set({ entries: {}, closed: {}, computedAt: 0 }),
@@ -92,27 +108,40 @@ interface ProductHoursRow {
   storeId?: string;
   openTime?: string;
   closeTime?: string;
+  /** The selling shop's manual pause (0199) and the server's resolved orderable flag. */
+  manualClosed?: boolean;
+  isOpen?: boolean;
 }
 
 /**
  * Report the store window carried on product rows (feeds, search, batch, nearby). Product reads
- * mirror the selling store's `openTime`/`closeTime`, so a card listing needs no second store read
- * to know the shop is shut. Safe to call on every fetch.
+ * mirror the selling store's `openTime`/`closeTime` and its pause flags, so a card listing needs no
+ * second store read to know the shop is shut. Safe to call on every fetch.
  */
 export function registerProductHours(list: ReadonlyArray<ProductHoursRow> | undefined | null): void {
   if (!list || list.length === 0) return;
   const entries: StoreHoursEntry[] = [];
   for (const row of list) {
-    if (!row.storeId || !row.openTime || !row.closeTime) continue;
-    entries.push({ id: row.storeId, openTime: row.openTime, closeTime: row.closeTime });
+    if (!row.storeId) continue;
+    const hasFlags = row.manualClosed !== undefined || row.isOpen !== undefined;
+    if (!hasFlags && (!row.openTime || !row.closeTime)) continue;
+    entries.push({
+      id: row.storeId,
+      ...(row.openTime ? { openTime: row.openTime } : {}),
+      ...(row.closeTime ? { closeTime: row.closeTime } : {}),
+      ...(row.manualClosed !== undefined ? { manualClosed: row.manualClosed } : {}),
+      ...(row.isOpen !== undefined ? { isOpen: row.isOpen } : {}),
+    });
   }
   registerStoreHours(entries);
 }
 
 /**
  * One pass over a gateway payload: every product-shaped row (nested inside Home sections too) hands
- * its store window to the map. Every product read goes through `GatewayClient.http`, so this is the
- * single place that keeps the closed flags current without per-screen registration.
+ * its store window and pause flags to the map, and every venue-shaped row does the same under its
+ * own `id` (a `Store` row carries `id`, a product row carries `storeId`). Every product read goes
+ * through `GatewayClient.http`, so this is the single place that keeps the closed flags current
+ * without per-screen registration.
  */
 export function registerHoursFromPayload(payload: unknown, depth = 0): void {
   if (!payload || depth > 6) return;
@@ -122,6 +151,29 @@ export function registerHoursFromPayload(payload: unknown, depth = 0): void {
         (row): row is ProductHoursRow => !!row && typeof row === 'object' && 'storeId' in row
       );
       if (rows.length > 0) registerProductHours(rows);
+      const venues: StoreHoursEntry[] = [];
+      for (const row of payload) {
+        if (!row || typeof row !== 'object') continue;
+        const v = row as {
+          id?: string;
+          storeId?: string;
+          openTime?: string;
+          closeTime?: string;
+          manualClosed?: boolean;
+          isOpen?: boolean;
+        };
+        // A venue row is keyed by `id`; a product row is skipped here (it registered its store
+        // above), so one row never lands under a product id.
+        if (!v.id || v.storeId) continue;
+        venues.push({
+          id: v.id,
+          ...(v.openTime ? { openTime: v.openTime } : {}),
+          ...(v.closeTime ? { closeTime: v.closeTime } : {}),
+          ...(v.manualClosed !== undefined ? { manualClosed: v.manualClosed } : {}),
+          ...(v.isOpen !== undefined ? { isOpen: v.isOpen } : {}),
+        });
+      }
+      if (venues.length > 0) registerStoreHours(venues);
     }
     for (const item of payload) {
       if (item && typeof item === 'object') registerHoursFromPayload(item, depth + 1);

@@ -57,7 +57,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                   and v.id <> p.id
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
-       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id
@@ -86,7 +87,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                   and v.id <> p.id
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
-       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id
@@ -163,7 +165,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
                   and v.id <> p.id
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
-       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, '')
+       coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
 		from catalog.products p
 		left join inventory.stock s on s.product_id = p.id
 		join directory.stores d on d.id = p.store_id
@@ -676,6 +679,10 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			sBatch                 *string
 			sExpiry                *time.Time
 			distance               *float64
+			manualClosed           bool
+			rushUntil              *time.Time
+			storeLive              bool
+			storeApproval          string
 		)
 		if err := rows.Scan(
 			&p.ID, &p.App, &p.Category, &p.Name, &p.SearchTokens,
@@ -686,9 +693,15 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&mrpPaisa, &packType, &netQty, &netUnit,
 			&galleryKeys, &productRx, &variantGroupID, &p.VariantOrder, &openTime, &closeTime, &slotsRaw, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
+			&manualClosed, &rushUntil, &storeLive, &storeApproval,
 		); err != nil {
 			return nil, err
 		}
+		// The selling shop's pause (0199) rides on the row so a card greys in place: the app never
+		// re-derives the rule, it renders this flag.
+		p.ManualClosed = manualClosed
+		p.IsOpen = storeLive && storeApproval == "ACTIVE" &&
+			storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, time.Now())
 		// A media-registry key wins over the legacy image_url once R2 owns the image; a row written
 		// before image_url was persisted still resolves through the key.
 		p.Image = mediaURL(cdnBase, p.Image, imageKey)

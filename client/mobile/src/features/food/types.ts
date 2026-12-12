@@ -28,6 +28,12 @@ export interface FoodRestaurant {
   /** Active hours (0155), `HH:MM` in IST; a closed kitchen's cards render greyscale. */
   openTime?: string;
   closeTime?: string;
+  /**
+   * The seller's manual pause (0199) and the server's resolved orderable flag. A paused kitchen
+   * greys its card immediately, whatever its hours say (`utils/storeHours.isStoreOpenNow`).
+   */
+  manualClosed?: boolean;
+  isOpen?: boolean;
 }
 
 export interface FoodType {

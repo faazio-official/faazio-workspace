@@ -741,6 +741,8 @@ func productAds(rows []contracts.SponsoredAd, section *contracts.HomeSection, li
 			StoreID:            ad.StoreID,
 			OpenTime:           ad.OpenTime,
 			CloseTime:          ad.CloseTime,
+			ManualClosed:       ad.ManualClosed,
+			IsOpen:             ad.IsOpen,
 			AvailabilitySlots:  ad.Availability,
 			// No stock row: the serve read already dropped a closed store, an out-of-stock item and
 			// an item outside its IST window, and restampAvailability recomputes IsAvailableNow for
@@ -790,6 +792,8 @@ func dishAds(rows []contracts.SponsoredAd, section *contracts.HomeSection, limit
 			AvailabilitySlots: ad.Availability,
 			OpenTime:          ad.OpenTime,
 			CloseTime:         ad.CloseTime,
+			ManualClosed:      ad.ManualClosed,
+			IsOpen:            ad.IsOpen,
 			IsSponsored:       true,
 			SlotID:            ad.SlotID,
 			ImpressionToken:   ad.ImpressionToken,
@@ -1075,11 +1079,19 @@ func (s *Service) PreviewDraft(ctx context.Context, district string, sections []
 // is cached for TTLSdui, but "open right now" is a property of the clock, not of the catalog: the
 // stored flags are correct only at cache-write time. The store window and the item slots travel with
 // each card, so the current answer is one pure call away.
+//
+// The seller's pause (0199) is absolute: a card whose shop is paused reads closed no matter what its
+// window says. That makes the flag self-healing even if a pause lands between a feed recompile and
+// this restamp, so no card can promise an order a paused shop would refuse.
 func restampAvailability(sections []contracts.HomeSection, now time.Time) {
 	for i := range sections {
 		restampProducts(sections[i].Products, now)
 		for j := range sections[i].Dishes {
 			d := &sections[i].Dishes[j]
+			if d.ManualClosed {
+				d.IsAvailableNow, d.NextAvailableAt, d.IsOpen = false, "", false
+				continue
+			}
 			d.IsAvailableNow, d.NextAvailableAt = storehours.IsItemAvailable(
 				d.OpenTime, d.CloseTime, d.AvailabilitySlots, now)
 		}
@@ -1090,6 +1102,10 @@ func restampAvailability(sections []contracts.HomeSection, now time.Time) {
 func restampProducts(products []contracts.Product, now time.Time) {
 	for i := range products {
 		p := &products[i]
+		if p.ManualClosed {
+			p.IsAvailableNow, p.NextAvailableAt, p.IsOpen = false, "", false
+			continue
+		}
 		p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(
 			p.OpenTime, p.CloseTime, p.AvailabilitySlots, now)
 	}

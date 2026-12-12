@@ -234,6 +234,11 @@ func (r *Repo) SetCartItem(ctx context.Context, userID, productID string, qty in
 		if err := r.assertSellerLive(ctx, tx, productID); err != nil {
 			return nil, err
 		}
+		// A shop paused (0199) or unlisted (0201) cannot take a new line at all: refuse the tap now
+		// instead of letting the cart fill and failing at Place Order.
+		if err := assertStoreOrderable(ctx, tx, productID); err != nil {
+			return nil, err
+		}
 		// A removal (qty 0) is always allowed: an item that closed while it sat in the cart must stay
 		// removable, and checkout is the last word on the window anyway.
 		if err := assertSellableNow(ctx, tx, productID); err != nil {
@@ -287,6 +292,48 @@ func (r *Repo) assertSellerLive(ctx context.Context, q contracts.Querier, produc
 	}
 	if status == "PENDING_DELETION" {
 		return contracts.ErrSellerDeleting
+	}
+	return nil
+}
+
+// ErrStorePaused refuses a new cart line while the selling shop is paused by its seller (0199) or is
+// not published (0201). The tap is the first place a shopper can be told "this shop stopped"; checkout
+// is the last. Removal (qty 0) is never refused.
+var ErrStorePaused = errors.New("cartstock: store is not taking orders")
+
+// assertStoreOrderable refuses a new line on a paused, unlisted or unapproved shop, so a cart never
+// grows against a kitchen that has stopped taking orders. The lookup resolves a catalog product's
+// store, or a menu dish's venue, and an unknown id is left to the stock/seller checks.
+func assertStoreOrderable(ctx context.Context, q contracts.Querier, productID string) error {
+	var (
+		manualClosed bool
+		live         bool
+		approval     string
+		openTime     string
+		closeTime    string
+		rushUntil    *time.Time
+	)
+	err := q.QueryRow(ctx, `
+		select coalesce(st.manual_closed, false), coalesce(st.is_live, false),
+		       coalesce(st.approval_status::text, ''),
+		       coalesce(st.open_time::text, ''), coalesce(st.close_time::text, ''),
+		       st.rush_until
+		  from directory.stores st
+		 where st.id = coalesce(
+		         (select p.store_id from catalog.products p where p.id = $1),
+		         (select m.venue_id from directory.menus m where m.dish_id = $1))`, productID).
+		Scan(&manualClosed, &live, &approval, &openTime, &closeTime, &rushUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !live || approval != "ACTIVE" {
+		return ErrStorePaused
+	}
+	if !storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, time.Now()) {
+		return ErrStorePaused
 	}
 	return nil
 }

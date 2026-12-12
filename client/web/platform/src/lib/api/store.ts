@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { config } from "@/lib/config";
 import { notifyVendorChange } from "@/lib/appContext";
+import type { SellerStoreSummary } from "./index";
 import type {
   AdSlot,
   AuditLog,
@@ -80,8 +81,28 @@ export interface PortalState {
   subUsers: SubUser[];
   /** Per-seller alert preferences (`sellers.notification_preferences`, hydrated for SELLER). */
   notificationPreferences: NotificationPreferences;
+  /**
+   * The caller's shops (`GET /seller/stores`) — ONE copy for the whole console. The Orders header
+   * chip, the status strip, the shop pages and the vendor switcher all read this slice, so they can
+   * never disagree about which shop is online. Never persisted: it is server data.
+   */
+  sellerStores: SellerStoreSummary[];
+  /** True once a shop read has completed (even an empty one), so a page can tell "no shops" from
+   *  "still loading" instead of spinning a skeleton forever. */
+  sellerStoresLoaded: boolean;
+  /**
+   * Monotonic sequence over this slice: every accepted read and every local write bumps it. A read
+   * captures the value it starts with, and `setSellerStores` discards a response whose capture no
+   * longer matches — so a `GET /seller/stores` that was in flight while the seller flipped a switch
+   * can never repaint the state that switch just wrote.
+   */
+  sellerStoresSeq: number;
   set: (updater: (state: PortalState) => Partial<PortalState>) => void;
   setActiveStoreId: (id: string | null) => void;
+  /** Accept one read's rows, but only if nothing moved under it since it started. */
+  setSellerStores: (rows: SellerStoreSummary[], startedAt: number) => void;
+  /** Apply a local write (or an optimistic flip) to one shop and invalidate reads in flight. */
+  patchSellerStore: (storeId: string, patch: Partial<SellerStoreSummary>) => void;
 }
 
 const emptySeed = {
@@ -133,6 +154,9 @@ const emptySeed = {
     slaBreach: true,
     campaigns: true,
   } as NotificationPreferences,
+  sellerStores: [] as SellerStoreSummary[],
+  sellerStoresLoaded: false,
+  sellerStoresSeq: 0,
 };
 
 export const usePortalStore = create<PortalState>()(
@@ -148,6 +172,19 @@ export const usePortalStore = create<PortalState>()(
           notifyVendorChange(id);
           return { activeStoreId: id, storeScopeVersion: state.storeScopeVersion + 1 };
         }),
+      setSellerStores: (rows, startedAt) =>
+        setState((state) => {
+          // A read that began before the latest write is stale by definition: accepting it would
+          // flip a switch the seller has just changed back to its old position. It still counts as
+          // a completed read, so the page stops showing a skeleton.
+          if (state.sellerStoresSeq !== startedAt) return { sellerStoresLoaded: true };
+          return { sellerStores: rows, sellerStoresLoaded: true, sellerStoresSeq: state.sellerStoresSeq + 1 };
+        }),
+      patchSellerStore: (storeId, patch) =>
+        setState((state) => ({
+          sellerStores: state.sellerStores.map((st) => (st.storeId === storeId ? { ...st, ...patch } : st)),
+          sellerStoresSeq: state.sellerStoresSeq + 1,
+        })),
     }),
     {
       name: config.storageKey,
@@ -177,6 +214,11 @@ export const usePortalStore = create<PortalState>()(
         return {
           ...rest,
           session: null,
+          // The shop list is server data: a stale copy must never paint the console before the
+          // first read lands, so it always starts empty.
+          sellerStores: [],
+          sellerStoresLoaded: false,
+          sellerStoresSeq: 0,
           subUsers: [],
           notificationPreferences: {
             newOrder: true,

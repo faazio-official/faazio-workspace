@@ -73,6 +73,10 @@ func (h *Handler) Register(r chi.Router) {
 	// clients that still ask for the legacy vendor-shaped path.
 	r.Get("/stores/{id}/menu", h.menu)
 	r.Get("/venues/{id}/menu", h.menu)
+	// Public pause projection (0199): a shopper's cart/PDP asks whether the shop in front of them is
+	// still taking orders, without downloading a store row or a catalogue. Conditional on its ETag, so
+	// a screen polling it every 20s pays a bodyless 304 while nothing moves.
+	r.Get("/stores/{id}/status", h.storeStatus)
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSeller, auth.RoleStateAdmin, auth.RoleSuperAdmin))
 		g.Get("/seller/stores", h.sellerStores)
@@ -324,6 +328,40 @@ func (h *Handler) setCustomerVisibility(w http.ResponseWriter, r *http.Request) 
 	h.cache.DelPrefix(r.Context(), "faazio:v1:catalog:product:")
 	h.log(r, "directory.stores", "STORE_CUSTOMER_VISIBILITY_UPDATE", id)
 	httpx.JSON(w, http.StatusOK, store)
+}
+
+// storeStatus serves the public pause projection for one shop: `isLive`, `manualClosed` and the
+// server-evaluated `isOpen`. It exists so an open cart or product page can verify the shop is still
+// orderable on a cheap conditional GET, instead of reloading a whole screen. The body is tiny and
+// carries no PII, and its ETag is a hash of the four flags — so a poll that finds nothing changed
+// answers 304.
+func (h *Handler) storeStatus(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	status, ok, err := h.repo.StoreStatus(r.Context(), id)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+		return
+	}
+	body, err := json.Marshal(status)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	sum := sha1.Sum(body)
+	etag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	// A status read is only useful fresh: it is the one endpoint whose whole point is to notice a
+	// pause the moment it happens, so no shared cache may answer it from a stored body.
+	w.Header().Set("Cache-Control", "no-cache")
+	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && match == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, status)
 }
 
 func (h *Handler) sellerStores(w http.ResponseWriter, r *http.Request) {
@@ -675,6 +713,11 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 	// stop serving the shop. prevPin was read before the write (the store now holds the new pin).
 	h.flushGeo(r.Context(), prevLat, prevLng)
 	h.flushGeo(r.Context(), store.Latitude, store.Longitude)
+	// This edit can flip `is_live` (the "Vendor live in the app" switch) and the active window, so
+	// the same three projections the pause purges are dropped here too — otherwise an unlisted shop
+	// keeps serving its catalogue and its compiled rail card for the rest of their TTLs.
+	h.cache.Del(r.Context(), cache.StoreProducts(id))
+	h.cache.DelPrefix(r.Context(), cache.SduiPrefix)
 	h.log(r, "directory.stores", "STORE_UPDATE", id)
 	httpx.JSON(w, http.StatusOK, store)
 }
@@ -859,6 +902,9 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	h.flushGeo(r.Context(), store.Latitude, store.Longitude)
 	// An offline store's anon product page must stop serving its catalog right away.
 	h.cache.Del(r.Context(), cache.StoreProducts(id))
+	// The compiled rails embed this shop (and drop it when it is offline), so they are rebuilt on the
+	// next read instead of serving a delisted shop for the rest of TTL.
+	h.cache.DelPrefix(r.Context(), cache.SduiPrefix)
 	h.log(r, "directory.stores", "STORE_LIVE_"+boolToken(*body.Live), id)
 	httpx.JSON(w, http.StatusOK, store)
 }
@@ -923,6 +969,10 @@ func (h *Handler) setStoreAvailability(w http.ResponseWriter, r *http.Request) {
 	h.cache.Del(r.Context(), cache.Store(id))
 	h.flushGeo(r.Context(), store.Latitude, store.Longitude)
 	h.cache.Del(r.Context(), cache.StoreProducts(id))
+	// The compiled Home/Mart/Food/Pharma feeds embed this shop and its window for five minutes. A
+	// pause has to land now, not after TTL, so every district/locale projection is dropped
+	// write-around; it recompiles on the next read.
+	h.cache.DelPrefix(r.Context(), cache.SduiPrefix)
 	action := "STORE_OPENED"
 	if store.ManualClosed {
 		action = "STORE_CLOSED"

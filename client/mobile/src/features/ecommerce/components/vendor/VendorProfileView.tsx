@@ -22,6 +22,8 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { SEARCH_FIELD } from '@/theme/tokens';
 import { useCartStore } from '@/state/cartStore';
+import { useStoreClosed } from '@/state/storeHoursStore';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { useGridMetrics, useRailCardWidth } from '@/theme/cards';
 import type { CartItem } from '@/state/cartStore';
 import type { Product, StoreProfile } from '@data/types';
@@ -54,8 +56,7 @@ interface VendorProfileViewProps {
 
 const ALL = 'All';
 
-export function VendorProfileView({
-  vendor,
+export function VendorProfileView({  vendor,
   products,
   discountedProducts,
   onBack,
@@ -79,6 +80,9 @@ export function VendorProfileView({
   // the parent screen stays free of it so a tap never re-renders the mart grid.
   const cartItems = useCartStore((s) => s.cart);
   const [activeCategory, setActiveCategory] = useState<string>(ALL);
+  // Keep this vendor's pause state live while its page is open (focus + foreground + 20s), so a
+  // seller who stops mid-browse greys the grid and its Add controls without a reload.
+  useStoreStatus([vendor.id]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();

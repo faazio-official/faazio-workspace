@@ -262,41 +262,94 @@ export function useStores(filter: { sellerId?: string | undefined; stateCode?: s
 /**
  * The caller's real vendors (`GET /seller/stores`) — the data source for the seller console switcher
  * and for scoping seller pages to one shop. Empty when the gateway is unconfigured (local dev).
+ *
+ * The rows live in ONE shared Zustand slice (`usePortalStore.sellerStores`), so the Orders header
+ * chip, the status strip, /seller/restaurant-status and /seller/stores read the same objects: a
+ * pause written on one surface is visible on every other without a reload, and a switch can be
+ * flipped optimistically without a private copy going stale underneath it.
  */
 export function useSellerStores(): {
   stores: api.SellerStoreSummary[];
   loading: boolean;
   reload: () => void;
 } {
-  const [stores, setStores] = useState<api.SellerStoreSummary[]>([]);
-  const [loading, setLoading] = useState(() => remoteConfigured());
+  const stores = usePortalStore((s) => s.sellerStores);
+  const loaded = usePortalStore((s) => s.sellerStoresLoaded);
   const [version, setVersion] = useState(0);
   const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  // Keep the shared 15s revalidation alive for as long as any surface is mounted.
+  useEffect(retainSellerStoresPoll, []);
+
   useEffect(() => {
-    if (!remoteConfigured()) {
-      setStores([]);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    api
-      .fetchSellerStores()
-      .then((rows) => {
-        if (!cancelled) setStores(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setStores([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (!remoteConfigured()) return;
+    // A landed write or a resumed tab invalidates the list: re-read instead of trusting a copy
+    // that predates it.
+    readSellerStores();
   }, [version, dataVersion]);
-  return { stores, loading, reload };
+
+  return { stores, loading: remoteConfigured() && !loaded, reload };
+}
+
+/** How often the console re-reads the shop list while it is on screen. */
+const SELLER_STORES_POLL_MS = 15_000;
+
+let sellerStoresReaders = 0;
+let sellerStoresTimer: ReturnType<typeof setInterval> | null = null;
+let sellerStoresFocusBound = false;
+
+/**
+ * One `GET /seller/stores` into the shared slice. It captures the slice's sequence first, so the
+ * response is dropped when a local write (an optimistic pause, another tab) moved the state while
+ * the request was in the air — that race is exactly what made a flipped switch snap back.
+ * A failed read keeps the last good list: a blip must not blank the console.
+ */
+export function readSellerStores(): void {
+  if (!remoteConfigured()) return;
+  const startedAt = usePortalStore.getState().sellerStoresSeq;
+  api
+    .fetchSellerStores()
+    .then((rows) => usePortalStore.getState().setSellerStores(rows, startedAt))
+    .catch(() => {
+      /* keep the last known shops; the next poll retries */
+    });
+}
+
+function onSellerStoresVisible(): void {
+  if (document.visibilityState === "visible") readSellerStores();
+}
+
+/**
+ * Bring up the console's single shop poller (ref-counted, so N mounted surfaces still cost one
+ * timer) and bind the focus/visibility revalidation that makes a status changed on another device
+ * or in another tab converge without a manual reload.
+ */
+function retainSellerStoresPoll(): () => void {
+  sellerStoresReaders += 1;
+  if (sellerStoresTimer === null) {
+    sellerStoresTimer = setInterval(() => {
+      if (document.visibilityState !== "hidden") readSellerStores();
+    }, SELLER_STORES_POLL_MS);
+  }
+  if (!sellerStoresFocusBound) {
+    document.addEventListener("visibilitychange", onSellerStoresVisible);
+    window.addEventListener("focus", onSellerStoresVisible);
+    sellerStoresFocusBound = true;
+  }
+  return () => {
+    sellerStoresReaders -= 1;
+    if (sellerStoresReaders > 0) return;
+    if (sellerStoresTimer !== null) {
+      clearInterval(sellerStoresTimer);
+      sellerStoresTimer = null;
+    }
+    if (sellerStoresFocusBound) {
+      document.removeEventListener("visibilitychange", onSellerStoresVisible);
+      window.removeEventListener("focus", onSellerStoresVisible);
+      sellerStoresFocusBound = false;
+    }
+  };
 }
 
 /**

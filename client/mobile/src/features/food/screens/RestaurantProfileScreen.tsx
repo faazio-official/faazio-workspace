@@ -30,6 +30,7 @@ import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
 import { useStoreClosed } from '@/state/storeHoursStore';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { VendorReviewsSection } from '@/components/shared';
 import FssaiMark from '@/components/shared/FssaiMark';
 import RemoteImage from '../components/RemoteImage';
@@ -63,6 +64,9 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   const language = useLanguageStore((s) => s.language);
   // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
   const storeClosed = useStoreClosed(restaurant.id);
+  // Keep this kitchen's pause state live while the page is open (focus + foreground + 20s): a
+  // seller who stops mid-browse greys every dish row here without a reload.
+  useStoreStatus([restaurant.id]);
   const insets = useSafeAreaInsets();
   const [picker, setPicker] = useState<{ dish: SpecialDish; addons: DishAddon[] } | null>(null);
   const [menuSheetOpen, setMenuSheetOpen] = useState(false);
