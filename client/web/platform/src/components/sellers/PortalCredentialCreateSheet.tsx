@@ -281,6 +281,13 @@ export function PortalCredentialCreateSheet({
       if (role === "SELLER") {
         const gap = picked;
         if (!gap) return;
+        const loginEmail = email.trim();
+        // The contact address may already belong to another portal login — the one refusal an admin
+        // can fix. An edited email rides along with the approval so the mint lands on it in one step.
+        const alternate =
+          loginEmail.toLowerCase() !== (gap.contactEmail ?? "").trim().toLowerCase()
+            ? loginEmail
+            : "";
         // An application still in review has no approved account to sign in to, so it is approved
         // first and the credential that approval minted is the one handed over.
         if (gap.credentialState === "AWAITING_APPROVAL") {
@@ -288,6 +295,7 @@ export function PortalCredentialCreateSheet({
             gap.sellerId,
             "ACTIVE",
             "Super admin override: approved to issue a login",
+            alternate || undefined,
           );
           onBoardChanged();
           if (credential && !credential.skipped && credential.email) {
@@ -302,10 +310,34 @@ export function PortalCredentialCreateSheet({
             onOpenChange(false);
             return;
           }
+          // The approval's own provisioning came back without a usable credential. Mint on the typed
+          // address right away, so the Super Admin never has to reopen a second sheet to retry.
+          if (alternate || credential?.skipped) {
+            const { credential: minted } = await provisionSellerLogin(gap.sellerId, loginEmail);
+            onBoardChanged();
+            if (minted?.email) {
+              onReady({
+                email: minted.email,
+                password: minted.temporaryPassword ?? undefined,
+                role: "SELLER",
+                shopName: gap.shopName ?? gap.ownerName,
+                phone: gap.contactPhone,
+                mustChange: minted.created,
+              });
+              onOpenChange(false);
+              return;
+            }
+            setError(
+              minted?.reason ??
+                credential?.reason ??
+                "Seller approved, but no login was created. Try another login email.",
+            );
+            return;
+          }
           setError(credential?.reason ?? "Seller approved, but no login was created.");
           return;
         }
-        const { credential } = await provisionSellerLogin(gap.sellerId, email.trim());
+        const { credential } = await provisionSellerLogin(gap.sellerId, loginEmail);
         onBoardChanged();
         if (credential?.email) {
           onReady({
@@ -453,7 +485,7 @@ export function PortalCredentialCreateSheet({
             />
             <p className="text-[11px] text-muted-foreground">
               {role === "SELLER"
-                ? "Defaults to the seller's contact email. Change it only when that address already has a portal login."
+                ? "Defaults to contact email. Edit to assign a different login email."
                 : "This is the address the admin signs in with."}
             </p>
           </div>
