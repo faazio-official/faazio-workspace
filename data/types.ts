@@ -76,6 +76,13 @@ export interface Product {
   isSponsored?: boolean;
   slotId?: string;
   impressionToken?: string;
+  /**
+   * True when this row is a `directory.menus` dish that search merged into the result list, not a
+   * catalogue listing: the card opens the dish's restaurant and shows its "Sold out" state.
+   */
+  isDish?: boolean;
+  /** The dish's seller stock toggle (`directory.menus.in_stock`); absent on a catalogue row. */
+  inStock?: boolean;
 }
 
 /** One IST selling window on a product or dish (migration 0195). */
@@ -190,13 +197,6 @@ export interface MartDeal {
   isSponsored?: boolean;
   slotId?: string;
   impressionToken?: string;
-  /**
-   * True when this row is a `directory.menus` dish returned by search, not a catalogue listing. The
-   * result card then opens the dish's restaurant and shows its "Sold out" state instead of a PDP.
-   */
-  isDish?: boolean;
-  /** The dish's seller stock toggle (`directory.menus.in_stock`); absent on a catalogue row. */
-  inStock?: boolean;
 }
 
 export interface NearbyOffer extends Product {
