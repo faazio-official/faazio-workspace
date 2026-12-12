@@ -38,7 +38,8 @@ export async function POST(req: NextRequest) {
   const all = body.all === true || body.all === "true";
 
   if (portalEnabled()) {
-    const targets = all ? occupiedSlots(req) : [slotIndex(body.slot) ?? activeSlot(req)];
+    const requested = slotIndex(body.slot) ?? activeSlot(req);
+    const targets = all ? occupiedSlots(req) : requested === null ? [] : [requested];
     for (const slot of targets) {
       const cookies = getAuthCookies(req, slot);
       if (!cookies.access && !cookies.refresh) continue;
@@ -70,8 +71,9 @@ export async function POST(req: NextRequest) {
   const remaining = occupiedSlots(req).filter((slot) => slot !== signedOut);
   const nextSlot = remaining.length > 0 ? remaining[0]! : null;
   const out = NextResponse.json({ ok: true, nextSlot });
-  clearAuthCookies(out, signedOut);
-  if (nextSlot === null) clearActiveSlot(out);
+  if (signedOut !== null) clearAuthCookies(out, signedOut);
+  // The header names the slot that went (or "all"), so the console drops that card at once.
+  if (nextSlot === null) clearActiveSlot(out, signedOut);
   else setActiveSlot(out, nextSlot);
   return out;
 }

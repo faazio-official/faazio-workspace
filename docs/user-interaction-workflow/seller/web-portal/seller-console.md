@@ -47,13 +47,27 @@ route returned (`recordSignedInAccount`) before any profile or store read — `r
 (`GET /sellers/me`) and `recordActiveStore` (`GET /seller/stores`) write to `activeAccountSlot()`, so
 a slot left over from the previous account stamped the new seller's shop onto the previous card. It
 also clears the account-scoped store state (`activeStoreId`, `sellerStores`, `sellerStoresLoaded`, and
-a bumped `sellerStoresSeq` so a read still in the air is dropped), then enters the console by a
-**full navigation** (`window.location.assign("/seller")`) rather than a route push: the page boots as
-the new account, so no slice or poll of the previous one paints its shop or its orders. `/seller`
-itself redirects to `/seller/orders`. `switchAccount` does the same. Until the new account's
-`GET /seller/stores` answers, no page is scoped to a shop at all (`useActiveStore` has no list to
-reconcile against), which is why the reload — not a soft push — is what guarantees the previous
-seller's shop never appears.
+a bumped `sellerStoresSeq` so a read still in the air is dropped) plus both HTTP body caches
+(`clearLiveCache`, `clearConditionalBodies`), then enters the console by a **full navigation**
+(`window.location.assign("/seller")`) rather than a route push: the page boots as the new account, so no
+slice or poll of the previous one paints its shop or its orders. `/seller` itself redirects to
+`/seller/orders`. `switchAccount` does the same. Until the new account's `GET /seller/stores` answers,
+no page is scoped to a shop at all (`useActiveStore` has no list to reconcile against), which is why
+the reload — not a soft push — is what guarantees the previous seller's shop never appears.
+
+**A dead slot is never replaced by slot 0.** `activeSlot` has no default: a call whose pointer is
+missing, or names a slot with no tokens, answers `401 session_expired` instead of running as slot 0's
+cookies (the other signed-in seller). The route that cleared the pointer says which slot went
+(`X-Portal-Slot-Cleared`), and the console marks that card expired and drops the pointer at once.
+`GET /api/auth/portal/me` returns the server's own `activeSlot` + `validSlots`, and `restoreSession`
+reconciles the saved cards against them on boot, reload and expiry recovery — pruning cards whose slot
+has no cookie, and switching onto the first live account when the active one expired, rather than
+showing a password form while other accounts are signed in.
+
+**A card belongs to its seller.** A shop row carries its `sellerId`, and a card is only renamed by a
+read for that same seller: another seller's shop is ignored, a card stamped with another seller's id is
+removed instead of overwritten, and the shop list is filtered to the signed-in session's seller before
+it can become the console's scope.
 
 ## State
 

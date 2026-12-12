@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { remoteConfigured } from "@/lib/config";
 import { useConnectivityStore } from "@/lib/connectivityStore";
+import { activeAccountSlot } from "@/lib/portal/accountSlots";
+import { noteServerSlotCleared, onAccountScopedCacheReset } from "@/lib/portal/slotEvents";
 import { ApiError } from "./http";
 
 /** Poll cadence while a read is still moving. */
@@ -26,13 +28,23 @@ interface Held {
   data: unknown;
 }
 
-// Last successful body per URL. The ETag and the data live together so a 304 can be answered
-// locally without a second request.
+// Last successful body per URL **and account slot**. The slot leads the key because a body read as
+// one seller is not another's: a 304 answered for the account that is live now must never hand the
+// previous account's rows to the panel.
 const held = new Map<string, Held>();
 
 /** Drop every cached body (sign-out, account switch): the next read starts clean. */
 export function clearLiveCache(): void {
   held.clear();
+}
+
+// A switch or a sign-in clears this map through the account-scoped reset event, so a body read as
+// the account that just left cannot be replayed — even before the reload that follows the switch.
+onAccountScopedCacheReset(clearLiveCache);
+
+/** The map key for one URL, as the account that is signed in now. */
+function heldKey(url: string): string {
+  return `${activeAccountSlot() ?? "none"}:${url}`;
 }
 
 /**
@@ -47,7 +59,7 @@ async function liveFetcher<T>(key: string): Promise<T> {
   if (!remoteConfigured()) {
     throw new ApiError(0, "offline", "Gateway is not configured");
   }
-  const previous = held.get(key);
+  const previous = held.get(heldKey(key));
   const headers: Record<string, string> = { Accept: "application/json" };
   if (previous?.etag) headers["If-None-Match"] = previous.etag;
 
@@ -63,6 +75,9 @@ async function liveFetcher<T>(key: string): Promise<T> {
     }
     throw new ApiError(0, "network", "Could not reach the gateway");
   }
+  // A route that dropped the active-slot pointer says so on the response: the card it named is
+  // dead, and no later read may run as whichever slot the browser still had written down.
+  noteServerSlotCleared(res);
 
   if (res.status === 304 && previous) return previous.data as T;
 
@@ -81,7 +96,7 @@ async function liveFetcher<T>(key: string): Promise<T> {
   }
 
   const data = (await res.json()) as T;
-  held.set(key, { etag: res.headers.get("etag") ?? "", data });
+  held.set(heldKey(key), { etag: res.headers.get("etag") ?? "", data });
   return data;
 }
 
@@ -137,7 +152,7 @@ export function useLiveJson<T>(
     dedupingInterval: 2_000,
     keepPreviousData: true,
     onSuccess: (_next, url) => {
-      const etag = url ? (held.get(url)?.etag ?? "") : "";
+      const etag = url ? (held.get(heldKey(url))?.etag ?? "") : "";
       if (etag !== lastEtag.current) {
         // Data moved (or this is the first body): stay on the fast cadence.
         lastEtag.current = etag;

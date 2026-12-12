@@ -34,6 +34,7 @@ export async function PUT(req: NextRequest) {
   }
 
   const out = NextResponse.json({ ok: true });
+  const slot = activeSlot(req);
   let access = accessCookie(req);
   let rotated: { accessToken: string; refreshToken: string } | null = null;
 
@@ -90,7 +91,7 @@ export async function PUT(req: NextRequest) {
   if (!res.ok) {
     const data = await readJSON(res);
     const failed = NextResponse.json(data, { status: res.status });
-    if (rotated) setAuthCookies(failed, rotated, activeSlot(req));
+    if (rotated && slot !== null) setAuthCookies(failed, rotated, slot);
     return failed;
   }
   // Password change revokes every refresh session server-side and denylists the current access

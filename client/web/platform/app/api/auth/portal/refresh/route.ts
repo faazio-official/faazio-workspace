@@ -5,6 +5,7 @@ import {
   clearActiveSlot,
   clearAuthCookies,
   getAuthCookies,
+  occupiedSlots,
   portalEnabled,
   refreshTokensSingleflight,
   rememberPersisted,
@@ -27,7 +28,25 @@ export async function POST(req: NextRequest) {
   if (!portalEnabled()) {
     return NextResponse.json({ error: "Portal auth is disabled.", code: "disabled" }, { status: 503 });
   }
+  const validSlots = occupiedSlots(req);
   const slot = activeSlot(req);
+  if (slot === null) {
+    // Nothing points anywhere: there is no session to keep alive, and rotating "slot 0" would rotate
+    // — and potentially invalidate — another seller's tokens. The console re-syncs from `validSlots`.
+    const out = NextResponse.json(
+      {
+        error: "Session expired.",
+        code: "session_expired",
+        slot: null,
+        activeSlot: null,
+        validSlots,
+        terminal: true,
+      },
+      { status: 401 },
+    );
+    clearActiveSlot(out, null);
+    return withRequestID(out, id);
+  }
   const result = await refreshTokensSingleflight(getAuthCookies(req, slot).refresh, id, slot);
   if (!result.ok || !result.data) {
     if (!result.terminal) {
@@ -38,6 +57,8 @@ export async function POST(req: NextRequest) {
             error: "Gateway is unavailable.",
             code: result.code ?? "gateway_unavailable",
             slot,
+            activeSlot: slot,
+            validSlots,
             terminal: false,
           },
           { status: 503 },
@@ -46,18 +67,28 @@ export async function POST(req: NextRequest) {
       );
     }
     const out = NextResponse.json(
-      { error: "Session expired.", code: result.code ?? "invalid_refresh", slot, terminal: true },
+      {
+        error: "Session expired.",
+        code: result.code ?? "invalid_refresh",
+        slot: null,
+        activeSlot: null,
+        validSlots: validSlots.filter((candidate) => candidate !== slot),
+        terminal: true,
+      },
       { status: 401 },
     );
-    // Only this account is dead: its tokens go, the other slots stay signed in.
+    // Only this account is dead: its tokens go, the other slots stay signed in. The header names
+    // the cleared slot, so the console drops that card instead of pointing at it any longer.
     clearAuthCookies(out, slot);
-    clearActiveSlot(out);
+    clearActiveSlot(out, slot);
     return withRequestID(out, id);
   }
   const out = NextResponse.json({
     user: result.data.user,
     expiresIn: result.data.expiresIn ?? ACCESS_MAX_AGE,
     slot,
+    activeSlot: slot,
+    validSlots,
     requestId: id,
   });
   setAuthCookies(

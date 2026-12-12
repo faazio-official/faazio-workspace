@@ -391,7 +391,9 @@ export async function hydrateFromGateway(): Promise<boolean> {
               const stores = rows.map(
                 (r): StoreRecord => ({
                   storeId: r.storeId,
-                  sellerId: cur.session?.sellerId ?? "",
+                  // The row's own seller wins: a shop that names its owner can never be filed
+                  // under the session's account just because the read landed at the wrong moment.
+                  sellerId: r.sellerId || (cur.session?.sellerId ?? ""),
                   name: r.name,
                   sector: r.sector,
                   addressLine: r.address ?? "",
@@ -406,9 +408,16 @@ export async function hydrateFromGateway(): Promise<boolean> {
               );
               // Keep the active account's switcher card current (shop name + sector pill) right
               // after a sign-in, before any console page has read /seller/stores itself. The card
-              // names the shop the console is scoped to — never just the first shop the seller owns.
+              // names the shop the console is scoped to — never just the first shop the seller owns,
+              // and never a shop another seller owns (the row and the session must agree).
               const shop = rows.find((r) => r.storeId === reqStoreId) ?? rows[0];
-              if (shop) recordActiveStore({ name: shop.name, sector: shop.sector }, reqSlot);
+              if (shop) {
+                recordActiveStore(
+                  { name: shop.name, sector: shop.sector, sellerId: shop.sellerId },
+                  reqSlot,
+                  cur.session?.sellerId ?? "",
+                );
+              }
               return stores;
             })
           : Promise.resolve<StoreRecord[] | undefined>(undefined),

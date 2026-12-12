@@ -2,6 +2,7 @@
 // Gateway-native SUPER_ADMIN session (no SDK, fetch only). Tokens are held in HttpOnly cookies by
 // the /api/auth/portal route handlers; this module only sees the user projection.
 import type { AuthUser, Role } from "@/data/types";
+import { noteServerSlotCleared } from "@/lib/portal/slotEvents";
 
 interface PortalUser {
   id: string;
@@ -20,6 +21,14 @@ interface PortalUser {
   grantExpiresAt?: string;
 }
 
+/** The server's own account state: its pointer and the slots that still hold a session. */
+export interface SlotState {
+  /** The slot the server runs as, or null when it has no pointer (it just cleared one). */
+  activeSlot: number | null;
+  /** Every slot still holding a refresh token — the accounts the console may switch to. */
+  validSlots: number[];
+}
+
 interface PortalResponse {
   user?: PortalUser | null;
   error?: string;
@@ -28,7 +37,10 @@ interface PortalResponse {
   requestId?: string;
   expiresIn?: number;
   /** Which account slot (0..4) answered — the console labels the active saved account from it. */
-  slot?: number;
+  slot?: number | null;
+  /** The server's pointer, and the slots it considers signed in (`/api/auth/portal/me`). */
+  activeSlot?: number | null;
+  validSlots?: number[];
   /** This sign-in joined an account that was already signed in (no second slot was taken). */
   alreadyLoggedIn?: boolean;
   /** logout only: the signed-in account to become after this one signs out, if any. */
@@ -39,13 +51,16 @@ export class PortalError extends Error {
   readonly code: string;
   readonly status: number;
   readonly requestId: string;
+  /** What the server said its account state was, on a response that also carries a verdict. */
+  readonly slots?: SlotState;
 
-  constructor(message: string, code: string, status: number, requestId = "") {
+  constructor(message: string, code: string, status: number, requestId = "", slots?: SlotState) {
     super(message);
     this.name = "PortalError";
     this.code = code;
     this.status = status;
     this.requestId = requestId;
+    this.slots = slots;
   }
 }
 
@@ -166,6 +181,9 @@ async function call(path: string, method: "GET" | "POST" | "PUT", body?: unknown
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  // A route that dropped the active-slot pointer says so on the response, and the card it named must
+  // stop being shown (and stopped at) before any later read runs as another account.
+  noteServerSlotCleared(res);
   let data: PortalResponse = {};
   try {
     data = (await res.json()) as PortalResponse;
@@ -178,6 +196,10 @@ async function call(path: string, method: "GET" | "POST" | "PUT", body?: unknown
       data.code || "request_failed",
       res.status,
       data.requestId || res.headers.get("x-request-id") || "",
+      {
+        activeSlot: data.activeSlot ?? data.slot ?? null,
+        validSlots: Array.isArray(data.validSlots) ? data.validSlots : [],
+      },
     );
   }
   return data;
@@ -231,6 +253,8 @@ export async function loginPortal(
   return {
     user: toAuthUser(data.user),
     expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
+    // A sign-in always lands in a slot — a brand-new session with no saved card takes slot 0 — and
+    // the route answers with the one it allocated (its own, the first free, or the requested one).
     slot: data.slot ?? opts.slot ?? 0,
     alreadyLoggedIn: data.alreadyLoggedIn === true,
   };
@@ -241,30 +265,63 @@ export async function loginPortal(
  * briefly unreachable (network / 5xx / timeout) — retry, do NOT treat the user as signed out.
  */
 export type RestoreOutcome =
-  | { status: "ok"; user: AuthUser; expiresIn: number; slot: number }
-  | { status: "transient" }
-  | { status: "signed_out" };
+  | {
+      status: "ok";
+      user: AuthUser;
+      expiresIn: number;
+      /** The slot the server ran the read as, or null when it has no pointer (adopted from a card). */
+      slot: number | null;
+      validSlots: number[];
+    }
+  | { status: "transient"; validSlots: number[] }
+  | { status: "signed_out"; validSlots: number[] };
 
-/** Restores a session from the HttpOnly refresh cookie. A gateway blip reports `transient`, never
- *  "signed out" — only the server clearing the cookie (a genuinely dead refresh) yields signed_out. */
+/**
+ * Restores a session from the HttpOnly refresh cookie, and reports the server's account state so the
+ * console can align its saved cards with it.
+ *
+ * A 401 `session_expired` that still names live slots is recovered in place: the console switches
+ * onto the first signed-in account (the server is the authority on which one) and reads `/me` again,
+ * so an expired pointer never leaves the seller on a sign-in form while other accounts are signed in
+ * — and never leaves every later call running as slot 0's seller.
+ */
 export async function restorePortalSession(): Promise<RestoreOutcome> {
-  try {
-    const data = await call("/api/auth/portal/me", "GET");
-    if (data.user) {
-      return {
-        status: "ok",
-        user: toAuthUser(data.user),
-        expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
-        slot: data.slot ?? 0,
-      };
+  let validSlots: number[] = [];
+  // Two attempts at most: the first answer may report that the active slot is gone while another
+  // saved account is still signed in, and one switch onto that account recovers the console.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const data = await call("/api/auth/portal/me", "GET");
+      if (Array.isArray(data.validSlots)) validSlots = data.validSlots;
+      if (data.user) {
+        return {
+          status: "ok",
+          user: toAuthUser(data.user),
+          expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
+          slot: data.activeSlot ?? data.slot ?? null,
+          validSlots,
+        };
+      }
+      return { status: "signed_out", validSlots };
+    } catch (err) {
+      if (err instanceof PortalError && err.slots) validSlots = err.slots.validSlots;
+      if (
+        attempt === 0 &&
+        err instanceof PortalError &&
+        err.status === 401 &&
+        err.slots !== undefined &&
+        err.slots.validSlots.length > 0
+      ) {
+        const switched = await switchPortalSession(err.slots.validSlots[0]!).catch(() => null);
+        if (switched) continue;
+      }
+      if (err instanceof PortalError && (err.status === 0 || err.status >= 500)) {
+        return { status: "transient", validSlots };
+      }
+      return { status: "signed_out", validSlots };
     }
-    return { status: "signed_out" };
-  } catch (err) {
-    if (err instanceof PortalError && (err.status === 0 || err.status >= 500)) {
-      return { status: "transient" };
-    }
-    return { status: "signed_out" };
   }
+  return { status: "signed_out", validSlots };
 }
 
 /* --------------------------- proactive keep-alive (P3.2) --------------------------- */
@@ -279,7 +336,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingProactive: Promise<ProactiveRefreshResult> | null = null;
 
 export type ProactiveRefreshResult =
-  | { status: "ok"; user: AuthUser; expiresIn: number; slot: number }
+  | { status: "ok"; user: AuthUser; expiresIn: number; slot: number | null; validSlots: number[] }
   | { status: "transient" }
   | { status: "signed_out" };
 
@@ -292,7 +349,13 @@ async function proactiveRefresh(): Promise<ProactiveRefreshResult> {
       if (data.user) {
         const expiresIn = data.expiresIn ?? ACCESS_FLOOR_SECONDS;
         armProactiveRefresh(Math.round(expiresIn * 1000 * PROACTIVE_REFRESH_RATIO));
-        return { status: "ok", user: toAuthUser(data.user), expiresIn, slot: data.slot ?? 0 };
+        return {
+          status: "ok",
+          user: toAuthUser(data.user),
+          expiresIn,
+          slot: data.activeSlot ?? data.slot ?? null,
+          validSlots: Array.isArray(data.validSlots) ? data.validSlots : [],
+        };
       }
       return { status: "signed_out" };
     } catch (err) {

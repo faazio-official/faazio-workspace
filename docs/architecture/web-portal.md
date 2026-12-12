@@ -714,10 +714,30 @@ the real customer name/phone. Either way the board reflects real gateway rows.
   already signed in joins its own slot instead of taking a second one). `signIn` records that slot as
   the active card (`recordSignedInAccount`) **before** any profile or store read — `recordSellerProfile`
   and `recordActiveStore` key their write on `activeAccountSlot()`, so a slot left over from the
-  previous account stamped the new seller's shop onto the previous card — and clears `activeStoreId` +
-  `sellerStores`, bumping `sellerStoresSeq` so a `GET /seller/stores` still in the air cannot repaint
-  the old shops. The console then lands through `window.location.assign(…)`, not a route push, so no
-  slice of the previous account survives the switch; `switchAccount` does the same.
+  previous account stamped the new seller's shop onto the previous card — clears `activeStoreId` +
+  `sellerStores` (bumping `sellerStoresSeq`, so a `GET /seller/stores` still in the air cannot repaint
+  the old shops) and drops both HTTP body caches (`clearLiveCache`, `clearConditionalBodies`). The
+  console then lands through `window.location.assign(…)`, not a route push, so no slice of the previous
+  account survives the switch; `switchAccount` does the same.
+- **No slot means no session — never slot 0.** `activeSlot(req)` returns `number | null` and the
+  gateway proxy answers `401 session_expired` (`Session expired. Please sign in again.`) when the
+  pointer is missing or names a slot with no tokens, instead of running the call as slot 0's cookies
+  (another seller's live session). Every route that clears the pointer sets
+  `X-Portal-Slot-Cleared: <slot>` (`all` for a full clear), and the browser's reads hand that header
+  to `src/lib/portal/slotEvents.ts`, which marks that card expired, drops the pointer and clears both
+  body caches at once. `GET /api/auth/portal/me` answers the server's own account state — `activeSlot`
+  plus `validSlots` (every slot still holding a refresh token) — and `restoreSession` reconciles the
+  saved cards against it on boot, reload and expiry recovery: a card whose slot has no cookie is pruned,
+  the pointer is written from the server's answer, and a dead pointer with other live slots recovers by
+  switching onto the first one instead of showing a sign-in form. A browser with no pointer at all but
+  slot 0's unsuffixed cookies (a pre-switcher session) is adopted and re-pointed.
+- **A switcher card is owned by its seller.** `GET /seller/stores` carries `sellerId` per shop
+  (`SellerStoreSummary.sellerId`), and `recordActiveStore` / `recordSellerProfile` /
+  `healActiveAccountCard` refuse a write whose seller does not match the card: a shop row naming
+  another seller is ignored, and a card already stamped with another seller's id is removed rather than
+  overwritten. `upsertAccount` drops an owner-less `shopName`/`sector` patch for the same reason, and
+  `useActiveStore` filters the live shop list to the signed-in session's seller, so another account's
+  shop can never become the console's scope or name its card.
 - **Sign-in errors are user-friendly; the ref is developer-only.** `portalErrorMessage` never appends
   the `(ref: <uuid>)` request id: `invalid_credentials` (and the gateway's raw
   `invalid email or password`) read as `Invalid email or password.`, a `5xx` or a dead connection

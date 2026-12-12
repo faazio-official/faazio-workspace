@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { SLOT_CLEARED_HEADER } from "@/lib/portal/slotEvents";
 
 export const ACCESS_COOKIE = "faazio_pat";
 export const REFRESH_COOKIE = "faazio_prt";
@@ -43,9 +44,15 @@ export function slotCookieName(base: string, slot: number): string {
   return slot === 0 ? base : `${base}.${slot}`;
 }
 
-/** The account every route reads and every gateway call runs as. Defaults to slot 0. */
-export function activeSlot(req: NextRequest): number {
-  return slotIndex(req.cookies.get(ACTIVE_SLOT_COOKIE)?.value) ?? 0;
+/**
+ * The account every route reads and every gateway call runs as, or `null` when no pointer is set.
+ *
+ * There is deliberately no default: falling back to slot 0 here is what let a pointer the server had
+ * already dropped keep running the console as slot 0's cookies — another seller's live session. A
+ * caller that genuinely starts a session decides the slot itself (the login route allocates one).
+ */
+export function activeSlot(req: NextRequest): number | null {
+  return slotIndex(req.cookies.get(ACTIVE_SLOT_COOKIE)?.value);
 }
 
 /** One slot's cookies. Empty strings mean "this slot is not signed in". */
@@ -56,7 +63,7 @@ export interface SlotCookies {
   remember: boolean;
 }
 
-export function getAuthCookies(req: NextRequest, slot: number = activeSlot(req)): SlotCookies {
+export function getAuthCookies(req: NextRequest, slot: number): SlotCookies {
   return {
     slot,
     access: req.cookies.get(slotCookieName(ACCESS_COOKIE, slot))?.value ?? "",
@@ -190,7 +197,7 @@ export function clearAuthCookies(res: NextResponse, slot?: number): void {
     res.cookies.set(slotCookieName(REFRESH_COOKIE, s), "", cookieOptions(0, true));
     res.cookies.set(slotCookieName(REMEMBER_COOKIE, s), "", cookieOptions(0, true));
   }
-  if (slot === undefined) clearActiveSlot(res);
+  if (slot === undefined) clearActiveSlot(res, null);
 }
 
 /** Points every route at a slot. Long-lived like the refresh cookie: a reload keeps the account. */
@@ -198,13 +205,19 @@ export function setActiveSlot(res: NextResponse, slot: number): void {
   res.cookies.set(ACTIVE_SLOT_COOKIE, String(slot), cookieOptions(REFRESH_MAX_AGE, true));
 }
 
-/** Drops the active-slot pointer so the next request starts at slot 0 instead of a dead slot. */
-export function clearActiveSlot(res: NextResponse): void {
+/**
+ * Drops the active-slot pointer so no later request runs as the slot it named, and reports which
+ * slot was cleared in `X-Portal-Slot-Cleared`: the console drops that card — and its own written-down
+ * pointer — the moment it sees the header, instead of waiting for a read that would have run as slot 0.
+ * `null` means every slot was cleared.
+ */
+export function clearActiveSlot(res: NextResponse, slot: number | null = null): void {
   res.cookies.set(ACTIVE_SLOT_COOKIE, "", cookieOptions(0, true));
+  res.headers.set(SLOT_CLEARED_HEADER, slot === null ? "all" : String(slot));
 }
 
 /** True unless the user explicitly un-checked "Stay signed in" for that slot ("0"). */
-export function rememberPersisted(req: NextRequest, slot: number = activeSlot(req)): boolean {
+export function rememberPersisted(req: NextRequest, slot: number): boolean {
   return getAuthCookies(req, slot).remember;
 }
 
@@ -219,14 +232,16 @@ export function setRememberCookie(res: NextResponse, remember: boolean, slot = 0
   }
 }
 
-/** The active slot's access token (shortcut for the single-slot routes). */
+/** The active slot's access token (shortcut for the single-slot routes); "" when no slot is active. */
 export function accessCookie(req: NextRequest): string {
-  return getAuthCookies(req).access;
+  const slot = activeSlot(req);
+  return slot === null ? "" : getAuthCookies(req, slot).access;
 }
 
-/** The active slot's refresh token (shortcut for the single-slot routes). */
+/** The active slot's refresh token (shortcut for the single-slot routes); "" when no slot is active. */
 export function refreshCookie(req: NextRequest): string {
-  return getAuthCookies(req).refresh;
+  const slot = activeSlot(req);
+  return slot === null ? "" : getAuthCookies(req, slot).refresh;
 }
 
 /** True when the gateway origin is configured (portal auth is the only auth mode). */

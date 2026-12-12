@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { remoteConfigured } from "@/lib/config";
 import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
 import { useConnectivityStore } from "@/lib/connectivityStore";
+import { activeAccountSlot } from "@/lib/portal/accountSlots";
+import { noteServerSlotCleared, onAccountScopedCacheReset } from "@/lib/portal/slotEvents";
 import { notifyPortalWrite } from "./freshness";
 
 export class ApiError extends Error {
@@ -93,7 +95,11 @@ async function attempt(path: string, options: RequestOptions): Promise<Response>
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
 
   try {
-    return await fetch(url(path, options.query), init);
+    const res = await fetch(url(path, options.query), init);
+    // A route that dropped the active-slot pointer says so on the response: the card it named is
+    // dead, and no later read may run as whichever slot the browser still had written down.
+    noteServerSlotCleared(res);
+    return res;
   } catch (error) {
     // A thrown fetch (offline / DNS failure) is a connectivity signal — reflect it so OfflineGuard
     // can react immediately, then re-throw so callers keep their existing error contract.
@@ -205,15 +211,26 @@ export const remote = {
     requestBinary<T>(path, body, contentType),
 };
 
-// Last body per conditional GET, keyed by the same-origin gateway URL. The console boards answer a
-// weak ETag (Valkey read + `httpx.ConditionalJSON`), so a repeated read — a poll, a tab focus, a
-// resume — revalidates with If-None-Match and replays the held body on a 304: no payload, no parse,
-// no re-render. A read the gateway does not ETag stores no validator and behaves exactly as before.
+// Last body per conditional GET, keyed by the signed-in account slot AND the same-origin gateway URL.
+// The console boards answer a weak ETag (Valkey read + `httpx.ConditionalJSON`), so a repeated read —
+// a poll, a tab focus, a resume — revalidates with If-None-Match and replays the held body on a 304:
+// no payload, no parse, no re-render. The slot is part of the key because a body read as one seller
+// is not another's: a 304 replay must never hand one account's rows to the next. A read the gateway
+// does not ETag stores no validator and behaves exactly as before.
 const conditionalBodies = new Map<string, { etag: string; body: unknown }>();
 
 /** Drop every held body (sign-out, account switch): the next read starts clean. */
 export function clearConditionalBodies(): void {
   conditionalBodies.clear();
+}
+
+// A switch or a sign-in drops both maps through the account-scoped reset event, so a body read as
+// the account that just left cannot be replayed — even before the reload that follows the switch.
+onAccountScopedCacheReset(clearConditionalBodies);
+
+/** The key segment for the signed-in slot: "none" before a sign-in has been recorded. */
+function slotSegment(): string {
+  return String(activeAccountSlot() ?? "none");
 }
 
 /**
@@ -229,7 +246,8 @@ export async function getConditional<T>(
     throw new ApiError(0, "offline", "Gateway is not configured");
   }
   const target = url(path, opts?.query);
-  const held = conditionalBodies.get(target);
+  const cacheKey = `${slotSegment()}:${target}`;
+  const held = conditionalBodies.get(cacheKey);
   const send = () =>
     attempt(path, {
       ...opts,
@@ -245,7 +263,7 @@ export async function getConditional<T>(
   if (res.status === 304 && held) return held.body as T;
   if (!res.ok) await failFromResponse(res);
   const body = normalizeMediaUrls((await res.json()) as T);
-  conditionalBodies.set(target, { etag: res.headers.get("etag") ?? "", body });
+  conditionalBodies.set(cacheKey, { etag: res.headers.get("etag") ?? "", body });
   return body;
 }
 

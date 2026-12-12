@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     // for a fresh sign-in instead of pointing every request at an empty account.
     const out = failJSON(401, "slot_expired", "Sign in again for this account.", id);
     clearAuthCookies(out, slot);
-    clearActiveSlot(out);
+    clearActiveSlot(out, slot);
     log("slot_expired", 0);
     return withRequestID(out, id);
   }
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
     }
     const out = failJSON(401, "slot_expired", "Sign in again for this account.", id);
     clearAuthCookies(out, slot);
-    clearActiveSlot(out);
+    clearActiveSlot(out, slot);
     log("slot_expired", 0);
     return withRequestID(out, id);
   }

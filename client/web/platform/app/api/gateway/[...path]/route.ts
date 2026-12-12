@@ -63,8 +63,19 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
 
   // Every call runs as the account the switcher made active; its own slot's tokens are used and
   // rotated, so a second signed-in seller never borrows — or invalidates — the first one's session.
+  // A pointer that is missing, or that names a slot with no tokens left, is answered honestly: running
+  // the call as slot 0 instead would serve another seller's data under this console's chrome.
   const slot = activeSlot(req);
-  const cookies = getAuthCookies(req, slot);
+  const cookies = slot === null ? null : getAuthCookies(req, slot);
+  if (slot === null || cookies === null || (!cookies.access && !cookies.refresh)) {
+    const expired = failJSON(401, "session_expired", "Session expired. Please sign in again.", id);
+    // The header names the dead slot (or "all"), so the console drops that card at once and never
+    // keeps pointing at an account the server has stopped running as.
+    clearActiveSlot(expired, slot);
+    if (slot !== null) clearAuthCookies(expired, slot);
+    log("session_expired", 0);
+    return withRequestID(expired, id);
+  }
   let access = cookies.access;
   let rotated: { accessToken: string; refreshToken: string } | null = null;
 
@@ -101,7 +112,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
         const expired = failJSON(401, code, "Session expired.", id);
         // Only the active account died: its slot is cleared, the other signed-in accounts stay.
         clearAuthCookies(expired, slot);
-        clearActiveSlot(expired);
+        clearActiveSlot(expired, slot);
         return withRequestID(expired, id);
       }
       access = refreshed.data.accessToken;

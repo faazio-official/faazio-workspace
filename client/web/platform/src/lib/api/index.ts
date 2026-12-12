@@ -27,6 +27,7 @@ import {
 import {
   activeAccountSlot,
   clearAccounts,
+  reconcileAccountSlots,
   recordSignedInAccount,
   removeAccount,
   setActiveSlot,
@@ -209,6 +210,11 @@ export async function signIn(
   // A plain sign-in is a clean session: the gateway cleared every other slot, so drop their cards
   // first — `clearAccounts` also drops the active-slot pointer, which the new card writes back below.
   if (!alreadyLoggedIn && !opts.addAccount && opts.slot === undefined) clearAccounts();
+  // Both HTTP read caches were read as the account that was showing (and are keyed by its slot), so
+  // they are dropped here too: an added account must never paint the previous seller's rows while its
+  // own hydration is still in the air.
+  clearLiveCache();
+  clearConditionalBodies();
   // The account that just signed in is the active one *before* anything reads or writes a card:
   // `recordSellerProfile`/`recordActiveStore` only fill the slot the read was issued for, so the
   // newest account's shop can never be stamped onto the card a previous sign-in left behind.
@@ -259,21 +265,32 @@ export interface SessionRestore {
 export async function restoreSession(): Promise<SessionRestore> {
   const outcome = await restorePortalSession();
   if (outcome.status === "ok") {
+    // The server's own account state wins on every boot, reload and expiry recovery: a card whose
+    // slot holds no cookie any more is dropped, and the pointer is written from the slot the gateway
+    // actually answered for — never from whatever this browser still had in localStorage.
+    reconcileAccountSlots({ activeSlot: outcome.slot, validSlots: outcome.validSlots });
     state().set(() => ({ session: outcome.user, sessionStatus: "signed-in" }));
-    recordSignedInAccount({
-      slot: outcome.slot,
-      accountId: outcome.user.accountId,
-      sellerId: outcome.user.sellerId ?? "",
-      email: outcome.user.email,
-    });
+    const slot = outcome.slot ?? activeAccountSlot();
+    if (slot !== null) {
+      recordSignedInAccount({
+        slot,
+        accountId: outcome.user.accountId,
+        sellerId: outcome.user.sellerId ?? "",
+        email: outcome.user.email,
+      });
+    }
     armProactiveRefresh(Math.round(outcome.expiresIn * 1000 * 0.8));
     return { status: "signed-in", user: outcome.user };
   }
   if (outcome.status === "transient") {
-    // Never clobber a live session during a gateway blip.
+    // Never clobber a live session during a gateway blip — and never prune a card on an answer the
+    // gateway did not give.
     state().set((s) => ({ session: s.session, sessionStatus: "reconnecting" }));
     return { status: "reconnecting", user: state().session };
   }
+  // No server session for this browser: the pointer goes, and only the cards the server still
+  // reports as signed in are kept (so the switcher offers exactly the accounts it can switch to).
+  reconcileAccountSlots({ activeSlot: null, validSlots: outcome.validSlots });
   // A dead session means another account may sign in on this tab: no poll may hand the next user
   // the previous one's cached ledger.
   await dropLiveData();
@@ -3031,6 +3048,12 @@ export function listStores(filter: { sellerId?: string | undefined; stateCode?: 
 export interface SellerStoreSummary {
   storeId: string;
   name: string;
+  /**
+   * The seller that owns this shop, as the gateway sends it (`directory.stores.seller_id`). The
+   * console compares it with the signed-in session before the shop may name a switcher card or
+   * become the console's scope, so one seller's shop can never be adopted by another's account.
+   */
+  sellerId: string;
   /** Tamil display copy (0108). Empty → the customer app falls back to `name`/`desc`. */
   nameTa?: string;
   descTa?: string;
@@ -3095,6 +3118,8 @@ export interface SellerStoreSummary {
  */
 interface RawSellerStore {
   id?: string;
+  /** The seller that owns the shop (`directory.stores.seller_id`, sent by the gateway). */
+  sellerId?: string;
   name?: string;
   nameTa?: string;
   descTa?: string;
@@ -3167,6 +3192,7 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
   return {
     storeId: raw.id ?? "",
     name: raw.name ?? "",
+    sellerId: (raw.sellerId ?? "").trim(),
     ...(raw.nameTa ? { nameTa: raw.nameTa } : {}),
     ...(raw.descTa ? { descTa: raw.descTa } : {}),
     sector: raw.app as Sector,

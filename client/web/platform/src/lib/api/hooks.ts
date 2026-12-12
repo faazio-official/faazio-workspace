@@ -1214,34 +1214,46 @@ export function useActiveStore(): {
   const { stores, loading } = useSellerStores();
   const activeStoreId = usePortalStore((s) => s.activeStoreId);
   const storesLoaded = usePortalStore((s) => s.sellerStoresLoaded);
+  const role = usePortalStore((s) => s.session?.role);
   const sellerId = usePortalStore((s) => s.session?.sellerId ?? "");
   const storeScopeVersion = usePortalStore((s) => s.storeScopeVersion);
   const setActiveStoreId = usePortalStore((s) => s.setActiveStoreId);
+  // Only the signed-in seller's own shops. A row that names another seller — a read that landed
+  // across a switch, a list replayed from before it — is never offered as this console's scope nor
+  // allowed to name this account's card; a row with no owner is kept (an older gateway build does
+  // not send one) and is covered by the card's own seller check.
+  const ownedStores = useMemo(() => {
+    const owner = sellerId.trim();
+    if (role !== "SELLER" || owner === "") return stores;
+    return stores.filter((s) => s.sellerId === "" || s.sellerId === owner);
+  }, [stores, role, sellerId]);
   useEffect(() => {
-    if (stores.length === 0) return;
-    const owned = stores.some((s) => s.storeId === activeStoreId);
+    if (ownedStores.length === 0) return;
+    const owned = ownedStores.some((s) => s.storeId === activeStoreId);
     if (owned) return;
     // Prefer the vendor the native seller shell had active, then the first shop the seller owns.
     const injected = typeof window !== "undefined" ? window.__faazio?.vendorId : undefined;
-    const next = injected && stores.some((s) => s.storeId === injected) ? injected : stores[0]!.storeId;
+    const next =
+      injected && ownedStores.some((s) => s.storeId === injected) ? injected : ownedStores[0]!.storeId;
     setActiveStoreId(next);
-  }, [activeStoreId, stores, setActiveStoreId]);
+  }, [activeStoreId, ownedStores, setActiveStoreId]);
   const activeStore =
-    stores.find((s) => s.storeId === activeStoreId) ?? (stores.length > 0 ? stores[0]! : null);
+    ownedStores.find((s) => s.storeId === activeStoreId) ??
+    (ownedStores.length > 0 ? ownedStores[0]! : null);
   useEffect(() => {
     // Boot, switch, or a landed shop list: the card is overwritten from what the gateway reports for
     // the slot signed in now (shop name + sector pill), so a card that another account's read
-    // stamped can never survive a console load.
+    // stamped can never survive a console load — and a shop another seller owns never names it.
     if (!storesLoaded && stores.length === 0) return;
     healActiveAccountCard({
       slot: activeAccountSlot(),
       sellerId,
-      stores,
+      stores: ownedStores,
       storesLoaded,
       activeStoreId: activeStore?.storeId ?? null,
     });
-  }, [activeStore, stores, storesLoaded, sellerId]);
-  return { stores, loading, activeStore, storeScopeVersion, setActiveStoreId };
+  }, [activeStore, ownedStores, stores.length, storesLoaded, sellerId]);
+  return { stores: ownedStores, loading, activeStore, storeScopeVersion, setActiveStoreId };
 }
 
 /** Seller console scope: the signed-in account plus its active vendor. */

@@ -33,13 +33,22 @@ function droppedJSON(): Response {
 const ctx = { params: Promise.resolve({ path: ["seller-drafts"] }) };
 const createProductCtx = { params: Promise.resolve({ path: ["seller", "products"] }) };
 
-function call() {
-  return GET(new NextRequest("https://portal.test/api/gateway/seller-drafts"), ctx);
+/** Slot 0's cookies: the legacy unsuffixed names every pre-switcher session still uses. */
+const SLOT_0 = "faazio_active_slot=0; faazio_pat=access-0; faazio_prt=refresh-0";
+
+function request(url: string, cookie: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("cookie", cookie);
+  return new NextRequest(url, { ...init, headers });
+}
+
+function call(cookie = SLOT_0) {
+  return GET(request("https://portal.test/api/gateway/seller-drafts", cookie), ctx);
 }
 
 function postProduct() {
   return POST(
-    new NextRequest("https://portal.test/api/gateway/seller/products", {
+    request("https://portal.test/api/gateway/seller/products", SLOT_0, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ storeId: "store-1", name: "Product" }),
@@ -68,6 +77,20 @@ describe("gateway proxy", () => {
     expect(res.headers.get("ETag")).toBe('"abc"');
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     await expect(res.json()).resolves.toEqual([{ id: "d1" }]);
+  });
+
+  it("attaches the active slot's own bearer token", async () => {
+    gw.callGateway.mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await call();
+
+    const [, init] = gw.callGateway.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer access-0");
   });
 
   it("forwards seller product creation to the matching gateway path and preserves upstream 404s", async () => {
@@ -111,5 +134,35 @@ describe("gateway proxy", () => {
     expect(res.status).toBe(200);
     expect(res.body).toBeInstanceOf(ReadableStream);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("answers 401 session_expired instead of borrowing slot 0 when no slot is active", async () => {
+    // No `faazio_active_slot` cookie at all: running the call as slot 0 would read another seller's
+    // data, so the proxy must refuse rather than fall back.
+    const res = await GET(
+      request("https://portal.test/api/gateway/seller-drafts", "faazio_pat=access-0"),
+      ctx,
+    );
+
+    expect(gw.callGateway).not.toHaveBeenCalled();
+    expect(res.status).toBe(401);
+    await expect(res.json()).resolves.toMatchObject({ code: "session_expired" });
+    expect(res.headers.get("X-Portal-Slot-Cleared")).toBe("all");
+  });
+
+  it("names the cleared slot when the active slot's tokens are gone", async () => {
+    // The pointer names slot 2, which holds no token (its refresh family died).
+    const res = await GET(
+      request(
+        "https://portal.test/api/gateway/seller-drafts",
+        "faazio_active_slot=2; faazio_pat.2=; faazio_prt.2=",
+      ),
+      ctx,
+    );
+
+    expect(gw.callGateway).not.toHaveBeenCalled();
+    expect(res.status).toBe(401);
+    await expect(res.json()).resolves.toMatchObject({ code: "session_expired" });
+    expect(res.headers.get("X-Portal-Slot-Cleared")).toBe("2");
   });
 });

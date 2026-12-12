@@ -120,13 +120,15 @@ export function StoreSwitcher({
 
   const activeSlot = activeAccountSlot();
   // A session from before the switcher shipped has no card yet: fall back to the live session so the
-  // list is never empty while somebody is signed in.
+  // list is never empty while somebody is signed in. Without a recorded slot there is nothing to
+  // switch to, so no row is invented: a fabricated slot 0 row would switch the console onto whichever
+  // seller owns slot 0's cookies.
   const rows = useMemo<SavedAccount[]>(() => {
     if (accounts.length > 0) return accounts;
-    if (!session) return [];
+    if (!session || activeSlot === null) return [];
     return [
       {
-        slot: activeSlot ?? 0,
+        slot: activeSlot,
         accountId: session.accountId,
         sellerId: session.sellerId ?? "",
         shopName: session.name,
