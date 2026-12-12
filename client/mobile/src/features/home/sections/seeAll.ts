@@ -14,6 +14,8 @@ const ROUTE_HOST = /^faazio:\/\/([a-z0-9][a-z0-9-]*)/i;
 export const SEE_ALL_FALLBACK_APP: Partial<Record<string, SubAppId>> = {
   heroCarousel: 'FA_MART',
   productRail: 'FA_MART',
+  // A dish rail belongs to the Food sub-app, so an authored CTA with no route lands there.
+  dishRail: 'FOOD',
   audienceGrid: 'FA_MART',
   chipGrid: 'FA_MART',
   geoRail: 'FA_MART',

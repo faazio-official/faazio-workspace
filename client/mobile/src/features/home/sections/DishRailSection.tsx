@@ -103,7 +103,7 @@ function DishRailSection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_FOOD', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FOOD', { onLaunchSubApp, onOpenDeals })}
       />
       <FlatList
         horizontal
