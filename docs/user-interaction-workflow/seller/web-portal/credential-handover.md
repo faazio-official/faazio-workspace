@@ -41,34 +41,36 @@ Edge cases rendered by the same card:
   **not** changed, so only the email is copyable.
 - `credential.skipped = true` — no login was minted (typically `contact_email` already belongs to
   another account). The card states the reason and links to `/admin/super/credentials`, where the seller
-  is now listed under **Sellers with no login yet** (flow F) with a one-click retry.
+  is a row on the single board (flow F) with a one-click retry.
 - The gateway can refuse an activation; the row rolls back to its previous status and an error toast
   shows the server message, so the UI never claims a status the DB does not have.
 
-### F. Provision / retry a seller login (`/admin/super/credentials`)
+### F. Create a login (`/admin/super/credentials`)
 
 An approval's provisioning is best-effort: a missing/invalid contact email, or one that already belongs
 to another portal login, only **skips** it — the seller is still approved. Since `0209` that verdict is
 persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `PROVISIONED` |
-`SKIPPED` | `FAILED`, with the exact `login_block_reason`), so the credentials board lists the sellers
-that have no login instead of only the logins that exist.
+`SKIPPED` | `FAILED`, with the exact `login_block_reason`).
 
-1. The section **Sellers with no login yet** lists every `PENDING_REVIEW` (`AWAITING_APPROVAL`) and
-   `ACTIVE` (`PROVISION_SKIPPED`) seller with no live `admins.portal_users` row, with its
-   **Web** / **App** source badge, status, source email/phone and the exact block reason (e.g.
-   *"contact email already has a portal login"*). The same 4-field search (shop, owner, phone, email) and
-   the state/district filters apply to both boards.
-2. **Approve & Create Login** (a `PENDING_REVIEW` row) awaits `PATCH /sellers/{id}/status` with
-   `ACTIVE`, then opens the hand-over sheet (flow A) with the credential that approval minted. If that
-   provisioning is refused, the retry sheet opens on the exact reason instead.
-3. **Provision Login** (an `ACTIVE` row) opens a compact sheet holding the login email (defaults to the
-   application's contact email) and the last block reason. Submitting runs
-   `POST /sellers/{id}/provision-login` with the optional `{email}`, so an address that already has a
-   portal login can be bypassed with an alternate one. Success renders the same one-time credential card;
-   a refusal answers `409 login_skipped` and shows the reason in place.
-4. Every verdict is audited (`SELLER_LOGIN_SKIPPED` on a skip/failure, `SELLER_LOGIN_PROVISIONED` on
+1. **One table** lists every issued login **and** every seller that still has none — `No login yet`
+   (`ACTIVE`, provisioned was skipped) or `Awaiting approval` (`PENDING_REVIEW`) — with the seller's
+   **Web** / **App** source badge and the exact block reason. Rows that need work sort above the
+   issued logins. The **Sellers** / **Admins** / **Trash** tabs, the one search box (shop, owner, phone,
+   email) and the **Filter** popover (state, district) apply to the whole board.
+2. **Create credential** in the header opens one sheet. A **Seller** is picked from a searchable list
+   of the sellers on this board that have no login (their shop and contact email fill in; the login
+   email stays editable) and is minted with `POST /sellers/{id}/provision-login` — a seller still
+   awaiting approval is approved first (`PATCH /sellers/{id}/status` with `ACTIVE`) and the credential
+   that approval minted is shown instead. A **District admin** takes a district, a name, an email and a
+   generated temporary password, minted with `POST /admin/portal-users`. Both end in the **Credential
+   ready** dialog (copy email/password, WhatsApp hand-over).
+3. On a row with no login, **Approve & create login** approves and opens that dialog, and
+   **Create login** opens the sheet pre-filled for that seller.
+4. A refused provisioning answers `409 login_skipped`: the sheet shows the exact reason and keeps the
+   alternate login email editable.
+5. Every verdict is audited (`SELLER_LOGIN_SKIPPED` on a skip/failure, `SELLER_LOGIN_PROVISIONED` on
    success) and the board re-reads, so a retried seller moves out of the list the moment a login exists.
-5. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
+6. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
    **No portal login — <reason>** warning plus a **Retry Login** action that opens the same sheet.
 
 ### B. View a credential password (`/admin/super/credentials`)
@@ -86,8 +88,9 @@ that have no login instead of only the logins that exist.
 ### C. Reset a login (`/admin/super/credentials`)
 
 1. Press **Reset** on the row. A fresh strong password is generated and applied with
-   `PUT /admin/portal-users/{id}/password` (`forceChange`), and its sealed copy is stored so **View**
-   and **Reset** stay consistent.
+   `PUT /admin/portal-users/{id}/password` (`forceChange`); its sealed copy is stored so **View**
+   stays consistent, and the **Credential ready** dialog opens with the new password so it can be
+   copied immediately.
 2. Copy it and send it over the seller's contact phone (WhatsApp).
 3. This is a real reset: any previous password stops working immediately and is no longer viewable.
 
@@ -115,12 +118,14 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   rollback on failure; it returns the parsed `credential` (or `null` in seed mode).
 - `creds` on `/admin/super/credentials` is the live `GET /admin/seller-credentials` half of the board
   (trashed rows excluded) — `listSellerCredentials()` returns `{users, sellers}` — `gaps` is the second
-  half (sellers with no login, `0209`), and `trashed` is `GET /admin/portal-users/trash`;
-  `useSellers()` supplies the business name. The board filters by role (Sellers / District admins / Super
-  admins / All) and by Deleted, has a search box (name, email, role or scope), and — on the Seller tab —
-  a **state + district** filter; the District-admin tab shows a **state** filter only. A seller login's
-  state/district resolve through its `sellerId` on the seller row; a district-admin login's state resolves
-  from its district master.
+  half (sellers with no login, `0209`), and `trashed` is `GET /admin/portal-users/trash`. Both halves
+  render as rows of the **one** table: `Sellers` (logins + sellers without one, actionable rows first),
+  `Admins` (district and super logins) and `Trash`. A seller login's state/district resolve through its
+  `sellerId` on the seller account; a district-admin login's state resolves from its district master.
+- `ready` (the credential a create, reset or approval just minted) is page-local, like `issued` on the
+  sellers board: closing the dialog discards the plain-text password, and **View** re-reads the sealed
+  copy from the gateway.
+- `provisioning` (the alternate-email retry) is page-local too.
 - `provisioning` (the retry sheet target) and `handover` (the credential a provisioning retry minted) are
   page-local, like `issued`.
 

@@ -265,54 +265,14 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
   }),
 
   // ── Credentials ────────────────────────────────────────────────────────────
+  //
+  // The board renders one table with a View/Reset pair and a ••• menu per row, so only the two
+  // controls of the create sheet carry an explanatory hint; the rest is stated on the page itself.
   ...pageHints("/admin/super/credentials", {
-    "issue-login": {
-      what: "Opens the form to create a portal login for a seller or district admin.",
-      workflow: "Credential management — grant portal access.",
-      changes: "Starts a new credential; nothing is saved until you confirm.",
-      example: "Issue a login for a new district admin with a temporary password.",
-      app: ["portal"],
-    },
-    "create-credential": {
-      what: "Creates the login and its temporary password.",
-      workflow: "Credential management — issue access.",
-      changes: "Adds an active credential the holder can sign in with.",
-      example: "Create after setting the role, scope and a 12+ character password.",
-      app: ["portal"],
-    },
-    "reset-password": {
-      what: "Resets a user's password and revokes their running sessions.",
-      workflow: "Credential management — recover or rotate access.",
-      changes: "Sets a new temporary or immediate password; old sessions stop working.",
-      example: "Reset after a partner loses their password.",
-      app: ["portal"],
-    },
-    "toggle-active": {
-      what: "Deactivates or reactivates a login.",
-      workflow: "Credential management — suspend access.",
-      changes: "A deactivated login is blocked at the next sign-in.",
-      example: "Deactivate a login for a partner who has left.",
-      app: ["portal"],
-    },
-    "delete-credential": {
-      what: "Deletes a portal login.",
-      workflow: "Credential management — remove a credential.",
-      changes:
-        "Blocks sign-in immediately and revokes sessions. The login sits in Deleted for 7 days, then the gateway removes it from the database for good.",
-      example: "Delete a duplicate login created by mistake, then restore it if you need it back.",
-      app: ["portal"],
-    },
-    "trash-restore": {
-      what: "Restores a deleted login.",
-      workflow: "Credential management — undo a delete.",
-      changes: "Brings the login back deactivated; reactivate it to grant access again.",
-      example: "Restore a login deleted by mistake before the 7-day window closes.",
-      app: ["portal"],
-    },
     "role-select": {
-      what: "Chooses whether the login is a seller or a district admin.",
+      what: "Chooses whether the login is a seller's or a district admin's.",
       workflow: "Credential management — scope the login.",
-      changes: "Switches the scope field between seller and district.",
+      changes: "Switches the scope field between a seller and a district.",
       example: "Pick District admin to scope the login to one district.",
       app: ["portal"],
     },

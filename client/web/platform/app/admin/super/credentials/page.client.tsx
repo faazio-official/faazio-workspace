@@ -1,18 +1,20 @@
 "use client";
+// Every portal login on one board: the logins that exist and the sellers that have none yet, in the
+// same table, under the same search. A seller still in review, or an approved seller whose
+// provisioning was skipped, is a row here — never a second section or a hidden case (0209).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, Eye, KeyRound, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
-import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { StatusPill } from "@/components/patterns/Pills";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -21,12 +23,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,30 +47,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
-import { useSellers, useStates } from "@/lib/api/hooks";
+import { useDistricts, useStates } from "@/lib/api/hooks";
 import {
-  createPortalCredential,
   deletePortalCredential,
-  fetchSellers,
   listDeletedPortalCredentials,
   listSellerCredentials,
   resetPortalCredentialPassword,
@@ -68,16 +60,13 @@ import {
   revealPortalCredentialPassword,
   setPortalCredentialActive,
   setSellerStatus,
-  districtAdminConflictMessage,
-  type CreatePortalCredentialInput,
 } from "@/lib/api";
-import { useDistricts } from "@/lib/api/hooks";
-import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
-import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
+import { SellerLoginProvisionSheet } from "@/components/sellers/SellerLoginProvisionSheet";
 import {
-  SellerLoginProvisionSheet,
-  type SellerLoginProvisionTarget,
-} from "@/components/sellers/SellerLoginProvisionSheet";
+  CredentialReadyDialog,
+  PortalCredentialCreateSheet,
+  type ReadyCredential,
+} from "@/components/sellers/PortalCredentialCreateSheet";
 import type {
   PortalCredential,
   Role,
@@ -85,21 +74,17 @@ import type {
   SellerLoginCredential,
 } from "@/data/types";
 import { remoteConfigured } from "@/lib/config";
-import { usePortalStore } from "@/lib/api/store";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 12;
 const PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*";
 
-/** Role tabs. Sellers and district admins are the two surfaces the superadmin works day to day; the
- *  seeded superadmins stay reachable from the same board so a lockout never needs SQL. */
-const ROLE_TABS = [
-  { value: "SELLER", label: "Sellers" },
-  { value: "DISTRICT_ADMIN", label: "District admins" },
-  { value: "SUPER_ADMIN", label: "Super admins" },
-  { value: "ALL", label: "All" },
+/** The three boards: seller logins (+ sellers without one), admin logins, and the trash. */
+const TABS = [
+  { value: "SELLERS", label: "Sellers" },
+  { value: "ADMINS", label: "Admins" },
+  { value: "TRASH", label: "Trash" },
 ] as const;
-type RoleTab = (typeof ROLE_TABS)[number]["value"];
+type Tab = (typeof TABS)[number]["value"];
 
 function generatePassword(): string {
   const bytes = new Uint8Array(16);
@@ -107,26 +92,43 @@ function generatePassword(): string {
   return Array.from(bytes, (b) => PASSWORD_CHARS[b % PASSWORD_CHARS.length]).join("");
 }
 
-function scopeLabel(c: PortalCredential): string {
+function roleLabel(role: Role): string {
+  switch (role) {
+    case "SELLER":
+      return "Seller";
+    case "DISTRICT_ADMIN":
+      return "District admin";
+    case "DISTRICT_SUB_ADMIN":
+      return "District sub admin";
+    case "SUPER_ZONAL_ADMIN":
+      return "Super zonal admin";
+    case "SUPER_SUB_ADMIN":
+      return "Super sub admin";
+    default:
+      return "Super admin";
+  }
+}
+
+function credentialScope(c: PortalCredential): string {
   if (c.role === "SELLER") return c.sellerId ?? "—";
-  if (c.role === "DISTRICT_ADMIN") return c.districtCode ?? c.stateCode ?? "—";
+  if (c.role === "DISTRICT_ADMIN" || c.role === "DISTRICT_SUB_ADMIN") {
+    return c.districtCode ?? "—";
+  }
   return "Global";
 }
 
-function roleLabel(role: Role): string {
-  return role === "SELLER" ? "Seller" : role === "DISTRICT_ADMIN" ? "District admin" : "Super admin";
-}
+/** One table row: an issued login, or a seller that still has no login (0209). */
+type Row =
+  | { kind: "login"; key: string; credential: PortalCredential }
+  | { kind: "gap"; key: string; gap: SellerCredentialGap };
 
 function CredentialsPage() {
-  const sellers = useSellers();
   const districts = useDistricts();
   const states = useStates();
   const [creds, setCreds] = useState<PortalCredential[]>([]);
-  // Sellers with no portal login yet (0209): still PENDING_REVIEW, or ACTIVE with a skipped/failed
-  // provisioning. They have no credential row, so without this board they would be invisible here.
   const [gaps, setGaps] = useState<SellerCredentialGap[]>([]);
   const [trashed, setTrashed] = useState<PortalCredential[]>([]);
-  // Server-side search boards. `null` means "this board is showing the full read".
+  // Server-side search answers: `null` while the board is still the full read.
   const [remoteRows, setRemoteRows] = useState<PortalCredential[] | null>(null);
   const [remoteGaps, setRemoteGaps] = useState<SellerCredentialGap[] | null>(null);
   const [remoteTrash, setRemoteTrash] = useState<PortalCredential[] | null>(null);
@@ -134,22 +136,19 @@ function CredentialsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<RoleTab>("SELLER");
-  const [showTrash, setShowTrash] = useState(false);
+  const [tab, setTab] = useState<Tab>("SELLERS");
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState("ALL");
   const [districtFilter, setDistrictFilter] = useState("ALL");
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState<CreatePortalCredentialInput>({
-    email: "",
-    name: "",
-    role: "SELLER",
-    sellerId: "",
-    districtCode: "",
-    password: "",
-    forceChange: true,
-  });
+  const [createForSeller, setCreateForSeller] = useState<string | undefined>(undefined);
+  const [createForAdmin, setCreateForAdmin] = useState<
+    { email: string; districtCode: string } | undefined
+  >(undefined);
+  const [ready, setReady] = useState<ReadyCredential | null>(null);
+
   const [resetting, setResetting] = useState<PortalCredential | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [resetForceChange, setResetForceChange] = useState(true);
@@ -161,22 +160,19 @@ function CredentialsPage() {
   const [viewLoading, setViewLoading] = useState(false);
   const [viewRevealed, setViewRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
-  // One-click login provisioning (0209): the retry sheet for a seller with no login, and the hand-over
-  // of the credential it mints. Both are page-local — the temporary password exists only in that
-  // response, so dismissing really does end the chance to share it.
-  const [provisioning, setProvisioning] = useState<SellerLoginProvisionTarget | null>(null);
-  const [handover, setHandover] = useState<{
-    shopName: string;
+  // The alternate-email retry for a seller whose contact address already has a portal login.
+  const [provisioning, setProvisioning] = useState<{
+    sellerId: string;
+    shopName?: string | undefined;
+    contactEmail?: string | undefined;
     phone?: string | undefined;
-    credential: SellerLoginCredential;
+    loginBlockReason?: string | undefined;
   } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      // One read for both halves of the board: every issued login plus every seller account that
-      // still has none (0209), so a landing-page applicant is never missing from this page.
       const [live, trash] = await Promise.all([
         listSellerCredentials(),
         listDeletedPortalCredentials(),
@@ -196,17 +192,15 @@ function CredentialsPage() {
     if (query.trim()) setSearchTick((n) => n + 1);
   }, [query]);
 
-  // The mount load above already fills both boards: the first search run must not repeat it.
   const firstSearchRun = useRef(true);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // The search box is answered by the gateway: only it can join the seller account and its shops,
-  // which is what makes a shop name, owner name or phone number searchable at all. Typing is
-  // debounced; the local predicate below keeps the list responsive until the answer lands, and a
-  // failed search leaves the board that is already on screen untouched.
+  // The gateway owns the search: only it can join the seller account and its shops, which is what
+  // makes a shop name, owner name or phone number searchable. Typing is debounced, the local
+  // predicate keeps the board responsive, and a failed search leaves the board on screen untouched.
   useEffect(() => {
     const q = query.trim();
     const firstRun = firstSearchRun.current;
@@ -217,21 +211,21 @@ function CredentialsPage() {
       setRemoteTrash(null);
       return;
     }
-    // Nothing typed yet and the mount load already answered: nothing to ask the gateway.
     if (firstRun && !q) return;
     let cancelled = false;
     const timer = window.setTimeout(
       () => {
-        const request = showTrash
-          ? listDeletedPortalCredentials(q).then((next) => {
-              if (cancelled) return;
-              setRemoteTrash(next);
-            })
-          : listSellerCredentials(q).then((next) => {
-              if (cancelled) return;
-              setRemoteRows(next.users);
-              setRemoteGaps(next.sellers);
-            });
+        const request =
+          tab === "TRASH"
+            ? listDeletedPortalCredentials(q).then((next) => {
+                if (cancelled) return;
+                setRemoteTrash(next);
+              })
+            : listSellerCredentials(q).then((next) => {
+                if (cancelled) return;
+                setRemoteRows(next.users);
+                setRemoteGaps(next.sellers);
+              });
         void request.catch(() => {
           /* keep the board that is already on screen */
         });
@@ -242,33 +236,13 @@ function CredentialsPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, showTrash, searchTick]);
+  }, [query, tab, searchTick]);
 
-  // Until a search answers, the board is the full hydrated read.
   const boardLive = remoteRows ?? creds;
   const boardGaps = remoteGaps ?? gaps;
   const boardTrash = remoteTrash ?? trashed;
 
-  // Seller roster: the store is hydrated once at login (hydrateFromGateway); the DB is the
-  // authority, so re-fetch live on mount so the seller <Select> reflects the DB. Best-effort —
-  // keep the hydrated/seed roster when the gateway is absent or the call fails.
-  useEffect(() => {
-    if (!remoteConfigured()) return;
-    let active = true;
-    void fetchSellers()
-      .then((rows) => {
-        if (!active) return;
-        usePortalStore.getState().set(() => ({ sellers: rows }));
-      })
-      .catch(() => {
-        /* keep the hydrated/seed roster */
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Deep link from the district-admins "Issue login" action: prefill the create sheet for that email.
+  // Deep link from the district-admins "Issue login" action: pre-fill that admin's email + district.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -276,150 +250,149 @@ function CredentialsPage() {
     const role = params.get("role");
     const district = params.get("district");
     if (!email || role !== "DISTRICT_ADMIN") return;
-    setForm((f) => ({
-      ...f,
-      email,
-      role: "DISTRICT_ADMIN",
-      districtCode: district ?? "",
-      password: generatePassword(),
-    }));
-    setTab("DISTRICT_ADMIN");
+    setCreateForAdmin({ email, districtCode: district ?? "" });
+    setTab("ADMINS");
     setCreateOpen(true);
-    const clean = window.location.pathname;
-    window.history.replaceState(null, "", clean);
+    window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
-  const visible = useMemo(
-    () => (tab === "ALL" ? boardLive : boardLive.filter((c) => c.role === tab)),
-    [boardLive, tab],
-  );
-  const visibleTrash = useMemo(
-    () => (tab === "ALL" ? boardTrash : boardTrash.filter((c) => c.role === tab)),
-    [boardTrash, tab],
-  );
-  const rows = showTrash ? visibleTrash : visible;
-
-  // Scope joins: a seller login carries a sellerId (state/district live on the seller row); a
-  // district-admin login carries a districtCode (its parent state comes from the district master).
-  const sellerById = useMemo(() => new Map(sellers.map((s) => [s.sellerId, s] as const)), [sellers]);
+  // Scope joins: a seller login carries a sellerId (state/district live on the seller account); a
+  // district-admin login carries a districtCode whose parent state comes from the district master.
   const districtState = useMemo(
     () => new Map(districts.map((d) => [d.districtCode, d.stateCode] as const)),
     [districts],
   );
+  const gapState = useMemo(
+    () => new Map(boardGaps.map((g) => [g.sellerId, g.stateCode] as const)),
+    [boardGaps],
+  );
+  const gapDistrict = useMemo(
+    () => new Map(boardGaps.map((g) => [g.sellerId, g.districtCode] as const)),
+    [boardGaps],
+  );
   const stateOf = useCallback(
     (c: PortalCredential): string | undefined => {
-      if (c.role === "SELLER") return c.sellerId ? sellerById.get(c.sellerId)?.stateCode : undefined;
-      return (c.districtCode ? districtState.get(c.districtCode) : undefined) ?? c.stateCode;
+      if (c.stateCode) return c.stateCode;
+      if (c.districtCode) return districtState.get(c.districtCode) ?? undefined;
+      return c.sellerId ? gapState.get(c.sellerId) ?? undefined : undefined;
     },
-    [sellerById, districtState],
+    [districtState, gapState],
   );
   const districtOf = useCallback(
     (c: PortalCredential): string | undefined =>
-      c.role === "SELLER" ? (c.sellerId ? sellerById.get(c.sellerId)?.districtCode : undefined) : c.districtCode,
-    [sellerById],
+      c.districtCode ?? (c.sellerId ? gapDistrict.get(c.sellerId) ?? undefined : undefined),
+    [gapDistrict],
   );
 
-  const visibleGaps = useMemo(
-    () => (tab === "SELLER" || tab === "ALL" ? boardGaps : []),
-    [boardGaps, tab],
+  // Four-field search: shop, owner, phone (digits only, so +91 and spaces do not matter), email.
+  const matches = useCallback(
+    (text: (string | undefined)[], phone: string | undefined, q: string, digits: string) =>
+      text.some((v) => (v ?? "").toLowerCase().includes(q)) ||
+      (digits.length > 0 && (phone ?? "").replace(/\D/g, "").includes(digits)),
+    [],
   );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return rows.filter((c) => {
-      if (tab === "SELLER") {
-        if (stateFilter !== "ALL" && stateOf(c) !== stateFilter) return false;
-        if (districtFilter !== "ALL" && districtOf(c) !== districtFilter) return false;
-      } else if (tab === "DISTRICT_ADMIN") {
-        if (stateFilter !== "ALL" && stateOf(c) !== stateFilter) return false;
-      }
-      if (!q) return true;
-      // Four-field search: shop, owner, phone, email. The phone matches on digits only, so a number
-      // finds its row with or without +91, spaces or dashes.
-      const digits = q.replace(/\D/g, "");
-      return (
-        (c.shopName ?? "").toLowerCase().includes(q) ||
-        (c.storeNames ?? "").toLowerCase().includes(q) ||
-        (c.ownerName ?? "").toLowerCase().includes(q) ||
-        c.name.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q) ||
-        (c.contactEmail ?? "").toLowerCase().includes(q) ||
-        (digits.length > 0 && (c.contactPhone ?? "").replace(/\D/g, "").includes(digits)) ||
-        roleLabel(c.role).toLowerCase().includes(q) ||
-        scopeLabel(c).toLowerCase().includes(q)
-      );
-    });
-  }, [rows, query, tab, stateFilter, districtFilter, stateOf, districtOf]);
-
-  // The un-provisioned board answers the same four-field search and the same state/district scope
-  // filters, so a seller without a login is found exactly like one with (the gateway searches both
-  // halves; this predicate keeps the board responsive while its answer is in flight).
-  const filteredGaps = useMemo(() => {
+  const rows = useMemo<Row[]>(() => {
     const q = query.trim().toLowerCase();
     const digits = q.replace(/\D/g, "");
-    return visibleGaps.filter((g) => {
-      if (stateFilter !== "ALL" && g.stateCode !== stateFilter) return false;
-      if (districtFilter !== "ALL" && g.districtCode !== districtFilter) return false;
-      if (!q) return true;
-      return (
-        (g.shopName ?? "").toLowerCase().includes(q) ||
-        g.ownerName.toLowerCase().includes(q) ||
-        (g.contactEmail ?? "").toLowerCase().includes(q) ||
-        (digits.length > 0 && (g.contactPhone ?? "").replace(/\D/g, "").includes(digits))
-      );
-    });
-  }, [visibleGaps, query, stateFilter, districtFilter]);
-  const filtersActive = Boolean(query.trim()) || stateFilter !== "ALL" || districtFilter !== "ALL";
+    if (tab === "TRASH") {
+      return boardTrash
+        .filter(
+          (c) =>
+            stateFilter === "ALL" ||
+            stateOf(c) === stateFilter ||
+            (districtFilter !== "ALL" && districtOf(c) === districtFilter),
+        )
+        .filter((c) =>
+          q
+            ? matches(
+                [c.name, c.email, c.shopName, c.ownerName, roleLabel(c.role)],
+                c.contactPhone,
+                q,
+                digits,
+              )
+            : true,
+        )
+        .map((c) => ({ kind: "login" as const, key: c.id, credential: c }));
+    }
+
+    const logins = boardLive
+      .filter((c) => (tab === "SELLERS" ? c.role === "SELLER" : c.role !== "SELLER"))
+      .filter(
+        (c) =>
+          stateFilter === "ALL" ||
+          stateOf(c) === stateFilter ||
+          (districtFilter !== "ALL" && districtOf(c) === districtFilter),
+      )
+      .filter((c) =>
+        q
+          ? matches(
+              [
+                c.name,
+                c.email,
+                c.shopName,
+                c.storeNames,
+                c.ownerName,
+                roleLabel(c.role),
+                credentialScope(c),
+              ],
+              c.contactPhone,
+              q,
+              digits,
+            )
+          : true,
+      )
+      .map((c) => ({ kind: "login" as const, key: c.id, credential: c }));
+
+    if (tab !== "SELLERS") return logins;
+
+    const missing = boardGaps
+      .filter(
+        (g) =>
+          stateFilter === "ALL" ||
+          g.stateCode === stateFilter ||
+          (districtFilter !== "ALL" && g.districtCode === districtFilter),
+      )
+      .filter((g) =>
+        q ? matches([g.shopName, g.ownerName, g.contactEmail], g.contactPhone, q, digits) : true,
+      )
+      .map((g) => ({ kind: "gap" as const, key: `gap:${g.sellerId}`, gap: g }));
+
+    // A seller who needs a login is the work on this board, so it sorts above the issued logins; an
+    // approved seller with a skipped provisioning comes before one still awaiting approval.
+    const rank = (row: Row) => {
+      if (row.kind !== "gap") return 3;
+      return row.gap.credentialState === "PROVISION_SKIPPED" ? 0 : 1;
+    };
+    return [...missing, ...logins].sort((a, b) => rank(a) - rank(b));
+  }, [
+    boardGaps,
+    boardLive,
+    boardTrash,
+    districtFilter,
+    districtOf,
+    matches,
+    query,
+    stateFilter,
+    stateOf,
+    tab,
+  ]);
 
   const counts = useMemo(() => {
-    const live = { SELLER: 0, DISTRICT_ADMIN: 0, SUPER_ADMIN: 0 } as Record<string, number>;
-    for (const c of creds) live[c.role] = (live[c.role] ?? 0) + 1;
-    return live;
-  }, [creds]);
+    const sellerLogins = creds.filter((c) => c.role === "SELLER").length;
+    return {
+      SELLERS: sellerLogins + gaps.length,
+      ADMINS: creds.length - sellerLogins,
+      TRASH: trashed.length,
+    };
+  }, [creds, gaps, trashed]);
 
-  const createValid =
-    EMAIL_RE.test(form.email.trim()) &&
-    form.name.trim().length >= 2 &&
-    form.password.length >= MIN_PASSWORD &&
-    (form.role === "SELLER" ? Boolean(form.sellerId) : Boolean(form.districtCode));
+  const filtersActive = stateFilter !== "ALL" || districtFilter !== "ALL";
 
-  async function submitCreate() {
-    setBusy(true);
-    try {
-      const created = await createPortalCredential({
-        email: form.email.trim(),
-        name: form.name.trim(),
-        role: form.role,
-        sellerId: form.role === "SELLER" ? form.sellerId : undefined,
-        districtCode: form.role === "DISTRICT_ADMIN" ? form.districtCode : undefined,
-        password: form.password,
-        forceChange: form.forceChange,
-      });
-      setCreds((prev) => [created, ...prev]);
-      refreshSearch();
-      setCreateOpen(false);
-      setForm({
-        email: "",
-        name: "",
-        role: "SELLER",
-        sellerId: "",
-        districtCode: "",
-        password: "",
-        forceChange: true,
-      });
-      toast.success(
-        form.forceChange
-          ? "Credential created — share the temporary password once."
-          : "Credential created — the password is active now.",
-      );
-    } catch (err) {
-      const conflict = districtAdminConflictMessage(err);
-      toast.error("Could not create the credential", {
-        description: err instanceof ApiError ? conflict.message : err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setBusy(false);
-    }
+  function openCreate(forSellerId?: string) {
+    setCreateForSeller(forSellerId);
+    setCreateForAdmin(undefined);
+    setCreateOpen(true);
   }
 
   async function toggleActive(c: PortalCredential) {
@@ -435,6 +408,7 @@ function CredentialsPage() {
     }
   }
 
+  /** Reset a password and hand the new one over at once: it is the only copy in the clear. */
   async function submitReset() {
     if (!resetting) return;
     setBusy(true);
@@ -442,14 +416,19 @@ function CredentialsPage() {
       const { mustChange } = await resetPortalCredentialPassword(resetting.id, newPassword, {
         forceChange: resetForceChange,
       });
-      setCreds((prev) => prev.map((x) => (x.id === resetting.id ? { ...x, mustChange } : x)));
+      const target = resetting;
+      setCreds((prev) => prev.map((x) => (x.id === target.id ? { ...x, mustChange } : x)));
+      refreshSearch();
       setResetting(null);
       setNewPassword("");
-      toast.success(
-        mustChange
-          ? "Temporary password set — copy it now or view it again from the row."
-          : "Password updated — sessions were revoked.",
-      );
+      setReady({
+        email: target.email,
+        password: newPassword,
+        role: target.role,
+        shopName: target.shopName,
+        phone: target.contactPhone,
+        mustChange,
+      });
     } catch (err) {
       toast.error("Could not reset the password", {
         description: err instanceof Error ? err.message : undefined,
@@ -459,9 +438,7 @@ function CredentialsPage() {
     }
   }
 
-  /** Show the credential's current password (0181). The gateway seals a copy whenever the password is
-   * set, changed or reset; only passwords older than the archive explain themselves and offer a
-   * reset instead. */
+  /** Show the credential's current password; the gateway seals a copy on every set and reset. */
   async function openView(c: PortalCredential) {
     setViewing(c);
     setViewPassword(null);
@@ -546,10 +523,22 @@ function CredentialsPage() {
     }
   }
 
+  function showIssued(gap: SellerCredentialGap, credential: SellerLoginCredential) {
+    setReady({
+      email: credential.email ?? gap.contactEmail ?? "",
+      password: credential.temporaryPassword ?? undefined,
+      role: "SELLER",
+      shopName: gap.shopName ?? gap.ownerName,
+      phone: gap.contactPhone,
+      mustChange: credential.created,
+    });
+    toast.success("Seller approved — share the login once.");
+  }
+
   /**
-   * Approve an applicant and issue their login in one step (0209). The approval's own provisioning can
-   * still be refused — the contact email already belongs to another portal login, say — so a refusal
-   * opens the retry sheet with that exact reason and an editable email instead of ending here.
+   * Approve an applicant and issue their login in one step (0209). The approval's own provisioning
+   * can still be refused — the contact email already belongs to another portal login, say — so a
+   * refusal opens the retry sheet with that exact reason and an editable email.
    */
   async function approveAndProvision(gap: SellerCredentialGap) {
     setBusy(true);
@@ -562,12 +551,7 @@ function CredentialsPage() {
       await load();
       refreshSearch();
       if (credential && !credential.skipped && credential.email) {
-        setHandover({
-          shopName: gap.shopName ?? gap.ownerName,
-          phone: gap.contactPhone,
-          credential,
-        });
-        toast.success("Seller approved — share the login once.");
+        showIssued(gap, credential);
         return;
       }
       setProvisioning({
@@ -582,142 +566,145 @@ function CredentialsPage() {
       });
     } catch (err) {
       toast.error("Could not approve the seller", {
-        description: err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
+        description:
+          err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
       });
     } finally {
       setBusy(false);
     }
   }
 
-  /** A provisioning verdict landed: both halves of the board re-read from the gateway. */
-  function reloadBoard() {
-    void load();
-    refreshSearch();
+  function rowScope(row: Row): string {
+    return row.kind === "login"
+      ? credentialScope(row.credential)
+      : row.gap.districtCode ?? row.gap.stateCode ?? "—";
   }
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Portal credentials"
-        description="Issue seller and district-admin logins, reset any password, and delete a credential with a 7-day undo. Seller logins are created when you approve an application."
         actions={
-          <div className="flex items-center gap-1.5">
-            <ComponentHelp id="issue-login" label="About issuing a login" />
-            <Button
-              size="sm"
-              className="gap-2"
-              onClick={() => {
-                setForm((f) => ({ ...f, password: generatePassword() }));
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="size-4" /> New credential
+          <div className="flex items-center gap-2">
+            <span className="num text-[12px] text-muted-foreground">
+              {counts.SELLERS + counts.ADMINS}
+            </span>
+            <Button size="sm" className="gap-2" onClick={() => openCreate()}>
+              <Plus className="size-4" /> Create credential
             </Button>
           </div>
         }
       />
 
       <SectionCard bodyClassName="p-0">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-          {ROLE_TABS.map((option) => (
-            <FilterChip
-              key={option.value}
-              label={
-                option.value === "ALL"
-                  ? "All"
-                  : `${option.label}${counts[option.value] ? ` · ${counts[option.value]}` : ""}`
-              }
-              active={tab === option.value}
-              onClick={() => {
-                setTab(option.value);
-                setStateFilter("ALL");
-                setDistrictFilter("ALL");
-              }}
-            />
-          ))}
-          <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-          <FilterChip
-            label={showTrash ? "Deleted" : `Deleted${trashed.length ? ` · ${trashed.length}` : ""}`}
-            active={showTrash}
-            onClick={() => setShowTrash((v) => !v)}
-          />
-          <span className="ml-auto text-[11px] text-muted-foreground">
-            {showTrash
-              ? "Deleted logins are restorable for 7 days, then removed permanently."
-              : "Deleting a login moves it to Deleted for 7 days."}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search shop, owner, phone, or email…"
-            className="h-8 w-72 text-[12px]"
-            aria-label="Search by shop, owner, phone or email"
+            className="h-8 min-w-0 flex-1 text-[12px] sm:max-w-xs"
+            aria-label="Search shop, owner, phone or email"
           />
-          {tab === "SELLER" || tab === "DISTRICT_ADMIN" ? (
-            <Select value={stateFilter} onValueChange={setStateFilter}>
-              <SelectTrigger className="h-8 w-44 text-[12px]">
-                <SelectValue placeholder="State" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All states</SelectItem>
-                {states.map((s) => (
-                  <SelectItem key={s.stateCode} value={s.stateCode}>
-                    {s.stateCode} · {s.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-          {tab === "SELLER" ? (
-            <Select value={districtFilter} onValueChange={setDistrictFilter}>
-              <SelectTrigger className="h-8 w-48 text-[12px]">
-                <SelectValue placeholder="District" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All districts</SelectItem>
-                {districts
-                  .filter((d) => stateFilter === "ALL" || d.stateCode === stateFilter)
-                  .map((d) => (
-                    <SelectItem key={d.districtCode} value={d.districtCode}>
-                      {d.districtCode} · {d.name}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-          {filtersActive ? (
-            <span className="num text-[11px] text-muted-foreground">
-              {filtered.length} of {rows.length} shown
-            </span>
-          ) : null}
+          <div className="flex items-center gap-1.5">
+            {TABS.map((option) => (
+              <FilterChip
+                key={option.value}
+                label={`${option.label}${counts[option.value] ? ` · ${counts[option.value]}` : ""}`}
+                active={tab === option.value}
+                onClick={() => setTab(option.value)}
+              />
+            ))}
+          </div>
+          <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto h-8 gap-1.5"
+                aria-expanded={filtersOpen}
+              >
+                Filter
+                {filtersActive ? (
+                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                ) : null}
+                <ChevronDown className="size-3.5 opacity-60" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-[12px]">State</Label>
+                <Select value={stateFilter} onValueChange={setStateFilter}>
+                  <SelectTrigger className="h-8 text-[12px]">
+                    <SelectValue placeholder="All states" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All states</SelectItem>
+                    {states.map((s) => (
+                      <SelectItem key={s.stateCode} value={s.stateCode}>
+                        {s.stateCode} · {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[12px]">District</Label>
+                <Select value={districtFilter} onValueChange={setDistrictFilter}>
+                  <SelectTrigger className="h-8 text-[12px]">
+                    <SelectValue placeholder="All districts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All districts</SelectItem>
+                    {districts
+                      .filter((d) => stateFilter === "ALL" || d.stateCode === stateFilter)
+                      .map((d) => (
+                        <SelectItem key={d.districtCode} value={d.districtCode}>
+                          {d.districtCode} · {d.name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-full"
+                disabled={!filtersActive}
+                onClick={() => {
+                  setStateFilter("ALL");
+                  setDistrictFilter("ALL");
+                }}
+              >
+                Clear filters
+              </Button>
+            </PopoverContent>
+          </Popover>
         </div>
 
         <DataShell
           loading={loading}
           error={error ?? undefined}
-          isEmpty={filtered.length === 0}
+          isEmpty={rows.length === 0}
           empty={
-            filtersActive ? (
+            filtersActive || query.trim() ? (
               <EmptyState
                 title="No matching credentials"
                 description="Try a different search, state or district, or clear the filters."
               />
-            ) : showTrash ? (
+            ) : tab === "TRASH" ? (
               <EmptyState
                 title="Nothing deleted"
-                description="Deleted logins appear here for 7 days so a mistake can be undone."
+                description="A deleted login sits here for 7 days so a mistake can be undone."
+              />
+            ) : tab === "SELLERS" ? (
+              <EmptyState
+                title="Every seller has a login"
+                description="Approving a seller application mints their login — it appears here."
               />
             ) : (
               <EmptyState
-                title="No credentials here"
-                description={
-                  tab === "SELLER"
-                    ? "Approving a seller application mints their login — it will appear here."
-                    : "Create a credential to give this role portal access."
-                }
+                title="No admin logins"
+                description="Create a district-admin login to give that district console access."
               />
             )
           }
@@ -725,435 +712,199 @@ function CredentialsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Role</TableHead>
-                <TableHead>Scope</TableHead>
-                <TableHead>Shop</TableHead>
-                <TableHead>Owner · Phone</TableHead>
-                <TableHead>Login</TableHead>
-                <TableHead>{showTrash ? "Deleted" : "Last sign-in"}</TableHead>
+                <TableHead>Shop / Name</TableHead>
+                <TableHead>Login email</TableHead>
+                <TableHead>Role &amp; scope</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="text-right">
-                  <span className="inline-flex items-center gap-1.5">
-                    Actions
-                    {showTrash ? (
-                      <ComponentHelp id="trash-restore" label="About restoring a login" />
-                    ) : (
-                      <>
-                        <ComponentHelp id="reset-password" label="About resetting a password" />
-                        <ComponentHelp id="toggle-active" label="About deactivating a login" />
-                        <ComponentHelp id="delete-credential" label="About deleting a login" />
-                      </>
-                    )}
-                  </span>
-                </TableHead>
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((c) => (
-                <TableRow key={c.id} className="h-12">
-                  <TableCell className="text-[13px] font-medium">
-                    {roleLabel(c.role)}
-                    {c.role === "SELLER" && c.source ? (
-                      <span className="mt-1 block">
-                        <SellerSourceBadge source={c.source} />
-                      </span>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="num text-[12px]">{scopeLabel(c)}</TableCell>
-                  <TableCell className="text-[13px]">
-                    <span className="block max-w-[180px] truncate">{c.shopName || "—"}</span>
-                    {c.storeNames && c.storeNames !== c.shopName ? (
-                      <span className="num block max-w-[180px] truncate text-[11px] text-muted-foreground">
-                        {c.storeNames}
-                      </span>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="text-[13px]">
-                    <span className="block max-w-[160px] truncate">{c.ownerName || "—"}</span>
-                    {c.contactPhone ? (
-                      <span className="num block text-[11px] text-muted-foreground">
-                        {c.contactPhone}
-                      </span>
-                    ) : null}
-                  </TableCell>
-                  <TableCell>
-                    <span className="block max-w-[180px] truncate text-[13px]">{c.name}</span>
-                    <span className="num block max-w-[180px] truncate text-[11px] text-muted-foreground">
-                      {c.email}
-                    </span>
-                  </TableCell>
-                  <TableCell className="num text-[12px] text-muted-foreground">
-                    {showTrash
-                      ? c.deletedAt
-                        ? formatDateTime(c.deletedAt)
-                        : "—"
-                      : c.lastLoginAt
-                        ? formatDateTime(c.lastLoginAt)
-                        : "Never"}
-                  </TableCell>
-                  <TableCell className="space-x-1">
-                    {showTrash ? (
-                      <>
-                        <StatusPill status="DELETED" />
-                        {c.purgeAt ? (
-                          <span className="num text-[11px] text-muted-foreground">
-                            purge {formatDateTime(c.purgeAt)}
-                          </span>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        <StatusPill status={c.active ? "ACTIVE" : "DEACTIVATED"} />
-                        {c.inviteStatus === "pending" ? (
-                          <StatusPill status="PENDING_INVITE" />
-                        ) : c.mustChange ? (
-                          <StatusPill status="TEMP PASSWORD" />
-                        ) : null}
-                        {c.role === "SELLER" &&
-                        (c.loginState === "SKIPPED" || c.loginState === "FAILED") ? (
-                          <span
-                            className="num ml-1 text-[11px] text-muted-foreground"
-                            title={c.loginBlockReason}
-                          >
-                            owner login {c.loginState.toLowerCase()}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {showTrash ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="gap-1.5"
-                        onClick={() => void submitRestore(c)}
-                      >
-                        <RotateCcw className="size-3.5" /> Restore
-                      </Button>
-                    ) : (
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5"
-                          onClick={() => void openView(c)}
-                        >
-                          <Eye className="size-3.5" /> View
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5"
-                          onClick={() => {
-                            setResetting(c);
-                            setNewPassword(generatePassword());
-                            setResetForceChange(c.role !== "SUPER_ADMIN");
-                          }}
-                        >
-                          <KeyRound className="size-3.5" /> Reset
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => void toggleActive(c)}>
-                          {c.active ? "Deactivate" : "Reactivate"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5 text-destructive hover:text-destructive"
-                          onClick={() => {
-                            setDeleting(c);
-                            setDeleteReason("");
-                          }}
-                        >
-                          <Trash2 className="size-3.5" /> Delete
-                        </Button>
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </DataShell>
-      </SectionCard>
-
-      {/* Sellers with no login yet (0209). They have no credential row, so they are listed from
-          sellers.sellers instead of admins.portal_users — otherwise the seller an operator has to fix
-          is exactly the one this page never showed. */}
-      {!showTrash && visibleGaps.length > 0 ? (
-        <SectionCard bodyClassName="p-0">
-          <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-            <span className="text-[13px] font-medium">Sellers with no login yet</span>
-            <span className="num text-[11px] text-muted-foreground">
-              {filteredGaps.length} of {visibleGaps.length}
-            </span>
-            <span className="ml-auto max-w-md text-[11px] text-muted-foreground">
-              An applicant awaiting approval, or an approved seller whose login provisioning was
-              skipped. Approving mints the login; a skipped one can be retried with another email.
-            </span>
-          </div>
-          <DataShell
-            loading={loading}
-            isEmpty={filteredGaps.length === 0}
-            empty={
-              <EmptyState
-                title="Every seller here has a login"
-                description="Clear the search or scope filters to see the sellers still waiting."
-              />
-            }
-          >
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Shop</TableHead>
-                  <TableHead>Owner · Phone</TableHead>
-                  <TableHead>Contact email</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredGaps.map((g) => (
-                  <TableRow key={g.sellerId} className="h-12">
+              {rows.map((row) => {
+                const login = row.kind === "login" ? row.credential : null;
+                const gap = row.kind === "gap" ? row.gap : null;
+                const sellerId = login?.sellerId ?? gap?.sellerId;
+                const subtitle = login
+                  ? [login.ownerName, login.contactPhone].filter(Boolean).join(" · ")
+                  : [gap?.ownerName, gap?.contactPhone].filter(Boolean).join(" · ");
+                const source = login?.source ?? gap?.source;
+                return (
+                  <TableRow key={row.key} className="h-12">
                     <TableCell className="text-[13px] font-medium">
-                      <Link
-                        href={`/admin/super/sellers/${g.sellerId}`}
-                        className="text-primary hover:underline"
-                      >
-                        {g.shopName || g.ownerName}
-                      </Link>
-                      <span className="num block text-[11px] font-normal text-muted-foreground">
-                        {g.districtCode ?? g.stateCode ?? "—"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-[13px]">
-                      <span className="block max-w-[160px] truncate">{g.ownerName || "—"}</span>
-                      {g.contactPhone ? (
-                        <span className="num block text-[11px] text-muted-foreground">
-                          {g.contactPhone}
+                      <div className="flex items-center gap-2">
+                        {sellerId ? (
+                          <Link
+                            href={`/admin/super/sellers/${sellerId}`}
+                            className="max-w-[180px] truncate text-primary hover:underline"
+                          >
+                            {login?.shopName || gap?.shopName || gap?.ownerName || "—"}
+                          </Link>
+                        ) : (
+                          <span className="block max-w-[180px] truncate">{login?.name ?? "—"}</span>
+                        )}
+                        {source ? (
+                          <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">
+                            {source === "web" ? "Web" : "App"}
+                          </span>
+                        ) : null}
+                      </div>
+                      {subtitle ? (
+                        <span className="num block max-w-[200px] truncate text-[11px] font-normal text-muted-foreground">
+                          {subtitle}
                         </span>
                       ) : null}
                     </TableCell>
-                    <TableCell className="num max-w-[200px] truncate text-[12px] text-muted-foreground">
-                      {g.contactEmail || "No contact email"}
+                    <TableCell className="num max-w-[200px] truncate text-[12px]">
+                      {login?.email ?? gap?.contactEmail ?? "No contact email"}
                     </TableCell>
-                    <TableCell>
-                      <SellerSourceBadge source={g.source} />
+                    <TableCell className="text-[12px]">
+                      <span className="block">{roleLabel(login?.role ?? "SELLER")}</span>
+                      <span className="num block text-[11px] text-muted-foreground">
+                        {rowScope(row)}
+                      </span>
                     </TableCell>
                     <TableCell className="space-y-1">
-                      <StatusPill status={g.status} />
-                      {g.loginState !== "PROVISIONED" ? (
+                      {login ? (
                         <>
-                          <StatusPill status={g.credentialState} />
-                          {g.loginBlockReason ? (
-                            <span className="block max-w-[220px] text-[11px] text-muted-foreground">
-                              {g.loginBlockReason}
+                          <StatusPill status={login.active ? "ACTIVE" : "DEACTIVATED"} />
+                          {login.mustChange ? <StatusPill status="TEMP_PASSWORD" /> : null}
+                          {login.inviteStatus === "pending" ? (
+                            <span className="num block text-[11px] text-muted-foreground">
+                              invite pending
+                            </span>
+                          ) : null}
+                          {tab === "TRASH" ? (
+                            <span className="num block text-[11px] text-muted-foreground">
+                              {login.purgeAt ? `purge ${formatDateTime(login.purgeAt)}` : "purge 7 days"}
                             </span>
                           ) : null}
                         </>
-                      ) : null}
+                      ) : (
+                        <>
+                          <StatusPill
+                            status={
+                              gap?.credentialState === "AWAITING_APPROVAL"
+                                ? "AWAITING_APPROVAL"
+                                : "NO_LOGIN_YET"
+                            }
+                          />
+                          {gap?.loginBlockReason ? (
+                            <span
+                              className="block max-w-[220px] truncate text-[11px] text-muted-foreground"
+                              title={gap.loginBlockReason}
+                            >
+                              {gap.loginBlockReason}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        {g.credentialState === "AWAITING_APPROVAL" ? (
+                      {login ? (
+                        tab === "TRASH" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5"
+                            onClick={() => void submitRestore(login)}
+                          >
+                            <RotateCcw className="size-3.5" /> Restore
+                          </Button>
+                        ) : (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() => void openView(login)}
+                            >
+                              <Eye className="size-3.5" /> View
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1.5"
+                              onClick={() => {
+                                setResetting(login);
+                                setNewPassword(generatePassword());
+                                setResetForceChange(login.role !== "SUPER_ADMIN");
+                              }}
+                            >
+                              <KeyRound className="size-3.5" /> Reset
+                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button size="sm" variant="outline" aria-label="More actions">
+                                  •••
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onClick={() => void toggleActive(login)}>
+                                  {login.active ? "Deactivate" : "Activate"}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  className="text-destructive"
+                                  onClick={() => {
+                                    setDeleting(login);
+                                    setDeleteReason("");
+                                  }}
+                                >
+                                  <Trash2 className="size-3.5" /> Delete
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        )
+                      ) : gap ? (
+                        gap.credentialState === "AWAITING_APPROVAL" ? (
                           <Button
                             size="sm"
                             disabled={busy}
-                            onClick={() => void approveAndProvision(g)}
+                            onClick={() => void approveAndProvision(gap)}
                           >
-                            {busy ? "Approving…" : "Approve & Create Login"}
+                            {busy ? "Approving…" : "Approve & create login"}
                           </Button>
                         ) : (
                           <Button
                             size="sm"
                             variant="outline"
                             className="gap-1.5"
-                            onClick={() =>
-                              setProvisioning({
-                                sellerId: g.sellerId,
-                                shopName: g.shopName,
-                                contactEmail: g.contactEmail,
-                                phone: g.contactPhone,
-                                loginBlockReason: g.loginBlockReason,
-                              })
-                            }
+                            onClick={() => openCreate(gap.sellerId)}
                           >
-                            <KeyRound className="size-3.5" /> Provision Login
+                            <KeyRound className="size-3.5" /> Create login
                           </Button>
-                        )}
-                      </div>
+                        )
+                      ) : null}
                     </TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </DataShell>
-        </SectionCard>
-      ) : null}
+                );
+              })}
+            </TableBody>
+          </Table>
+        </DataShell>
+      </SectionCard>
 
-      <Sheet open={createOpen} onOpenChange={setCreateOpen}>
-        <SheetContent className="w-full sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>New portal credential</SheetTitle>
-            <SheetDescription>
-              The holder must change this temporary password on first sign-in.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="space-y-4 px-4 pb-6">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5">
-                <Label>Role</Label>
-                <ComponentHelp id="role-select" label="About the credential role" />
-              </div>
-              <Select
-                value={form.role}
-                onValueChange={(value) =>
-                  setForm({ ...form, role: value as "SELLER" | "DISTRICT_ADMIN" })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="SELLER">Seller</SelectItem>
-                  <SelectItem value="DISTRICT_ADMIN">District admin</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+      <PortalCredentialCreateSheet
+        open={createOpen}
+        onOpenChange={(next) => {
+          setCreateOpen(next);
+          if (!next) {
+            setCreateForSeller(undefined);
+            setCreateForAdmin(undefined);
+          }
+        }}
+        gaps={boardGaps}
+        preselectSellerId={createForSeller}
+        preselectAdmin={createForAdmin}
+        onReady={setReady}
+        onBoardChanged={() => {
+          void load();
+          refreshSearch();
+        }}
+      />
 
-            {form.role === "SELLER" ? (
-              <div className="space-y-1.5">
-                <Label>Seller</Label>
-                <Select
-                  value={form.sellerId}
-                  onValueChange={(value) => setForm({ ...form, sellerId: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a seller" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {sellers.map((s) => (
-                      <SelectItem key={s.sellerId} value={s.sellerId}>
-                        {s.shopName} · {s.sellerId}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-1.5">
-                  <Label>District</Label>
-                  <Select
-                    value={form.districtCode}
-                    onValueChange={(value) => setForm({ ...form, districtCode: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select a district" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {districts.map((d) => (
-                        <SelectItem key={d.districtCode} value={d.districtCode}>
-                          {d.name} · {d.districtCode}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
-                  Tip: creating a district admin on{" "}
-                  <Link href="/admin/super/district-admins" className="font-medium text-interactive">
-                    District admins
-                  </Link>{" "}
-                  mints the roster row and login in one step, so they stay in sync.
-                </p>
-              </>
-            )}
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cred-name">Name</Label>
-              <Input
-                id="cred-name"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="cred-email">Email</Label>
-              <Input
-                id="cred-email"
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="partner@example.com"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="cred-password">Temporary password</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="cred-password"
-                  className="num"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Copy password"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(form.password);
-                    toast.success("Copied");
-                  }}
-                >
-                  <Copy className="size-4" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Regenerate password"
-                  onClick={() => setForm({ ...form, password: generatePassword() })}
-                >
-                  <RefreshCw className="size-4" />
-                </Button>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                At least {MIN_PASSWORD} characters. You can view or copy this password again from
-                the credential row.
-              </p>
-            </div>
-            <div className="flex items-start gap-2">
-              <label className="flex items-start gap-2.5 text-[13px]">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={form.forceChange}
-                  onCheckedChange={(checked) => setForm({ ...form, forceChange: checked === true })}
-                />
-                <span>
-                  Require a password change on first sign-in
-                  <span className="block text-[11px] text-muted-foreground">
-                    Recommended for seller and district-admin logins. Uncheck to activate this
-                    password immediately.
-                  </span>
-                </span>
-              </label>
-              <ComponentHelp id="force-change" label="About forcing a password change" className="mt-0.5" />
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <ComponentHelp id="create-credential" label="About creating a credential" />
-              <Button variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button disabled={!createValid || busy} onClick={() => void submitCreate()}>
-                {busy ? "Creating..." : "Create credential"}
-              </Button>
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
+      <CredentialReadyDialog credential={ready} onClose={() => setReady(null)} />
 
       <AlertDialog open={Boolean(resetting)} onOpenChange={(next) => !next && setResetting(null)}>
         <AlertDialogContent>
@@ -1162,7 +913,7 @@ function CredentialsPage() {
             <AlertDialogDescription>
               Their current password and every active session stop working immediately.
               {resetting?.role === "SUPER_ADMIN"
-                ? " The new password is active right away — the superadmin is not asked to change it."
+                ? " The new password is active right away — a super admin is never asked to change it."
                 : resetForceChange
                   ? " They must change the temporary password on next sign-in."
                   : " The new password is active right away — no forced change."}
@@ -1172,19 +923,30 @@ function CredentialsPage() {
             <Label htmlFor="reset-password">
               {resetting?.role === "SUPER_ADMIN" ? "New password" : "Temporary password"}
             </Label>
-            <Input
-              id="reset-password"
-              className="num"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
+            <div className="flex gap-2">
+              <Input
+                id="reset-password"
+                className="num"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setNewPassword(generatePassword())}
+              >
+                Regenerate
+              </Button>
+            </div>
           </div>
           {resetting?.role === "SUPER_ADMIN" ? null : (
             <label className="flex items-start gap-2.5 pb-2 text-[13px]">
-              <Checkbox
-                className="mt-0.5"
+              <input
+                type="checkbox"
+                className="mt-1 size-3.5 accent-primary"
                 checked={resetForceChange}
-                onCheckedChange={(checked) => setResetForceChange(checked === true)}
+                onChange={(e) => setResetForceChange(e.target.checked)}
               />
               <span>
                 Require a password change on first sign-in
@@ -1211,9 +973,8 @@ function CredentialsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Their login stops working immediately and every session is revoked. The credential
-              moves to <span className="font-medium">Deleted</span> and can be restored for 7 days —
-              after that it is permanently removed from the database.
+              Their login stops working immediately and every session is revoked. The credential moves
+              to Trash and can be restored for 7 days — after that it is removed for good.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5 py-2">
@@ -1234,109 +995,112 @@ function CredentialsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={Boolean(viewing)} onOpenChange={(next) => !next && setViewing(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Password for {viewing?.name}</DialogTitle>
-            <DialogDescription>
-              {viewing?.email} · {viewing ? roleLabel(viewing.role) : ""}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1">
-            {viewLoading ? (
-              <div className="space-y-2" aria-busy="true" aria-live="polite">
-                <span className="sr-only">Reading the password…</span>
-                <Skeleton className="h-11 w-full" />
-                <Skeleton className="h-3 w-2/3" />
-              </div>
-            ) : viewError ? (
-              <div className="space-y-3">
-                <p className="rounded-md border border-border bg-muted/50 p-3 text-[13px] text-muted-foreground">
-                  {viewError}
-                </p>
-                <Button
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() => {
-                    const target = viewing;
-                    setViewing(null);
-                    if (target) {
-                      setResetting(target);
-                      setNewPassword(generatePassword());
-                      setResetForceChange(target.role !== "SUPER_ADMIN");
-                    }
-                  }}
-                >
-                  <KeyRound className="size-4" /> Reset to issue a viewable password
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-2">
-                  <span className="num min-w-0 flex-1 break-all px-1 text-[13px] leading-6">
-                    {viewRevealed ? viewPassword : "•".repeat(12)}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={viewRevealed ? "Hide password" : "Show password"}
-                    aria-pressed={viewRevealed}
-                    onClick={() => setViewRevealed((v) => !v)}
-                  >
-                    {viewRevealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Copy password"
-                    onClick={() => void copyViewPassword()}
-                  >
-                    <Copy className="size-4" />
-                  </Button>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Stored encrypted. Every password set, changed or reset in the portal is archived
-                  for this view.
-                </p>
-              </>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setViewing(null)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {viewing ? (
+        <ViewPasswordDialog
+          credential={viewing}
+          loading={viewLoading}
+          error={viewError}
+          password={viewPassword}
+          revealed={viewRevealed}
+          onToggleReveal={() => setViewRevealed((v) => !v)}
+          onCopy={() => void copyViewPassword()}
+          onClose={() => setViewing(null)}
+          onReset={() => {
+            const target = viewing;
+            setViewing(null);
+            if (!target) return;
+            setResetting(target);
+            setNewPassword(generatePassword());
+            setResetForceChange(target.role !== "SUPER_ADMIN");
+          }}
+        />
+      ) : null}
 
       <SellerLoginProvisionSheet
         seller={provisioning}
         open={Boolean(provisioning)}
         onOpenChange={(next) => !next && setProvisioning(null)}
-        onProvisioned={reloadBoard}
+        onProvisioned={() => {
+          void load();
+          refreshSearch();
+        }}
       />
-
-      <Sheet open={Boolean(handover)} onOpenChange={(next) => !next && setHandover(null)}>
-        <SheetContent className="w-full sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Seller login for {handover?.shopName ?? "seller"}</SheetTitle>
-            <SheetDescription>
-              Minted by the approval. Share it once — the temporary password is never stored in the
-              clear.
-            </SheetDescription>
-          </SheetHeader>
-          {handover ? (
-            <div className="px-4 pb-6">
-              <SellerCredentialCard
-                credential={handover.credential}
-                shopName={handover.shopName}
-                phone={handover.phone}
-              />
-            </div>
-          ) : null}
-        </SheetContent>
-      </Sheet>
     </div>
+  );
+}
+
+/** The reveal dialog: the stored password stays masked until Show, and copies on request. */
+function ViewPasswordDialog({
+  credential,
+  loading,
+  error,
+  password,
+  revealed,
+  onToggleReveal,
+  onCopy,
+  onClose,
+  onReset,
+}: {
+  credential: PortalCredential;
+  loading: boolean;
+  error: string | null;
+  password: string | null;
+  revealed: boolean;
+  onToggleReveal: () => void;
+  onCopy: () => void;
+  onClose: () => void;
+  onReset: () => void;
+}) {
+  return (
+    <AlertDialog open onOpenChange={(next) => !next && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Password for {credential.name}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {credential.email} · {roleLabel(credential.role)}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="space-y-3 py-1">
+          {loading ? (
+            <div className="space-y-2" aria-busy="true" aria-live="polite">
+              <span className="sr-only">Reading the password…</span>
+              <Skeleton className="h-11 w-full" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>
+          ) : error ? (
+            <div className="space-y-3">
+              <p className="rounded-md border border-border bg-muted/50 p-3 text-[13px] text-muted-foreground">
+                {error}
+              </p>
+              <Button variant="outline" className="gap-1.5" onClick={onReset}>
+                <KeyRound className="size-4" /> Reset to issue a viewable password
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-2">
+                <span className="num min-w-0 flex-1 break-all px-1 text-[13px] leading-6">
+                  {revealed ? password : "•".repeat(12)}
+                </span>
+                <Button variant="ghost" size="sm" aria-pressed={revealed} onClick={onToggleReveal}>
+                  {revealed ? "Hide" : "Show"}
+                </Button>
+                <Button variant="ghost" size="sm" className="gap-1.5" onClick={onCopy}>
+                  <Copy className="size-4" /> Copy
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Stored encrypted. Every password set, changed or reset in the portal is archived for
+                this view.
+              </p>
+            </>
+          )}
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Close</AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

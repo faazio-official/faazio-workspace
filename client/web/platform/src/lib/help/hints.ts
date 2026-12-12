@@ -609,11 +609,11 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     app: ["portal", "consumer", "seller", "delivery"],
   },
   "/admin/super/credentials": {
-    what: "Issue or disable portal logins for any role, and reset passwords.",
-    how: "Create a scoped login (seller or district), then hand over the temporary password once.",
-    whyCreated: "So a super admin controls exactly who can sign in to the portal.",
-    boundedWorkflow: "Credential management: issue a login → reset or disable it.",
-    changesMade: "A new login can sign in; a disabled one is blocked at the next sign-in.",
+    what: "One board for every portal login, and for every seller that still has none.",
+    how: "Create a login — a seller's comes from their approved account, a district admin's with a temporary password — then View or Reset it to copy the password again.",
+    whyCreated: "So a super admin controls exactly who can sign in to the portal, and no approved seller is left without a login.",
+    boundedWorkflow: "Credential management: create a login → view or reset it → deactivate or delete it.",
+    changesMade: "A new login can sign in; a deactivated or deleted one is blocked at the next sign-in.",
     app: ["portal"],
   },
   "/security": {

@@ -1009,12 +1009,13 @@ runtime, not build time.
   the referrer pattern does not cover the origin being tested (add `http://localhost:3000/*` locally
   only). Both failures degrade to the manual address + district path with **no** pin — never a
   fabricated coordinate.
-- **Seller <Select> on `/admin/super/credentials` is empty** — the portal store hydrates once at
-  login (`hydrateFromGateway`); the page now re-fetches `GET /sellers` on mount as a best-effort
-  refresh and keeps the hydrated/seed roster when the gateway is absent or the call fails. If it is
-  still empty: check the gateway is up (`GET /health` → `"db":true`), then confirm migrations
-  `0068`–`0074` (especially `0071` which backfills the four sellers + store ownership) were applied
-  to Supabase — Render never runs migrations (see `DATABASE_MIGRATIONS.md`).
+- **Seller picker on `/admin/super/credentials` is empty** — the create sheet lists the sellers on
+  the board that have **no login** (`GET /admin/seller-credentials` → `sellers`), not a roster: a
+  seller that already has a login is deliberately absent (a second credential cannot be minted). If the
+  list is empty while a seller still has no login: check the gateway is up (`GET /health` →
+  `"db":true`), then confirm migration `0209` was applied (it records `login_state` /
+  `login_block_reason`) and that the account is `PENDING_REVIEW` or `ACTIVE` — Render never runs
+  migrations (see `DATABASE_MIGRATIONS.md`).
 - **KYC image upload rejected (`unsupported image type` / `image too large`)** — the allowlist is
   JPEG/PNG/WebP/AVIF up to 8 MiB. Re-capture at lower resolution; do not convert to PDF. Confirm
   `R2_PRIVATE_BUCKET` is set or `/media/upload-url` returns 503.
