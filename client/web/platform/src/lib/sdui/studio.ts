@@ -295,7 +295,13 @@ export function isDynamic(section: SduiSection): boolean {
   if ((section.taxonomyCategoryIds ?? []).length > 0) return true;
   if (section.fillMode === "auto" || section.fillMode === "pinned_auto") return true;
   const kind = kindOf(section);
-  return kind === "productRail" || kind === "audienceGrid" || kind === "chipGrid" || kind === "storeRail";
+  return (
+    kind === "productRail" ||
+    kind === "dishRail" ||
+    kind === "audienceGrid" ||
+    kind === "chipGrid" ||
+    kind === "storeRail"
+  );
 }
 
 /** The flag the renderer honours; dynamic sections collapse by default. */
