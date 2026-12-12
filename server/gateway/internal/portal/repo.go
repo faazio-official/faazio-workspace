@@ -75,6 +75,34 @@ type PortalUser struct {
 	ContactPhone string
 	ContactEmail string
 	StoreNames   string
+	// Source is where the seller applied from ('web' landing page or 'app', 0129), Status is the
+	// account's seller_status, and LoginState/LoginBlockReason are the provisioning verdict (0209), so
+	// the board can badge a landing-page applicant and flag a login that was skipped.
+	Source           string
+	Status           string
+	LoginState       string
+	LoginBlockReason string
+}
+
+// UnprovisionedSeller is a seller account with no live portal login yet (0209) — it is ACTIVE with
+// its provisioning skipped/failed, or still PENDING_REVIEW awaiting approval. The credentials board
+// lists it next to the issued credentials, so a landing-page ("web") or app applicant is never
+// invisible just because they have no login row to search.
+type UnprovisionedSeller struct {
+	SellerID     string
+	Status       string
+	Source       string
+	ShopName     string
+	OwnerName    string
+	ContactPhone string
+	ContactEmail string
+	StateCode    string
+	DistrictCode string
+	// LoginState is the persisted provisioning verdict (0209) — PENDING_APPROVAL for an application
+	// still in review, SKIPPED/FAILED for an approved account whose login was never minted.
+	LoginState       string
+	LoginBlockReason string
+	CreatedAt        time.Time
 }
 
 // Grant is the 0179 hierarchy grant a portal token carries: minted claims only, never recomputed
@@ -144,10 +172,14 @@ const userColumnsOnU = `u.user_id, u.email, u.display_name, u.password_hash, u.r
 	coalesce(u.grant_limits, '{}'::jsonb), coalesce(u.granted_by, '')`
 
 // credentialColumns adds the seller account + shop identity the superadmin searches by: every shop
-// name for the account, the owner name, the phone and the shop contact email.
+// name for the account, the owner name, the phone and the shop contact email, plus the application
+// source, the account status and the portal-login provisioning verdict (0209). A login with no seller
+// account (a district/super admin) carries empty source/status/login state.
 const credentialColumns = userColumnsOnU + `,
 	coalesce(s.owner_name, ''), coalesce(s.phone, ''), coalesce(s.contact_email, ''),
-	coalesce(sn.store_names, '')`
+	coalesce(sn.store_names, ''),
+	coalesce(s.source, ''), coalesce(s.status::text, ''),
+	coalesce(s.login_state, ''), coalesce(s.login_block_reason, '')`
 
 // credentialFrom joins the seller account and its shops. The shop names are aggregated once per seller
 // in a grouped subquery, so the 200-row board read stays a single pass and cannot multiply rows.
@@ -353,6 +385,70 @@ func (r *Repo) ListDeleted(ctx context.Context, q string) ([]PortalUser, error) 
 	return out, rows.Err()
 }
 
+// unprovisionedSearch is the same 4-field search as credentialSearch, over the account row itself
+// (shop name via the CTE, owner name, contact email and phone by digits only), applied only when $1
+// is non-empty so an empty query matches every waiting account.
+const unprovisionedSearch = `($1 = ''
+	or shop_name ilike '%' || $1 || '%'
+	or owner_name ilike '%' || $1 || '%'
+	or email ilike '%' || $1 || '%'
+	or (
+		regexp_replace($1, '[^0-9]', '', 'g') <> ''
+		and regexp_replace(phone, '[^0-9]', '', 'g')
+			like '%' || regexp_replace($1, '[^0-9]', '', 'g') || '%'
+	))`
+
+// ListUnprovisioned returns the seller accounts that can still be waiting for a login — PENDING_REVIEW
+// (no approval yet) and ACTIVE (approved, but the automatic provisioning was skipped or failed) — with
+// no live admins.portal_users row, newest first, narrowed by the same 4-field search. Without this
+// the credentials board could only ever show logins that exist, so the seller an operator had to fix
+// was exactly the one it never listed.
+func (r *Repo) ListUnprovisioned(ctx context.Context, q string) ([]UnprovisionedSeller, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		with accounts as (
+		  select s.seller_id, s.status::text as status, coalesce(s.source, 'app') as source,
+		         coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
+		                    order by st.created_at limit 1), s.owner_name) as shop_name,
+		         s.owner_name, coalesce(s.phone, '') as phone,
+		         coalesce(s.contact_email, '') as email,
+		         coalesce(s.state_code, '') as state_code,
+		         coalesce(s.district_code, '') as district_code,
+		         coalesce(s.login_state, 'PENDING_APPROVAL') as login_state,
+		         coalesce(s.login_block_reason, '') as login_block_reason,
+		         s.created_at
+		    from sellers.sellers s
+		   where s.status in ('PENDING_REVIEW', 'ACTIVE')
+		     and not exists (
+		       select 1 from admins.portal_users u
+		        where u.seller_id = s.seller_id and u.deleted_at is null
+		     )
+		)
+		select seller_id, status, source, shop_name, owner_name, phone, email, state_code,
+		       district_code, login_state, login_block_reason, created_at
+		  from accounts
+		 where `+unprovisionedSearch+`
+		 order by created_at desc
+		 limit 200`, strings.TrimSpace(q))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UnprovisionedSeller{}
+	for rows.Next() {
+		var s UnprovisionedSeller
+		if err := rows.Scan(&s.SellerID, &s.Status, &s.Source, &s.ShopName, &s.OwnerName,
+			&s.ContactPhone, &s.ContactEmail, &s.StateCode, &s.DistrictCode, &s.LoginState,
+			&s.LoginBlockReason, &s.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 func scanUser(row pgx.Row) (PortalUser, error) {
 	var u PortalUser
 	err := row.Scan(&u.UserID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Active,
@@ -370,8 +466,8 @@ func scanUser(row pgx.Row) (PortalUser, error) {
 	return u, err
 }
 
-// scanCredential scans one credentials-board row: the credential plus the four joined seller fields
-// credentialColumns appends, in the same order.
+// scanCredential scans one credentials-board row: the credential plus the joined seller fields
+// credentialColumns appends, in the same order (identity, then source/status/login verdict).
 func scanCredential(row pgx.Row) (PortalUser, error) {
 	var u PortalUser
 	err := row.Scan(&u.UserID, &u.Email, &u.DisplayName, &u.PasswordHash, &u.Role, &u.Active,
@@ -380,7 +476,8 @@ func scanCredential(row pgx.Row) (PortalUser, error) {
 		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
 		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
 		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy,
-		&u.OwnerName, &u.ContactPhone, &u.ContactEmail, &u.StoreNames)
+		&u.OwnerName, &u.ContactPhone, &u.ContactEmail, &u.StoreNames,
+		&u.Source, &u.Status, &u.LoginState, &u.LoginBlockReason)
 	if u.DelegationFlags == nil {
 		u.DelegationFlags = map[string]bool{}
 	}

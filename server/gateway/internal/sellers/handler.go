@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -192,6 +193,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.With(auth.RequireSellerOwner).Get("/sellers/{id}/bank-account", h.getBank)
 		g.With(auth.RequireSellerOwner).Put("/sellers/{id}/bank-account", h.putBank)
 		g.Patch("/sellers/{id}/status", h.setStatus)
+		// One-click login provisioning retry (0209): an approval whose automatic provisioning was
+		// skipped — e.g. the contact email already belongs to another portal login — is recoverable
+		// without re-running the status change. Super Admin / District Admin scoped via adminSeller.
+		g.Post("/sellers/{id}/provision-login", h.provisionSellerLogin)
 		// The seller's own platform-fee request history (requests are no longer filed by sellers).
 		g.Get("/sellers/{id}/platform-fee-requests", h.listSellerFeeChangeRequests)
 		// Admin review actions (DISTRICT_ADMIN in-district, SUPER_ADMIN anywhere; sellers are rejected).
@@ -1040,7 +1045,19 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	h.log(r, "SELLER_"+req.Status, id, map[string]string{"status": before.Status}, afterMap)
 	resp := sellerResponse{Seller: after}
 	if after.Status == "ACTIVE" {
-		resp.Credential = h.provisionLogin(r.Context(), after)
+		// The activation mints the portal login (0209). When it is refused — a missing contact email,
+		// or one that already belongs to another login — the verdict is recorded on the account so the
+		// seller is visible on the credentials board with a one-click retry instead of being stranded.
+		resp.Credential = h.provisionLogin(r.Context(), after, "")
+		state, reason := loginVerdict(resp.Credential)
+		// `after` was read before the verdict was persisted, so the response carries the fresh state
+		// itself (reason is empty once the login exists, which clears a stale block reason).
+		resp.LoginState, resp.LoginBlockReason = state, reason
+		if state != LoginStateProvisioned {
+			h.log(r, "SELLER_LOGIN_SKIPPED", after.SellerID, nil, map[string]string{
+				"status": after.Status, "reason": reason,
+			})
+		}
 	}
 	h.notifyStatus(r.Context(), after.SellerID, after.Status, req.Reason)
 	httpx.JSON(w, http.StatusOK, resp)
@@ -1175,10 +1192,19 @@ func (h *Handler) verifyKYC(w http.ResponseWriter, r *http.Request) {
 		map[string]string{"status": s.Status},
 		map[string]string{"status": after.Status})
 	h.notifyStatus(r.Context(), after.SellerID, after.Status, "")
+	// verifyKYC is the activation shortcut, so it mints the login exactly like setStatus does (0209):
+	// a refused provisioning is recorded on the account and shows on the credentials board.
+	credential := h.provisionLogin(r.Context(), after, "")
+	if state, reason := loginVerdict(credential); state != LoginStateProvisioned {
+		h.log(r, "SELLER_LOGIN_SKIPPED", after.SellerID, nil, map[string]string{
+			"status": after.Status, "reason": reason,
+		})
+	}
+	// Read the detail after the verdict is persisted, so it carries the fresh loginState.
 	detail, _, _ := h.repo.DetailByID(r.Context(), after.SellerID)
 	httpx.JSON(w, http.StatusOK, sellerDetailResponse{
 		Detail:     detail,
-		Credential: h.provisionLogin(r.Context(), after),
+		Credential: credential,
 	})
 }
 
@@ -1195,18 +1221,127 @@ type sellerDetailResponse struct {
 	Credential *contracts.SellerLogin `json:"credential,omitempty"`
 }
 
-// provisionLogin creates (or reuses) the seller's portal login. It is best-effort: a provisioning
-// failure must never roll back an approval the admin already committed, so it is reported in the
-// response instead. The temporary password is never logged.
-func (h *Handler) provisionLogin(ctx context.Context, s Seller) *contracts.SellerLogin {
+// loginFailedReason is the verdict persisted when the provisioner itself errored (a storage/hash
+// failure, not a refusal). It carries no PII and is retryable from POST /sellers/{id}/provision-login.
+const loginFailedReason = "login provisioning failed"
+
+// loginVerdict maps a provisioning outcome onto the persisted sellers.sellers.login_state + its reason
+// (0209). A nil credential means no provisioner is wired, so nothing was attempted.
+func loginVerdict(c *contracts.SellerLogin) (state, reason string) {
+	switch {
+	case c == nil:
+		return LoginStatePendingApproval, ""
+	case !c.Skipped:
+		return LoginStateProvisioned, ""
+	case c.Reason == loginFailedReason:
+		return LoginStateFailed, c.Reason
+	default:
+		return LoginStateSkipped, c.Reason
+	}
+}
+
+// provisionLogin creates (or reuses) the seller's portal login and records the verdict on the account
+// (0209). overrideEmail replaces the application's contact email for the retry path, where that address
+// already belongs to another portal login — the reason the automatic provisioning was skipped.
+// It is best-effort: a provisioning failure must never roll back an approval the admin already
+// committed, so it is reported in the response instead. The temporary password is never logged.
+func (h *Handler) provisionLogin(ctx context.Context, s Seller, overrideEmail string) *contracts.SellerLogin {
 	if h.logins == nil {
 		return nil
 	}
-	login, err := h.logins.ProvisionSellerLogin(ctx, s.SellerID, s.ContactEmail, s.OwnerName)
-	if err != nil {
-		return &contracts.SellerLogin{Skipped: true, Reason: "login provisioning failed"}
+	email := strings.TrimSpace(overrideEmail)
+	if email == "" {
+		email = s.ContactEmail
 	}
+	login, err := h.logins.ProvisionSellerLogin(ctx, s.SellerID, email, s.OwnerName)
+	if err != nil {
+		h.recordLoginState(ctx, s.SellerID, LoginStateFailed, loginFailedReason)
+		return &contracts.SellerLogin{Skipped: true, Reason: loginFailedReason}
+	}
+	state, reason := loginVerdict(&login)
+	h.recordLoginState(ctx, s.SellerID, state, reason)
 	return &login
+}
+
+// recordLoginState persists the provisioning verdict so the credentials board can list an account that
+// still has no login (0209). Best effort: the status change is already committed, so a write hiccup
+// must never fail it — a retry records the verdict again.
+func (h *Handler) recordLoginState(ctx context.Context, sellerID, state, reason string) {
+	if err := h.repo.SaveLoginProvision(ctx, sellerID, state, reason); err != nil {
+		slog.WarnContext(ctx, "seller_login_state_persist_failed",
+			"seller_id", sellerID, "login_state", state, "error_type", fmt.Sprintf("%T", err))
+	}
+}
+
+// provisionLoginRequest is the optional body of POST /sellers/{id}/provision-login. Email is the
+// alternate login address, used when the application's own contact email already belongs to another
+// portal login — the only refusal an admin can actually fix.
+type provisionLoginRequest struct {
+	Email string `json:"email"`
+}
+
+// sellerLoginResponse is the seller row plus the one-time credential a provisioning minted. A refused
+// provisioning answers 409 instead (code login_skipped + the exact reason), after recording the verdict
+// on the account, so the row's loginState/loginBlockReason say the same thing on the next read.
+type sellerLoginResponse struct {
+	Seller
+	Credential *contracts.SellerLogin `json:"credential,omitempty"`
+}
+
+// provisionSellerLogin re-runs the login provisioner for an already-approved seller whose automatic
+// provisioning was skipped or failed (0209), and records the fresh verdict on the account. It is the
+// one-click recovery behind the "Provision Login" row action on /admin/super/credentials, so no seller
+// is stranded without a sign-in because their contact email collided.
+func (h *Handler) provisionSellerLogin(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.adminSeller(w, r)
+	if !ok {
+		return
+	}
+	// Only an ACTIVE seller holds a login: a pending application has no approved account to sign in
+	// to, and approving it provisions one on the way through setStatus.
+	if s.Status != "ACTIVE" {
+		httpx.Fail(w, http.StatusConflict, "not_active", "approve the seller before provisioning a login")
+		return
+	}
+	var req provisionLoginRequest
+	// The body is optional: an empty request retries with the application's own contact email.
+	if err := httpx.Decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	override := strings.TrimSpace(req.Email)
+	if override != "" && !validEmailAddress(override) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "provide a valid alternate login email")
+		return
+	}
+	credential := h.provisionLogin(r.Context(), s, override)
+	if credential == nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "login_provisioning_unavailable",
+			"login provisioning is not enabled on this deployment")
+		return
+	}
+	state, reason := loginVerdict(credential)
+	s.LoginState, s.LoginBlockReason = state, reason
+	if credential.Skipped {
+		// A refused provisioning is a readable conflict, never a silent success: the reason says why
+		// (e.g. the address already has a login) and an alternate email fixes it. `code`/`error` are
+		// the gateway's error envelope, so the console shows the verdict, not a bare status.
+		h.log(r, "SELLER_LOGIN_SKIPPED", s.SellerID, nil, map[string]string{
+			"reason": reason, "alternateEmail": strconv.FormatBool(override != ""),
+		})
+		httpx.JSON(w, http.StatusConflict, map[string]any{
+			"code":       "login_skipped",
+			"error":      "no login was created: " + reason,
+			"reason":     reason,
+			"seller":     s,
+			"credential": credential,
+		})
+		return
+	}
+	h.log(r, "SELLER_LOGIN_PROVISIONED", s.SellerID, nil, map[string]string{
+		"created": strconv.FormatBool(credential.Created), "alternateEmail": strconv.FormatBool(override != ""),
+	})
+	httpx.JSON(w, http.StatusOK, sellerLoginResponse{Seller: s, Credential: credential})
 }
 
 type verifyDocRequest struct {

@@ -40,9 +40,36 @@ Edge cases rendered by the same card:
 - `credential.created = false` — an existing login for that seller was reused and its password was
   **not** changed, so only the email is copyable.
 - `credential.skipped = true` — no login was minted (typically `contact_email` already belongs to
-  another account). The card states the reason and links to `/admin/super/credentials`.
+  another account). The card states the reason and links to `/admin/super/credentials`, where the seller
+  is now listed under **Sellers with no login yet** (flow F) with a one-click retry.
 - The gateway can refuse an activation; the row rolls back to its previous status and an error toast
   shows the server message, so the UI never claims a status the DB does not have.
+
+### F. Provision / retry a seller login (`/admin/super/credentials`)
+
+An approval's provisioning is best-effort: a missing/invalid contact email, or one that already belongs
+to another portal login, only **skips** it — the seller is still approved. Since `0209` that verdict is
+persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `PROVISIONED` |
+`SKIPPED` | `FAILED`, with the exact `login_block_reason`), so the credentials board lists the sellers
+that have no login instead of only the logins that exist.
+
+1. The section **Sellers with no login yet** lists every `PENDING_REVIEW` (`AWAITING_APPROVAL`) and
+   `ACTIVE` (`PROVISION_SKIPPED`) seller with no live `admins.portal_users` row, with its
+   **Web** / **App** source badge, status, source email/phone and the exact block reason (e.g.
+   *"contact email already has a portal login"*). The same 4-field search (shop, owner, phone, email) and
+   the state/district filters apply to both boards.
+2. **Approve & Create Login** (a `PENDING_REVIEW` row) awaits `PATCH /sellers/{id}/status` with
+   `ACTIVE`, then opens the hand-over sheet (flow A) with the credential that approval minted. If that
+   provisioning is refused, the retry sheet opens on the exact reason instead.
+3. **Provision Login** (an `ACTIVE` row) opens a compact sheet holding the login email (defaults to the
+   application's contact email) and the last block reason. Submitting runs
+   `POST /sellers/{id}/provision-login` with the optional `{email}`, so an address that already has a
+   portal login can be bypassed with an alternate one. Success renders the same one-time credential card;
+   a refusal answers `409 login_skipped` and shows the reason in place.
+4. Every verdict is audited (`SELLER_LOGIN_SKIPPED` on a skip/failure, `SELLER_LOGIN_PROVISIONED` on
+   success) and the board re-reads, so a retried seller moves out of the list the moment a login exists.
+5. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
+   **No portal login — <reason>** warning plus a **Retry Login** action that opens the same sheet.
 
 ### B. View a credential password (`/admin/super/credentials`)
 
@@ -86,18 +113,31 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   Nothing is persisted client-side.
 - `setSellerStatus` is an awaited `PATCH /sellers/{id}/status` with an optimistic status write and
   rollback on failure; it returns the parsed `credential` (or `null` in seed mode).
-- `creds` on `/admin/super/credentials` is the live `GET /admin/portal-users` list (trashed rows
-  excluded) and `trashed` is `GET /admin/portal-users/trash`; `useSellers()` supplies the business
-  name. The board filters by role (Sellers / District admins / Super admins / All) and by Deleted, has
-  a search box (name, email, role or scope), and — on the Seller tab — a **state + district** filter;
-  the District-admin tab shows a **state** filter only. A seller login's state/district resolve through
-  its `sellerId` on the seller row; a district-admin login's state resolves from its district master.
+- `creds` on `/admin/super/credentials` is the live `GET /admin/seller-credentials` half of the board
+  (trashed rows excluded) — `listSellerCredentials()` returns `{users, sellers}` — `gaps` is the second
+  half (sellers with no login, `0209`), and `trashed` is `GET /admin/portal-users/trash`;
+  `useSellers()` supplies the business name. The board filters by role (Sellers / District admins / Super
+  admins / All) and by Deleted, has a search box (name, email, role or scope), and — on the Seller tab —
+  a **state + district** filter; the District-admin tab shows a **state** filter only. A seller login's
+  state/district resolve through its `sellerId` on the seller row; a district-admin login's state resolves
+  from its district master.
+- `provisioning` (the retry sheet target) and `handover` (the credential a provisioning retry minted) are
+  page-local, like `issued`.
 
 ## Data path
 
 - `setSellerStatus()` → `PATCH /sellers/{id}/status` → `sellers/handler.go setStatus` →
-  `portal/seller_login.go ProvisionSellerLogin` → `admins.portal_users` (Argon2id via `PORTAL_PEPPER`).
-- `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner.
+  `portal/seller_login.go ProvisionSellerLogin` → `admins.portal_users` (Argon2id via `PORTAL_PEPPER`),
+  then `Repo.SaveLoginProvision` records the verdict in `sellers.sellers.login_state` /
+  `login_block_reason` (`0209`).
+- `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner + verdict write.
+- `provisionSellerLogin()` → `POST /sellers/{id}/provision-login` → `sellers/handler.go
+  provisionSellerLogin` (admin-scoped, `ACTIVE` only, optional `{email}`) → the same provisioner →
+  `200 {seller, credential}` or `409 login_skipped {reason}`.
+- `listSellerCredentials()` → `GET /admin/seller-credentials` → `portal/handler.go listSellerCredentials`
+  → `repo.List` (issued logins, with `source`/`status`/`login_state`/`login_block_reason` joined from
+  `sellers.sellers`) + `repo.ListUnprovisioned` (`sellers.sellers` rows with no live login, tagged
+  `credentialState: AWAITING_APPROVAL` | `PROVISION_SKIPPED`), both under the same `q` search.
 - `resetPortalCredentialPassword()` → `PUT /admin/portal-users/{id}/password` → `portal/repo.go`
   `ResetPassword` (hash + sealed `password_view`).
 - `revealPortalCredentialPassword()` → `GET /admin/portal-users/{id}/password` →

@@ -61,6 +61,7 @@ import type {
   ShopPhoto,
 
   SellerLoginCredential,
+  SellerCredentialGap,
   SellerProfilePatch,
   SellerRecord,
   SellerStatus,
@@ -403,6 +404,44 @@ export async function deletePortalCredential(
 /** Superadmin-only: restore a trashed credential (it comes back deactivated). */
 export async function restorePortalCredential(id: string): Promise<void> {
   await remote.post(`/admin/portal-users/${encodeURIComponent(id)}/restore`);
+}
+
+/**
+ * The whole credentials board in one read (`GET /admin/seller-credentials`, 0209): every issued portal
+ * login AND every seller account that still has none — an applicant awaiting approval, or an approved
+ * seller whose automatic provisioning was skipped. Both halves answer the same 4-field `q` search
+ * (shop name, owner name, phone, email), so a seller without a credential is found the same way.
+ */
+export async function listSellerCredentials(
+  q = "",
+): Promise<{ users: PortalCredential[]; sellers: SellerCredentialGap[] }> {
+  const res = await remote.get<{ users?: PortalCredential[]; sellers?: SellerCredentialGap[] }>(
+    "/admin/seller-credentials",
+    { query: { q: q.trim() || undefined } },
+  );
+  return { users: res.users ?? [], sellers: res.sellers ?? [] };
+}
+
+/**
+ * Re-run a seller's portal-login provisioning (`POST /sellers/{id}/provision-login`, 0209). `email`
+ * overrides the application's contact email when that address already belongs to another portal login —
+ * the one refusal an admin can actually fix. Resolves with the one-time credential (share it now: it is
+ * never stored in the clear) and the updated seller row; a refused provisioning rejects with the
+ * gateway's `login_skipped` conflict and the exact reason.
+ */
+export async function provisionSellerLogin(
+  sellerId: string,
+  email = "",
+): Promise<{ credential?: SellerLoginCredential | undefined; seller: SellerRecord }> {
+  const res = await remote.post<SellerRecord & { credential?: SellerLoginCredential }>(
+    `/sellers/${encodeURIComponent(sellerId)}/provision-login`,
+    email.trim() ? { email: email.trim() } : {},
+  );
+  const { credential, ...seller } = res;
+  return {
+    credential: credential ? toCamel(credential) : undefined,
+    seller: toCamel(seller) as SellerRecord,
+  };
 }
 
 /* --------------------------- remote config (app-config) --------------------------- */
@@ -2297,6 +2336,9 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
       storeId?: string;
       showSellerName?: boolean;
       showAddress?: boolean;
+      /** The portal-login provisioning verdict (0209), so a row can say "no login yet". */
+      loginState?: SellerRecord["loginState"];
+      loginBlockReason?: string;
     }[]
   >("/sellers");
   return rows.map((s) => ({

@@ -181,7 +181,14 @@ caller) and are event-purged on store live toggle and product edit/status change
   also auto-provisions the seller's `SELLER` portal login from `contact_email` via
   `contracts.SellerLoginProvisioner`, returning a one-time temporary password to the admin — never
   logged — and reusing an existing login idempotently; `PATCH /sellers/:id/status` → `ACTIVE` does
-  the same),
+  the same). Provisioning is best-effort: a missing/invalid contact email, or one that already belongs
+  to another portal login, only skips it, and since `0209` the verdict is persisted on the account
+  (`sellers.sellers.login_state` = `PROVISIONED` | `SKIPPED` | `FAILED` + `login_block_reason`), the
+  approval response carries it, and `SELLER_LOGIN_SKIPPED` is audited. `POST
+  /sellers/:id/provision-login` re-runs the provisioner for an `ACTIVE` seller (super/district admin;
+  optional `{email}` overrides the contact email that collided) and returns the fresh one-time
+  credential, so a skipped login is recoverable without re-running the status change (a refusal answers
+  `409 login_skipped` with the exact reason).
   `POST /sellers/:id/reject`, seller `POST /sellers/:id/edit` (rejected rows only; field history),
   and seller self-service `PATCH /sellers/:id` (editable business profile; a KYC-bearing
   GSTIN/PAN/address change re-queues the account to `PENDING_REVIEW`).
@@ -289,6 +296,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   access token (`vertical_scoped`, `mart_access`, `food_access`, `pharma_access`) and enforced by
   `internal/platform/auth` helpers on every district-admin moderation/list surface; a token without
   the claim (pre-0130) keeps full access.
+  **Credentials board (`0209`):** `GET /admin/seller-credentials` answers both halves of
+  `/admin/super/credentials` in one read — every issued `admins.portal_users` row (with `source`,
+  `status`, `loginState`, `loginBlockReason` joined from `sellers.sellers`) **and** every
+  `sellers.sellers` row with `status IN ('PENDING_REVIEW','ACTIVE')` that has no live login
+  (`credentialState` = `AWAITING_APPROVAL` | `PROVISION_SKIPPED`). Both halves answer the same
+  four-field `q` search (shop name, owner name, phone digits, email), so the seller an operator has
+  to fix is found exactly like one that already has a login. See `db-schema.md` §12.60.
 - **Customer directory (`GET /customers`, `internal/admins`):** `DISTRICT_ADMIN`/`SUPER_ADMIN` read
   `checkout.users_admin` (a district admin is pinned to its claim `state_code` and, when present, its
   `district_code` server-side). Optional `state`/`district` narrow the set, `q` matches name, phone,

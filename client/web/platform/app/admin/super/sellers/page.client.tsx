@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { KeyRound } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
@@ -28,11 +29,21 @@ import {
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
 import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
 import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
+import {
+  SellerLoginProvisionSheet,
+  type SellerLoginProvisionTarget,
+} from "@/components/sellers/SellerLoginProvisionSheet";
 import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
-import { cancelSellerDeletion, setSellerStatus, updateStoreCustomerVisibility } from "@/lib/api";
+import {
+  cancelSellerDeletion,
+  fetchSellers,
+  setSellerStatus,
+  updateStoreCustomerVisibility,
+} from "@/lib/api";
 import { usePortalLoading, useSellers } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
 
@@ -63,6 +74,9 @@ function SuperSellers() {
     phone?: string | undefined;
     credential: SellerLoginCredential;
   } | null>(null);
+  // An ACTIVE seller whose login provisioning was skipped (0209) has nothing to sign in with: the row
+  // says so and the retry sheet issues one (optionally on an alternate email).
+  const [retrying, setRetrying] = useState<SellerLoginProvisionTarget | null>(null);
   const sellers = useSellers({ status });
   const needle = query.trim().toLowerCase();
   // Phone numbers reach the admin in every shape (+91 98765 43210, 098765-43210, bare digits), so a
@@ -139,6 +153,15 @@ function SuperSellers() {
     } finally {
       setVisibilityBusy(null);
     }
+  };
+
+  /** A provisioning verdict landed on the seller account: re-read the list so the row shows it. */
+  const reloadSellers = () => {
+    void fetchSellers()
+      .then((rows) => usePortalStore.getState().set(() => ({ sellers: rows })))
+      .catch(() => {
+        /* keep the roster that is already on screen */
+      });
   };
 
   const cancelRemoval = async (seller: SellerRecord) => {
@@ -266,6 +289,17 @@ function SuperSellers() {
                         {(seller.activeOrderCount ?? 0) === 1 ? "" : "s"} left)
                       </span>
                     ) : null}
+                    {/* Approved with no login (0209): the activation's provisioning was skipped, so
+                        the seller has nothing to sign in with until it is retried. */}
+                    {seller.status === "ACTIVE" &&
+                    (seller.loginState === "SKIPPED" || seller.loginState === "FAILED") ? (
+                      <span
+                        className="mt-1 block text-[11px] font-medium text-warning"
+                        title={seller.loginBlockReason}
+                      >
+                        No portal login{seller.loginBlockReason ? ` — ${seller.loginBlockReason}` : ""}
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-right">
                     {seller.status === "ACTIVE" && seller.storeId ? (
@@ -298,6 +332,27 @@ function SuperSellers() {
                       >
                         {busy === seller.sellerId ? "Activating…" : "Activate"}
                       </Button>
+                      {/* Approved with a skipped login (0209): re-runs the provisioner so the seller
+                          is not left with nothing to sign in with. */}
+                      {seller.status === "ACTIVE" &&
+                      (seller.loginState === "SKIPPED" || seller.loginState === "FAILED") ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5"
+                          onClick={() =>
+                            setRetrying({
+                              sellerId: seller.sellerId,
+                              shopName: seller.shopName,
+                              contactEmail: seller.contactEmail,
+                              phone: seller.contactPhone,
+                              loginBlockReason: seller.loginBlockReason,
+                            })
+                          }
+                        >
+                          <KeyRound className="size-3.5" /> Retry Login
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="destructive"
@@ -378,6 +433,13 @@ function SuperSellers() {
           ) : null}
         </SheetContent>
       </Sheet>
+
+      <SellerLoginProvisionSheet
+        seller={retrying}
+        open={Boolean(retrying)}
+        onOpenChange={(next) => !next && setRetrying(null)}
+        onProvisioned={reloadSellers}
+      />
     </div>
   );
 }

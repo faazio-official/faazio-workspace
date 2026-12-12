@@ -41,6 +41,9 @@ const STATUS_TONE: Record<string, Tone> = {
   PENDING: "warning",
   PENDING_INVITE: "warning",
   PENDING_REVIEW: "warning",
+  // A seller account with no portal login yet (0209): awaiting approval, or provisioned was skipped.
+  AWAITING_APPROVAL: "warning",
+  PROVISION_SKIPPED: "warning",
   CHANGES_REQUESTED: "warning",
   REQUESTED: "warning",
   AT_RISK: "warning",

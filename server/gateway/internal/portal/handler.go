@@ -77,6 +77,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/portal-users", h.listCredentials)
 		g.Get("/admin/portal-users/trash", h.listDeletedCredentials)
+		// The whole credentials board in one read: every issued login AND every seller account that
+		// still has none (0209), so an applicant awaiting approval or a skipped provisioning is
+		// visible on the same board instead of being absent from it.
+		g.Get("/admin/seller-credentials", h.listSellerCredentials)
 		g.Get("/admin/sellers/{id}/devices", h.sellerDevices)
 		g.Post("/admin/portal-users", h.createCredential)
 		g.Put("/admin/portal-users/{id}", h.setCredentialActive)
@@ -142,9 +146,16 @@ type userDTO struct {
 	// owner name, the phone and the shop contact email. Empty for a login with no seller account.
 	ShopName     string `json:"shopName,omitempty"`
 	StoreNames   string `json:"storeNames,omitempty"`
-	OwnerName    string `json:"ownerName,omitempty"`
+		OwnerName    string `json:"ownerName,omitempty"`
 	ContactPhone string `json:"contactPhone,omitempty"`
 	ContactEmail string `json:"contactEmail,omitempty"`
+	// Where the seller applied from ('web' landing page / 'app', 0129), the account's status and the
+	// portal-login provisioning verdict (0209): the board badges the source and flags a login that
+	// was skipped instead of leaving the seller silently without one.
+	Source           string `json:"source,omitempty"`
+	Status           string `json:"status,omitempty"`
+	LoginState       string `json:"loginState,omitempty"`
+	LoginBlockReason string `json:"loginBlockReason,omitempty"`
 }
 
 type tokenDTO struct {
@@ -195,6 +206,10 @@ func toUserDTO(u PortalUser) userDTO {
 	dto.OwnerName = u.OwnerName
 	dto.ContactPhone = u.ContactPhone
 	dto.ContactEmail = u.ContactEmail
+	dto.Source = u.Source
+	dto.Status = u.Status
+	dto.LoginState = u.LoginState
+	dto.LoginBlockReason = u.LoginBlockReason
 	if i := strings.Index(u.StoreNames, ", "); i > 0 {
 		dto.ShopName = u.StoreNames[:i]
 	} else {
@@ -584,6 +599,76 @@ func (h *Handler) listDeletedCredentials(w http.ResponseWriter, r *http.Request)
 		out = append(out, toUserDTO(u))
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"users": out})
+}
+
+// sellerCredentialDTO is a seller account the credentials board lists although it has no portal login
+// yet (0209). CredentialState is what the row needs from the operator.
+type sellerCredentialDTO struct {
+	SellerID string `json:"sellerId"`
+	// AWAITING_APPROVAL (PENDING_REVIEW — approving it mints the login) or PROVISION_SKIPPED (ACTIVE
+	// with no login — retry the provisioner, optionally with an alternate email).
+	CredentialState  string `json:"credentialState"`
+	Source           string `json:"source"`
+	Status           string `json:"status"`
+	ShopName         string `json:"shopName,omitempty"`
+	OwnerName        string `json:"ownerName"`
+	ContactPhone     string `json:"contactPhone,omitempty"`
+	ContactEmail     string `json:"contactEmail,omitempty"`
+	StateCode        string `json:"stateCode,omitempty"`
+	DistrictCode     string `json:"districtCode,omitempty"`
+	LoginState       string `json:"loginState"`
+	LoginBlockReason string `json:"loginBlockReason,omitempty"`
+	CreatedAt        string `json:"createdAt,omitempty"`
+}
+
+func toSellerCredentialDTO(s UnprovisionedSeller) sellerCredentialDTO {
+	state := "PROVISION_SKIPPED"
+	if s.Status == "PENDING_REVIEW" {
+		state = "AWAITING_APPROVAL"
+	}
+	created := ""
+	if !s.CreatedAt.IsZero() {
+		created = s.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	return sellerCredentialDTO{
+		SellerID: s.SellerID, CredentialState: state, Source: s.Source, Status: s.Status,
+		ShopName: s.ShopName, OwnerName: s.OwnerName, ContactPhone: s.ContactPhone,
+		ContactEmail: s.ContactEmail, StateCode: s.StateCode, DistrictCode: s.DistrictCode,
+		LoginState: s.LoginState, LoginBlockReason: s.LoginBlockReason, CreatedAt: created,
+	}
+}
+
+// listSellerCredentials returns both halves of the credentials board in one read: every issued portal
+// login (as GET /admin/portal-users) and every seller account that still has none (0209). Both are
+// answered by the same 4-field `q` search (shop name, owner name, phone, email), so a seller without a
+// credential is found by exactly the same search as one with.
+func (h *Handler) listSellerCredentials(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsPortal(r.Context()) {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	// Same sweep as the credentials list: a credential past its 7-day window never lingers.
+	_, _ = h.repo.PurgeDeleted(r.Context(), CredentialTrashWindow)
+	q := r.URL.Query().Get("q")
+	users, err := h.repo.List(r.Context(), q)
+	if err != nil {
+		failUnavailable(w, "credentials_list", "credentials unavailable", err)
+		return
+	}
+	sellers, err := h.repo.ListUnprovisioned(r.Context(), q)
+	if err != nil {
+		failUnavailable(w, "credentials_unprovisioned_list", "credentials unavailable", err)
+		return
+	}
+	out := make([]userDTO, 0, len(users))
+	for _, u := range users {
+		out = append(out, toUserDTO(u))
+	}
+	gaps := make([]sellerCredentialDTO, 0, len(sellers))
+	for _, s := range sellers {
+		gaps = append(gaps, toSellerCredentialDTO(s))
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"users": out, "sellers": gaps})
 }
 
 type createCredentialRequest struct {

@@ -140,7 +140,14 @@ export interface SellerRecord {
   inquiryStage?: InquiryStage | undefined;
   inquiryAssignedTo?: string | undefined;
   inquiryAssignedAt?: string | undefined;
+  /** Portal-login provisioning verdict (0209): PENDING_APPROVAL until an approval mints a login,
+   *  then PROVISIONED, or SKIPPED/FAILED with `loginBlockReason` saying why. */
+  loginState?: SellerLoginState | undefined;
+  loginBlockReason?: string | undefined;
 }
+
+/** sellers.sellers.login_state (0209) — whether this account has a portal login to sign in with. */
+export type SellerLoginState = "PENDING_APPROVAL" | "PROVISIONED" | "SKIPPED" | "FAILED";
 
 export type InquiryStage = "NEW" | "CONTACTED" | "APPROVED" | "REJECTED";
 
@@ -659,6 +666,37 @@ export interface PortalCredential {
   contactPhone?: string | undefined;
   /** The shop's contact email (distinct from the login `email`). */
   contactEmail?: string | undefined;
+  /** Where the seller applied from ('web' landing page / 'app', 0129). */
+  source?: "web" | "app" | undefined;
+  /** The seller account's status (PENDING_REVIEW / ACTIVE / …), joined for the row's badge. */
+  status?: string | undefined;
+  /** The account's portal-login provisioning verdict (0209); PROVISIONED for a live login. */
+  loginState?: SellerLoginState | undefined;
+  /** The exact verdict when the provisioning was skipped (e.g. "contact email already has a portal
+   *  login"), so the board shows why instead of a generic "no login". */
+  loginBlockReason?: string | undefined;
+}
+
+/**
+ * sellers.sellers — an account the credentials board lists although it has no portal login yet (0209):
+ * still PENDING_REVIEW (approving it mints the login) or ACTIVE with a skipped/failed provisioning.
+ * Without it, the seller an operator had to fix was exactly the row the board never showed.
+ */
+export interface SellerCredentialGap {
+  sellerId: string;
+  /** What the row needs: AWAITING_APPROVAL (approve it) or PROVISION_SKIPPED (retry the login). */
+  credentialState: "AWAITING_APPROVAL" | "PROVISION_SKIPPED";
+  source: "web" | "app";
+  status: string;
+  shopName?: string | undefined;
+  ownerName: string;
+  contactPhone?: string | undefined;
+  contactEmail?: string | undefined;
+  stateCode?: string | undefined;
+  districtCode?: string | undefined;
+  loginState: SellerLoginState;
+  loginBlockReason?: string | undefined;
+  createdAt?: string | undefined;
 }
 
 /** admins.app_config category allowlist (checked in the DB constraint). */

@@ -117,6 +117,11 @@ type Seller struct {
 	// and sub-category a seller is registered under without opening the detail page.
 	VendorCategoryName    string `json:"vendorCategoryName,omitempty"`
 	VendorSubCategoryName string `json:"vendorSubCategoryName,omitempty"`
+	// LoginState is the portal-login provisioning verdict (0209): PENDING_APPROVAL until an approval
+	// runs the provisioner, then PROVISIONED, or SKIPPED/FAILED with LoginBlockReason saying why.
+	// It is what tells the credentials board that this seller still has no login to sign in with.
+	LoginState       string `json:"loginState,omitempty"`
+	LoginBlockReason string `json:"loginBlockReason,omitempty"`
 }
 
 // ContractTier is one sellers.contract_tiers row: the server-owned commission + settlement terms a
@@ -430,7 +435,8 @@ const sellerColumns = `seller_id, owner_name, gstin, pan, address,
 	validated_at, coalesce(validated_by,''),
 	coalesce(source,'app'), coalesce(inquiry_category::text,''), inquiry_platform_fee_pct,
 	coalesce(inquiry_notes,''), shop_photos,
-	coalesce(inquiry_stage,'NEW'), coalesce(inquiry_assigned_to,''), inquiry_assigned_at`
+	coalesce(inquiry_stage,'NEW'), coalesce(inquiry_assigned_to,''), inquiry_assigned_at,
+	login_state, coalesce(login_block_reason,'')`
 
 const sellerSelect = `select ` + sellerColumns + ` from sellers.sellers`
 
@@ -451,7 +457,8 @@ const sellerColumnsOnS = `s.seller_id, s.owner_name, s.gstin, s.pan, s.address,
 	s.validated_at, coalesce(s.validated_by,''),
 	coalesce(s.source,'app'), coalesce(s.inquiry_category::text,''), s.inquiry_platform_fee_pct,
 	coalesce(s.inquiry_notes,''), s.shop_photos,
-	coalesce(s.inquiry_stage,'NEW'), coalesce(s.inquiry_assigned_to,''), s.inquiry_assigned_at`
+	coalesce(s.inquiry_stage,'NEW'), coalesce(s.inquiry_assigned_to,''), s.inquiry_assigned_at,
+	s.login_state, coalesce(s.login_block_reason,'')`
 
 // vendorRollup aggregates each account's shops (directory.stores) so a seller read can carry the
 // vendor count and the distinct app brands it operates — one account may own shops in several apps.
@@ -1344,6 +1351,46 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 	return s, true, nil
 }
 
+// Login provisioning verdicts recorded on sellers.sellers.login_state (0209). PENDING_APPROVAL is the
+// column default: no approval has run the provisioner for this account yet.
+const (
+	LoginStatePendingApproval = "PENDING_APPROVAL"
+	LoginStateProvisioned     = "PROVISIONED"
+	LoginStateSkipped         = "SKIPPED"
+	LoginStateFailed          = "FAILED"
+)
+
+// SaveLoginProvision records the provisioner's verdict on the account. Approval is best-effort about the
+// login (a skipped/failed provisioning never rolls back the activation), so without this recorded
+// verdict a landing-page or app seller could be ACTIVE with no login and no trace on the credentials
+// board — stranded, with the operator never told to issue one. reason is the exact verdict (e.g.
+// "contact email already has a portal login") and is cleared on a successful provisioning.
+func (r *Repo) SaveLoginProvision(ctx context.Context, sellerID, state, reason string) error {
+	if r.pool == nil {
+		return fmt.Errorf("sellers: database not configured")
+	}
+	switch state {
+	case LoginStatePendingApproval, LoginStateProvisioned, LoginStateSkipped, LoginStateFailed:
+	default:
+		return fmt.Errorf("sellers: unknown login state %q", state)
+	}
+	blockReason := ""
+	if state != LoginStateProvisioned {
+		blockReason = strings.TrimSpace(reason)
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update sellers.sellers
+		   set login_state = $2, login_block_reason = $3, updated_at = now()
+		 where seller_id = $1`, sellerID, state, blockReason)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
 // StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category
 // binding it was submitted with, and/or the per-shop verdict. The FOOD licence (0207) is corrected on
 // the same write — an empty field keeps the stored value, so a verdict-only adjustment never clears it.
@@ -2097,6 +2144,7 @@ func (sc *sellerScan) dest() []any {
 		&sc.s.ComplianceStatus, &sc.s.ComplianceNote, &sc.validatedAt, &sc.s.ValidatedBy,
 		&sc.s.Source, &sc.s.InquiryCategory, &sc.fee, &sc.s.InquiryNotes, &sc.photos,
 		&sc.s.InquiryStage, &sc.s.InquiryAssignedTo, &sc.assignedAt,
+		&sc.s.LoginState, &sc.s.LoginBlockReason,
 	}
 }
 

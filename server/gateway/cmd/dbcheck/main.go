@@ -77,6 +77,9 @@ func main() {
 		// A billed click must always be a real deduction: the funding row is what the seller's payout
 		// subtracts, so a spend counter ahead of its deductions is money with no ledger.
 		{"0208 every billed click has a deduction", `select (count(*)=0)::text from ads.ad_clicks c where c.billed and not exists (select 1 from ads.sales_deductions d where d.click_id = c.click_id)`, "true"},
+		{"0209 sellers login provisioning columns", `select (count(*)=2)::text from information_schema.columns where table_schema='sellers' and table_name='sellers' and column_name in ('login_state','login_block_reason')`, "true"},
+		{"0209 login_state vocabulary guard", `select (count(*)=1)::text from pg_constraint c join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace where n.nspname='sellers' and t.relname='sellers' and c.contype='c' and pg_get_constraintdef(c.oid) like '%login_state%'`, "true"},
+		{"0209 sellers_login_state_idx", `select (count(*)=1)::text from pg_indexes where indexname='sellers_login_state_idx'`, "true"},
 		// A directory row scoped to a district code the master does not know is invisible to a shopper
 		// in that district (the feed filters on district_code) and never appears in any other one.
 		{"no orphan store district_code", `select (count(*)=0)::text from directory.stores s where coalesce(s.district_code,'') <> '' and not exists (select 1 from admins.district_master m where m.district_code = s.district_code)`, "true"},

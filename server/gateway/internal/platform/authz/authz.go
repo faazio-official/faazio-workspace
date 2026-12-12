@@ -63,7 +63,8 @@ func build() map[string]string {
 	add("audit.read", "GET /audit-logs")
 	add("audit.purge", "POST /audit-logs/purge")
 
-	add("portalUsers.read", "GET /admin/portal-users", "GET /admin/portal-users/trash")
+	add("portalUsers.read", "GET /admin/portal-users", "GET /admin/portal-users/trash",
+		"GET /admin/seller-credentials")
 	add("portalUsers.manage",
 		"POST /admin/portal-users", "PUT /admin/portal-users/{id}", "DELETE /admin/portal-users/{id}",
 		"POST /admin/portal-users/{id}/restore", "PUT /admin/portal-users/{id}/password",

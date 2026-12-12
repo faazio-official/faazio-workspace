@@ -4119,3 +4119,29 @@ The embedding is computed on the device by MobileFaceNet; no image bytes are sto
 
 The slot grid itself is generated (three IST days, `slotDaysAhead = 2`); no slot table exists.
 Applied from a developer terminal (`server/supabase/apply-migration.sh`), never by Render.
+
+
+### 12.60 Seller portal-login provisioning state (migration `0209`)
+
+**Authority:** `monolith-breakdown.md` §1 (sellers + portal rows),
+`user-interaction-workflow/seller/web-portal/credential-handover.md`.
+
+**`0209_seller_login_provision_state.sql`** — additive columns on `sellers.sellers`:
+
+- `login_state text not null default 'PENDING_APPROVAL'` `check (login_state in
+  ('PENDING_APPROVAL','PROVISIONED','SKIPPED','FAILED'))` — the verdict of the approval's login
+  provisioning. `PENDING_APPROVAL` is the default (no approval has run it yet); `PROVISIONED` means a
+  live `admins.portal_users` row exists for the seller; `SKIPPED` is the provisioner's refusal (a
+  missing/invalid contact email, or an address that already belongs to another portal login) and
+  `FAILED` a storage/hash error — both retryable.
+- `login_block_reason text not null default ''` — the exact refusal, e.g. `contact email already has
+  a portal login`, shown verbatim next to the one-click **Provision Login** on `/admin/super/credentials`.
+
+The approval itself is unchanged: provisioning stays best-effort and never rolls the activation back.
+Recording the verdict is what stops an approved landing-page (`source = 'web'`) or app seller sitting
+`ACTIVE` with no login and no trace, because `admins.portal_users` only ever lists logins that exist.
+
+Backfill: an account with a live login becomes `PROVISIONED`; an `ACTIVE` account with no login
+becomes `SKIPPED` with `No login provisioned on activation` (it can no longer be provisioned by an
+approval, so it is exactly the stranded case). Partial index `sellers_login_state_idx` on
+`(status, login_state)` covers the three waiting states.

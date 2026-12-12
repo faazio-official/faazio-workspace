@@ -62,16 +62,28 @@ import {
   deletePortalCredential,
   fetchSellers,
   listDeletedPortalCredentials,
-  listPortalCredentials,
+  listSellerCredentials,
   resetPortalCredentialPassword,
   restorePortalCredential,
   revealPortalCredentialPassword,
   setPortalCredentialActive,
+  setSellerStatus,
   districtAdminConflictMessage,
   type CreatePortalCredentialInput,
 } from "@/lib/api";
 import { useDistricts } from "@/lib/api/hooks";
-import type { PortalCredential, Role } from "@/data/types";
+import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
+import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
+import {
+  SellerLoginProvisionSheet,
+  type SellerLoginProvisionTarget,
+} from "@/components/sellers/SellerLoginProvisionSheet";
+import type {
+  PortalCredential,
+  Role,
+  SellerCredentialGap,
+  SellerLoginCredential,
+} from "@/data/types";
 import { remoteConfigured } from "@/lib/config";
 import { usePortalStore } from "@/lib/api/store";
 
@@ -110,9 +122,13 @@ function CredentialsPage() {
   const districts = useDistricts();
   const states = useStates();
   const [creds, setCreds] = useState<PortalCredential[]>([]);
+  // Sellers with no portal login yet (0209): still PENDING_REVIEW, or ACTIVE with a skipped/failed
+  // provisioning. They have no credential row, so without this board they would be invisible here.
+  const [gaps, setGaps] = useState<SellerCredentialGap[]>([]);
   const [trashed, setTrashed] = useState<PortalCredential[]>([]);
   // Server-side search boards. `null` means "this board is showing the full read".
   const [remoteRows, setRemoteRows] = useState<PortalCredential[] | null>(null);
+  const [remoteGaps, setRemoteGaps] = useState<SellerCredentialGap[] | null>(null);
   const [remoteTrash, setRemoteTrash] = useState<PortalCredential[] | null>(null);
   const [searchTick, setSearchTick] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -145,16 +161,28 @@ function CredentialsPage() {
   const [viewLoading, setViewLoading] = useState(false);
   const [viewRevealed, setViewRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  // One-click login provisioning (0209): the retry sheet for a seller with no login, and the hand-over
+  // of the credential it mints. Both are page-local — the temporary password exists only in that
+  // response, so dismissing really does end the chance to share it.
+  const [provisioning, setProvisioning] = useState<SellerLoginProvisionTarget | null>(null);
+  const [handover, setHandover] = useState<{
+    shopName: string;
+    phone?: string | undefined;
+    credential: SellerLoginCredential;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      // One read for both halves of the board: every issued login plus every seller account that
+      // still has none (0209), so a landing-page applicant is never missing from this page.
       const [live, trash] = await Promise.all([
-        listPortalCredentials(),
+        listSellerCredentials(),
         listDeletedPortalCredentials(),
       ]);
-      setCreds(live);
+      setCreds(live.users);
+      setGaps(live.sellers);
       setTrashed(trash);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load credentials.");
@@ -185,6 +213,7 @@ function CredentialsPage() {
     firstSearchRun.current = false;
     if (!remoteConfigured()) {
       setRemoteRows(null);
+      setRemoteGaps(null);
       setRemoteTrash(null);
       return;
     }
@@ -193,16 +222,19 @@ function CredentialsPage() {
     let cancelled = false;
     const timer = window.setTimeout(
       () => {
-        const request = showTrash ? listDeletedPortalCredentials(q) : listPortalCredentials(q);
-        void request
-          .then((next) => {
-            if (cancelled) return;
-            if (showTrash) setRemoteTrash(next);
-            else setRemoteRows(next);
-          })
-          .catch(() => {
-            /* keep the board that is already on screen */
-          });
+        const request = showTrash
+          ? listDeletedPortalCredentials(q).then((next) => {
+              if (cancelled) return;
+              setRemoteTrash(next);
+            })
+          : listSellerCredentials(q).then((next) => {
+              if (cancelled) return;
+              setRemoteRows(next.users);
+              setRemoteGaps(next.sellers);
+            });
+        void request.catch(() => {
+          /* keep the board that is already on screen */
+        });
       },
       q ? 220 : 0,
     );
@@ -214,6 +246,7 @@ function CredentialsPage() {
 
   // Until a search answers, the board is the full hydrated read.
   const boardLive = remoteRows ?? creds;
+  const boardGaps = remoteGaps ?? gaps;
   const boardTrash = remoteTrash ?? trashed;
 
   // Seller roster: the store is hydrated once at login (hydrateFromGateway); the DB is the
@@ -286,6 +319,11 @@ function CredentialsPage() {
     [sellerById],
   );
 
+  const visibleGaps = useMemo(
+    () => (tab === "SELLER" || tab === "ALL" ? boardGaps : []),
+    [boardGaps, tab],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((c) => {
@@ -312,6 +350,25 @@ function CredentialsPage() {
       );
     });
   }, [rows, query, tab, stateFilter, districtFilter, stateOf, districtOf]);
+
+  // The un-provisioned board answers the same four-field search and the same state/district scope
+  // filters, so a seller without a login is found exactly like one with (the gateway searches both
+  // halves; this predicate keeps the board responsive while its answer is in flight).
+  const filteredGaps = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const digits = q.replace(/\D/g, "");
+    return visibleGaps.filter((g) => {
+      if (stateFilter !== "ALL" && g.stateCode !== stateFilter) return false;
+      if (districtFilter !== "ALL" && g.districtCode !== districtFilter) return false;
+      if (!q) return true;
+      return (
+        (g.shopName ?? "").toLowerCase().includes(q) ||
+        g.ownerName.toLowerCase().includes(q) ||
+        (g.contactEmail ?? "").toLowerCase().includes(q) ||
+        (digits.length > 0 && (g.contactPhone ?? "").replace(/\D/g, "").includes(digits))
+      );
+    });
+  }, [visibleGaps, query, stateFilter, districtFilter]);
   const filtersActive = Boolean(query.trim()) || stateFilter !== "ALL" || districtFilter !== "ALL";
 
   const counts = useMemo(() => {
@@ -489,6 +546,55 @@ function CredentialsPage() {
     }
   }
 
+  /**
+   * Approve an applicant and issue their login in one step (0209). The approval's own provisioning can
+   * still be refused — the contact email already belongs to another portal login, say — so a refusal
+   * opens the retry sheet with that exact reason and an editable email instead of ending here.
+   */
+  async function approveAndProvision(gap: SellerCredentialGap) {
+    setBusy(true);
+    try {
+      const credential = await setSellerStatus(
+        gap.sellerId,
+        "ACTIVE",
+        "Super admin override: approved to issue a login",
+      );
+      await load();
+      refreshSearch();
+      if (credential && !credential.skipped && credential.email) {
+        setHandover({
+          shopName: gap.shopName ?? gap.ownerName,
+          phone: gap.contactPhone,
+          credential,
+        });
+        toast.success("Seller approved — share the login once.");
+        return;
+      }
+      setProvisioning({
+        sellerId: gap.sellerId,
+        shopName: gap.shopName,
+        contactEmail: gap.contactEmail,
+        phone: gap.contactPhone,
+        loginBlockReason: credential?.reason ?? gap.loginBlockReason,
+      });
+      toast.warning("Seller approved, but no login was created", {
+        description: credential?.reason ?? "Issue one with an alternate login email.",
+      });
+    } catch (err) {
+      toast.error("Could not approve the seller", {
+        description: err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** A provisioning verdict landed: both halves of the board re-read from the gateway. */
+  function reloadBoard() {
+    void load();
+    refreshSearch();
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -645,7 +751,14 @@ function CredentialsPage() {
             <TableBody>
               {filtered.map((c) => (
                 <TableRow key={c.id} className="h-12">
-                  <TableCell className="text-[13px] font-medium">{roleLabel(c.role)}</TableCell>
+                  <TableCell className="text-[13px] font-medium">
+                    {roleLabel(c.role)}
+                    {c.role === "SELLER" && c.source ? (
+                      <span className="mt-1 block">
+                        <SellerSourceBadge source={c.source} />
+                      </span>
+                    ) : null}
+                  </TableCell>
                   <TableCell className="num text-[12px]">{scopeLabel(c)}</TableCell>
                   <TableCell className="text-[13px]">
                     <span className="block max-w-[180px] truncate">{c.shopName || "—"}</span>
@@ -695,6 +808,15 @@ function CredentialsPage() {
                           <StatusPill status="PENDING_INVITE" />
                         ) : c.mustChange ? (
                           <StatusPill status="TEMP PASSWORD" />
+                        ) : null}
+                        {c.role === "SELLER" &&
+                        (c.loginState === "SKIPPED" || c.loginState === "FAILED") ? (
+                          <span
+                            className="num ml-1 text-[11px] text-muted-foreground"
+                            title={c.loginBlockReason}
+                          >
+                            owner login {c.loginState.toLowerCase()}
+                          </span>
                         ) : null}
                       </>
                     )}
@@ -754,6 +876,121 @@ function CredentialsPage() {
           </Table>
         </DataShell>
       </SectionCard>
+
+      {/* Sellers with no login yet (0209). They have no credential row, so they are listed from
+          sellers.sellers instead of admins.portal_users — otherwise the seller an operator has to fix
+          is exactly the one this page never showed. */}
+      {!showTrash && visibleGaps.length > 0 ? (
+        <SectionCard bodyClassName="p-0">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
+            <span className="text-[13px] font-medium">Sellers with no login yet</span>
+            <span className="num text-[11px] text-muted-foreground">
+              {filteredGaps.length} of {visibleGaps.length}
+            </span>
+            <span className="ml-auto max-w-md text-[11px] text-muted-foreground">
+              An applicant awaiting approval, or an approved seller whose login provisioning was
+              skipped. Approving mints the login; a skipped one can be retried with another email.
+            </span>
+          </div>
+          <DataShell
+            loading={loading}
+            isEmpty={filteredGaps.length === 0}
+            empty={
+              <EmptyState
+                title="Every seller here has a login"
+                description="Clear the search or scope filters to see the sellers still waiting."
+              />
+            }
+          >
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Shop</TableHead>
+                  <TableHead>Owner · Phone</TableHead>
+                  <TableHead>Contact email</TableHead>
+                  <TableHead>Source</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredGaps.map((g) => (
+                  <TableRow key={g.sellerId} className="h-12">
+                    <TableCell className="text-[13px] font-medium">
+                      <Link
+                        href={`/admin/super/sellers/${g.sellerId}`}
+                        className="text-primary hover:underline"
+                      >
+                        {g.shopName || g.ownerName}
+                      </Link>
+                      <span className="num block text-[11px] font-normal text-muted-foreground">
+                        {g.districtCode ?? g.stateCode ?? "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-[13px]">
+                      <span className="block max-w-[160px] truncate">{g.ownerName || "—"}</span>
+                      {g.contactPhone ? (
+                        <span className="num block text-[11px] text-muted-foreground">
+                          {g.contactPhone}
+                        </span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="num max-w-[200px] truncate text-[12px] text-muted-foreground">
+                      {g.contactEmail || "No contact email"}
+                    </TableCell>
+                    <TableCell>
+                      <SellerSourceBadge source={g.source} />
+                    </TableCell>
+                    <TableCell className="space-y-1">
+                      <StatusPill status={g.status} />
+                      {g.loginState !== "PROVISIONED" ? (
+                        <>
+                          <StatusPill status={g.credentialState} />
+                          {g.loginBlockReason ? (
+                            <span className="block max-w-[220px] text-[11px] text-muted-foreground">
+                              {g.loginBlockReason}
+                            </span>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        {g.credentialState === "AWAITING_APPROVAL" ? (
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => void approveAndProvision(g)}
+                          >
+                            {busy ? "Approving…" : "Approve & Create Login"}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5"
+                            onClick={() =>
+                              setProvisioning({
+                                sellerId: g.sellerId,
+                                shopName: g.shopName,
+                                contactEmail: g.contactEmail,
+                                phone: g.contactPhone,
+                                loginBlockReason: g.loginBlockReason,
+                              })
+                            }
+                          >
+                            <KeyRound className="size-3.5" /> Provision Login
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </DataShell>
+        </SectionCard>
+      ) : null}
 
       <Sheet open={createOpen} onOpenChange={setCreateOpen}>
         <SheetContent className="w-full sm:max-w-md">
@@ -1071,6 +1308,34 @@ function CredentialsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SellerLoginProvisionSheet
+        seller={provisioning}
+        open={Boolean(provisioning)}
+        onOpenChange={(next) => !next && setProvisioning(null)}
+        onProvisioned={reloadBoard}
+      />
+
+      <Sheet open={Boolean(handover)} onOpenChange={(next) => !next && setHandover(null)}>
+        <SheetContent className="w-full sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>Seller login for {handover?.shopName ?? "seller"}</SheetTitle>
+            <SheetDescription>
+              Minted by the approval. Share it once — the temporary password is never stored in the
+              clear.
+            </SheetDescription>
+          </SheetHeader>
+          {handover ? (
+            <div className="px-4 pb-6">
+              <SellerCredentialCard
+                credential={handover.credential}
+                shopName={handover.shopName}
+                phone={handover.phone}
+              />
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
