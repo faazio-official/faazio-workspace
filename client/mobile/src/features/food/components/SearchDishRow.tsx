@@ -2,6 +2,8 @@ import React, { memo, useCallback } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { dishToProduct } from '@data/food/specials';
+import { gateway } from '@/services/api/GatewayClient';
+import { storeToRestaurant } from '../services/restaurantFeedService';
 import { useCartStore } from '@/state/cartStore';
 import { useQuickAdd } from '@/hooks/useQuickAdd';
 import type { RootStackParamList } from '@/navigation/types';
@@ -19,8 +21,37 @@ const SearchDishRow = memo(function SearchDishRow({ dish }: { dish: SpecialDish 
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const { request } = useQuickAdd();
 
+  // A dish belongs to a restaurant, so its card opens that restaurant with the dish focused (where
+  // its own menu and extras live) instead of a catalogue PDP. An unresolvable venue keeps the dish's
+  // own product page as the honest fallback rather than a dead tap.
   const open = useCallback(() => {
-    navigation.navigate('ProductDetail', { product: dishToProduct(dish) });
+    const product = dishToProduct(dish);
+    const venueId = dish.restaurantId;
+    if (!venueId) {
+      navigation.navigate('ProductDetail', { product });
+      return;
+    }
+    void gateway
+      .getStore(venueId)
+      .then((row) => {
+        if (!row) return false;
+        // The Food sub-app is a nested stack (`FoodApp`), exactly as `requestQuickAdd` opens it.
+        const nav = navigation as unknown as {
+          navigate: (name: string, params?: object) => void;
+        };
+        nav.navigate('FoodApp', {
+          screen: 'RestaurantProfile',
+          params: {
+            restaurant: storeToRestaurant(row),
+            focusDish: { id: dish.id, name: dish.dishName },
+          },
+        });
+        return true;
+      })
+      .catch(() => false)
+      .then((opened) => {
+        if (!opened) navigation.navigate('ProductDetail', { product });
+      });
   }, [navigation, dish]);
 
   const add = useCallback(() => {
