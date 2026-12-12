@@ -106,7 +106,11 @@ describe("switcher card ownership", () => {
     // A `/sellers/me` answer for a different seller than the card names: the card is dead, so it is
     // removed rather than stamped with that seller's owner and contact fields.
     recordSellerProfile(
-      { sellerId: "sel-food", ownerName: "hdhf owner", contactEmail: "hdhf@shop.in" } as SellerRecord,
+      {
+        sellerId: "sel-food",
+        ownerName: "hdhf owner",
+        contactEmail: "hdhf@shop.in",
+      } as unknown as SellerRecord,
       1,
     );
 

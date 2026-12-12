@@ -52,7 +52,7 @@ export class PortalError extends Error {
   readonly status: number;
   readonly requestId: string;
   /** What the server said its account state was, on a response that also carries a verdict. */
-  readonly slots?: SlotState;
+  readonly slots?: SlotState | undefined;
 
   constructor(message: string, code: string, status: number, requestId = "", slots?: SlotState) {
     super(message);

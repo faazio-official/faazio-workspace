@@ -3416,6 +3416,8 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
   const row = await remote.post<{
     id: string;
+    /** The seller that owns the new shop — the gateway sends it back on the created row. */
+    sellerId?: string;
     name: string;
     app: string;
     address?: string;
@@ -3470,6 +3472,7 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
   return {
     storeId: row.id,
     name: row.name,
+    sellerId: (row.sellerId ?? "").trim(),
     sector: row.app as Sector,
     ...(row.address ? { address: row.address } : {}),
     ...(row.phone ? { phone: row.phone } : {}),

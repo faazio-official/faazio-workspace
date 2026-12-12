@@ -36,23 +36,29 @@ const createProductCtx = { params: Promise.resolve({ path: ["seller", "products"
 /** Slot 0's cookies: the legacy unsuffixed names every pre-switcher session still uses. */
 const SLOT_0 = "faazio_active_slot=0; faazio_pat=access-0; faazio_prt=refresh-0";
 
-function request(url: string, cookie: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers);
-  headers.set("cookie", cookie);
-  return new NextRequest(url, { ...init, headers });
+function get(url: string, cookie: string) {
+  return new NextRequest(url, { headers: { cookie } });
+}
+
+function post(url: string, cookie: string, body: string) {
+  return new NextRequest(url, {
+    method: "POST",
+    headers: { cookie, "Content-Type": "application/json" },
+    body,
+  });
 }
 
 function call(cookie = SLOT_0) {
-  return GET(request("https://portal.test/api/gateway/seller-drafts", cookie), ctx);
+  return GET(get("https://portal.test/api/gateway/seller-drafts", cookie), ctx);
 }
 
 function postProduct() {
   return POST(
-    request("https://portal.test/api/gateway/seller/products", SLOT_0, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ storeId: "store-1", name: "Product" }),
-    }),
+    post(
+      "https://portal.test/api/gateway/seller/products",
+      SLOT_0,
+      JSON.stringify({ storeId: "store-1", name: "Product" }),
+    ),
     createProductCtx,
   );
 }
@@ -140,7 +146,7 @@ describe("gateway proxy", () => {
     // No `faazio_active_slot` cookie at all: running the call as slot 0 would read another seller's
     // data, so the proxy must refuse rather than fall back.
     const res = await GET(
-      request("https://portal.test/api/gateway/seller-drafts", "faazio_pat=access-0"),
+      get("https://portal.test/api/gateway/seller-drafts", "faazio_pat=access-0"),
       ctx,
     );
 
@@ -153,7 +159,7 @@ describe("gateway proxy", () => {
   it("names the cleared slot when the active slot's tokens are gone", async () => {
     // The pointer names slot 2, which holds no token (its refresh family died).
     const res = await GET(
-      request(
+      get(
         "https://portal.test/api/gateway/seller-drafts",
         "faazio_active_slot=2; faazio_pat.2=; faazio_prt.2=",
       ),
