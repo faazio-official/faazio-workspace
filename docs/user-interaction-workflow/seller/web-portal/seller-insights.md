@@ -9,7 +9,10 @@ from the customer app reporting each product page open.
 ## Steps
 
 1. `/admin/super/sellers` (`app/admin/super/sellers/page.client.tsx`) lists sellers from
-   `GET /sellers`; each row has a **View** link to `/admin/super/sellers/{sellerId}`.
+   `GET /sellers`; each row has a **View** link to `/admin/super/sellers/{sellerId}`. The roster is
+   read live by `useSellersBoard` on mount, on tab focus/visibility and on the toolbar **Refresh**
+   button; a failed read keeps the rows on screen and shows a retry banner instead of presenting them
+   as current.
 2. `/admin/super/sellers/[id]` (`page.client.tsx`) calls `fetchSellerLedger(id, days)` →
    `GET /admin/sellers/{id}/ledger?days=` (SUPER_ADMIN only). Window chips switch the rolling IST-day
    window: **Today** (1), **7 days** (7), **30 days** (30).

@@ -258,8 +258,9 @@ caller) and are event-purged on store live toggle and product edit/status change
   `sellers_phone_active_uniq` (on the trailing 10 digits, excluding `REJECTED`/`PENDING_DELETION`)
   enforces one live application per number. `POST /sellers` and `POST /public/sellers` additionally
   check `Repo.FindActiveByPhoneOrEmail` before inserting and answer
-  `409 application_already_exists` (`{status, businessName, maskedPhone}`) for a `PENDING_REVIEW`,
-  `ACTIVE` or `SUSPENDED` duplicate; a `REJECTED` row is still resubmitted in place. `GET /sellers/me`
+  `409 application_already_exists` (`{status, businessName, maskedPhone, matchedField}`) for a
+  `PENDING_REVIEW`, `ACTIVE` or `SUSPENDED` duplicate; `matchedField` is `phone`, `email` or `both`,
+  and `error.message` names the same field. A `REJECTED` row is still resubmitted in place. `GET /sellers/me`
   (and the `me` document-request routes) claim an unclaimed row whose normalised phone equals the
   token's verified phone — `Repo.ClaimByPhone`, guarded by `user_id IS NULL`, setting
   `otp_verified = true` and auditing `SELLER_CLAIM` — so the app shows the live status and any queued

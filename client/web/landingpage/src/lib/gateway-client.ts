@@ -8,13 +8,20 @@ export interface GatewayErrorBody {
   status?: string;
   businessName?: string;
   maskedPhone?: string;
+  /** The input a duplicate application collided on: "phone", "email" or "both". */
+  matchedField?: string;
 }
+
+/** Which submitted field the gateway says is already taken, or "" when it did not say. */
+export type MatchedField = "phone" | "email" | "both" | "";
 
 /** The application a merchant already holds, returned by a 409 application_already_exists. */
 export interface ExistingApplication {
   status: string;
   businessName: string;
   maskedPhone: string;
+  /** The field that collided, so the form points at the one input to change. */
+  matchedField: MatchedField;
 }
 
 export class GatewayError extends Error {
@@ -31,6 +38,11 @@ export class GatewayError extends Error {
   }
 }
 
+/** Keep only the three field names the gateway may answer with; anything else means "not said". */
+function readMatchedField(value: string | undefined): MatchedField {
+  return value === "phone" || value === "email" || value === "both" ? value : "";
+}
+
 async function readError(res: Response): Promise<GatewayError> {
   let body: GatewayErrorBody = {};
   try {
@@ -40,6 +52,11 @@ async function readError(res: Response): Promise<GatewayError> {
   }
   const code = body.code ?? body.error?.code ?? `http_${res.status}`;
   const message = body.message ?? body.error?.message ?? `Request failed (${res.status}).`;
+  const matchedField = readMatchedField(body.matchedField);
+  // Every refused public call is recorded with its status and the gateway's code, so a merchant report
+  // ("it just says no") can be matched to the gateway's own log line. The verdict only — never a body,
+  // which carries the applicant's contact details.
+  console.error("[sell-with-us]", { status: res.status, code, matchedField });
   // A duplicate submission is not a failure the merchant can retry away: the gateway answers with the
   // application they already hold so the form can say where to look instead of showing an error.
   const application =
@@ -48,6 +65,7 @@ async function readError(res: Response): Promise<GatewayError> {
           status: body.status ?? "",
           businessName: body.businessName,
           maskedPhone: body.maskedPhone ?? "",
+          matchedField,
         }
       : undefined;
   return new GatewayError(res.status, code, message, application);

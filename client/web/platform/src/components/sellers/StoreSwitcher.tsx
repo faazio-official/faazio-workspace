@@ -10,10 +10,12 @@ import { Check, ChevronsUpDown, LogOut, Plus } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { signOutAll } from "@/lib/api";
+import { usePortalStore } from "@/lib/api/store";
 import { useSession } from "@/lib/hooks/useSession";
 import {
   MAX_ACCOUNTS,
   activeAccountSlot,
+  healActiveAccountCard,
   readAccounts,
   switchAccount,
   type SavedAccount,
@@ -100,9 +102,20 @@ export function StoreSwitcher({
   const [open, setOpen] = useState(false);
   const [accounts, setAccounts] = useState<SavedAccount[]>([]);
 
-  // Re-read on open: another tab, or a profile read, may have written a card since the last open.
+  // Re-read on open, reconciling the active slot's card first: the live shop list and the session
+  // are the authority for its name and sector, so a card that another account's read stamped is
+  // overwritten (or dropped) before the rows are shown — never trusted as it sits in localStorage.
   useEffect(() => {
-    if (open) setAccounts(readAccounts());
+    if (!open) return;
+    const state = usePortalStore.getState();
+    healActiveAccountCard({
+      slot: activeAccountSlot(),
+      sellerId: state.session?.sellerId ?? "",
+      stores: state.sellerStores,
+      storesLoaded: state.sellerStoresLoaded,
+      activeStoreId: state.activeStoreId,
+    });
+    setAccounts(readAccounts());
   }, [open]);
 
   const activeSlot = activeAccountSlot();

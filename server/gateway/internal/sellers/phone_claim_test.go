@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/platform/testenv"
@@ -109,6 +110,7 @@ func TestPublicSellerDuplicatePhoneIsRejected(t *testing.T) {
 		Status       string `json:"status"`
 		BusinessName string `json:"businessName"`
 		MaskedPhone  string `json:"maskedPhone"`
+		MatchedField string `json:"matchedField"`
 		Error        struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -129,6 +131,14 @@ func TestPublicSellerDuplicatePhoneIsRejected(t *testing.T) {
 	if body.MaskedPhone != "+91 98****0300" {
 		t.Fatalf("maskedPhone = %q", body.MaskedPhone)
 	}
+	// Only the phone was reused: the answer must say so, or the landing page sends the merchant back
+	// to change the email address that is still free.
+	if body.MatchedField != "phone" {
+		t.Fatalf("matchedField = %q, want phone", body.MatchedField)
+	}
+	if !strings.Contains(body.Error.Message, "phone number") {
+		t.Fatalf("error.message = %q, want it to name the phone number", body.Error.Message)
+	}
 
 	var rows int
 	if err := pool.QueryRow(context.Background(), `
@@ -138,6 +148,58 @@ func TestPublicSellerDuplicatePhoneIsRejected(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Fatalf("applications for one phone = %d, want 1 (the guard must not insert a duplicate)", rows)
+	}
+}
+
+// TestPublicSellerDuplicateEmailNamesTheField covers the other half of the duplicate guard: a second
+// application that reuses the contact email with a different owner phone is the same merchant, and the
+// 409 has to name the email — the phone the answer carries is the existing row's, not the one entered.
+func TestPublicSellerDuplicateEmailNamesTheField(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := handlerRouter(t, pool)
+	const email = "dup-email@example.com"
+	cleanupMerchants(t, email)
+
+	first := do(t, h, http.MethodPost, "/public/sellers", publicBodyFor("9876500500", email, "Email Store A"), nil)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first submit status = %d body=%s", first.Code, first.Body.String())
+	}
+
+	second := do(t, h, http.MethodPost, "/public/sellers", publicBodyFor("9876500501", email, "Email Store B"), nil)
+	if second.Code != http.StatusConflict {
+		t.Fatalf("duplicate submit status = %d body=%s", second.Code, second.Body.String())
+	}
+	var body struct {
+		Code         string `json:"code"`
+		MaskedPhone  string `json:"maskedPhone"`
+		MatchedField string `json:"matchedField"`
+		Error        struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(second.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "application_already_exists" {
+		t.Fatalf("code = %q, want application_already_exists", body.Code)
+	}
+	if body.MatchedField != "email" {
+		t.Fatalf("matchedField = %q, want email", body.MatchedField)
+	}
+	if !strings.Contains(body.Error.Message, "email address") {
+		t.Fatalf("error.message = %q, want it to name the email address", body.Error.Message)
+	}
+	if body.MaskedPhone != "+91 98****0500" {
+		t.Fatalf("maskedPhone = %q, want the existing application's number", body.MaskedPhone)
+	}
+
+	var rows int
+	if err := pool.QueryRow(context.Background(), `
+		select count(*) from sellers.sellers where lower(contact_email) = lower($1)`, email).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("applications for one email = %d, want 1 (the guard must not insert a duplicate)", rows)
 	}
 }
 

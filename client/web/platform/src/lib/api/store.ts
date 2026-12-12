@@ -91,6 +91,12 @@ export interface PortalState {
    *  "still loading" instead of spinning a skeleton forever. */
   sellerStoresLoaded: boolean;
   /**
+   * Why the last `GET /seller/stores` failed, or null. A failed read is reported rather than
+   * swallowed: the console keeps the last known shops, but says they may be out of date and offers a
+   * retry instead of painting a confident header over stale data.
+   */
+  sellerStoresError: string | null;
+  /**
    * Monotonic sequence over this slice: every accepted read and every local write bumps it. A read
    * captures the value it starts with, and `setSellerStores` discards a response whose capture no
    * longer matches — so a `GET /seller/stores` that was in flight while the seller flipped a switch
@@ -112,6 +118,8 @@ export interface PortalState {
     startedAt: number,
     writesAtStart: Record<string, number>,
   ) => void;
+  /** Record (or clear) the reason the last shop read failed. */
+  setSellerStoresError: (message: string | null) => void;
   /** Apply a local write (or an optimistic flip) to one shop and invalidate reads in flight. */
   patchSellerStore: (storeId: string, patch: Partial<SellerStoreSummary>) => void;
 }
@@ -167,6 +175,7 @@ const emptySeed = {
   } as NotificationPreferences,
   sellerStores: [] as SellerStoreSummary[],
   sellerStoresLoaded: false,
+  sellerStoresError: null as string | null,
   sellerStoresSeq: 0,
   sellerStoreWrites: {} as Record<string, number>,
 };
@@ -200,9 +209,14 @@ export const usePortalStore = create<PortalState>()(
           return {
             sellerStores: merged,
             sellerStoresLoaded: true,
+            sellerStoresError: null,
             sellerStoresSeq: state.sellerStoresSeq + 1,
           };
         }),
+      setSellerStoresError: (message) =>
+        setState((state) =>
+          state.sellerStoresError === message ? state : { sellerStoresError: message },
+        ),
       patchSellerStore: (storeId, patch) =>
         setState((state) => ({
           sellerStores: state.sellerStores.map((st) => (st.storeId === storeId ? { ...st, ...patch } : st)),
@@ -229,6 +243,7 @@ export const usePortalStore = create<PortalState>()(
         const {
           set: _set,
           setActiveStoreId: _setActive,
+          setSellerStoresError: _setStoresError,
           sessionStatus: _status,
           hydrated: _hydrated,
           subUsers: _subUsers,
@@ -246,6 +261,8 @@ export const usePortalStore = create<PortalState>()(
           // first read lands, so it always starts empty.
           sellerStores: [],
           sellerStoresLoaded: false,
+          // A failed-read notice belongs to the session that saw it, never to the next load.
+          sellerStoresError: null,
           sellerStoresSeq: 0,
           sellerStoreWrites: {},
           subUsers: [],

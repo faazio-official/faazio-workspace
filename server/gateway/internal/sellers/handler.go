@@ -527,6 +527,19 @@ func validPublicPhone(value string) bool {
 	return len(digits) == 12 && strings.HasPrefix(digits, "91")
 }
 
+// duplicateApplicationMessage is the 409 copy for the field that actually collided, so the applicant is
+// never told to change a field that is still free (the guard matches phone or email in one query).
+func duplicateApplicationMessage(matchedField string) string {
+	switch matchedField {
+	case "email":
+		return "A seller application with this email address already exists."
+	case "both":
+		return "A seller application with this phone number and email already exists."
+	default:
+		return "A seller application with this phone number already exists."
+	}
+}
+
 // createPublic accepts the landing-page application with no user JWT and no OTP signature. It runs the
 // same field, identifier, compliance, rate-card and clickwrap gates, then persists with a NULL user_id
 // and source 'web'. The row is a normal PENDING_REVIEW application the Super Admin queue reviews.
@@ -910,19 +923,24 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 			return
 		}
 		if found && (public || existingApp.UserID != accountID) {
+			// Name the field that collided: the landing page can only send the applicant back to the
+			// right input when the answer says "phone" or "email", never "phone number or email".
+			message := duplicateApplicationMessage(existingApp.MatchedField)
 			h.log(r, "SELLER_APPLICATION_EXISTS", existingApp.SellerID, nil, map[string]string{
-				"status": existingApp.Status,
-				"source": req.Source,
+				"status":       existingApp.Status,
+				"source":       req.Source,
+				"matchedField": existingApp.MatchedField,
 			})
 			httpx.JSON(w, http.StatusConflict, map[string]any{
 				"error": map[string]string{
 					"code":    "application_already_exists",
-					"message": "a seller application for this phone number or email already exists",
+					"message": message,
 				},
 				"code":         "application_already_exists",
 				"status":       existingApp.Status,
 				"businessName": existingApp.BusinessName,
 				"maskedPhone":  maskPhone(existingApp.Phone),
+				"matchedField": existingApp.MatchedField,
 			})
 			return
 		}

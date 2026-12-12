@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { KeyRound } from "lucide-react";
+import { AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
@@ -38,12 +38,10 @@ import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import {
   cancelSellerDeletion,
-  fetchSellers,
   setSellerStatus,
   updateStoreCustomerVisibility,
 } from "@/lib/api";
-import { usePortalLoading, useSellers } from "@/lib/api/hooks";
-import { usePortalStore } from "@/lib/api/store";
+import { usePortalLoading, useSellers, useSellersBoard } from "@/lib/api/hooks";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
 
@@ -78,6 +76,10 @@ function SuperSellers() {
   // says so and the retry sheet issues one (optionally on an alternate email).
   const [retrying, setRetrying] = useState<SellerLoginProvisionTarget | null>(null);
   const sellers = useSellers({ status });
+  // The roster is a live server read, not the snapshot hydration left behind: it is fetched on
+  // mount, whenever this tab regains focus, and on Refresh — and a failed read says so with a retry
+  // instead of presenting stale rows as current.
+  const { loading: boardLoading, error: boardError, refresh: refreshSellers } = useSellersBoard();
   const needle = query.trim().toLowerCase();
   // Phone numbers reach the admin in every shape (+91 98765 43210, 098765-43210, bare digits), so a
   // digit-only comparison runs alongside the literal one.
@@ -155,15 +157,6 @@ function SuperSellers() {
     }
   };
 
-  /** A provisioning verdict landed on the seller account: re-read the list so the row shows it. */
-  const reloadSellers = () => {
-    void fetchSellers()
-      .then((rows) => usePortalStore.getState().set(() => ({ sellers: rows })))
-      .catch(() => {
-        /* keep the roster that is already on screen */
-      });
-  };
-
   const cancelRemoval = async (seller: SellerRecord) => {
     setCancelBusy(seller.sellerId);
     try {
@@ -207,7 +200,31 @@ function SuperSellers() {
             />
           ))}
           <ComponentHelp id="status-filter" label="About the status filter" />
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto"
+            disabled={boardLoading}
+            onClick={refreshSellers}
+          >
+            <RefreshCw aria-hidden className={boardLoading ? "size-3.5 animate-spin" : "size-3.5"} />
+            {boardLoading ? "Refreshing…" : "Refresh"}
+          </Button>
         </div>
+        {boardError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+          >
+            <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              Could not load the seller roster — the rows below may be out of date. {boardError}
+            </span>
+            <Button variant="outline" size="sm" disabled={boardLoading} onClick={refreshSellers}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
         <DataShell
           loading={loading}
           isEmpty={rows.length === 0}
@@ -219,7 +236,7 @@ function SuperSellers() {
                 <TableHead>Business</TableHead>
                 <TableHead>District</TableHead>
                 <TableHead>Vendors</TableHead>
-                <TableHead>Mart category</TableHead>
+                <TableHead>Category</TableHead>
                 <TableHead>Applied</TableHead>
                 <TableHead className="text-right">Rating</TableHead>
                 <TableHead>Status</TableHead>
@@ -438,7 +455,7 @@ function SuperSellers() {
         seller={retrying}
         open={Boolean(retrying)}
         onOpenChange={(next) => !next && setRetrying(null)}
-        onProvisioned={reloadSellers}
+        onProvisioned={refreshSellers}
       />
     </div>
   );

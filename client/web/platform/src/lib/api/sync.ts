@@ -4,7 +4,7 @@
 // When `NEXT_PUBLIC_GATEWAY_URL` is unset this is a no-op.
 import { remoteConfigured } from "@/lib/config";
 import { remote, toCamel } from "@/lib/api/http";
-import { recordActiveStore } from "@/lib/portal/accountSlots";
+import { activeAccountSlot, recordActiveStore } from "@/lib/portal/accountSlots";
 import {
   fetchNotificationPreferences,
   fetchSellerInventory,
@@ -278,8 +278,13 @@ export async function hydrateFromGateway(): Promise<boolean> {
   // Seller-console slices (/seller/pricing, /seller/inventory, prescriptions) require a seller scope;
   // the super console at /admin/super/* has none, so it never asks for them (see sellerScopeOf).
   const consoleScope = sellerScopeOf(role);
-  // Account settings (alert prefs + staff roster) are owner-only; a seller sub-user would get 403s.
+  // The account settings (alert prefs + staff roster) are owner-only; a seller sub-user would get 403s.
   const isSellerOwner = role === "SELLER" && !cur.session?.subRole;
+  // The account and the shop this pass reads for, captured before any request leaves: a response that
+  // lands after the seller added or switched account can never stamp the new account's switcher card —
+  // or the wrong shop — with the account that has just left.
+  const reqSlot = activeAccountSlot();
+  const reqStoreId = cur.activeStoreId;
 
   const [sellers, campaigns, coupons, caps, optins, slots, admins, logs, ledger, payouts, rx, blood, sdui, menus, tickets, rates, rewardLedger, orders, inventory, pricing, stores, prefs, subUsers] =
     await Promise.all([
@@ -400,9 +405,10 @@ export async function hydrateFromGateway(): Promise<boolean> {
                 }),
               );
               // Keep the active account's switcher card current (shop name + sector pill) right
-              // after a sign-in, before any console page has read /seller/stores itself.
-              const first = stores[0];
-              if (first) recordActiveStore({ name: first.name, sector: first.sector });
+              // after a sign-in, before any console page has read /seller/stores itself. The card
+              // names the shop the console is scoped to — never just the first shop the seller owns.
+              const shop = rows.find((r) => r.storeId === reqStoreId) ?? rows[0];
+              if (shop) recordActiveStore({ name: shop.name, sector: shop.sector }, reqSlot);
               return stores;
             })
           : Promise.resolve<StoreRecord[] | undefined>(undefined),

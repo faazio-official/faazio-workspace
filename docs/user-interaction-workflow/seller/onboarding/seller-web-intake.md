@@ -39,8 +39,11 @@
 4. **One merchant, one live application.** Before inserting, the gateway looks the merchant up by
    normalised phone and by contact email. If an application is already `PENDING_REVIEW`, `ACTIVE` or
    `SUSPENDED` the submit answers `409 application_already_exists` with
-   `{ status, businessName, maskedPhone }` and no row is written; the form replaces itself with a
-   status card naming the shop and the masked number and telling the owner to sign in to the app to
+   `{ status, businessName, maskedPhone, matchedField }` (`matchedField` = `phone` / `email` /
+   `both`) and no row is written; the form replaces itself with a status card naming the shop, the
+   masked number and the field that is already taken, with a **Use a different email** / **Use a
+   different phone number** button that returns to Step 1 with that input cleared and focused, and
+   telling the owner to sign in to the app to
    see status or upload anything Super Admin asked for. A `REJECTED` application for the same merchant
    is **not** blocked — the resubmission promotes that row back to `PENDING_REVIEW` in place with the
    newly uploaded KYC and shop media.
@@ -66,8 +69,10 @@
 - **Success:** "Application received" with the seller ID reference; the portal Sellers list shows
   the **Landing Page** source badge.
 - **Already applied:** `409 application_already_exists` renders "Application already submitted" —
-  the shop name, the status in words (under review / active / on hold) and the masked number to sign
-  in with — instead of a form or a bare `email_taken`.
+  the shop name, the status in words (under review / active / on hold), the masked number to sign in
+  with, and **which submitted field collided** (`matchedField`: phone / email / both), with a **Use a
+  different email** / **Use a different phone number** button that returns to Step 1 with that input
+  cleared and focused — instead of a form or a bare `email_taken`.
 - **Error:** field-level checks identify missing or malformed details; gateway failures and failed
   uploads are reported inline, with no fake success state.
 - **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.

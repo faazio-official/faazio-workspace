@@ -311,7 +311,33 @@ export function SellerRegistration() {
     }
   }
 
+  /**
+   * Back to Step 1 with the collided field cleared and focused. The gateway names the input that is
+   * already taken, so the merchant changes that one instead of guessing — and a resubmit of the same
+   * pair would only meet the same 409 again.
+   */
+  function changeCollidedField(field: "email" | "phone") {
+    setExistingApplication(null);
+    setSubmitError("");
+    setStep(1);
+    if (field === "email") {
+      setBusiness((current) => ({ ...current, contactEmail: "" }));
+    } else {
+      setBusiness((current) => ({ ...current, contactPhone: "" }));
+      // The shop number mirrors the owner number while the tick is on, so it is cleared with it.
+      setVendor((current) => (current.sameAsOwnerPhone ? { ...current, phone: "" } : current));
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // Step 1's inputs are mounted after this render: focus the one the fix belongs in.
+    window.setTimeout(() => {
+      document
+        .getElementById(field === "email" ? "sell-owner-email" : "sell-owner-phone")
+        ?.focus();
+    }, 0);
+  }
+
   if (existingApplication) {
+    const matched = existingApplication.matchedField;
     return (
       <div className="sell-done" role="status">
         <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
@@ -320,13 +346,38 @@ export function SellerRegistration() {
           Your application for <strong>{existingApplication.businessName}</strong> is already{" "}
           {applicationStatusLabel(existingApplication.status)}.
         </p>
-        <p>
-          Log into the Faazio app with <strong>{existingApplication.maskedPhone}</strong> to view
-          status or upload any requested documents.
-        </p>
+        {matched === "email" ? (
+          <p>
+            That application already uses{" "}
+            <strong>{business.contactEmail || "this email address"}</strong> as its contact email.
+            Sign in to the Faazio app with <strong>{existingApplication.maskedPhone}</strong> to view
+            status or upload any requested documents.
+          </p>
+        ) : matched === "both" ? (
+          <p>
+            That application already has both this phone number (
+            <strong>{existingApplication.maskedPhone}</strong>) and this email address on it. Sign in
+            to the Faazio app with that number to view status or upload any requested documents.
+          </p>
+        ) : (
+          <p>
+            That application is already registered with{" "}
+            <strong>{existingApplication.maskedPhone}</strong>. Sign in to the Faazio app with that
+            number to view status or upload any requested documents.
+          </p>
+        )}
         <p className="sell-done-ref">
           Every document Super Admin asks for from here appears in the app under Sell with us.
         </p>
+        <div className="field-retry-row">
+          <button
+            type="button"
+            className="field-retry"
+            onClick={() => changeCollidedField(matched === "email" ? "email" : "phone")}
+          >
+            {matched === "email" ? "Use a different email" : "Use a different phone number"}
+          </button>
+        </div>
       </div>
     );
   }

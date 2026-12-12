@@ -123,8 +123,19 @@ export function upsertAccount(patch: Partial<SavedAccount> & { slot: number }): 
           phone: "",
           sector: "",
         };
+  // A card whose `sellerId` is another seller's is not this account's card (an older build stamped
+  // it from a read that landed after a switch): its shop, owner and contact fields describe that
+  // other account, so they are dropped rather than merged into this seller's card.
+  const sameSeller =
+    patch.sellerId === undefined ||
+    patch.sellerId === "" ||
+    base.sellerId === "" ||
+    base.sellerId === patch.sellerId;
+  const carried: SavedAccount = sameSeller
+    ? base
+    : { ...base, shopName: "", ownerName: "", email: "", phone: "", sector: "" };
   const next: SavedAccount = {
-    ...base,
+    ...carried,
     ...(patch.accountId !== undefined ? { accountId: patch.accountId } : {}),
     ...(patch.sellerId !== undefined ? { sellerId: patch.sellerId } : {}),
     ...(patch.shopName !== undefined ? { shopName: patch.shopName } : {}),
@@ -225,29 +236,81 @@ export function recordSignedInAccount(input: {
   upsertAccountSlot(input);
 }
 
-/** `GET /sellers/me` resolved: fill the card's shop, owner, phone and contact email. */
-export function recordSellerProfile(me: SellerRecord): void {
-  const slot = activeAccountSlot() ?? 0;
+/**
+ * Fill the card's owner and contact fields from that slot's own `GET /sellers/me`.
+ *
+ * `targetSlot` is the slot the request was issued for, captured **before** the read left: the card a
+ * response may fill is that one — never whichever slot happens to be active when it lands. A write for a
+ * slot that is no longer active (the seller added or switched account meanwhile) is dropped, which is
+ * what stops one account's profile from being stamped onto another account's card.
+ */
+export function recordSellerProfile(me: SellerRecord, targetSlot: number | null): void {
+  if (targetSlot === null || targetSlot !== activeAccountSlot()) return;
   upsertAccount({
-    slot,
+    slot: targetSlot,
     ...(me.sellerId ? { sellerId: me.sellerId } : {}),
-    ...(me.shopName ? { shopName: me.shopName } : {}),
-    ...(me.ownerName ? { ownerName: me.ownerName } : {}),
-    ...(me.contactPhone ? { phone: me.contactPhone } : {}),
-    ...(me.contactEmail ? { email: me.contactEmail } : {}),
+    // `/sellers/me` is the authority for these three: a field it no longer reports is cleared
+    // instead of leaving the previous account's value on the card.
+    ownerName: me.ownerName ?? "",
+    phone: me.contactPhone ?? "",
+    email: me.contactEmail ?? "",
   });
 }
 
 /** `GET /seller/stores` resolved: fill the card's sector and, when the seller row had no name, the
- *  active shop's name. */
-export function recordActiveStore(store: { name?: string | undefined; sector?: Sector } | null): void {
-  if (!store) return;
-  const slot = activeAccountSlot() ?? 0;
+ *  active shop's name. `targetSlot` is the slot the read was issued for (see recordSellerProfile). */
+export function recordActiveStore(
+  store: { name?: string | undefined; sector?: Sector } | null,
+  targetSlot: number | null,
+): void {
+  if (!store || targetSlot === null || targetSlot !== activeAccountSlot()) return;
   upsertAccount({
-    slot,
+    slot: targetSlot,
     ...(store.sector ? { sector: store.sector } : {}),
     ...(store.name ? { shopName: store.name } : {}),
   });
+}
+
+/** What the live reads say about the slot that is signed in right now. */
+export interface AccountCardFacts {
+  /** The slot the rows were read for, captured before the requests left. */
+  slot: number | null;
+  /** The seller the slot's own session belongs to (empty when the gateway does not say). */
+  sellerId: string;
+  /** Every shop that slot owns, as `GET /seller/stores` answered. */
+  stores: readonly { storeId: string; name: string; sector: Sector }[];
+  /** True once the live shop read has answered — including with no shop at all. */
+  storesLoaded: boolean;
+  /** The shop the console is scoped to, so the card names the shop actually showing. */
+  activeStoreId: string | null;
+}
+
+/**
+ * Overwrite the active slot's card from the live shop list, on boot, after a switch, and when the
+ * switcher opens.
+ *
+ * The card is display metadata that several reads may have written at the wrong moment, so it is
+ * reconciled rather than patched: `shopName`/`sector` are set to what the gateway reports now (an
+ * empty list when the read succeeded but the seller has no shop), and a card naming a different
+ * seller than the live session is dropped — an account card must never show a shop that account does
+ * not own.
+ */
+export function healActiveAccountCard(facts: AccountCardFacts): void {
+  const { slot, sellerId, stores, storesLoaded, activeStoreId } = facts;
+  if (slot === null || slot !== activeAccountSlot()) return;
+  const card = readAccounts().find((a) => a.slot === slot);
+  if (!card) return;
+  if (card.sellerId && sellerId && card.sellerId !== sellerId) {
+    removeAccount(slot);
+    return;
+  }
+  const shop = stores.find((s) => s.storeId === activeStoreId) ?? stores[0];
+  if (shop) {
+    upsertAccount({ slot, shopName: shop.name, sector: shop.sector });
+    return;
+  }
+  // A read that succeeded but listed no shop is the truth too: the card drops the shop it named.
+  if (storesLoaded) upsertAccount({ slot, shopName: "", sector: "" });
 }
 
 export interface SwitchResult {

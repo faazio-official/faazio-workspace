@@ -11,7 +11,12 @@ import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import * as api from "@/lib/api";
 import { mapSellerProductRow, applyLiveSellerOrders } from "@/lib/api/sync";
-import { recordActiveStore, recordSellerProfile } from "@/lib/portal/accountSlots";
+import {
+  activeAccountSlot,
+  healActiveAccountCard,
+  recordSellerProfile,
+} from "@/lib/portal/accountSlots";
+
 import type {
   BankAccount,
   CustomerRecord,
@@ -253,6 +258,71 @@ export function useSellers(
   return useMemo(() => api.listSellers(filter), [sellers, key]);
 }
 
+/** How often a focus/visibility change may re-read the roster (a tab switch is not a new read). */
+const SELLERS_BOARD_FOCUS_MS = 5_000;
+
+export interface SellersBoardState {
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+}
+
+/**
+ * The live superadmin seller roster (`GET /sellers`).
+ *
+ * The roster is a server read, not a snapshot taken at sign-in: it is fetched on mount, whenever the
+ * tab regains focus/visibility, and on an explicit `refresh` (the board's Refresh button, and the
+ * re-read after a provisioning verdict). A failure is *reported* — the board keeps the rows it has,
+ * says they may be out of date and offers a retry — instead of presenting a stale roster as current.
+ * The rows land in the shared `sellers` slice, so `useSellers` keeps rendering them and an injected
+ * `refresh` is the only way a read starts.
+ */
+export function useSellersBoard(): SellersBoardState {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const lastRun = useRef(0);
+  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    if (!remoteConfigured()) return;
+    let cancelled = false;
+    const load = () => {
+      lastRun.current = Date.now();
+      setLoading(true);
+      api
+        .fetchSellers()
+        .then((rows) => {
+          if (cancelled) return;
+          usePortalStore.getState().set(() => ({ sellers: rows }));
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setError(err instanceof Error ? err.message : "Could not load the seller roster");
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRun.current < SELLERS_BOARD_FOCUS_MS) return;
+      load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [version]);
+
+  return { loading, error, refresh };
+}
+
 export function useStores(filter: { sellerId?: string | undefined; stateCode?: string | undefined } = {}) {
   const stores = usePortalStore((s) => s.stores);
   const key = JSON.stringify(filter);
@@ -275,6 +345,7 @@ export function useSellerStores(): {
 } {
   const stores = usePortalStore((s) => s.sellerStores);
   const loaded = usePortalStore((s) => s.sellerStoresLoaded);
+  const error = usePortalStore((s) => s.sellerStoresError);
   const [version, setVersion] = useState(0);
   const dataVersion = usePortalDataVersion();
   const reload = useCallback(() => setVersion((v) => v + 1), []);
@@ -289,7 +360,8 @@ export function useSellerStores(): {
     readSellerStores();
   }, [version, dataVersion]);
 
-  return { stores, loading: remoteConfigured() && !loaded, reload };
+  // A failed read ends the skeleton and shows the retry notice instead of spinning forever.
+  return { stores, loading: remoteConfigured() && !loaded && error === null, reload };
 }
 
 /** How often the console re-reads the shop list while it is on screen. */
@@ -304,7 +376,8 @@ let sellerStoresFocusBound = false;
  * write epochs first, so the response is dropped when a local write (an optimistic pause, another
  * tab) moved the state while the request was in the air — that race is exactly what made a flipped
  * switch snap back, including the window between the flip and the write landing.
- * A failed read keeps the last good list: a blip must not blank the console.
+ * A failed read keeps the last good list but records why in `sellerStoresError`: the console says the
+ * shops may be out of date and offers a retry instead of silently showing stale rows.
  */
 export function readSellerStores(): void {
   if (!remoteConfigured()) return;
@@ -314,8 +387,10 @@ export function readSellerStores(): void {
     .then((rows) =>
       usePortalStore.getState().setSellerStores(rows, sellerStoresSeq, sellerStoreWrites),
     )
-    .catch(() => {
-      /* keep the last known shops; the next poll retries */
+    .catch((err: unknown) => {
+      usePortalStore
+        .getState()
+        .setSellerStoresError(err instanceof Error ? err.message : "Could not load your shops");
     });
 }
 
@@ -468,14 +543,17 @@ export function useSellerMe(): { me: SellerRecord | null; loading: boolean } {
       return;
     }
     let cancelled = false;
+    // The slot this profile may fill is the one the request runs as, captured before it leaves: a
+    // response that lands after the seller added or switched account fills nothing.
+    const reqSlot = activeAccountSlot();
     setLoading(true);
     api
       .fetchSellerMe()
       .then((row) => {
         if (!cancelled) setMe(row);
-        // The account switcher's card: shop, owner, phone and contact email, so a saved account is
+        // The account switcher's card: owner, phone and contact email, so a saved account is
         // recognisable before it is the active one (never a token — display metadata only).
-        if (!cancelled && row) recordSellerProfile(row);
+        if (!cancelled && row) recordSellerProfile(row, reqSlot);
       })
       .catch(() => {
         if (!cancelled) setMe(null);
@@ -1125,6 +1203,8 @@ export function useActiveStore(): {
 } {
   const { stores, loading } = useSellerStores();
   const activeStoreId = usePortalStore((s) => s.activeStoreId);
+  const storesLoaded = usePortalStore((s) => s.sellerStoresLoaded);
+  const sellerId = usePortalStore((s) => s.session?.sellerId ?? "");
   const storeScopeVersion = usePortalStore((s) => s.storeScopeVersion);
   const setActiveStoreId = usePortalStore((s) => s.setActiveStoreId);
   useEffect(() => {
@@ -1139,9 +1219,18 @@ export function useActiveStore(): {
   const activeStore =
     stores.find((s) => s.storeId === activeStoreId) ?? (stores.length > 0 ? stores[0]! : null);
   useEffect(() => {
-    // Keep the active account's card current (shop name + sector pill) for the switcher.
-    if (activeStore) recordActiveStore({ name: activeStore.name, sector: activeStore.sector });
-  }, [activeStore]);
+    // Boot, switch, or a landed shop list: the card is overwritten from what the gateway reports for
+    // the slot signed in now (shop name + sector pill), so a card that another account's read
+    // stamped can never survive a console load.
+    if (!storesLoaded && stores.length === 0) return;
+    healActiveAccountCard({
+      slot: activeAccountSlot(),
+      sellerId,
+      stores,
+      storesLoaded,
+      activeStoreId: activeStore?.storeId ?? null,
+    });
+  }, [activeStore, stores, storesLoaded, sellerId]);
   return { stores, loading, activeStore, storeScopeVersion, setActiveStoreId };
 }
 

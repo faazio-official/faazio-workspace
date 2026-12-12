@@ -19,9 +19,11 @@ import {
   useActiveStore,
   useLiveSellerOrders,
   useSellerMe,
+  useSellerStores,
   useStoreSwitching,
   useUnreadNotifications,
 } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
 import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
@@ -313,6 +315,34 @@ function SellerStatusBanner() {
 }
 
 /**
+ * A failed shop read, said plainly: the console keeps the last known shops but they may be out of
+ * date, so the header's shop name is not presented as current — a retry re-reads `/seller/stores`.
+ */
+function SellerStoresRetryNotice() {
+  const error = usePortalStore((s) => s.sellerStoresError);
+  const { reload } = useSellerStores();
+  if (!error) return null;
+  return (
+    <div
+      role="alert"
+      className="mx-4 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] leading-relaxed text-destructive"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="font-bold">Your shops could not be loaded.</span> What you see may be out of
+        date. {error}
+      </span>
+      <button
+        type="button"
+        onClick={reload}
+        className="min-h-8 rounded-md border border-destructive/50 px-2.5 text-[12px] font-semibold text-destructive"
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
+/**
  * The seller console chrome: RoleGate + push bridge + Figtree + desktop sidebar (≥ md) + a mobile
  * frame with a floating tab bar. Replaces the old width-1440 SellerShell for every /seller route.
  */
@@ -346,6 +376,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
               </div>
             ) : null}
             <SellerStatusBanner />
+            <SellerStoresRetryNotice />
             {scopeSwitching ? (
               <div className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 animate-fade bg-info/70" />
             ) : null}

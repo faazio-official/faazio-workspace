@@ -201,9 +201,13 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
     this is the database-level backstop (a race between two submits).
   - `409 application_already_exists` — the same merchant already holds a `PENDING_REVIEW`, `ACTIVE` or
     `SUSPENDED` application, matched on the normalised owner phone (trailing 10 digits) or the contact
-    email (`0197`). The body carries `{ status, businessName, maskedPhone }` and no row is written; the
-    screen replaces the form with the "Application already submitted" card that names the shop and the
-    number to sign in with. A `REJECTED` row is promoted back to `PENDING_REVIEW` instead.
+    email (`0197`). The body carries `{ status, businessName, maskedPhone, matchedField }` and no row is
+    written; `matchedField` (`phone` / `email` / `both`) says which input collided, and
+    `error.message` names it too. The screen replaces the form with the "Application already submitted"
+    card that names the shop and the number to sign in with — and, when the collision is the email, the
+    email address — plus a **Use a different email** / **Use a different phone number** button that
+    returns to Step 1 with that field cleared and focused. A `REJECTED` row is promoted back to
+    `PENDING_REVIEW` instead.
   - `409 compliance_failed` — an admin tried to activate an application whose format/checksum
     compliance status is `FAILED`.
   - `50x media_unavailable` — the AVIF converter or the media registry/storage is temporarily busy

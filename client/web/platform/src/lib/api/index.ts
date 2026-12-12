@@ -203,8 +203,8 @@ export async function signIn(
   // first — `clearAccounts` also drops the active-slot pointer, which the new card writes back below.
   if (!alreadyLoggedIn && !opts.addAccount && opts.slot === undefined) clearAccounts();
   // The account that just signed in is the active one *before* anything reads or writes a card:
-  // `recordSellerProfile`/`recordActiveStore` key their write on `activeAccountSlot()`, so a slot left
-  // over from the previous account would stamp the new seller's shop onto that account's card.
+  // `recordSellerProfile`/`recordActiveStore` only fill the slot the read was issued for, so the
+  // newest account's shop can never be stamped onto the card a previous sign-in left behind.
   // One card per seller: a sign-in for an account already on file replaces that card (and removes any
   // duplicate an older build left behind), so the switcher can never show it twice.
   recordSignedInAccount({
@@ -220,10 +220,18 @@ export async function signIn(
     session: user,
     sessionStatus: "signed-in",
     activeStoreId: null,
+    // Every hydrated row belongs to the account that just left, so the roster and catalog slices are
+    // cleared here: no console page may paint another seller's (or admin's) rows from a persisted
+    // copy before the new account's own hydration lands.
+    sellers: [],
+    stores: [],
+    products: [],
+    orders: [],
     sellerStores: [],
     sellerStoresLoaded: false,
-    // A bump, never a reset: `setSellerStores` drops a response whose captured seq no longer matches,
-    // so a read issued before this sign-in can never repaint the previous account's shops.
+    sellerStoresError: null,
+    // A bump, never a reset: `setSellerStores` drops a response whose captured seq no longer
+    // matches, so a read issued before this sign-in can never repaint the previous account's shops.
     sellerStoresSeq: s.sellerStoresSeq + 1,
     sellerStoreWrites: {},
   }));

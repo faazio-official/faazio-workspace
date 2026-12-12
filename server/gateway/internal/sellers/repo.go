@@ -744,6 +744,24 @@ type ExistingApplication struct {
 	BusinessName string
 	Phone        string
 	Status       string
+	// MatchedField names the submitted identifier this row matched: "phone", "email" or "both". The
+	// guard matches either column in one query, so only these booleans know which one collided — and
+	// the 409 says it, so the applicant changes the field that is actually taken.
+	MatchedField string
+}
+
+// matchedFieldName turns the duplicate guard's two match booleans into the field name the 409 carries.
+func matchedFieldName(phoneMatch, emailMatch bool) string {
+	switch {
+	case phoneMatch && emailMatch:
+		return "both"
+	case emailMatch:
+		return "email"
+	case phoneMatch:
+		return "phone"
+	default:
+		return ""
+	}
 }
 
 // FindActiveByPhoneOrEmail returns the merchant's live application (PENDING_REVIEW, ACTIVE or
@@ -761,23 +779,28 @@ func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string
 		return ExistingApplication{}, false, nil
 	}
 	var out ExistingApplication
+	var phoneMatch, emailMatch bool
 	err := r.pool.QueryRow(ctx, `
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
-		                  order by st.created_at limit 1), owner_name)
+		                  order by st.created_at limit 1), owner_name),
+		       ($1 <> '' and right(coalesce(phone,''), 10) = $1),
+		       ($2 <> '' and lower(contact_email) = $2)
 		  from sellers.sellers s
 		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
 		   and (($1 <> '' and right(coalesce(phone,''), 10) = $1)
 		     or ($2 <> '' and lower(contact_email) = $2))
 		 order by updated_at desc nulls last
 		 limit 1`, key, mail).
-		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status, &out.BusinessName)
+		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
+			&out.BusinessName, &phoneMatch, &emailMatch)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExistingApplication{}, false, nil
 		}
 		return ExistingApplication{}, false, err
 	}
+	out.MatchedField = matchedFieldName(phoneMatch, emailMatch)
 	return out, true, nil
 }
 
