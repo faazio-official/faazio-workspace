@@ -62,7 +62,7 @@ export function AccountSecurity({ embedded = false }: { embedded?: boolean }) {
     }
     try {
       if (!session?.email) throw new Error("No session email");
-      const user = await signIn(session.email, newPassword);
+      const { user } = await signIn(session.email, newPassword);
       await hydrateFromGateway();
       toast.success("Password changed — signed in with your new password.");
       router.push(homeFor(user.role));

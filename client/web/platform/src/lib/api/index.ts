@@ -23,6 +23,7 @@ import {
   recordSignedInAccount,
   removeAccount,
   setActiveSlot,
+  upsertAccountSlot,
 } from "@/lib/portal/accountSlots";
 import type {
   AddonRecord,
@@ -166,31 +167,51 @@ function audit(input: {
 
 /* ---------------------------------- auth --------------------------------- */
 
+/** What a sign-in returns: the user, the account slot it lives in, and whether it joined one. */
+export interface SignInResult {
+  user: AuthUser;
+  /** The saved-account slot (0..4) this session lives in. */
+  slot: number;
+  /**
+   * That seller was already signed in, so the login route replaced their own slot's tokens instead of
+   * opening a second session. The caller says so and lands on /seller — never a second card.
+   */
+  alreadyLoggedIn: boolean;
+}
+
 /**
  * Signs in against the gateway-native portal credentials (any role). `remember` mirrors the
  * GCP-style "Stay signed in" checkbox (default on). `opts` places the session among the saved
- * accounts: `addAccount` takes the next free slot, `slot` re-authenticates that saved account, and
- * neither means a clean slot-0 sign-in. On success the proactive keep-alive timer arms at ~80% of the
- * access token's life so the { 401 → silent refresh } path is rare.
+ * accounts: `addAccount` takes the account's own slot when it is already signed in (else the next
+ * free one), `slot` re-authenticates that saved account, and neither means a clean slot-0 sign-in.
+ * On success the proactive keep-alive timer arms at ~80% of the access token's life so the
+ * { 401 → silent refresh } path is rare.
  */
 export async function signIn(
   email: string,
   password: string,
   remember = true,
   opts: LoginOptions = {},
-): Promise<AuthUser> {
-  const { user, expiresIn, slot } = await loginPortal(email, password, remember, opts);
+): Promise<SignInResult> {
+  const { user, expiresIn, slot, alreadyLoggedIn } = await loginPortal(
+    email,
+    password,
+    remember,
+    opts,
+  );
   state().set(() => ({ session: user, sessionStatus: "signed-in" }));
   // A plain sign-in is a clean session: the gateway cleared every other slot, so drop their cards.
-  if (!opts.addAccount && opts.slot === undefined) clearAccounts();
-  recordSignedInAccount({
+  if (!alreadyLoggedIn && !opts.addAccount && opts.slot === undefined) clearAccounts();
+  // One card per seller: a sign-in for an account already on file replaces that card (and removes
+  // any duplicate an older build left behind), so the switcher can never show it twice.
+  upsertAccountSlot({
     slot,
     accountId: user.accountId,
     sellerId: user.sellerId ?? "",
     email: user.email,
   });
   armProactiveRefresh(Math.round(expiresIn * 1000 * 0.8));
-  return user;
+  return { user, slot, alreadyLoggedIn };
 }
 
 export interface SessionRestore {
@@ -2973,151 +2994,149 @@ export interface SellerStoreSummary {
 }
 
 /**
+ * One store row as the gateway sends it: `GET /seller/stores`, and the row
+ * `PUT /seller/stores/{id}/availability` writes back. The snake_case twins are declared too, so a
+ * row that arrives in either spelling maps to the same `SellerStoreSummary`.
+ */
+interface RawSellerStore {
+  id?: string;
+  name?: string;
+  nameTa?: string;
+  descTa?: string;
+  app?: string;
+  address?: string;
+  phone?: string;
+  hours?: string;
+  deliveryTime?: string;
+  instantDelivery?: boolean;
+  acceptsScheduledOrders?: boolean;
+  scheduleLeadTimeMinutes?: number;
+  scheduleSlots?: string[];
+  isVeg?: boolean;
+  isLive?: boolean;
+  platformFeePct?: number;
+  sellerCategoryId?: string;
+  sellerCategoryName?: string;
+  sellerSubCategoryId?: string;
+  sellerSubCategoryName?: string;
+  approvalStatus?: SellerStatus;
+  fssaiNumber?: string;
+  fssaiCertKey?: string;
+  fssaiCertAssetId?: string;
+  drugLicenseNumber?: string;
+  drugLicenseCertKey?: string;
+  drugLicenseCertAssetId?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  openTime?: string;
+  closeTime?: string;
+  isOpen?: boolean;
+  manualClosed?: boolean;
+  manualCloseReason?: string;
+  rushUntil?: string;
+  // snake_case twins (an older gateway build, or a DB row passed straight through).
+  is_open?: boolean;
+  is_live?: boolean;
+  is_veg?: boolean;
+  open_time?: string;
+  close_time?: string;
+  manual_closed?: boolean;
+  manual_close_reason?: string;
+  rush_until?: string;
+}
+
+/** A string field, camelCase first: the snake_case twin only when the camelCase one is absent. */
+function rowText(camel?: string, snake?: string): string {
+  return (camel ?? snake ?? "").trim();
+}
+
+/** A boolean field, camelCase first: absent in both spellings reads as `false`. */
+function rowFlag(camel?: boolean, snake?: boolean): boolean {
+  return camel ?? snake ?? false;
+}
+
+/**
+ * The ONE mapping of a store row. Both the list read and the availability write go through it, so a
+ * pause the seller just wrote and the pause a later read reports can never be read differently — which
+ * is what let a flipped `manualClosed` look like it came back on its own.
+ */
+function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
+  const manualClosed = rowFlag(raw.manualClosed, raw.manual_closed);
+  const manualCloseReason = rowText(raw.manualCloseReason, raw.manual_close_reason);
+  const rushUntil = rowText(raw.rushUntil, raw.rush_until);
+  const openTime = rowText(raw.openTime, raw.open_time);
+  const closeTime = rowText(raw.closeTime, raw.close_time);
+  return {
+    storeId: raw.id ?? "",
+    name: raw.name ?? "",
+    ...(raw.nameTa ? { nameTa: raw.nameTa } : {}),
+    ...(raw.descTa ? { descTa: raw.descTa } : {}),
+    sector: raw.app as Sector,
+    ...(raw.address ? { address: raw.address } : {}),
+    ...(raw.phone ? { phone: raw.phone } : {}),
+    ...(raw.hours ? { hours: raw.hours } : {}),
+    ...(raw.deliveryTime ? { deliveryTime: raw.deliveryTime } : {}),
+    instantDelivery: raw.instantDelivery ?? true,
+    acceptsScheduledOrders: raw.acceptsScheduledOrders ?? false,
+    scheduleLeadTimeMinutes: raw.scheduleLeadTimeMinutes ?? 60,
+    scheduleSlots: raw.scheduleSlots ?? [],
+    isVeg: rowFlag(raw.isVeg, raw.is_veg),
+    isLive: rowFlag(raw.isLive, raw.is_live),
+    platformFeePct: raw.platformFeePct ?? 0,
+    ...(raw.sellerCategoryId ? { sellerCategoryId: raw.sellerCategoryId } : {}),
+    ...(raw.sellerCategoryName ? { sellerCategoryName: raw.sellerCategoryName } : {}),
+    ...(raw.sellerSubCategoryId ? { sellerSubCategoryId: raw.sellerSubCategoryId } : {}),
+    ...(raw.sellerSubCategoryName ? { sellerSubCategoryName: raw.sellerSubCategoryName } : {}),
+    ...(raw.approvalStatus ? { approvalStatus: raw.approvalStatus } : {}),
+    ...(raw.fssaiNumber ? { fssaiNumber: raw.fssaiNumber } : {}),
+    ...(raw.fssaiCertKey ? { fssaiCertKey: raw.fssaiCertKey } : {}),
+    ...(raw.fssaiCertAssetId ? { fssaiCertAssetId: raw.fssaiCertAssetId } : {}),
+    ...(raw.drugLicenseNumber ? { drugLicenseNumber: raw.drugLicenseNumber } : {}),
+    ...(raw.drugLicenseCertKey ? { drugLicenseCertKey: raw.drugLicenseCertKey } : {}),
+    ...(raw.drugLicenseCertAssetId ? { drugLicenseCertAssetId: raw.drugLicenseCertAssetId } : {}),
+    ...(typeof raw.latitude === "number" ? { latitude: raw.latitude } : {}),
+    ...(typeof raw.longitude === "number" ? { longitude: raw.longitude } : {}),
+    openTime: openTime || "09:00",
+    closeTime: closeTime || "21:00",
+    isOpen: (raw.isOpen ?? raw.is_open) !== false,
+    manualClosed,
+    ...(manualCloseReason ? { manualCloseReason } : {}),
+    ...(rushUntil ? { rushUntil } : {}),
+  };
+}
+
+/**
  * The caller's real store rows. Used by the create-listing flow because the gateway only accepts a
  * store the logged-in seller owns; the local seed directory can diverge from production ids. Also the
  * data source for the seller console vendor switcher.
  */
 export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<
-    {
-      id: string;
-      name: string;
-      nameTa?: string;
-      descTa?: string;
-      app: string;
-      address?: string;
-      phone?: string;
-      hours?: string;
-      deliveryTime?: string;
-      instantDelivery?: boolean;
-      acceptsScheduledOrders?: boolean;
-      scheduleLeadTimeMinutes?: number;
-      scheduleSlots?: string[];
-      isVeg?: boolean;
-      isLive?: boolean;
-      platformFeePct?: number;
-      sellerCategoryId?: string;
-      sellerCategoryName?: string;
-      sellerSubCategoryId?: string;
-      sellerSubCategoryName?: string;
-      approvalStatus?: SellerStatus;
-      fssaiNumber?: string;
-      fssaiCertKey?: string;
-      fssaiCertAssetId?: string;
-      drugLicenseNumber?: string;
-      drugLicenseCertKey?: string;
-      drugLicenseCertAssetId?: string;
-      latitude?: number | null;
-      longitude?: number | null;
-      openTime?: string;
-      closeTime?: string;
-      isOpen?: boolean;
-      manualClosed?: boolean;
-      manualCloseReason?: string;
-      rushUntil?: string;
-    }[]
-  >("/seller/stores");
-  return rows.map((row) => ({
-    storeId: row.id,
-    name: row.name,
-    ...(row.nameTa ? { nameTa: row.nameTa } : {}),
-    ...(row.descTa ? { descTa: row.descTa } : {}),
-    sector: row.app as Sector,
-    ...(row.address ? { address: row.address } : {}),
-    ...(row.phone ? { phone: row.phone } : {}),
-    ...(row.hours ? { hours: row.hours } : {}),
-    ...(row.deliveryTime ? { deliveryTime: row.deliveryTime } : {}),
-    instantDelivery: row.instantDelivery ?? true,
-    acceptsScheduledOrders: row.acceptsScheduledOrders ?? false,
-    scheduleLeadTimeMinutes: row.scheduleLeadTimeMinutes ?? 60,
-    scheduleSlots: row.scheduleSlots ?? [],
-    isVeg: row.isVeg === true,
-    isLive: row.isLive === true,
-    platformFeePct: row.platformFeePct ?? 0,
-    ...(row.sellerCategoryId ? { sellerCategoryId: row.sellerCategoryId } : {}),
-    ...(row.sellerCategoryName ? { sellerCategoryName: row.sellerCategoryName } : {}),
-    ...(row.sellerSubCategoryId ? { sellerSubCategoryId: row.sellerSubCategoryId } : {}),
-    ...(row.sellerSubCategoryName ? { sellerSubCategoryName: row.sellerSubCategoryName } : {}),
-    ...(row.approvalStatus ? { approvalStatus: row.approvalStatus } : {}),
-    ...(row.fssaiNumber ? { fssaiNumber: row.fssaiNumber } : {}),
-    ...(row.fssaiCertKey ? { fssaiCertKey: row.fssaiCertKey } : {}),
-    ...(row.fssaiCertAssetId ? { fssaiCertAssetId: row.fssaiCertAssetId } : {}),
-    ...(row.drugLicenseNumber ? { drugLicenseNumber: row.drugLicenseNumber } : {}),
-    ...(row.drugLicenseCertKey ? { drugLicenseCertKey: row.drugLicenseCertKey } : {}),
-    ...(row.drugLicenseCertAssetId ? { drugLicenseCertAssetId: row.drugLicenseCertAssetId } : {}),
-    ...(typeof row.latitude === "number" ? { latitude: row.latitude } : {}),
-    ...(typeof row.longitude === "number" ? { longitude: row.longitude } : {}),
-    openTime: row.openTime ?? "09:00",
-    closeTime: row.closeTime ?? "21:00",
-    isOpen: row.isOpen !== false,
-    manualClosed: row.manualClosed === true,
-    ...(row.manualCloseReason ? { manualCloseReason: row.manualCloseReason } : {}),
-    ...(row.rushUntil ? { rushUntil: row.rushUntil } : {}),
-  }));
+  const rows = await remote.get<RawSellerStore[]>("/seller/stores");
+  return rows.map(mapSellerStoreRow);
 }
 
 /**
  * Seller open/close + rush hour (0199). Awaitable: the UI flips only after the gateway has written
  * the row, and checkout/directory read the same columns. rushMinutes: 0 clears the rush window, a
  * positive number starts it, and omitting it leaves the window untouched.
+ *
+ * The written row is mapped by the SAME `mapSellerStoreRow` as `fetchSellerStores`, so a caller can
+ * hand this object straight to `patchSellerStore` and know it means what the next read will mean.
  */
 export async function setStoreAvailability(
   storeId: string,
   input: { manualClosed: boolean; reason?: string; rushMinutes?: number },
 ): Promise<SellerStoreSummary> {
-  const row = await remote.put<{
-    id: string;
-    name: string;
-    app: string;
-    nameTa?: string;
-    descTa?: string;
-    address?: string;
-    phone?: string;
-    hours?: string;
-    deliveryTime?: string;
-    instantDelivery?: boolean;
-    acceptsScheduledOrders?: boolean;
-    scheduleLeadTimeMinutes?: number;
-    scheduleSlots?: string[];
-    isVeg?: boolean;
-    isLive?: boolean;
-    platformFeePct?: number;
-    openTime?: string;
-    closeTime?: string;
-    isOpen?: boolean;
-    manualClosed?: boolean;
-    manualCloseReason?: string;
-    rushUntil?: string;
-  }>(`/seller/stores/${encodeURIComponent(storeId)}/availability`, {
-    manualClosed: input.manualClosed,
-    reason: input.reason ?? "",
-    ...(input.rushMinutes !== undefined ? { rushMinutes: input.rushMinutes } : {}),
-  });
-  return {
-    storeId: row.id,
-    name: row.name,
-    sector: row.app as Sector,
-    ...(row.nameTa ? { nameTa: row.nameTa } : {}),
-    ...(row.descTa ? { descTa: row.descTa } : {}),
-    ...(row.address ? { address: row.address } : {}),
-    ...(row.phone ? { phone: row.phone } : {}),
-    ...(row.hours ? { hours: row.hours } : {}),
-    ...(row.deliveryTime ? { deliveryTime: row.deliveryTime } : {}),
-    instantDelivery: row.instantDelivery ?? true,
-    acceptsScheduledOrders: row.acceptsScheduledOrders ?? false,
-    scheduleLeadTimeMinutes: row.scheduleLeadTimeMinutes ?? 60,
-    scheduleSlots: row.scheduleSlots ?? [],
-    isVeg: row.isVeg === true,
-    isLive: row.isLive === true,
-    platformFeePct: row.platformFeePct ?? 0,
-    openTime: row.openTime ?? "09:00",
-    closeTime: row.closeTime ?? "21:00",
-    isOpen: row.isOpen !== false,
-    manualClosed: row.manualClosed === true,
-    ...(row.manualCloseReason ? { manualCloseReason: row.manualCloseReason } : {}),
-    ...(row.rushUntil ? { rushUntil: row.rushUntil } : {}),
-  };
+  const row = await remote.put<RawSellerStore>(
+    `/seller/stores/${encodeURIComponent(storeId)}/availability`,
+    {
+      manualClosed: input.manualClosed,
+      reason: input.reason ?? "",
+      ...(input.rushMinutes !== undefined ? { rushMinutes: input.rushMinutes } : {}),
+    },
+  );
+  return mapSellerStoreRow(row);
 }
 
 /* ------------------------------ notifications ---------------------------- */

@@ -29,6 +29,8 @@ interface PortalResponse {
   expiresIn?: number;
   /** Which account slot (0..4) answered — the console labels the active saved account from it. */
   slot?: number;
+  /** This sign-in joined an account that was already signed in (no second slot was taken). */
+  alreadyLoggedIn?: boolean;
   /** logout only: the signed-in account to become after this one signs out, if any. */
   nextSlot?: number | null;
 }
@@ -141,6 +143,11 @@ export interface AuthSessionData {
   expiresIn: number;
   /** The account slot this session lives in (0..4). */
   slot: number;
+  /**
+   * The account was already signed in, so the login route replaced that slot's tokens instead of
+   * opening a second session: the console says so and lands on /seller.
+   */
+  alreadyLoggedIn: boolean;
 }
 
 /** How a sign-in should be placed among the saved accounts. */
@@ -154,8 +161,9 @@ export interface LoginOptions {
 /**
  * Signs in against the gateway; throws a user-facing Error on failure. `remember` mirrors the
  * GCP-style "Stay signed in" checkbox — unchecked means a browser-session-only refresh cookie.
- * `opts` places the session in a slot: `addAccount` takes the next free one, `slot` re-authenticates
- * that saved account, and neither means a clean slot-0 sign-in.
+ * `opts` places the session in a slot: `addAccount` takes the account's own slot when it is already
+ * signed in (else the next free one), `slot` re-authenticates that saved account, and neither means
+ * a clean slot-0 sign-in.
  */
 export async function loginPortal(
   email: string,
@@ -175,6 +183,7 @@ export async function loginPortal(
     user: toAuthUser(data.user),
     expiresIn: data.expiresIn ?? ACCESS_FLOOR_SECONDS,
     slot: data.slot ?? opts.slot ?? 0,
+    alreadyLoggedIn: data.alreadyLoggedIn === true,
   };
 }
 

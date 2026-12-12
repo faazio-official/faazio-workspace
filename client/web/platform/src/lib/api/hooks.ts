@@ -300,17 +300,20 @@ let sellerStoresTimer: ReturnType<typeof setInterval> | null = null;
 let sellerStoresFocusBound = false;
 
 /**
- * One `GET /seller/stores` into the shared slice. It captures the slice's sequence first, so the
- * response is dropped when a local write (an optimistic pause, another tab) moved the state while
- * the request was in the air — that race is exactly what made a flipped switch snap back.
+ * One `GET /seller/stores` into the shared slice. It captures the slice's sequence and its per-shop
+ * write epochs first, so the response is dropped when a local write (an optimistic pause, another
+ * tab) moved the state while the request was in the air — that race is exactly what made a flipped
+ * switch snap back, including the window between the flip and the write landing.
  * A failed read keeps the last good list: a blip must not blank the console.
  */
 export function readSellerStores(): void {
   if (!remoteConfigured()) return;
-  const startedAt = usePortalStore.getState().sellerStoresSeq;
+  const { sellerStoresSeq, sellerStoreWrites } = usePortalStore.getState();
   api
     .fetchSellerStores()
-    .then((rows) => usePortalStore.getState().setSellerStores(rows, startedAt))
+    .then((rows) =>
+      usePortalStore.getState().setSellerStores(rows, sellerStoresSeq, sellerStoreWrites),
+    )
     .catch(() => {
       /* keep the last known shops; the next poll retries */
     });

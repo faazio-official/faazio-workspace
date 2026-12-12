@@ -33,15 +33,9 @@ export function RushHour() {
         ? `Rush on until ${clock(result.rushUntil)}`
         : "Rush mode off",
     errorTitle: "Could not change rush mode",
-    // The written row is the truth: mirror the window and the re-derived open flag.
-    onSuccess: (result: SellerStoreSummary) =>
-      patchSellerStore(result.storeId, {
-        // A cleared rush window arrives as an omitted field; `exactOptionalPropertyTypes` forbids
-        // mirroring that as `undefined`, so the empty string is what clears it here.
-        rushUntil: result.rushUntil ?? "",
-        manualClosed: result.manualClosed,
-        isOpen: result.isOpen,
-      }),
+    // The written row is the truth: mirror the window and the re-derived open flag as the gateway
+    // stored them (the row is mapped like a list read, so no field goes `undefined`).
+    onSuccess: (result: SellerStoreSummary) => patchSellerStore(result.storeId, result),
   });
 
   function start(mins: number) {

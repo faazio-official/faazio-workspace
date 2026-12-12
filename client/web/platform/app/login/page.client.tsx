@@ -7,7 +7,14 @@ import { toast } from "sonner";
 import { signIn, signOut } from "@/lib/api";
 import { hydrateFromGateway } from "@/lib/api/sync";
 import { fetchPortalStatus, portalErrorMessage, type PortalStatus } from "@/lib/portal/auth";
-import { activeAccount, MAX_ACCOUNTS } from "@/lib/portal/accountSlots";
+import {
+  activeAccount,
+  findSavedAccountByEmail,
+  MAX_ACCOUNTS,
+  readAccounts,
+  switchAccount,
+  type SavedAccount,
+} from "@/lib/portal/accountSlots";
 import { homeFor, ROLE_LABEL } from "@/lib/auth/permissions";
 import { isBlockedInNativeSellerApp } from "@/lib/appContext";
 import { config } from "@/lib/config";
@@ -97,6 +104,14 @@ function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [diagnostic, setDiagnostic] = useState<Diagnostic | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  /**
+   * The saved card already holding the email being typed. Adding a second card for it would be a
+   * duplicate session (one seller signed in twice), so the form offers the switch instead.
+   */
+  const [duplicate, setDuplicate] = useState<SavedAccount | null>(null);
+  /** `mode=add&slot=n` re-authenticates that card, so a dead one there is not a duplicate. */
+  const [reauthenticating, setReauthenticating] = useState(false);
   const submittedRef = useRef(false);
 
   // Read the active account's shop name and the prefilled email after mount: both come from
@@ -107,6 +122,20 @@ function LoginPage() {
   useEffect(() => {
     if (emailParam) setEmail(emailParam);
   }, [emailParam]);
+  useEffect(() => {
+    setReauthenticating(
+      targetSlot !== null && readAccounts().find((a) => a.slot === targetSlot)?.expired === true,
+    );
+  }, [targetSlot]);
+
+  // Check as the seller types, so the duplicate is visible before the password is even entered.
+  useEffect(() => {
+    if (!addMode || reauthenticating || !email.trim()) {
+      setDuplicate(null);
+      return;
+    }
+    setDuplicate(findSavedAccountByEmail(email));
+  }, [addMode, reauthenticating, email]);
 
   const checkStatus = useCallback(async () => {
     setStatusBusy(true);
@@ -144,16 +173,24 @@ function LoginPage() {
   }, [addMode, hydrated, session, router]);
 
   async function submit(nextEmail: string, nextPassword: string) {
+    // A second card for an account already signed in is the duplicate this form refuses to create:
+    // the switch above is the only way forward (or type another email).
+    const onFile = addMode && !reauthenticating ? findSavedAccountByEmail(nextEmail) : null;
+    if (onFile) {
+      setDuplicate(onFile);
+      return;
+    }
     submittedRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const user = await signIn(
+      const result = await signIn(
         nextEmail,
         nextPassword,
         remember,
         addMode ? { addAccount: true, slot: targetSlot ?? undefined } : {},
       );
+      const user = result.user;
       // The seller app never accepts an admin session: sign straight back out (clears the HttpOnly
       // cookies) and show the generic bad-credentials copy — no role disclosure. The web portal is
       // unaffected (isBlockedInNativeSellerApp is false without `window.__faazio`).
@@ -161,6 +198,17 @@ function LoginPage() {
         await signOut();
         submittedRef.current = false;
         setError(INVALID_CREDENTIALS);
+        return;
+      }
+      if (result.alreadyLoggedIn) {
+        // The login route found this seller already signed in and replaced that slot's tokens: say
+        // so and land on the console, never on a second card or a second slot.
+        if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem(NEXT_KEY);
+        }
+        await hydrateFromGateway();
+        toast.success("Already logged in to this account — switched to your active session.");
+        router.replace("/seller");
         return;
       }
       const next = initialNext();
@@ -319,16 +367,41 @@ function LoginPage() {
               Stay signed in on this device
             </Label>
           </div>
+          {duplicate ? (
+            <div
+              role="status"
+              className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2.5"
+            >
+              <p className="text-[12px] font-semibold text-warning">
+                You are already logged in to this account.
+              </p>
+              <Button
+                type="button"
+                className="w-full"
+                disabled={switching}
+                onClick={() => {
+                  setSwitching(true);
+                  // `switchAccount` verifies that slot and lands on /seller; a dead refresh token
+                  // sends the seller back here to re-enter its password instead.
+                  void switchAccount(duplicate.slot).finally(() => setSwitching(false));
+                }}
+              >
+                {switching ? "Switching..." : `Switch to ${duplicate.shopName || duplicate.email}`}
+              </Button>
+            </div>
+          ) : null}
           {diagnostic ? (
             <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
               {diagnostic.message}
             </p>
           ) : null}
           {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
-          <Button type="submit" className="w-full" disabled={busy}>
-            {busy ? "Signing in..." : "Sign in"}
-            {busy ? null : <ArrowRight className="size-4" />}
-          </Button>
+          {duplicate ? null : (
+            <Button type="submit" className="w-full" disabled={busy}>
+              {busy ? "Signing in..." : "Sign in"}
+              {busy ? null : <ArrowRight className="size-4" />}
+            </Button>
+          )}
           <p className="text-center text-[12px] leading-relaxed text-muted-foreground">
             By continuing, you agree to our{" "}
             <a

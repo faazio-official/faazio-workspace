@@ -97,10 +97,21 @@ export interface PortalState {
    * can never repaint the state that switch just wrote.
    */
   sellerStoresSeq: number;
+  /**
+   * Per-shop write epoch: the `sellerStoresSeq` value of the last local write to that shop. A read
+   * captures this map when it starts and `setSellerStores` keeps the local row for any shop whose
+   * epoch moved since — so a `GET /seller/stores` that was issued between the flip and the write
+   * landing (and answers with the pre-write row) can never repaint the switch the seller just turned.
+   */
+  sellerStoreWrites: Record<string, number>;
   set: (updater: (state: PortalState) => Partial<PortalState>) => void;
   setActiveStoreId: (id: string | null) => void;
   /** Accept one read's rows, but only if nothing moved under it since it started. */
-  setSellerStores: (rows: SellerStoreSummary[], startedAt: number) => void;
+  setSellerStores: (
+    rows: SellerStoreSummary[],
+    startedAt: number,
+    writesAtStart: Record<string, number>,
+  ) => void;
   /** Apply a local write (or an optimistic flip) to one shop and invalidate reads in flight. */
   patchSellerStore: (storeId: string, patch: Partial<SellerStoreSummary>) => void;
 }
@@ -157,6 +168,7 @@ const emptySeed = {
   sellerStores: [] as SellerStoreSummary[],
   sellerStoresLoaded: false,
   sellerStoresSeq: 0,
+  sellerStoreWrites: {} as Record<string, number>,
 };
 
 export const usePortalStore = create<PortalState>()(
@@ -172,18 +184,34 @@ export const usePortalStore = create<PortalState>()(
           notifyVendorChange(id);
           return { activeStoreId: id, storeScopeVersion: state.storeScopeVersion + 1 };
         }),
-      setSellerStores: (rows, startedAt) =>
+      setSellerStores: (rows, startedAt, writesAtStart) =>
         setState((state) => {
           // A read that began before the latest write is stale by definition: accepting it would
           // flip a switch the seller has just changed back to its old position. It still counts as
           // a completed read, so the page stops showing a skeleton.
           if (state.sellerStoresSeq !== startedAt) return { sellerStoresLoaded: true };
-          return { sellerStores: rows, sellerStoresLoaded: true, sellerStoresSeq: state.sellerStoresSeq + 1 };
+          // Per shop: a switch flipped while this request was in the air keeps the row the write
+          // put there (the response it is waiting for is the write, not the read); every other
+          // shop takes the server's latest.
+          const merged = rows.map((row) => {
+            if (state.sellerStoreWrites[row.storeId] === writesAtStart[row.storeId]) return row;
+            return state.sellerStores.find((st) => st.storeId === row.storeId) ?? row;
+          });
+          return {
+            sellerStores: merged,
+            sellerStoresLoaded: true,
+            sellerStoresSeq: state.sellerStoresSeq + 1,
+          };
         }),
       patchSellerStore: (storeId, patch) =>
         setState((state) => ({
           sellerStores: state.sellerStores.map((st) => (st.storeId === storeId ? { ...st, ...patch } : st)),
           sellerStoresSeq: state.sellerStoresSeq + 1,
+          // Mark this shop as written, so any read still in the air keeps this row.
+          sellerStoreWrites: {
+            ...state.sellerStoreWrites,
+            [storeId]: state.sellerStoresSeq + 1,
+          },
         })),
     }),
     {
@@ -219,6 +247,7 @@ export const usePortalStore = create<PortalState>()(
           sellerStores: [],
           sellerStoresLoaded: false,
           sellerStoresSeq: 0,
+          sellerStoreWrites: {},
           subUsers: [],
           notificationPreferences: {
             newOrder: true,

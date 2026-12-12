@@ -84,6 +84,23 @@ function writeAccounts(accounts: SavedAccount[]): void {
   }
 }
 
+/** One comparable key for a sign-in email: the gateway lowercases and trims it too. */
+export function normalizeAccountEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+/** Every card still worth showing: an `expired` card's refresh token is dead. */
+export function getSavedAccountSlots(): SavedAccount[] {
+  return readAccounts().filter((a) => a.expired !== true);
+}
+
+/** The usable card already holding this email, or null. Case/space-insensitive. */
+export function findSavedAccountByEmail(email: string): SavedAccount | null {
+  const key = normalizeAccountEmail(email);
+  if (!key) return null;
+  return getSavedAccountSlots().find((a) => normalizeAccountEmail(a.email) === key) ?? null;
+}
+
 /**
  * Adds or patches one card. Only the fields the caller passes are touched, so a shop-name update from
  * `/seller/stores` cannot blank the phone a `/sellers/me` read filled in. An explicit empty string
@@ -164,6 +181,39 @@ export function activeAccount(): SavedAccount | null {
   return readAccounts().find((a) => a.slot === slot) ?? null;
 }
 
+/**
+ * Record one live sign-in as the ONE card for that seller.
+ *
+ * A card already on file for the same account id, seller id or (normalized) email is the same
+ * account: every other card naming it is removed, so `faazio.seller.accounts.v1` can never show two
+ * cards — and two slots — for one seller. `setActiveSlot` is the caller's job (a re-auth of a saved
+ * card keeps its slot, an added account becomes the active one).
+ */
+export function upsertAccountSlot(input: {
+  slot: number;
+  accountId: string;
+  sellerId: string;
+  email: string;
+}): void {
+  if (!isSlot(input.slot)) return;
+  const email = normalizeAccountEmail(input.email);
+  for (const stale of readAccounts()) {
+    if (stale.slot === input.slot) continue;
+    const sameAccount =
+      (input.accountId !== "" && stale.accountId === input.accountId) ||
+      (input.sellerId !== "" && stale.sellerId === input.sellerId) ||
+      (email !== "" && normalizeAccountEmail(stale.email) === email);
+    if (sameAccount) removeAccount(stale.slot);
+  }
+  upsertAccount({
+    slot: input.slot,
+    accountId: input.accountId,
+    sellerId: input.sellerId,
+    email: input.email,
+    expired: false,
+  });
+}
+
 /** Record the account a sign-in / restore just made active (identity comes from the login response). */
 export function recordSignedInAccount(input: {
   slot: number;
@@ -172,13 +222,7 @@ export function recordSignedInAccount(input: {
   email: string;
 }): void {
   setActiveSlot(input.slot);
-  upsertAccount({
-    slot: input.slot,
-    accountId: input.accountId,
-    sellerId: input.sellerId,
-    email: input.email,
-    expired: false,
-  });
+  upsertAccountSlot(input);
 }
 
 /** `GET /sellers/me` resolved: fill the card's shop, owner, phone and contact email. */

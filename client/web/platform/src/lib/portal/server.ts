@@ -70,6 +70,37 @@ export function occupiedSlots(req: NextRequest): number[] {
   return allSlots().filter((slot) => getAuthCookies(req, slot).refresh !== "");
 }
 
+/** Who a slot's own access token was minted for. */
+export interface SlotIdentity {
+  /** The portal credential (`sub`), so a phone or alias email resolves to the same one. */
+  userId: string;
+  /** The seller account the credential is scoped to; empty for an admin login. */
+  sellerId: string;
+}
+
+/**
+ * The identity a slot's HttpOnly access token was minted for.
+ *
+ * The signature is deliberately NOT re-verified: this cookie is ours, it never leaves the server, and
+ * the answer is only used to notice that a second sign-in is the SAME account — the gateway stays the
+ * sole authority on what that account may read or write. A malformed/absent token is `null`, and the
+ * caller then simply cannot dedupe against that slot.
+ */
+export function slotIdentity(req: NextRequest, slot: number): SlotIdentity | null {
+  const payload = getAuthCookies(req, slot).access.split(".")[1];
+  if (!payload) return null;
+  try {
+    const json = Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64")
+      .toString("utf8");
+    const claims = JSON.parse(json) as { sub?: unknown; seller_id?: unknown };
+    const userId = typeof claims.sub === "string" ? claims.sub : "";
+    if (!userId) return null;
+    return { userId, sellerId: typeof claims.seller_id === "string" ? claims.seller_id : "" };
+  } catch {
+    return null;
+  }
+}
+
 export interface PortalUserPayload {
   id: string;
   email: string;

@@ -14,6 +14,7 @@ import {
   setActiveSlot,
   setAuthCookies,
   setRememberCookie,
+  slotIdentity,
   slotIndex,
   withRequestID,
   type PortalTokenPayload,
@@ -23,11 +24,34 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
+ * Every slot already signed in as this account, lowest first.
+ *
+ * The credential id (`sub`) is the identity, so a phone or an alias email that resolves to the same
+ * login is still the same account; the seller id catches the two credentials one seller may hold (an
+ * owner and a staff login). A slot whose access cookie cannot be read is skipped — it simply is not a
+ * dedupe target.
+ */
+function matchingSlots(req: NextRequest, user: PortalTokenPayload["user"]): number[] {
+  const identities = occupiedSlots(req).map((slot) => ({
+    slot,
+    identity: slotIdentity(req, slot),
+  }));
+  const byUser = identities
+    .filter((row) => row.identity?.userId === user.id)
+    .map((row) => row.slot);
+  if (byUser.length > 0) return byUser;
+  const sellerId = user.sellerId ?? "";
+  if (sellerId === "") return [];
+  return identities.filter((row) => row.identity?.sellerId === sellerId).map((row) => row.slot);
+}
+
+/**
  * POST /api/auth/portal/login
  *
  * Body: { email, password, remember?, addAccount?, slot? }.
  * - plain sign-in            → slot 0, every other slot cleared (a clean single-account session)
- * - `addAccount: true`       → the first free slot (0..4), other accounts untouched
+ * - `addAccount: true`       → the account's OWN slot when it is already signed in (never a second
+ *                              one), else the first free slot (0..4), other accounts untouched
  * - `slot: n`                → that slot (re-authenticating an expired account the console saved)
  *
  * Tokens never reach the browser: they are written into the slot's HttpOnly cookies and
@@ -80,39 +104,6 @@ export async function POST(req: NextRequest) {
   const addAccount = body.addAccount === true || body.addAccount === "true";
   const requestedSlot = slotIndex(body.slot);
 
-  // Slot choice. An explicit `slot` re-authenticates that saved account; `addAccount` takes the first
-  // free slot so the accounts already signed in keep their own tokens; a plain sign-in starts over on
-  // slot 0 with every other slot cleared.
-  let slot: number;
-  let resetOthers = false;
-  if (requestedSlot !== null) {
-    slot = requestedSlot;
-  } else if (addAccount) {
-    const taken = occupiedSlots(req);
-    const free = allSlots().find((candidate) => !taken.includes(candidate));
-    if (free === undefined) {
-      return done(
-        withRequestID(
-          NextResponse.json(
-            {
-              error: "You are signed in to 5 accounts. Log one out first.",
-              code: "account_limit",
-              requestId: id,
-            },
-            { status: 409 },
-          ),
-          id,
-        ),
-        "account_limit",
-        409,
-      );
-    }
-    slot = free;
-  } else {
-    slot = 0;
-    resetOthers = true;
-  }
-
   let res: Response;
   try {
     res = await callGateway("/auth/portal/login", {
@@ -148,15 +139,64 @@ export async function POST(req: NextRequest) {
       res.status,
     );
   }
+
+  // Slot choice. The account is known only now, so the duplicate check runs here, before a slot is
+  // allocated: signing in again to an account that is already signed in joins its own slot instead
+  // of opening a second session (two cards, two token families for one seller).
+  const matches = addAccount && requestedSlot === null ? matchingSlots(req, token.user) : [];
+  const alreadyLoggedIn = matches.length > 0;
+  let slot: number;
+  let resetOthers = false;
+  if (alreadyLoggedIn) {
+    slot = matches[0]!;
+  } else if (requestedSlot !== null) {
+    slot = requestedSlot;
+  } else if (addAccount) {
+    const taken = occupiedSlots(req);
+    const free = allSlots().find((candidate) => !taken.includes(candidate));
+    if (free === undefined) {
+      return done(
+        withRequestID(
+          NextResponse.json(
+            {
+              error: "You are signed in to 5 accounts. Log one out first.",
+              code: "account_limit",
+              requestId: id,
+            },
+            { status: 409 },
+          ),
+          id,
+        ),
+        "account_limit",
+        409,
+      );
+    }
+    slot = free;
+  } else {
+    slot = 0;
+    resetOthers = true;
+  }
+
   const out = NextResponse.json({
     user: token.user,
     expiresIn: token.expiresIn,
     slot,
+    ...(alreadyLoggedIn ? { alreadyLoggedIn: true } : {}),
     requestId: id,
   });
   if (resetOthers) clearAuthCookies(out);
-  setAuthCookies(out, { accessToken: token.accessToken, refreshToken: token.refreshToken }, slot, remember);
+  // A duplicate of the same account left in another slot (an older build allocated a second one) is
+  // cleared: one seller, one live slot — and the card it owned is gone with it.
+  for (const stale of matches) {
+    if (stale !== slot) clearAuthCookies(out, stale);
+  }
+  setAuthCookies(
+    out,
+    { accessToken: token.accessToken, refreshToken: token.refreshToken },
+    slot,
+    remember,
+  );
   setRememberCookie(out, remember, slot);
   setActiveSlot(out, slot);
-  return done(out, "ok", res.status);
+  return done(out, alreadyLoggedIn ? "already_logged_in" : "ok", res.status);
 }

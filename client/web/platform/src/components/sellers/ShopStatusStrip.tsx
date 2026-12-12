@@ -63,16 +63,9 @@ export function ShopStatusStrip() {
   const save = useSellerMutation(setStoreAvailability, {
     success: "Shop status saved",
     errorTitle: "Could not change the shop status",
-    // The written row is the truth: mirror it (the gateway trims the reason and re-derives isOpen).
-    onSuccess: (row) =>
-      patchSellerStore(row.storeId, {
-        manualClosed: row.manualClosed,
-        manualCloseReason: row.manualCloseReason ?? "",
-        isOpen: row.isOpen,
-        // `exactOptionalPropertyTypes` forbids passing an explicit `undefined`: the gateway omits
-        // the field when no rush window is running, so mirror that as the empty string instead.
-        rushUntil: row.rushUntil ?? "",
-      }),
+    // The written row is the whole truth: mirror it as the gateway stored it. The mapper never
+    // emits an explicit `undefined`, so this patch is safe under `exactOptionalPropertyTypes`.
+    onSuccess: (written) => patchSellerStore(written.storeId, written),
   });
 
   /** Flip the switch now, write behind it, and put it back with an inline error if refused. */

@@ -43,16 +43,9 @@ export function RestaurantStatus() {
   const save = useSellerMutation(setStoreAvailability, {
     success: "Status saved",
     errorTitle: "Could not change status",
-    // The written row is the truth: mirror what the gateway stored.
-    onSuccess: (written) =>
-      patchSellerStore(written.storeId, {
-        manualClosed: written.manualClosed,
-        manualCloseReason: written.manualCloseReason ?? "",
-        isOpen: written.isOpen,
-        // The gateway omits `rushUntil` when no window is running; `exactOptionalPropertyTypes`
-        // forbids mirroring that as `undefined`, so an empty string clears it instead.
-        rushUntil: written.rushUntil ?? "",
-      }),
+    // The written row is the whole truth: mirror what the gateway stored, in the same shape
+    // `GET /seller/stores` maps it to, so this page and the Orders strip cannot disagree.
+    onSuccess: (written) => patchSellerStore(written.storeId, written),
   });
 
   /** Flip now, write behind it, and restore the previous snapshot when the write is refused. */
