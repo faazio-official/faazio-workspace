@@ -8,27 +8,37 @@
 -- Authority: docs/architecture/db-schema.md §12.19, monolith-breakdown.md §1 (admins row),
 -- docs/RUNBOOKS/PORTAL_AUTH.md, docs/architecture/admin-hierarchy.md.
 --
--- Pre-flight: a district-less admin row cannot be carried over. A state-wide account must be given a
--- district, or be deactivated/deleted deliberately, by an operator — guessing a district here would
--- hand somebody a new scope. The migration fails loudly instead.
+-- A state-wide admin login is deactivated here rather than given a district: guessing one would hand
+-- somebody a scope nobody chose. The roster guard still fails loudly, because a roster row is a person
+-- an operator has to place — never something this migration should switch off silently.
 
+-- 1. A state-wide admin login cannot survive: it is deactivated and its sessions are revoked, so it
+--    stops being an admin of anything without inventing a district for it. The gateway already
+--    refuses to act on a login with no district claim, so this only makes the database say the same.
+--    The row keeps its history (and its NULL district) — it simply can never sign in again.
+update admins.portal_users
+   set active = false, updated_at = now()
+ where role in ('DISTRICT_ADMIN', 'STATE_ADMIN') and district_code is null;
+
+update admins.portal_sessions set revoked_at = now()
+ where revoked_at is null
+   and user_id in (
+     select user_id from admins.portal_users
+      where role = 'DISTRICT_ADMIN' and district_code is null
+   );
+
+-- Pre-flight for the roster: a district_admin row with no district cannot be carried over. That is
+-- operator data (a person, not a login), so the migration stops rather than deactivating someone.
 do $$
 declare n integer;
 begin
-  select count(*) into n
-    from admins.portal_users
-   where role in ('DISTRICT_ADMIN', 'STATE_ADMIN') and district_code is null;
-  if n > 0 then
-    raise exception 'remove-state-admin: % district-admin login(s) have no district — assign a district or deactivate them first', n;
-  end if;
-
   select count(*) into n from admins.district_admins where district_code is null;
   if n > 0 then
     raise exception 'remove-state-admin: % district_admin roster row(s) have no district — assign a district first', n;
   end if;
 end $$;
 
--- 1. Historical rows keep their meaning: a state admin was a district admin.
+-- 2. Historical values keep their meaning: a state admin was a district admin.
 update admins.portal_users set role = 'DISTRICT_ADMIN' where role = 'STATE_ADMIN';
 update admins.audit_logs set actor_role = 'DISTRICT_ADMIN' where actor_role = 'STATE_ADMIN';
 
@@ -54,7 +64,7 @@ alter table admins.portal_users
       and cardinality(scope_districts) > 0) or
     (role = 'SELLER' and seller_id is not null and state_code is null and district_code is null) or
     (role = 'DISTRICT_ADMIN'
-      and seller_id is null and district_code is not null) or
+      and seller_id is null and (district_code is not null or not active)) or
     (role = 'DISTRICT_SUB_ADMIN'
       and seller_id is null and district_code is not null)
   );
