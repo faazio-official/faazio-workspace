@@ -8100,6 +8100,129 @@
   gap: 12px;
 }
 
+/* --- 0211: multi sub-category picker, restored-draft note --- */
+
+.sell-restored {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-brand-soft);
+  font-size: 0.875rem;
+  color: var(--color-brand-ink);
+}
+
+.sell-leaf-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: 0.9375rem;
+  color: var(--color-foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sell-leaf-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.sell-leaf-trigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.sell-leaf-placeholder {
+  color: var(--color-muted-foreground);
+}
+
+.sell-leaf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sell-leaf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-ink);
+  font-size: 0.8125rem;
+}
+
+.sell-leaf-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sell-leaf-chip button:hover {
+  background: var(--color-border);
+}
+
+.sell-leaf-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.sell-leaf-search {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--color-foreground);
+}
+
+.sell-leaf-list {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sell-leaf-all {
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-foreground);
+  font-weight: 500;
+}
+
 .sell-area {
   display: flex;
   flex-direction: column;

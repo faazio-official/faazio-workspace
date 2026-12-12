@@ -20,6 +20,14 @@ import type { VendorDraft } from './components/ShopCard';
 
 const VERSION = 1;
 
+/** The three diets a shop can declare (0211). Only a FOOD shop uses all three. */
+export type ShopDiet = 'VEG' | 'NON_VEG' | 'BOTH';
+
+/** A stored diet code, coerced so a missing/unknown value reads as BOTH. */
+export function shopDiet(value: unknown): ShopDiet {
+  return value === 'VEG' || value === 'NON_VEG' || value === 'BOTH' ? value : 'BOTH';
+}
+
 /** One shop, reduced to persisted fields (server-fetched `categories` are re-loaded on restore). */
 export interface DraftVendor {
   key: string;
@@ -31,6 +39,10 @@ export interface DraftVendor {
   platformFee: string;
   categoryId: string | null;
   subCategoryId: string | null;
+  /** 0211: every leaf picked under `categoryId`; `subCategoryId` mirrors the first one. */
+  subCategoryIds: string[];
+  /** A FOOD shop's diet (0211); every other vertical keeps BOTH. */
+  dietaryMode: ShopDiet;
   fssaiNumber: string;
   fssaiUri: string | null;
   drugLicenseNumber: string;
@@ -86,6 +98,8 @@ function toDraftVendor(v: VendorDraft): DraftVendor {
     platformFee: v.platformFee,
     categoryId: v.categoryId,
     subCategoryId: v.subCategoryId,
+    subCategoryIds: v.subCategoryIds,
+    dietaryMode: v.dietaryMode,
     fssaiNumber: v.fssaiNumber,
     fssaiUri: v.fssaiUri,
     drugLicenseNumber: v.drugLicenseNumber,
@@ -118,6 +132,13 @@ export function restoreVendor(d: DraftVendor): VendorDraft {
     platformFee: str(d.platformFee) || '10',
     categoryId: typeof d.categoryId === 'string' ? d.categoryId : null,
     subCategoryId: typeof d.subCategoryId === 'string' ? d.subCategoryId : null,
+    // 0211: a draft written before the multi-pick keeps its one leaf as the whole set.
+    subCategoryIds: Array.isArray(d.subCategoryIds)
+      ? d.subCategoryIds.filter((id): id is string => typeof id === 'string')
+      : typeof d.subCategoryId === 'string'
+        ? [d.subCategoryId]
+        : [],
+    dietaryMode: shopDiet(d.dietaryMode),
     fssaiNumber: str(d.fssaiNumber),
     fssaiUri: typeof d.fssaiUri === 'string' ? d.fssaiUri : null,
     drugLicenseNumber: str(d.drugLicenseNumber),
@@ -144,6 +165,12 @@ export function hasDraftContent(draft: SellerDraft): boolean {
   const filled = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0;
   const formFilled =
     filled(f.ownerName) ||
+    // The phone numbers are the first thing a merchant types, and "same as owner number" mirrors
+    // one into the shop: a draft with only these is real progress, so it must persist (and must
+    // never be "emptied" into a clearSellerDraft + DELETE /seller-drafts/me).
+    filled(f.contactPhone) ||
+    filled(f.stateCode) ||
+    filled(f.districtCode) ||
     filled(f.gstin) ||
     filled(f.pan) ||
     filled(f.businessAddress) ||
@@ -156,6 +183,7 @@ export function hasDraftContent(draft: SellerDraft): boolean {
   return draft.vendors.some(
     (v) =>
       filled(v.shopName) ||
+      filled(v.shopPhone) ||
       filled(v.shopAddress) ||
       filled(v.fssaiNumber) ||
       Boolean(v.fssaiUri) ||
@@ -166,7 +194,8 @@ export function hasDraftContent(draft: SellerDraft): boolean {
       v.longitude != null ||
       filled(v.bankName) ||
       Boolean(v.categoryId) ||
-      Boolean(v.subCategoryId),
+      Boolean(v.subCategoryId) ||
+      (Array.isArray(v.subCategoryIds) && v.subCategoryIds.length > 0),
   );
 }
 

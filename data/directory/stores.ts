@@ -29,6 +29,13 @@ export interface StoreRecord {
   desc: string;
   offerTag?: string;
   isVeg?: boolean;
+  /**
+   * 0211: the diet the shop itself declared (VEG / NON_VEG / BOTH) and every taxonomy leaf it is
+   * bound to. Both are only sent by a gateway that has migration 0211; a row without them falls back
+   * to `isVeg` and the single sub-category.
+   */
+  dietaryMode?: string;
+  sellerSubCategoryIds?: string[];
   /** Pickup address. Present → the store itself is a valid self-pickup point. */
   address?: string;
   /** Pickup contact phone for the store. */

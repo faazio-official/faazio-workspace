@@ -5,11 +5,16 @@ import { StepPayout } from "./step-payout";
 import type { UploadState } from "./document-field";
 import {
   buildApplication,
+  buildWebDraft,
+  clearWebDraft,
+  hasWebDraftContent,
   newBusinessDraft,
   newPayoutDraft,
   newVendorDraft,
+  readWebDraft,
   validateBusiness,
   validatePayout,
+  writeWebDraft,
   type BusinessDraft,
   type PayoutDraft,
   type VendorDraft,
@@ -82,6 +87,60 @@ export function SellerRegistration() {
   const onDocumentState = useCallback((id: string, state: UploadState) => {
     setDocStates((current) => (current[id] === state ? current : { ...current, [id]: state }));
   }, []);
+
+  // Accidental Back / reload recovery: the form keeps its own progress in localStorage, so a merchant
+  // who leaves mid-application comes back to the same answers. `draftHydrated` blocks the first write
+  // until the stored draft has been read, so the empty initial state never overwrites it.
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  useEffect(() => {
+    const stored = readWebDraft();
+    if (stored) {
+      setStep(stored.step);
+      setBusiness(stored.business);
+      setVendor(stored.vendor);
+      setPayout(stored.payout);
+      setRestoredDraft(true);
+    }
+    setDraftHydrated(true);
+  }, []);
+
+  const startFresh = useCallback(() => {
+    clearWebDraft();
+    setStep(1);
+    setBusiness(newBusinessDraft());
+    setVendor(newVendorDraft());
+    setPayout(newPayoutDraft());
+    setTierCode("");
+    setSubmitError("");
+    setSent(null);
+    setExistingApplication(null);
+    setRestoredDraft(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  // Autosave (debounced 400 ms). The stored draft holds only the form's own answers; an uploaded
+  // document is kept as its Storage key/asset id, never as the File. A form the merchant emptied
+  // removes its draft instead of leaving a blank one behind.
+  useEffect(() => {
+    if (!draftHydrated || submitting || sent || existingApplication) return;
+    const timer = window.setTimeout(() => {
+      const draft = buildWebDraft({ step, business, vendor, payout, tierCode });
+      if (hasWebDraftContent(draft)) writeWebDraft(draft);
+      else clearWebDraft();
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    draftHydrated,
+    submitting,
+    sent,
+    existingApplication,
+    step,
+    business,
+    vendor,
+    payout,
+    tierCode,
+  ]);
 
   const loadGeo = useCallback(async () => {
     setGeo({ ...initialGeo });
@@ -234,6 +293,9 @@ export function SellerRegistration() {
         }),
       );
       setSent(application);
+      // The application is on the server now: the local draft has done its job.
+      clearWebDraft();
+      setRestoredDraft(false);
     } catch (err) {
       if (err instanceof GatewayError && err.code === "application_already_exists" && err.application) {
         setExistingApplication(err.application);
@@ -282,6 +344,14 @@ export function SellerRegistration() {
 
   return (
     <div className="sell-application">
+      {restoredDraft ? (
+        <div className="sell-restored" role="status">
+          <span>Draft restored — continue where you left off.</span>
+          <button type="button" className="field-retry" onClick={startFresh}>
+            Start fresh
+          </button>
+        </div>
+      ) : null}
       <ol className="sell-progress" aria-label="Application progress">
         <li
           className={`sell-progress-step ${step === 1 ? "sell-progress-current" : "sell-progress-done"}`}

@@ -69,6 +69,15 @@ function productToDish(p: ProductView): SpecialDish {
 }
 
 /**
+ * The shop's declared diet (0211), or `undefined` when it declared none — so a store row written
+ * before the diet existed keeps its `isVeg` reading instead of being forced to BOTH.
+ */
+function dietaryMode(s: StoreRecord): 'VEG' | 'NON_VEG' | 'BOTH' | undefined {
+  const mode = s.dietaryMode;
+  return mode === 'VEG' || mode === 'NON_VEG' || mode === 'BOTH' ? mode : undefined;
+}
+
+/**
  * Build a `FoodRestaurant` for a seller-owned FOOD `directory.stores` vendor — every Food restaurant,
  * including the ones that used to live in `directory.dining_venues` (dropped in 0206). The store id is
  * also a `directory.menus.venue_id`, so the menu resolves through `GET /stores/{id}/menu`.
@@ -93,7 +102,15 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
     latitude: s.latitude ?? 0,
     longitude: s.longitude ?? 0,
     isFavourite: false,
-    dietType: s.isVeg === undefined ? 'both' : s.isVeg ? 'veg' : 'nonveg',
+    // 0211: the shop's own diet is the authority when it declared one; `isVeg` is the older flag a
+    // shop written before the diet existed still carries.
+    ...(dietaryMode(s)
+      ? {
+          dietaryMode: dietaryMode(s),
+          dietType:
+            dietaryMode(s) === 'VEG' ? 'veg' : dietaryMode(s) === 'NON_VEG' ? 'nonveg' : 'both',
+        }
+      : { dietType: s.isVeg === undefined ? 'both' : s.isVeg ? 'veg' : 'nonveg' }),
     instantDelivery: s.instantDelivery ?? true,
     acceptsScheduledOrders: s.acceptsScheduledOrders ?? false,
     scheduleLeadTimeMinutes: s.scheduleLeadTimeMinutes ?? 60,

@@ -17,6 +17,7 @@ import {
   ArrowRight,
   BadgeCheck,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ExternalLink,
   LocateFixed,
@@ -42,6 +43,7 @@ import {
   type SellerApplicationInput,
   type SellerDocumentRequest,
   type SellerDraftDetails,
+  type SellerDraftRecord,
 } from '@/services/api/GatewayClient';
 import { deriveAccountGeo } from './sellerGeo';
 import { useAuthStore } from '@/state/authStore';
@@ -57,10 +59,12 @@ import {
   hasDraftContent,
   readSellerDraft,
   restoreVendor,
+  shopDiet,
   writeSellerDraft,
   type SellerDraft,
+  type ShopDiet,
 } from './sellerDraft';
-import { DocumentRow, PaperField } from './components/FormControls';
+import { DocumentRow, PaperField, TextInputField } from './components/FormControls';
 import { openTrustedUrl } from '@/lib/externalLinks';
 import { WEB_PORTAL_URL } from '@/lib/config';
 import { portalEditPath, submissionChecks, submittedSummary } from './sellerSubmission';
@@ -71,6 +75,13 @@ const CATEGORY_OPTIONS: { app: VendorDraft['app']; label: string }[] = [
   { app: 'MART', label: 'Mart' },
   { app: 'FOOD', label: 'Food' },
   { app: 'PHARMA', label: 'Pharma' },
+];
+
+/** 0211: the three diets a Food shop declares, in the order the restaurant card shows them. */
+const DIET_OPTIONS: { value: ShopDiet; label: string }[] = [
+  { value: 'VEG', label: 'Pure Veg' },
+  { value: 'NON_VEG', label: 'Non-Veg' },
+  { value: 'BOTH', label: 'Veg & Non-Veg' },
 ];
 
 /** Human label per KYC document type, used in the "Faazio requested a document" card. */
@@ -212,12 +223,20 @@ export function mirrorDraftDetails(input: {
 }): SellerDraftDetails {
   const { form, vendor, passbookUri, tierCode, phoneCountry } = input;
   const licence = vendor ? licenceFor(vendor) : null;
+  // 0211: the leaf set, falling back to the single field so a draft written before the multi-pick
+  // still mirrors its one sub-category.
+  const leaves =
+    vendor && vendor.subCategoryIds.length > 0
+      ? vendor.subCategoryIds
+      : vendor?.subCategoryId
+        ? [vendor.subCategoryId]
+        : [];
   const path: string[] = [];
   if (vendor?.categoryId) {
     const top = vendor.categories.find((c) => c.id === vendor.categoryId);
     if (top) path.push(top.name);
-    if (vendor.subCategoryId) {
-      const sub = vendor.categories.find((c) => c.id === vendor.subCategoryId);
+    for (const id of leaves) {
+      const sub = vendor.categories.find((c) => c.id === id);
       if (sub) path.push(sub.name);
     }
   }
@@ -235,8 +254,16 @@ export function mirrorDraftDetails(input: {
     shopPhoneSameAsOwner: vendor?.sameAsOwnerPhone ?? true,
     shopAddress: vendor?.pinnedAddress || vendor?.shopAddress || '',
     category: vendor?.app ?? '',
+    categoryId: vendor?.categoryId ?? '',
     categoryLabel: CATEGORY_OPTIONS.find((o) => o.app === vendor?.app)?.label ?? '',
     categoryPath: path.join(' › '),
+    // 0211: the whole leaf set the merchant picked, with the labels they saw on screen, plus the
+    // Food diet — so support reads back the same names, not a bare id.
+    subCategoryIds: leaves,
+    subCategoryLabels: leaves.map(
+      (id) => vendor?.categories.find((c) => c.id === id)?.name ?? '',
+    ),
+    dietaryMode: vendor?.dietaryMode ?? 'BOTH',
     stateCode: form.stateCode,
     districtCode: form.districtCode,
     pinAddress: vendor?.pinnedAddress ?? '',
@@ -256,6 +283,62 @@ export function mirrorDraftDetails(input: {
       licence: licence?.uri ? 'captured' : 'missing',
       passbook: passbookUri ? 'captured' : 'missing',
     },
+  };
+}
+
+/**
+ * Rebuild the form from the server mirror (`GET /seller-drafts/me`, 0211). Only the answers the
+ * mirror carries come back — the licence/passbook documents never left the phone that captured them,
+ * so those slots stay empty and must be re-uploaded before submitting.
+ */
+function restoreServerDraft(row: SellerDraftRecord): {
+  form: FormState;
+  vendor: VendorDraft;
+  tierCode: string;
+} {
+  const d = row.details ?? {};
+  const app: VendorDraft['app'] = d.category === 'FOOD' || d.category === 'PHARMA' ? d.category : 'MART';
+  const leaves =
+    d.subCategoryIds && d.subCategoryIds.length > 0
+      ? d.subCategoryIds
+      : d.subCategoryId
+        ? [d.subCategoryId]
+        : [];
+  const licenceNumber = d.licenceNumber ?? '';
+  const vendor: VendorDraft = {
+    ...newVendorDraft(app),
+    shopName: d.shopName ?? row.shopName ?? '',
+    shopPhone: (d.shopPhone ?? '').replace(/\D/g, '').slice(-10),
+    sameAsOwnerPhone: d.shopPhoneSameAsOwner === true,
+    shopAddress: d.shopAddress ?? '',
+    pinnedAddress: d.pinAddress ?? d.shopAddress ?? '',
+    categoryId: d.categoryId && d.categoryId !== '' ? d.categoryId : null,
+    subCategoryId: leaves[0] ?? null,
+    subCategoryIds: leaves,
+    dietaryMode: shopDiet(d.dietaryMode),
+    latitude: d.pinned && typeof d.latitude === 'number' ? d.latitude : undefined,
+    longitude: d.pinned && typeof d.longitude === 'number' ? d.longitude : undefined,
+    // The licence number rides on the category's own columns (FSSAI for Mart/Food, drug for Pharma).
+    fssaiNumber: app === 'PHARMA' ? '' : licenceNumber,
+    drugLicenseNumber: app === 'PHARMA' ? licenceNumber : '',
+  };
+  return {
+    form: {
+      ownerName: d.ownerName ?? row.ownerName ?? '',
+      gstin: d.gstin ?? '',
+      pan: d.pan ?? '',
+      businessAddress: d.businessAddress ?? '',
+      contactPhone: (d.ownerPhone ?? row.contactPhone ?? '').replace(/\D/g, '').slice(-10),
+      contactEmail: d.contactEmail ?? '',
+      stateCode: d.stateCode ?? '',
+      districtCode: d.districtCode ?? '',
+      bankName: d.bankName ?? '',
+      bankAccountNumber: d.bankAccount ?? '',
+      bankIfsc: d.bankIfsc ?? '',
+      bankBeneficiary: d.bankBeneficiary ?? '',
+    },
+    vendor,
+    tierCode: d.tierCode ?? '',
   };
 }
 
@@ -340,6 +423,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   // gone (submitted, or an application already exists on the server).
   const draftHydratedRef = useRef(false);
   const draftDisabledRef = useRef(false);
+  // Set when the form was rebuilt from the account's server mirror (no device draft): the licence and
+  // passbook files never left the other device, so the merchant is told to capture them again.
+  const [serverRestored, setServerRestored] = useState(false);
 
   const update = (key: keyof FormState) => (value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -434,6 +520,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       app,
       categoryId: null,
       subCategoryId: null,
+      subCategoryIds: [],
       fssaiNumber: '',
       fssaiUri: null,
       drugLicenseNumber: '',
@@ -633,7 +720,30 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     let alive = true;
     void readSellerDraft(userKey)
       .then((draft) => {
-        if (!alive || !draft || draftDisabledRef.current) return;
+        if (!alive || draftDisabledRef.current) return;
+        if (!draft) {
+          // No draft on this device: restore the account's server mirror, so a reinstall or a
+          // second phone continues the application instead of starting over. Only the answers the
+          // mirror carries come back (identity, contact, PAN/GSTIN, bank, licence number, the
+          // picked category + leaves and the diet); the files themselves never left the device, so
+          // the licence/passbook documents still have to be uploaded again.
+          if (!user) return;
+          void gateway
+            .getSellerDraft()
+            .then((row) => {
+              if (!alive || !row || draftDisabledRef.current) return;
+              const restored = restoreServerDraft(row);
+              setForm((prev) => ({ ...prev, ...restored.form }));
+              setVendors([restored.vendor]);
+              setCategoryChosen(Boolean(restored.vendor.categoryId));
+              setTierCode(restored.tierCode);
+              setServerRestored(true);
+            })
+            .catch(() => {
+              // Offline or the mirror is unavailable: the form simply starts empty.
+            });
+          return;
+        }
         setForm((prev) => ({ ...prev, ...draft.form }));
         if (draft.phoneCountry) setPhoneCountry(draft.phoneCountry);
         // One shop per application: an older multi-shop draft restores its first shop only.
@@ -744,6 +854,43 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   );
   const categoriesLoading = categoryLoading[shop.app] === true;
 
+  // 0211: a shop may sell under several leaves of the one root it picked. The picker's own state
+  // (which shop's menu is open, the search text) is screen-local; the picks live on the draft, with
+  // `subCategoryId` mirroring the first leaf so every older read keeps working.
+  const [leafMenuFor, setLeafMenuFor] = useState<string | null>(null);
+  const [leafQuery, setLeafQuery] = useState('');
+  const pickedLeaves =
+    shop.subCategoryIds.length > 0
+      ? shop.subCategoryIds
+      : shop.subCategoryId
+        ? [shop.subCategoryId]
+        : [];
+  const allLeavesPicked =
+    subCategoryOptions.length > 0 && pickedLeaves.length === subCategoryOptions.length;
+  const leafHint = !shop.categoryId
+    ? 'Pick a category first'
+    : categoriesLoading
+      ? 'Loading sub-categories…'
+      : subCategoryOptions.length === 0
+        ? `No sub-categories under this ${shop.app === 'FOOD' ? 'restaurant type' : 'category'}`
+        : 'Pick every sub-category this shop sells — or “All” for the whole category';
+  const toggleLeaf = (target: VendorDraft, id: string, on: boolean) => {
+    const current =
+      target.subCategoryIds.length > 0
+        ? target.subCategoryIds
+        : target.subCategoryId
+          ? [target.subCategoryId]
+          : [];
+    const next = (on ? [...current, id] : current.filter((leaf) => leaf !== id)).filter(
+      (leaf, index, all) => all.indexOf(leaf) === index,
+    );
+    updateVendor(target.key, { subCategoryIds: next, subCategoryId: next[0] ?? null });
+  };
+  const toggleAllLeaves = (target: VendorDraft, on: boolean) => {
+    const ids = on ? subCategoryOptions.map((option) => option.value) : [];
+    updateVendor(target.key, { subCategoryIds: ids, subCategoryId: ids[0] ?? null });
+  };
+
   // Step 1 — who they are and the one shop. Stops the wizard at the business-account sheet.
   const validateBusiness = (): string | null => {
     const required: [string, string][] = [
@@ -758,7 +905,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
     if (!categoryChosen) return 'Choose where to sell — Mart, Food or Pharma.';
     if (!shop.categoryId) return 'Pick the shop’s category.';
-    if (!shop.subCategoryId) return 'Pick the shop’s sub-category.';
+    if (!shop.subCategoryId && shop.subCategoryIds.length === 0) {
+      return 'Pick the shop’s sub-category (one or more).';
+    }
     if (!phoneValid) return 'Enter a valid owner number for the selected country.';
     if (!isValidPhone(shop.shopPhone, DEFAULT_COUNTRY)) {
       return 'Enter a valid 10-digit shop number.';
@@ -859,6 +1008,15 @@ export function SellerRegistrationScreen({ navigation }: Props) {
           app: v.app,
           categoryId: v.categoryId ?? undefined,
           subCategoryId: v.subCategoryId ?? undefined,
+          // 0211: the whole leaf set travels with the single field, so the gateway stores both and
+          // keeps seller_subcategory_id as the first element.
+          subCategoryIds:
+            v.subCategoryIds.length > 0
+              ? v.subCategoryIds
+              : v.subCategoryId
+                ? [v.subCategoryId]
+                : undefined,
+          dietaryMode: v.dietaryMode,
           platformFeePct: selectedTier?.commissionPct ?? Number(v.platformFee),
           // The pin's reverse-geocoded address is the complete one (house → pin code); a typed
           // address is only the fallback, so admins read the full address without a map call.
@@ -1460,8 +1618,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 value={shop.categoryId}
                 onChange={(categoryId) => {
                   setCategoryChosen(true);
-                  // A sub-category belongs to one root: changing the root clears any stale pick.
-                  updateVendor(shop.key, { categoryId, subCategoryId: null });
+                  // A sub-category belongs to one root: changing the root clears every stale pick.
+                  updateVendor(shop.key, { categoryId, subCategoryId: null, subCategoryIds: [] });
                 }}
                 placeholder={
                   categoriesLoading
@@ -1473,24 +1631,141 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 disabled={categoriesLoading || categoryOptions.length === 0}
               />
 
-              <SelectDropdown
-                label="Sub-category"
-                required
-                searchable
-                options={subCategoryOptions}
-                value={shop.subCategoryId}
-                onChange={(subCategoryId) => updateVendor(shop.key, { subCategoryId })}
-                placeholder={
-                  !shop.categoryId
-                    ? 'Pick a category first'
-                    : categoriesLoading
-                      ? 'Loading sub-categories…'
-                      : subCategoryOptions.length === 0
-                        ? `No sub-categories under this ${shop.app === 'FOOD' ? 'restaurant type' : 'category'}`
-                        : 'Search and select a sub-category'
-                }
-                disabled={!shop.categoryId || categoriesLoading || subCategoryOptions.length === 0}
-              />
+              {serverRestored ? (
+                <View style={styles.restoredNote}>
+                  <AppText style={styles.restoredNoteText}>
+                    We restored the application saved on your account. The licence and passbook photos
+                    stayed on the other device, so capture them again before submitting.
+                  </AppText>
+                </View>
+              ) : null}
+
+              <View style={styles.paperBlock}>
+                <AppText style={styles.paperBlockLabel}>
+                  Sub-category<AppText style={styles.paperRequired}> *</AppText>
+                </AppText>
+                <AppText style={styles.leafHint}>{leafHint}</AppText>
+                {!shop.categoryId || subCategoryOptions.length === 0 ? null : (
+                  <TouchableOpacity
+                    style={styles.leafTrigger}
+                    onPress={() => setLeafMenuFor(leafMenuFor === shop.key ? null : shop.key)}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: leafMenuFor === shop.key }}
+                    accessibilityLabel={
+                      pickedLeaves.length === 0
+                        ? 'Pick the shop sub-categories'
+                        : `${pickedLeaves.length} sub-categories picked, tap to change`
+                    }
+                  >
+                    <AppText style={styles.leafTriggerText}>
+                      {pickedLeaves.length === 0
+                        ? 'Pick one or more sub-categories'
+                        : `${pickedLeaves.length} selected`}
+                    </AppText>
+                    <ChevronDown size={ms(16)} color={parentRamp.base} strokeWidth={2.2} />
+                  </TouchableOpacity>
+                )}
+
+                {pickedLeaves.length > 0 ? (
+                  <View style={styles.leafChips}>
+                    {pickedLeaves.map((id) => {
+                      const label = subCategoryOptions.find((o) => o.value === id)?.label ?? id;
+                      return (
+                        <View key={id} style={styles.leafChip}>
+                          <AppText style={styles.leafChipText}>{label}</AppText>
+                          <TouchableOpacity
+                            onPress={() => toggleLeaf(shop, id, false)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${label}`}
+                            hitSlop={8}
+                          >
+                            <X size={ms(12)} color={parentRamp.base} strokeWidth={2.6} />
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {leafMenuFor === shop.key ? (
+                  <View style={styles.leafMenu}>
+                    <TextInputField
+                      label="Search sub-categories"
+                      value={leafQuery}
+                      onChangeText={setLeafQuery}
+                      placeholder="Search"
+                      autoCapitalize="none"
+                    />
+                    <TouchableOpacity
+                      style={styles.leafRow}
+                      onPress={() => toggleAllLeaves(shop, !allLeavesPicked)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: allLeavesPicked }}
+                    >
+                      <Checkbox checked={allLeavesPicked} onToggle={() => toggleAllLeaves(shop, !allLeavesPicked)} />
+                      <AppText style={styles.leafRowText}>
+                        All {shop.categoryId ? (categoryOptions.find((o) => o.value === shop.categoryId)?.label ?? 'category') : 'category'}
+                      </AppText>
+                    </TouchableOpacity>
+                    <View style={styles.leafDivider} />
+                    {subCategoryOptions
+                      .filter((option) =>
+                        leafQuery.trim()
+                          ? option.label.toLowerCase().includes(leafQuery.trim().toLowerCase())
+                          : true,
+                      )
+                      .map((option) => {
+                        const on = pickedLeaves.includes(option.value);
+                        return (
+                          <TouchableOpacity
+                            key={option.value}
+                            style={styles.leafRow}
+                            onPress={() => toggleLeaf(shop, option.value, !on)}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: on }}
+                          >
+                            <Checkbox
+                              checked={on}
+                              onToggle={() => toggleLeaf(shop, option.value, !on)}
+                            />
+                            <AppText style={styles.leafRowText}>{option.label}</AppText>
+                          </TouchableOpacity>
+                        );
+                      })}
+                  </View>
+                ) : null}
+              </View>
+
+              {shop.app === 'FOOD' ? (
+                <View style={styles.paperBlock}>
+                  <AppText style={styles.paperBlockLabel}>What does the restaurant serve?</AppText>
+                  <AppText style={styles.leafHint}>
+                    Customers see this on the restaurant card and can filter Food by it. Keep it
+                    “Veg & Non-Veg” if the kitchen serves both.
+                  </AppText>
+                  <View style={styles.dietRow}>
+                    {DIET_OPTIONS.map((option) => {
+                      const on = shop.dietaryMode === option.value;
+                      return (
+                        <TouchableOpacity
+                          key={option.value}
+                          style={[styles.dietChip, on && styles.dietChipOn]}
+                          onPress={() => updateVendor(shop.key, { dietaryMode: option.value })}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: on }}
+                          accessibilityLabel={option.label}
+                          activeOpacity={0.85}
+                        >
+                          <AppText style={[styles.dietChipText, on && styles.dietChipTextOn]}>
+                            {option.label}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
 
               <View style={styles.paperBlock}>
                 <AppText style={styles.paperBlockLabel}>
@@ -1820,6 +2095,78 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   paperRequired: { color: neutral.inkMuted },
+  // 0211: multi sub-category picker + Food dietary pills.
+  leafHint: {
+    marginTop: vs(4),
+    fontSize: ms(12),
+    lineHeight: ms(17),
+    color: neutral.inkMuted,
+  },
+  leafTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: vs(8),
+    minHeight: vs(46),
+    paddingHorizontal: hs(14),
+    borderRadius: ms(12),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: neutral.border,
+    backgroundColor: neutral.card,
+  },
+  leafTriggerText: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
+  leafChips: { flexDirection: 'row', flexWrap: 'wrap', gap: hs(8), marginTop: vs(10) },
+  leafChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(6),
+    paddingVertical: vs(6),
+    paddingLeft: hs(12),
+    paddingRight: hs(8),
+    borderRadius: ms(999),
+    backgroundColor: semanticTint.info,
+  },
+  leafChipText: { fontSize: ms(12), fontWeight: '600', color: parentRamp.base },
+  leafMenu: {
+    marginTop: vs(10),
+    padding: hs(12),
+    borderRadius: ms(12),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: neutral.border,
+    backgroundColor: neutral.card,
+  },
+  leafRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
+    minHeight: vs(44),
+  },
+  leafRowText: { fontSize: ms(14), color: neutral.ink },
+  leafDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: neutral.border,
+    marginTop: vs(4),
+  },
+  dietRow: { flexDirection: 'row', flexWrap: 'wrap', gap: hs(8), marginTop: vs(10) },
+  dietChip: {
+    minHeight: vs(44),
+    paddingHorizontal: hs(16),
+    justifyContent: 'center',
+    borderRadius: ms(999),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: neutral.border,
+    backgroundColor: neutral.card,
+  },
+  dietChipOn: { borderColor: parentRamp.base, backgroundColor: semanticTint.info },
+  dietChipText: { fontSize: ms(13), fontWeight: '600', color: neutral.inkMuted },
+  dietChipTextOn: { color: parentRamp.base },
+  restoredNote: {
+    marginTop: vs(14),
+    padding: hs(12),
+    borderRadius: ms(12),
+    backgroundColor: semanticTint.info,
+  },
+  restoredNoteText: { fontSize: ms(12), lineHeight: ms(17), color: parentRamp.base },
   categoryRow: { flexDirection: 'row', gap: hs(8), marginTop: vs(10) },
   samePhoneRow: {
     flexDirection: 'row',

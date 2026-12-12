@@ -3,12 +3,14 @@ package sellers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
@@ -57,6 +59,7 @@ type DraftDetails struct {
 	ShopPhoneSameAsOwner bool        `json:"shopPhoneSameAsOwner,omitempty"`
 	ShopAddress          string      `json:"shopAddress,omitempty"`
 	Category             string      `json:"category,omitempty"`
+	CategoryID           string      `json:"categoryId,omitempty"`
 	CategoryLabel        string      `json:"categoryLabel,omitempty"`
 	CategoryPath         string      `json:"categoryPath,omitempty"`
 	StateCode            string      `json:"stateCode,omitempty"`
@@ -73,7 +76,12 @@ type DraftDetails struct {
 	BankName             string      `json:"bankName,omitempty"`
 	BankAccount          string      `json:"bankAccount,omitempty"`
 	BankIFSC             string      `json:"bankIfsc,omitempty"`
-	Photos               DraftPhotos `json:"photos"`
+	// 0211: the taxonomy leaves the merchant picked under their category (with their display
+	// labels, so support reads the same names they saw) and the Food shop's diet.
+	SubCategoryIDs    []string `json:"subCategoryIds,omitempty"`
+	SubCategoryLabels []string `json:"subCategoryLabels,omitempty"`
+	DietaryMode       string   `json:"dietaryMode,omitempty"`
+	Photos            DraftPhotos `json:"photos"`
 }
 
 // anyTyped reports whether the applicant has answered anything at all. A draft with no identity
@@ -83,13 +91,13 @@ func (d DraftDetails) anyTyped() bool {
 		d.OwnerName, d.OwnerPhone, d.ContactEmail, d.PAN, d.GSTIN, d.BusinessAddress,
 		d.ShopName, d.ShopPhone, d.ShopAddress, d.Category, d.CategoryPath, d.PinAddress,
 		d.LicenceNumber, d.TierCode, d.BankBeneficiary, d.BankName, d.BankAccount, d.BankIFSC,
-		d.Photos.Shop, d.Photos.Licence, d.Photos.Passbook,
+		d.Photos.Shop, d.Photos.Licence, d.Photos.Passbook, d.DietaryMode,
 	} {
 		if v != "" {
 			return true
 		}
 	}
-	return false
+	return len(d.SubCategoryIDs) > 0 || len(d.SubCategoryLabels) > 0
 }
 
 // sanitized trims and bounds every mirrored field. The client is our own app, but a draft row is
@@ -108,6 +116,7 @@ func (d DraftDetails) sanitized() DraftDetails {
 		ShopPhoneSameAsOwner: d.ShopPhoneSameAsOwner,
 		ShopAddress:          clampText(d.ShopAddress, draftTextMax),
 		Category:             clampCode(d.Category, draftCodeMax),
+		CategoryID:           clampCode(d.CategoryID, draftCodeMax),
 		CategoryLabel:        clampText(d.CategoryLabel, draftCodeMax),
 		CategoryPath:         clampText(d.CategoryPath, draftTextMax),
 		StateCode:            clampCode(d.StateCode, draftCodeMax),
@@ -121,6 +130,11 @@ func (d DraftDetails) sanitized() DraftDetails {
 		BankName:             clampText(d.BankName, draftNameMax),
 		BankAccount:          clampCode(d.BankAccount, draftAccountMax),
 		BankIFSC:             clampCode(d.BankIFSC, 11),
+		// 0211: the leaf ids and their labels are capped like every other code/detail field, the
+		// two lists stay parallel, and the diet collapses to the three stored values.
+		SubCategoryIDs:    clampCodeList(d.SubCategoryIDs, draftCodeMax),
+		SubCategoryLabels: clampTextList(d.SubCategoryLabels, draftCodeMax),
+		DietaryMode:       draftDietaryMode(d.DietaryMode),
 		Photos: DraftPhotos{
 			Shop:     attachmentStatus(d.Photos.Shop),
 			Licence:  attachmentStatus(d.Photos.Licence),
@@ -154,6 +168,62 @@ func clampCode(v string, max int) string {
 		v = v[:max]
 	}
 	return v
+}
+
+// maxDraftSubCategories caps the leaf set one draft mirrors (0211).
+const maxDraftSubCategories = 50
+
+// clampCodeList bounds and de-duplicates a list of code ids (the leaves the shop picked).
+func clampCodeList(ids []string, max int) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := clampCode(raw, max)
+		if id == "" || seen[id] || len(out) >= maxDraftSubCategories {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// clampTextList bounds a list of display labels (the leaves' names, as the merchant saw them).
+func clampTextList(labels []string, max int) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(labels))
+	for _, raw := range labels {
+		label := clampText(raw, max)
+		if label == "" || len(out) >= maxDraftSubCategories {
+			continue
+		}
+		out = append(out, label)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// draftDietaryMode keeps only the three stored diets; anything else is treated as unset.
+func draftDietaryMode(v string) string {
+	switch strings.ToUpper(strings.TrimSpace(v)) {
+	case "VEG":
+		return "VEG"
+	case "NON_VEG":
+		return "NON_VEG"
+	case "BOTH":
+		return "BOTH"
+	}
+	return ""
 }
 
 // Draft is one sellers.drafts row as the superadmin console reads it.
@@ -216,6 +286,27 @@ func (h *Handler) saveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]bool{"saved": true})
+}
+
+// getDraft returns the caller's own in-progress draft so the mobile app can restore server-persisted
+// progress on another device (or after a reinstall) instead of starting over from an empty form. 204
+// means the account has no draft — the device copy, if any, is the only one.
+func (h *Handler) getDraft(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserID(r.Context())
+	if userID == "" {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "sign in to read this draft")
+		return
+	}
+	draft, found, err := h.repo.GetDraft(r.Context(), userID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "draft_unavailable", "draft unavailable")
+		return
+	}
+	if !found {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, draft)
 }
 
 func (h *Handler) clearDraft(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +384,39 @@ func (r *Repo) SaveDraft(ctx context.Context, userID, ownerName, contactPhone, s
 		       updated_at    = now()`,
 		userID, ownerName, contactPhone, shopName, step, blob)
 	return err
+}
+
+// GetDraft returns the caller's one in-progress draft. found=false is the normal "no draft yet"
+// answer (never an error), so the client can restore across devices and reinstalls without treating a
+// missing row as a failure.
+func (r *Repo) GetDraft(ctx context.Context, userID string) (Draft, bool, error) {
+	if r.pool == nil {
+		return Draft{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	var (
+		d   Draft
+		raw []byte
+		at  time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		select user_id, owner_name, contact_phone, shop_name, step, details, updated_at
+		  from sellers.drafts
+		 where user_id = $1`, userID).
+		Scan(&d.UserID, &d.OwnerName, &d.ContactPhone, &d.ShopName, &d.Step, &raw, &at)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Draft{}, false, nil
+		}
+		return Draft{}, false, err
+	}
+	if len(raw) > 0 {
+		if uerr := json.Unmarshal(raw, &d.Details); uerr != nil {
+			// Same rule as the board: a row from an older build must not fail the read.
+			d.Details = DraftDetails{}
+		}
+	}
+	d.UpdatedAt = at.UTC().Format(time.RFC3339)
+	return d, true, nil
 }
 
 // DeleteDraft removes the caller's draft (successful submission or an emptied form).

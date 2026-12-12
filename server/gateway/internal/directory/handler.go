@@ -397,6 +397,12 @@ type vendorRequest struct {
 	Longitude          *float64 `json:"longitude"`
 	PlatformFeePct     int      `json:"platformFeePct"`
 	SellerCategoryID   string   `json:"sellerCategoryId"`
+	// 0211: the shop may bind several leaves of one root. Every id must be an active child of
+	// sellerCategoryId; the first one also becomes seller_subcategory_id for the older reads.
+	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds"`
+	// DietaryMode is the Food shop's diet (VEG / NON_VEG / BOTH). Omitted keeps the stored value on
+	// update and starts a new shop at BOTH; other verticals keep BOTH.
+	DietaryMode         string   `json:"dietaryMode"`
 	FSSAINumber        string   `json:"fssaiNumber"`
 	FSSAIFileKey       string   `json:"fssaiFileKey"`
 	FSSAIAssetID       string   `json:"fssaiAssetId"`
@@ -442,6 +448,42 @@ func validScheduleSlots(slots []string) bool {
 func scheduleLeadValid(minutes *int) bool {
 	return minutes == nil || (*minutes >= 0 && *minutes <= 1440)
 }
+
+// normalizeSubCategoryIDs trims, drops blanks, de-duplicates and caps the leaf set in the order the
+// merchant picked it, so the array stored is exactly what the picker showed and never repeats a leaf.
+func normalizeSubCategoryIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] || len(out) >= maxShopSubCategories {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// maxShopSubCategories caps the leaf set a shop may bind (the console offers far fewer per root).
+const maxShopSubCategories = 50
+
+// validDietaryMode keeps the Food diet to the three stored values; "" means "not sent", which leaves
+// the stored diet (create starts at BOTH).
+func validDietaryMode(mode string) bool {
+	switch strings.ToUpper(strings.TrimSpace(mode)) {
+	case "", "VEG", "NON_VEG", "BOTH":
+		return true
+	}
+	return false
+}
+
 
 // validClock reports whether s is a 24-hour HH:MM clock.
 func validClock(s string) bool {
@@ -531,6 +573,26 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	req.SellerSubCategoryIDs = normalizeSubCategoryIDs(req.SellerSubCategoryIDs)
+	if !validDietaryMode(req.DietaryMode) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "diet must be VEG, NON_VEG or BOTH")
+		return
+	}
+	if len(req.SellerSubCategoryIDs) > 0 {
+		if req.SellerCategoryID == "" {
+			httpx.Fail(w, http.StatusBadRequest, "sub_category_required", "pick a sub-category of the chosen category")
+			return
+		}
+		subOK, err := h.repo.ValidVendorSubCategories(r.Context(), req.SellerCategoryID, req.SellerSubCategoryIDs)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+			return
+		}
+		if !subOK {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category is not an active sub-category of the chosen category")
+			return
+		}
+	}
 
 	sellerID := auth.SellerID(r.Context())
 	stateCode := auth.StateCode(r.Context())
@@ -551,6 +613,8 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 		App: req.App, Address: req.Address, Phone: req.Phone,
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: req.FSSAINumber,
+		SellerSubCategoryIDs: req.SellerSubCategoryIDs,
+		DietaryMode:          strings.ToUpper(strings.TrimSpace(req.DietaryMode)),
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),
 		DrugLicenseNumber: req.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(req.DrugLicenseFileKey),
 		DrugLicenseCertAssetID:  strings.TrimSpace(req.DrugLicenseAssetID),
@@ -634,6 +698,26 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	req.SellerSubCategoryIDs = normalizeSubCategoryIDs(req.SellerSubCategoryIDs)
+	if !validDietaryMode(req.DietaryMode) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "diet must be VEG, NON_VEG or BOTH")
+		return
+	}
+	if len(req.SellerSubCategoryIDs) > 0 {
+		if req.SellerCategoryID == "" {
+			httpx.Fail(w, http.StatusBadRequest, "sub_category_required", "pick a sub-category of the chosen category")
+			return
+		}
+		subOK, err := h.repo.ValidVendorSubCategories(r.Context(), req.SellerCategoryID, req.SellerSubCategoryIDs)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+			return
+		}
+		if !subOK {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category is not an active sub-category of the chosen category")
+			return
+		}
+	}
 	if req.FSSAINumber != "" || req.FSSAIFileKey != "" || req.FSSAIAssetID != "" {
 		if req.FSSAINumber == "" || !isStorageKey(req.FSSAIFileKey) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "fssai number and certificate key are required together")
@@ -682,6 +766,8 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		Address: req.Address, Phone: req.Phone,
 		Latitude: req.Latitude, Longitude: req.Longitude, PlatformFeePct: req.PlatformFeePct,
 		SellerCategoryID: strings.TrimSpace(req.SellerCategoryID), FSSAINumber: strings.TrimSpace(req.FSSAINumber),
+		SellerSubCategoryIDs: req.SellerSubCategoryIDs,
+		DietaryMode:          strings.ToUpper(strings.TrimSpace(req.DietaryMode)),
 		FSSAICertKey: strings.TrimSpace(req.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(req.FSSAIAssetID),
 		DrugLicenseNumber: req.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(req.DrugLicenseFileKey),
 		DrugLicenseCertAssetID:  strings.TrimSpace(req.DrugLicenseAssetID),

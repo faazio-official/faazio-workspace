@@ -245,6 +245,7 @@ func (h *Handler) Register(r chi.Router) {
 
 	// In-progress "Sell with us" drafts (0163): the app autosaves on typing; the superadmin console
 	// lists who started and stopped. Authenticated caller saves their own; admins list all.
+	r.With(auth.Require).Get("/seller-drafts/me", h.getDraft)
 	r.With(auth.Require).Put("/seller-drafts/me", h.saveDraft)
 	r.With(auth.Require).Delete("/seller-drafts/me", h.clearDraft)
 	r.Group(func(g chi.Router) {
@@ -424,6 +425,13 @@ type vendorApplication struct {
 	// SubCategoryID is the finer taxonomy row picked in the app under CategoryID; optional, but when
 	// present it must be an active child of CategoryID in the same app pool.
 	SubCategoryID  string `json:"subCategoryId"`
+	// 0211: the shop may sell under several leaves of the same root. Each id must be an active child
+	// of CategoryID; the first one also becomes seller_subcategory_id, so a client that sends only the
+	// single field keeps working.
+	SubCategoryIDs []string `json:"subCategoryIds"`
+	// DietaryMode is a FOOD shop's diet (VEG / NON_VEG / BOTH). Empty means BOTH; every other
+	// vertical stores BOTH.
+	DietaryMode    string `json:"dietaryMode"`
 	PlatformFeePct int    `json:"platformFeePct"`
 	FSSAINumber    string `json:"fssaiNumber"`
 	FSSAIFileKey   string `json:"fssaiFileKey"`
@@ -538,6 +546,41 @@ func (h *Handler) allowPublicApplication(r *http.Request) bool {
 	day := time.Now().UTC().Format("20060102")
 	n, err := h.cache.Incr(r.Context(), cache.SellerApplicationRate(ipHash, day), cache.TTLPublicSellerRate)
 	return err != nil || n <= maxPublicSellerApplicationsPerIPPerDay
+}
+
+// maxShopSubCategories caps the leaf set one shop may register under (0211).
+const maxShopSubCategories = 50
+
+// normalizeSubCategoryIDs trims, drops blanks, de-duplicates and caps the leaf set in the order the
+// merchant picked it, so the array written is exactly what the picker showed.
+func normalizeSubCategoryIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] || len(out) >= maxShopSubCategories {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// validDietaryMode keeps the Food diet to the three stored values; "" means "not sent", which
+// stores BOTH.
+func validDietaryMode(mode string) bool {
+	switch strings.ToUpper(strings.TrimSpace(mode)) {
+	case "", "VEG", "NON_VEG", "BOTH":
+		return true
+	}
+	return false
 }
 
 func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, public bool) {
@@ -724,6 +767,34 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 				return
 			}
 		}
+		// 0211: a shop may register under several leaves of the same root. Every id has to be an
+		// active child of the submitted category, and the single field falls back to the first one so
+		// an older client that sends only `subCategoryId` stores exactly one leaf.
+		ids := normalizeSubCategoryIDs(v.SubCategoryIDs)
+		if len(ids) == 0 && v.SubCategoryID != "" {
+			ids = []string{v.SubCategoryID}
+		}
+		if len(ids) > 0 {
+			if v.CategoryID == "" {
+				httpx.Fail(w, http.StatusBadRequest, "sub_category_required", "a sub-category needs a category")
+				return
+			}
+			ok, err := h.repo.ValidSubCategoryIDs(r.Context(), v.App, v.CategoryID, ids)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !ok {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "sub-category is not an active sub-category of the chosen category")
+				return
+			}
+			v.SubCategoryIDs = ids
+			v.SubCategoryID = ids[0]
+		}
+		if !validDietaryMode(v.DietaryMode) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "diet must be VEG, NON_VEG or BOTH")
+			return
+		}
 		// Licences are optional at submission: an admin verifies them during review, and a vendor may
 		// attach them later. If one part is supplied, require the number + certificate key + media asset
 		// together — the review card previews the file by asset id, so a licence saved without one is a
@@ -891,6 +962,8 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 			Hours: v.Hours, OpenTime: v.OpenTime, CloseTime: v.CloseTime,
 			Latitude: v.Latitude, Longitude: v.Longitude, PlatformFeePct: v.PlatformFeePct,
 			SellerCategoryID: v.CategoryID, SellerSubCategoryID: v.SubCategoryID, FSSAINumber: v.FSSAINumber,
+			SellerSubCategoryIDs: v.SubCategoryIDs,
+			DietaryMode:          strings.ToUpper(strings.TrimSpace(v.DietaryMode)),
 			FSSAICertKey: strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),
 			DrugLicenseNumber: v.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(v.DrugLicenseFileKey),
 			DrugLicenseCertAssetID: strings.TrimSpace(v.DrugLicenseAssetID),

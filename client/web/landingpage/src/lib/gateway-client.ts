@@ -137,6 +137,11 @@ export interface SellerApplicationInput {
     app: string;
     categoryId?: string;
     subCategoryId?: string;
+    /** 0211: every leaf the merchant picked under `categoryId`; the gateway keeps the first as the
+     *  single `subCategoryId`, so both fields travel together. */
+    subCategoryIds?: string[];
+    /** 0211: a FOOD shop's diet (VEG / NON_VEG / BOTH); other verticals stay BOTH. */
+    dietaryMode?: string;
     platformFeePct: number;
     address: string;
     phone: string;

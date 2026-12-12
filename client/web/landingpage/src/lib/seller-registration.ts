@@ -3,6 +3,41 @@ import type { SellerApplicationInput, UploadedDocument } from "./gateway-client"
 
 export type ShopApp = "MART" | "FOOD" | "PHARMA";
 
+/**
+ * The diet a shop declares. Food shops use all three (0211); every other vertical keeps BOTH,
+ * which is what "not answered" means.
+ */
+export type ShopDiet = "VEG" | "NON_VEG" | "BOTH";
+
+/** The three diet choices in the order the picker shows them (0211). */
+export const DIET_OPTIONS: { value: ShopDiet; label: string }[] = [
+  { value: "VEG", label: "Pure Veg" },
+  { value: "NON_VEG", label: "Non-Veg" },
+  { value: "BOTH", label: "Veg & Non-Veg" },
+];
+
+/** A stored diet code as the merchant-facing label; an unknown code reads as "Veg & Non-Veg". */
+export function dietLabel(diet: ShopDiet | string): string {
+  return DIET_OPTIONS.find((option) => option.value === diet)?.label ?? "Veg & Non-Veg";
+}
+
+/**
+ * The leaves a shop is bound to: the picked set, falling back to the single field so a draft written
+ * before 0211 (or a caller that only sets `subCategoryId`) still reads as one leaf.
+ */
+export function shopLeaves(vendor: Pick<VendorDraft, "subCategoryIds" | "subCategoryId">): string[] {
+  if (vendor.subCategoryIds.length > 0) return vendor.subCategoryIds;
+  return vendor.subCategoryId ? [vendor.subCategoryId] : [];
+}
+
+/** Store a picked leaf set, keeping the single field synced to the first leaf (0211). */
+export function withShopLeaves(patch: { subCategoryIds: string[] }): Partial<VendorDraft> {
+  const ids = patch.subCategoryIds.filter((id, index, all) => Boolean(id) && all.indexOf(id) === index);
+  return { subCategoryIds: ids, subCategoryId: ids[0] ?? "" };
+}
+
+
+
 export interface PhotoRef {
   assetId: string;
   key: string;
@@ -29,6 +64,11 @@ export interface VendorDraft {
   districtName: string;
   categoryId: string;
   subCategoryId: string;
+  /** 0211: every leaf picked under `categoryId` (the picker's chips). `subCategoryId` mirrors the
+   *  first one, which is what the gateway stores as the shop's catalog binding. */
+  subCategoryIds: string[];
+  /** A FOOD shop's diet (0211); every other vertical keeps BOTH. */
+  dietaryMode: ShopDiet;
   photos: PhotoRef[];
   licenceNumber: string;
   licenceDocument: UploadedDocument | null;
@@ -71,6 +111,8 @@ export function newVendorDraft(): VendorDraft {
     districtName: "",
     categoryId: "",
     subCategoryId: "",
+    subCategoryIds: [],
+    dietaryMode: "BOTH",
     photos: [],
     licenceNumber: "",
     licenceDocument: null,
@@ -131,7 +173,10 @@ export function validateBusiness(business: BusinessDraft, vendor: VendorDraft): 
   if (!isValidPhone(vendor.phone)) return "Enter a valid 10-digit shop number.";
   if (!/^\S+@\S+\.\S+$/.test(business.contactEmail.trim())) return "Enter a valid contact email.";
   if (!vendor.categoryId) return "Pick the shop's category.";
-  if (!vendor.subCategoryId) return "Pick the shop's sub-category.";
+  if (shopLeaves(vendor).length === 0) return "Pick the shop's sub-category (one or more).";
+  if (!DIET_OPTIONS.some((option) => option.value === vendor.dietaryMode)) {
+    return "Pick whether the shop is Pure Veg, Non-Veg or both.";
+  }
   if (vendor.photos.length === 0) {
     return "Add a shop photo — customers see it, and an admin cannot review a shop without one.";
   }
@@ -202,6 +247,7 @@ export function buildApplication(input: {
   const licence = licenceFor(vendor);
   const isDrug = vendor.app === "PHARMA";
   const hasLicence = licence.number.trim().length > 0;
+  const leaves = shopLeaves(vendor);
   return {
     ownerName: business.ownerName.trim(),
     gstin: payout.gstin.trim().toUpperCase(),
@@ -221,7 +267,9 @@ export function buildApplication(input: {
         name: vendor.name.trim(),
         app: vendor.app,
         categoryId: vendor.categoryId,
-        subCategoryId: vendor.subCategoryId,
+        subCategoryId: leaves[0] ?? "",
+        subCategoryIds: leaves,
+        dietaryMode: vendor.dietaryMode,
         platformFeePct: commissionPct,
         address: vendor.address.trim(),
         phone: toE164(vendor.phone),
@@ -264,4 +312,129 @@ export function buildApplication(input: {
     partnerAgreementAccepted: true,
     ipLicenseGranted: true,
   };
+}
+
+
+/* --------------------------- local draft (accidental back / reload) --------------------------- */
+
+/**
+ * Where the "Sell with us" form keeps its own progress. A merchant who hits Back, reloads or follows
+ * a link mid-application comes back to the same answers instead of an empty form. Only what the form
+ * holds is stored: an uploaded document keeps its Storage key and asset id (never the File bytes), and
+ * the image URIs the shop-photo field already holds are page-local object URLs, so a restored draft
+ * lists them and asks for a re-upload when the browser has dropped them (`shopPhotoIds` are sent, the
+ * preview is what a reload loses). Nothing here is sent anywhere.
+ */
+export const WEB_DRAFT_KEY = "faazio:web:sell-with-us:draft:v1";
+
+const WEB_DRAFT_VERSION = 1;
+
+export interface WebDraft {
+  version: number;
+  updatedAt: number;
+  step: 1 | 2;
+  business: BusinessDraft;
+  vendor: VendorDraft;
+  payout: PayoutDraft;
+  tierCode: string;
+}
+
+/** True when the form holds anything worth restoring (an untouched form never writes a draft). */
+export function hasWebDraftContent(
+  draft: Pick<WebDraft, "business" | "vendor" | "payout" | "tierCode">,
+): boolean {
+  const filled = (v: string): boolean => typeof v === "string" && v.trim().length > 0;
+  const { business: b, vendor: v, payout: p } = draft;
+  if (
+    filled(b.ownerName) ||
+    filled(b.contactPhone) ||
+    filled(b.contactEmail) ||
+    filled(p.pan) ||
+    filled(p.gstin) ||
+    filled(p.bankBeneficiary) ||
+    filled(p.bankName) ||
+    filled(p.bankAccountNumber) ||
+    filled(p.bankIfsc) ||
+    p.passbook !== null ||
+    filled(draft.tierCode)
+  ) {
+    return true;
+  }
+  return (
+    filled(v.name) ||
+    filled(v.phone) ||
+    filled(v.address) ||
+    filled(v.licenceNumber) ||
+    v.licenceDocument !== null ||
+    v.photos.length > 0 ||
+    v.latitude != null ||
+    v.longitude != null ||
+    filled(v.categoryId) ||
+    shopLeaves(v).length > 0
+  );
+}
+
+export function buildWebDraft(input: {
+  step: 1 | 2;
+  business: BusinessDraft;
+  vendor: VendorDraft;
+  payout: PayoutDraft;
+  tierCode: string;
+}): WebDraft {
+  return { version: WEB_DRAFT_VERSION, updatedAt: Date.now(), ...input };
+}
+
+/**
+ * Read the stored draft. Corrupt, older-version or half-written data is ignored rather than restored
+ * into the form, and the two fields 0211 added are coerced so a draft saved before them still loads.
+ */
+export function readWebDraft(): WebDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(WEB_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WebDraft>;
+    if (!parsed || parsed.version !== WEB_DRAFT_VERSION) return null;
+    if (!parsed.business || !parsed.vendor || !parsed.payout) return null;
+    const vendor = parsed.vendor as VendorDraft;
+    return {
+      version: WEB_DRAFT_VERSION,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      step: parsed.step === 2 ? 2 : 1,
+      business: parsed.business,
+      vendor: {
+        ...vendor,
+        subCategoryIds: Array.isArray(vendor.subCategoryIds)
+          ? vendor.subCategoryIds.filter((id): id is string => typeof id === "string")
+          : [],
+        dietaryMode: DIET_OPTIONS.some((option) => option.value === vendor.dietaryMode)
+          ? vendor.dietaryMode
+          : "BOTH",
+      },
+      payout: parsed.payout,
+      tierCode: typeof parsed.tierCode === "string" ? parsed.tierCode : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a draft. Best-effort: a browser with storage disabled must never block the form. */
+export function writeWebDraft(draft: WebDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WEB_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Storage full or blocked (private mode) — the form still works in memory.
+  }
+}
+
+/** Drop the draft: after a successful submit, or when the merchant starts fresh. */
+export function clearWebDraft(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(WEB_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
 }
