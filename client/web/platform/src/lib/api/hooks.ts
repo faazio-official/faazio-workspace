@@ -360,8 +360,9 @@ export function useSellerStores(): {
     readSellerStores();
   }, [version, dataVersion]);
 
-  // A failed read ends the skeleton and shows the retry notice instead of spinning forever.
-  return { stores, loading: remoteConfigured() && !loaded && error === null, reload };
+  // A failed read ends the skeleton and shows the retry notice instead of spinning forever. `!error`
+  // (not `error === null`) also covers a snapshot persisted before this field existed.
+  return { stores, loading: remoteConfigured() && !loaded && !error, reload };
 }
 
 /** How often the console re-reads the shop list while it is on screen. */
