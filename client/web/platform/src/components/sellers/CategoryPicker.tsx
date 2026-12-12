@@ -16,6 +16,8 @@ export interface CategoryPickerOption {
   group?: string | undefined;
   /** One short fact about the leaf, e.g. "GST 5%". */
   hint?: string | undefined;
+  /** How many listings already sit in this leaf. Absent = no badge (a new leaf). */
+  count?: number | undefined;
 }
 
 export function CategoryPicker({
@@ -128,9 +130,16 @@ export function CategoryPicker({
                         {sub || "—"}
                       </span>
                     </span>
-                    {selected ? (
-                      <Check className="h-4 w-4 shrink-0 text-success" />
-                    ) : null}
+                    <span className="flex shrink-0 items-center gap-2">
+                      {/* How many dishes already sit here: the seller can see a populated leaf
+                          from an empty one without opening it. */}
+                      {option.count !== undefined ? (
+                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                          {option.count}
+                        </span>
+                      ) : null}
+                      {selected ? <Check className="h-4 w-4 shrink-0 text-success" /> : null}
+                    </span>
                   </button>
                 );
               })

@@ -27,7 +27,7 @@ import FoodDietBar from '../components/FoodDietBar';
 import FoodCategoryRail from '../components/FoodCategoryRail';
 import CuisinePillRail from '../components/CuisinePillRail';
 import SectionHeader from '../components/SectionHeader';
-import FeaturedDishCarousel from '../components/FeaturedDishCarousel';
+import MenuItemRow from '../components/MenuItemRow';
 import FoodSectionHeader from '../components/FoodSectionHeader';
 import MindGridRail from '../components/MindGridRail';
 import RestaurantGrid from '../components/RestaurantGrid';
@@ -187,6 +187,11 @@ export function FoodHomeScreen({ navigation }: Props) {
     (dish: SpecialDish) => void updateQuantity(dish.id, -1),
     [updateQuantity],
   );
+  // The row owns its cart line, so adding a dish repaints that row only instead of every rail.
+  const cartQuantity = useCallback((id: string) => {
+    const line = useCartStore.getState().cart.find((entry) => entry.id === id);
+    return line?.quantity ?? 0;
+  }, []);
 
   const openMindSearch = useCallback((item: FoodType) => openSearch(item.name), [openSearch]);
 
@@ -278,13 +283,22 @@ export function FoodHomeScreen({ navigation }: Props) {
               <SectionHeader title={searching ? 'Dishes' : "Today's Special Near You"} />
             </View>
             {specials.length > 0 ? (
-              <FeaturedDishCarousel
-                dishes={specials}
-                onPress={openDishProduct}
-                onAdd={addDishAndOpen}
-                onIncrement={incrementDish}
-                onDecrement={decrementDish}
-              />
+              // The same wide dish row the restaurant page draws: veg mark, name, restaurant,
+              // description and price on the left, a square photo with the Add (or "Sold out")
+              // on the right. One card, so Food Home and the menu never teach two designs.
+              <View style={styles.dishList}>
+                {specials.slice(0, 6).map((dish) => (
+                  <MenuItemRow
+                    key={dish.id}
+                    dish={dish}
+                    quantity={cartQuantity(dish.id)}
+                    onPress={() => openDishProduct(dish)}
+                    onAdd={() => addDishAndOpen(dish)}
+                    onIncrement={() => incrementDish(dish)}
+                    onDecrement={() => decrementDish(dish)}
+                  />
+                ))}
+              </View>
             ) : feed.specials.length === 0 ? (
               feed.feedAuthoritative ? (
                 <View style={styles.sectionEmpty}>
@@ -453,6 +467,10 @@ const styles = StyleSheet.create({
   },
   categoryRailWrap: {
     marginTop: SPACE.BLOCK,
+  },
+  /** The wide dish rows share the screen's own side gutter. */
+  dishList: {
+    paddingHorizontal: hs(12),
   },
   sectionHeaderWrap: {
     paddingHorizontal: hs(12),

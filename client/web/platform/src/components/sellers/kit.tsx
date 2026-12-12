@@ -60,12 +60,18 @@ export function Sheet({
   title,
   children,
   footer,
+  side = false,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /**
+   * Desk layout: on ≥ md the sheet becomes a right-hand slide-over (the board behind stays
+   * visible) while phones keep the bottom sheet. Default false keeps every existing sheet as it is.
+   */
+  side?: boolean | undefined;
 }) {
   // Portalled out of the page: a seller sheet is often opened from a sticky header (`z-30`), and a
   // `position: sticky` + `z-index` header is a stacking context — anything inside it paints below
@@ -121,7 +127,10 @@ export function Sheet({
       role="dialog"
       aria-modal="true"
       aria-label={title ?? "Options"}
-      className="fixed inset-x-0 z-50 flex justify-center md:left-60"
+      className={cn(
+        "fixed inset-x-0 z-50 flex justify-center md:left-60",
+        side && "md:justify-end",
+      )}
       // The visible box, not the window: with the keyboard up the sheet still ends above it.
       style={{ top: box ? box.top : 0, height: box ? box.height : "100%" }}
     >
@@ -132,16 +141,42 @@ export function Sheet({
         onClick={onClose}
         className="absolute inset-0 animate-fade bg-foreground/50"
       />
-      <div className="relative mt-auto flex max-h-[calc(100%-0.5rem)] w-full max-w-[430px] flex-col">
+      <div
+        className={cn(
+          "relative mt-auto flex max-h-[calc(100%-0.5rem)] w-full max-w-[430px] flex-col",
+          side && "md:mt-0 md:h-full md:max-h-none md:max-w-xl md:pb-0",
+        )}
+      >
         <button
           onClick={onClose}
           aria-label="Close"
-          className="mx-auto mb-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background"
+          className={cn(
+            "mx-auto mb-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background",
+            side && "md:hidden",
+          )}
         >
           <X className="h-4 w-4" />
         </button>
-        <div className="animate-sheet flex min-h-0 flex-col rounded-t-3xl bg-card">
-          {title && <h3 className="px-5 pt-5 text-lg font-bold">{title}</h3>}
+        <div
+          className={cn(
+            "animate-sheet flex min-h-0 flex-col rounded-t-3xl bg-card",
+            side && "md:h-full md:rounded-none md:border-l md:border-border",
+          )}
+        >
+          {(title || side) && (
+            <div className="flex items-center gap-2 px-5 pt-5">
+              {title && <h3 className="min-w-0 flex-1 text-lg font-bold">{title}</h3>}
+              {side && (
+                <button
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="hidden shrink-0 rounded-full p-1 text-muted-foreground hover:bg-muted md:block"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
           <div
             onFocus={keepFieldVisible}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3 [scroll-padding-block:0.75rem]"

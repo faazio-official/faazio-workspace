@@ -377,10 +377,35 @@ export interface SduiPreviewStore {
   offerTag?: string | undefined;
 }
 
+/**
+ * One compiled dish row of a `dishRail` (`contracts.DishCard`). It is a `directory.menus` row, not
+ * a catalogue product: money is in rupees, and the taxonomy placement travels so the canvas can show
+ * which section/sub-category the rail resolved.
+ */
+export interface SduiPreviewDish {
+  id: string;
+  name: string;
+  nameTa?: string | undefined;
+  venueId: string;
+  venue?: string | undefined;
+  image?: string | null;
+  price: number;
+  originalPrice?: number | null;
+  isVeg?: boolean | null;
+  rating?: number | undefined;
+  inStock?: boolean | undefined;
+  sectionId?: string | undefined;
+  sectionName?: string | undefined;
+  subCategoryId?: string | undefined;
+  subCategoryName?: string | undefined;
+}
+
 /** A draft section compiled against live data: the authored section plus the rows it resolves to. */
 export interface SduiPreviewSection extends SduiFeedSection {
   products: SduiPreviewProduct[];
   stores?: SduiPreviewStore[] | undefined;
+  /** Rows of a `dishRail`: the district's ACTIVE dishes, scoped to the rail's taxonomy leaves. */
+  dishes?: SduiPreviewDish[] | undefined;
 }
 
 /** The `POST /admin/sdui/preview` envelope (`sdui.previewResponse`). */

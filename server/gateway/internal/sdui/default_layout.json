@@ -513,7 +513,7 @@
       "title": "Today's Special",
       "subtitle": "",
       "accent": "#1E5D44",
-      "kind": "productRail",
+      "kind": "dishRail",
       "fillMode": "auto",
       "limit": 10,
       "preset": {

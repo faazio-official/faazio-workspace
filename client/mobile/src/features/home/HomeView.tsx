@@ -8,7 +8,7 @@ import type { SduiBanner, SduiCampaign, SduiSection } from '@data/home/sdui';
 import type { Product, StoreProfile } from '@data/types';
 import type { StoreRecord } from '@data/directory/stores';
 import type { SubAppId } from '@/state/uiStore';
-import { gateway } from '@/services/api/GatewayClient';
+import { gateway, type DishCard } from '@/services/api/GatewayClient';
 import { useHomeFeed } from './hooks/useHomeFeed';
 import { SECTOR_ART_H } from './hubHeader';
 import { usePullToRefreshGate } from '@/hooks/usePullToRefreshGate';
@@ -21,6 +21,7 @@ import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import AdBannerSection from '@/features/home/sections/AdBannerSection';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
+import DishRailSection from '@/features/home/sections/DishRailSection';
 import CoinsPromoBanners from '@/components/shared/CoinsPromoBanners';
 import MostRatedRestaurantsSection from '@/features/home/sections/MostRatedRestaurantsSection';
 import RecentlyViewedRailSection from '@/features/home/sections/RecentlyViewedRailSection';
@@ -91,6 +92,8 @@ interface HomeRow {
   /** Dynamic rails drop out when their server join is empty; defaults to true. */
   hideWhenEmpty?: boolean;
   products?: Product[];
+  /** `directory.menus` dishes a Food `dishRail` resolved (never a catalog row). */
+  dishes?: DishCard[];
   stores?: StoreRecord[];
   chipProducts?: Record<string, string[]>;
   chips?: SduiSection['chips'];
@@ -271,6 +274,9 @@ function HomeView({
       districtIds: s.districtIds,
       hideWhenEmpty: s.hideWhenEmpty,
       products: s.products as unknown as Product[],
+      // A Food dish rail ships `directory.menus` rows instead of catalog products; both travel so
+      // the renderer can pick the right card without a second read.
+      ...(s.dishes && s.dishes.length > 0 ? { dishes: s.dishes } : {}),
       stores: s.stores,
       campaigns: s.campaigns,
       banners: s.banners,
@@ -381,10 +387,20 @@ function HomeView({
           return null;
         case 'promoPair':
           return onOpenYou ? <CoinsPromoBanners onOpenYou={onOpenYou} /> : null;
-        case 'productRail':
+        case 'dishRail':
+        case 'productRail': {
+          // The payload says which id space the rail resolved: a `dishRail` carries
+          // `directory.menus` dishes, a `productRail` carries `catalog.products`. One case renders
+          // both, so a Food dish wears the Food card and a product keeps the product card.
+          const dishes = row.dishes ?? [];
+          if (dishes.length > 0) {
+            return <DishRailSection {...sectionProps} {...authored} dishes={dishes} />;
+          }
+          if (widget === 'dishRail') return null;
           return drops && emptyRail ? null : (
             <DealsOfDaySection {...sectionProps} {...authored} products={products} />
           );
+        }
         case 'adRail':
           // Retired with 0208 for the same reason as `adShelves`.
           return null;

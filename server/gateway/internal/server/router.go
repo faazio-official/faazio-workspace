@@ -242,7 +242,7 @@ func NewRouter(d Deps) http.Handler {
 	recoService := reco.NewService(recoRepo, catalogRepo, d.Cache)
 
 	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).Register(r)
-	search.NewHandler(catalogRepo, d.Cache).Register(r)
+	search.NewHandler(catalogRepo, d.Cache).WithDishes(directoryRepo).Register(r)
 	// English→Tamil spelling for the seller portal's live name_ta field.
 	translit.NewHandler(d.Cache).Register(r)
 	directory.NewHandler(directoryRepo, d.Cache, adminsRepo, mediaRepo).Register(r)

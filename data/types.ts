@@ -457,6 +457,29 @@ export interface SpecialDish {
   isSponsored?: boolean;
   slotId?: string;
   impressionToken?: string;
+  /**
+   * Menu taxonomy placement (0124), carried by `GET /stores/{id}/menu`. The restaurant screens group
+   * the menu by `sectionName` → `subCategoryName` in the server's own section order; `cuisine` is only
+   * the legacy fallback for a dish filed before the taxonomy existed.
+   */
+  sectionId?: string;
+  sectionName?: string;
+  subCategoryId?: string;
+  subCategoryName?: string;
+  /** Dietary classification the seller picked (VEG / NON_VEG / EGG); `isVeg` stays the veg mark. */
+  dietaryType?: 'VEG' | 'NON_VEG' | 'EGG';
+  /** Superadmin facet options applied to the dish (Patty: Chicken, Bun: Brioche, …). */
+  attributeOptionIds?: string[];
+  /**
+   * The seller's In stock / Out of stock toggle. `false` means the dish stays on the menu but shows
+   * a "Sold out" badge and cannot be added — checkout refuses it too.
+   */
+  inStock?: boolean;
+  /**
+   * True when this card came from a `directory.menus` dish (a Food search hit) rather than a
+   * catalogue row: the search shell opens the restaurant instead of a product page for it.
+   */
+  isDish?: boolean;
 }
 
 /** Top-of-week dish rail entry (owner: features/food). */

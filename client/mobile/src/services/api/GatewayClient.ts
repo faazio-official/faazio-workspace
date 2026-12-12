@@ -186,6 +186,18 @@ export interface ProductView extends CatalogEntry {
   stock: StockRow | undefined;
   /** Set by GET /products/nearby (km from the caller's live fix). */
   distanceKm?: number;
+  /**
+   * Set by /search for a `directory.menus` dish: the row is a restaurant dish, not a catalogue
+   * listing, so the Food search card opens its restaurant instead of a product page.
+   */
+  isDish?: boolean;
+  /** Menu taxonomy placement of a searched dish (0124). */
+  sectionId?: string;
+  sectionName?: string;
+  subCategoryId?: string;
+  subCategoryName?: string;
+  /** The dish's own stock toggle; absent on a catalogue row (inventory.stock owns that). */
+  inStock?: boolean;
 }
 
 /**
@@ -461,6 +473,17 @@ export interface MenuDish {
   /** The venue's IST hours, so a cached rail card can re-evaluate the flag when served. */
   openTime?: string;
   closeTime?: string;
+  /** Menu taxonomy placement the gateway resolved (0124): section header + leaf sub-category. */
+  sectionId?: string;
+  sectionName?: string;
+  subCategoryId?: string;
+  subCategoryName?: string;
+  /** Dietary classification the seller picked; `isVeg` stays the veg mark. */
+  dietaryType?: 'VEG' | 'NON_VEG' | 'EGG';
+  /** Superadmin facet options applied to the dish. */
+  attributeOptionIds?: string[];
+  /** The seller's In stock toggle: `false` = on the menu but sold out (and refused at checkout). */
+  inStock?: boolean;
 }
 
 /** One approved add-on linked to a dish (customer-facing, whole rupees). */
@@ -511,6 +534,18 @@ export interface DishCard {
   availabilitySlots?: AvailabilitySlot[];
   isAvailableNow?: boolean;
   nextAvailableAt?: string;
+  /**
+   * Menu taxonomy placement resolved by the gateway (0124): the section header and leaf sub-category
+   * the dish is filed under, in the server's own sort order. A rail card can show the section it
+   * came from without a second read.
+   */
+  sectionId?: string;
+  sectionName?: string;
+  subCategoryId?: string;
+  subCategoryName?: string;
+  /** The serving shop's manual pause and resolved orderable flag, so a cached rail greys in place. */
+  manualClosed?: boolean;
+  isOpen?: boolean;
 }
 
 /** One Food cuisine/category pill of the district (`contracts.CuisinePill`). */

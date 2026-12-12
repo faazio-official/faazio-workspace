@@ -331,6 +331,7 @@ var sectionKinds = map[string]bool{
 	"adShelves":    true,
 	"promoPair":    true,
 	"productRail":  true,
+	"dishRail":     true,
 	"adRail":       true,
 	"storeRail":    true,
 	"recentRail":   true,

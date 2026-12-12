@@ -40,11 +40,54 @@ type Reader interface {
 type Handler struct {
 	reader Reader
 	cache  *cache.Cache
+	// dishes is the optional directory.menus reader (contracts.DishSearcher). Without it search
+	// serves catalogue rows only, so a deployment that does not wire the directory context keeps
+	// working exactly as before.
+	dishes contracts.DishSearcher
 }
 
 // NewHandler builds the search handler.
 func NewHandler(reader Reader, c *cache.Cache) *Handler {
 	return &Handler{reader: reader, cache: c}
+}
+
+// WithDishes attaches the dish search leg. A Food dish is a `directory.menus` row, not a
+// `catalog.products` row, so the catalogue FTS can never see the dish a restaurant published
+// today; this is the read that makes /seller/menus content findable.
+func (h *Handler) WithDishes(dishes contracts.DishSearcher) *Handler {
+	h.dishes = dishes
+	return h
+}
+
+// wantsDishes reports whether a search should also read directory.menus. A FOOD search is dishes
+// plus the legacy catalogue rows migrated into the menu; a global search (no app) merchandises every
+// vertical, so it reads both. A MART/PHARMA search never reads menus.
+func wantsDishes(app string) bool {
+	return app == "" || app == contracts.AppFood
+}
+
+// mergeDishes appends the dish leg to a product result list, de-duplicated by id so a legacy
+// catalogue row and its `directory.menus` twin never render two cards for one dish.
+func mergeDishes(products, dishes []contracts.Product) []contracts.Product {
+	if len(dishes) == 0 {
+		if products == nil {
+			return []contracts.Product{}
+		}
+		return products
+	}
+	seen := make(map[string]struct{}, len(products))
+	for _, p := range products {
+		seen[p.ID] = struct{}{}
+	}
+	out := products
+	for _, d := range dishes {
+		if _, dup := seen[d.ID]; dup {
+			continue
+		}
+		seen[d.ID] = struct{}{}
+		out = append(out, d)
+	}
+	return out
 }
 
 // Register mounts the search endpoints onto the shared router.
@@ -87,6 +130,16 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
 			return
 		}
+		// The id drill-in is the one read a "Biryani" sub-category tap lands on, so a Food
+		// drill-in must also list the dishes filed under that leaf (or root).
+		if h.dishes != nil && wantsDishes(app) {
+			dishes, dishErr := h.dishes.SearchDishes(r.Context(), "", district, categoryID, subcategoryID, limit)
+			if dishErr != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
+				return
+			}
+			products = mergeDishes(products, dishes)
+		}
 		if products == nil {
 			products = []contracts.Product{}
 		}
@@ -115,6 +168,16 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
 		return
+	}
+	// Dishes live in directory.menus, so the catalogue FTS above can never return the dish a
+	// restaurant published today. Merge that leg for a Food or global search.
+	if h.dishes != nil && wantsDishes(app) {
+		dishes, dishErr := h.dishes.SearchDishes(r.Context(), q, district, "", "", limit)
+		if dishErr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
+			return
+		}
+		products = mergeDishes(products, dishes)
 	}
 	if products == nil {
 		products = []contracts.Product{}
@@ -166,6 +229,16 @@ func (h *Handler) voice(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
 		return
+	}
+	// Same dish leg as the typed read: a spoken "biryani" or "தோசை" matches a dish's name, Tamil
+	// name or phonetic alias through the menus trigram index (0161) rather than the catalogue's.
+	if h.dishes != nil && wantsDishes(app) {
+		dishes, dishErr := h.dishes.VoiceSearchDishes(r.Context(), candidates, district, limit)
+		if dishErr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "search_unavailable", "search unavailable")
+			return
+		}
+		products = mergeDishes(products, dishes)
 	}
 	if products == nil {
 		products = []contracts.Product{}

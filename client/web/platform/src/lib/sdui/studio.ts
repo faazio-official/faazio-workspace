@@ -19,6 +19,7 @@ export const SECTION_KINDS = [
   "adShelves",
   "promoPair",
   "productRail",
+  "dishRail",
   "adRail",
   "storeRail",
   "recentRail",
@@ -47,7 +48,7 @@ export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
   martDeals: "productRail",
   martEssentials: "productRail",
   foodHero: "heroCarousel",
-  foodSpecials: "productRail",
+  foodSpecials: "dishRail",
   mostRatedVenues: "storeRail",
   pharmaHero: "heroCarousel",
   pharmaPopular: "productRail",
@@ -70,6 +71,7 @@ export const KIND_LABELS: Record<SectionKind, string> = {
   adShelves: "Sponsored Product Shelves",
   promoPair: "Promo Banner Pair",
   productRail: "Product Rail",
+  dishRail: "Dish Rail",
   adRail: "Sponsored Ad Rail",
   storeRail: "Store / Restaurant Rail",
   recentRail: "Recently Viewed Rail",
@@ -81,6 +83,7 @@ export const KIND_LABELS: Record<SectionKind, string> = {
 /** Kinds whose rows the compile pass resolves: only these own data-source controls. */
 export const DATA_DRIVEN_KINDS: readonly SectionKind[] = [
   "productRail",
+  "dishRail",
   "audienceGrid",
   "chipGrid",
   "storeRail",
@@ -149,6 +152,15 @@ export const WIDGET_PALETTE: WidgetPreset[] = [
     hint: "Horizontal product cards with a 3.15-card peek.",
     idPrefix: "rail",
     title: "New rail",
+    preset: {},
+    wireframe: { glyph: "rail", cards: 3, peek: 0.15 },
+  },
+  {
+    key: "dishRail",
+    label: "Dish Rail",
+    hint: "A restaurant menu rail: the district's newest dishes, scoped to a Food section.",
+    idPrefix: "dishes",
+    title: "New dish rail",
     preset: {},
     wireframe: { glyph: "rail", cards: 3, peek: 0.15 },
   },
@@ -226,6 +238,10 @@ export function screenOf(section: Pick<SduiSection, "id"> & { vertical?: string 
 }
 
 export function kindOf(section: Pick<SduiSection, "id" | "kind">): SectionKind | null {
+  // `foodSpecials` kept its id while its card shape changed from product rows to menu dishes; a
+  // document published before that still says `productRail`, so the id wins here exactly as the Go
+  // compile pass does (sdui.KindOf).
+  if (section.id === "foodSpecials") return "dishRail";
   if (section.kind && (SECTION_KINDS as readonly string[]).includes(section.kind)) {
     return section.kind as SectionKind;
   }

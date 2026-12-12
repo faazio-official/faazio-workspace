@@ -352,6 +352,21 @@ export default function SuperSduiStudio() {
             eta: store.deliveryTime ?? null,
             distance: store.distance ?? null,
           })),
+          // A dish rail resolves directory.menus rows; the canvas draws the same wide Food
+          // dish card the customer screens use, so an empty or mis-scoped rail is visible here.
+          dishes: (live.dishes ?? []).map((dish) => ({
+            id: dish.id,
+            name: dish.name,
+            restaurant: dish.venue ?? "",
+            imageUrl: resolveImage(dish.image ?? undefined) ?? null,
+            pricePaisa: Math.round(dish.price * 100),
+            mrpPaisa:
+              dish.originalPrice == null ? null : Math.round(dish.originalPrice * 100),
+            isVeg: dish.isVeg ?? null,
+            sectionName: dish.sectionName ?? null,
+            subCategoryName: dish.subCategoryName ?? null,
+            inStock: dish.inStock !== false,
+          })),
           source: "live",
         };
         continue;
@@ -370,7 +385,9 @@ export default function SuperSduiStudio() {
           unit: null,
         }));
       out[section.id] =
-        pinned.length > 0 ? { products: pinned, stores: [], source: "pinned" } : EMPTY_SECTION;
+        pinned.length > 0
+          ? { products: pinned, stores: [], dishes: [], source: "pinned" }
+          : EMPTY_SECTION;
     }
     return out;
   }, [compiled, liveProducts.data, screenSections]);

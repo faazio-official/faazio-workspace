@@ -20,6 +20,17 @@ function toSpecialDish(dish: MenuDish, restaurantId: string, restaurantName: str
     description: dish.description ?? '',
     cuisine: dish.cuisine,
     rating: dish.rating,
+    // The menu taxonomy the gateway resolved (0124): the screens group by section → sub-category in
+    // the server's own sort order instead of guessing from the free-text cuisine.
+    ...(dish.sectionId ? { sectionId: dish.sectionId } : {}),
+    ...(dish.sectionName ? { sectionName: dish.sectionName } : {}),
+    ...(dish.subCategoryId ? { subCategoryId: dish.subCategoryId } : {}),
+    ...(dish.subCategoryName ? { subCategoryName: dish.subCategoryName } : {}),
+    ...(dish.dietaryType ? { dietaryType: dish.dietaryType } : {}),
+    ...(dish.attributeOptionIds?.length ? { attributeOptionIds: dish.attributeOptionIds } : {}),
+    // The seller's stock toggle travels with the dish: a sold-out row stays on the menu and shows
+    // "Sold out" instead of an Add the kitchen cannot honour.
+    inStock: dish.inStock !== false,
     ...availabilityFields(dish),
   };
 }

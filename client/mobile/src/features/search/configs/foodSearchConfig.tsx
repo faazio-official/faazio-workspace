@@ -8,6 +8,7 @@ import type { DietFilter } from '@/state/foodFilterStore';
 import { dishMatches } from '@/features/food/utils/dietFilter';
 import { productViewToDish } from '@/features/food/utils/productViewToDish';
 import SearchDishCard from '@/features/food/components/SearchDishCard';
+import SearchDishRow from '@/features/food/components/SearchDishRow';
 import type { SearchScreenConfig } from '../types';
 import { brandRamp } from '@/theme/brandTokens';
 
@@ -80,9 +81,14 @@ export function createFoodSearchConfig({
         key: 'dishes',
         data: TODAYS_SPECIALS,
         predicate: dishPredicate,
-        renderCard: (item) => (
-          <SearchDishCard dish={item as SpecialDish} onPress={onDishPress} />
-        ),
+        renderCard: (item) =>
+          // A `directory.menus` dish (the seller's own menu row) renders with the wide dish row
+          // and adds straight from here; a legacy catalogue row keeps the compact dish card.
+          (item as SpecialDish).isDish ? (
+            <SearchDishRow dish={item as SpecialDish} />
+          ) : (
+            <SearchDishCard dish={item as SpecialDish} onPress={onDishPress} />
+          ),
         // Server FTS result pool (catalog, app=FOOD) with any approved festival discount overlaid;
         // the local `@data` specials pool is the offline/error fallback (Mart/Pharma pattern).
         fetch: async (q) =>

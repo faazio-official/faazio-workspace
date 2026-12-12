@@ -84,7 +84,7 @@ func (f fakeStores) ByIDs(_ context.Context, ids []string) ([]contracts.Store, e
 	}
 	return out, nil
 }
-func (f fakeStores) TopRatedStores(_ context.Context, _ string, _ string, _ int, limit int) ([]contracts.Store, error) {
+func (f fakeStores) TopRatedStores(_ context.Context, _ string, _ string, _ []string, _ int, limit int) ([]contracts.Store, error) {
 	if len(f.topRated) > limit {
 		return f.topRated[:limit], nil
 	}

@@ -50,14 +50,31 @@ export interface CanvasStore {
   distance: string | null;
 }
 
+/** One real dish row for a dish rail — the wide horizontal card the Food screens draw. */
+export interface CanvasDish {
+  id: string;
+  name: string;
+  restaurant: string;
+  imageUrl: string | null;
+  pricePaisa: number;
+  mrpPaisa: number | null;
+  isVeg: boolean | null;
+  /** Menu taxonomy placement, so the canvas can show where the dish is filed. */
+  sectionName: string | null;
+  subCategoryName: string | null;
+  inStock: boolean;
+}
+
 /** Rows a section resolves to, plus where they came from (so an empty section stays honest). */
 export interface CanvasSectionData {
   products: CanvasProduct[];
   stores: CanvasStore[];
+  /** Dishes of a Food dish rail (`directory.menus`), never a catalogue row. */
+  dishes: CanvasDish[];
   source: "live" | "pinned" | "none";
 }
 
-export const EMPTY_SECTION: CanvasSectionData = { products: [], stores: [], source: "none" };
+export const EMPTY_SECTION: CanvasSectionData = { products: [], stores: [], dishes: [], source: "none" };
 
 export function formatPaisa(paisa: number): string {
   return `₹${Math.round(paisa / 100)}`;
@@ -298,6 +315,78 @@ function EmptyRows({ source }: { source: CanvasSectionData["source"] }) {
   );
 }
 
+/**
+ * One dish row exactly as `MenuItemRow` draws it on the Food screens: veg mark + name + restaurant +
+ * price on the left, a square photo with the Add pill on the right. A sold-out dish keeps its row and
+ * shows "Sold out" instead of Add, because that is what the customer sees.
+ */
+function DishRow({ dish }: { dish: CanvasDish }) {
+  return (
+    <div className="flex items-start justify-between gap-2 border-b border-muted pb-2">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1">
+          <span
+            className={cn(
+              "inline-block h-2 w-2 shrink-0 rounded-sm border",
+              dish.isVeg === false ? "border-red-600" : "border-emerald-600",
+            )}
+            aria-hidden
+          />
+          <p className="truncate text-[11px] font-semibold">{dish.name}</p>
+        </div>
+        {dish.restaurant ? (
+          <p className="truncate text-[9px] text-muted-foreground">{dish.restaurant}</p>
+        ) : null}
+        <p className="truncate text-[9px] text-muted-foreground">
+          {[dish.sectionName, dish.subCategoryName].filter(Boolean).join(" › ") || "No section"}
+        </p>
+        <div className="mt-0.5 leading-none">
+          {dish.mrpPaisa && dish.mrpPaisa > dish.pricePaisa ? (
+            <p className="text-[9px] text-muted-foreground line-through">
+              {formatPaisa(dish.mrpPaisa)}
+            </p>
+          ) : null}
+          <p className="text-[11px] font-semibold">{formatPaisa(dish.pricePaisa)}</p>
+        </div>
+      </div>
+      <div className="shrink-0">
+        <div className="h-[56px] w-[56px] overflow-hidden rounded-lg bg-muted">
+          {dish.imageUrl ? (
+            <Image
+              src={dish.imageUrl}
+              alt=""
+              width={110}
+              height={110}
+              unoptimized
+              className="h-full w-full object-cover"
+            />
+          ) : null}
+        </div>
+        {dish.inStock ? (
+          <div className="mt-1 flex h-4 items-center justify-center rounded border border-primary/50 px-1 text-[8px] font-semibold uppercase tracking-wide text-primary">
+            Add
+          </div>
+        ) : (
+          <div className="mt-1 flex h-4 items-center justify-center rounded bg-muted px-1 text-[8px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Sold out
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A dish rail renders the wide dish rows a Food screen shows, capped by the rail's own limit. */
+function DishRail({ dishes, limit }: { dishes: CanvasDish[]; limit: number }) {
+  return (
+    <div className="space-y-1">
+      {dishes.slice(0, limit).map((dish) => (
+        <DishRow key={dish.id} dish={dish} />
+      ))}
+    </div>
+  );
+}
+
 /** The visual body of one section, per widget kind. */
 export function SectionPreview({
   section,
@@ -325,6 +414,17 @@ export function SectionPreview({
 
   if (kind === "promoPair") {
     return <PromoPair />;
+  }
+
+  // A dish rail draws directory.menus rows (the wide Food dish card), never catalog products, so
+  // the canvas shows what the Food screen would actually list for the picked section.
+  if (kind === "dishRail") {
+    const cap = section.limit && section.limit > 0 ? section.limit : 4;
+    return data.dishes.length > 0 ? (
+      <DishRail dishes={data.dishes} limit={cap} />
+    ) : (
+      <EmptyRows source={data.source} />
+    );
   }
 
   if (isStoreRail(section)) {

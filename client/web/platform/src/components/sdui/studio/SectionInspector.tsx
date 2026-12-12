@@ -42,6 +42,7 @@ import {
   kindOf,
   modeOf,
   presetOf,
+  screenOf,
   withMode,
 } from "@/lib/sdui/studio";
 import { PosterCropper } from "@/components/sdui/PosterCropper";
@@ -129,6 +130,11 @@ export function SectionInspector({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const kind = section ? kindOf(section) : null;
+  // A dish rail resolves directory.menus rows, and the Food screen merchandises dishes only: both
+  // must offer FOOD taxonomy rows alone. A Mart leaf picked here would match no dish at all, so the
+  // rail would publish empty with no explanation — the picker is scoped instead.
+  const foodOnly = kind === "dishRail" || (section ? screenOf(section) === "food" : false);
+  const taxonomyRows = foodOnly ? leaves.filter((row) => row.app === "FOOD") : leaves;
   const pickedLeaves = section?.taxonomyCategoryIds ?? [];
   // IST selling windows. ActiveWindows replaces the single ActiveFrom/ActiveTo pair; a section authored
   // with the old pair opens as one window, so the first edit never loses its schedule.
@@ -231,11 +237,11 @@ export function SectionInspector({
   /** `Parent › Child` for a leaf, the plain name for a root, so a picked id reads where it sits. */
   const categoryLabel = (row: CategoryRow) =>
     row.parentId
-      ? `${leaves.find((parent) => parent.id === row.parentId)?.name ?? row.parentId} › ${row.name}`
+      ? `${taxonomyRows.find((parent) => parent.id === row.parentId)?.name ?? row.parentId} › ${row.name}`
       : row.name;
   const matchesCategory = (row: CategoryRow) =>
     !query || `${row.name} ${row.id} ${categoryLabel(row)}`.toLowerCase().includes(query);
-  const unpicked = leaves.filter((row) => !pickedLeaves.includes(row.id)).filter(matchesCategory);
+  const unpicked = taxonomyRows.filter((row) => !pickedLeaves.includes(row.id)).filter(matchesCategory);
   // A root category fills its whole subtree and a leaf fills only itself, so both are selectable —
   // labelled apart, because picking a root is the usual cause of a rail that looks empty.
   const rootOptions = unpicked.filter((row) => !row.parentId).slice(0, 40);
@@ -582,7 +588,7 @@ export function SectionInspector({
                       </p>
                     ) : null}
                     {pickedLeaves.map((leafId) => {
-                      const row = leaves.find((candidate) => candidate.id === leafId);
+                      const row = taxonomyRows.find((candidate) => candidate.id === leafId);
                       return (
                         <span
                           key={leafId}

@@ -42,7 +42,7 @@ var LegacySectionKinds = map[string]string{
 	"martDeals":        "productRail",
 	"martEssentials":   "productRail",
 	"foodHero":         "heroCarousel",
-	"foodSpecials":     "productRail",
+	"foodSpecials":     "dishRail",
 	"mostRatedVenues":  "storeRail",
 	"pharmaHero":       "heroCarousel",
 	"pharmaPopular":    "productRail",
@@ -51,7 +51,15 @@ var LegacySectionKinds = map[string]string{
 
 // KindOf resolves the kind a stored section renders as: its explicit kind when it is a known preset,
 // else the legacy id map, else the raw stored kind (which publish validation already accepted).
+//
+// `foodSpecials` is the one doc that kept its id while its card shape changed: it was a
+// `productRail` (catalog products) and is now a `dishRail` (directory.menus dishes), because a Food
+// shop has no catalogue row at all. A document published before that change still carries the old
+// kind, so the id wins here — otherwise the rail would keep serving the legacy product rows forever.
 func KindOf(section contracts.SduiSection) string {
+	if section.ID == "foodSpecials" {
+		return "dishRail"
+	}
 	if section.Kind != "" && sectionKinds[section.Kind] {
 		return section.Kind
 	}
@@ -62,15 +70,18 @@ func KindOf(section contracts.SduiSection) string {
 }
 
 // NormalizeKinds returns the sections with every legacy row carrying its canonical kind. It is a
-// copy: the caller's slice (a cached layout document) is never mutated. Only a row that leaves Kind
-// empty — every document written before the Studio had a kind field — is stamped from
-// LegacySectionKinds. An authored kind always wins, even one this build does not render: rewriting a
-// Studio-saved kind on the read path would silently change what the editor wrote. Accepting or
-// rejecting that kind is publish validation's job (control.go Validate), not the read path's.
+// copy: the caller's slice (a cached layout document) is never mutated. A row that leaves Kind empty
+// — every document written before the Studio had a kind field — is stamped from
+// LegacySectionKinds. An authored kind always wins, except on `foodSpecials`: that id changed card
+// shape (product rows → menu dishes), so a document that still says `productRail` is corrected here.
+// Accepting or rejecting any other kind is publish validation's job (control.go Validate), not the
+// read path's.
 func NormalizeKinds(sections []contracts.SduiSection) []contracts.SduiSection {
 	out := make([]contracts.SduiSection, len(sections))
 	for i, section := range sections {
-		if section.Kind == "" {
+		if section.ID == "foodSpecials" {
+			section.Kind = "dishRail"
+		} else if section.Kind == "" {
 			if legacy, ok := LegacySectionKinds[section.ID]; ok {
 				section.Kind = legacy
 			}

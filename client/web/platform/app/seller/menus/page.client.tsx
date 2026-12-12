@@ -273,6 +273,9 @@ function SellerMenus() {
 
   const [tab, setTab] = useState<"dishes" | "addons">("dishes");
   const [status, setStatus] = useState<ProductStatus | "ALL">("ALL");
+  // The board is the seller's own section structure, so a chip narrows it to one section header
+  // instead of scrolling past every other one. "ALL" keeps the whole menu.
+  const [sectionFilter, setSectionFilter] = useState<string>("ALL");
   const [query, setQuery] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [open, setOpen] = useState(false);
@@ -287,6 +290,9 @@ function SellerMenus() {
     setForm((f) => (f.nameTa === next ? f : { ...f, nameTa: next }));
   }, [liveTamil.text, nameTaEdited]);
   const [busy, setBusy] = useState(false);
+  // Deleting a dish is destructive and had no confirmation: the trash icon now arms a confirm
+  // inside the same footer, so a stray tap can never remove a live dish.
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [tamilOpen, setTamilOpen] = useState(false);
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
@@ -317,7 +323,10 @@ function SellerMenus() {
   const [newAddon, setNewAddon] = useState({ name: "", group: "Extras", price: "", isVeg: true });
   const [creatingAddon, setCreatingAddon] = useState(false);
 
-  const menus = useMenus({ sellerId, venueId: storeId || undefined, status }).filter((m) => {
+  // Dishes of the active shop, narrowed by the status filter and the search box. The counts below
+  // are read from this list *before* the section chip, so a pill never reads 0 only because another
+  // section is selected.
+  const scopedMenus = useMenus({ sellerId, venueId: storeId || undefined, status }).filter((m) => {
     if (!query) return true;
     const q = query.toLowerCase();
     return (
@@ -326,6 +335,31 @@ function SellerMenus() {
       (m.sectionName ?? "").toLowerCase().includes(q)
     );
   });
+
+  const leafCounts = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const m of scopedMenus) {
+      const key = m.subCategoryId ?? "";
+      if (!key) continue;
+      out.set(key, (out.get(key) ?? 0) + 1);
+    }
+    return out;
+  }, [scopedMenus]);
+
+  const sectionCounts = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const m of scopedMenus) {
+      const key = m.sectionId ?? "";
+      if (!key) continue;
+      out.set(key, (out.get(key) ?? 0) + 1);
+    }
+    return out;
+  }, [scopedMenus]);
+
+  const menus =
+    sectionFilter === "ALL"
+      ? scopedMenus
+      : scopedMenus.filter((m) => (m.sectionId ?? "") === sectionFilter);
 
   const refreshAddons = useCallback(async () => {
     if (!storeId) {
@@ -401,6 +435,7 @@ function SellerMenus() {
     setSelectedAddons([]);
     setTamilOpen(false);
     setAddonsOpen(false);
+    setConfirmingDelete(false);
     setOpen(true);
   }
 
@@ -416,6 +451,7 @@ function SellerMenus() {
     );
     setTamilOpen(Boolean(m.nameTa || m.descriptionTa));
     setAddonsOpen(false);
+    setConfirmingDelete(false);
     setOpen(true);
   }
 
@@ -489,6 +525,10 @@ function SellerMenus() {
       description: form.description.trim() || undefined,
       sectionId: form.sectionId || undefined,
       subCategoryId: form.subCategoryId,
+      // Display names for the optimistic record: the gateway derives both from the leaf, so this
+      // only lets the board put the dish under its real header without waiting for a reload.
+      sectionName: sections.find((s) => s.id === form.sectionId)?.name,
+      subCategoryName: pickedCategory?.name,
       dietaryType: form.dietaryType,
       price: pricePaisa / 100,
       mrp: mrpPaisa != null ? mrpPaisa / 100 : undefined,
@@ -591,9 +631,16 @@ function SellerMenus() {
   async function toggleAvailability(m: MenuItemRecord, next: boolean) {
     try {
       await setMenuStatus(m.venueId, m.dishId, next ? "ACTIVE" : "DELISTED");
-      toast.success(next ? `${m.name} is available` : `${m.name} marked unavailable today`);
+      if (next) {
+        toast.success(`${m.name} is visible on your menu`);
+      } else {
+        toast.success(`${m.name} hidden from your menu`, {
+          description:
+            "A hidden dish is removed from the customer menu, search and your restaurant page. It is not a stock state.",
+        });
+      }
     } catch {
-      toast.error("Could not change availability");
+      toast.error("Could not change the dish visibility");
     }
   }
 
@@ -624,6 +671,7 @@ function SellerMenus() {
     try {
       await deleteMenu(m.venueId, m.dishId);
       toast.success(`${m.name} removed`);
+      setConfirmingDelete(false);
       setOpen(false);
     } catch {
       toast.error("Could not remove the dish");
@@ -638,7 +686,10 @@ function SellerMenus() {
       id: c.id,
       name: c.name,
       group: section.name,
-      hint: c.atomicCategory ?? undefined,
+      // The leaf's GST is what the customer pays and the seller's payout is computed from, so it
+      // travels with the pick along with how many dishes already sit there.
+      hint: `GST ${c.gstRatePct ?? 5}%${c.atomicCategory ? ` · ${c.atomicCategory}` : ""}`,
+      count: leafCounts.get(c.id) ?? 0,
     })),
   );
   const discountPct = (() => {
@@ -764,6 +815,54 @@ function SellerMenus() {
               </button>
             </div>
 
+            {/* Section chips: the board is the seller's own structure, so one chip narrows the
+                list to a section header instead of scrolling past every other one. The counts come
+                from the searched list before the chip, so a pill never reads 0 for that reason. */}
+            {sections.length > 0 ? (
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSectionFilter("ALL")}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold",
+                    sectionFilter === "ALL"
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted",
+                  )}
+                >
+                  All sections
+                  <span className="rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground">
+                    {scopedMenus.length}
+                  </span>
+                </button>
+                {sections.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSectionFilter(s.id)}
+                    className={cn(
+                      "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold",
+                      sectionFilter === s.id
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    {s.name}
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 text-[10px]",
+                        sectionFilter === s.id
+                          ? "bg-background text-foreground"
+                          : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {sectionCounts.get(s.id) ?? 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             {loading && menus.length === 0 ? (
               <div className="space-y-3">
                 {[0, 1, 2].map((i) => (
@@ -771,11 +870,19 @@ function SellerMenus() {
                 ))}
               </div>
             ) : menus.length === 0 ? (
-              <EmptyState text="No dishes yet — add a dish under a sub-category, or change the status filter" />
+              <EmptyState
+                text={
+                  sectionFilter !== "ALL"
+                    ? "No dishes in this section yet — pick “All sections”, or add a dish here"
+                    : "No dishes yet — add a dish under a sub-category, or change the status filter"
+                }
+              />
             ) : (
-              <div className="space-y-4">
+              // Two columns from md up: on a desktop the board uses the width the phone cannot,
+              // and CSS columns keep a section's dishes together instead of splitting them.
+              <div className="space-y-4 md:columns-2 md:gap-4 md:space-y-0">
                 {grouped.map((section) => (
-                  <section key={section.label} className="space-y-2">
+                  <section key={section.label} className="space-y-2 md:mb-4 md:break-inside-avoid">
                     <p className="px-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
                       {section.label}
                     </p>
@@ -824,25 +931,29 @@ function SellerMenus() {
                               </div>
                             </div>
                             <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
+                                {/* Stock is the customer-facing fact: a Sold out dish stays
+                                    Visible/listed and is refused at checkout. */}
                                 <div className="flex items-center gap-1.5">
                                   <Toggle
                                     label={`${m.name} in stock`}
                                     checked={m.inStock !== false}
                                     onChange={(v) => void toggleInStock(m, v)}
                                   />
-                                  <span className="text-[11px] text-muted-foreground">
+                                  <span className="text-[11px] font-medium text-muted-foreground">
                                     {m.inStock === false ? "Sold out" : "In stock"}
                                   </span>
                                 </div>
+                                {/* Visibility is publication: Hidden (DELISTED) leaves the menu
+                                    entirely — a different decision from stock. */}
                                 <div className="flex items-center gap-1.5">
                                   <Toggle
-                                    label={`${m.name} listed`}
+                                    label={`${m.name} visible`}
                                     checked={m.status === "ACTIVE"}
                                     onChange={(v) => void toggleAvailability(m, v)}
                                   />
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {m.status === "ACTIVE" ? "Listed" : "Delisted"}
+                                  <span className="text-[11px] font-medium text-muted-foreground">
+                                    {m.status === "ACTIVE" ? "Visible" : "Hidden"}
                                   </span>
                                 </div>
                               </div>
@@ -913,17 +1024,40 @@ function SellerMenus() {
         open={open}
         onClose={() => setOpen(false)}
         title={editing ? "Edit dish" : "Add dish"}
+        // Desktop: a right-hand slide-over so the board (sections, stock, counts) stays visible
+        // while a dish is edited. Phones keep the bottom sheet, unchanged.
+        side
         footer={
           <div className="flex items-center gap-2">
-            {editing && (
-              <button
-                aria-label="Delete dish"
-                onClick={() => void removeDish(editing)}
-                className="rounded-xl border border-border bg-card p-3 text-brand"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            )}
+            {editing &&
+              (confirmingDelete ? (
+                <div className="flex items-center gap-1.5 rounded-xl border border-brand/40 bg-brand/5 px-2 py-1.5">
+                  <span className="text-[11px] font-semibold text-brand">Delete this dish?</span>
+                  <button
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      void removeDish(editing);
+                    }}
+                    className="rounded-lg bg-brand px-2 py-1 text-[11px] font-semibold text-white"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    onClick={() => setConfirmingDelete(false)}
+                    className="px-1 text-[11px] font-semibold text-muted-foreground"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  aria-label="Delete dish"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="rounded-xl border border-border bg-card p-3 text-brand"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              ))}
             <button
               disabled={busy}
               onClick={() => void save("DRAFT")}

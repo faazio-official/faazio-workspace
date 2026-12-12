@@ -122,7 +122,15 @@ function dishCardToDish(d: DishCard): SpecialDish {
     image: d.image ?? '',
     isVeg: d.isVeg ?? true,
     description: '',
+    ...(d.cuisine ? { cuisine: d.cuisine } : {}),
     ...(d.rating ? { rating: d.rating } : {}),
+    // The menu taxonomy the gateway resolved (0124) and the seller's stock flag: a home card shows
+    // the section its dish came from, and "Sold out" instead of an Add the kitchen cannot take.
+    ...(d.sectionId ? { sectionId: d.sectionId } : {}),
+    ...(d.sectionName ? { sectionName: d.sectionName } : {}),
+    ...(d.subCategoryId ? { subCategoryId: d.subCategoryId } : {}),
+    ...(d.subCategoryName ? { subCategoryName: d.subCategoryName } : {}),
+    inStock: d.inStock !== false,
     ...availabilityFields(d),
   };
 }

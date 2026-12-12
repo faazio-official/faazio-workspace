@@ -193,9 +193,12 @@ var retiredKinds = map[string]bool{
 
 // fillableKinds are the locked widget presets that resolve their own rows from the catalog. A section
 // published with one of these kinds is filled even when it has no id-keyed recipe, so a Studio-created
-// rail ("New arrivals", "Fresh picks") behaves exactly like a built-in one.
+// rail ("New arrivals", "Fresh picks", "Biryani nights") behaves exactly like a built-in one.
+// `dishRail` is the Food counterpart of `productRail`: its rows are `directory.menus` dishes, not
+// catalog products, so a Food rail can show what a restaurant actually published.
 var fillableKinds = map[string]bool{
 	"productRail":  true,
+	"dishRail":     true,
 	"audienceGrid": true,
 	"chipGrid":     true,
 	"storeRail":    true,
@@ -254,6 +257,12 @@ func sectionFill(section contracts.SduiSection) (railFill, bool) {
 	rule.discounted = section.Sort == "discount"
 	if section.Kind == "storeRail" {
 		rule.stores = true
+	}
+	// A dish rail fills from directory.menus, never from catalog.products: a Food seller has no
+	// catalogue row at all (the gateway refuses one), so a product rail on the Food screen would
+	// serve the legacy migrated rows and never the dish the restaurant actually published today.
+	if section.Kind == "dishRail" {
+		rule.dishes = true
 	}
 	if taxonomyDriven {
 		rule.taxonomy = section.TaxonomyCategoryIDs
@@ -1215,7 +1224,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			limit = section.Limit
 		}
 	}
-	foodRail := false
+	dishRails := false
 	hasStores := false
 	for _, section := range sections {
 		rule, ok := sectionFill(section)
@@ -1223,7 +1232,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			continue
 		}
 		if rule.dishes {
-			foodRail = true
+			dishRails = true
 		}
 		if rule.stores {
 			hasStores = true
@@ -1311,17 +1320,32 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			}
 		}
 	}
-	if foodRail && s.dishes != nil {
-		dishes, err := s.dishes.NewestDishes(ctx, district, nil, limit)
-		if err != nil {
-			return src, err
-		}
+	if dishRails && s.dishes != nil {
+		// One read per distinct taxonomy scope: two dish rails that share a leaf list (or both
+		// carry none) share a query, so a screen with several dish rails still costs one round
+		// trip per scope. The cuisine pills are district-wide, so they are read once.
 		cuisines, err := s.dishes.CuisinePills(ctx, district, limit)
 		if err != nil {
 			return src, err
 		}
-		src.dishesByRail["foodSpecials"] = dishes
-		src.cuisinesByRail["foodSpecials"] = cuisines
+		dishPools := map[string][]contracts.DishCard{}
+		for _, section := range sections {
+			rule, ok := sectionFill(section)
+			if !ok || !rule.dishes {
+				continue
+			}
+			key := poolKey(rule.app, false, rule.taxonomy)
+			pool, loaded := dishPools[key]
+			if !loaded {
+				pool, err = s.dishes.NewestDishes(ctx, district, rule.taxonomy, limit)
+				if err != nil {
+					return src, err
+				}
+				dishPools[key] = pool
+			}
+			src.dishesByRail[section.ID] = pool
+			src.cuisinesByRail[section.ID] = cuisines
+		}
 	}
 	if hasStores && rater != nil {
 		for _, section := range sections {
@@ -1329,7 +1353,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			if !ok || !rule.stores {
 				continue
 			}
-			stores, err := rater.TopRatedStores(ctx, string(rule.app), district, rule.minDishes, limit)
+			stores, err := rater.TopRatedStores(ctx, string(rule.app), district, rule.taxonomy, rule.minDishes, limit)
 			if err != nil {
 				return src, err
 			}

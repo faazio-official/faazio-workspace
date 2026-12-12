@@ -181,9 +181,17 @@ type Product struct {
 	// and groups by these ids instead of free-text category names.
 	TaxonomyCategoryID string `json:"taxonomyCategoryId,omitempty"`
 	ParentCategoryID   string `json:"parentCategoryId,omitempty"`
+	// SectionName/SubCategoryName are the resolved menu taxonomy names of a dish (0138/0124 read
+	// side). Empty on a catalogue product: those group by TaxonomyCategoryID alone.
+	SectionName     string `json:"sectionName,omitempty"`
+	SubCategoryName string `json:"subCategoryName,omitempty"`
 	// HasVariants means the product has at least one other ACTIVE sibling SKU, so the PDP will
 	// show option chips. Set on list/search rows too, where it drives the card's option caret.
 	HasVariants bool `json:"hasVariants,omitempty"`
+	// IsDish marks a row that is a `directory.menus` dish rather than a `catalog.products` listing.
+	// Search merges the two id spaces into one result list, so the card has to know which it holds:
+	// a dish opens its restaurant (Shop/StoreID) where a product opens its own PDP. Server-set only.
+	IsDish bool `json:"isDish,omitempty"`
 }
 
 // ProductVariant is one sibling SKU in a variant group. Selecting it opens that product's PDP.
@@ -585,8 +593,11 @@ type ProductFeeder interface {
 // StoreFeeder ranks a district's stores for the auto-filled dining rails.
 type StoreFeeder interface {
 	// TopRatedStores lists live stores of one app in the district ordered by rating then recency,
-	// keeping only those with at least minDishes ACTIVE dishes on file.
-	TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]Store, error)
+	// keeping only those with at least minDishes ACTIVE dishes on file. taxonomyCategoryIDs
+	// narrows a FOOD read to the restaurants that actually serve one of those taxonomy.categories
+	// rows (a picked section matches the dishes filed under any of its leaves); empty means every
+	// restaurant with a menu, which is what a rail without a curated scope wants.
+	TopRatedStores(ctx context.Context, app, district string, taxonomyCategoryIDs []string, minDishes, limit int) ([]Store, error)
 }
 
 // SponsoredSource lists the servable inline ads for one district (implemented by internal/ads over
@@ -638,12 +649,29 @@ type ProductSalesRanker interface {
 // DishReader reads directory menus (implemented by internal/directory). It is optional on the SDUI
 // service: without it the Food rail serves its pinned ids only.
 type DishReader interface {
-	// NewestDishes lists ACTIVE dishes of live stores in the district, newest approval first.
-	// subCategoryIDs narrows the read to those taxonomy.categories leaves; empty means every
-	// subcategory.
-	NewestDishes(ctx context.Context, district string, subCategoryIDs []string, limit int) ([]DishCard, error)
+	// NewestDishes lists ACTIVE, in-stock dishes of live stores in the district, newest approval
+	// first. taxonomyCategoryIDs narrows the read to those taxonomy.categories rows: a leaf id
+	// matches the dishes filed under it, and a root (section) id matches the dishes filed under any
+	// of its leaves, so a rail can scope either a sub-category or a whole section. Empty means every
+	// dish of the district.
+	NewestDishes(ctx context.Context, district string, taxonomyCategoryIDs []string, limit int) ([]DishCard, error)
 	// CuisinePills lists the cuisines with ACTIVE dishes in the district, most dishes first.
 	CuisinePills(ctx context.Context, district string, limit int) ([]CuisinePill, error)
+}
+
+// DishSearcher is the optional full-text read over directory.menus (implemented by
+// internal/directory). /search uses it so a dish a seller created in /seller/menus is findable by
+// name, Tamil name, phonetic alias, cuisine or its taxonomy section/sub-category — the three things
+// the catalogue FTS can never see. Rows come back Product-shaped with IsDish set, so one result list
+// carries both products and dishes without a second envelope.
+type DishSearcher interface {
+	// SearchDishes matches ACTIVE, in-stock dishes of live FOOD shops in the district. query is one
+	// typed term; an empty query means "no text filter" (a leaf drill-in). categoryID matches the
+	// dish's section root or that leaf itself, subCategoryID matches the leaf only.
+	SearchDishes(ctx context.Context, query, district, categoryID, subCategoryID string, limit int) ([]Product, error)
+	// VoiceSearchDishes is SearchDishes for up to three STT alternatives, so a spoken Tamil or
+	// English name matches the dish's name, Tamil name or phonetic alias.
+	VoiceSearchDishes(ctx context.Context, candidates []string, district string, limit int) ([]Product, error)
 }
 
 // DishCard is one ACTIVE menu dish flattened for a Home rail card. It carries its venue so the card
@@ -661,6 +689,13 @@ type DishCard struct {
 	IsVeg    *bool    `json:"isVeg,omitempty"`
 	Rating   *float64 `json:"rating,omitempty"`
 	InStock  bool     `json:"inStock"`
+	// Menu taxonomy placement (0124): the leaf sub-category the dish is filed under and the section
+	// header it belongs to, resolved server-side from the same join the venue menu uses, so a rail
+	// card and the restaurant page group a dish the same way.
+	SectionID       string `json:"sectionId,omitempty"`
+	SectionName     string `json:"sectionName,omitempty"`
+	SubCategoryID   string `json:"subCategoryId,omitempty"`
+	SubCategoryName string `json:"subCategoryName,omitempty"`
 	// Selling window (0195), evaluated at read time from the venue hours + the dish's own slots.
 	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
 	IsAvailableNow    bool                  `json:"isAvailableNow"`

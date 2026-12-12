@@ -4847,6 +4847,16 @@ export interface MenuDto {
   sectionId?: string | undefined;
   /** Leaf sub-category identifier — mandatory; the only selectable taxonomy level. */
   subCategoryId: string;
+  /**
+   * Display names of the section and the leaf, taken from the taxonomy tree the picker already
+   * holds. They are not sent to the gateway (it resolves both from the leaf); they only let the
+   * optimistic record group the dish under its real header immediately, instead of falling into
+   * "Uncategorised" until the next full menu sync.
+   */
+  sectionName?: string | undefined;
+  subCategoryName?: string | undefined;
+  /** The dish's In stock / Out of stock toggle (defaults to in stock). */
+  inStock?: boolean | undefined;
   /** Dietary classification */
   dietaryType?: "VEG" | "NON_VEG" | "EGG" | undefined;
   /** Price in rupees */
@@ -4942,6 +4952,15 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(dto.descriptionTa?.trim() ? { descriptionTa: dto.descriptionTa.trim() } : {}),
     ...(dto.sectionId ? { sectionId: dto.sectionId } : {}),
     subCategoryId: dto.subCategoryId,
+    // The taxonomy names travel with the optimistic record so the list groups the dish under its
+    // real Section → Sub-Category header the moment it is saved, not after a reload.
+    ...(dto.sectionName ?? existing?.sectionName
+      ? { sectionName: dto.sectionName ?? existing?.sectionName }
+      : {}),
+    ...(dto.subCategoryName ?? existing?.subCategoryName
+      ? { subCategoryName: dto.subCategoryName ?? existing?.subCategoryName }
+      : {}),
+    inStock: dto.inStock ?? existing?.inStock ?? true,
     ...(dto.dietaryType ? { dietaryType: dto.dietaryType } : {}),
     pricePaisa: Math.round(dto.price * 100),
     ...(dto.mrp != null ? { mrpPaisa: Math.round(dto.mrp * 100) } : {}),

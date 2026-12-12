@@ -1179,6 +1179,10 @@ type ProductSnapshot struct {
 	VenueID string
 	// IsMenuDish marks a `directory.menus` fallback row (no inventory.stock row to decrement).
 	IsMenuDish bool
+	// InStock is the seller's In stock / Out of stock toggle on a menu dish
+	// (`directory.menus.in_stock`). It is only read for IsMenuDish rows: a catalogue product's
+	// availability stays with inventory.stock, so its snapshot leaves this at the zero value.
+	InStock bool
 	// VariantLabel is the pack label of this exact option row ("250 g", "500 g", "1 L"). Each option is
 	// its own catalog.products row, so the ordered id is already the option; the label is what the
 	// seller's packing list and the rider's route need to tell two packs of the same product apart.
@@ -1234,7 +1238,8 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 	}
 	menuRows, err := r.pool.Query(ctx, `
 		select m.dish_id, m.name, coalesce(m.cuisine, ''), m.price_paisa, m.venue_id,
-		       coalesce(st.app::text, 'FOOD'), coalesce(st.seller_id, ''), coalesce(st.id, '')
+		       coalesce(st.app::text, 'FOOD'), coalesce(st.seller_id, ''), coalesce(st.id, ''),
+		       coalesce(m.in_stock, true)
 		  from directory.menus m
 		  left join directory.stores st on st.id = m.venue_id
 		 where m.dish_id = any($1) and m.status = 'ACTIVE'::product_status`, missing)
@@ -1246,8 +1251,9 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 		var (
 			dishID, name, category, venueID, app, sellerID, storeID string
 			pricePaisa                                              int64
+			inStock                                                 bool
 		)
-		if err := menuRows.Scan(&dishID, &name, &category, &pricePaisa, &venueID, &app, &sellerID, &storeID); err != nil {
+		if err := menuRows.Scan(&dishID, &name, &category, &pricePaisa, &venueID, &app, &sellerID, &storeID, &inStock); err != nil {
 			return nil, err
 		}
 		if _, exists := out[dishID]; exists {
@@ -1259,7 +1265,7 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 		}
 		snap := ProductSnapshot{
 			ID: dishID, Name: name, App: app, Category: category, PricePaisa: pricePaisa,
-			SellerID: sellerID, VenueID: venueID, IsMenuDish: true,
+			SellerID: sellerID, VenueID: venueID, IsMenuDish: true, InStock: inStock,
 		}
 		// Only a store-backed venue can carry the payout/pricing identity. A dining venue leaves
 		// StoreID nil and fails the "no vendor store" check in CreateOrder.

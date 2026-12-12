@@ -37,6 +37,14 @@ export function productViewToDish(p: ProductView): SpecialDish {
     cuisine: p.category,
     rating: p.rating,
     ...availabilityFields(p),
+    // A /search row that is a `directory.menus` dish: the card opens the restaurant and greys
+    // when the seller has it out of stock, exactly like the restaurant's own menu row.
+    ...(p.isDish ? { isDish: true } : {}),
+    ...(p.isDish && p.inStock === false ? { inStock: false } : {}),
+    ...(p.sectionId ? { sectionId: p.sectionId } : {}),
+    ...(p.sectionName ? { sectionName: p.sectionName } : {}),
+    ...(p.subCategoryId ? { subCategoryId: p.subCategoryId } : {}),
+    ...(p.subCategoryName ? { subCategoryName: p.subCategoryName } : {}),
     // An inline sponsored dish (0208) keeps its slot + impression token on the card it renders as.
     ...(p.isSponsored ? { isSponsored: true } : {}),
     ...(p.slotId ? { slotId: p.slotId } : {}),

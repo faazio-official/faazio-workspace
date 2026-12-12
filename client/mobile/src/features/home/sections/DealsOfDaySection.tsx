@@ -4,7 +4,7 @@ import { hs } from '@/utils/responsive';
 import { SPACE } from '@/theme/spacing';
 import { useRailCardWidth } from '@/theme/cards';
 import type { Product } from '@data/types';
-import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
+import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { useInlineAdTracking } from '@/hooks/useInlineAdTracking';
 import { SectionHeader, limitRows } from './common';
 import type { SectionProps } from './common';
@@ -43,13 +43,17 @@ function DealsOfDaySection({
     ({ item: product }: { item: Product }) => {
       const quantity = quantityOf?.(product.id) ?? 0;
       return (
-        <MartProductCard
+        // One card for every vertical: `UniversalFeedCard` dispatches on `product.app`, so a Food
+        // dish on a Main Home rail wears the Food skin (veg mark, restaurant line, price) instead
+        // of the Mart one, exactly as it does on the Food screens.
+        <UniversalFeedCard
           product={product}
           originalPrice={product.originalPrice}
           variant="rail"
           width={railWidth}
           imageAspect={1}
           showDescription
+          showPrice
           quantity={quantity}
           isAdded={quantity > 0}
           showRating={false}

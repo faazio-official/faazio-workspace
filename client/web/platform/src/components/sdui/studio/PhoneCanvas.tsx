@@ -278,9 +278,11 @@ export function PhoneCanvas({
                   <p className="mt-1 truncate text-[9px] text-muted-foreground">
                     {kind ? KIND_LABELS[kind] : "Unknown kind"} ·{" "}
                     {data.source === "live"
-                      ? `live · ${data.products.length} products${data.stores.length ? ` · ${data.stores.length} stores` : ""}`
+                      ? `live · ${data.products.length} products${
+                          data.dishes.length ? ` · ${data.dishes.length} dishes` : ""
+                        }${data.stores.length ? ` · ${data.stores.length} stores` : ""}`
                       : data.source === "pinned"
-                        ? `pinned · ${data.products.length + data.stores.length} rows`
+                        ? `pinned · ${data.products.length + data.dishes.length + data.stores.length} rows`
                         : "no rows"}
                     {section.seeAllRoute ? ` · ${section.seeAllRoute}` : ""}
                   </p>

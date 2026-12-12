@@ -113,8 +113,11 @@ func (r *Repo) ByAppPage(ctx context.Context, app, district string, limit int, c
 // recently opened. The dining rails' dish-count rule is a Food rule only: a Food read keeps just the
 // venues that actually run a menu of at least minDishes ACTIVE dishes, while a Mart or Pharma read
 // ranks every live, ACTIVE shop of that app (those verticals do not publish menus). An empty app
-// means every app, again without the menu rule.
-func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDishes, limit int) ([]contracts.Store, error) {
+// means every app, again without the menu rule. taxonomyCategoryIDs narrows a Food read further, to
+// the restaurants that serve at least one ACTIVE dish filed under one of those taxonomy.categories
+// rows — a picked section (root) matches every leaf under it, a leaf matches itself — so a
+// "restaurants that serve Biryani" rail is a real scope and not a silent no-op.
+func (r *Repo) TopRatedStores(ctx context.Context, app, district string, taxonomyCategoryIDs []string, minDishes, limit int) ([]contracts.Store, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
@@ -124,6 +127,9 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDish
 	if minDishes < 0 {
 		minDishes = 0
 	}
+	if len(taxonomyCategoryIDs) == 0 {
+		taxonomyCategoryIDs = nil
+	}
 	rows, err := r.pool.Query(ctx, storeListSelect+`
 		where ($1 = '' or app::text = $1)
 		  and ($2 = '' or district_code = $2)
@@ -132,8 +138,15 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, minDish
 		  and (upper($1) <> 'FOOD' or not $3::bool or (select count(*) from directory.menus m
 		                         where m.venue_id = directory.stores.id
 		                           and m.status = 'ACTIVE'::product_status) >= $4)
+		  and ($6::text[] is null or exists (
+		        select 1 from directory.menus tm
+		          left join taxonomy.categories tsub on tsub.id = tm.sub_category_id
+		         where tm.venue_id = directory.stores.id
+		           and tm.status = 'ACTIVE'::product_status
+		           and (tm.sub_category_id = any($6::text[])
+		                or coalesce(tm.section_id, tsub.parent_id) = any($6::text[]))))
 		order by rating desc nulls last, created_at desc nulls last, id asc
-		limit $5`, app, district, minDishes > 0, minDishes, limit)
+		limit $5`, app, district, minDishes > 0, minDishes, limit, taxonomyCategoryIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -363,22 +376,24 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 	return out, rows.Err()
 }
 
-// NewestDishes lists the ACTIVE dishes of live restaurants in the district, newest approval first —
-// the auto-fill source for the Food "Today's Special Near You" rail, so a dish a restaurant
-// published a minute ago appears without any Mongo edit. subCategoryIDs, when non-empty, restricts
-// the read to those taxonomy.categories leaves (AND m.sub_category_id = ANY(...)). A dish only
-// surfaces while its venue is live and in the shopper's district; an empty district falls back to
-// the nationwide newest set rather than an empty rail. In-stock dishes lead the order; only
-// in-stock dishes are returned, because a sold-out dish cannot be added from a rail card.
-func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs []string, limit int) ([]contracts.DishCard, error) {
+// NewestDishes lists the ACTIVE, in-stock dishes of live restaurants in the district, newest
+// approval first — the auto-fill source for a Food dish rail, so a dish a restaurant published a
+// minute ago appears without any Studio edit. taxonomyCategoryIDs, when non-empty, restricts the read
+// to those taxonomy.categories rows: a leaf id matches the dishes filed under that leaf, a root
+// (section) id matches the dishes filed under any of its leaves, so one rail can scope a whole
+// "Biryani" section or a single sub-category. A dish only surfaces while its venue is a live,
+// approved FOOD shop in the shopper's district; an empty district falls back to the nationwide newest
+// set rather than an empty rail. Only in-stock dishes are returned, because a sold-out dish cannot be
+// added from a rail card.
+func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.DishCard, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
 	}
 	if limit <= 0 || limit > 60 {
 		limit = 20
 	}
-	if len(subCategoryIDs) == 0 {
-		subCategoryIDs = nil
+	if len(taxonomyCategoryIDs) == 0 {
+		taxonomyCategoryIDs = nil
 	}
 	rows, err := r.pool.Query(ctx, `
 		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
@@ -386,18 +401,25 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
-		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text
+		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
+		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
+		       coalesce(m.section_id, coalesce(sub.parent_id, '')), coalesce(sec.name, '')
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
+		  left join taxonomy.categories sub on sub.id = m.sub_category_id
+		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
 		 where m.status = 'ACTIVE'::product_status
+		   and st.app = 'FOOD'::app_brand
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
 		   and coalesce(m.in_stock, true)
 		   and ($1 = '' or st.district_code = $1)
-		   and ($2::text[] is null or m.sub_category_id = any($2::text[]))
+		   and ($2::text[] is null
+		        or m.sub_category_id = any($2::text[])
+		        or coalesce(m.section_id, sub.parent_id) = any($2::text[]))
 		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
 		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.dish_id asc
-		 limit $3`, district, subCategoryIDs, limit)
+		 limit $3`, district, taxonomyCategoryIDs, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +444,8 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, subCategoryIDs
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
 			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw,
-			&manualOut, &rushUntil, &live, &approval); err != nil {
+			&manualOut, &rushUntil, &live, &approval,
+			&d.SubCategoryID, &d.SubCategoryName, &d.SectionID, &d.SectionName); err != nil {
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
@@ -506,6 +529,155 @@ func cuisineSlug(label string) string {
 		}
 	}
 	return b.String()
+}
+
+// SearchDishes is the typed full-text read over directory.menus (contracts.DishSearcher).
+// A dish is findable by its English name, Tamil name, Malayalam/Telugu/Hindi name, phonetic alias,
+// its cuisine, and the name of the section or sub-category it is filed under — none of which the
+// catalogue FTS can see, because a dish is not a catalog.products row. Rows come back
+// Product-shaped with IsDish set so /search can merge both id spaces into one result list.
+func (r *Repo) SearchDishes(ctx context.Context, query, district, categoryID, subCategoryID string, limit int) ([]contracts.Product, error) {
+	q := strings.TrimSpace(query)
+	var candidates []string
+	if q != "" {
+		candidates = []string{q}
+	}
+	return r.searchDishes(ctx, candidates, district, categoryID, subCategoryID, limit)
+}
+
+// VoiceSearchDishes is SearchDishes for up to three STT alternatives, so a spoken Tamil or English
+// dish name matches the same alias set the trigram index was built over (0161).
+func (r *Repo) VoiceSearchDishes(ctx context.Context, candidates []string, district string, limit int) ([]contracts.Product, error) {
+	terms := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		if t := strings.TrimSpace(c); t != "" {
+			terms = append(terms, t)
+		}
+	}
+	if len(terms) == 0 {
+		return []contracts.Product{}, nil
+	}
+	return r.searchDishes(ctx, terms, district, "", "", limit)
+}
+
+// searchDishes runs the one dish search: ACTIVE, in-stock dishes of live, approved FOOD shops in
+// the district. An empty term list means "no text filter" (a pure leaf drill-in). categoryID matches
+// the dish's section root or that same leaf, subCategoryID matches the leaf alone, so both customer
+// drill-ins and a Studio-scoped rail resolve through the same read.
+func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, categoryID, subCategoryID string, limit int) ([]contracts.Product, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	if len(candidates) == 0 {
+		candidates = nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
+		       coalesce(m.description, ''), coalesce(m.description_ta, ''),
+		       m.price_paisa, m.mrp_paisa, m.is_veg, m.rating, coalesce(m.cuisine, ''),
+		       coalesce(m.image_key, ''), coalesce(m.image, ''),
+		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
+		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
+		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
+		       coalesce(m.section_id, coalesce(sub.parent_id, '')), coalesce(sec.name, '')
+		  from directory.menus m
+		  join directory.stores st on st.id = m.venue_id
+		  left join taxonomy.categories sub on sub.id = m.sub_category_id
+		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
+		 where m.status = 'ACTIVE'::product_status
+		   and coalesce(m.in_stock, true)
+		   and st.app = 'FOOD'::app_brand
+		   and st.is_live
+		   and st.approval_status = 'ACTIVE'
+		   and ($2 = '' or st.district_code = $2)
+		   and ($3 = '' or coalesce(m.sub_category_id, '') = $3
+		        or coalesce(m.section_id, sub.parent_id) = $3)
+		   and ($5 = '' or coalesce(m.sub_category_id, '') = $5)
+		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
+		   and (coalesce(array_length($1::text[], 1), 0) = 0 or exists (
+		         select 1 from unnest($1::text[]) as term(t)
+		          where lower(coalesce(m.name, '') || ' ' || coalesce(m.name_ta, '') || ' ' ||
+		                      coalesce(m.name_ml, '') || ' ' || coalesce(m.name_te, '') || ' ' ||
+		                      coalesce(m.name_hi, '') || ' ' || coalesce(m.phonetic_aliases, ''))
+		                like '%' || lower(term.t) || '%'
+		             or lower(coalesce(m.cuisine, '')) like '%' || lower(term.t) || '%'
+		             or lower(coalesce(sub.name, '')) like '%' || lower(term.t) || '%'
+		             or lower(coalesce(sec.name, '')) like '%' || lower(term.t) || '%'))
+		 order by m.rating desc nulls last, m.name asc, m.dish_id asc
+		 limit $4`, candidates, district, categoryID, limit, subCategoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.Product{}
+	for rows.Next() {
+		var (
+			p         contracts.Product
+			price     int64
+			mrp       *int64
+			isVeg     *bool
+			rating    *float64
+			cuisine   string
+			imageKey  string
+			imageOld  string
+			openTime  string
+			closeTime string
+			slotsRaw  []byte
+			manualOut bool
+			rushUntil *time.Time
+			live      bool
+			approval  string
+		)
+		if err := rows.Scan(&p.ID, &p.StoreID, &p.Shop, &p.Name, &p.NameTA,
+			&p.Desc, &p.DescTA,
+			&price, &mrp, &isVeg, &rating, &cuisine,
+			&imageKey, &imageOld,
+			&openTime, &closeTime, &slotsRaw,
+			&manualOut, &rushUntil, &live, &approval,
+			&p.TaxonomyCategoryID, &p.SubCategoryName,
+			&p.ParentCategoryID, &p.SectionName); err != nil {
+			return nil, err
+		}
+		p.App = contracts.AppFood
+		p.IsDish = true
+		p.Price = price / 100
+		if mrp != nil && *mrp > price {
+			orig := *mrp / 100
+			p.OriginalPrice = &orig
+		}
+		if rating != nil {
+			p.Rating = *rating
+		}
+		p.Image = menuImageURL(imageKey, r.cdnBase)
+		if p.Image == "" {
+			p.Image = r2.RewriteAssetOrigin(r.cdnBase, imageOld)
+		}
+		// The veg mark travels in `attributes.dietary`, the field both dish card mappers already
+		// read, so a searched dish and a rail dish grey/veg-mark the same way.
+		if isVeg != nil {
+			diet := "NON_VEG"
+			if *isVeg {
+				diet = "VEG"
+			}
+			p.Attributes = map[string]any{"dietary": diet}
+		}
+		p.ManualClosed = manualOut
+		p.OpenTime, p.CloseTime = openTime, closeTime
+		p.IsOpen = storeOrderable(live, approval, manualOut, rushUntil, openTime, closeTime)
+		p.AvailabilitySlots, p.IsAvailableNow, p.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		// The card names the dish's own family: the cuisine when the seller wrote one, else the
+		// leaf sub-category, so a search row is never blank under the name.
+		p.Category = strings.TrimSpace(cuisine)
+		if p.Category == "" {
+			p.Category = strings.TrimSpace(p.SubCategoryName)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // menuImageURL resolves a dish's media-registry key against the media base. With no base the key is
@@ -1529,7 +1701,11 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
 			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots)
 			select $1,$2,$3,$14,$15,$16,
-			       nullif($17,''),
+			       -- A dish always sits under the real parent of the sub-category it was validated
+			       -- against: the caller's sectionId is never trusted, so a dish can not be filed
+			       -- under a sibling section. $17 stays the unreachable fallback (the row is only
+			       -- written when the leaf CTE resolved), which keeps the bind list stable.
+			       coalesce((select c.parent_id from taxonomy.categories c where c.id = (select id from leaf)), nullif($17,'')),
 			       (select id from leaf),
 			       nullif($19,''),
 			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb)

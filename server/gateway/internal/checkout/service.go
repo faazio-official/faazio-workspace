@@ -30,6 +30,12 @@ var ErrEmptyItems = errors.New("order has no items")
 // ErrInsufficientStock is returned when an item cannot be reserved.
 var ErrInsufficientStock = errors.New("insufficient stock")
 
+// ErrOutOfStock is returned when a `directory.menus` dish is ordered while the seller has it marked
+// Out of stock. A dish is made to order and has no inventory.stock row, so its own toggle is the
+// only authority; the handler maps this to 409 out_of_stock, the same code the catalogue's stock
+// refusal uses, so the phone can grey the line either way.
+var ErrOutOfStock = errors.New("item is out of stock")
+
 // ErrStoreClosed is returned when an item's store is outside its active hours (0155). The customer
 // app greys the store out, but the window is enforced here so a stale client cannot order anyway.
 var ErrStoreClosed = errors.New("store is outside its active hours")
@@ -736,9 +742,14 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 			return err
 		}
 		for _, it := range req.Items {
-			// `directory.menus` dishes are made-to-order and have no inventory.stock row; only
-			// catalog products participate in the availability check.
+			// `directory.menus` dishes are made-to-order and have no inventory.stock row: the
+			// seller's own In stock toggle is the whole authority, so a dish the restaurant marked
+			// Sold out must be refused here instead of being cooked. Only catalog products go
+			// through inventory.stock.
 			if snap, ok := snapshots[it.ProductID]; ok && snap.IsMenuDish {
+				if !snap.InStock {
+					return ErrOutOfStock
+				}
 				continue
 			}
 			if ok, err := s.stock.EnsureInStock(ctx, tx, it.ProductID); err != nil {

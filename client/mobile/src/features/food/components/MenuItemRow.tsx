@@ -46,6 +46,10 @@ const MenuItemRow = memo(function MenuItemRow({
   const dishDesc = localizedDishDesc(dish, language);
   // Item window (0195): the gateway evaluated the dish's IST slots on this read; the row only renders.
   const outsideWindow = isOutsideWindow(dish);
+  // Stock (0187): the seller's In stock toggle. A sold-out dish stays on the menu exactly where it
+  // was — the shopper sees "Sold out" and a disabled Add — instead of silently vanishing, and
+  // checkout refuses the line on the same flag.
+  const soldOut = dish.inStock === false;
 
   return (
     <View style={styles.listCard}>
@@ -55,7 +59,13 @@ const MenuItemRow = memo(function MenuItemRow({
         activeOpacity={0.8}
         disabled={!onPress}
         accessibilityRole={onPress ? 'button' : undefined}
-        accessibilityLabel={onPress ? `${dishName}, ₹${dish.price}. Opens details` : undefined}
+        accessibilityLabel={
+          onPress
+            ? soldOut
+              ? `${dishName}, ₹${dish.price}, sold out. Opens details`
+              : `${dishName}, ₹${dish.price}. Opens details`
+            : undefined
+        }
       >
         <View style={styles.vegRow}>
           <View style={styles.vegMark}>
@@ -85,8 +95,13 @@ const MenuItemRow = memo(function MenuItemRow({
         <RemoteImage
           uri={dish.image}
           variant="dish"
-          style={[styles.listImage, closed ? styles.imageClosed : null]}
+          style={[styles.listImage, closed || soldOut ? styles.imageClosed : null]}
         />
+        {soldOut ? (
+          <View style={styles.soldOutBadge} accessibilityElementsHidden>
+            <AppText style={styles.soldOutText}>Sold out</AppText>
+          </View>
+        ) : null}
         <AddToCartControl
           quantity={useCartLineQuantity(dish.id)}
           onAdd={onAdd}
@@ -96,6 +111,9 @@ const MenuItemRow = memo(function MenuItemRow({
           onAccent={ADD_CONTROL.text}
           variant="solid"
           closed={closed}
+          // Sold out is the seller's stock fact, not the shop's hours: the Add stays in place but
+          // is disabled, so the shopper cannot order a dish the kitchen has switched off.
+          disabled={soldOut}
           unavailable={outsideWindow}
           unavailableAt={dish.nextAvailableAt}
           label={dishName}
@@ -146,5 +164,16 @@ const styles = StyleSheet.create({
   listImageWrapper: { alignItems: 'center' },
   listImage: { width: 110, height: 110, borderRadius: 16, backgroundColor: '#F3F4F6' },
   imageClosed: { filter: [{ grayscale: 1 }], opacity: 0.6 },
+  /** Sold out sits on the photo's top-left corner, the one place the Add control never covers. */
+  soldOutBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    backgroundColor: 'rgba(17,24,39,0.82)',
+  },
+  soldOutText: { fontSize: ms(9), fontWeight: '700', color: '#FFFFFF' },
   addControl: { marginTop: -14 },
 });
