@@ -2,6 +2,7 @@ package voice
 
 import (
 	"strings"
+	"unicode"
 )
 
 // Kannada is the fourth spoken language the platform ships, and the one the Aksharantar build
@@ -90,7 +91,7 @@ func SpellKannada(token string) string {
 	if trimmed == "" {
 		return token
 	}
-	if keepVerbatim(trimmed) {
+	if !spellable(trimmed) {
 		return trimmed
 	}
 	lower := strings.ToLower(trimmed)
@@ -189,6 +190,28 @@ func isLatinVowel(b byte) bool {
 		return true
 	}
 	return false
+}
+
+// spellable reports whether a token is a word to spell: it must carry a Latin letter, and it must
+// not carry a digit, a known unit or a letter outside the Latin alphabet. Those all keep their shape —
+// "500mg", "1L" and "5kg" are pack sizes the catalogue compares, and a word already written in one
+// of the platform's scripts is never respelled.
+func spellable(token string) bool {
+	if _, unit := units[strings.ToLower(strings.TrimSpace(token))]; unit {
+		return false
+	}
+	hasLatin := false
+	for _, r := range token {
+		switch {
+		case unicode.IsDigit(r):
+			return false
+		case r > unicode.MaxASCII:
+			return false
+		case unicode.IsLetter(r):
+			hasLatin = true
+		}
+	}
+	return hasLatin
 }
 
 // maxKannadaSpellings caps how many rule-spelled Kannada forms one entry contributes: the
