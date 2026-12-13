@@ -9,7 +9,7 @@
 // they already have), activate on a different address, or transfer that login here after a
 // confirmation. Nothing is changed until one of them is chosen.
 import { useEffect, useState } from "react";
-import { AlertTriangle, KeyRound, Merge } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -196,7 +196,7 @@ export function SellerLoginCollisionDialog({
               disabled={busy != null || !collision?.existingSellerId}
               onClick={() => void merge()}
             >
-              <Merge aria-hidden className="size-3.5" />
+              <ArrowRightLeft aria-hidden className="size-3.5" />
               {busy === "merge" ? "Merging…" : "Merge store into existing account"}
             </Button>
           </div>
