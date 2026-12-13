@@ -753,6 +753,55 @@ export interface FeeChangeRequest {
   reviewReason?: string | undefined;
 }
 
+/**
+ * sellers.seller_detail_change_requests (0212): a bank / COD / shop-detail change a seller filed.
+ * Nothing on this row is live until a SUPER_ADMIN approves it; `currentSnapshot` is the value the
+ * server captured when it was filed, so the review screen shows a real before/after.
+ */
+export interface SellerDetailChangeRequest {
+  requestId: string;
+  sellerId: string;
+  /** The shop a COD / shop-detail change applies to; empty for a payout-account change. */
+  storeId?: string | undefined;
+  requestType: "BANK_ACCOUNT" | "COD_SETTINGS" | "SHOP_DETAILS" | string;
+  currentSnapshot?: Record<string, unknown> | undefined;
+  requestedPayload?: Record<string, unknown> | undefined;
+  sellerNote?: string | undefined;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED" | string;
+  /** Joined for the review queue: who filed it and which shop it names. */
+  ownerName?: string | undefined;
+  sellerPhone?: string | undefined;
+  shopName?: string | undefined;
+  reviewedBy?: string | undefined;
+  reviewedAt?: string | undefined;
+  reviewReason?: string | undefined;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The body of `POST /sellers/{id}/change-requests`; only the named type's fields are read. */
+export interface SellerDetailChangeInput {
+  requestType: "BANK_ACCOUNT" | "COD_SETTINGS" | "SHOP_DETAILS";
+  storeId?: string | undefined;
+  sellerNote?: string | undefined;
+  // BANK_ACCOUNT
+  bankName?: string | undefined;
+  accountNumberMasked?: string | undefined;
+  ifsc?: string | undefined;
+  beneficiaryName?: string | undefined;
+  upiId?: string | undefined;
+  // COD_SETTINGS
+  acceptsCod?: boolean | undefined;
+  // SHOP_DETAILS
+  shopName?: string | undefined;
+  shopAddress?: string | undefined;
+  shopPhone?: string | undefined;
+  openTime?: string | undefined;
+  closeTime?: string | undefined;
+  ownerName?: string | undefined;
+  contactEmail?: string | undefined;
+}
+
 /** admins.audit_logs */
 export interface AuditLog {
   logId: string;

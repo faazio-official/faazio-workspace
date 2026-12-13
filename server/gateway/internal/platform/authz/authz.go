@@ -169,6 +169,12 @@ func build() map[string]string {
 
 	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
 	add("enquiries.manage", "GET /seller/fee-change-requests")
+	// Bank / COD / shop-detail change review (0212): reading the queue is a seller read, deciding it
+	// moves a payout destination, so it needs the manage capability.
+	add("sellers.read", "GET /admin/seller-change-requests")
+	add("sellers.manage",
+		"PATCH /admin/seller-change-requests/{requestId}/approve",
+		"PATCH /admin/seller-change-requests/{requestId}/reject")
 
 	add("sellers.read",
 		"GET /sellers", "GET /sellers/{id}", "GET /sellers/{id}/detail", "GET /sellers/{id}/kyc")

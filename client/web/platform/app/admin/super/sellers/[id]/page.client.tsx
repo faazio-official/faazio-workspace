@@ -355,7 +355,7 @@ export default function SellerLedgerPage() {
         <KpiStrip
           items={[
             { label: "Orders", value: formatNumber(totals.orders) },
-            { label: "Gross sales", value: formatINR(totals.gmvPaisa) },
+            { label: "Total item sales", value: formatINR(totals.gmvPaisa) },
             { label: "Platform fee", value: formatINR(totals.feePaisa) },
             { label: "Seller net", value: formatINR(totals.netPaisa) },
             { label: "Avg orders / day", value: avgOrders.toFixed(1) },
@@ -496,13 +496,13 @@ export default function SellerLedgerPage() {
 
       <SectionCard
         title="Sales and visits"
-        description="Orders and gross sales per IST day in the selected window. Visits count one view per signed-in customer per product per day."
+        description="Orders and total item sales per IST day in the selected window. Visits count one view per signed-in customer per product per day."
       >
         <DataShell loading={loading} error={error}>
           {ledger && ledger.series.length > 0 ? (
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
-                <p className="mb-2 text-[12px] text-muted-foreground">Gross sales</p>
+                <p className="mb-2 text-[12px] text-muted-foreground">Total item sales</p>
                 <GmvTrend data={ledger.series} height={200} />
               </div>
               <div>
@@ -513,7 +513,7 @@ export default function SellerLedgerPage() {
           ) : (
             <EmptyState
               title="No sales in this window"
-              description="Widen the window to see the seller's daily orders and gross sales."
+              description="Widen the window to see the seller's daily orders and total item sales."
             />
           )}
         </DataShell>

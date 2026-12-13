@@ -5,9 +5,9 @@
 // already on, so pausing for a shift costs no navigation.
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { FileText, RotateCcw, Zap } from "lucide-react";
+import { Clock, FileText, RotateCcw, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
-import { storeIsOpen } from "@/components/sellers/shells";
+import { shopStatus, shopStatusLabel } from "@/components/sellers/shells";
 import { setStoreAvailability } from "@/lib/api";
 import { useActiveStore } from "@/lib/api/hooks";
 import { usePortalStore } from "@/lib/api/store";
@@ -46,8 +46,12 @@ export function ShopStatusStrip() {
   const sector = activeStore?.sector;
   const isFood = sector === "FOOD";
   const reasons = isFood ? FOOD_CLOSE_REASONS : SHOP_CLOSE_REASONS;
-  const closed = activeStore?.manualClosed === true;
-  const online = storeIsOpen(activeStore);
+  // The ONE status reading shared with the header and the status page: the switch is ON only when
+  // the shop is actually orderable, so scheduled closed hours never show "Accepting orders".
+  const status = shopStatus(activeStore);
+  const open = status === "OPEN";
+  const offHours = status === "OFF_HOURS";
+  const notLive = status === "NOT_LIVE";
   const rush = activeStore?.rushUntil ? new Date(activeStore.rushUntil) : null;
   const rushLive = rush ? rush.getTime() > Date.now() : false;
 
@@ -69,8 +73,12 @@ export function ShopStatusStrip() {
   });
 
   /** Flip the switch now, write behind it, and put it back with an inline error if refused. */
-  async function setStatus(open: boolean, why?: string) {
+  async function setStatus(wantOpen: boolean, why?: string) {
     if (!storeId || !activeStore) return;
+    // A second tap while the first write is still in the air is dropped by the single-flight
+    // wrapper (it answers `undefined` without calling the gateway). That is not a refusal, so the
+    // switch is left alone instead of snapping back with a failure message.
+    if (save.pending) return;
     const before = {
       manualClosed: activeStore.manualClosed,
       manualCloseReason: activeStore.manualCloseReason ?? "",
@@ -79,27 +87,29 @@ export function ShopStatusStrip() {
     setError(null);
     patchSellerStore(
       storeId,
-      open
-        ? { manualClosed: false, manualCloseReason: "", isOpen: true }
-        : { manualClosed: true, manualCloseReason: why ?? "Closed by seller", isOpen: false },
+      wantOpen
+        ? { manualClosed: false, manualCloseReason: "" }
+        : { manualClosed: true, manualCloseReason: why ?? "Closed by seller" },
     );
     const result = await save.run(
       storeId,
-      open ? { manualClosed: false, reason: "" } : { manualClosed: true, reason: why ?? "Closed by seller" },
+      wantOpen
+        ? { manualClosed: false, reason: "" }
+        : { manualClosed: true, reason: why ?? "Closed by seller" },
     );
     if (result === undefined) {
-      // Refused (scope, network, a 5xx): restore what the gateway last told us and say so on the
-      // strip itself, so the switch never looks like it silently reverted.
+      // Refused (scope, network, a 5xx, a timeout): restore what the gateway last told us and say
+      // so on the strip itself, so the switch never looks like it silently reverted.
       patchSellerStore(storeId, before);
       setError(
-        open
+        wantOpen
           ? "Could not open the shop. It is still closed — check your connection and try again."
           : "Could not close the shop. It is still taking orders — check your connection and try again.",
       );
     }
   }
 
-  const statusLabel = closed ? "Paused" : online ? "Accepting orders" : "Not live yet";
+  const statusLabel = shopStatusLabel(activeStore);
 
   return (
     <>
@@ -107,20 +117,36 @@ export function ShopStatusStrip() {
         <div className="flex shrink-0 items-center gap-2">
           <Toggle
             label="Accepting orders"
-            checked={!closed}
+            checked={open}
             disabled={!storeId || save.pending}
             onChange={(v) => {
               if (!storeId) return;
-              if (v) void setStatus(true);
-              else setCloseOpen(true);
+              if (!v) {
+                setCloseOpen(true);
+                return;
+              }
+              // Turning it on outside the scheduled hours cannot open the shop — the gateway keeps the
+              // window authoritative — so offer the rush window instead of a write that changes nothing.
+              if (offHours) setRushOpen(true);
+              else void setStatus(true);
             }}
           />
           <span
-            className={cn("text-[11px] font-semibold", closed ? "text-brand" : "text-success")}
+            className={cn("text-[11px] font-semibold", open ? "text-success" : "text-brand")}
           >
             {statusLabel}
           </span>
         </div>
+
+        {offHours || notLive ? (
+          <Link
+            href="/seller/stores"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+          >
+            <Clock className="h-3 w-3" />
+            Hours
+          </Link>
+        ) : null}
 
         {isFood ? (
           <button
@@ -131,7 +157,11 @@ export function ShopStatusStrip() {
             )}
           >
             <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
-            {rushLive && rush ? `Rush till ${clock(rush.toISOString())}` : "Rush"}
+            {rushLive && rush
+              ? `Rush till ${clock(rush.toISOString())}`
+              : offHours
+                ? "Open temporarily"
+                : "Rush"}
           </button>
         ) : null}
 
@@ -205,7 +235,12 @@ export function ShopStatusStrip() {
                 disabled={!storeId || save.pending}
                 onClick={() => {
                   if (!storeId) return;
-                  void save.run(storeId, { manualClosed: false, rushMinutes: 0 });
+                  // Ending a rush must not unpause a shop the seller closed on purpose: the manual
+                  // flag is echoed back as it stands, only the rush window is cleared.
+                  void save.run(storeId, {
+                    manualClosed: activeStore?.manualClosed === true,
+                    rushMinutes: 0,
+                  });
                   setRushOpen(false);
                 }}
                 className="min-h-11 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-semibold disabled:opacity-40"

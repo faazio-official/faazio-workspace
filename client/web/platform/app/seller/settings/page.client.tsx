@@ -18,14 +18,15 @@ import { ThemeSegmentedControl } from "@/components/layout/ThemeToggle";
 import { cn } from "@/lib/utils";
 import {
   inviteSubUser,
+  maskAccountNumber,
   removeSubUser,
   resendSubUserInvite,
   signIn,
   signOut,
+  submitSellerDetailChangeRequest,
   updateNotificationPreferences,
   updateSeller,
   updatePayoutCycle,
-  upsertBankAccount,
   type InviteSubUserInput,
   type PayoutCycle,
 } from "@/lib/api";
@@ -35,6 +36,7 @@ import {
   usePayoutCycle,
   usePortalLoading,
   useSeller,
+  useSellerDetailChangeRequests,
   useSellerScope,
   useSubUsers,
 } from "@/lib/api/hooks";
@@ -42,8 +44,8 @@ import { hydrateFromGateway } from "@/lib/api/sync";
 import { useSession } from "@/lib/hooks/useSession";
 import { changePortalEmail, changePortalPassword, PortalError } from "@/lib/portal/auth";
 import type {
-  BankAccountInput,
   NotificationKind,
+  SellerDetailChangeRequest,
   SellerProfilePatch,
   SubUserInvite,
   SubUserRole,
@@ -65,7 +67,7 @@ const ROLES: { role: SubUserRole; label: string; sub: string }[] = [
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "profile", label: "Profile" },
-  { key: "bank", label: "Bank" },
+  { key: "bank", label: "Bank & shop" },
   { key: "notifications", label: "Notifications" },
   { key: "appearance", label: "Appearance" },
   { key: "users", label: "Sub-users" },
@@ -80,6 +82,84 @@ const STATUS_LABEL: Record<string, string> = {
   ACTIVE: "Active",
   REVOKED: "Revoked",
 };
+
+// 0212: bank / COD / shop changes are requests, not writes. These are the labels the seller reads.
+const CHANGE_LABEL: Record<string, string> = {
+  BANK_ACCOUNT: "Settlement account",
+  COD_SETTINGS: "Cash on delivery",
+  SHOP_DETAILS: "Shop details",
+};
+
+const CHANGE_STATUS_LABEL: Record<string, string> = {
+  PENDING: "Waiting for review",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  CANCELLED: "Cancelled",
+};
+
+/** The bank form draft (masked tail only — the full number never leaves the device). */
+type BankDraft = {
+  bankName: string;
+  accountNumber: string;
+  ifsc: string;
+  beneficiaryName: string;
+  upiId: string;
+};
+
+/** The shop-detail draft: only the fields the seller changed are sent as the request. */
+type ShopDraft = {
+  shopName: string;
+  shopAddress: string;
+  shopPhone: string;
+  openTime: string;
+  closeTime: string;
+  ownerName: string;
+  contactEmail: string;
+};
+
+/**
+ * The seller's own change-request trail, rendered above the forms: a PENDING row says the value
+ * they typed is queued (nothing is live yet), and a REJECTED one carries the reviewer's reason so
+ * a refused change is never a mystery.
+ */
+function ChangeRequests({ requests }: { requests: SellerDetailChangeRequest[] }) {
+  if (requests.length === 0) return null;
+  return (
+    <Card>
+      <p className="mb-1 text-sm font-bold">Change requests</p>
+      <p className="mb-2 text-[10px] text-muted-foreground">
+        Nothing here is live until a Faazio admin approves it.
+      </p>
+      {requests.slice(0, 6).map((req) => (
+        <div key={req.requestId} className="border-b border-border py-2.5 last:border-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-sm font-medium">
+              {CHANGE_LABEL[req.requestType] ?? req.requestType}
+            </span>
+            <span
+              className={cn(
+                "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                req.status === "PENDING"
+                  ? "bg-info-soft text-info"
+                  : req.status === "APPROVED"
+                    ? "bg-success-soft text-success"
+                    : "bg-warning-soft text-warning",
+              )}
+            >
+              {CHANGE_STATUS_LABEL[req.status] ?? req.status}
+            </span>
+          </div>
+          {req.status === "REJECTED" && req.reviewReason ? (
+            <p className="mt-1 text-[11px] text-muted-foreground">Reason: {req.reviewReason}</p>
+          ) : null}
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Filed {new Date(req.createdAt).toLocaleDateString()}
+          </p>
+        </div>
+      ))}
+    </Card>
+  );
+}
 
 /** Surface the specific server validation code instead of the generic fallback. */
 function passwordErrorMessage(err: unknown): string {
@@ -134,13 +214,14 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 function SellerSettings() {
-  const { sellerId } = useSellerScope();
+  const { sellerId, activeStore } = useSellerScope();
   const seller = useSeller(sellerId);
   const loading = usePortalLoading();
   const session = useSession();
   const router = useRouter();
 
   const { account: bank, loading: bankLoading } = useBankAccount(sellerId);
+  const changeRequests = useSellerDetailChangeRequests(sellerId);
   const subUsers = useSubUsers(sellerId);
   const preferences = useNotificationPreferences();
   const payoutCycle = usePayoutCycle(Boolean(sellerId));
@@ -155,11 +236,16 @@ function SellerSettings() {
   const [inviteResult, setInviteResult] = useState<SubUserInvite | null>(null);
 
   const [profileDraft, setProfileDraft] = useState<SellerProfilePatch | null>(null);
-  const [bankDraft, setBankDraft] = useState<BankAccountInput | null>(null);
+  const [bankDraft, setBankDraft] = useState<BankDraft | null>(null);
+  const [shopDraft, setShopDraft] = useState<ShopDraft | null>(null);
   const [invite, setInvite] = useState<InviteSubUserInput>({ name: "", email: "", role: "STAFF" });
   const [profileBusy, setProfileBusy] = useState(false);
   const [bankBusy, setBankBusy] = useState(false);
+  const [changeBusy, setChangeBusy] = useState(false);
   const [inviteBusy, setInviteBusy] = useState(false);
+
+  const storeId = activeStore?.storeId ?? "";
+  const canRequest = Boolean(storeId) && Boolean(sellerId) && !isViewer;
 
   // Security — email edit runs in a sheet (re-auth popup); password edit is an inline form.
   const [emailOpen, setEmailOpen] = useState(false);
@@ -253,6 +339,12 @@ function SellerSettings() {
     });
   };
 
+  /** Every bank / COD / shop change is a request (0212): the live value moves only on approval. */
+  const filed = () => {
+    changeRequests.reload();
+    toast.success("Change request submitted for Super Admin approval.");
+  };
+
   const saveBank = async () => {
     if (!bankDraft || !sellerId || bankBusy) return;
     if (!bankDraft.beneficiaryName.trim()) {
@@ -269,15 +361,99 @@ function SellerSettings() {
     }
     setBankBusy(true);
     try {
-      await upsertBankAccount(sellerId, bankDraft);
-      toast.success("Bank account saved");
+      await submitSellerDetailChangeRequest(sellerId, {
+        requestType: "BANK_ACCOUNT",
+        bankName: bankDraft.bankName.trim(),
+        accountNumberMasked: maskAccountNumber(bankDraft.accountNumber),
+        ifsc: bankDraft.ifsc.trim(),
+        beneficiaryName: bankDraft.beneficiaryName.trim(),
+        upiId: bankDraft.upiId.trim(),
+      });
       setBankDraft(null);
+      filed();
     } catch (err) {
-      toast.error("Bank account update failed", {
+      toast.error("Could not file the change request", {
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
       setBankBusy(false);
+    }
+  };
+
+  /** The COD switch is a request too: the shop keeps taking cash until an admin approves. */
+  const requestCod = async (acceptsCod: boolean) => {
+    if (!canRequest) return;
+    setChangeBusy(true);
+    try {
+      await submitSellerDetailChangeRequest(sellerId, {
+        requestType: "COD_SETTINGS",
+        storeId,
+        acceptsCod,
+      });
+      filed();
+    } catch (err) {
+      toast.error("Could not file the change request", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const startShopEdit = () => {
+    setShopDraft({
+      shopName: activeStore?.name ?? "",
+      shopAddress: activeStore?.address ?? "",
+      shopPhone: activeStore?.phone ?? "",
+      openTime: activeStore?.openTime ?? "",
+      closeTime: activeStore?.closeTime ?? "",
+      ownerName: seller?.ownerName ?? "",
+      contactEmail: seller?.contactEmail ?? "",
+    });
+  };
+
+  const saveShop = async () => {
+    if (!shopDraft || !storeId || !sellerId || changeBusy) return;
+    // Only what changed travels: an untouched field never clears the stored value on approval.
+    const patch: ShopDraft = { ...shopDraft };
+    const changed = (draft: string, current: string) => draft.trim() !== current.trim();
+    const body: {
+      requestType: "SHOP_DETAILS";
+      storeId: string;
+      shopName?: string;
+      shopAddress?: string;
+      shopPhone?: string;
+      openTime?: string;
+      closeTime?: string;
+      ownerName?: string;
+      contactEmail?: string;
+    } = { requestType: "SHOP_DETAILS", storeId };
+    if (changed(patch.shopName, activeStore?.name ?? "")) body.shopName = patch.shopName.trim();
+    if (changed(patch.shopAddress, activeStore?.address ?? "")) {
+      body.shopAddress = patch.shopAddress.trim();
+    }
+    if (changed(patch.shopPhone, activeStore?.phone ?? "")) body.shopPhone = patch.shopPhone.trim();
+    if (changed(patch.openTime, activeStore?.openTime ?? "")) body.openTime = patch.openTime.trim();
+    if (changed(patch.closeTime, activeStore?.closeTime ?? "")) body.closeTime = patch.closeTime.trim();
+    if (changed(patch.ownerName, seller?.ownerName ?? "")) body.ownerName = patch.ownerName.trim();
+    if (changed(patch.contactEmail, seller?.contactEmail ?? "")) {
+      body.contactEmail = patch.contactEmail.trim();
+    }
+    if (Object.keys(body).length === 2) {
+      setShopDraft(null);
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      await submitSellerDetailChangeRequest(sellerId, body);
+      setShopDraft(null);
+      filed();
+    } catch (err) {
+      toast.error("Could not file the change request", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setChangeBusy(false);
     }
   };
 
@@ -526,10 +702,13 @@ function SellerSettings() {
 
         {visibleTabs.some((t) => t.key === "bank") ? (
           <SectionView active={activeTab === "bank"}>
+            <ChangeRequests requests={changeRequests.requests} />
+
             <Card>
-              <p className="mb-2 text-sm font-bold">Settlement bank account</p>
+              <p className="mb-2 text-sm font-bold">Currently applied bank account</p>
               <p className="mb-2 text-[10px] text-muted-foreground">
-                Payouts land in this account. Only the masked tail is stored.
+                Payouts land in this account. Only the masked tail is stored, and a change applies
+                only after a Faazio admin approves it.
               </p>
               {bankDraft ? (
                 <>
@@ -553,12 +732,12 @@ function SellerSettings() {
                   />
                   <TextField
                     label="Bank name (optional)"
-                    value={bankDraft.bankName ?? ""}
+                    value={bankDraft.bankName}
                     onChange={(v) => setBankDraft({ ...bankDraft, bankName: v })}
                   />
                   <TextField
                     label="UPI ID (optional)"
-                    value={bankDraft.upiId ?? ""}
+                    value={bankDraft.upiId}
                     onChange={(v) => setBankDraft({ ...bankDraft, upiId: v })}
                     placeholder="shop@okhdfcbank"
                   />
@@ -576,7 +755,7 @@ function SellerSettings() {
                       onClick={() => void saveBank()}
                       disabled={bankBusy}
                     >
-                      {bankBusy ? "Saving..." : "Save account"}
+                      {bankBusy ? "Sending..." : "Send request"}
                     </PrimaryButton>
                   </div>
                 </>
@@ -594,7 +773,7 @@ function SellerSettings() {
                   {bank.bankName ? <Row label="Bank" value={bank.bankName} /> : null}
                   {bank.upiId ? <Row label="UPI ID" value={bank.upiId} /> : null}
                   <PrimaryButton className="mt-4 w-full" onClick={startBankEdit}>
-                    Change account
+                    Request a change
                   </PrimaryButton>
                 </>
               ) : (
@@ -602,6 +781,118 @@ function SellerSettings() {
                   <EmptyState text="No settlement account yet — add one to receive payouts." />
                   <PrimaryButton className="w-full" onClick={startBankEdit}>
                     Add settlement account
+                  </PrimaryButton>
+                </>
+              )}
+            </Card>
+
+            <Card>
+              <p className="mb-2 text-sm font-bold">Cash on delivery</p>
+              <p className="mb-2 text-[10px] text-muted-foreground">
+                Let customers pay the rider in cash at the door. The switch sends a request; the shop
+                keeps its current setting until a Faazio admin approves it.
+              </p>
+              <div className="flex items-center justify-between gap-3 py-1">
+                <span className="text-sm">Accept cash on delivery</span>
+                <Toggle
+                  label="Accept cash on delivery"
+                  checked={activeStore?.acceptsCod !== false}
+                  disabled={!canRequest || changeBusy}
+                  onChange={(v) => void requestCod(v)}
+                />
+              </div>
+              {!storeId ? (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  Pick a shop in the header to change its cash-on-delivery setting.
+                </p>
+              ) : null}
+            </Card>
+
+            <Card>
+              <p className="mb-2 text-sm font-bold">Shop details</p>
+              <p className="mb-2 text-[10px] text-muted-foreground">
+                Name, address, phone and hours of the shop in the header. A change applies only after
+                a Faazio admin approves it.
+              </p>
+              {shopDraft ? (
+                <>
+                  <TextField
+                    label="Shop name"
+                    value={shopDraft.shopName}
+                    onChange={(v) => setShopDraft({ ...shopDraft, shopName: v })}
+                  />
+                  <TextField
+                    label="Address"
+                    value={shopDraft.shopAddress}
+                    onChange={(v) => setShopDraft({ ...shopDraft, shopAddress: v })}
+                  />
+                  <TextField
+                    label="Shop phone"
+                    type="tel"
+                    value={shopDraft.shopPhone}
+                    onChange={(v) => setShopDraft({ ...shopDraft, shopPhone: v })}
+                  />
+                  <TextField
+                    label="Opens (HH:MM)"
+                    value={shopDraft.openTime}
+                    onChange={(v) => setShopDraft({ ...shopDraft, openTime: v })}
+                    placeholder="09:00"
+                  />
+                  <TextField
+                    label="Closes (HH:MM)"
+                    value={shopDraft.closeTime}
+                    onChange={(v) => setShopDraft({ ...shopDraft, closeTime: v })}
+                    placeholder="21:00"
+                  />
+                  <TextField
+                    label="Owner name"
+                    value={shopDraft.ownerName}
+                    onChange={(v) => setShopDraft({ ...shopDraft, ownerName: v })}
+                  />
+                  <TextField
+                    label="Contact email"
+                    type="email"
+                    value={shopDraft.contactEmail}
+                    onChange={(v) => setShopDraft({ ...shopDraft, contactEmail: v })}
+                    placeholder="shop@example.com"
+                  />
+                  <div className="mt-3 flex gap-2">
+                    <PrimaryButton
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() => setShopDraft(null)}
+                      disabled={changeBusy}
+                    >
+                      Cancel
+                    </PrimaryButton>
+                    <PrimaryButton
+                      className="flex-1"
+                      onClick={() => void saveShop()}
+                      disabled={changeBusy}
+                    >
+                      {changeBusy ? "Sending..." : "Send request"}
+                    </PrimaryButton>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Row label="Shop" value={activeStore?.name ?? ""} />
+                  <Row label="Address" value={activeStore?.address ?? ""} />
+                  <Row label="Shop phone" value={activeStore?.phone ?? ""} />
+                  <Row
+                    label="Hours"
+                    value={
+                      activeStore ? `${activeStore.openTime} – ${activeStore.closeTime}` : ""
+                    }
+                  />
+                  <Row label="Owner" value={seller?.ownerName ?? ""} />
+                  <Row label="Contact email" value={seller?.contactEmail ?? ""} />
+                  <PrimaryButton
+                    className="mt-4 w-full"
+                    onClick={startShopEdit}
+                    disabled={!storeId || !seller}
+                  >
+                    Request a change
                   </PrimaryButton>
                 </>
               )}

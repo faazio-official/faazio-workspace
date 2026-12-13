@@ -45,7 +45,8 @@ portal row are the same code path; only the entry point differs.
 | 20 | Notifications + deep links | Portal header bell | `POST /notifications/{id}/read`, `/read-all` | [notifications.md](docs/user-interaction-workflow/seller/web-portal/notifications.md) |
 | 21 | Payouts ledger + invoices | Portal → Payments | `GET /settlements`, `/payouts`, `/seller/payout-invoices/{id}` | [payouts-ledger.md](docs/user-interaction-workflow/seller/orders/payouts-ledger.md) |
 | 22 | Business profile | Portal → Settings → Profile | `PATCH /sellers/{id}` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 23 | Bank account | Portal → Settings → Bank | `PUT /sellers/{id}/bank-account` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 23 | Bank account change (request → Super Admin approval) | Portal → Settings → Bank & shop | `POST /sellers/{id}/change-requests` (`PUT /sellers/{id}/bank-account` answers `202` with the same request) | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
+| 23b | Approve/reject a seller change request | Admin → Super → Seller change requests | `PATCH /admin/seller-change-requests/{requestId}/approve` or `…/reject` | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
 | 24 | Notification preferences | Portal → Settings → Notifications | `PUT /seller/notifications/preferences` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
 | 25 | Theme | Portal → Settings → Appearance | device-local | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
 | 26 | Invite a sub-user | Portal → Settings → Sub-users | `POST /seller/sub-users` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |

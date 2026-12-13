@@ -137,3 +137,15 @@ hidden and enforced server-side. See `accept-invite.md` for the invitee's side.
 - `server/supabase/migrations/0097_seller_settings.sql`
 - `server/supabase/migrations/0098_sub_user_invites.sql`
 - `docs/user-interaction-workflow/seller/web-portal/accept-invite.md`
+
+## Update 0212 — Bank & shop tab files change requests
+
+The **Bank** tab is now **Bank & shop** and holds, in order: the seller's own change requests, the
+**currently applied** bank account, the **cash on delivery** switch, the **shop details** card and the
+payout cycle.
+
+Bank, COD and shop-detail edits are **requests**, not writes: each submit answers
+*"Change request submitted for Super Admin approval."* and the live value is unchanged until a Super
+Admin approves it on `/admin/super/seller-change-requests`. One `PENDING` request per field group is
+allowed (`409 request_pending` on a second). End-to-end flow:
+[change-requests.md](./change-requests.md).

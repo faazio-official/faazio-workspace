@@ -147,7 +147,7 @@ export function SellerPayoutBoard({
       {embedded ? null : (
         <PageHeader
           title="Seller payouts"
-          description="Server-computed seller earnings per cycle (gross − commission − TCS − TDS) with manual 'Mark as Paid'. Balance carries forward when a partial amount is paid."
+          description="Server-computed seller earnings per cycle (total item sales − commission − TCS − TDS) with manual 'Mark as Paid'. Balance carries forward when a partial amount is paid."
         />
       )}
 
@@ -195,7 +195,7 @@ export function SellerPayoutBoard({
                 <TableHead>Seller</TableHead>
                 <TableHead>Cycle</TableHead>
                 <TableHead className="text-right">Orders</TableHead>
-                <TableHead className="text-right">Gross</TableHead>
+                <TableHead className="text-right">Total item sales</TableHead>
                 <TableHead className="text-right">Commission</TableHead>
                 <TableHead className="text-right">TCS+TDS</TableHead>
                 <TableHead className="text-right">Owed</TableHead>

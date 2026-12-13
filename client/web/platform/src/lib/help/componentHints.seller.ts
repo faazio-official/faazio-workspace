@@ -75,7 +75,7 @@ export const SELLER_COMPONENT_HINTS: Record<string, ComponentHint> = {
     app: ["portal"],
   },
   "/seller/analytics:revenue-trend": {
-    what: "Gross sales per day over the chosen window.",
+    what: "Total item sales per day over the chosen window.",
     workflow: "Reporting — read the shape of your sales.",
     changes: "Read-only; hover a point for the exact value.",
     example: "A rising line with flat orders usually means bigger baskets.",
@@ -278,7 +278,7 @@ export const SELLER_COMPONENT_HINTS: Record<string, ComponentHint> = {
     what: "Each settlement cycle's order value and the TCS, TDS and GST deducted.",
     workflow: "Payouts — check a cycle's breakdown.",
     changes: "Read-only; use it to explain a lower net payout.",
-    example: "A large TDS column explains why net is below gross.",
+    example: "A large TDS column explains why net is below total item sales.",
     app: ["portal"],
   },
   "/seller/payments:payout-schedule": {

@@ -153,6 +153,7 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   { label: "Sellers", to: "/admin/super/sellers", icon: Users, group: "Supply", capability: "sellers.read" },
   { label: "Sell with us drafts", to: "/admin/super/sell-with-us-drafts", icon: Inbox, group: "Supply", capability: "sellerDrafts.manage" },
   { label: "Fee change requests", to: "/admin/super/fee-change-requests", icon: Receipt, group: "Supply", capability: "sellers.read" },
+  { label: "Seller change requests", to: "/admin/super/seller-change-requests", icon: Banknote, group: "Supply", capability: "sellers.review" },
   { label: "Delivery partners", to: "/admin/super/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
   { label: "Products", to: "/admin/super/products", icon: Package, group: "Supply", capability: "catalog.read" },
   { label: "GST rates", to: "/admin/super/gst-rates", icon: Tags, group: "Supply", capability: "tax.read" },

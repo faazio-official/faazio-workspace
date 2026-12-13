@@ -267,3 +267,12 @@ for review"). The outlet-info page shows the enforced window as `HH:MM – HH:MM
 - `docs/architecture/web-portal.md`
 - `docs/RUNBOOKS/PORTAL_AUTH.md`
 - `docs/architecture/monolith-breakdown.md` (portal auth row)
+
+
+## Update 0212 — Notifications is the 4th mobile tab
+
+The mobile bar is now **Orders · Shop · Money · Notifications** (`sellerTabs()` in
+`src/components/sellers/shells.tsx`). Notifications used to light the Money tab; it now owns its own
+route (`/seller/notifications`, removed from `money.matches`) and shows an unread pill (`99+` capped)
+from `useUnreadNotifications()` — the same 60 s counter the header bell reads, so the tab and the bell
+never disagree. The desktop sidebar keeps its own `Notifications` row (`src/components/layout/nav.ts`).

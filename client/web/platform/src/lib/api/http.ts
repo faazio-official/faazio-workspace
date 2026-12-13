@@ -60,6 +60,9 @@ const DEAD_SESSION_CODES = new Set([
 let bounced = false;
 let lastReconnectingToast = 0;
 
+/** Deadline for one gateway call. A request that runs past it is aborted and reported as a timeout. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 function bounceToLogin(): void {
   // One shot per page load: land the user on /login while preserving the deep link they attempted.
   if (bounced || typeof window === "undefined") return;
@@ -96,6 +99,12 @@ async function attempt(path: string, options: RequestOptions): Promise<Response>
   const init: RequestInit = { method: options.method ?? "GET", headers };
   if (options.cache) init.cache = options.cache;
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  // A stalled gateway must settle: without a deadline a cold start or a dropped mobile connection
+  // leaves every caller's spinner — and a disabled switch — waiting forever. The abort surfaces as
+  // a normal ApiError so callers roll back and say so, instead of hanging.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  init.signal = controller.signal;
 
   try {
     const res = await fetch(url(path, options.query), init);
@@ -104,12 +113,17 @@ async function attempt(path: string, options: RequestOptions): Promise<Response>
     noteServerSlotCleared(res);
     return res;
   } catch (error) {
+    if (controller.signal.aborted) {
+      throw new ApiError(0, "timeout", "The gateway did not answer in time.");
+    }
     // A thrown fetch (offline / DNS failure) is a connectivity signal — reflect it so OfflineGuard
     // can react immediately, then re-throw so callers keep their existing error contract.
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       useConnectivityStore.getState().setOnline(false);
     }
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

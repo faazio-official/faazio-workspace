@@ -433,3 +433,14 @@ the cache read. The cache key is unchanged (`SduiHome/SduiMart/SduiFood(locale, 
 never be answered with the unlocated body, or the reverse. Dayparting is re-evaluated on every cached
 read (`revalidateCached`), which is what makes a section appear or disappear at the exact minute its
 window opens or closes rather than up to `TTLSdui` later.
+
+
+## 0212 — approving a seller detail change
+
+`PATCH /admin/seller-change-requests/{requestId}/approve` writes the value and the verdict in one
+transaction, then drops `cache.SellersPrefix` (`faazio:v1:sellers:*` — the onboarding list, the
+caller's application, drafts, activity) and `cache.SellerStoresPrefix()`
+(`faazio:v1:directory:seller-stores:*` — every scope of the console shop list), plus
+`cache.Store(id)` and `cache.StoreStatus(id)` for the shop the request names. A payout account change
+moves the seller reads only; a COD or shop-detail change moves the shop list and the public status
+projection, so both subtrees are always purged and the very next read answers from the applied value.

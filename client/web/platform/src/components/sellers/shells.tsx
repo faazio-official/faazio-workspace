@@ -33,7 +33,7 @@ import { sectorLabel } from "@/lib/sector";
 import type { Sector } from "@/data/types";
 
 type SellerTab = {
-  key: "orders" | "shop" | "money";
+  key: "orders" | "shop" | "money" | "notifications";
   label: string;
   icon: typeof ClipboardList;
   /** Where the tab lands. Shop is sector-aware: a Food shop sells dishes, the rest sell pack listings. */
@@ -84,10 +84,18 @@ export function sellerTabs(sector?: Sector | null): SellerTab[] {
         "/seller/reviews",
         "/seller/settings",
         "/seller/support",
-        "/seller/notifications",
         "/seller/explore",
         "/seller/fee-history",
       ],
+    },
+    {
+      // The inbox is its own destination (it was nested under Money): an order alert or a review
+      // decision is what a seller acts on next, so it gets a tab and an unread badge.
+      key: "notifications",
+      label: "Notifications",
+      icon: Bell,
+      to: "/seller/notifications",
+      matches: ["/seller/notifications"],
     },
   ];
 }
@@ -102,14 +110,46 @@ export function activeSellerTab(pathname: string, tabs: SellerTab[]): SellerTab 
   );
 }
 
+/** The four states the console can show for a shop, derived from the gateway's own row. */
+export type ShopStatus = "NOT_LIVE" | "PAUSED" | "OFF_HOURS" | "OPEN";
+
+type ShopStatusFields = {
+  isLive?: boolean | undefined;
+  manualClosed?: boolean | undefined;
+  isOpen?: boolean | undefined;
+  openTime?: string | undefined;
+};
+
 /**
- * One definition of "accepting orders" for the whole console: the shop is live in the app and the
- * seller has not paused it. The header chip, the Orders status strip and the order list all read it.
+ * ONE definition of "what is this shop doing right now" for the whole console. `isOpen` is the
+ * gateway's orderable flag (live + approved + not paused + inside the active hours or a rush
+ * window), so the toggle, the header and the order list can never promise orders that checkout
+ * refuses — the false "Online" a seller saw during their scheduled closed hours is this reading.
  */
-export function storeIsOpen(
-  store?: { isLive?: boolean | undefined; manualClosed?: boolean | undefined } | null,
-): boolean {
-  return Boolean(store?.isLive) && !store?.manualClosed;
+export function shopStatus(store?: ShopStatusFields | null): ShopStatus {
+  if (!store || !store.isLive) return "NOT_LIVE";
+  if (store.manualClosed === true) return "PAUSED";
+  if (store.isOpen === false) return "OFF_HOURS";
+  return "OPEN";
+}
+
+/** The plain-English status line shown next to the switch and in the header. */
+export function shopStatusLabel(store?: ShopStatusFields | null): string {
+  switch (shopStatus(store)) {
+    case "PAUSED":
+      return "Paused by you";
+    case "OFF_HOURS":
+      return `Closed (Opens at ${store?.openTime || "the scheduled time"})`;
+    case "OPEN":
+      return "Accepting orders";
+    default:
+      return "Not live yet";
+  }
+}
+
+/** The shop is taking orders right now. Reads the same state as `shopStatus`, never a second rule. */
+export function storeIsOpen(store?: ShopStatusFields | null): boolean {
+  return shopStatus(store) === "OPEN";
 }
 
 /**
@@ -126,6 +166,9 @@ export function SellerBottomNav({
   const pathname = usePathname();
   const tabs = sellerTabs(sector);
   const current = activeSellerTab(pathname, tabs);
+  // The same count the header bell reads (60 s poll + on focus), so the tab and the bell can never
+  // disagree about how much is waiting.
+  const { unread } = useUnreadNotifications();
   return (
     <nav
       className={cn(
@@ -137,17 +180,26 @@ export function SellerBottomNav({
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = current?.key === tab.key;
+          const badge = tab.key === "notifications" && unread > 0;
           return (
             <Link
               key={tab.key}
               href={tab.to}
               aria-current={active ? "page" : undefined}
+              aria-label={badge ? `${tab.label}, ${unread} unread` : undefined}
               className={cn(
                 "flex h-full flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 text-[11px] font-semibold leading-none transition-colors",
                 active ? "bg-background/15 text-background" : "text-nav-foreground",
               )}
             >
-              <Icon className="h-4 w-4" />
+              <span className="relative">
+                <Icon className="h-4 w-4" />
+                {badge && (
+                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-primary-foreground">
+                    {unread > 99 ? "99+" : unread}
+                  </span>
+                )}
+              </span>
               <span>{tab.label}</span>
             </Link>
           );
@@ -234,11 +286,14 @@ export function HubHeader({
   );
 }
 
-/** Sticky orders header: outlet name + open/closed chip + page actions. */
+/**
+ * Sticky orders header: outlet name + page actions. The open/closed state is NOT repeated here —
+ * `ShopStatusStrip` on the page is the one authoritative indicator (two chips deriving the same
+ * flags from different rows is what showed a green "Online" beside a paused switch). This chip is a
+ * plain route into the full status page.
+ */
 export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
   const { activeStore } = useActiveStore();
-  const online = storeIsOpen(activeStore);
-  const closedBySeller = Boolean(activeStore?.manualClosed);
   const area = activeStore ? (activeStore.address ?? sectorLabel(activeStore.sector)) : "Seller console";
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -249,20 +304,10 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
         </StoreSwitcher>
         <Link
           href="/seller/restaurant-status"
-          className={cn(
-            "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold",
-            online
-              ? "border-success text-success"
-              : "border-border text-muted-foreground",
-          )}
+          aria-label="Shop status and opening hours"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
         >
-          <span
-            className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              online ? "bg-success" : "bg-muted-foreground",
-            )}
-          />
-          {online ? "Online" : closedBySeller ? "Closed" : "Offline"} <ChevronRight className="h-3 w-3" />
+          Shop status <ChevronRight className="h-3 w-3" />
         </Link>
         {extra ? <div className="flex shrink-0 items-center gap-1">{extra}</div> : null}
       </div>

@@ -821,6 +821,9 @@ type SellerStore struct {
 	// Food shop's own diet (VEG / NON_VEG / BOTH) — BOTH for every other vertical.
 	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
 	DietaryMode          string   `json:"dietaryMode,omitempty"`
+	// AcceptsCOD is the shop's cash-on-delivery switch (0212). It is written only through an
+	// approved seller change request, so the console reads it here and files a request to move it.
+	AcceptsCOD bool `json:"acceptsCod"`
 	// ApprovalStatus is the per-shop review verdict (0192): a shop added by an approved seller waits
 	// as PENDING_REVIEW while that seller's live shops keep selling.
 	ApprovalStatus   string `json:"approvalStatus,omitempty"`
@@ -907,8 +910,7 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 	}
 	rows, err := r.pool.Query(ctx, `
 		select `+sellerStoreColumns+`,
-		       coalesce(s.seller_subcategory_id,''), coalesce(pc.name,''), coalesce(sc.name,''),
-		       s.approval_status::text
+		       coalesce(s.seller_subcategory_id,''), coalesce(pc.name,''), coalesce(sc.name,'')
 		  from directory.stores s
 		  left join taxonomy.categories pc on pc.id = s.seller_category_id
 		  left join taxonomy.categories sc on sc.id = s.seller_subcategory_id
@@ -937,18 +939,17 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 			&s.ShowSellerName, &s.ShowAddress,
 			&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
-			&s.SellerSubCategoryIDs, &s.DietaryMode,
-			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName, &s.ApprovalStatus); err != nil {
+			&s.SellerSubCategoryIDs, &s.DietaryMode, &s.AcceptsCOD, &s.ApprovalStatus,
+			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10
 		s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		s.Hours = s.OpenTime + " – " + s.CloseTime
-		now := time.Now()
 		if rushUntil != nil {
 			s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
 		}
-		s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
+		s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, rushUntil, s.OpenTime, s.CloseTime)
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -1048,12 +1049,10 @@ func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district 
 	if !manualClosed {
 		reason = ""
 	}
-	var (
-		s         SellerStore
-		updatedAt time.Time
-		rushUntil *time.Time
-	)
-	err := r.pool.QueryRow(ctx, `
+	// The written row is mapped by the SAME `scanSellerStore` as `SellerStores`, so the flag the
+	// console mirrors after this write is the flag the next list read reports: a shop that is paused,
+	// unapproved or outside its hours answers `isOpen: false` here too, never a temporary `true`.
+	s, err := scanSellerStore(r.pool.QueryRow(ctx, `
 		update directory.stores s
 		   set manual_closed = $3,
 		       manual_close_reason = $4,
@@ -1070,31 +1069,13 @@ func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district 
 		           where se.seller_id = s.seller_id and se.district_code = $6)) or
 		       ($2 = '' and $6 = ''))
 		 returning `+sellerStoreColumns,
-		id, sellerID, manualClosed, reason, rushMinutes, district).
-		Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode,
-			&s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
-			&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
-			&s.FSSAINumber, &s.FSSAICertKey, &s.FSSAICertAssetID,
-			&s.DrugLicenseNumber, &s.DrugLicenseCertKey, &s.DrugLicenseCertAssetID,
-			&s.NameTA, &s.DescTA, &s.Latitude, &s.Longitude,
-			&s.OpenTime, &s.CloseTime,
-			&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
-			&s.ShowSellerName, &s.ShowAddress,
-			&s.ManualClosed, &s.ManualCloseReason, &rushUntil)
+		id, sellerID, manualClosed, reason, rushMinutes, district))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
 		}
 		return SellerStore{}, false, err
 	}
-	s.Rating = math.Round(s.Rating*10) / 10
-	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
-	s.Hours = s.OpenTime + " – " + s.CloseTime
-	now := time.Now()
-	if rushUntil != nil {
-		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
-	}
-	s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
 	return s, true, nil
 }
 
@@ -1161,7 +1142,8 @@ const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''),
 	s.instant_delivery, s.accepts_scheduled_orders, s.schedule_lead_time_minutes, s.schedule_slots,
 	s.show_seller_name, s.show_address,
 	s.manual_closed, coalesce(s.manual_close_reason,''), s.rush_until,
-	coalesce(s.seller_subcategory_ids,'{}'::text[]), coalesce(s.dietary_mode,'BOTH')`
+	coalesce(s.seller_subcategory_ids,'{}'::text[]), coalesce(s.dietary_mode,'BOTH'),
+	s.accepts_cod, s.approval_status::text`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
 	var (
@@ -1178,19 +1160,18 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 		&s.ShowSellerName, &s.ShowAddress,
 		&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
-		&s.SellerSubCategoryIDs, &s.DietaryMode); err != nil {
+		&s.SellerSubCategoryIDs, &s.DietaryMode, &s.AcceptsCOD, &s.ApprovalStatus); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	s.Hours = s.OpenTime + " – " + s.CloseTime
-	now := time.Now()
 	if rushUntil != nil {
 		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
 	}
-	// The manual switch wins over the schedule (0199): closed means closed everywhere, while a
-	// running rush window keeps the shop orderable outside its scheduled hours.
-	s.IsOpen = !s.ManualClosed && (s.rushActive(now) || StoreOpenNow(s.OpenTime, s.CloseTime, now))
+	// The ONE orderable rule: a read and a write answer with the same flag, so a paused, unapproved
+	// or out-of-hours shop can never look open on one response and closed on the next.
+	s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, rushUntil, s.OpenTime, s.CloseTime)
 	return s, nil
 }
 
@@ -1241,6 +1222,9 @@ type VendorInput struct {
 	ScheduleSlots           []string
 	ShowSellerName          *bool
 	ShowAddress             *bool
+	// AcceptsCOD is the shop's cash-on-delivery switch (0212). nil keeps the stored value on update
+	// and starts a new shop at true — the seller cannot move it directly, only by request.
+	AcceptsCOD *bool
 }
 
 // ErrVendorExists reports a second vendor for an account. Faazio is one-account-one-vendor
@@ -1284,20 +1268,21 @@ func (r *Repo) CreateStore(ctx context.Context, sellerID, stateCode string, in V
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id, is_veg, is_live,
 		   name_ta, desc_text_ta, open_time, close_time,
 		  instant_delivery, accepts_scheduled_orders, schedule_lead_time_minutes, schedule_slots,
-		  show_seller_name, show_address, seller_subcategory_ids, dietary_mode)
+		  show_seller_name, show_address, seller_subcategory_ids, dietary_mode, accepts_cod)
 		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''),
 		        coalesce($22,'09:00') || ' – ' || coalesce($23,'21:00'),
 		        $8, $9, $10, nullif($11,''), $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 		        coalesce($22,'09:00'), coalesce($23,'21:00'),
 		        coalesce($24, true), coalesce($25, false), coalesce($26, 60), coalesce($27, '{}'::text[]),
-		        true, true, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))
+		        true, true, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'),
+		        coalesce($30, true))
 		returning `+sellerStoreColumns,
 		"store-"+storeID(), in.App, in.Name, sellerID, stateCode, in.Address, in.Phone,
 		in.Latitude, in.Longitude, fee, in.SellerCategoryID, in.FSSAINumber, in.FSSAICertKey,
 		in.FSSAICertAssetID, in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID,
 		veg, live, in.NameTA, in.DescTA, in.OpenTime, in.CloseTime,
 		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots,
-		in.SellerSubCategoryIDs, in.DietaryMode))
+		in.SellerSubCategoryIDs, in.DietaryMode, in.AcceptsCOD))
 }
 
 // UpdateStore edits a vendor, scoped to the caller's seller_id or district (strict) exactly like
@@ -1337,6 +1322,7 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		  show_address = coalesce($28, s.show_address),
 		  seller_subcategory_ids = coalesce($29, s.seller_subcategory_ids),
 		  dietary_mode = coalesce(nullif($30,''), s.dietary_mode),
+		  accepts_cod = coalesce($31, s.accepts_cod),
 		  updated_at = now()
 		 where s.id = $1 and (
 		       ($2 <> '' and s.seller_id = $2) or
@@ -1350,7 +1336,7 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 		in.DrugLicenseNumber, in.DrugLicenseCertKey, in.DrugLicenseCertAssetID, in.IsLive, district,
 		in.NameTA, in.DescTA, in.IsVeg, in.CloseTime,
 		in.InstantDelivery, in.AcceptsScheduledOrders, in.ScheduleLeadTimeMinutes, in.ScheduleSlots,
-		in.ShowSellerName, in.ShowAddress, in.SellerSubCategoryIDs, in.DietaryMode))
+		in.ShowSellerName, in.ShowAddress, in.SellerSubCategoryIDs, in.DietaryMode, in.AcceptsCOD))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -1368,7 +1354,7 @@ func (r *Repo) SetCustomerVisibility(ctx context.Context, id string, showSellerN
 		update directory.stores s
 		   set show_seller_name = $2, show_address = $3, updated_at = now()
 		 where s.id = $1
-		 returning `+sellerStoreColumns, id, showSellerName, showAddress))
+		 returning `+sellerStoreColumns))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -1517,8 +1503,7 @@ func (r *Repo) SetStoreFee(ctx context.Context, id, sellerID, district string, p
 		          select 1 from sellers.sellers se
 		           where se.seller_id = s.seller_id and se.district_code = $4)) or
 		       ($2 = '' and $4 = ''))
-		 returning `+sellerStoreColumns,
-		id, sellerID, pct, district))
+		 returning `+sellerStoreColumns))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
