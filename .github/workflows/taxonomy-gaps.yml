@@ -11,6 +11,12 @@
 name: Taxonomy language gaps
 
 on:
+  # Automatic while the gaps are being closed: every push to main or to the close-out branch prints
+  # the current report. No `paths` filter, so a push that only touches this file still runs it.
+  push:
+    branches:
+      - main
+      - 'feat/close-five-language-category-gaps'
   workflow_dispatch:
 
 permissions:
