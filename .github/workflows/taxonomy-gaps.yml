@@ -1,0 +1,40 @@
+# TEMPORARY diagnostic — read-only. Delete once the five-language category gaps are closed.
+#
+# Why: the taxonomy rows live in the Supabase database, not in the repo, so the exact list of
+# categories still missing ta/kn/hi/ml can only be read from the live schema. This workflow runs
+# `server/supabase/diagnostics/five-language-gaps.sql` with the same `DATABASE_URL` secret
+# `.github/workflows/deploy-migrations.yml` uses, and prints the result to the Actions log.
+#
+# It is `workflow_dispatch` only, never on push or pull_request, it runs no migration, and it never
+# echoes the secret. Remove the file after step 3 of the five-language close-out.
+
+name: Taxonomy language gaps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report translation gaps
+        env:
+          # Same secret as deploy-migrations.yml. Never echoed: psql reads the whole URL from the
+          # environment and its error output only names the statement.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not set — cannot read the live taxonomy." >&2
+            exit 1
+          fi
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -f server/supabase/diagnostics/five-language-gaps.sql
