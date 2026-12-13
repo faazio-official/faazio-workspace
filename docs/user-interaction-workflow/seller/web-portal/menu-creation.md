@@ -11,6 +11,17 @@
    grouped **section → sub-category** (using the `sectionName` / `subCategoryName` the gateway resolves
    from the taxonomy tree), matching how the customer app lays out the menu. A Mart/Pharmacy shop that
    reaches this URL gets a guard, not a form (menus are FOOD-only).
+   - **Bottom-right `Menu` button** (replaces the old chip rail above the list): a floating pill, fixed
+     above the 4-tab seller bar (`bottom-[calc(--seller-nav-gap + --seller-nav-h + 0.75rem + safe-area)]`,
+     `md:right-8 md:bottom-6` on desktop, clear of the 15rem sidebar) and hidden on the Add-ons tab. It
+     shows the active section when the board is narrowed.
+   - Tapping it opens the **"Jump to Menu Category"** bottom sheet: **All items** (total count), every
+     section with its dish count, and each section's sub-categories with theirs (`sectionCounts` /
+     `leafCounts`). A pick sets `sectionFilter` and scrolls to that section (or leaf) with
+     `scrollIntoView`; **All items** clears the filter and scrolls back to the top.
+   - Each dish card shows its **sub-category badge**, up to **three resolved spec badges** ("Grilled
+     Chicken · Brioche", resolved from `attributeOptionIds` against the leaf's groups, cached per
+     sub-category for the visit) and a **`+N paid add-ons`** badge when extras are linked.
 2. **Add dish** opens a drawer. The seller fills:
    - **Dish photo** — a drag-and-drop / tap dropzone. Picking or dropping a file (JPG, PNG, WebP or
      AVIF, ≤ 8 MB) immediately opens the locked **1:1 `SquareImageCropModal`**
@@ -28,21 +39,29 @@
    - **Menu section** — the parent category (a section header). **Sub-category** — the leaf; only leaves
      are selectable and a dish can never be filed on a parent. The options come from the superadmin
      taxonomy (`GET /categories?app=FOOD`, parent = header, child = leaf). A section with no
-     sub-categories shows an inline "ask the superadmin to add one" note.
-   - **Dish details & filter tags** (contextual, optional) — the moment a sub-category is picked the
-     form fetches that leaf's facet groups (`GET /categories/{id}/attribute-groups`) and renders them
-     as pill chips. Burger shows Patty / Patty Type / Cheese Type / Dressing / Bun; Ice Cream shows
+     sub-categories shows an inline "ask the superadmin to add one" note. The picked section's leaves
+     also render as a **quick-pick chip row** (first 12, plus **More…** for the search sheet), so moving
+     a dish from Burger to Dosa is one tap; picking a leaf resets the facet selection.
+   - **1. Dish Specifications & Filter Tags (Included in dish price)** (contextual, optional) — the
+     moment a sub-category is picked the form fetches that leaf's facet groups
+     (`GET /categories/{id}/attribute-groups`) and renders each group as a **visual picker**: its
+     `parentFilterTab` values become **horizontal tabs** (`All` + `Chicken` / `Paneer` / `Vegetables` …
+     with counts), then the options are **clickable cards** (icon, English label, Tamil label, tick /
+     radio indicator, `auto` badge), searchable across label + Tamil + `keywords`. A **Selected specs
+     (N)** strip above the pickers names every pick and removes it in one tap.
+     Burger shows Patty / Patty Type / Cheese Type / Dressing / Bun; Ice Cream shows
      Flavour / Type; Shake shows Flavour / Type / Additive; Rolls shows Ingredient / Sauce / Base /
-     Region / Cuisine Origin (`0145` splits Sauce out of Ingredient). Every other FOOD leaf (Dosa, Fried Rice, Chicken, Paratha, Rice, Fries,
-     …) shows the global **Dietary Preference** group only. Every group is optional (never blocks
-     publishing), `single_select` groups behave like a radio row and `multi_select` groups accept
-     several picks; long lists get an in-card search. The dish name **auto-tags**: matching each
-     option's label + `keywords` against the typed name pre-selects chips with an *"Auto-detected —
-     tap to adjust"* badge (a chip the seller removes is suppressed until re-picked). These tags are
-     the customer filter facets, not sub-categories. The leaf's `priceTierSet` (`standard` /
-     `premium` / `snack`, `0143`) tells the customer price filter which bucket thresholds to derive
-     from the dish's base price. Under the picked leaf the form also shows its one-line cuisine
-     mapping (`atomicCategory · atomicSubcategory`, `0145`), e.g. Dosa → South Indian · Tamil Tiffin.
+     Region / Cuisine Origin (`0145` splits Sauce out of Ingredient). Every other FOOD leaf (Dosa,
+     Fried Rice, Chicken, Paratha, Rice, Fries, …) shows the global **Dietary Preference** group only.
+     Every group is optional (never blocks publishing), `single_select` groups behave like a radio card
+     and `multi_select` groups accept several picks. The dish name **auto-tags**: matching each
+     option's label + `keywords` against the typed name pre-selects cards with an *"Auto-detected —
+     tap to adjust"* badge (a card the seller removes is suppressed until re-picked). These tags are
+     display + discovery metadata, **not** a price change and not sub-categories. The leaf's
+     `priceTierSet` (`standard` / `premium` / `snack`, `0143`) tells the customer price filter which
+     bucket thresholds to derive from the dish's base price. Under the picked leaf the form also shows
+     its one-line cuisine mapping (`atomicCategory · atomicSubcategory`, `0145`), e.g. Dosa → South
+     Indian · Tamil Tiffin.
    - **Cuisine** (free text with suggestions), **Dietary type** (Veg / Non-veg / Egg).
    - **Price (₹)** (required, ≥ 0) and optional **MRP (₹)**; MRP must be ≥ price, and the inline
      discount % appears when it is higher.
@@ -55,8 +74,10 @@
    - **Tamil translation** (collapsible, optional): Tamil description. Validation is
      relaxed — Tamil letters, digits and light punctuation (`tamilFieldError`); blank means the app
      falls back to the English copy. A non-Tamil character blocks save with a toast.
-   - **Add-ons** (collapsible, optional): tick existing add-ons to attach to this dish, or create a new
-     one inline (name, group, price, veg flag) — see [addons.md](./addons.md).
+   - **2. Paid Customer Add-Ons & Extras (+₹)** (collapsible, optional): tick existing add-ons to
+     attach to this dish, or **+ Quick Create Add-On** inline (name, group, price, veg flag) — see
+     [addons.md](./addons.md). Section 1 is metadata included in the dish price; this one is the only
+     place a customer pays more.
 3. The seller picks an explicit intent:
    - **Save as Draft** → the dish is written and left unpublished (`DRAFT`).
    - **Publish Dish** → the dish is written (the gateway always inserts new dishes as `DRAFT`) and then
@@ -71,10 +92,13 @@
 
 - Page-local React state in `app/seller/menus/page.client.tsx` (form fields, drawer/tab open flags,
   selected add-ons, add-on draft). The dish list itself is the shared `menus` slice via `useMenus`.
-- Facet-tag state in the same page: `attrSelected` (the chips saved with the dish), plus `attrTouched`
-  / `attrSuppressed` so the name auto-tagger never overrides a manual pick or re-adds a chip the seller
-  removed. `useSubcategoryAttributes(subCategoryId)` supplies the groups; changing the sub-category
-  resets the selection and swaps the card.
+- Facet-tag state in the same page: `attrSelected` (the options saved with the dish), plus
+  `attrTouched` / `attrSuppressed` so the name auto-tagger never overrides a manual pick or re-adds a
+  card the seller removed. `useSubcategoryAttributes(subCategoryId)` supplies the groups; changing the
+  sub-category resets the selection and swaps the pickers.
+- Board state: `sectionFilter` (set by the jump sheet, not a chip rail), `jumpOpen`, and `specLabels` —
+  a per-sub-category option→{group,label} map filled once per visit by
+  `fetchSubcategoryAttributes`, so a card badges a spec without a taxonomy read per dish.
 - Add-ons + dish links are page-local, refreshed with `listAddons` / `listMenuAddons`.
 
 ## Data path
@@ -92,7 +116,10 @@
   inside the menu transaction (`0138`). A nil list on an edit leaves existing tags untouched; an
   explicit list (including `[]`) replaces them. Every option must belong to a group whose
   `subcategory_id` equals the dish's sub-category, else the gateway returns `400 invalid_attribute`.
-  Both `GET /seller/menus` and the public `GET /venues/{id}/menu` project `attributeOptionIds`.
+  Both `GET /seller/menus` and the public `GET /stores/{id}/menu` project `attributeOptionIds` **and**
+  the resolved `attributes` (`{optionId, groupName, label, nameTa?}`, ordered by group then option
+  display order), so the customer card and the dish detail badge "Grilled Chicken · Brioche" without
+  reading the taxonomy.
 - `setMenuStatus` → `PUT /seller/menus/{venueId}/{dishId}/status` → `status` (`ACTIVE` / `DELISTED`).
 - `deleteMenu` → `DELETE /seller/menus/{venueId}/{dishId}`.
 - Image: `POST /media/upload` (owner `MENU`, gateway-side PutObject, `?width=&height=` declared from

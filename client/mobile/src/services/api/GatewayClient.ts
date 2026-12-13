@@ -469,6 +469,15 @@ export interface RewardsView {
   }[];
 }
 
+/** One facet option applied to a dish, resolved by the gateway to its group and label. */
+export interface DishAttribute {
+  optionId: string;
+  groupName: string;
+  label: string;
+  /** Tamil label (0141); empty/absent → fall back to `label`. */
+  nameTa?: string;
+}
+
 /** One venue menu dish (directory.menus). Display fields mirror the Food SpecialDish card. */
 export interface MenuDish {
   id: string;
@@ -501,6 +510,11 @@ export interface MenuDish {
   dietaryType?: 'VEG' | 'NON_VEG' | 'EGG';
   /** Superadmin facet options applied to the dish. */
   attributeOptionIds?: string[];
+  /**
+   * The same options resolved to their group and label (Patty: Grilled Chicken, Bun: Brioche), in
+   * the seller form's order, so the dish card badges it without a taxonomy read.
+   */
+  attributes?: DishAttribute[];
   /** The seller's In stock toggle: `false` = on the menu but sold out (and refused at checkout). */
   inStock?: boolean;
 }

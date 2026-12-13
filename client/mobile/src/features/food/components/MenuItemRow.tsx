@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
-import type { SpecialDish } from '@data/types';
+import type { DishAttribute, SpecialDish } from '@data/types';
 import AppText from '@/components/AppText';
 import VegMark from '@/components/shared/VegMark';
 import AddToCartControl from '@/components/shared/AddToCartControl';
@@ -50,6 +50,12 @@ const MenuItemRow = memo(function MenuItemRow({
   // was — the shopper sees "Sold out" and a disabled Add — instead of silently vanishing, and
   // checkout refuses the line on the same flag.
   const soldOut = dish.inStock === false;
+  // The gateway resolved the facet tags to group + label, so the row can tell the shopper what the
+  // dish is made of ("Grilled Chicken · Brioche") without a taxonomy read. Three at most: a card
+  // that names every tag stops being a card.
+  const specs = (dish.attributes ?? []).slice(0, 3);
+  const specLabel = (spec: DishAttribute) =>
+    language === 'ta' && spec.nameTa ? spec.nameTa : spec.label;
 
   return (
     <View style={styles.listCard}>
@@ -79,6 +85,15 @@ const MenuItemRow = memo(function MenuItemRow({
         <AppText numberOfLines={2} style={styles.listDesc}>
           {dishDesc}
         </AppText>
+        {specs.length > 0 ? (
+          <View style={styles.specRow}>
+            {specs.map((spec) => (
+              <AppText key={spec.optionId} style={styles.specPill} numberOfLines={1}>
+                {specLabel(spec)}
+              </AppText>
+            ))}
+          </View>
+        ) : null}
         <View style={styles.listPriceRow}>
           {dish.mrp !== undefined && dish.mrp > dish.price ? (
             <AppText style={styles.listMrp}>₹{dish.mrp}</AppText>
@@ -140,6 +155,17 @@ const styles = StyleSheet.create({
   vegMark: { marginTop: 3 },
   listTitle: { flexShrink: 1, fontSize: ms(16), fontWeight: '600', color: foodTheme.textPrimary, marginBottom: 4 },
   listDesc: { fontSize: ms(13), color: foodTheme.textSecondary, lineHeight: 18, marginBottom: 8 },
+  /** Specification badges: quiet chips that never compete with the name or the price. */
+  specRow: { flexDirection: 'row', flexWrap: 'wrap', gap: hs(4), marginBottom: 8 },
+  specPill: {
+    paddingHorizontal: hs(6),
+    paddingVertical: vs(1),
+    borderRadius: 5,
+    backgroundColor: 'rgba(17,24,39,0.06)',
+    fontSize: ms(10),
+    fontWeight: '600',
+    color: '#374151',
+  },
   listRestaurant: { fontSize: ms(11), color: foodTheme.textSecondary, marginBottom: 4 },
   listPriceRow: { flexDirection: 'column', alignItems: 'flex-start' },
   listPrice: { fontSize: ms(13), fontWeight: 'bold', color: PRICE_COLOR },

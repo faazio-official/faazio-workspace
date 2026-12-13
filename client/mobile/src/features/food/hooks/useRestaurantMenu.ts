@@ -28,6 +28,9 @@ function toSpecialDish(dish: MenuDish, restaurantId: string, restaurantName: str
     ...(dish.subCategoryName ? { subCategoryName: dish.subCategoryName } : {}),
     ...(dish.dietaryType ? { dietaryType: dish.dietaryType } : {}),
     ...(dish.attributeOptionIds?.length ? { attributeOptionIds: dish.attributeOptionIds } : {}),
+    // The same facet selection resolved to group + label by the gateway, so the card and the dish
+    // detail can badge "Grilled Chicken · Brioche" without a taxonomy read.
+    ...(dish.attributes?.length ? { attributes: dish.attributes } : {}),
     // The seller's stock toggle travels with the dish: a sold-out row stays on the menu and shows
     // "Sold out" instead of an Add the kitchen cannot honour.
     inStock: dish.inStock !== false,

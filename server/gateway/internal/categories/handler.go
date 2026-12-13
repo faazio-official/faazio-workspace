@@ -405,8 +405,14 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "category not found")
 		return
 	case errors.Is(err, ErrCategoryHasProducts):
-		httpx.Fail(w, http.StatusConflict, "move_required",
-			"move the listings to another category before deleting this one")
+		// The counts travel with the refusal so the portal can say what has to move ("3 listings and
+		// 12 dishes"), instead of a bare "in use" the operator cannot act on.
+		httpx.FailDetails(w, http.StatusConflict, "move_required",
+			"move the listings and dishes to another category before deleting this one",
+			map[string]string{
+				"productCount": strconv.FormatInt(res.ProductCount, 10),
+				"dishCount":    strconv.FormatInt(res.DishCount, 10),
+			})
 		return
 	case errors.Is(err, ErrInvalidMoveTarget):
 		httpx.Fail(w, http.StatusBadRequest, "invalid_move_target",
@@ -420,7 +426,10 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 		"ok":            true,
 		"id":            res.ID,
 		"trashed":       res.Trashed,
+		"productCount":  res.ProductCount,
+		"dishCount":     res.DishCount,
 		"movedProducts": res.MovedProducts,
+		"movedDishes":   res.MovedDishes,
 		"targetId":      res.TargetID,
 		"targetName":    res.TargetName,
 	})
@@ -521,6 +530,10 @@ func (h *Handler) replaceAttributeGroups(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, ErrDuplicate):
 		httpx.Fail(w, http.StatusConflict, "conflict",
 			"a group slug or option label is duplicated within this sub-category")
+		return
+	case errors.Is(err, ErrNotSubCategory):
+		httpx.Fail(w, http.StatusBadRequest, "not_a_subcategory",
+			"filter tags belong to a sub-category, not a top-level category")
 		return
 	case errors.Is(err, ErrInvalidAttribute):
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid attribute group or option")

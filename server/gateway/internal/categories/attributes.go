@@ -22,6 +22,9 @@ type AttributeGroup struct {
 	InputType     string            `json:"inputType"`
 	DisplayOrder  int               `json:"displayOrder"`
 	Options       []AttributeOption `json:"options"`
+	// UsedDishCount is how many live dishes apply any option of this group — the number the Super
+	// Admin sheet shows before deleting the whole group.
+	UsedDishCount int `json:"usedDishCount"`
 }
 
 // AttributeOption is one selectable value in a group (Chicken, Cheddar, Brioche).
@@ -33,6 +36,9 @@ type AttributeOption struct {
 	IconURL         string   `json:"iconUrl,omitempty"`
 	Keywords        []string `json:"keywords"`
 	DisplayOrder    int      `json:"displayOrder"`
+	// UsedDishCount is how many live dishes apply this option. The Super Admin sheet shows it on the
+	// row and warns before a delete, because removing the option cascades those dish tags away.
+	UsedDishCount int `json:"usedDishCount"`
 }
 
 // AttributeGroupInput is one group in a replace-all write. An empty ID mints a new group; a supplied
@@ -62,9 +68,20 @@ type AttributeOptionInput struct {
 // row outside the target sub-category.
 var ErrInvalidAttribute = errors.New("categories: invalid attribute definition")
 
+// ErrNotSubCategory is returned when facets are written against a top-level (root) category. A root is
+// a container only: filter tags live on the leaf sub-categories the dishes are filed under, so a facet
+// on a root could never be applied to a dish.
+var ErrNotSubCategory = errors.New("categories: attribute groups belong to a sub-category")
+
 // ValidInputType reports whether s is an accepted facet input type.
 func ValidInputType(s string) bool {
 	return s == "single_select" || s == "multi_select"
+}
+
+// attributeQuerier is the read surface shared by the pool and a write transaction, so a sub-category's
+// facet definition and its dish usage are read through one implementation whether or not a write is open.
+type attributeQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
 // ListAttributeGroups returns the facet groups + options for one sub-category, ordered for display.
@@ -76,7 +93,15 @@ func (r *Repo) ListAttributeGroups(ctx context.Context, subcategoryID string) ([
 	if subcategoryID == "" {
 		return []AttributeGroup{}, nil
 	}
-	rows, err := r.pool.Query(ctx, `
+	return queryAttributeGroups(ctx, r.pool, subcategoryID)
+}
+
+// queryAttributeGroups reads one sub-category's facet groups with their options, each carrying how many
+// live dishes apply it. Options are ordered by their filter tab first (`coalesce(parent_filter_tab, '')`)
+// and only then by display order, so a tab's options stay contiguous instead of interleaving with the
+// other tabs the way a plain display_order read does.
+func queryAttributeGroups(ctx context.Context, q attributeQuerier, subcategoryID string) ([]AttributeGroup, error) {
+	rows, err := q.Query(ctx, `
 		select id, subcategory_id, slug, display_name, coalesce(name_ta, ''), input_type, display_order
 		  from taxonomy.subcategory_attribute_groups
 		 where subcategory_id = $1
@@ -104,17 +129,18 @@ func (r *Repo) ListAttributeGroups(ctx context.Context, subcategoryID string) ([
 		return groups, nil
 	}
 
-	optRows, err := r.pool.Query(ctx, `
+	optRows, err := q.Query(ctx, `
 		select o.id, o.group_id, coalesce(o.parent_filter_tab, ''), o.label, coalesce(o.name_ta, ''),
 		       coalesce(o.icon_url, ''), o.keywords, o.display_order
 		  from taxonomy.attribute_options o
 		  join taxonomy.subcategory_attribute_groups g on g.id = o.group_id
 		 where g.subcategory_id = $1
-		 order by o.display_order asc, lower(o.label) asc`, subcategoryID)
+		 order by coalesce(o.parent_filter_tab, '') asc, o.display_order asc, lower(o.label) asc`, subcategoryID)
 	if err != nil {
 		return nil, err
 	}
 	defer optRows.Close()
+	optionIDs := []string{}
 	for optRows.Next() {
 		var (
 			o       AttributeOption
@@ -128,9 +154,92 @@ func (r *Repo) ListAttributeGroups(ctx context.Context, subcategoryID string) ([
 		}
 		if i, ok := index[groupID]; ok {
 			groups[i].Options = append(groups[i].Options, o)
+			optionIDs = append(optionIDs, o.ID)
 		}
 	}
-	return groups, optRows.Err()
+	if err := optRows.Err(); err != nil {
+		return nil, err
+	}
+
+	groupIDs := make([]string, 0, len(groups))
+	for _, g := range groups {
+		groupIDs = append(groupIDs, g.ID)
+	}
+	optionUsage, err := countOptionUsage(ctx, q, optionIDs)
+	if err != nil {
+		return nil, err
+	}
+	groupUsage, err := countGroupUsage(ctx, q, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range groups {
+		groups[i].UsedDishCount = groupUsage[groups[i].ID]
+		for j := range groups[i].Options {
+			groups[i].Options[j].UsedDishCount = optionUsage[groups[i].Options[j].ID]
+		}
+	}
+	return groups, nil
+}
+
+// countOptionUsage returns, per option id, how many dishes currently apply it.
+func countOptionUsage(ctx context.Context, q attributeQuerier, optionIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	if len(optionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `
+		select option_id, count(*)::int
+		  from directory.menu_item_attributes
+		 where option_id = any($1::text[])
+		 group by option_id`, optionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// 2 selected columns → 2 scan destinations, in order.
+	for rows.Next() {
+		var (
+			optionID string
+			n        int
+		)
+		if err := rows.Scan(&optionID, &n); err != nil {
+			return nil, err
+		}
+		out[optionID] = n
+	}
+	return out, rows.Err()
+}
+
+// countGroupUsage returns, per group id, how many distinct dishes apply any of its options — a dish
+// with two options of one group counts once, so the number reads as "dishes using this filter".
+func countGroupUsage(ctx context.Context, q attributeQuerier, groupIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	if len(groupIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `
+		select o.group_id, count(distinct a.dish_id)::int
+		  from directory.menu_item_attributes a
+		  join taxonomy.attribute_options o on o.id = a.option_id
+		 where o.group_id = any($1::text[])
+		 group by o.group_id`, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// 2 selected columns → 2 scan destinations, in order.
+	for rows.Next() {
+		var (
+			groupID string
+			n       int
+		)
+		if err := rows.Scan(&groupID, &n); err != nil {
+			return nil, err
+		}
+		out[groupID] = n
+	}
+	return out, rows.Err()
 }
 
 // ReplaceAttributeGroups rewrites the facet groups of one sub-category. Group and option ids are
@@ -148,13 +257,19 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	var exists bool
+	// Facets belong to a LEAF sub-category only: a root is a container (identity + children), so
+	// attaching filter tags to it would create chips no dish could ever satisfy — the dish write
+	// validates every option against the dish's own sub-category. `parent_id is null` is the root test.
+	var rootCheck *string
 	if err := tx.QueryRow(ctx,
-		`select exists (select 1 from taxonomy.categories where id = $1)`, subcategoryID).Scan(&exists); err != nil {
+		`select parent_id from taxonomy.categories where id = $1`, subcategoryID).Scan(&rootCheck); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
-	if !exists {
-		return nil, ErrNotFound
+	if rootCheck == nil {
+		return nil, ErrNotSubCategory
 	}
 
 	keptGroups := make([]string, 0, len(groups))
@@ -295,61 +410,9 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 }
 
 // listAttributeGroupsTx is ListAttributeGroups bound to a transaction so the write returns the exact
-// persisted shape before commit.
+// persisted shape (tab order + dish usage included) before commit.
 func listAttributeGroupsTx(ctx context.Context, tx pgx.Tx, subcategoryID string) ([]AttributeGroup, error) {
-	rows, err := tx.Query(ctx, `
-		select id, subcategory_id, slug, display_name, coalesce(name_ta, ''), input_type, display_order
-		  from taxonomy.subcategory_attribute_groups
-		 where subcategory_id = $1
-		 order by display_order asc, lower(display_name) asc`, subcategoryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	groups := []AttributeGroup{}
-	index := map[string]int{}
-	for rows.Next() {
-		var g AttributeGroup
-		g.Options = []AttributeOption{}
-		if err := rows.Scan(&g.ID, &g.SubcategoryID, &g.Slug, &g.DisplayName, &g.NameTA, &g.InputType, &g.DisplayOrder); err != nil {
-			return nil, err
-		}
-		index[g.ID] = len(groups)
-		groups = append(groups, g)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(groups) == 0 {
-		return groups, nil
-	}
-	optRows, err := tx.Query(ctx, `
-		select o.id, o.group_id, coalesce(o.parent_filter_tab, ''), o.label, coalesce(o.name_ta, ''),
-		       coalesce(o.icon_url, ''), o.keywords, o.display_order
-		  from taxonomy.attribute_options o
-		  join taxonomy.subcategory_attribute_groups g on g.id = o.group_id
-		 where g.subcategory_id = $1
-		 order by o.display_order asc, lower(o.label) asc`, subcategoryID)
-	if err != nil {
-		return nil, err
-	}
-	defer optRows.Close()
-	for optRows.Next() {
-		var (
-			o       AttributeOption
-			groupID string
-		)
-		if err := optRows.Scan(&o.ID, &groupID, &o.ParentFilterTab, &o.Label, &o.NameTA, &o.IconURL, &o.Keywords, &o.DisplayOrder); err != nil {
-			return nil, err
-		}
-		if o.Keywords == nil {
-			o.Keywords = []string{}
-		}
-		if i, ok := index[groupID]; ok {
-			groups[i].Options = append(groups[i].Options, o)
-		}
-	}
-	return groups, optRows.Err()
+	return queryAttributeGroups(ctx, tx, subcategoryID)
 }
 
 func validSlug(s string) bool {

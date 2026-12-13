@@ -212,6 +212,19 @@ export default function CommonProductDetailView({
   const ingredients = typeof attributes?.ingredients === 'string' ? attributes.ingredients : undefined;
   const saltComposition = typeof attributes?.saltComposition === 'string' ? attributes.saltComposition : undefined;
   const legalMetrology = (attributes?.legalMetrology ?? undefined) as LegalMetrologyView | undefined;
+  // Resolved dish specifications (Patty: Grilled Chicken, Bun: Brioche), grouped by their facet in
+  // the seller form's order. Display-only: none of these changes the price.
+  const specs = product?.specs;
+  const specGroups = useMemo(() => {
+    const out: { group: string; labels: string[] }[] = [];
+    for (const spec of specs ?? []) {
+      const label = language === 'ta' && spec.nameTa ? spec.nameTa : spec.label;
+      const entry = out.find((g) => g.group === spec.group);
+      if (entry) entry.labels.push(label);
+      else out.push({ group: spec.group, labels: [label] });
+    }
+    return out;
+  }, [specs, language]);
   const isPrescription = product?.isPrescription === true || stock?.isPrescription === true;
 
   const gallery = useMemo(() => {
@@ -646,8 +659,8 @@ export default function CommonProductDetailView({
           </SurfaceCard>
         ) : null}
 
-        {/* Description + highlights */}
-        {safeDesc || highlights.length > 0 ? (
+        {/* Description + highlights + dish specifications */}
+        {safeDesc || highlights.length > 0 || specGroups.length > 0 ? (
           <SurfaceCard style={styles.sectionGap}>
             <AppText style={styles.sectionLabel}>Product details</AppText>
             {safeDesc ? <AppText style={styles.descText}>{safeDesc}</AppText> : null}
@@ -665,6 +678,17 @@ export default function CommonProductDetailView({
               <View style={styles.ingredientsBlock}>
                 <AppText style={styles.ingredientsLabel}>Ingredients</AppText>
                 <AppText style={styles.descText}>{ingredients}</AppText>
+              </View>
+            ) : null}
+            {specGroups.length > 0 ? (
+              <View style={styles.ingredientsBlock}>
+                <AppText style={styles.ingredientsLabel}>Specifications</AppText>
+                {specGroups.map((group) => (
+                  <View key={group.group} style={styles.specRow}>
+                    <AppText style={styles.specGroup}>{group.group}</AppText>
+                    <AppText style={styles.specValue}>{group.labels.join(' · ')}</AppText>
+                  </View>
+                ))}
               </View>
             ) : null}
           </SurfaceCard>
@@ -1062,6 +1086,10 @@ const styles = StyleSheet.create({
   highlightText: { fontSize: ms(12), color: neutral.inkMuted, fontWeight: '500', flex: 1 },
   ingredientsBlock: { marginTop: SPACE.BLOCK },
   ingredientsLabel: { fontSize: ms(12), fontWeight: '600', color: neutral.ink, marginBottom: vs(4) },
+  /** One "Group — labels" line of the dish specification block. */
+  specRow: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8), paddingVertical: vs(3) },
+  specGroup: { minWidth: ms(92), fontSize: ms(12), fontWeight: '500', color: neutral.inkSubtle },
+  specValue: { flex: 1, fontSize: ms(12), fontWeight: '500', color: neutral.ink },
   infoHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', gap: hs(12), paddingVertical: vs(8), borderTopWidth: 1, borderTopColor: neutral.surfaceAlt },
   infoLabel: { flex: 1, fontSize: ms(12), color: neutral.inkSubtle },

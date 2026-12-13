@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.174 |
+| Version | 1.175 |
 | Date | 9 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
@@ -1261,10 +1261,12 @@ flowchart TD
   FORM --> SUBMIT["Submit for review"]
   PROD --> EDIT["Edit product"]
   PROD --> TRASH["Trash / restore"]
-  MENU["Menu (Food)"] --> SEC["Create section"]
+  MENU["Menu (Food) + bottom-right Menu button"] --> JUMP["Jump to Menu Category<br/>All items · section · sub-category"]
+  MENU --> SEC["Create section"]
   SEC --> LEAF["Leaf sub-category"]
-  LEAF --> DISH["Dish + photo"]
-  DISH --> PUB["Publish / Draft"]
+  LEAF --> DISH["Dish + photo + quick-pick leaf chips"]
+  DISH --> SPEC["1 · Dish specs (filter tabs + selected strip)<br/>2 · Paid add-ons (+₹)"]
+  SPEC --> PUB["Publish / Draft"]
   OFFERS["Offers (Mart/Pharma)"] --> OFF["Create offer"]
   OFF --> LINK["Link products"]
   PRICE["Price history"] --> UPD["Update price"]
@@ -1283,8 +1285,9 @@ flowchart TD
 | Add product | Products → **New** → pick a live store, then one page: Category (searchable sheet), Basics, Pack & price → Submit for review. Offline stores are not selectable; if none are live, **Open Stores** links to the store controls. A stale saved selection falls back to the active live store or the first live store. One cover photo only (it is the customer app's product image); return/refund policy is not a product field and is not asked for. Each pack row carries an **In stock** checkbox instead of a quantity. Two pack rows with the same size (`1 L` = `1 l`) are marked **Duplicate pack size** and block submit; a gateway `409 duplicate_variant_label` on save shows that message under the pack cards instead of a generic error. Basics: English **Product name**, then the **Product name (Tamil)** box directly under it — it fills itself from the English name (250 ms debounce → `GET /transliterate`) with up to four alternative-spelling chips; typing in it stops the auto-fill. The **Description (Tamil)** box fills the same way from the English description (typing in it stops the fill) |
 | Edit product | Products → row → **Edit** → save (**Name (Tamil)** sits under **Name**, same live fill; a saved Tamil description is kept, not overwritten) |
 | Trash | Products → **Trash** → restore or delete forever |
-| Menu creation (Food) | Menu → section → leaf sub-category → dish name → **Tamil name** (fills live from the dish name, chips for alternatives) + photo → **Publish / Draft** |
-| Add-ons | Menu/dish → add-on → create / link / review |
+| Menu creation (Food) | Menu → **Menu** (bottom-right pill, above the tab bar) → **Jump to Menu Category** sheet (All items / section / sub-category with dish counts) → section → leaf sub-category (search sheet **or** the leaf quick-pick chips) → dish name → **Tamil name** (fills live from the dish name, chips for alternatives) + photo → section **1. Dish Specifications & Filter Tags** (filter tabs per facet group, option cards, **Selected specs (N)** strip) → section **2. Paid Customer Add-Ons & Extras (+₹)** → **Publish / Draft**. Each board card shows its sub-category, up to 3 spec badges and `+N paid add-ons` |
+| Dish specifications (facets) | In the dish drawer: pick a leaf → the spec group renders its **filter tabs** (`All` + each `parentFilterTab`) → tick **option cards** (English + Tamil label, icon, tick/radio) → the **Selected specs (N)** strip names each pick and removes it in one tap. The dish name auto-tags matching options with an *Auto-detected* badge. Optional, never prices the dish |
+| Add-ons | Menu/dish → **2. Paid Customer Add-Ons & Extras** → tick existing or **+ Quick Create Add-On** → create / link / review |
 | Offers (Mart/Pharma) | Offers → create → link products → publish |
 | Price history | Price history → product → update price (change log beside it) |
 | Ads (seller) | Ads → 3-step wizard: pick the 3 rails (each with a mobile-context preview) → pick own products (category/subcategory/search) → set a budget and top up the prepaid wallet → **Launch**; the board shows Views (free), Clicks, CTR, chat budget, revenue (banners are not sold to sellers) |
@@ -1616,7 +1619,7 @@ flowchart LR
 | Products | Add (choose a live store; **Open Stores** if none are live), edit, trash, restore; edit header shows a review status chip (Under review / Changes requested / Live / Rejected) with the reviewer's note as a warning callout |
 | Notifications (header bell) | Open the inbox; product review rows open that listing's edit form, **Mark all read** |
 | Price history | Update price, review price-change history |
-| Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft |
+| Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft; **Menu** (floating bottom-right) opens **Jump to Menu Category**; dish drawer sections **1. Dish Specifications & Filter Tags** and **2. Paid Customer Add-Ons & Extras** |
 | Offers (Mart/Pharma) | Create offer, link products |
 | Orders | Accept (NEW → ACCEPTED), Mark Packed (→ PACKED), Reject, Pickup QR, Print, advance status; board auto-refreshes every 6 s and rings on a new order in the native app |
 | Returns | Inspect / advance return |
@@ -1640,7 +1643,7 @@ Dashboard, Sellers, Customers, Delivery partners, Products, Listing queue, Add-o
 
 ## 5.4 Super admin — every sidebar page
 
-Command center, Hierarchy, Approvals, District admins, Credentials, App config, Users, District coverage, Sellers, Sell with us drafts, Fee change requests, Delivery partners, Products, GST rates, Categories, Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
+Command center, Hierarchy, Approvals, District admins, Credentials, App config, Users, District coverage, Sellers, Sell with us drafts, Fee change requests, Delivery partners, Products, GST rates, Categories (facet tags: filter tabs, reorder, `.xlsx`/CSV import, `Used by N dishes` + delete confirmation), Food master, Festival, Coupons, Ads, Banners, App layout, Layout history, Analytics, All orders, Manual allocation, Manual payouts, Delivery payouts, Rewards, Audit log, Coverage, Settings.
 
 **Seller enquiries has left the sidebar**: the legacy landing-page enquiry queue and its
 `/admin/{district,super}/seller-inquiries` pages are removed. Every application — app or landing

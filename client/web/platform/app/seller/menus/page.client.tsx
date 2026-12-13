@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   ImagePlus,
+  ListFilter,
   Loader2,
   Plus,
   Search,
@@ -43,6 +44,7 @@ import {
   createAddon,
   delistAddon,
   deleteMenu,
+  fetchSubcategoryAttributes,
   linkAddonToDish,
   listAddons,
   listMenuAddons,
@@ -193,7 +195,11 @@ function detectAttributeOptions(name: string, groups: MenuAttributeGroup[]): str
   return out;
 }
 
-/** One facet group rendered as multi/single-select pill chips with an optional in-list search. */
+/**
+ * One facet group rendered as a visual picker: its filter tabs on top (Chicken, Paneer, Vegetables…),
+ * then a searchable grid of option cards. A 90-chip wall becomes five tabs of ~18 cards, and every
+ * card carries its Tamil label so the seller picks by what the customer reads.
+ */
 function AttributeGroupPicker({
   group,
   selected,
@@ -205,13 +211,33 @@ function AttributeGroupPicker({
   suggested: Set<string>;
   onToggle: (group: MenuAttributeGroup, optionId: string) => void;
 }) {
+  const [tab, setTab] = useState("ALL");
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
-  const options = needle
-    ? group.options.filter((o) => o.label.toLowerCase().includes(needle))
-    : group.options;
+  // Only the tabs this group actually carries, with their option counts.
+  const tabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const option of group.options) {
+      const key = (option.parentFilterTab ?? "").trim();
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()];
+  }, [group.options]);
+  const activeTab = tab === "ALL" || tabs.some(([key]) => key === tab) ? tab : "ALL";
+  const options = group.options.filter((option) => {
+    if (activeTab !== "ALL" && (option.parentFilterTab ?? "").trim() !== activeTab) return false;
+    if (!needle) return true;
+    return (
+      option.label.toLowerCase().includes(needle) ||
+      (option.nameTa ?? "").toLowerCase().includes(needle) ||
+      (option.keywords ?? []).some((keyword) => keyword.toLowerCase().includes(needle))
+    );
+  });
+  const chosen = group.options.filter((option) => selected.includes(option.id)).length;
+  const pills = [{ key: "ALL", count: group.options.length }];
+  for (const [key, count] of tabs) pills.push({ key, count });
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[12px] font-semibold">
           {group.displayName}
@@ -219,10 +245,41 @@ function AttributeGroupPicker({
             <span className="ml-1 font-normal text-muted-foreground">· {group.nameTa}</span>
           ) : null}
         </p>
-        <span className="text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
-          {group.inputType === "single_select" ? "Pick one" : "Any"} · optional
+        <span className="shrink-0 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+          {group.inputType === "single_select" ? "Pick one" : "Any"}
+          {chosen > 0 ? ` · ${chosen}` : ""} · optional
         </span>
       </div>
+
+      {tabs.length > 0 ? (
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {pills.map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              onClick={() => setTab(pill.key)}
+              aria-pressed={activeTab === pill.key}
+              className={cn(
+                "flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                activeTab === pill.key
+                  ? "border-foreground bg-foreground text-background"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted",
+              )}
+            >
+              {pill.key === "ALL" ? "All" : pill.key}
+              <span
+                className={cn(
+                  "rounded-full px-1.5 text-[10px]",
+                  activeTab === pill.key ? "bg-background/20" : "bg-muted",
+                )}
+              >
+                {pill.count}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {group.options.length > 8 ? (
         <input
           value={q}
@@ -231,36 +288,66 @@ function AttributeGroupPicker({
           className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12px] outline-none focus:border-info"
         />
       ) : null}
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((o) => {
-          const on = selected.includes(o.id);
-          return (
-            <button
-              key={o.id}
-              type="button"
-              aria-pressed={on}
-              title={o.nameTa || undefined}
-              onClick={() => onToggle(group, o.id)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
-                on
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border bg-card text-foreground hover:border-foreground/40",
-              )}
-            >
-              {o.iconUrl ? (
-                <img src={o.iconUrl} alt="" className="h-3.5 w-3.5 rounded-full object-cover" />
-              ) : null}
-              {o.label}
-              {suggested.has(o.id) && on ? (
-                <span aria-hidden className="text-[8px] font-bold text-current/70">
-                  auto
+
+      {options.length === 0 ? (
+        <p className="px-1 text-[11px] text-muted-foreground">No option matches that search.</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          {options.map((option) => {
+            const on = selected.includes(option.id);
+            const auto = suggested.has(option.id);
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onToggle(group, option.id)}
+                className={cn(
+                  "flex min-h-11 items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left transition-colors",
+                  on
+                    ? "border-foreground bg-foreground/5"
+                    : "border-border bg-card hover:border-foreground/40",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-4 w-4 shrink-0 items-center justify-center text-[10px] font-bold",
+                    group.inputType === "single_select" ? "rounded-full" : "rounded",
+                    on
+                      ? "bg-foreground text-background"
+                      : "border border-border text-transparent",
+                  )}
+                >
+                  ✓
                 </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
+                {option.iconUrl ? (
+                  <img
+                    src={option.iconUrl}
+                    alt=""
+                    className="h-4 w-4 shrink-0 rounded-full object-cover"
+                  />
+                ) : null}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px] font-medium leading-tight">
+                    {option.label}
+                  </span>
+                  {option.nameTa ? (
+                    <span
+                      lang="ta"
+                      className="block truncate text-[10px] text-muted-foreground"
+                    >
+                      {option.nameTa}
+                    </span>
+                  ) : null}
+                </span>
+                {auto && on ? (
+                  <span className="shrink-0 text-[8px] font-bold text-muted-foreground">auto</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -679,6 +766,29 @@ function SellerMenus() {
   }
 
   const subCategoriesFor = (sectionId: string) => bySection.get(sectionId) ?? [];
+
+  /** Pick a leaf sub-category and re-scope the facet tags — the sheet picker and the chips share it. */
+  function pickSubCategory(id: string) {
+    const sectionId = sections.find((s) => subCategoriesFor(s.id).some((c) => c.id === id))?.id;
+    setForm((f) => ({ ...f, sectionId: sectionId ?? f.sectionId, subCategoryId: id }));
+    resetAttributes();
+  }
+
+  /**
+   * Filter the board to a section and scroll to the anchor once the filtered list has painted. The
+   * jump sheet sets the same `sectionFilter` the removed chip rail used, so nothing else changes.
+   */
+  function jumpTo(anchor: string, sectionId: string) {
+    setSectionFilter(sectionId);
+    setJumpOpen(false);
+    window.setTimeout(() => {
+      document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }
+
+  /** The section the board is narrowed to, for the floating button's badge (empty = all items). */
+  const activeSectionName =
+    sectionFilter === "ALL" ? "" : (sections.find((s) => s.id === sectionFilter)?.name ?? "");
   // One picker for where the dish sits: every active leaf under its section header, so one tap picks
   // both the section and the sub-category instead of two separate native pickers.
   const categoryOptions = sections.flatMap((section) =>
@@ -700,8 +810,12 @@ function SellerMenus() {
   })();
 
   // Group the (filtered) dishes by section → sub-category, the way the customer app shows them.
+  // `id` is kept so the jump sheet can scroll to a section (and to one leaf inside it).
   const grouped = useMemo(() => {
-    const out = new Map<string, { label: string; subs: Map<string, { label: string; items: MenuItemRecord[] }> }>();
+    const out = new Map<
+      string,
+      { id: string; label: string; subs: Map<string, { label: string; items: MenuItemRecord[] }> }
+    >();
     for (const m of menus) {
       const sectionKey = m.sectionId ?? m.sectionName ?? "uncategorised";
       const sectionLabel = m.sectionName || sections.find((s) => s.id === m.sectionId)?.name || "Uncategorised";
@@ -710,7 +824,9 @@ function SellerMenus() {
         m.subCategoryName ||
         [...bySection.values()].flat().find((c) => c.id === m.subCategoryId)?.name ||
         "Uncategorised";
-      if (!out.has(sectionKey)) out.set(sectionKey, { label: sectionLabel, subs: new Map() });
+      if (!out.has(sectionKey)) {
+        out.set(sectionKey, { id: sectionKey, label: sectionLabel, subs: new Map() });
+      }
       const section = out.get(sectionKey)!;
       if (!section.subs.has(subKey)) section.subs.set(subKey, { label: subLabel, items: [] });
       section.subs.get(subKey)!.items.push(m);
@@ -727,6 +843,65 @@ function SellerMenus() {
     }
     return [...out.entries()];
   }, [addons]);
+
+  // Bottom-right category jump: one sheet instead of a chip rail above the list.
+  const [jumpOpen, setJumpOpen] = useState(false);
+
+  // Facet labels for the board: one read per sub-category on the menu (cached for the visit), so a
+  // card can badge "Grilled Chicken · Brioche" without a taxonomy call per dish.
+  const specCache = useRef<Set<string>>(new Set());
+  const [specLabels, setSpecLabels] = useState<Record<string, { group: string; label: string }>>({});
+  const menuSubCategories = useMemo(() => {
+    const out = new Set<string>();
+    for (const m of menus) if (m.subCategoryId) out.add(m.subCategoryId);
+    return [...out];
+  }, [menus]);
+  useEffect(() => {
+    const missing = menuSubCategories.filter((id) => !specCache.current.has(id)).slice(0, 12);
+    if (missing.length === 0) return;
+    for (const id of missing) specCache.current.add(id);
+    void Promise.all(
+      missing.map((id) => fetchSubcategoryAttributes(id).catch(() => [] as MenuAttributeGroup[])),
+    ).then((lists) => {
+      const found: Record<string, { group: string; label: string }> = {};
+      for (const groups of lists) {
+        for (const group of groups) {
+          for (const option of group.options) {
+            found[option.id] = { group: group.displayName, label: option.label };
+          }
+        }
+      }
+      if (Object.keys(found).length === 0) return;
+      setSpecLabels((prev) => ({ ...prev, ...found }));
+    });
+  }, [menuSubCategories]);
+
+  // The specs picked in the open drawer, resolved so the strip can name and remove each one.
+  const selectedSpecs = useMemo(
+    () =>
+      attrGroups.flatMap((group) =>
+        group.options
+          .filter((option) => attrSelected.includes(option.id))
+          .map((option) => ({ group, option })),
+      ),
+    [attrGroups, attrSelected],
+  );
+  /** Up to three resolved spec labels for a board card. */
+  const specBadges = useCallback(
+    (m: MenuItemRecord) =>
+      (m.attributeOptionIds ?? [])
+        .map((id) => specLabels[id])
+        .filter((spec): spec is { group: string; label: string } => Boolean(spec))
+        .slice(0, 3),
+    [specLabels],
+  );
+  /** Enabled paid add-ons linked to one dish, for the card's "+N paid add-ons" badge. */
+  const paidAddonCount = useCallback(
+    (m: MenuItemRecord) =>
+      links.filter((l) => l.venueId === m.venueId && l.dishId === m.dishId && l.enabled !== false)
+        .length,
+    [links],
+  );
 
   if (activeStore && !isFood) {
     return (
@@ -815,53 +990,9 @@ function SellerMenus() {
               </button>
             </div>
 
-            {/* Section chips: the board is the seller's own structure, so one chip narrows the
-                list to a section header instead of scrolling past every other one. The counts come
-                from the searched list before the chip, so a pill never reads 0 for that reason. */}
-            {sections.length > 0 ? (
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setSectionFilter("ALL")}
-                  className={cn(
-                    "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold",
-                    sectionFilter === "ALL"
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted",
-                  )}
-                >
-                  All sections
-                  <span className="rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground">
-                    {scopedMenus.length}
-                  </span>
-                </button>
-                {sections.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSectionFilter(s.id)}
-                    className={cn(
-                      "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-semibold",
-                      sectionFilter === s.id
-                        ? "border-foreground bg-foreground text-background"
-                        : "border-border bg-card text-muted-foreground hover:bg-muted",
-                    )}
-                  >
-                    {s.name}
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 text-[10px]",
-                        sectionFilter === s.id
-                          ? "bg-background text-foreground"
-                          : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {sectionCounts.get(s.id) ?? 0}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            {/* The section rail moved into the bottom-right "Menu" button + jump sheet: a chip row
+                above the list cost a line of vertical space on every phone and could not reach an
+                individual sub-category. The sheet drives the same `sectionFilter`. */}
 
             {loading && menus.length === 0 ? (
               <div className="space-y-3">
@@ -882,12 +1013,20 @@ function SellerMenus() {
               // and CSS columns keep a section's dishes together instead of splitting them.
               <div className="space-y-4 md:columns-2 md:gap-4 md:space-y-0">
                 {grouped.map((section) => (
-                  <section key={section.label} className="space-y-2 md:mb-4 md:break-inside-avoid">
+                  <section
+                    key={section.id}
+                    id={`menu-section-${section.id}`}
+                    className="scroll-mt-28 space-y-2 md:mb-4 md:break-inside-avoid"
+                  >
                     <p className="px-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
                       {section.label}
                     </p>
                     {[...section.subs.entries()].map(([subKey, sub]) => (
-                      <div key={subKey} className="space-y-2">
+                      <div
+                        key={subKey}
+                        id={`menu-sub-${subKey}`}
+                        className="scroll-mt-28 space-y-2"
+                      >
                         <p className="px-1 text-xs font-semibold text-muted-foreground">{sub.label}</p>
                         {sub.items.map((m) => (
                           <div
@@ -927,6 +1066,29 @@ function SellerMenus() {
                                   >
                                     {m.status.replace(/_/g, " ")}
                                   </span>
+                                </div>
+                                {/* Sub-category + up to 3 resolved specs + the paid extras count,
+                                    so the board says what the dish is and what it costs extra. */}
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                  {m.subCategoryName ? (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
+                                      {m.subCategoryName}
+                                    </span>
+                                  ) : null}
+                                  {specBadges(m).map((spec) => (
+                                    <span
+                                      key={`${spec.group}:${spec.label}`}
+                                      title={spec.group}
+                                      className="rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-semibold text-info"
+                                    >
+                                      {spec.label}
+                                    </span>
+                                  ))}
+                                  {paidAddonCount(m) > 0 ? (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
+                                      +{paidAddonCount(m)} paid add-ons
+                                    </span>
+                                  ) : null}
                                 </div>
                               </div>
                             </div>
@@ -1201,16 +1363,57 @@ function SellerMenus() {
                 No sub-categories are configured yet — ask the superadmin to add one.
               </span>
             ) : null}
+            {/* Visual quick-pick: the leaves the seller actually uses, one tap away, so moving a
+                dish from Burger to Dosa never needs the search sheet. */}
+            {categoryOptions.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {(form.sectionId
+                  ? categoryOptions.filter(
+                      (c) => c.group === sections.find((s) => s.id === form.sectionId)?.name,
+                    )
+                  : categoryOptions
+                )
+                  .slice(0, 12)
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => pickSubCategory(c.id)}
+                      aria-pressed={form.subCategoryId === c.id}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                        form.subCategoryId === c.id
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border bg-card text-muted-foreground hover:bg-muted",
+                      )}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                {categoryOptions.length > 12 ? (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryPicker(true)}
+                    className="rounded-full border border-dashed border-border px-2.5 py-1 text-[11px] font-semibold text-muted-foreground"
+                  >
+                    More…
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
-          {/* Dynamic facet tags — the card swaps cleanly when the sub-category changes. */}
+          {/* Section 1 — the dish's own specifications: taxonomy facets, never a price change. */}
           {form.subCategoryId ? (
             <div className="mt-1 rounded-xl border border-border bg-muted/20 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-semibold">Dish details &amp; filter tags</p>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">
+                    1. Dish Specifications &amp; Filter Tags (Included in dish price)
+                  </p>
                   <p className="text-[10px] text-muted-foreground">
-                    Optional — these power customer filters. Pick what fits this dish.
+                    Helps customers discover this dish and see what&apos;s inside. Nothing here
+                    changes the price.
                   </p>
                 </div>
                 {suggestedOptions.size > 0 ? (
@@ -1219,6 +1422,27 @@ function SellerMenus() {
                   </span>
                 ) : null}
               </div>
+              {/* The seller sees exactly what the customer will read, and drops a pick without
+                  hunting for its card again. */}
+              {selectedSpecs.length > 0 ? (
+                <div className="mt-2 flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] font-semibold text-muted-foreground">
+                    Selected specs ({selectedSpecs.length})
+                  </span>
+                  {selectedSpecs.map(({ group, option }) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => toggleAttribute(group, option.id)}
+                      title={group.displayName}
+                      className="inline-flex items-center gap-1 rounded-full border border-foreground bg-foreground px-2 py-0.5 text-[10px] font-semibold text-background"
+                    >
+                      {option.label}
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <div className="mt-2 space-y-3">
                 {attrLoading ? (
                   <p className="text-[11px] text-muted-foreground">Loading tags…</p>
@@ -1356,8 +1580,14 @@ function SellerMenus() {
             onClick={() => setAddonsOpen((v) => !v)}
             className="mt-3 flex w-full items-center justify-between rounded-xl border border-border px-3 py-2.5 text-left"
           >
-            <span className="text-sm font-medium">
-              Add-ons (optional){selectedAddons.length ? ` · ${selectedAddons.length} selected` : ""}
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">
+                2. Paid Customer Add-Ons &amp; Extras (+₹)
+                {selectedAddons.length ? ` · ${selectedAddons.length} selected` : ""}
+              </span>
+              <span className="block text-[10px] text-muted-foreground">
+                Optional paid customizations customers can add to their order.
+              </span>
             </span>
             <ChevronDown className={cn("h-4 w-4 transition-transform", addonsOpen && "rotate-180")} />
           </button>
@@ -1404,7 +1634,7 @@ function SellerMenus() {
               )}
 
               <div className="rounded-xl border border-border p-2.5">
-                <p className="mb-1 text-[11px] font-semibold">Create a new add-on</p>
+                <p className="mb-1 text-[11px] font-semibold">+ Quick Create Add-On</p>
                 <div className="flex gap-2">
                   <input
                     value={newAddon.name}
@@ -1450,11 +1680,7 @@ function SellerMenus() {
         placeholder="Search sections and sub-categories"
         emptyText="No sub-category matches that search."
         emptyNote="No sub-categories are configured yet — ask the superadmin to add one."
-        onChange={(id) => {
-          const sectionId = sections.find((s) => subCategoriesFor(s.id).some((c) => c.id === id))?.id;
-          setForm((f) => ({ ...f, sectionId: sectionId ?? f.sectionId, subCategoryId: id }));
-          resetAttributes();
-        }}
+        onChange={(id) => pickSubCategory(id)}
       />
 
       <Sheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Status">
@@ -1471,6 +1697,93 @@ function SellerMenus() {
             {status === option && <X className="h-4 w-4" />}
           </button>
         ))}
+      </Sheet>
+
+      {/* Bottom-right category jump: the board's one floating control. It sits above the 4-tab bar
+          (and clear of the 15rem desktop sidebar) and opens a bottom sheet instead of a chip rail. */}
+      {tab === "dishes" ? (
+        <button
+          type="button"
+          onClick={() => setJumpOpen(true)}
+          aria-label="Jump to a menu category"
+          className="fixed right-4 bottom-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+0.75rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-1.5 rounded-full bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background shadow-lg md:right-8 md:bottom-6"
+        >
+          <ListFilter className="h-4 w-4" />
+          Menu
+          {activeSectionName ? (
+            <span className="max-w-24 truncate rounded-full bg-background/20 px-1.5 py-0.5 text-[10px]">
+              {activeSectionName}
+            </span>
+          ) : null}
+        </button>
+      ) : null}
+
+      <Sheet open={jumpOpen} onClose={() => setJumpOpen(false)} title="Jump to Menu Category">
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setSectionFilter("ALL");
+              setJumpOpen(false);
+              window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 60);
+            }}
+            aria-pressed={sectionFilter === "ALL"}
+            className={cn(
+              "flex w-full items-center justify-between gap-2 border-b border-border py-3 text-left",
+              sectionFilter === "ALL" && "font-semibold",
+            )}
+          >
+            <span>All items</span>
+            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+              {scopedMenus.length}
+            </span>
+          </button>
+
+          {sections.map((s) => (
+            <div key={s.id} className="border-b border-border last:border-0">
+              <button
+                type="button"
+                onClick={() => jumpTo(`menu-section-${s.id}`, s.id)}
+                aria-pressed={sectionFilter === s.id}
+                className="flex w-full items-center justify-between gap-2 py-2.5 text-left"
+              >
+                <span
+                  className={cn("truncate text-sm", sectionFilter === s.id && "font-semibold")}
+                >
+                  {s.name}
+                </span>
+                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                  {sectionCounts.get(s.id) ?? 0}
+                </span>
+              </button>
+              {subCategoriesFor(s.id).length > 0 ? (
+                <div className="pb-2 pl-3">
+                  {subCategoriesFor(s.id).map((leaf) => (
+                    <button
+                      key={leaf.id}
+                      type="button"
+                      onClick={() => jumpTo(`menu-sub-${leaf.id}`, s.id)}
+                      className="flex w-full items-center justify-between gap-2 py-1.5 text-left"
+                    >
+                      <span className="truncate text-[12px] text-muted-foreground">
+                        {leaf.name}
+                      </span>
+                      <span className="shrink-0 text-[10px] font-semibold text-muted-foreground">
+                        {leafCounts.get(leaf.id) ?? 0}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ))}
+
+          {sections.length === 0 ? (
+            <p className="py-3 text-[12px] text-muted-foreground">
+              No menu sections are configured yet — ask the superadmin to add a sub-category.
+            </p>
+          ) : null}
+        </div>
       </Sheet>
 
       <SquareImageCropModal

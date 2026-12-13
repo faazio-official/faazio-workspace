@@ -45,6 +45,12 @@ export interface Product {
    */
   attributes?: Record<string, string | number | string[]>;
   /**
+   * Ordered dish/product specifications for the detail page: the superadmin facet the seller applied,
+   * resolved to its group and label (Patty: Grilled Chicken, Bun: Brioche). Absent on a listing with
+   * no facet tags. Display-only — never a price.
+   */
+  specs?: ProductSpec[];
+  /**
    * Id of the `StoreProfile` this product is sold by / picked up from.
    * Drives store-backed self-pickup points at checkout.
    */
@@ -83,6 +89,14 @@ export interface Product {
   isDish?: boolean;
   /** The dish's seller stock toggle (`directory.menus.in_stock`); absent on a catalogue row. */
   inStock?: boolean;
+}
+
+/** One resolved specification row on a product/dish detail page: its group and its label. */
+export interface ProductSpec {
+  group: string;
+  label: string;
+  /** Tamil label (0141); empty/absent → fall back to `label`. */
+  nameTa?: string;
 }
 
 /** One IST selling window on a product or dish (migration 0195). */
@@ -429,6 +443,18 @@ export interface UserDetailsData {
   securitySubtitle: string;
 }
 
+/**
+ * One facet option applied to a menu dish, resolved by the gateway to its group and label so a card
+ * can badge the dish without reading the taxonomy (`GET /stores/{id}/menu`).
+ */
+export interface DishAttribute {
+  optionId: string;
+  groupName: string;
+  label: string;
+  /** Tamil label (0141); empty/absent = fall back to `label`. */
+  nameTa?: string;
+}
+
 /** Food "today's special" dish (owner: features/food). */
 export interface SpecialDish {
   id: string;
@@ -477,6 +503,8 @@ export interface SpecialDish {
   dietaryType?: 'VEG' | 'NON_VEG' | 'EGG';
   /** Superadmin facet options applied to the dish (Patty: Chicken, Bun: Brioche, …). */
   attributeOptionIds?: string[];
+  /** The same selection resolved to group + label, for the dish card and detail badges. */
+  attributes?: DishAttribute[];
   /**
    * The seller's In stock / Out of stock toggle. `false` means the dish stays on the menu but shows
    * a "Sold out" badge and cannot be added — checkout refuses it too.

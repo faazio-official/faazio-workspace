@@ -376,7 +376,54 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Resolve the facet tags to their group + label for the whole menu in one read (never one query
+	// per dish), so a card can badge a dish without a second taxonomy call.
+	if err := r.attachMenuAttributes(ctx, venueID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// attachMenuAttributes fills MenuDish.Attributes from directory.menu_item_attributes, joining the
+// superadmin group and option so every id becomes a readable "Patty: Grilled Chicken". The order is
+// the group's then the option's display order, matching the seller form. A dish with no tags keeps a
+// nil slice, so the JSON omits `attributes` entirely.
+func (r *Repo) attachMenuAttributes(ctx context.Context, venueID string, dishes []contracts.MenuDish) error {
+	if len(dishes) == 0 {
+		return nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select a.dish_id, a.option_id, ag.display_name, ao.label, coalesce(ao.name_ta, '')
+		  from directory.menu_item_attributes a
+		  join taxonomy.attribute_options ao on ao.id = a.option_id
+		  join taxonomy.subcategory_attribute_groups ag on ag.id = ao.group_id
+		 where a.venue_id = $1
+		 order by a.dish_id, ag.display_order asc, ao.display_order asc, lower(ao.label) asc`, venueID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	index := make(map[string]int, len(dishes))
+	for i := range dishes {
+		index[dishes[i].ID] = i
+	}
+	// 5 selected columns → 5 scan destinations, in order.
+	for rows.Next() {
+		var (
+			dishID string
+			attr   contracts.DishAttribute
+		)
+		if err := rows.Scan(&dishID, &attr.OptionID, &attr.GroupName, &attr.Label, &attr.NameTa); err != nil {
+			return err
+		}
+		if i, ok := index[dishID]; ok {
+			dishes[i].Attributes = append(dishes[i].Attributes, attr)
+		}
+	}
+	return rows.Err()
 }
 
 // NewestDishes lists the ACTIVE, in-stock dishes of live restaurants in the district, newest

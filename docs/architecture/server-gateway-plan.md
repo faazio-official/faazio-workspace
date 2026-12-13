@@ -454,11 +454,20 @@ caller) and are event-purged on store live toggle and product edit/status change
   stays navigation + GST; dish metadata (Patty, Cheese Type, Bun, Dosa Style) is a separate facet
   layer. Superadmin `GET|PUT /admin/categories/{id}/attribute-groups` reads/replaces a sub-category's
   groups + options (replace-all; ids preserved so dish tags survive, a removed option cascades its dish
-  links). Any signed-in account reads `GET /categories/{id}/attribute-groups` (the seller dish form and
-  customer filter drawer share one definition). A dish write (`POST`/`PUT /seller/menus`) accepts
-  optional `attributeOptionIds`, persisted to `directory.menu_item_attributes` in the menu transaction;
-  every option must belong to a group whose `subcategory_id` is the dish's own sub-category (`400
-  invalid_attribute`), and both the seller and public menu reads project `attributeOptionIds`.
+  links). The write accepts **only a sub-category** (`parent_id is not null`), answering `400
+  not_a_subcategory` for a top-level row. Any signed-in account reads `GET
+  /categories/{id}/attribute-groups` (the seller dish form and the Super Admin sheet share one
+  definition); its options are ordered `coalesce(parent_filter_tab,''), display_order, label` so a tab
+  never interleaves, and every group/option carries `usedDishCount` (a `count(*)` over
+  `directory.menu_item_attributes`, groups counting distinct dishes) so a delete is never blind. A dish
+  write (`POST`/`PUT /seller/menus`) accepts optional `attributeOptionIds`, persisted to
+  `directory.menu_item_attributes` in the menu transaction; every option must belong to a group whose
+  `subcategory_id` is the dish's own sub-category (`400 invalid_attribute`). Both the seller and public
+  menu reads project `attributeOptionIds` **and** `attributes` — the same selection resolved to
+  `{optionId, groupName, label, nameTa}` by one join per menu, ordered by group then option display
+  order — so the customer card and dish detail badge the dish without a taxonomy read. A category
+  delete counts `directory.menus` beside `catalog.products` (`dishCount`, `400/409` details) and
+  re-files both when `moveTo` is given.
 - **Food master data (`internal/categories`, `0145`):** `GET /admin/food-master` (SUPER_ADMIN,
   read-only) returns `{ atomicTaxonomy, storeConfig, sampleMenu }` from
   `taxonomy.food_atomic_taxonomy` (147 cuisine sub-categories), `taxonomy.store_config_options`

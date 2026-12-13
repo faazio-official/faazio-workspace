@@ -65,6 +65,10 @@ type Category struct {
 	// ProductCount is how many live listings link directly to this node. A delete needs a move
 	// target as soon as this node or any descendant reports a non-zero count.
 	ProductCount int64 `json:"productCount"`
+	// DishCount is how many Food dishes are filed under this node (directory.menus.sub_category_id).
+	// It reads beside ProductCount so the portal reports dishes and listings apart — a FOOD
+	// sub-category carries no catalogue listing, only dishes.
+	DishCount int64 `json:"dishCount"`
 	// DeletedAt/DeleteReason/PurgeAt describe a row in the trash (0136). Empty on a live row.
 	// A delete moves the node and its whole subtree here; it is restorable for CategoryTrashWindow.
 	DeletedAt    string `json:"deletedAt,omitempty"`
@@ -213,6 +217,8 @@ const rowSelect = `select taxonomy.categories.id, taxonomy.categories.app::text,
 	coalesce(taxonomy.categories.name_ta, ''), coalesce(taxonomy.categories.price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
 	(select count(*) from catalog.products p
 	  where p.deleted_at is null and p.taxonomy_category_id = taxonomy.categories.id),
+	(select count(*) from directory.menus m
+	  where m.sub_category_id = taxonomy.categories.id),
 	taxonomy.categories.deleted_at, taxonomy.categories.delete_reason,
 	coalesce(taxonomy.categories.atomic_category, ''), coalesce(taxonomy.categories.atomic_subcategory, '')`
 
@@ -224,7 +230,7 @@ func scanCategory(row pgx.Row) (Category, error) {
 		&c.CreatedAt, &c.UpdatedAt, &c.CreatedBy, &c.UpdatedBy, &c.NameTA, &c.PriceTierSet,
 		&c.HeaderLabels, &c.GSTRatePct, &c.GSTRateCategoryID, &c.GSTRateCategoryName,
 		&c.AllowedUnits, &c.PackSizeSpecs,
-		&c.ProductCount, &deletedAt, &c.DeleteReason,
+		&c.ProductCount, &c.DishCount, &deletedAt, &c.DeleteReason,
 		&c.AtomicCategory, &c.AtomicSubcategory)
 	if c.HeaderLabels == nil {
 		c.HeaderLabels = []string{}
@@ -794,7 +800,8 @@ func (r *Repo) SetActive(ctx context.Context, id string, active bool, actor stri
 var (
 	// ErrCategoryNotFound means the id does not exist (or is not in the trash for a restore/purge).
 	ErrCategoryNotFound = errors.New("categories: not found")
-	// ErrCategoryHasProducts means listings still live in the subtree and no move target was given.
+	// ErrCategoryHasProducts means listings or Food dishes still live in the subtree and no move
+	// target was given.
 	ErrCategoryHasProducts = errors.New("categories: listings must be moved first")
 	// ErrInvalidMoveTarget means the destination is absent, inactive, another app, inside the
 	// subtree being deleted, or at a different tree level than the category being deleted.
@@ -811,8 +818,14 @@ type DeleteResult struct {
 	ID string `json:"id"`
 	// Trashed is the number of taxonomy rows moved to the trash (the category plus its descendants).
 	Trashed int64 `json:"trashed"`
-	// MovedProducts is the number of listings re-linked to the destination leaf.
+	// ProductCount and DishCount are the live catalogue listings and Food dishes still inside the
+	// subtree. Both are reported even when the delete is refused, so the portal can name exactly what
+	// has to move first instead of a bare "in use".
+	ProductCount int64 `json:"productCount"`
+	DishCount    int64 `json:"dishCount"`
+	// MovedProducts / MovedDishes are the rows re-linked onto the destination leaf.
 	MovedProducts int64 `json:"movedProducts"`
+	MovedDishes   int64 `json:"movedDishes"`
 	// TargetID / TargetName identify the drill-in leaf the listings moved onto (empty when none).
 	TargetID   string `json:"targetId,omitempty"`
 	TargetName string `json:"targetName,omitempty"`
@@ -841,8 +854,8 @@ const subtreeSQL = `
 // active descendant leaf by sort order — the same "representative leaf" rule 0094 uses) because the
 // catalog only accepts leaves as a product's taxonomy link.
 //
-// Returns ErrCategoryHasProducts when listings remain and moveTo is empty, so the portal can prompt
-// for a destination instead of silently dropping the mapping.
+// Returns ErrCategoryHasProducts when listings or Food dishes remain and moveTo is empty, so the portal
+// can prompt for a destination instead of silently dropping the mapping.
 func (r *Repo) Delete(ctx context.Context, id, moveTo, reason, actor string) (DeleteResult, error) {
 	var out DeleteResult
 	if r.pool == nil {
@@ -898,17 +911,22 @@ func (r *Repo) Delete(ctx context.Context, id, moveTo, reason, actor string) (De
 		return out, err
 	}
 
-	// 3. Listings that would be orphaned. Only explicit taxonomy links count: a coarse display label
-	// shares a name with a node sometimes, but it was never a drill-in membership.
-	var affected int64
+	// 3. What would be orphaned: catalogue listings, and — for a Food sub-category — the venue dishes
+	// filed under it. Only explicit taxonomy links count: a coarse display label shares a name with a
+	// node sometimes, but it was never a drill-in membership.
 	if err := tx.QueryRow(ctx, `
 		select count(*) from catalog.products
-		 where deleted_at is null and taxonomy_category_id = any($1)`, subtree).Scan(&affected); err != nil {
+		 where deleted_at is null and taxonomy_category_id = any($1)`, subtree).Scan(&out.ProductCount); err != nil {
+		return out, err
+	}
+	if err := tx.QueryRow(ctx, `
+		select count(*) from directory.menus
+		 where sub_category_id = any($1)`, subtree).Scan(&out.DishCount); err != nil {
 		return out, err
 	}
 
 	moveTo = strings.TrimSpace(moveTo)
-	if affected > 0 && moveTo == "" {
+	if (out.ProductCount > 0 || out.DishCount > 0) && moveTo == "" {
 		return out, ErrCategoryHasProducts
 	}
 
@@ -958,6 +976,17 @@ func (r *Repo) Delete(ctx context.Context, id, moveTo, reason, actor string) (De
 			return out, err
 		}
 		out.MovedProducts = tag.RowsAffected()
+		// Food dishes are re-filed the same way (their section becomes the destination leaf's own
+		// section), so trashing a sub-category never strands a live dish on a hidden node.
+		dishTag, err := tx.Exec(ctx, `
+			update directory.menus
+			   set sub_category_id = $2,
+			       section_id = (select parent_id from taxonomy.categories where id = $2)
+			 where sub_category_id = any($1)`, subtree, leafID)
+		if err != nil {
+			return out, err
+		}
+		out.MovedDishes = dishTag.RowsAffected()
 		out.TargetID = leafID
 		out.TargetName = leafName
 	}

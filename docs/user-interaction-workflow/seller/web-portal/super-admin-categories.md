@@ -117,12 +117,28 @@ target.
    opens the facet manager (`AttributeManagerSheet`, `app/admin/super/categories/attribute-manager.tsx`).
    It loads `GET /categories/{id}/attribute-groups` and edits groups (Patty, Cheese Type, Bun, Dosa
    Style) with their options (Chicken, Cheddar, Brioche), each option carrying an optional
-   **filter tab** (for the customer drawer's Chicken | Paneer | Vegetables rail), an icon URL and
-   **auto-tag keywords**. Saving calls `PUT /admin/categories/{id}/attribute-groups` (replace-all;
+   **filter tab** (Chicken | Paneer | Vegetables), an icon URL and **auto-tag keywords**.
+   - **Tab grouping:** options render inside their `parentFilterTab` as collapsible tab blocks (General /
+     Untagged leads), each with its count and used count; **+ Add filter tab** creates one (an option
+     carries it), and **rename** edits the name across every option of that tab at once.
+   - **Reordering:** Up/Down on a group, on a tab (the whole block moves) and on an option inside its
+     own tab. The explicit `displayOrder` is sent for every group and option, so the saved order is the
+     order the sheet shows.
+   - **`.xlsx` / `.csv` import:** **Import .xlsx / CSV** reads a workbook shaped like
+     `FOOD_TAXONOMY_DB_EXPORT.xlsx` (dependency-free: a zip read with `DecompressionStream`, a CSV read
+     with a small RFC-4180 parser — see `src/lib/import/facetSheet.ts`), matches rows to the open
+     sub-category by `Subcategory_ID` / `Sub_Category`, previews `X groups, Y options matched` and
+     merges them into the sheet with existing ids kept. Nothing is written until **Save filter tags**.
+   - **Used by N dishes:** every group and option row shows its live `usedDishCount`
+     (`directory.menu_item_attributes`), and a delete on a row with dishes using it opens a
+     confirmation that names the count and says the tag is stripped from those dishes on save.
+   Saving calls `PUT /admin/categories/{id}/attribute-groups` (replace-all;
    ids are preserved so sellers' existing dish tags survive a reorder, removed options cascade their
-   dish links). These groups are deliberately **not** sub-categories — they never appear in the tree or
-   the customer drill-in; they are the filter facets the seller dish form and the customer filter
-   drawer read. Tags are optional on a dish.
+   dish links). The gateway accepts **only a sub-category** — a top-level row answers `400
+   not_a_subcategory`, because a dish can only ever be filed under a leaf. These groups are
+   deliberately **not** sub-categories — they never appear in the tree or the customer drill-in; they
+   are the specifications the seller dish form applies and the customer card + dish detail read back as
+   resolved labels. Tags are optional on a dish.
 
    **Tamil facet names (`0141`).** Each group and option has an optional **Tamil name** field in the
    facet sheet (`nameTa`); the seeded FOOD master is translated for all 12 groups / 164 options.
@@ -296,8 +312,12 @@ target.
   over-length) Tamil copy, or a child with no GST pick. The portal blocks an empty/non-Tamil Tamil
   name and an unpicked GST row before sending.
 - **Facet-tag errors:** `400 bad_request` for a blank group name or option label, a bad input type or
-  an over-long tab; `409 conflict` when a group slug or option label is duplicated within the
-  sub-category; `404 not_found` when the sub-category was deleted meanwhile.
+  an over-long tab; `400 not_a_subcategory` when the id is a top-level row; `409 conflict` when a group
+  slug or option label is duplicated within the sub-category; `404 not_found` when the sub-category was
+  deleted meanwhile.
+- **Category delete counts:** the delete dialog reports listings **and** Food dishes for the whole
+  subtree (`dishCount` on each row, `productCount` + `dishCount` in the `409 move_required` details), and
+  a `moveTo` re-files both `catalog.products` and `directory.menus` onto the destination leaf.
 - **Header label errors:** `400` for an unknown label, a label from another app, or
   `MAIN_APP_HEADER` on a FOOD row. The portal blocks the FOOD case before sending and shows a toast;
   the `0115` guard trigger also refuses it at the DB level.
