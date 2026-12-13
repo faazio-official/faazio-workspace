@@ -622,8 +622,8 @@ export function CategoriesPage() {
   async function confirmDelete() {
     if (!deleting) return;
     const impact = deleteImpact(deleting);
-    if (impact.products > 0 && !deleteTarget) {
-      toast.error("Pick a category to move the listings to");
+    if ((impact.products > 0 || impact.dishes > 0) && !deleteTarget) {
+      toast.error("Pick a category to move the listings and dishes to");
       return;
     }
     setBusy(true);
@@ -635,8 +635,12 @@ export function CategoriesPage() {
       );
       toast.success(`Moved ${deleting.name} to Deleted`, {
         description:
-          result.movedProducts > 0
-            ? `${result.movedProducts} listing${result.movedProducts === 1 ? "" : "s"} moved to ${result.targetName ?? "the chosen category"}. Restorable for 7 days.`
+          result.movedProducts > 0 || (result.movedDishes ?? 0) > 0
+            ? `${result.movedProducts} listing${result.movedProducts === 1 ? "" : "s"} and ${
+                result.movedDishes ?? 0
+              } dish${(result.movedDishes ?? 0) === 1 ? "" : "es"} moved to ${
+                result.targetName ?? "the chosen category"
+              }. Restorable for 7 days.`
             : "Restorable for 7 days, then removed permanently.",
       });
       setDeleting(null);
@@ -757,14 +761,15 @@ export function CategoriesPage() {
   );
 
   /**
-   * How much a delete would touch. Listings are counted over the whole subtree because hiding a
-   * parent hides its children too, so their listings must move with it.
+   * How much a delete would touch. Listings and Food dishes are counted over the whole subtree
+   * because hiding a parent hides its children too, so both have to move with it.
    */
   const deleteImpact = useCallback(
     (row: CategoryRow) => {
       const sub = subtreeOf(row.id);
       const products = sub.reduce((sum, r) => sum + (r.productCount ?? 0), 0);
-      return { products, categories: sub.length };
+      const dishes = sub.reduce((sum, r) => sum + (r.dishCount ?? 0), 0);
+      return { products, dishes, categories: sub.length };
     },
     [subtreeOf],
   );
@@ -1941,19 +1946,27 @@ export function CategoriesPage() {
                     : ""}{" "}
                   leave the apps immediately and sit in Deleted for 7 days, then are removed
                   permanently.
-                  {deleteImpact(deleting).products > 0
-                    ? ` ${deleteImpact(deleting).products} listing${deleteImpact(deleting).products === 1 ? "" : "s"} must move to another ${deleting.parentId === null ? "category" : "sub-category"} first.`
-                    : " No listings are attached, so nothing needs to move."}
+                  {deleteImpact(deleting).products > 0 || deleteImpact(deleting).dishes > 0
+                    ? ` ${deleteImpact(deleting).products} listing${
+                        deleteImpact(deleting).products === 1 ? "" : "s"
+                      } and ${deleteImpact(deleting).dishes} dish${
+                        deleteImpact(deleting).dishes === 1 ? "" : "es"
+                      } must move to another ${
+                        deleting.parentId === null ? "category" : "sub-category"
+                      } first.`
+                    : " No listings or dishes are attached, so nothing needs to move."}
                 </>
               ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
 
-          {deleting && deleteImpact(deleting).products > 0 ? (
+          {deleting &&
+          (deleteImpact(deleting).products > 0 || deleteImpact(deleting).dishes > 0) ? (
             <div className="space-y-2">
               <Label htmlFor="delete-move-target">
                 Move {deleteImpact(deleting).products} listing
-                {deleteImpact(deleting).products === 1 ? "" : "s"} to
+                {deleteImpact(deleting).products === 1 ? "" : "s"} and {deleteImpact(deleting).dishes}{" "}
+                dish{deleteImpact(deleting).dishes === 1 ? "" : "es"} to
               </Label>
               <select
                 id="delete-move-target"
@@ -1992,7 +2005,12 @@ export function CategoriesPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy || (deleting !== null && deleteImpact(deleting).products > 0 && !deleteTarget)}
+              disabled={
+                busy ||
+                (deleting !== null &&
+                  (deleteImpact(deleting).products > 0 || deleteImpact(deleting).dishes > 0) &&
+                  !deleteTarget)
+              }
               onClick={() => void confirmDelete()}
             >
               Move to Deleted

@@ -242,6 +242,17 @@ export const dishToProduct = (dish: SpecialDish): Product => ({
   shop: dish.restaurant,
   ...(dish.restaurantId ? { storeId: dish.restaurantId } : {}),
   attributes: { brand: dish.restaurant, dietary: dish.isVeg ? 'Vegetarian' : 'Non-Veg' },
+  // The gateway's resolved facet tags (Patty: Grilled Chicken, Bun: Brioche) become the detail
+  // page's specification rows, grouped by their superadmin group.
+  ...(dish.attributes && dish.attributes.length > 0
+    ? {
+        specs: dish.attributes.map((a) => ({
+          group: a.groupName,
+          label: a.label,
+          ...(a.nameTa ? { nameTa: a.nameTa } : {}),
+        })),
+      }
+    : {}),
   // An inline sponsored dish (0208) keeps its slot + impression token on the card it renders as.
   ...(dish.isSponsored ? { isSponsored: true } : {}),
   ...(dish.slotId ? { slotId: dish.slotId } : {}),

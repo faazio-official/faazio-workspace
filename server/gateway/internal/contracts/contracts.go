@@ -341,6 +341,17 @@ type PickupPoint struct {
 	IsActive bool   `json:"isActive"`
 }
 
+// DishAttribute is one facet option applied to a dish, resolved to its group and label so the customer
+// app can badge a dish without reading the taxonomy itself. GroupName is the superadmin group the
+// option belongs to (Patty, Cheese Type, Bun), Label the English option label and NameTa its Tamil
+// copy (empty = not translated).
+type DishAttribute struct {
+	OptionID  string `json:"optionId"`
+	GroupName string `json:"groupName"`
+	Label     string `json:"label"`
+	NameTa    string `json:"nameTa,omitempty"`
+}
+
 // MenuDish is one directory.menus row (a vendor menu item; price in rupees). The display fields
 // (Description/Emoji/DeliveryTime) mirror the app's SpecialDish card so the Food restaurant
 // screens can leave the `@data/food/menus.ts` fixture (migration 0019). OriginalPrice is the MRP
@@ -374,6 +385,10 @@ type MenuDish struct {
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied (0138): Patty,
 	// Cheese Type, Bun, Dosa Style, etc. The customer filter drawer reads these; optional on a dish.
 	AttributeOptionIDs []string `json:"attributeOptionIds,omitempty"`
+	// Attributes is the same selection resolved to human labels (group + option), ordered by the
+	// group's then the option's display order, so the app renders specification badges without a
+	// second taxonomy read. Empty = the dish carries no facet tags.
+	Attributes []DishAttribute `json:"attributes,omitempty"`
 	// InStock mirrors the seller's In stock / Out of stock toggle. The app disables ordering when false.
 	InStock bool `json:"inStock"`
 }

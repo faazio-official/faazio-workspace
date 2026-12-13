@@ -786,6 +786,11 @@ export interface MenuAttributeOption {
   /** Lower-case keywords the seller form auto-tagger matches against a dish name. */
   keywords?: string[];
   displayOrder?: number;
+  /**
+   * How many live dishes currently apply this option. The sheet shows it on the row and warns before
+   * a delete, because removing the option cascades those dish tags away.
+   */
+  usedDishCount?: number;
 }
 
 /**
@@ -803,6 +808,8 @@ export interface MenuAttributeGroup {
   inputType: "single_select" | "multi_select";
   displayOrder: number;
   options: MenuAttributeOption[];
+  /** How many live dishes apply any option of this group (a dish counts once). */
+  usedDishCount?: number;
 }
 
 /** Writable shape for the superadmin replace-all attribute write. */
@@ -873,6 +880,11 @@ export interface CategoryRow {
    * or any descendant reports a non-zero count.
    */
   productCount?: number;
+  /**
+   * Live Food dishes filed under this node (`directory.menus.sub_category_id`). Reported beside
+   * `productCount` so a FOOD sub-category delete says how many dishes have to move first.
+   */
+  dishCount?: number;
   /** Set when the row is in the trash (soft deleted, `0136`). Restorable for 7 days. */
   deletedAt?: string;
   /** Why the row was deleted, from the superadmin confirmation. */
@@ -1097,14 +1109,20 @@ export async function saveRailLayout(layout: RailLayout): Promise<RailLayout> {
   return remote.put<RailLayout>("/admin/categories/rail-layout", layout);
 }
 
-/** What one category delete trashed and how many listings it re-linked to the destination leaf. */
+/** What one category delete trashed and how many rows it re-linked to the destination leaf. */
 export interface CategoryDeleteResult {
   ok: boolean;
   id: string;
   /** Number of taxonomy rows moved to the trash (the category plus its descendants). */
   trashed: number;
+  /** Live catalogue listings inside the subtree (Mart/Pharma), reported even when refused. */
+  productCount?: number;
+  /** Live Food dishes inside the subtree, reported even when refused. */
+  dishCount?: number;
   /** Number of listings re-linked onto the destination's drill-in leaf. */
   movedProducts: number;
+  /** Number of Food dishes re-filed onto the destination's leaf. */
+  movedDishes?: number;
   targetId?: string;
   targetName?: string;
 }
