@@ -299,7 +299,10 @@ create index if not exists addons_voice_search_trgm_idx
           coalesce(phonetic_aliases, '')) gin_trgm_ops
   );
 
-drop index if exists products_voice_search_trgm_idx;
+-- The old index lives in the table's own schema (catalog / directory), which is not on the search
+-- path the migrator uses, so the drop is schema-qualified — an unqualified `drop index` silently
+-- skips and the create then collides with it.
+drop index if exists catalog.products_voice_search_trgm_idx;
 create index products_voice_search_trgm_idx
   on catalog.products using gin (
     lower(coalesce(name, '') || ' ' ||
@@ -314,7 +317,7 @@ create index products_voice_search_trgm_idx
           coalesce(phonetic_aliases, '')) gin_trgm_ops
   );
 
-drop index if exists menus_voice_search_trgm_idx;
+drop index if exists directory.menus_voice_search_trgm_idx;
 create index menus_voice_search_trgm_idx
   on directory.menus using gin (
     lower(coalesce(name, '') || ' ' ||
