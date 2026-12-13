@@ -141,9 +141,11 @@ with its certificate, written through `PATCH /sellers/{id}/stores/{storeId}` (th
 **Sector-aware console chrome.** The seller UI is sector-aware rather than Zomato-flavoured. A shared
 vocabulary (`src/lib/sector.ts` — `sectorLabel` / `sectorIcon` / `sectorChip` / `orderStatusLabel`) plus
 the `SectorBadge` kit primitive render "Mart / Food / Pharmacy" instead of raw enum strings. Food-only
-surfaces are gated to FOOD shops (hub rush link + the "Kitchen" tab label, `/seller/rush-hour`, the
-restaurant-status title, kitchen reject reasons, the vegeterian/`isVeg` toggles, dish/cuisine menus
-fields); the prescriptions queue is gated to PHARMA shops (nav entry hidden **and** the page itself
+surfaces are gated to FOOD shops (the "Kitchen" tab label, kitchen reject reasons, the vegeterian/`isVeg`
+toggles, dish/cuisine menus fields); the status page title, `/seller/rush-hour` and the Orders strip's
+rush button are **not** gated — `rush_until` and the active-hours columns are sector-agnostic, so a Mart
+or Pharma shop opens early / stays open late with the same saved window; the prescriptions queue is gated
+to PHARMA shops (nav entry hidden **and** the page itself
 guarded, so switching away from a Pharmacy shop while on `/seller/prescriptions` shows a "Pharmacy
 shops only" empty state instead of a broken screen); the bottom nav, desktop sidebar and
 Explore catalog grid swap **Menu** for **Offers** (`/seller/offers`) on Mart/Pharmacy shops;
