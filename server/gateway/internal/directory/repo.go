@@ -513,7 +513,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 			&d.SubCategoryID, &d.SubCategoryName, &d.SectionID, &d.SectionName); err != nil {
 			return nil, err
 		}
-		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
 		// The venue window travels with the card so the SDUI rail can re-evaluate the flag when the
 		// five-minute cached feed is served; the pause flag travels with it for the same reason.
 		d.OpenTime, d.CloseTime = openTime, closeTime
