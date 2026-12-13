@@ -70,31 +70,98 @@ func OpenNow(open, close string, now time.Time) bool {
 	return windowContains(openM, closeM, minuteOfDay(now))
 }
 
-// IsOpen reports whether a shop is taking orders at now. The seller's manual switch (0199) outranks
-// everything: a paused shop is closed even inside its hours. A running rush window keeps it orderable
-// outside those hours. This is the ONE rule directory cards, the cart and checkout share, so a pause
-// can never be honoured on one surface and ignored on another.
-func IsOpen(manualClosed bool, rushUntil *time.Time, open, close string, now time.Time) bool {
-	if manualClosed {
+// IsOpen reports whether a shop is taking orders at now. The three seller statements are checked in
+// this order, and nowhere else, so a pause, an hours override and the scheduled window can never be
+// honoured on one surface and ignored on another:
+//
+//  1. a manual pause (0199) closes the shop until its own expiry (0213) — an indefinite pause
+//     (pausedUntil == nil) never lifts itself;
+//  2. a temporary hours override (0213) opens the shop outside open–close, for MART, FOOD and PHARMA;
+//  3. otherwise the scheduled window decides.
+//
+// Kitchen Rush Mode is NOT an open reason: it adds prep time to a shop that is already open, which is
+// why a rush window on a closed Food shop cannot resurrect orders.
+func IsOpen(manualClosed bool, pausedUntil, openOverrideUntil *time.Time, open, close string, now time.Time) bool {
+	if manualClosed && (pausedUntil == nil || pausedUntil.After(now)) {
 		return false
 	}
-	if rushUntil != nil && rushUntil.After(now) {
+	if openOverrideUntil != nil && openOverrideUntil.After(now) {
 		return true
 	}
 	return OpenNow(open, close, now)
 }
 
+// RushEnd is the instant Kitchen Rush Mode actually stops at now: the stored rush end, clamped to the
+// shop's next scheduled close so a rush never outlives the day's shutter — unless a running hours
+// override keeps the shop open past that close, which is the one case the clamp is skipped. nil when
+// no rush window is running, so every projection can omit the field rather than publish a stale end.
+func RushEnd(rushUntil *time.Time, open, close string, openOverrideUntil *time.Time, now time.Time) *time.Time {
+	if rushUntil == nil || !rushUntil.After(now) {
+		return nil
+	}
+	end := *rushUntil
+	if closeM, ok := clockMinutes(close); ok {
+		// The next close strictly after now; a malformed or all-day window leaves the stored end.
+		if openM, okOpen := clockMinutes(open); okOpen && openM != closeM {
+			at := nextMinuteOccurrence(closeM, now)
+			if at.Before(end) && !(openOverrideUntil != nil && openOverrideUntil.After(at)) {
+				end = at
+			}
+		}
+	}
+	return &end
+}
+
+// RushActive reports whether Kitchen Rush Mode is running for a shop at now.
+func RushActive(rushUntil *time.Time, open, close string, openOverrideUntil *time.Time, now time.Time) bool {
+	end := RushEnd(rushUntil, open, close, openOverrideUntil, now)
+	return end != nil && end.After(now)
+}
+
+// PrepBufferMins is the extra prep time Kitchen Rush Mode is adding right now: the shop's stored
+// buffer while its rush window runs, and 0 for every other vertical and outside a rush. Checkout locks
+// this onto the order at placement and delivery adds it to the rider's ready time, so one number is
+// promised, billed and dispatched.
+func PrepBufferMins(app string, rushPrepBufferMins int, rushUntil *time.Time, open, close string, openOverrideUntil *time.Time, now time.Time) int {
+	if !strings.EqualFold(app, "FOOD") || rushPrepBufferMins <= 0 {
+		return 0
+	}
+	if rushPrepBufferMins > maxPrepBufferMins {
+		rushPrepBufferMins = maxPrepBufferMins
+	}
+	if !RushActive(rushUntil, open, close, openOverrideUntil, now) {
+		return 0
+	}
+	return rushPrepBufferMins
+}
+
+// maxPrepBufferMins mirrors the 0213 column check: a prep promise is a surge, never a re-plan.
+const maxPrepBufferMins = 60
+
 // IsItemAvailable reports whether an item is sellable at now, plus the label of its next window
-// when it is not ("Today, 4:00 PM" / "Tomorrow, 7:00 AM"). The store window gates every item; an
-// item with slots is sellable only inside one of them, and an empty slot list inherits the store
-// window. A malformed window or slot never blocks a sale.
-func IsItemAvailable(open, close string, slots []TimeSlot, now time.Time) (bool, string) {
+// when it is not ("Today, 4:00 PM" / "Tomorrow, 7:00 AM"). The shop's own state comes first — a
+// pause, a running hours override or the scheduled window — so an item with no slots inherits it.
+// Past that, an item with slots is sellable only inside one of them, and an empty slot list inherits
+// the shop window. A malformed window or slot never blocks a sale.
+func IsItemAvailable(
+	manualClosed bool,
+	pausedUntil, openOverrideUntil *time.Time,
+	open, close string,
+	slots []TimeSlot,
+	now time.Time,
+) (bool, string) {
 	openM, okOpen := clockMinutes(open)
 	closeM, okClose := clockMinutes(close)
 	storeBounded := okOpen && okClose && openM != closeM
 	nowM := minuteOfDay(now)
+	overrideOn := openOverrideUntil != nil && openOverrideUntil.After(now)
 
-	if storeBounded && !windowContains(openM, closeM, nowM) {
+	// The pause and the override are the shop's answer, and the item inherits it: a paused shop sells
+	// nothing, and a running override opens outside hours so the item window cannot close it again.
+	if manualClosed && (pausedUntil == nil || pausedUntil.After(now)) {
+		return false, nextLabel(openM, closeM, storeBounded, slots, now)
+	}
+	if !overrideOn && storeBounded && !windowContains(openM, closeM, nowM) {
 		return false, nextLabel(openM, closeM, storeBounded, slots, now)
 	}
 

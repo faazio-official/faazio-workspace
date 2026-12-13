@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -163,6 +164,34 @@ func (r *Repo) loadOrderStops(ctx context.Context, o *AdminOrder) error {
 		o.Stops = append(o.Stops, s)
 	}
 	return rows.Err()
+}
+
+// RushPrepBufferMins is the extra prep time a store's active Kitchen Rush Mode is adding right now
+// (0213): the Food shop's stored buffer while its rush window runs, clamped to the day's shutter, and
+// 0 for every other vertical or an idle kitchen. Auto-dispatch and the offer's ETA both add it, so a
+// rider is never offered a job whose food cannot exist yet. A read failure is 0: a data gap must never
+// hold a dispatch.
+func (r *Repo) RushPrepBufferMins(ctx context.Context, storeID string) int {
+	if storeID == "" || r.ready() != nil {
+		return 0
+	}
+	var (
+		app          string
+		open         string
+		close        string
+		buffer       int
+		rushUntil    *time.Time
+		overrideTill *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		select app::text, coalesce(open_time::text, ''), coalesce(close_time::text, ''),
+		       coalesce(rush_prep_buffer_mins, 0), rush_until, open_override_until
+		  from directory.stores where id = $1`, storeID).
+		Scan(&app, &open, &close, &buffer, &rushUntil, &overrideTill)
+	if err != nil {
+		return 0
+	}
+	return storehours.PrepBufferMins(app, buffer, rushUntil, open, close, overrideTill, time.Now())
 }
 
 // StoreDistrict resolves the district claim for a store from its seller. Legacy stores without a

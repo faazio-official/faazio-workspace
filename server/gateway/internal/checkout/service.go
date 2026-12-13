@@ -513,33 +513,43 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 		// Active hours gate (0155): MART / FOOD / PHARMA refuse an instant order outside the seller's
 		// window. Checkout carries no schedule slot yet, so every placement is an instant one.
-		// The seller's manual switch (0199) outranks the window: a manually closed shop refuses
-		// every order, and a running rush window keeps it orderable outside the window. The
-		// publication gate (0201) is the same red line: an unlisted or unapproved shop cannot sell.
-		if sf.ManualClosed {
-			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
-		}
+		// The seller's manual switch (0199) outranks the window — a paused shop refuses every order,
+		// and its 0213 pause expiry lifts it on its own; a running temporary hours override (0213)
+		// opens it outside the window. Kitchen Rush Mode is NOT an open reason: it only adds prep time
+		// to a kitchen that is already open. The publication gate (0201) is the same red line.
 		if !sf.IsLive || sf.ApprovalStatus != "ACTIVE" {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
-		rushActive := sf.RushUntil != nil && sf.RushUntil.After(time.Now())
-		if !rushActive && !storehours.OpenNow(sf.OpenTime, sf.CloseTime, time.Now()) {
+		if !storehours.IsOpen(sf.ManualClosed, sf.PausedUntil, sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, time.Now()) {
 			return Order{}, fmt.Errorf("%w: store %s", ErrStoreClosed, p.storeID)
 		}
 		// Per-item windows (0195): a dish with its own slots is refused outside them even while the
-		// store is open. Items without slots fall through to the store window checked above.
+		// store is open. An item that inherits the store window is judged by the same rule with its
+		// shop's pause/override inputs, so an hours-override cart line is no longer refused here as
+		// `item_unavailable` while the card reads "open".
 		if slots, ok := itemSlots[p.storeID+"/"+p.productID]; ok {
-			if available, next := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+			if available, next := storehours.IsItemAvailable(sf.ManualClosed, sf.PausedUntil,
+				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
 				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		} else if slots, ok := itemSlots[p.productID]; ok {
-			if available, next := storehours.IsItemAvailable(sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+			if available, next := storehours.IsItemAvailable(sf.ManualClosed, sf.PausedUntil,
+				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
 				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		}
 		taxLines = append(taxLines, taxmath.Line{
 			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: sf.PlatformFeePct,
 		})
+	}
+	// The prep promise (0213): the worst shop's published prep estimate plus its active Food rush
+	// buffer, frozen on the order now so a rush that starts (or ends) later never rewrites an order
+	// that is already being cooked.
+	estimatedPrepMins := 0
+	for _, sf := range storeFees {
+		if mins := EstimatedPrepMins(sf, time.Now()); mins > estimatedPrepMins {
+			estimatedPrepMins = mins
+		}
 	}
 
 	// Delivery fee is dynamic: PICKUP waives it; DELIVERY distances the order's pinned stores to
@@ -659,6 +669,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		LineItems:      lines,
 		Pickup:         req.Pickup,
 		Pickups:        req.Pickups,
+		// The prep SLA promised at placement (0213), locked on the row so the kitchen, the rider and
+		// the customer all read one number.
+		EstimatedPrepMins: estimatedPrepMins,
 	}
 	if req.Fulfillment == "DELIVERY" && req.DeliveryLocation != nil &&
 		validLatitude(req.DeliveryLocation.Latitude) && validLongitude(req.DeliveryLocation.Longitude) {
@@ -736,9 +749,14 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	// transaction. Stock is a boolean (in_stock) now, not a count: nothing is decremented at
 	// checkout, and out-of-stock lines fail before the order row is written.
 	if err := s.repo.WithTx(ctx, func(tx pgx.Tx) error {
-		// Re-check the pause/publication gate in the same transaction that writes the order: a shop
-		// the seller paused between the price pass and this commit must not take the order.
-		if err := s.repo.AssertStoresOpenTx(ctx, tx, storeIDs); err != nil {
+		// Re-check the pause/publication gate AND every line's own selling window in the same
+		// transaction that writes the order: a shop the seller paused, or a dish whose window closed,
+		// between the price pass and this commit must not take the order.
+		itemIDs := make([]string, 0, len(req.Items))
+		for _, it := range req.Items {
+			itemIDs = append(itemIDs, it.ProductID)
+		}
+		if err := s.repo.AssertStoresOpenTx(ctx, tx, storeIDs, itemIDs); err != nil {
 			return err
 		}
 		for _, it := range req.Items {

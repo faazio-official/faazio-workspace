@@ -129,6 +129,10 @@ type Order struct {
 	// id; rx_id lets the generic My Orders history hide it so the Rx is listed once (via
 	// pharma.prescriptions). Internal only — never serialized to the app.
 	RxID string `json:"-"`
+	// EstimatedPrepMins is the prep SLA promised at placement (0213): the base store prep plus the
+	// Food shop's active Kitchen Rush buffer, frozen on the row. A rush that turns on or off later
+	// never rewrites an order that is already in the kitchen.
+	EstimatedPrepMins int `json:"estimatedPrepMins,omitempty"`
 }
 
 // SellerScope is the caller's order-visibility scope. A seller sees orders touching their own
@@ -1439,44 +1443,151 @@ func (r *Repo) StoreCoordinates(ctx context.Context, storeIDs []string) (map[str
 	return out, rows.Err()
 }
 
-// AssertStoresOpenTx re-reads the pause, publication and trading-hours flags INSIDE the order
-// transaction. The gate at the top of CreateOrder can be a second old by the time the row is written,
-// so a shop paused — or one whose window closed — in that window would still take the order; this
-// closes the gap at commit time and returns ErrStoreClosed for the first shop that is no longer
-// orderable. The scheduled hours (0155) and the rush window (0199) are re-evaluated with the same
-// storehours.IsOpen rule the cart and the directory cards use, so a shop that closed between the
-// quote and the commit can never accept the order.
-func (r *Repo) AssertStoresOpenTx(ctx context.Context, tx pgx.Tx, storeIDs []string) error {
+// AssertStoresOpenTx re-reads the pause, publication, trading-hours and per-item selling windows
+// INSIDE the order transaction. The gate at the top of CreateOrder can be seconds old by the time the
+// row is written, so a shop paused — or a window that closed — in that gap would still take the
+// order; this closes the gap at commit time and returns ErrStoreClosed for the first shop that is no
+// longer orderable, or ErrItemUnavailable for the first item whose own window has closed. Every
+// statement is evaluated with the same `storehours` rules the cart and the cards use, so no surface
+// can disagree with the commit. itemIDs carries the order's lines so each one's own window is
+// re-checked too, not only its shop's.
+func (r *Repo) AssertStoresOpenTx(ctx context.Context, tx pgx.Tx, storeIDs, itemIDs []string) error {
 	if len(storeIDs) == 0 {
 		return nil
 	}
 	rows, err := tx.Query(ctx, `
 		select id, coalesce(manual_closed, false), coalesce(is_live, false),
 		       coalesce(approval_status::text, ''),
-		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'), rush_until
+		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'),
+		       paused_until, open_override_until
 		  from directory.stores
 		 where id = any($1)`, storeIDs)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	now := time.Now()
+	open := make(map[string]bool, len(storeIDs))
+	windows := make(map[string][2]string, len(storeIDs))
 	for rows.Next() {
-		var id, approval, openTime, closeTime string
-		var manualClosed, isLive bool
-		var rushUntil *time.Time
+		var (
+			id, approval, openTime, closeTime string
+			manualClosed, isLive             bool
+			pausedUntil, openOverrideUntil   *time.Time
+		)
 		if err := rows.Scan(&id, &manualClosed, &isLive, &approval,
-			&openTime, &closeTime, &rushUntil); err != nil {
+			&openTime, &closeTime, &pausedUntil, &openOverrideUntil); err != nil {
+			rows.Close()
 			return err
 		}
-		if !storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, now) {
+		windows[id] = [2]string{openTime, closeTime}
+		if !isLive || approval != "ACTIVE" {
+			rows.Close()
 			return fmt.Errorf("%w: store %s", ErrStoreClosed, id)
 		}
-		if !isLive || approval != "ACTIVE" {
+		if !storehours.IsOpen(manualClosed, pausedUntil, openOverrideUntil, openTime, closeTime, now) {
+			rows.Close()
 			return fmt.Errorf("%w: store %s", ErrStoreClosed, id)
+		}
+		open[id] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return r.assertItemsSellableTx(ctx, tx, itemIDs, open, windows, now)
+}
+
+// assertItemsSellableTx re-checks every line's own `availability_slots` inside the order
+// transaction, using the shop window read by AssertStoresOpenTx. An item whose window closed between
+// the cart and the commit is refused here, so a scheduled dish can never be ordered after its last
+// slot — the gap the quote-time check alone left open.
+func (r *Repo) assertItemsSellableTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	itemIDs []string,
+	storeOpen map[string]bool,
+	windows map[string][2]string,
+	now time.Time,
+) error {
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `
+		select p.id, coalesce(p.store_id, ''), p.name, coalesce(p.availability_slots, '[]'::jsonb)
+		  from catalog.products p
+		 where p.id = any($1)`, itemIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var (
+			id, storeID, name string
+			raw               []byte
+		)
+		if err := rows.Scan(&id, &storeID, &name, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := assertLineWindow(id, name, storeID, raw, storeOpen, windows, now); err != nil {
+			rows.Close()
+			return err
 		}
 	}
-	return rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	dishRows, err := tx.Query(ctx, `
+		select m.dish_id, m.venue_id, m.name, coalesce(m.availability_slots, '[]'::jsonb)
+		  from directory.menus m
+		 where m.dish_id = any($1)`, itemIDs)
+	if err != nil {
+		return err
+	}
+	defer dishRows.Close()
+	for dishRows.Next() {
+		var (
+			id, storeID, name string
+			raw               []byte
+		)
+		if err := dishRows.Scan(&id, &storeID, &name, &raw); err != nil {
+			return err
+		}
+		if err := assertLineWindow(id, name, storeID, raw, storeOpen, windows, now); err != nil {
+			return err
+		}
+	}
+	return dishRows.Err()
+}
+
+// assertLineWindow is the per-line commit gate: an item with no slots inherits its shop (already
+// checked), and an item with slots must be inside one of them. An unknown item, or a line with no
+// shop left in scope, is left to the stock and store checks rather than invented here.
+func assertLineWindow(
+	id, name, storeID string,
+	raw []byte,
+	storeOpen map[string]bool,
+	windows map[string][2]string,
+	now time.Time,
+) error {
+	if name == "" || storeID == "" || !storeOpen[storeID] {
+		return nil
+	}
+	var slots []storehours.TimeSlot
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &slots)
+	}
+	if len(slots) == 0 {
+		return nil
+	}
+	w, ok := windows[storeID]
+	if !ok {
+		return nil
+	}
+	if available, next := storehours.IsItemAvailable(false, nil, nil, w[0], w[1], slots, now); !available {
+		return &ItemUnavailableError{ProductID: id, Name: name, NextAt: next}
+	}
+	return nil
 }
 
 // StoreFeeProfile is the per-vendor commercial identity needed for commission and invoicing. The fee
@@ -1490,9 +1601,18 @@ type StoreFeeProfile struct {
 	OpenTime  string
 	CloseTime string
 	// Manual open/close + rush window (0199). A manually closed shop refuses every order even
-	// inside its window; a running rush window keeps it orderable outside the window.
-	ManualClosed bool
-	RushUntil    *time.Time
+	// inside its window; a running temporary hours override (0213) keeps it orderable outside it.
+	ManualClosed      bool
+	PausedUntil       *time.Time
+	OpenOverrideUntil *time.Time
+	// Kitchen Rush Mode (0213) is FOOD-only: the window plus the prep buffer it adds to new orders.
+	// Both are absent on every other vertical, and the window is clamped to the day's shutter.
+	RushUntil          *time.Time
+	RushPrepBufferMins int
+	// App is the shop's vertical, which decides whether a rush buffer may apply at all; DeliveryTime
+	// is its published prep estimate ("30 min"), the base of the order's prep promise.
+	App          string
+	DeliveryTime string
 	// Publication state (0201). `is_live` is the seller's own listing switch and the approval is the
 	// Super Admin's verdict; either one off means the shop is not orderable, so checkout refuses it
 	// exactly like a manual pause. Unlisting a shop is the same red line as pausing it.
@@ -1579,7 +1699,9 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 		select id, seller_id, platform_fee_pct,
 		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'),
 		       manual_closed, rush_until,
-		       coalesce(is_live, false), coalesce(approval_status::text, '')
+		       coalesce(is_live, false), coalesce(approval_status::text, ''),
+		       app::text, coalesce(delivery_time,''), paused_until, open_override_until,
+		       coalesce(rush_prep_buffer_mins, 0)
 		  from directory.stores
 		 where id = any($1) and seller_id is not null and seller_id <> ''`, storeIDs)
 	if err != nil {
@@ -1589,12 +1711,70 @@ func (r *Repo) StoreFeeProfiles(ctx context.Context, storeIDs []string) (map[str
 	for rows.Next() {
 		var p StoreFeeProfile
 		if err := rows.Scan(&p.StoreID, &p.SellerID, &p.PlatformFeePct, &p.OpenTime, &p.CloseTime,
-			&p.ManualClosed, &p.RushUntil, &p.IsLive, &p.ApprovalStatus); err != nil {
+			&p.ManualClosed, &p.RushUntil, &p.IsLive, &p.ApprovalStatus,
+			&p.App, &p.DeliveryTime, &p.PausedUntil, &p.OpenOverrideUntil, &p.RushPrepBufferMins); err != nil {
 			return nil, err
 		}
 		out[p.StoreID] = p
 	}
 	return out, rows.Err()
+}
+
+// EstimatedPrepMins is the prep SLA this order promises at placement (0213): the shop's published
+// prep estimate plus the Food shop's active Kitchen Rush buffer, frozen on the order so a later rush
+// window never rewrites an order already in the kitchen. It never exceeds the column's 180-minute
+// bound, and a shop without a delivery estimate is never invented as a promise.
+func EstimatedPrepMins(p StoreFeeProfile, now time.Time) int {
+	mins := parsePrepMinutes(p.DeliveryTime)
+	mins += storehours.PrepBufferMins(p.App, p.RushPrepBufferMins, p.RushUntil,
+		p.OpenTime, p.CloseTime, p.OpenOverrideUntil, now)
+	if mins < 0 {
+		return 0
+	}
+	if mins > maxEstimatedPrepMins {
+		return maxEstimatedPrepMins
+	}
+	return mins
+}
+
+// maxEstimatedPrepMins mirrors the 0213 column bound on checkout.orders.estimated_prep_mins.
+const maxEstimatedPrepMins = 180
+
+// parsePrepMinutes reads the leading minute count of a shop's published prep text ("30 min",
+// "25-30 mins", "40") and returns 0 when the text carries none, so a data gap never invents one.
+func parsePrepMinutes(text string) int {
+	best := 0
+	digits := ""
+	for _, r := range text {
+		switch {
+		case r >= '0' && r <= '9':
+			digits += string(r)
+			continue
+		case digits != "":
+			if n := atoiSafe(digits); n > best {
+				best = n
+			}
+			digits = ""
+		}
+	}
+	if digits != "" {
+		if n := atoiSafe(digits); n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+// atoiSafe parses a short digit run, saturating rather than overflowing on a nonsense string.
+func atoiSafe(digits string) int {
+	if len(digits) > 3 {
+		digits = digits[:3]
+	}
+	n := 0
+	for _, r := range digits {
+		n = n*10 + int(r-'0')
+	}
+	return n
 }
 
 // SellerTaxProfiles returns commission/GST identity for the given sellers.
@@ -1717,16 +1897,16 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		   delivery_latitude, delivery_longitude, invoice_id, taxable_value_paisa, product_tax_paisa,
 		   platform_fee_paisa, platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, total_charged_paisa,
 		   delivery_zone_id, delivery_distance_km, delivery_surge_paisa, delivery_surge_reason, delivery_billing_basis,
-		   payment_status)
+		   payment_status, estimated_prep_mins)
 		values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9::jsonb, $10::jsonb, $11, $12,
 		        nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21,
-		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'))`,
+		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'), $28)`,
 		o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment, totalPaisa(lines), o.VendorStoreIDs,
 		nullIfEmptyJSON(o.Pickup), nullIfEmptyJSON(o.Pickups), o.DeliveryLatitude, o.DeliveryLongitude,
 		o.InvoiceID, o.TaxableValuePaisa, o.ProductTaxPaisa, o.PlatformFeePaisa, o.PlatformGSTPaisa,
 		o.DeliveryFeePaisa, o.TCSPaisa, o.TDSPaisa, o.TotalChargedPaisa,
 		o.DeliveryZoneID, o.DeliveryDistanceKm, o.DeliverySurgePaisa, o.DeliverySurgeReason,
-		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus); err != nil {
+		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus, o.EstimatedPrepMins); err != nil {
 		return err
 	}
 	for _, li := range lines {

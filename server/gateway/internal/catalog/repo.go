@@ -58,7 +58,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
-       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
+       d.paused_until, d.open_override_until
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id
@@ -88,7 +89,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
-       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
+       d.paused_until, d.open_override_until
  from catalog.products p
  left join inventory.stock s on s.product_id = p.id
  left join directory.stores d on d.id = p.store_id
@@ -166,7 +168,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
                   and v.store_id = p.store_id
                   and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
-       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, '')
+       coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
+       d.paused_until, d.open_override_until
 		from catalog.products p
 		left join inventory.stock s on s.product_id = p.id
 		join directory.stores d on d.id = p.store_id
@@ -683,6 +686,9 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			rushUntil              *time.Time
 			storeLive              bool
 			storeApproval          string
+			// 0213: the shop's pause expiry and its temporary hours override.
+			pausedUntil       *time.Time
+			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(
 			&p.ID, &p.App, &p.Category, &p.Name, &p.SearchTokens,
@@ -694,14 +700,15 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&galleryKeys, &productRx, &variantGroupID, &p.VariantOrder, &openTime, &closeTime, &slotsRaw, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 			&manualClosed, &rushUntil, &storeLive, &storeApproval,
+			&pausedUntil, &openOverrideUntil,
 		); err != nil {
 			return nil, err
 		}
-		// The selling shop's pause (0199) rides on the row so a card greys in place: the app never
-		// re-derives the rule, it renders this flag.
+		// The selling shop's pause (0199) and its hours override (0213) ride on the row so a card
+		// greys in place: the app never re-derives the rule, it renders this flag.
 		p.ManualClosed = manualClosed
 		p.IsOpen = storeLive && storeApproval == "ACTIVE" &&
-			storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, time.Now())
+			storehours.IsOpen(manualClosed, pausedUntil, openOverrideUntil, openTime, closeTime, time.Now())
 		// A media-registry key wins over the legacy image_url once R2 owns the image; a row written
 		// before image_url was persisted still resolves through the key.
 		p.Image = mediaURL(cdnBase, p.Image, imageKey)
@@ -723,7 +730,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		p.HasVariants = hasVariants
 		p.OpenTime = openTime
 		p.CloseTime = closeTime
-		applyAvailability(&p, slotsRaw)
+		applyAvailability(&p, slotsRaw, pausedUntil, openOverrideUntil)
 		p.Gallery = resolveGallery(galleryKeys, cdnBase)
 		p.DistanceKm = distance
 		if len(attrsRaw) > 0 {
@@ -752,12 +759,16 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 }
 
 // applyAvailability decodes an item's JSON selling windows and stamps the read-time flags every
-// customer surface renders (0195). A malformed payload reads as "inherit the store window".
-func applyAvailability(p *contracts.Product, raw []byte) {
+// customer surface renders (0195, 0213). A malformed payload reads as "inherit the store window"; the
+// shop's pause, pause expiry and hours override are passed in so an item with no slots inherits the
+// shop's real answer instead of only its clocks — the `409 item_unavailable` a shopper used to get on
+// an hours-override cart line came from exactly that gap.
+func applyAvailability(p *contracts.Product, raw []byte, pausedUntil, openOverrideUntil *time.Time) {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &p.AvailabilitySlots)
 	}
-	p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(p.OpenTime, p.CloseTime, p.AvailabilitySlots, time.Now())
+	p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(
+		p.ManualClosed, pausedUntil, openOverrideUntil, p.OpenTime, p.CloseTime, p.AvailabilitySlots, time.Now())
 }
 
 // encodeSlots renders selling windows as the JSONB literal the database stores.
@@ -938,7 +949,8 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		         and coalesce(s.available, true)
 		         and (s.expiry_date is null or s.expiry_date >= current_date),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(p.availability_slots, '[]'::jsonb)
+		       coalesce(p.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from catalog.products p
 		  left join inventory.stock s on s.product_id = p.id
 		  left join directory.stores st on st.id = p.store_id
@@ -951,15 +963,19 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 	out := []contracts.ProductVariant{}
 	for rows.Next() {
 		var (
-			v        contracts.ProductVariant
-			mrpPaisa *int64
-			price    int64
-			openTime string
-			closeAt  string
-			slotsRaw []byte
+			v                 contracts.ProductVariant
+			mrpPaisa          *int64
+			price             int64
+			openTime          string
+			closeAt           string
+			slotsRaw          []byte
+			manualClosed      bool
+			pausedUntil       *time.Time
+			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(&v.ID, &v.Label, &price, &mrpPaisa, &v.Unit, &v.Order, &v.Available,
-			&openTime, &closeAt, &slotsRaw); err != nil {
+			&openTime, &closeAt, &slotsRaw,
+			&manualClosed, &pausedUntil, &openOverrideUntil); err != nil {
 			return nil, err
 		}
 		v.Price = price / 100
@@ -967,12 +983,14 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		if v.Label == "" {
 			v.Label = v.Unit
 		}
-		// Per-pack window (0195): the option sheet must grey the same pack the server would refuse.
+		// Per-pack window (0195): the option sheet must grey the same pack the server would refuse,
+		// and the shop's own pause/override (0213) decides the packs that inherit its window.
 		var slots []storehours.TimeSlot
 		if len(slotsRaw) > 0 {
 			_ = json.Unmarshal(slotsRaw, &slots)
 		}
-		v.IsAvailableNow, v.NextAvailableAt = storehours.IsItemAvailable(openTime, closeAt, slots, time.Now())
+		v.IsAvailableNow, v.NextAvailableAt = storehours.IsItemAvailable(
+			manualClosed, pausedUntil, openOverrideUntil, openTime, closeAt, slots, time.Now())
 		out = append(out, v)
 	}
 	return out, rows.Err()

@@ -270,6 +270,10 @@ type Order struct {
 	// already declined this job from being selected again. Internal-only (never in JSON).
 	DispatchAttempts int      `json:"-"`
 	ExcludedRiderIDs []string `json:"-"`
+	// EstimatedPrepMins is the prep time promised on this offer (0213): the kitchen's published
+	// estimate plus any active Food rush buffer. The rider's ETA already carries it, so nobody is
+	// asked to reach a shop before the food can exist.
+	EstimatedPrepMins int `json:"estimatedPrepMins,omitempty"`
 }
 
 // AdminOrder is the district-scoped allocation-board projection. OrderID is the delivery job id

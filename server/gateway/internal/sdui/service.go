@@ -1101,8 +1101,8 @@ func restampAvailability(sections []contracts.HomeSection, now time.Time) {
 				d.IsAvailableNow, d.NextAvailableAt, d.IsOpen = false, "", false
 				continue
 			}
-			d.IsAvailableNow, d.NextAvailableAt = storehours.IsItemAvailable(
-				d.OpenTime, d.CloseTime, d.AvailabilitySlots, now)
+			d.IsAvailableNow, d.NextAvailableAt = restampItem(
+				d.OpenTime, d.CloseTime, d.AvailabilitySlots, d.IsOpen, now)
 		}
 	}
 }
@@ -1115,9 +1115,24 @@ func restampProducts(products []contracts.Product, now time.Time) {
 			p.IsAvailableNow, p.NextAvailableAt, p.IsOpen = false, "", false
 			continue
 		}
-		p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(
-			p.OpenTime, p.CloseTime, p.AvailabilitySlots, now)
+		p.IsAvailableNow, p.NextAvailableAt = restampItem(
+			p.OpenTime, p.CloseTime, p.AvailabilitySlots, p.IsOpen, now)
 	}
+}
+
+// restampItem re-evaluates ONE card's selling window at serve time. The restamp is about the clock,
+// not about re-deciding the shop: `shopOpen` is the verdict the gateway already stamped on the row
+// (live, approved, unpaused, inside the hours or a running hours override — 0213), so an open shop is
+// fed to the item rule as an override that ends in a moment. That keeps an item's own slots as the
+// finer authority without ever re-opening a shop the server has already called closed, and a closed
+// shop still gets its next-window label rather than an empty card.
+func restampItem(open, close string, slots []storehours.TimeSlot, shopOpen bool, now time.Time) (bool, string) {
+	if !shopOpen {
+		_, next := storehours.IsItemAvailable(false, nil, nil, open, close, slots, now)
+		return false, next
+	}
+	overrideUntil := now.Add(time.Second)
+	return storehours.IsItemAvailable(false, nil, &overrideUntil, open, close, slots, now)
 }
 
 // restampCampaigns keeps anon campaign carousels on the same "as of now" footing as the rails.

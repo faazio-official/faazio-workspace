@@ -1,15 +1,20 @@
 "use client";
-// One-line shop status for the Orders tab: is the shop taking orders, its rush window (every
-// sector, not just Food), and the two queues that are not order statuses (return requests, pharmacy
-// prescriptions). Mirrors the standalone /seller/restaurant-status and /seller/rush-hour screens on
+// One-line shop status for the Orders tab: is the shop taking orders, its temporary hours override
+// (every sector) and its Food-only Kitchen Rush window, plus the two queues that are not order statuses
+// (return requests, pharmacy prescriptions). Mirrors the standalone /seller/restaurant-status screen on
 // the page the seller is already on, so pausing for a shift costs no navigation.
+//
+// Three statements, three sheets — never one "rush" word for all of them (0213):
+//   Pause  → why, and an optional auto-resume timer.
+//   Hours  → open early / stay open late, MART · FOOD · PHARMA.
+//   Rush   → extra prep time during a peak, FOOD only, and only while the shop is open.
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronRight, Clock, FileText, RotateCcw, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
 import { shopStatus, shopStatusLabel, NOT_LIVE_PENDING_COPY } from "@/components/sellers/shells";
 import { setStoreAvailability } from "@/lib/api";
-import { useActiveStore } from "@/lib/api/hooks";
+import { useSellerScope } from "@/lib/api/hooks";
 import { usePortalStore } from "@/lib/api/store";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { cn } from "@/lib/utils";
@@ -29,20 +34,42 @@ export const SHOP_CLOSE_REASONS = [
   "Other",
 ];
 
-const RUSH_PRESETS = [30, 60, 90, 120] as const;
+/** Temporary hours override (0213) — every sector. Open early or stay open late. */
+const HOURS_PRESETS = [30, 60, 90, 120] as const;
+/** Kitchen Rush Mode (0213) — Food only: how long the extra prep applies. */
+const RUSH_PRESETS = [30, 45, 60] as const;
+/** Kitchen Rush Mode (0213) — Food only: how much extra prep new orders take. */
+const RUSH_PREP_PRESETS = [10, 15, 20] as const;
+/**
+ * Pause auto-resume (0213): a timed pause lifts itself, so a seller who steps out for 30 minutes does
+ * not leave the shop closed all evening. `0` is "until I turn it back on".
+ */
+const PAUSE_PRESETS = [
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 hour" },
+  { minutes: 120, label: "2 hours" },
+] as const;
 
 function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 }
 
+/** True while an ISO instant is still in the future (an absent instant is never running). */
+function liveUntil(iso?: string): boolean {
+  if (!iso) return false;
+  const at = new Date(iso).getTime();
+  return Number.isFinite(at) && at > Date.now();
+}
+
 /**
- * What a shop-scoped page shows when there is no shop row to describe: the list read is still in
- * the air (a skeleton — never "Not live yet", which was a lie about a shop nobody had read yet), it
+ * What a shop-scoped page shows when there is no shop row to describe: the list read is still in the
+ * air (a skeleton — never "Not live yet", which was a lie about a shop nobody had read yet), it
  * failed (an inline error with a retry, so a transient 5xx is not a dead end), or the account really
  * has no shop (a link to the place that creates or links one).
  *
- * `/seller/restaurant-status` and `/seller/rush-hour` both use it, so the two pages cannot describe
- * the same account differently.
+ * `/seller/restaurant-status`, `/seller/rush-hour` and this strip all use it, so no two surfaces can
+ * describe the same account differently — and a loading or missing store can never render as
+ * "Your shop / Pending Super Admin verification".
  */
 export function ShopScopeState({
   loading,
@@ -85,8 +112,8 @@ export function ShopScopeState({
     <div className="rounded-xl border border-border bg-card p-4 text-xs leading-relaxed text-muted-foreground">
       <p className="text-sm font-semibold text-foreground">No shop linked to this account yet</p>
       <p className="mt-1">
-        A status, a rush window and store hours all belong to a shop, so nothing can be shown until
-        this account owns one.
+        A status, an hours override and a rush window all belong to a shop, so nothing can be shown
+        until this account owns one.
       </p>
       <Link
         href="/seller/stores"
@@ -99,8 +126,10 @@ export function ShopScopeState({
 }
 
 export function ShopStatusStrip() {
-  const { activeStore } = useActiveStore();
-  // The gateway row is the origin; the switch flips on the shared store slice the moment it is
+  // The scope hook, not a bare active store: it is the only read that knows whether the list is
+  // still loading or failed, which is what stops an empty row becoming a false status.
+  const { activeStore, loading, sellerStoresError, reloadStores } = useSellerScope();
+  // The gateway row is the origin; each switch flips on the shared store slice the moment it is
   // tapped, and rolls back to the previous snapshot if the write is refused.
   const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
   const [error, setError] = useState<string | null>(null);
@@ -115,13 +144,20 @@ export function ShopStatusStrip() {
   const open = status === "OPEN";
   const offHours = status === "OFF_HOURS";
   const notLive = status === "NOT_LIVE";
-  const rush = activeStore?.rushUntil ? new Date(activeStore.rushUntil) : null;
-  const rushLive = rush ? rush.getTime() > Date.now() : false;
+  const hoursUntil = activeStore?.openOverrideUntil;
+  const hoursLive = liveUntil(hoursUntil);
+  const rushUntil = activeStore?.rushUntil;
+  const rushLive = liveUntil(rushUntil);
+  const rushPrep = activeStore?.rushPrepBufferMins ?? 0;
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [reason, setReason] = useState(reasons[0]!);
+  const [pauseMinutes, setPauseMinutes] = useState<number>(0);
+  const [hoursOpen, setHoursOpen] = useState(false);
+  const [hoursMinutes, setHoursMinutes] = useState<number>(60);
   const [rushOpen, setRushOpen] = useState(false);
-  const [minutes, setMinutes] = useState<number>(60);
+  const [rushMinutes, setRushMinutes] = useState<number>(45);
+  const [rushPrepMins, setRushPrepMins] = useState<number>(15);
 
   useEffect(() => {
     setReason((cur) => (reasons.includes(cur) ? cur : reasons[0]!));
@@ -135,8 +171,19 @@ export function ShopStatusStrip() {
     onSuccess: (written) => patchSellerStore(written.storeId, written),
   });
 
-  /** Flip the switch now, write behind it, and put it back with an inline error if refused. */
-  async function setStatus(wantOpen: boolean, why?: string) {
+  /**
+   * Write one statement, keeping the other two exactly as they stand. Every request names all three
+   * fields (`-1` = keep) so a pause can never clear a running hours override, and an hours override
+   * can never unpause a shop the seller closed on purpose.
+   */
+  async function write(next: {
+    manualClosed: boolean;
+    reason?: string;
+    pauseMinutes?: number;
+    overrideMinutes?: number;
+    rushMinutes?: number;
+    rushPrepBufferMins?: number;
+  }) {
     if (!storeId || !activeStore) return;
     // A second tap while the first write is still in the air is dropped by the single-flight
     // wrapper (it answers `undefined` without calling the gateway). That is not a refusal, so the
@@ -148,31 +195,50 @@ export function ShopStatusStrip() {
       isOpen: activeStore.isOpen,
     };
     setError(null);
-    patchSellerStore(
-      storeId,
-      wantOpen
-        ? { manualClosed: false, manualCloseReason: "" }
-        : { manualClosed: true, manualCloseReason: why ?? "Closed by seller" },
-    );
-    const result = await save.run(
-      storeId,
-      wantOpen
-        ? { manualClosed: false, reason: "" }
-        : { manualClosed: true, reason: why ?? "Closed by seller" },
-    );
+    if (next.manualClosed !== activeStore.manualClosed) {
+      patchSellerStore(
+        storeId,
+        next.manualClosed
+          ? { manualClosed: true, manualCloseReason: next.reason ?? "Closed by seller" }
+          : { manualClosed: false, manualCloseReason: "" },
+      );
+    }
+    const result = await save.run(storeId, {
+      overrideMinutes: -1,
+      rushMinutes: -1,
+      ...next,
+    });
     if (result === undefined) {
-      // Refused (scope, network, a 5xx, a timeout): restore what the gateway last told us and say
-      // so on the strip itself, so the switch never looks like it silently reverted.
+      // Refused (scope, network, a 5xx, a timeout): restore what the gateway last told us and say so
+      // on the strip itself, so a switch never looks like it silently reverted.
       patchSellerStore(storeId, before);
       setError(
-        wantOpen
-          ? "Could not open the shop. It is still closed — check your connection and try again."
-          : "Could not close the shop. It is still taking orders — check your connection and try again.",
+        next.manualClosed
+          ? "Could not close the shop. It is still taking orders — check your connection and try again."
+          : "Could not save the shop status. Check your connection and try again.",
       );
     }
   }
 
+  /** Flip the pause switch. Turning OFF opens the question; turning ON writes immediately. */
+  async function setAccepting(wantOpen: boolean) {
+    if (!storeId) return;
+    if (!wantOpen) {
+      setPauseMinutes(0);
+      setCloseOpen(true);
+      return;
+    }
+    // Opening is a pause write only: a running hours override or rush window is left alone.
+    await write({ manualClosed: false, reason: "", pauseMinutes: 0 });
+  }
+
   const statusLabel = shopStatusLabel(activeStore);
+
+  if (!activeStore) {
+    return (
+      <ShopScopeState loading={loading} error={sellerStoresError} onRetry={reloadStores} />
+    );
+  }
 
   return (
     <>
@@ -184,18 +250,7 @@ export function ShopStatusStrip() {
             // A shop waiting on the Super Admin verdict cannot be opened from here at all: the
             // switch stays visible but locked, so a tap never promises orders checkout refuses.
             disabled={!storeId || save.pending || notLive}
-            onChange={(v) => {
-              if (!storeId) return;
-              if (!v) {
-                setCloseOpen(true);
-                return;
-              }
-              // Turning it on outside the scheduled hours cannot open the shop — the gateway keeps
-              // the window authoritative — so the rush window is offered instead of a write that
-              // changes nothing. Same prompt on /seller/restaurant-status.
-              if (offHours) setRushOpen(true);
-              else void setStatus(true);
-            }}
+            onChange={(v) => void setAccepting(v)}
           />
           <span
             className={cn("text-[11px] font-semibold", open ? "text-success" : "text-brand")}
@@ -204,34 +259,41 @@ export function ShopStatusStrip() {
           </span>
         </div>
 
-        {notLive || offHours ? (
-          <Link
-            href="/seller/stores"
-            className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
-          >
-            <Clock className="h-3 w-3" />
-            Hours
-          </Link>
-        ) : null}
-
-        {/* Rush mode is not a Food-only idea: a Mart or Pharma shop also opens early or stays open
-            late with it, so the preset window is offered on every sector's strip. */}
+        {/* Temporary hours override — every sector. MART and PHARMA open early or stay open late
+            exactly like FOOD; this is the control 0199 wrongly called "rush". */}
         <button
           type="button"
           disabled={!storeId || notLive || save.pending}
-          onClick={() => setRushOpen(true)}
+          onClick={() => setHoursOpen(true)}
           className={cn(
             "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold disabled:opacity-40",
-            rushLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
+            hoursLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
           )}
         >
-          <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
-          {rushLive && rush
-            ? `Rush till ${clock(rush.toISOString())}`
+          <Clock className="h-3 w-3" />
+          {hoursLive && hoursUntil
+            ? `Open till ${clock(hoursUntil)}`
             : offHours
-              ? "Open early"
-              : "Rush"}
+              ? "Open outside hours"
+              : "Hours"}
         </button>
+
+        {/* Kitchen Rush Mode — Food only, and only while the shop is open: it adds prep time to
+            orders it will actually receive. */}
+        {isFood && open ? (
+          <button
+            type="button"
+            disabled={!storeId || save.pending}
+            onClick={() => setRushOpen(true)}
+            className={cn(
+              "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold disabled:opacity-40",
+              rushLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
+            )}
+          >
+            <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
+            {rushLive ? `Rush · +${rushPrep}m` : "Rush · +Prep"}
+          </button>
+        ) : null}
 
         <Link
           href="/seller/returns"
@@ -282,8 +344,7 @@ export function ShopStatusStrip() {
             <button
               disabled={save.pending || !storeId}
               onClick={() => {
-                if (!storeId) return;
-                void setStatus(false, reason);
+                void write({ manualClosed: true, reason, pauseMinutes });
                 setCloseOpen(false);
               }}
               className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
@@ -296,23 +357,118 @@ export function ShopStatusStrip() {
         {reasons.map((r) => (
           <RadioRow key={r} label={r} checked={reason === r} onClick={() => setReason(r)} />
         ))}
+        {/* The auto-resume timer (0213): a pause can lift itself, so a 30-minute break does not
+            close the shop for the rest of the day. */}
+        <p className="px-1 pb-1 pt-3 text-xs font-semibold text-muted-foreground">
+          Reopen automatically
+        </p>
+        <div className="grid grid-cols-3 gap-2">
+          {PAUSE_PRESETS.map((p) => (
+            <button
+              key={p.minutes}
+              onClick={() => setPauseMinutes(p.minutes)}
+              className={cn(
+                "min-h-11 rounded-xl border text-sm font-semibold",
+                pauseMinutes === p.minutes
+                  ? "border-foreground bg-foreground text-background"
+                  : "border-border bg-card",
+              )}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <button
+          onClick={() => setPauseMinutes(0)}
+          className={cn(
+            "mt-2 min-h-11 w-full rounded-xl border text-sm font-semibold",
+            pauseMinutes === 0
+              ? "border-foreground bg-foreground text-background"
+              : "border-border bg-card",
+          )}
+        >
+          Until I turn it back on
+        </button>
+      </Sheet>
+
+      <Sheet
+        open={hoursOpen}
+        onClose={() => setHoursOpen(false)}
+        title="Hours"
+        footer={
+          <div className="flex gap-2">
+            {hoursLive ? (
+              <button
+                disabled={!storeId || save.pending}
+                onClick={() => {
+                  // Clearing the override is its own write: the pause flag is echoed back as it
+                  // stands, so ending an override never reopens a shop the seller paused.
+                  void write({
+                    manualClosed: activeStore.manualClosed === true,
+                    overrideMinutes: 0,
+                  });
+                  setHoursOpen(false);
+                }}
+                className="min-h-11 flex-1 rounded-xl border border-border bg-card px-4 text-sm font-semibold disabled:opacity-40"
+              >
+                End now
+              </button>
+            ) : null}
+            <button
+              disabled={!storeId || save.pending}
+              onClick={() => {
+                void write({
+                  manualClosed: activeStore.manualClosed === true,
+                  overrideMinutes: hoursMinutes,
+                });
+                setHoursOpen(false);
+              }}
+              className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
+            >
+              {save.pending
+                ? "Saving…"
+                : hoursLive
+                  ? `Extend by ${hoursMinutes} min`
+                  : `Open for ${hoursMinutes} min`}
+            </button>
+          </div>
+        }
+      >
+        <p className="pb-2 text-xs text-muted-foreground">
+          {hoursLive && hoursUntil
+            ? `You are open until ${clock(hoursUntil)}, outside your scheduled hours (${activeStore.openTime} – ${activeStore.closeTime}).`
+            : `Take orders outside your normal hours (${activeStore.openTime} – ${activeStore.closeTime}). Your scheduled hours are unchanged.`}
+        </p>
+        <div className="grid grid-cols-4 gap-2">
+          {HOURS_PRESETS.map((m) => (
+            <button
+              key={m}
+              onClick={() => setHoursMinutes(m)}
+              className={cn(
+                "min-h-11 rounded-xl border text-sm font-semibold tabular-nums",
+                hoursMinutes === m ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+              )}
+            >
+              {m < 60 ? `${m}m` : `${m / 60}h`}
+            </button>
+          ))}
+        </div>
       </Sheet>
 
       <Sheet
         open={rushOpen}
         onClose={() => setRushOpen(false)}
-        title="Open early / take orders now"
+        title="Kitchen Rush"
         footer={
           <div className="flex gap-2">
             {rushLive ? (
               <button
                 disabled={!storeId || save.pending}
                 onClick={() => {
-                  if (!storeId) return;
-                  // Ending a rush must not unpause a shop the seller closed on purpose: the manual
-                  // flag is echoed back as it stands, only the rush window is cleared.
-                  void save.run(storeId, {
-                    manualClosed: activeStore?.manualClosed === true,
+                  // Ending a rush clears the window AND the buffer in one write, and leaves the
+                  // pause flag exactly as it stands.
+                  void write({
+                    manualClosed: activeStore.manualClosed === true,
                     rushMinutes: 0,
                   });
                   setRushOpen(false);
@@ -325,33 +481,52 @@ export function ShopStatusStrip() {
             <button
               disabled={!storeId || save.pending}
               onClick={() => {
-                if (!storeId) return;
-                void save.run(storeId, { manualClosed: false, rushMinutes: minutes });
+                void write({
+                  manualClosed: activeStore.manualClosed === true,
+                  rushMinutes,
+                  rushPrepBufferMins: rushPrepMins,
+                });
                 setRushOpen(false);
               }}
               className="min-h-11 flex-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
             >
-              {save.pending ? "Starting…" : rushLive ? `Extend by ${minutes} min` : `Start ${minutes} min`}
+              {save.pending ? "Saving…" : rushLive ? `Extend by ${rushMinutes} min` : `Start ${rushMinutes} min`}
             </button>
           </div>
         }
       >
         <p className="pb-2 text-xs text-muted-foreground">
-          {rushLive && rush
-            ? `Rush mode is on until ${clock(rush.toISOString())} — you take orders outside your hours.`
-            : "Take orders outside your normal hours while you can handle the extra load."}
+          Add prep time to the orders coming in during a surge. New orders from customers are told
+          about it, and it ends by itself at closing time — your shop never opens earlier or stays
+          open later because of it.
         </p>
-        <div className="grid grid-cols-4 gap-2">
+        <p className="px-1 pb-1 text-xs font-semibold text-muted-foreground">Extra prep time</p>
+        <div className="grid grid-cols-3 gap-2">
+          {RUSH_PREP_PRESETS.map((m) => (
+            <button
+              key={m}
+              onClick={() => setRushPrepMins(m)}
+              className={cn(
+                "min-h-11 rounded-xl border text-sm font-semibold tabular-nums",
+                rushPrepMins === m ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+              )}
+            >
+              +{m} min
+            </button>
+          ))}
+        </div>
+        <p className="px-1 pb-1 pt-3 text-xs font-semibold text-muted-foreground">For how long</p>
+        <div className="grid grid-cols-3 gap-2">
           {RUSH_PRESETS.map((m) => (
             <button
               key={m}
-              onClick={() => setMinutes(m)}
+              onClick={() => setRushMinutes(m)}
               className={cn(
                 "min-h-11 rounded-xl border text-sm font-semibold tabular-nums",
-                minutes === m ? "border-foreground bg-foreground text-background" : "border-border bg-card",
+                rushMinutes === m ? "border-foreground bg-foreground text-background" : "border-border bg-card",
               )}
             >
-              {m < 60 ? `${m}m` : `${m / 60}h`}
+              {m}m
             </button>
           ))}
         </div>

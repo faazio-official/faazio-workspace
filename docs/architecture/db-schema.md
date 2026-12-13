@@ -4177,3 +4177,31 @@ Backfill: an account with a live login becomes `PROVISIONED`; an `ACTIVE` accoun
 becomes `SKIPPED` with `No login provisioned on activation` (it can no longer be provisioned by an
 approval, so it is exactly the stranded case). Partial index `sellers_login_state_idx` on
 `(status, login_state)` covers the three waiting states.
+
+
+
+### 0213 — hours override, pause expiry, Food-only kitchen rush
+
+`0199` overloaded `directory.stores.rush_until` with two unrelated meanings (an hours override for every
+sector, and a Food kitchen prep buffer), which is why a Mart shop's "rush" read as a Food rush window.
+`0213_hours_override_and_food_rush.sql` separates them:
+
+| Table.column | Type | Notes |
+|---|---|---|
+| `directory.stores.open_override_until` | `timestamptz NULL` | Temporary hours override for MART · FOOD · PHARMA: orderable until this instant, even outside `open_time`–`close_time`. |
+| `directory.stores.paused_until` | `timestamptz NULL` | When a manual pause lifts itself. `NULL` on a running pause = until the seller reopens. |
+| `directory.stores.rush_prep_buffer_mins` | `smallint NOT NULL DEFAULT 0` | Kitchen Rush Mode extra prep minutes, `CHECK (0..60)`. |
+| `checkout.orders.estimated_prep_mins` | `smallint NOT NULL DEFAULT 0` | Prep promise locked at placement, `CHECK (0..180)`. |
+
+Constraints and backfill:
+
+- `stores_rush_food_only` — `CHECK (app = 'FOOD' OR (rush_until IS NULL AND rush_prep_buffer_mins = 0))`,
+  so a non-Food row can never enter Kitchen Rush Mode in Postgres, not only in the gateway.
+- A pre-0213 `rush_until` on a non-Food row was an hours override: backfilled into
+  `open_override_until` and cleared from `rush_until` in the same migration.
+
+`public.is_item_available_ist(store_open, store_close, slots, ts, manual_closed, paused_until,
+open_override_until)` is **replaced in place** (one `pg_proc` row, the three new arguments defaulting),
+so every 3- and 4-argument caller keeps working and `cmd/dbcheck` still asserts exactly one function.
+The order of the rule is pause → hours override → store window → item slots, matching
+`internal/platform/storehours.IsOpen` / `IsItemAvailable` argument for argument.

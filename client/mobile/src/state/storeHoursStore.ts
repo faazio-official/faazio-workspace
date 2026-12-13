@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { isStoreOpenNow, type StoreHours } from '@/utils/storeHours';
+import { isStoreOpenNow, rushPrepNote, type StoreHours } from '@/utils/storeHours';
 
 /**
  * Store open windows for the customer cards (0155).
@@ -35,15 +35,23 @@ export const STORE_HOURS_TICK_MS = 60_000;
 function windows(list: StoreHoursEntry[]): Record<string, StoreHours> {
   const next: Record<string, StoreHours> = {};
   for (const entry of list) {
-    // The pause flags (0199) are the whole point of the entry now: a shop can be registered with
-    // its seller's pause and no clocks at all, and it must still read closed.
-    if (!entry.manualClosed && entry.isOpen === undefined && (!entry.openTime || !entry.closeTime)) {
+    // The pause and hours-override flags (0199/0213) are the whole point of the entry now: a shop
+    // can be registered with its seller's pause and no clocks at all, and it must still read closed.
+    if (
+      !entry.manualClosed &&
+      entry.isOpen === undefined &&
+      !entry.openOverrideUntil &&
+      (!entry.openTime || !entry.closeTime)
+    ) {
       continue;
     }
     next[entry.id] = {
       ...(entry.openTime ? { openTime: entry.openTime } : {}),
       ...(entry.closeTime ? { closeTime: entry.closeTime } : {}),
       ...(entry.manualClosed !== undefined ? { manualClosed: entry.manualClosed } : {}),
+      ...(entry.pausedUntil ? { pausedUntil: entry.pausedUntil } : {}),
+      ...(entry.openOverrideUntil ? { openOverrideUntil: entry.openOverrideUntil } : {}),
+      ...(entry.rushPrepBufferMins ? { rushPrepBufferMins: entry.rushPrepBufferMins } : {}),
       ...(entry.isOpen !== undefined ? { isOpen: entry.isOpen } : {}),
     };
   }
@@ -108,8 +116,12 @@ interface ProductHoursRow {
   storeId?: string;
   openTime?: string;
   closeTime?: string;
-  /** The selling shop's manual pause (0199) and the server's resolved orderable flag. */
+  /** The selling shop's manual pause (0199, with its 0213 expiry) and the server's orderable flag. */
   manualClosed?: boolean;
+  pausedUntil?: string;
+  /** 0213: the shop's temporary hours override and its Food-only Kitchen Rush prep buffer. */
+  openOverrideUntil?: string;
+  rushPrepBufferMins?: number;
   isOpen?: boolean;
 }
 
@@ -123,13 +135,19 @@ export function registerProductHours(list: ReadonlyArray<ProductHoursRow> | unde
   const entries: StoreHoursEntry[] = [];
   for (const row of list) {
     if (!row.storeId) continue;
-    const hasFlags = row.manualClosed !== undefined || row.isOpen !== undefined;
+    const hasFlags =
+      row.manualClosed !== undefined ||
+      row.isOpen !== undefined ||
+      row.openOverrideUntil !== undefined;
     if (!hasFlags && (!row.openTime || !row.closeTime)) continue;
     entries.push({
       id: row.storeId,
       ...(row.openTime ? { openTime: row.openTime } : {}),
       ...(row.closeTime ? { closeTime: row.closeTime } : {}),
       ...(row.manualClosed !== undefined ? { manualClosed: row.manualClosed } : {}),
+      ...(row.pausedUntil ? { pausedUntil: row.pausedUntil } : {}),
+      ...(row.openOverrideUntil ? { openOverrideUntil: row.openOverrideUntil } : {}),
+      ...(row.rushPrepBufferMins ? { rushPrepBufferMins: row.rushPrepBufferMins } : {}),
       ...(row.isOpen !== undefined ? { isOpen: row.isOpen } : {}),
     });
   }
@@ -160,6 +178,9 @@ export function registerHoursFromPayload(payload: unknown, depth = 0): void {
           openTime?: string;
           closeTime?: string;
           manualClosed?: boolean;
+          pausedUntil?: string;
+          openOverrideUntil?: string;
+          rushPrepBufferMins?: number;
           isOpen?: boolean;
         };
         // A venue row is keyed by `id`; a product row is skipped here (it registered its store
@@ -170,6 +191,9 @@ export function registerHoursFromPayload(payload: unknown, depth = 0): void {
           ...(v.openTime ? { openTime: v.openTime } : {}),
           ...(v.closeTime ? { closeTime: v.closeTime } : {}),
           ...(v.manualClosed !== undefined ? { manualClosed: v.manualClosed } : {}),
+          ...(v.pausedUntil ? { pausedUntil: v.pausedUntil } : {}),
+          ...(v.openOverrideUntil ? { openOverrideUntil: v.openOverrideUntil } : {}),
+          ...(v.rushPrepBufferMins ? { rushPrepBufferMins: v.rushPrepBufferMins } : {}),
           ...(v.isOpen !== undefined ? { isOpen: v.isOpen } : {}),
         });
       }
@@ -214,4 +238,15 @@ export function useStoreClosed(storeId?: string): boolean {
 /** The registered window for a shop, for the "Closed" note under a card. */
 export function useStoreHours(storeId?: string): StoreHours | undefined {
   return useStoreHoursStore((state) => (storeId ? state.entries[storeId] : undefined));
+}
+
+/**
+ * The "High demand · +15m prep" note for a Food shop, or '' when its kitchen is not rushing (0213).
+ * Read through `rushPrepNote` so the badge and the greyed state can never disagree.
+ */
+export function useRushPrepNote(storeId?: string): string {
+  return useStoreHoursStore((state) => {
+    const entry = storeId ? state.entries[storeId] : undefined;
+    return entry ? rushPrepNote(entry) : '';
+  });
 }

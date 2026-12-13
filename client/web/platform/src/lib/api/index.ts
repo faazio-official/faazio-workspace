@@ -2411,6 +2411,9 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
       storeId?: string;
       showSellerName?: boolean;
       showAddress?: boolean;
+      /** The first shop's own verdict + listing switch (0201/0213), joined for the row's badges. */
+      storeApprovalStatus?: string;
+      storeIsLive?: boolean;
       /** The portal-login provisioning verdict (0209), so a row can say "no login yet". */
       loginState?: SellerRecord["loginState"];
       loginBlockReason?: string;
@@ -2420,6 +2423,10 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
     ...s,
     status: s.status as SellerStatus,
     contactPhone: s.contactPhone ?? "",
+    ...(s.storeApprovalStatus
+      ? { storeApprovalStatus: s.storeApprovalStatus as SellerStatus }
+      : {}),
+    ...(typeof s.storeIsLive === "boolean" ? { storeIsLive: s.storeIsLive } : {}),
   }));
 }
 
@@ -3132,8 +3139,22 @@ export interface SellerStoreSummary {
   /** Manual open/close switch (0199) — the seller's authority over the scheduled window. */
   manualClosed: boolean;
   manualCloseReason?: string;
-  /** Rush window end (0199); a future instant keeps the shop orderable outside its hours. */
+  /**
+   * 0213: when a manual pause lifts itself. Absent on an indefinite pause, so the sheet can offer
+   * "until I turn it back on" and still say "back at 4:10 PM" for a timed one.
+   */
+  pausedUntil?: string;
+  /**
+   * 0213 temporary hours override (MART / FOOD / PHARMA): a future instant keeps the shop
+   * orderable outside `openTime`–`closeTime`. It is NOT Kitchen Rush Mode.
+   */
+  openOverrideUntil?: string;
+  /**
+   * 0213 Kitchen Rush Mode (FOOD only): the window during which new orders take the extra
+   * `rushPrepBufferMins`, already clamped server-side to the shop's next close.
+   */
   rushUntil?: string;
+  rushPrepBufferMins?: number;
 }
 
 /**
@@ -3181,7 +3202,10 @@ interface RawSellerStore {
   isOpen?: boolean;
   manualClosed?: boolean;
   manualCloseReason?: string;
+  pausedUntil?: string;
+  openOverrideUntil?: string;
   rushUntil?: string;
+  rushPrepBufferMins?: number;
   // 0212: the shop's cash-on-delivery switch.
   acceptsCod?: boolean;
   accepts_cod?: boolean;
@@ -3193,7 +3217,10 @@ interface RawSellerStore {
   close_time?: string;
   manual_closed?: boolean;
   manual_close_reason?: string;
+  paused_until?: string;
+  open_override_until?: string;
   rush_until?: string;
+  rush_prep_buffer_mins?: number;
 }
 
 /** A string field, camelCase first: the snake_case twin only when the camelCase one is absent. */
@@ -3215,8 +3242,13 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
   const manualClosed = rowFlag(raw.manualClosed, raw.manual_closed);
   const manualCloseReason = rowText(raw.manualCloseReason, raw.manual_close_reason);
   const rushUntil = rowText(raw.rushUntil, raw.rush_until);
+  const pausedUntil = rowText(raw.pausedUntil, raw.paused_until);
+  const openOverrideUntil = rowText(raw.openOverrideUntil, raw.open_override_until);
   const openTime = rowText(raw.openTime, raw.open_time);
   const closeTime = rowText(raw.closeTime, raw.close_time);
+  // The gateway sends the clamp already applied; a rush buffer without a live window is never
+  // rendered, so the console cannot advertise "+15 min" on a kitchen that is not rushing.
+  const rushBuffer = raw.rushPrepBufferMins ?? raw.rush_prep_buffer_mins ?? 0;
   return {
     storeId: raw.id ?? "",
     name: raw.name ?? "",
@@ -3259,7 +3291,10 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
     // 0212: absent on an older gateway build means "cash on delivery is accepted" (the DB default).
     acceptsCod: (raw.acceptsCod ?? raw.accepts_cod) !== false,
     ...(manualCloseReason ? { manualCloseReason } : {}),
+    ...(pausedUntil ? { pausedUntil } : {}),
+    ...(openOverrideUntil ? { openOverrideUntil } : {}),
     ...(rushUntil ? { rushUntil } : {}),
+    ...(rushUntil && rushBuffer > 0 ? { rushPrepBufferMins: rushBuffer } : {}),
   };
 }
 
@@ -3277,23 +3312,44 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
 }
 
 /**
- * Seller open/close + rush hour (0199). Awaitable: the UI flips only after the gateway has written
- * the row, and checkout/directory read the same columns. rushMinutes: 0 clears the rush window, a
- * positive number starts it, and omitting it leaves the window untouched.
+ * The seller availability write (0199/0213). Three separate statements travel in one body because
+ * they belong to one shop, but each has its own field so none can be mistaken for another:
+ *
+ * - `manualClosed` + `reason` + `pauseMinutes` — the pause, and when it lifts itself (0 = until the
+ *   seller turns it back on). Opening never clears a running hours override.
+ * - `overrideMinutes` — the temporary hours override of MART / FOOD / PHARMA: -1 keeps it, 0 clears
+ *   it, 1..240 opens outside the scheduled hours without touching the pause.
+ * - `rushMinutes` + `rushPrepBufferMins` — FOOD-only Kitchen Rush Mode: -1 keeps it, 0 clears the
+ *   window and the buffer, 15..120 starts or extends it with a 5..30 minute prep buffer.
+ *
+ * Every field is optional except `manualClosed`, so an older caller stays valid: the gateway keeps
+ * what it was not told to change. Awaitable — the UI flips only after the row is written.
  *
  * The written row is mapped by the SAME `mapSellerStoreRow` as `fetchSellerStores`, so a caller can
  * hand this object straight to `patchSellerStore` and know it means what the next read will mean.
  */
 export async function setStoreAvailability(
   storeId: string,
-  input: { manualClosed: boolean; reason?: string; rushMinutes?: number },
+  input: {
+    manualClosed: boolean;
+    reason?: string;
+    pauseMinutes?: number;
+    overrideMinutes?: number;
+    rushMinutes?: number;
+    rushPrepBufferMins?: number;
+  },
 ): Promise<SellerStoreSummary> {
   const row = await remote.put<RawSellerStore>(
     `/seller/stores/${encodeURIComponent(storeId)}/availability`,
     {
       manualClosed: input.manualClosed,
       reason: input.reason ?? "",
+      ...(input.pauseMinutes !== undefined ? { pauseMinutes: input.pauseMinutes } : {}),
+      ...(input.overrideMinutes !== undefined ? { overrideMinutes: input.overrideMinutes } : {}),
       ...(input.rushMinutes !== undefined ? { rushMinutes: input.rushMinutes } : {}),
+      ...(input.rushPrepBufferMins !== undefined
+        ? { rushPrepBufferMins: input.rushPrepBufferMins }
+        : {}),
     },
   );
   return mapSellerStoreRow(row);

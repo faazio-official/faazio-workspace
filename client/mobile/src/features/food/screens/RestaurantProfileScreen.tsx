@@ -21,6 +21,7 @@ import {
   UtensilsCrossed,
   ChevronRight,
   NotebookText,
+  Zap,
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
 import { FLOATING_NAV, SPACE } from '@/theme/spacing';
@@ -29,7 +30,7 @@ import { SEARCH_FIELD } from '@/theme/tokens';
 import AppText from '@/components/AppText';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
-import { useStoreClosed } from '@/state/storeHoursStore';
+import { useStoreClosed, useRushPrepNote } from '@/state/storeHoursStore';
 import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { VendorReviewsSection } from '@/components/shared';
 import FssaiMark from '@/components/shared/FssaiMark';
@@ -64,6 +65,9 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   const language = useLanguageStore((s) => s.language);
   // Active hours (0155): a kitchen outside its window greys every dish row and hides Add.
   const storeClosed = useStoreClosed(restaurant.id);
+  // Kitchen Rush Mode (0213): the kitchen is taking on extra prep time right now, so the header
+  // says "High demand · +15m prep" instead of silently promising the usual estimate.
+  const rushNote = useRushPrepNote(restaurant.id);
   // Keep this kitchen's pause state live while the page is open (focus + foreground + 20s): a
   // seller who stops mid-browse greys every dish row here without a reload.
   useStoreStatus([restaurant.id]);
@@ -339,6 +343,18 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
                     : 'No reviews yet'}
               </AppText>
             </View>
+            {/* Kitchen Rush Mode (0213): the kitchen is adding prep time to new orders right now,
+                so the header says so instead of promising the usual estimate. It is read from the
+                server's own buffer, never invented by the app. */}
+            {rushNote ? (
+              <View style={styles.highlightItem}>
+                <View style={styles.iconCircle}>
+                  <Zap color={foodTheme.primary} fill={foodTheme.primary} size={ms(16)} />
+                </View>
+                <AppText style={styles.highlightTitle}>{rushNote}</AppText>
+                <AppText style={styles.highlightSub}>Kitchen is busy right now</AppText>
+              </View>
+            ) : null}
           </View>
 
           {bestCoupon ? (

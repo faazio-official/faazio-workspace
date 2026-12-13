@@ -1043,6 +1043,14 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 	}
 	totalMeters := dropMeters + approachMeters
 	etaSeconds := dropSeconds + approachSeconds
+	// Kitchen Rush Mode (0213): while a Food shop is in a rush, new orders need its prep buffer on
+	// top of the kitchen's estimate, so the offer's ETA is pushed out by the same minutes checkout
+	// locked on the order. A rider is never asked to reach a shop before the food can exist, and the
+	// number travels on the offer so the sheet can say why it is longer than usual.
+	prepMins := h.repo.RushPrepBufferMins(ctx, req.StoreID)
+	if prepMins > 0 {
+		etaSeconds += int64(prepMins) * 60
+	}
 	expires := time.Now().Add(45 * time.Second)
 	district, _ := h.repo.StoreDistrict(ctx, req.StoreID)
 	order := Order{
@@ -1050,7 +1058,7 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 		RiderID: best.Rider.RiderID, Status: OrderAssigned,
 		TotalDistanceMeters: totalMeters, EstimatedDurationSecs: etaSeconds,
 		PayoutAmountPaisa: req.PayoutAmountPaisa, RequireOTP: req.RequireOTP,
-		DistrictCode: district,
+		DistrictCode: district, EstimatedPrepMins: prepMins,
 	}
 	pickup := Stop{StopID: pickupID, Sequence: 1, StopType: "PICKUP", Label: req.StoreLabel, Address: req.StoreAddress,
 		Latitude: req.StoreLatitude, Longitude: req.StoreLongitude}

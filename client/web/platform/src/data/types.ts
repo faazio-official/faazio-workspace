@@ -125,6 +125,13 @@ export interface SellerRecord {
   vendorSubCategoryName?: string | undefined;
   /** The account's (single) shop id + customer-visibility flags (0169), for the superadmin toggle. */
   storeId?: string | undefined;
+  /**
+   * The account's first shop's own verdict and listing switch (0201/0213). An account can be ACTIVE
+   * while the shop it registered still waits as PENDING_REVIEW, and the Super Admin list has to say
+   * so: without these two the roster read "ACTIVE" while the seller console read "Not live yet".
+   */
+  storeApprovalStatus?: SellerStatus | undefined;
+  storeIsLive?: boolean | undefined;
   /** Live orders still holding a PENDING_DELETION purge back (0193). Set on list reads only. */
   activeOrderCount?: number | undefined;
   showSellerName?: boolean | undefined;

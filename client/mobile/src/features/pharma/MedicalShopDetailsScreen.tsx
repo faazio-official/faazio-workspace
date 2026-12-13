@@ -35,6 +35,7 @@ import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
 import { scopeCount, type CartScope } from '@/utils/cartScope';
 import { getStoreOpenStatus } from '@/utils/storeHours';
+import { useStoreClosed } from '@/state/storeHoursStore';
 import { formatRating } from '@/components/shared/format';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MedicalShopDetails'>;
@@ -46,7 +47,13 @@ const PHARMA_INK = neutral.ink;
 const StoreInfo = memo(function StoreInfo({ store }: { store: StoreProfile }) {
   const language = useLanguageStore((s) => s.language);
   const storeName = localizedName(store, language);
+  // The server's own answer first (0213): a pause, its auto-resume and a temporary hours override
+  // all travel on the store row, so the pill cannot say "closed" for a pharmacy the gateway opened
+  // early, nor "open" for one its seller just paused. The free-text hours stay the fallback for a
+  // row that carries no structured window.
+  const gatewayClosed = useStoreClosed(store.id);
   const [openStatus, setOpenStatus] = useState(() => getStoreOpenStatus(store.hours));
+  const closed = gatewayClosed || openStatus === 'closed';
 
   // Re-evaluate once a minute so the pill crosses the open/close boundary without a remount.
   useEffect(() => {
@@ -117,27 +124,27 @@ const StoreInfo = memo(function StoreInfo({ store }: { store: StoreProfile }) {
             <Clock size={ms(15)} color={PHARMA_TEAL} strokeWidth={1.75} />
             <View style={styles.hoursBody}>
               <AppText style={styles.contactText}>Hours: {store.hours}</AppText>
-              {openStatus !== 'unknown' ? (
+              {closed || openStatus !== 'unknown' ? (
                 <View
                   style={[
                     styles.openPill,
-                    openStatus === 'open' ? styles.openPillOpen : styles.openPillClosed,
+                    !closed ? styles.openPillOpen : styles.openPillClosed,
                   ]}
-                  accessibilityLabel={openStatus === 'open' ? 'Open now' : 'Closed now'}
+                  accessibilityLabel={!closed ? 'Open now' : 'Closed now'}
                 >
                   <View
                     style={[
                       styles.openDot,
-                      openStatus === 'open' ? styles.openDotOpen : styles.openDotClosed,
+                      !closed ? styles.openDotOpen : styles.openDotClosed,
                     ]}
                   />
                   <AppText
                     style={[
                       styles.openPillText,
-                      openStatus === 'open' ? styles.openTextOpen : styles.openTextClosed,
+                      !closed ? styles.openTextOpen : styles.openTextClosed,
                     ]}
                   >
-                    {openStatus === 'open' ? 'Open now' : 'Closed now'}
+                    {!closed ? 'Open now' : 'Closed now'}
                   </AppText>
                 </View>
               ) : null}

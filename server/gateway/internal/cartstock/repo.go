@@ -303,26 +303,30 @@ var ErrStorePaused = errors.New("cartstock: store is not taking orders")
 
 // assertStoreOrderable refuses a new line on a paused, unlisted or unapproved shop, so a cart never
 // grows against a kitchen that has stopped taking orders. The lookup resolves a catalog product's
-// store, or a menu dish's venue, and an unknown id is left to the stock/seller checks.
+// store, or a menu dish's venue, and an unknown id is left to the stock/seller checks. The rule is the
+// shared `storehours.IsOpen`, fed with the shop's pause expiry and its temporary hours override
+// (0213) — the columns that made an hours-override cart line fail at checkout with
+// `409 store_closed` while the card read "open".
 func assertStoreOrderable(ctx context.Context, q contracts.Querier, productID string) error {
 	var (
-		manualClosed bool
-		live         bool
-		approval     string
-		openTime     string
-		closeTime    string
-		rushUntil    *time.Time
+		manualClosed      bool
+		live              bool
+		approval          string
+		openTime          string
+		closeTime         string
+		pausedUntil       *time.Time
+		openOverrideUntil *time.Time
 	)
 	err := q.QueryRow(ctx, `
 		select coalesce(st.manual_closed, false), coalesce(st.is_live, false),
 		       coalesce(st.approval_status::text, ''),
 		       coalesce(st.open_time::text, ''), coalesce(st.close_time::text, ''),
-		       st.rush_until
+		       st.paused_until, st.open_override_until
 		  from directory.stores st
 		 where st.id = coalesce(
 		         (select p.store_id from catalog.products p where p.id = $1),
 		         (select m.venue_id from directory.menus m where m.dish_id = $1))`, productID).
-		Scan(&manualClosed, &live, &approval, &openTime, &closeTime, &rushUntil)
+		Scan(&manualClosed, &live, &approval, &openTime, &closeTime, &pausedUntil, &openOverrideUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -332,78 +336,100 @@ func assertStoreOrderable(ctx context.Context, q contracts.Querier, productID st
 	if !live || approval != "ACTIVE" {
 		return ErrStorePaused
 	}
-	if !storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, time.Now()) {
+	if !storehours.IsOpen(manualClosed, pausedUntil, openOverrideUntil, openTime, closeTime, time.Now()) {
 		return ErrStorePaused
 	}
 	return nil
 }
 
 // assertSellableNow refuses a new cart line while the item is outside its IST selling window
-// (migration 0195): the store's active hours gate every item, then the item's own slots (an empty
-// list means "inherit the store window"). The id is a catalog product (Mart/Pharma) or a
-// directory.menus dish (Food); an unknown id is left to the stock/seller checks and to checkout.
+// (migration 0195): the store's own state (pause, pause expiry, hours override) gates every item,
+// then the item's own slots (an empty list means "inherit the store window"). The id is a catalog
+// product (Mart/Pharma) or a directory.menus dish (Food); an unknown id is left to the
+// stock/seller checks and to checkout.
 func assertSellableNow(ctx context.Context, q contracts.Querier, productID string) error {
-	name, openTime, closeTime, raw, err := itemWindow(ctx, q, productID)
+	item, err := itemWindow(ctx, q, productID)
 	if err != nil {
 		return err
 	}
-	if name == "" {
-		return nil
-	}
-	var slots []storehours.TimeSlot
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &slots)
-	}
-	return itemWindowError(productID, name, openTime, closeTime, slots, time.Now())
+	return itemWindowError(productID, item, time.Now())
+}
+
+// sellableItem is the window input `itemWindowError` decides on: the item's own name and slots plus
+// the state of the shop that sells it. Keeping it a value type is what makes the window rules —
+// inherit, overnight, paused, override, closed, empty — unit-testable without a database.
+type sellableItem struct {
+	Name              string
+	OpenTime          string
+	CloseTime         string
+	Slots             []storehours.TimeSlot
+	ManualClosed      bool
+	PausedUntil       *time.Time
+	OpenOverrideUntil *time.Time
 }
 
 // itemWindowError is the pure decision behind assertSellableNow: nil when the item may be sold now,
-// otherwise the 409 payload (which item, when it reopens). Kept separate so the window rules —
-// inherit, overnight, closed, empty — are unit-testable without a database.
-func itemWindowError(
-	productID, name, openTime, closeTime string,
-	slots []storehours.TimeSlot,
-	now time.Time,
-) *ItemWindowError {
-	if name == "" {
+// otherwise the 409 payload (which item, when it reopens). An unknown id (no name) is never blocked.
+func itemWindowError(productID string, item sellableItem, now time.Time) *ItemWindowError {
+	if item.Name == "" {
 		return nil
 	}
-	if ok, next := storehours.IsItemAvailable(openTime, closeTime, slots, now); !ok {
-		return &ItemWindowError{ProductID: productID, Name: name, NextAt: next}
+	if ok, next := storehours.IsItemAvailable(item.ManualClosed, item.PausedUntil,
+		item.OpenOverrideUntil, item.OpenTime, item.CloseTime, item.Slots, now); !ok {
+		return &ItemWindowError{ProductID: productID, Name: item.Name, NextAt: next}
 	}
 	return nil
 }
 
-// itemWindow loads an item's display name, its venue's IST hours and its own slots. A dish lookup is
-// only attempted when no catalog product matches, so the common Mart/Pharma tap stays one query.
-func itemWindow(ctx context.Context, q contracts.Querier, productID string) (name, openTime, closeTime string, slots []byte, err error) {
-	err = q.QueryRow(ctx, `
+// itemWindow loads an item's display name and slots together with its venue's IST hours and its
+// pause/override flags. A dish lookup is only attempted when no catalog product matches, so the
+// common Mart/Pharma tap stays one query.
+func itemWindow(ctx context.Context, q contracts.Querier, productID string) (sellableItem, error) {
+	var item sellableItem
+	var raw []byte
+	err := q.QueryRow(ctx, `
 		select p.name, coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(p.availability_slots, '[]'::jsonb)
+		       coalesce(p.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from catalog.products p
 		  left join directory.stores st on st.id = p.store_id
-		 where p.id = $1`, productID).Scan(&name, &openTime, &closeTime, &slots)
+		 where p.id = $1`, productID).
+		Scan(&item.Name, &item.OpenTime, &item.CloseTime, &raw,
+			&item.ManualClosed, &item.PausedUntil, &item.OpenOverrideUntil)
 	if err == nil {
-		return name, openTime, closeTime, slots, nil
+		decodeSlots(raw, &item)
+		return item, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", nil, err
+		return sellableItem{}, err
 	}
 	err = q.QueryRow(ctx, `
 		select m.name, coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(m.availability_slots, '[]'::jsonb)
+		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from directory.menus m
 		  left join directory.stores st on st.id = m.venue_id
 		 where m.dish_id = $1
 		 order by m.updated_at desc nulls last, m.created_at desc
-		 limit 1`, productID).Scan(&name, &openTime, &closeTime, &slots)
+		 limit 1`, productID).
+		Scan(&item.Name, &item.OpenTime, &item.CloseTime, &raw,
+			&item.ManualClosed, &item.PausedUntil, &item.OpenOverrideUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", nil, nil
+		return sellableItem{}, nil
 	}
 	if err != nil {
-		return "", "", "", nil, err
+		return sellableItem{}, err
 	}
-	return name, openTime, closeTime, slots, nil
+	decodeSlots(raw, &item)
+	return item, nil
+}
+
+// decodeSlots reads an item's stored selling windows; a malformed payload reads as "inherit the store
+// window" rather than blocking the line.
+func decodeSlots(raw []byte, item *sellableItem) {
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &item.Slots)
+	}
 }
 
 // stripScope drops the derived fields so they are never written into the stored line.

@@ -62,7 +62,11 @@ type LiveAd struct {
 	// grey the sponsored tile the moment the shop pauses.
 	ManualClosed    bool   `json:"manualClosed"`
 	IsOpen          bool   `json:"isOpen"`
-	Availability    []storehours.TimeSlot `json:"availabilitySlots"`
+	// 0213: the pause expiry and the temporary hours override the serving shop is under, so the tile
+	// greyed by "paused" can also say when it lifts.
+	PausedUntil       string `json:"pausedUntil,omitempty"`
+	OpenOverrideUntil string `json:"openOverrideUntil,omitempty"`
+	Availability      []storehours.TimeSlot `json:"availabilitySlots"`
 	ImpressionToken string `json:"impressionToken,omitempty"`
 }
 
@@ -72,6 +76,15 @@ type RecordResult struct {
 	Recorded  bool  `json:"recorded"`
 	Billed    bool  `json:"billed"`
 	CostPaisa int64 `json:"costPaisa"`
+}
+
+// isoTime formats an optional instant for the wire, so a served tile can omit the field instead of
+// publishing an empty string a client would parse as a date.
+func isoTime(at *time.Time) string {
+	if at == nil {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339)
 }
 
 // Rate is one ads.rate_card row. Sector "" means the placement-wide fallback.
@@ -304,7 +317,7 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 		       coalesce(st.name, ''), coalesce(st.app::text, ''),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(p.availability_slots, m.availability_slots, '[]'::jsonb),
-		       coalesce(st.manual_closed, false), st.rush_until
+		       coalesce(st.manual_closed, false), st.rush_until, st.paused_until, st.open_override_until
 		  from ads.ad_order_items i
 		  join ads.ad_orders o on o.order_id = i.order_id
 		  join directory.stores st on st.id = coalesce(
@@ -328,14 +341,16 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 		   and (
 		     (i.item_type = 'PRODUCT'
 		       and p.status = 'ACTIVE' and p.deleted_at is null and coalesce(p.in_stock, true)
-		       and public.is_item_available_ist(st.open_time, st.close_time, p.availability_slots)
+		       and public.is_item_available_ist(st.open_time, st.close_time, p.availability_slots,
+		               now(), coalesce(st.manual_closed, false), st.paused_until, st.open_override_until)
 		       and exists (select 1 from inventory.stock s
 		                    where s.product_id = p.id and coalesce(s.available, true)
 		                      and (s.expiry_date is null or s.expiry_date >= current_date)))
 		     or
 		     (i.item_type = 'DISH'
 		       and m.status = 'ACTIVE' and coalesce(m.in_stock, true)
-		       and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots))
+		       and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots,
+		               now(), coalesce(st.manual_closed, false), st.paused_until, st.open_override_until))
 		   )
 		 order by o.created_at desc, i.created_at desc
 		 limit 50`, placement, district, vertical)
@@ -346,17 +361,22 @@ func (r *Repo) serve(ctx context.Context, placement, vertical, district string, 
 	out := []LiveAd{}
 	for rows.Next() {
 		var (
-			a        LiveAd
-			slotsRaw []byte
-			rushTill *time.Time
+			a                 LiveAd
+			slotsRaw          []byte
+			rushTill          *time.Time
+			pausedUntil       *time.Time
+			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(&a.SlotID, &a.SellerID, &a.ProductID, &a.ItemType, &a.Placement,
 			&a.StoreID, &a.Name, &a.NameTA, &a.ImageURL, &a.Emoji, &a.PricePaisa, &a.MRPPaisa,
 			&a.Rating, &a.SubCategoryID, &a.ParentCategory, &a.StoreName, &a.Vertical,
-			&a.OpenTime, &a.CloseTime, &slotsRaw, &a.ManualClosed, &rushTill); err != nil {
+			&a.OpenTime, &a.CloseTime, &slotsRaw, &a.ManualClosed, &rushTill,
+			&pausedUntil, &openOverrideUntil); err != nil {
 			return nil, err
 		}
-		a.IsOpen = storehours.IsOpen(a.ManualClosed, rushTill, a.OpenTime, a.CloseTime, time.Now())
+		a.IsOpen = storehours.IsOpen(a.ManualClosed, pausedUntil, openOverrideUntil, a.OpenTime, a.CloseTime, time.Now())
+		a.PausedUntil = isoTime(pausedUntil)
+		a.OpenOverrideUntil = isoTime(openOverrideUntil)
 		_ = json.Unmarshal(slotsRaw, &a.Availability)
 		if sign {
 			a.ImpressionToken = r.signer.Issue(a.SlotID, time.Now())

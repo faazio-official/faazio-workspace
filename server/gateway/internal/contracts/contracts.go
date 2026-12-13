@@ -310,6 +310,17 @@ type Store struct {
 	// the whole rule evaluated server-side (storehours.IsOpen) so no client re-derives it.
 	ManualClosed bool `json:"manualClosed"`
 	IsOpen       bool `json:"isOpen"`
+	// PausedUntil is when a manual pause lifts itself (0213); empty on an indefinite pause. It lets a
+	// card say "back at 3:40 PM" instead of only "paused".
+	PausedUntil string `json:"pausedUntil,omitempty"`
+	// OpenOverrideUntil is the temporary hours override (0213) every vertical may use to open early or
+	// stay open past CloseTime. It is NOT Kitchen Rush Mode: a MART or PHARMA shop can carry it.
+	OpenOverrideUntil string `json:"openOverrideUntil,omitempty"`
+	// RushUntil + RushPrepBufferMins are FOOD-only Kitchen Rush Mode (0213): the window during which
+	// new orders take the extra prep minutes. Both are absent on every other vertical, and RushUntil is
+	// clamped server-side to the shop's next close so a rush never outlives the day's shutter.
+	RushUntil          string `json:"rushUntil,omitempty"`
+	RushPrepBufferMins int    `json:"rushPrepBufferMins,omitempty"`
 	// Advance-order availability (0142). A shop may offer instant delivery, pre-orders, or both.
 	InstantDelivery         bool     `json:"instantDelivery"`
 	AcceptsScheduledOrders  bool     `json:"acceptsScheduledOrders"`

@@ -144,25 +144,51 @@ export function groupCartItems(items: CartItem[]): CartGroup[] {
  */
 /**
  * Safe, code-specific copy for a failed `POST /orders`. The gateway returns a machine `code`
- * (`out_of_stock`, `store_closed`, `duplicate`, ...); collapsing every 409 into one "already being
- * processed" line hides the real red-line cause. Unknown codes fall back to a status-aware line.
+ * (`out_of_stock`, `store_closed`, `item_unavailable`, `duplicate`, ...); collapsing every 409 into
+ * one "already being processed" line hides the real red-line cause. Unknown codes fall back to a
+ * status-aware line.
+ *
+ * `store`, when the screen holds the shop's own row, names WHY it is closed (0213): a manual pause,
+ * an hours-free shop, or a kitchen that just closed are three different problems for the shopper, and
+ * the gateway's message already carries the specific one when it can.
  */
-export function checkoutErrorMessage(status: number, code?: string, serverMessage?: string, itemName?: string): string {
+export function checkoutErrorMessage(
+  status: number,
+  code?: string,
+  serverMessage?: string,
+  itemName?: string,
+  store?: {
+    manualClosed?: boolean;
+    isOpen?: boolean;
+    openOverrideUntil?: string;
+    pausedUntil?: string;
+  },
+): string {
   switch (code) {
     case 'item_unavailable':
       // The gateway names the closed item and when it reopens; its message is already shopper copy,
       // so prefer it over a generic line and fall back to a precise local sentence if it is absent.
       if (serverMessage?.trim()) return serverMessage.trim();
       return itemName?.trim()
-        ? `${itemName.trim()} is outside its selling hours right now. Remove it and try again.`
-        : 'An item in your cart is outside its selling hours right now. Remove it and try again.';
+        ? `${itemName.trim()} is unavailable right now. Remove it and try again.`
+        : 'An item in your cart is unavailable right now. Remove it and try again.';
     case 'duplicate':
     case 'duplicate_order':
       return 'This order is already being placed. Please check My Orders before trying again.';
     case 'out_of_stock':
       return 'One or more items just went out of stock. Remove or replace them, then try again.';
     case 'store_closed':
-      return 'This store has closed for the day. Order during its open hours or pick another store.';
+      // The server is the authority; only fall back to the row's own flags when it sent no copy.
+      if (!serverMessage?.trim() && store?.manualClosed === true) {
+        return 'This store is temporarily paused. Try again when it reopens.';
+      }
+      if (!serverMessage?.trim() && store?.isOpen === false) {
+        return 'This store is outside its operating hours right now. Try again when it opens.';
+      }
+      return (
+        serverMessage?.trim() ||
+        'This store has stopped taking orders for now. Order during its open hours or pick another store.'
+      );
     case 'unserviceable_district':
       return 'This address is outside the delivery area for these stores. Choose another address.';
     case 'invalid_address':

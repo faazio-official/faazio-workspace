@@ -1168,8 +1168,10 @@ function toSavedAddress(a: AddressRecord): SavedAddress {
 }
 
 /**
- * One shop's public pause projection (`GET /stores/{id}/status`). Four flags and no PII: exactly
- * what an open cart or product page needs to know whether the shop is still taking orders.
+ * One shop's public pause projection (`GET /stores/{id}/status`). Display flags and no PII: exactly
+ * what an open cart or product page needs to know whether the shop is still taking orders, and why.
+ * `pausedUntil` is when a pause lifts itself, `openOverrideUntil` a running temporary hours override
+ * (every sector) and `rushUntil`/`rushPrepBufferMins` a Food-only Kitchen Rush window (0213).
  */
 export interface StoreStatus {
   storeId: string;
@@ -1177,7 +1179,10 @@ export interface StoreStatus {
   manualClosed: boolean;
   isOpen: boolean;
   reason?: string;
+  pausedUntil?: string;
+  openOverrideUntil?: string;
   rushUntil?: string;
+  rushPrepBufferMins?: number;
 }
 
 export class GatewayClient {
@@ -1725,7 +1730,14 @@ export class GatewayClient {
       `/stores/${encodeURIComponent(storeId)}/status`,
     );
     registerProductHours([
-      { storeId: status.storeId, manualClosed: status.manualClosed, isOpen: status.isOpen },
+      {
+        storeId: status.storeId,
+        manualClosed: status.manualClosed,
+        isOpen: status.isOpen,
+        ...(status.pausedUntil ? { pausedUntil: status.pausedUntil } : {}),
+        ...(status.openOverrideUntil ? { openOverrideUntil: status.openOverrideUntil } : {}),
+        ...(status.rushPrepBufferMins ? { rushPrepBufferMins: status.rushPrepBufferMins } : {}),
+      },
     ]);
     return status;
   }
