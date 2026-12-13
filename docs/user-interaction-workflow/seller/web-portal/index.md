@@ -23,6 +23,7 @@
 | Seller reviews + complaints + reply | [reviews.md](./reviews.md) |
 | Super Admin stale-order alerts + manual immediate allocation (bell, chime, ack; `immediate` allocation) | [super-admin-order-alerts.md](./super-admin-order-alerts.md) |
 | Seller settings (profile, bank, notifications, sub-users, security) | [settings.md](./settings.md) |
+| Seller change requests — bank account, cash on delivery, shop details → Super Admin review | [change-requests.md](./change-requests.md) |
 | Seller ledger + product visits + payout cycle + per-store customer visibility (superadmin View → ledger, daily visits, settings) | [seller-insights.md](./seller-insights.md) |
 | Platform-fee request history (read-only; sellers can no longer file one) | [fee-change-requests.md](./fee-change-requests.md) |
 | Team invite acceptance | [accept-invite.md](./accept-invite.md) |
@@ -48,7 +49,7 @@
 |---|---|
 | Seller console | `/seller` → `/seller/orders`, `products`, `products/new`, `products/[id]/edit`, `inventory`, `menus`, `pricing`, `orders`, `orders/[id]`, `order-history`, `returns`, `prescriptions`, `payments`, `offers`, `promotions` (→ offers), `ads`, `analytics`, `stores`, `fee-history`, `reviews`, `settings`, `support`, `notifications`, `onboarding`, `outlet-info`, `restaurant-status`, `rush-hour`, `explore` |
 | District admin | `/admin/district` + analytics, addons/queue, audit, blood, content, coupons, customers, delivery-boys, delivery/manual-allocation, delivery/payouts, fee-change-requests, festival, orders, pricing-audit, products, products/queue, sellers, sellers/[id], settings, support |
-| Super admin | `/admin/super` + ads, analytics, app-config, audit, categories, food-master, coupons, coverage, credentials, delivery-boys, delivery/manual-allocation, delivery/payouts, district-admins, districts, districts/[code], fee-change-requests, festival, gst-rates, orders, orders/[id], payouts, products, rewards, sdui, sellers, settings, users |
+| Super admin | `/admin/super` + ads, analytics, app-config, audit, categories, food-master, coupons, coverage, credentials, delivery-boys, delivery/manual-allocation, delivery/payouts, district-admins, districts, districts/[code], fee-change-requests, seller-change-requests, festival, gst-rates, orders, orders/[id], payouts, products, rewards, sdui, sellers, settings, users |
 
 ## State
 

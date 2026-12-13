@@ -3508,8 +3508,10 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
     openTime: row.openTime ?? "09:00",
     closeTime: row.closeTime ?? "21:00",
     isOpen: row.isOpen !== false,
-    // A freshly created store always starts with the manual switch off.
+    // A freshly created store always starts with the manual switch off, and takes cash on delivery
+    // until an approved change request says otherwise (0212).
     manualClosed: false,
+    acceptsCod: (row.acceptsCod ?? row.accepts_cod) !== false,
   };
 }
 

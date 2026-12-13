@@ -2506,6 +2506,31 @@ CREATE TABLE sellers.seller_fee_change_requests (
 CREATE UNIQUE INDEX seller_fee_change_requests_one_pending
   ON sellers.seller_fee_change_requests (seller_id) WHERE status = 'PENDING';
 
+-- 0212: seller-filed bank / COD / shop-detail change requests (Super Admin applies them), plus the
+-- per-shop cash-on-delivery switch the COD_SETTINGS request writes.
+ALTER TABLE directory.stores
+  ADD COLUMN IF NOT EXISTS accepts_cod boolean NOT NULL DEFAULT true;
+CREATE TABLE sellers.seller_detail_change_requests (
+  request_id TEXT PRIMARY KEY,
+  seller_id TEXT NOT NULL REFERENCES sellers.sellers (seller_id) ON DELETE CASCADE,
+  store_id TEXT REFERENCES directory.stores (id) ON DELETE SET NULL,
+  request_type TEXT NOT NULL CHECK (request_type IN ('BANK_ACCOUNT','COD_SETTINGS','SHOP_DETAILS')),
+  current_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+  requested_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  seller_note TEXT NOT NULL DEFAULT '' CHECK (char_length(seller_note) <= 500),
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+  reviewed_by TEXT, reviewed_at TIMESTAMPTZ, review_reason TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX seller_detail_change_requests_status_idx
+  ON sellers.seller_detail_change_requests (status, created_at DESC);
+CREATE INDEX seller_detail_change_requests_seller_idx
+  ON sellers.seller_detail_change_requests (seller_id, created_at DESC);
+-- One open request per field group: a repeated tap cannot queue two decisions for one account.
+CREATE UNIQUE INDEX seller_detail_change_requests_one_pending_idx
+  ON sellers.seller_detail_change_requests (seller_id, request_type) WHERE status = 'PENDING';
+-- current_snapshot is captured by the gateway from the live row (bank account / store columns), never
+-- sent by the seller; approving writes the payload and marks the row APPROVED in one transaction.
+
 -- 0050: district-precise RLS for seller data (the 0048 helper compared state only)
 CREATE FUNCTION sellers.is_admin_for(p_state char(2), p_district text) RETURNS boolean;
 -- SUPER_ADMIN all; DISTRICT_ADMIN district claim match (a row/claim without a district is not
