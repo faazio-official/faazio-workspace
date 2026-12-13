@@ -15,6 +15,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/taxmath"
+	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -387,14 +388,15 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 		return Category{}, ErrSiblingNameTaken
 	}
 
+	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA)
 	if _, err := tx.Exec(ctx, `
 		insert into taxonomy.categories
 		  (id, app, name, slug, icon_url, rail_image_url, parent_id, search_query, is_active,
-		   show_on_home_rail, sort_order, created_by, updated_by, name_ta)
-		values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13)`,
+		   show_on_home_rail, sort_order, created_by, updated_by, name_ta, name_kn, name_hi, name_ml)
+		values ($1, $2::app_brand, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13, $14, $15, $16)`,
 		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
 		parentID, nullStr(in.SearchQuery), active, showOnRail, in.SortOrder, actor,
-		strings.TrimSpace(in.NameTA)); err != nil {
+		ta, kn, hi, ml); err != nil {
 		if isUniqueViolation(err) {
 			return Category{}, ErrDuplicate
 		}
@@ -482,6 +484,7 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 	}
 	labels, showOnRail := resolveHeaderLabels(in.App, in.HeaderLabels, rail, existing.HeaderLabels)
 
+	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA)
 	tag, err := tx.Exec(ctx, `
 		update taxonomy.categories
 		   set app = $2::app_brand,
@@ -495,12 +498,15 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		       show_on_home_rail = $10,
 		       sort_order = $11,
 		       updated_by = $12,
-		       name_ta = $13,
+		       name_ta = coalesce(nullif($13, ''), nullif(name_ta, ''), $14),
+		       name_kn = coalesce(nullif(name_kn, ''), $15),
+		       name_hi = coalesce(nullif(name_hi, ''), $16),
+		       name_ml = coalesce(nullif(name_ml, ''), $17),
 		       updated_at = now()
 		 where id = $1`,
 		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
 		parentID, nullStr(in.SearchQuery), in.IsActive, showOnRail, in.SortOrder, actor,
-		strings.TrimSpace(in.NameTA))
+		strings.TrimSpace(in.NameTA), ta, kn, hi, ml)
 	if err != nil {
 		return Category{}, err
 	}
@@ -547,6 +553,23 @@ func containerOnly(in Input) Input {
 	in.AllowedUnits = nil
 	in.PackSizeSpecs = nil
 	return in
+}
+
+// categoryTranslations derives the four translated name columns a category row is written with. Tamil
+// is authored on the portal (mandatory there) and always wins; Kannada, Hindi and Malayalam are
+// auto-transliterated from the English name the admin typed, because no form authors them yet and
+// 0217's categories_active_translated refuses a live row with a blank language. The seller or super
+// admin can still override a spelling on a later save — the write path only fills a blank.
+func categoryTranslations(name, nameTA string) (ta, kn, hi, ml string) {
+	name = strings.TrimSpace(name)
+	ta = strings.TrimSpace(nameTA)
+	if ta == "" {
+		ta = translit.TransliterateLang("ta", name).Text
+	}
+	return ta,
+		translit.TransliterateLang("kn", name).Text,
+		translit.TransliterateLang("hi", name).Text,
+		translit.TransliterateLang("ml", name).Text
 }
 
 // setCategoryGST links a category to the picked slab. The slab's own percentage is copied, never a
@@ -640,12 +663,13 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 		// An inline child is reached through its parent's drill-in, not as its own rail chip, so it
 		// carries only its primary app label and never mirrors onto show_on_home_rail.
 		labels := []string{childApp}
+		ta, kn, hi, ml := categoryTranslations(name, sub.NameTA)
 		if _, err := tx.Exec(ctx, `
 			insert into taxonomy.categories
 			  (id, app, name, slug, icon_url, parent_id, search_query, is_active,
-			   show_on_home_rail, sort_order, created_by, updated_by, name_ta)
+			   show_on_home_rail, sort_order, created_by, updated_by, name_ta, name_kn, name_hi, name_ml)
 			values ($1, $2::app_brand, $3, $4, $5, $6, $7, coalesce($8::boolean, true),
-			        false, $9, $10, $10, $11)
+			        false, $9, $10, $10, coalesce(nullif($11, ''), $12), $13, $14, $15)
 			on conflict (id) do update
 			  set app = excluded.app,
 			      name = excluded.name,
@@ -658,11 +682,15 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			                       else excluded.is_active end,
 			      sort_order = excluded.sort_order,
 			      updated_by = excluded.updated_by,
-			      name_ta = excluded.name_ta,
+			      name_ta = coalesce(nullif($11, ''), nullif(taxonomy.categories.name_ta, ''),
+			                         excluded.name_ta),
+			      name_kn = coalesce(nullif(taxonomy.categories.name_kn, ''), excluded.name_kn),
+			      name_hi = coalesce(nullif(taxonomy.categories.name_hi, ''), excluded.name_hi),
+			      name_ml = coalesce(nullif(taxonomy.categories.name_ml, ''), excluded.name_ml),
 			      updated_at = now()`,
 			id, childApp, name, slug, nullStr(strings.TrimSpace(sub.IconURL)), parentID,
 			nullStr(strings.TrimSpace(sub.SearchQuery)), active,
-			int64(i), actor, strings.TrimSpace(sub.NameTA)); err != nil {
+			int64(i), actor, strings.TrimSpace(sub.NameTA), ta, kn, hi, ml); err != nil {
 			return err
 		}
 		// Pack vocabulary (0186) for this leaf, edited in the same inline row. A nil pair leaves the
