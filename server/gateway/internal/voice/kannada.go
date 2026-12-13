@@ -193,13 +193,11 @@ func isLatinVowel(b byte) bool {
 }
 
 // spellable reports whether a token is a word to spell: it must carry a Latin letter, and it must
-// not carry a digit, a known unit or a letter outside the Latin alphabet. Those all keep their shape —
-// "500mg", "1L" and "5kg" are pack sizes the catalogue compares, and a word already written in one
-// of the platform's scripts is never respelled.
+// not carry a digit or a letter outside the Latin alphabet. Those keep their shape — "500mg", "1L" and
+// "5kg" are pack sizes the catalogue compares, and a word already written in one of the platform's
+// scripts is never respelled. A bare unit token has no digit to protect, so spelling it costs nothing
+// (the dosage strings that matter always carry their number).
 func spellable(token string) bool {
-	if _, unit := units[strings.ToLower(strings.TrimSpace(token))]; unit {
-		return false
-	}
 	hasLatin := false
 	for _, r := range token {
 		switch {
