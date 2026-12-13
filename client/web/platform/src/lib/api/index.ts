@@ -2419,15 +2419,19 @@ export async function fetchSellers(): Promise<SellerRecord[]> {
       loginBlockReason?: string;
     }[]
   >("/sellers");
-  return rows.map((s) => ({
-    ...s,
-    status: s.status as SellerStatus,
-    contactPhone: s.contactPhone ?? "",
-    ...(s.storeApprovalStatus
-      ? { storeApprovalStatus: s.storeApprovalStatus as SellerStatus }
-      : {}),
-    ...(typeof s.storeIsLive === "boolean" ? { storeIsLive: s.storeIsLive } : {}),
-  }));
+  // The two shop-state fields are destructured OUT of the spread before they are re-added, because
+  // `...s` types them as plain `string`/`boolean` and a later optional spread only unions with that
+  // (never narrows it) — which made the row unassignable to `SellerRecord`.
+  return rows.map((s): SellerRecord => {
+    const { storeApprovalStatus, storeIsLive, ...rest } = s;
+    return {
+      ...rest,
+      status: s.status as SellerStatus,
+      contactPhone: s.contactPhone ?? "",
+      ...(storeApprovalStatus ? { storeApprovalStatus: storeApprovalStatus as SellerStatus } : {}),
+      ...(typeof storeIsLive === "boolean" ? { storeIsLive } : {}),
+    };
+  });
 }
 
 export function listKyc(sellerId: string) {
