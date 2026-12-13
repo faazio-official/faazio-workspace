@@ -4,6 +4,16 @@
  */
 export const SITE_URL = "https://faazio.com";
 
+/**
+ * The seller console (Partner Portal) — the only place an approved merchant signs in to manage a shop
+ * or add another one. The landing page cannot add a shop to an existing account, so a merchant who
+ * already has one is sent here instead of being left on the duplicate-application card.
+ */
+export const SELLER_CONSOLE_URL = "https://app.faazio.com";
+
+/** The console's shop list: where a signed-in seller sets up or adds a shop. */
+export const SELLER_CONSOLE_STORES_URL = `${SELLER_CONSOLE_URL}/seller/stores`;
+
 export const SITE_NAME = "Faazio";
 
 export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.jpg`;

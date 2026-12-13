@@ -229,7 +229,9 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
 - Compliance `PENDING` does not block activation; only `FAILED` does. The district admin's manual KYC
   review is still the verification authority until a provider is linked.
 - A rejected application resubmits in place: `POST /sellers` matches the caller's own `REJECTED` row
-  (`Repo.matchRejectedApplication`: `user_id`, then phone, then contact email), rewrites it with the
+  (`Repo.matchRejectedApplication`: `user_id`, then the owner phone by its trailing 10 digits — the same
+  identity the 409 guard and `0197` use, so a row written before `0197` in the operator's own format is
+  still this merchant — then contact email), rewrites it with the
   corrected fields, sets `PENDING_REVIEW`, clears `rejection_reason`, keeps `rejection_history`, and
   replaces the old pending shops / `sellers.kyc_documents` rows (the shop gallery is inherited when
   the resubmission sends none; a shop that already went live keeps its row). `POST /sellers/{id}/edit`

@@ -9,6 +9,16 @@ import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { SectorPill, StatusPill } from "@/components/patterns/Pills";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,6 +48,7 @@ import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import {
   cancelSellerDeletion,
+  provisionSellerLogin,
   setSellerStatus,
   updateStoreCustomerVisibility,
 } from "@/lib/api";
@@ -75,6 +86,10 @@ function SuperSellers() {
   // An ACTIVE seller whose login provisioning was skipped (0209) has nothing to sign in with: the row
   // says so and the retry sheet issues one (optionally on an alternate email).
   const [retrying, setRetrying] = useState<SellerLoginProvisionTarget | null>(null);
+  // An approval whose login went to an address another seller already owns: one confirmed override
+  // repoints that login here, so the collision is fixed from the board instead of through a second
+  // refusal round in the sheet.
+  const [reassigning, setReassigning] = useState<SellerRecord | null>(null);
   const sellers = useSellers({ status });
   // The roster is a live server read, not the snapshot hydration left behind: it is fetched on
   // mount, whenever this tab regains focus, and on Refresh — and a failed read says so with a retry
@@ -168,6 +183,39 @@ function SuperSellers() {
       });
     } finally {
       setCancelBusy(null);
+    }
+  };
+
+  // The override the board now offers directly: the login this address already holds is repointed at
+  // this seller and reset, so the approved shop stops being unreachable (`forceOverride`, 0209).
+  const reassignLogin = async (seller: SellerRecord) => {
+    setBusy(seller.sellerId);
+    try {
+      const { credential } = await provisionSellerLogin(
+        seller.sellerId,
+        seller.contactEmail ?? "",
+        true,
+      );
+      if (credential?.email) {
+        setIssued({
+          sellerId: seller.sellerId,
+          shopName: seller.shopName,
+          phone: seller.contactPhone,
+          credential,
+        });
+        toast.success("Login reassigned — share the temporary password once.");
+      } else {
+        toast.success("Login reassigned");
+      }
+      refreshSellers();
+    } catch (err) {
+      toast.error("Could not reassign the login", {
+        description:
+          err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(null);
+      setReassigning(null);
     }
   };
 
@@ -333,14 +381,19 @@ function SuperSellers() {
                       </span>
                     ) : null}
                     {/* Approved with no login (0209): the activation's provisioning was skipped, so
-                        the seller has nothing to sign in with until it is retried. */}
+                        the seller has nothing to sign in with until it is repointed or retried. */}
                     {seller.status === "ACTIVE" &&
                     (seller.loginState === "SKIPPED" || seller.loginState === "FAILED") ? (
-                      <span
-                        className="mt-1 block text-[11px] font-medium text-warning"
-                        title={seller.loginBlockReason}
-                      >
-                        No portal login{seller.loginBlockReason ? ` — ${seller.loginBlockReason}` : ""}
+                      <span className="mt-1 block">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold text-warning">
+                          <AlertTriangle aria-hidden className="size-3 shrink-0" />
+                          No portal login
+                        </span>
+                        {seller.loginBlockReason ? (
+                          <span className="mt-1 block text-[11px] font-medium text-warning">
+                            {seller.loginBlockReason}
+                          </span>
+                        ) : null}
                       </span>
                     ) : null}
                   </TableCell>
@@ -357,7 +410,7 @@ function SuperSellers() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
+                    <div className="flex flex-wrap justify-end gap-2">
                       <Link
                         href={`/admin/super/sellers/${seller.sellerId}`}
                         className="focus-ringed inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground hover:border-primary/40"
@@ -394,6 +447,19 @@ function SuperSellers() {
                           }
                         >
                           <KeyRound className="size-3.5" /> Retry Login
+                        </Button>
+                      ) : null}
+                      {/* The one-click fix for the same row: the login that already holds the
+                          contact email is reassigned here after a confirmation. */}
+                      {seller.status === "ACTIVE" &&
+                      (seller.loginState === "SKIPPED" || seller.loginState === "FAILED") ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy === seller.sellerId}
+                          onClick={() => setReassigning(seller)}
+                        >
+                          {busy === seller.sellerId ? "Reassigning…" : "Assign / Reassign Login"}
                         </Button>
                       ) : null}
                       <Button
@@ -483,6 +549,37 @@ function SuperSellers() {
         onOpenChange={(next) => !next && setRetrying(null)}
         onProvisioned={refreshSellers}
       />
+
+      <AlertDialog
+        open={Boolean(reassigning)}
+        onOpenChange={(next) => !next && setReassigning(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Reassign the login to {reassigning?.shopName ?? "this seller"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              The portal login that already holds {reassigning?.contactEmail || "this address"} is moved
+              to this seller and its password is reset. The other seller loses that login and needs a new
+              one — do this only when that older account is abandoned.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={reassigning ? busy === reassigning.sellerId : false}
+              onClick={() => {
+                if (reassigning) void reassignLogin(reassigning);
+              }}
+            >
+              {reassigning && busy === reassigning.sellerId
+                ? "Reassigning…"
+                : "Assign / Reassign Login"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

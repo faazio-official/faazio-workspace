@@ -85,7 +85,12 @@ persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `
    success, `SELLER_LOGIN_REASSIGNED` on the seller that lost a reassigned login) and the board
    re-reads, so a retried seller moves out of the list the moment a login exists.
 6. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
-   **No portal login — <reason>** warning plus a **Retry Login** action that opens the same sheet.
+   **No portal login** warning badge with the exact `loginBlockReason` under it, plus two actions:
+   **Retry Login** (opens the same sheet, normally to mint on an alternate email) and **Assign /
+   Reassign Login**, which after one confirmation calls `POST /sellers/{id}/provision-login` with
+   `{forceOverride: true}` on the seller's `contact_email` and opens **Credential ready** at once —
+   the login collision behind a recently approved shop that no sign-in can reach is fixed from the
+   row itself, without first reproducing the refusal in the sheet.
 7. The retry sheet (**Provision login**, opened from a row or **Retry Login**) offers the same
    **Override & Reset Login for This Seller** button on that refusal, so a super admin never hits a
    dead end there either.
@@ -131,6 +136,8 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
 
 - Page-local `issued` (sellers board) holds the credential in memory only; dismissing clears it.
   Nothing is persisted client-side.
+- `reassigning` (the sellers board row whose login is being taken over) is page-local too: it opens
+  the one confirmation in front of `POST /sellers/{id}/provision-login` with `forceOverride: true`.
 - `setSellerStatus` is an awaited `PATCH /sellers/{id}/status` with an optimistic status write and
   rollback on failure; it returns the parsed `credential` (or `null` in seed mode).
 - `creds` on `/admin/super/credentials` is the live `GET /admin/seller-credentials` half of the board

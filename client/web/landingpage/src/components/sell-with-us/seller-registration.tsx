@@ -20,6 +20,7 @@ import {
   type VendorDraft,
 } from "@/lib/seller-registration";
 import { matchShopState, resolveShopArea, type ShopArea } from "@/lib/seller-geo";
+import { SELLER_CONSOLE_STORES_URL } from "@/lib/site";
 import {
   GatewayError,
   fetchContractTiers,
@@ -370,6 +371,11 @@ export function SellerRegistration() {
           Every document Super Admin asks for from here appears in the app under Sell with us.
         </p>
         <div className="field-retry-row">
+          {/* The merchant already has an account: this page cannot add a shop to it, so the console —
+              where "Set up your shop" lives on the same seller — is the one path forward. */}
+          <a className="btn btn-primary" href={SELLER_CONSOLE_STORES_URL}>
+            Sign in to Seller Console to manage or add a shop →
+          </a>
           <button
             type="button"
             className="field-retry"
