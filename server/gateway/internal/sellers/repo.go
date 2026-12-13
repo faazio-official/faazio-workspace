@@ -778,6 +778,11 @@ func matchedFieldName(phoneMatch, emailMatch bool) string {
 // merchant is a second row on the reviewer's queue, so the handler answers 409 with this record
 // instead of inserting. REJECTED and PENDING_DELETION rows are excluded: those are resubmitted
 // through the normal promote path, not blocked.
+//
+// The phone is compared by its normalised trailing ten digits on the database side too, exactly like the
+// two matchers that run inside the write transaction (matchOpenInquiry / matchRejectedApplication) and
+// the sellers_phone_active_uniq index: a row written before 0197 still holds the digits as typed, and
+// the submitter sends "+91 …", so comparing the strings would let one merchant through twice.
 func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
@@ -793,11 +798,11 @@ func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 		                  order by st.created_at limit 1), owner_name),
-		       ($1 <> '' and right(coalesce(phone,''), 10) = $1),
+		       ($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1),
 		       ($2 <> '' and lower(contact_email) = $2)
 		  from sellers.sellers s
 		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
-		   and (($1 <> '' and right(coalesce(phone,''), 10) = $1)
+		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
 		     or ($2 <> '' and lower(contact_email) = $2))
 		 order by updated_at desc nulls last
 		 limit 1`, key, mail).
@@ -1498,6 +1503,166 @@ func (r *Repo) SaveLoginProvision(ctx context.Context, sellerID, state, reason s
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// SellerIdentity is how the login-collision conflict names the account that already owns an address:
+// its customer-facing business name (the first shop, falling back to the owner's name) and how many
+// shops it already runs — the number that tells the admin "this is the account with N shops" before
+// they merge into it or take its login away.
+type SellerIdentity struct {
+	BusinessName string
+	StoreCount   int
+}
+
+// Identity returns the account's business name and shop count. ok=false when the seller is absent.
+func (r *Repo) Identity(ctx context.Context, sellerID string) (SellerIdentity, bool, error) {
+	if r.pool == nil {
+		return SellerIdentity{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	var out SellerIdentity
+	err := r.pool.QueryRow(ctx, `
+		select coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
+		                  order by st.created_at limit 1), s.owner_name),
+		       (select count(*) from directory.stores st where st.seller_id = s.seller_id)
+		  from sellers.sellers s
+		 where s.seller_id = $1`, sellerID).Scan(&out.BusinessName, &out.StoreCount)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerIdentity{}, false, nil
+		}
+		return SellerIdentity{}, false, err
+	}
+	return out, true, nil
+}
+
+// MergeResult is what a store merge moved: the account it retired and the shops the target login now
+// owns. StoreIDs are the shops whose seller_id changed, so the caller purges their cached rows.
+type MergeResult struct {
+	SourceSellerID string   `json:"sourceSellerId"`
+	TargetSellerID string   `json:"targetSellerId"`
+	StoreIDs       []string `json:"storeIds"`
+	// TargetBusinessName / TargetStoreCount are the target account AFTER the move, so the console can
+	// say on the very same response which login the new shops appear under.
+	TargetBusinessName string `json:"targetBusinessName,omitempty"`
+	TargetStoreCount   int    `json:"targetStoreCount"`
+}
+
+// MergeSellerInto moves every shop of sourceID onto targetID in one transaction and retires the source
+// account, so a merchant whose second application collided on the login email keeps ONE sign-in that
+// already sees the new shop in its Store Switcher. It is the fix the login-collision conflict offers
+// instead of a force override; the hidden alternatives are a second login nobody can reach (SKIPPED) or
+// a takeover that strands the existing account.
+//
+// ok=false when either account is absent, both ids are the same, the target cannot hold shops (it must
+// be ACTIVE or PENDING_REVIEW) or the source is already retired or being purged. The shops move
+// published (an approved verdict on the target account publishes them), except a FOOD shop without a
+// valid 14-digit FSSAI — 0207 already keeps that one offline and the constraint would refuse it.
+func (r *Repo) MergeSellerInto(ctx context.Context, sourceID, targetID string) (MergeResult, bool, error) {
+	if r.pool == nil {
+		return MergeResult{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	sourceID, targetID = strings.TrimSpace(sourceID), strings.TrimSpace(targetID)
+	if sourceID == "" || targetID == "" || sourceID == targetID {
+		return MergeResult{}, false, nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return MergeResult{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Both rows are locked in one ordered statement: a concurrent merge in the opposite direction waits
+	// here instead of deadlocking on the second row.
+	statuses := map[string]string{}
+	rows, err := tx.Query(ctx, `
+		select seller_id, status::text from sellers.sellers
+		 where seller_id = any($1::text[]) order by seller_id for update`,
+		[]string{sourceID, targetID})
+	if err != nil {
+		return MergeResult{}, false, err
+	}
+	for rows.Next() {
+		var id, status string
+		if err := rows.Scan(&id, &status); err != nil {
+			rows.Close()
+			return MergeResult{}, false, err
+		}
+		statuses[id] = status
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return MergeResult{}, false, err
+	}
+	source, sourceOK := statuses[sourceID]
+	target, targetOK := statuses[targetID]
+	if !sourceOK || !targetOK {
+		return MergeResult{}, false, nil
+	}
+	if target != "ACTIVE" && target != "PENDING_REVIEW" {
+		return MergeResult{}, false, nil
+	}
+	if source == "PENDING_DELETION" {
+		return MergeResult{}, false, nil
+	}
+
+	storeIDs := []string{}
+	moved, err := tx.Query(ctx, `
+		update directory.stores st
+		   set seller_id = $2,
+		       approval_status = 'ACTIVE'::seller_status,
+		       is_live = not (st.app = 'FOOD'::app_brand
+		                      and coalesce(st.fssai_number, '') !~ '^[0-9]{14}$'),
+		       updated_at = now()
+		 where st.seller_id = $1
+		 returning st.id`, sourceID, targetID)
+	if err != nil {
+		// 0207's stores_live_food_requires_fssai is the authority for "live needs a licence"; the
+		// case above already leaves such a shop offline, so a violation here means the constraint
+		// and this statement disagree and the merge stops instead of publishing a broken row.
+		return MergeResult{}, false, err
+	}
+	for moved.Next() {
+		var id string
+		if err := moved.Scan(&id); err != nil {
+			moved.Close()
+			return MergeResult{}, false, err
+		}
+		storeIDs = append(storeIDs, id)
+	}
+	moved.Close()
+	if err := moved.Err(); err != nil {
+		return MergeResult{}, false, err
+	}
+
+	// The source account is retired, not deleted: its ledger, orders and audit trail stay readable and
+	// the merge stays explainable. login_state SKIPPED is the truth (it has no sign-in of its own any
+	// more) and the reason names the account that took its shops, so the credentials board does not
+	// report it as a second seller that still needs a login.
+	note := "Merged store(s) into " + targetID
+	if _, err := tx.Exec(ctx, `
+		update sellers.sellers
+		   set status = 'REJECTED'::seller_status,
+		       rejection_reason = $2,
+		       login_state = 'SKIPPED',
+		       login_block_reason = $2,
+		       updated_at = now()
+		 where seller_id = $1`, sourceID, note); err != nil {
+		return MergeResult{}, false, err
+	}
+
+	out := MergeResult{SourceSellerID: sourceID, TargetSellerID: targetID, StoreIDs: storeIDs}
+	if err := tx.QueryRow(ctx, `
+		select coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
+		                  order by st.created_at limit 1), s.owner_name),
+		       (select count(*) from directory.stores st where st.seller_id = s.seller_id)
+		  from sellers.sellers s
+		 where s.seller_id = $1`, targetID).Scan(&out.TargetBusinessName, &out.TargetStoreCount); err != nil {
+		return MergeResult{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MergeResult{}, false, err
+	}
+	return out, true, nil
 }
 
 // StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category

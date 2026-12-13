@@ -370,6 +370,10 @@ export function SellerRegistration() {
         <p className="sell-done-ref">
           Every document Super Admin asks for from here appears in the app under Sell with us.
         </p>
+        <p>
+          One login runs every outlet: an existing seller can add a second Mart, Food or Pharma shop
+          under the same account and switch between them, so there is no second application to file.
+        </p>
         <div className="field-retry-row">
           {/* The merchant already has an account: this page cannot add a shop to it, so the console —
               where "Set up your shop" lives on the same seller — is the one path forward. */}

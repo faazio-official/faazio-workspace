@@ -17,6 +17,11 @@ export class ApiError extends Error {
     /** Present on 409 identity conflicts (e.g. the blocked SUPER_ADMIN/SELLER/DISTRICT_ADMIN row). */
     public readonly conflictingRole?: string | undefined,
     public readonly conflictingId?: string | undefined,
+    /**
+     * The rest of the gateway's error envelope, for a conflict whose fix needs more than a code:
+     * the login-email collision names the account that already owns the address.
+     */
+    public readonly details?: Record<string, unknown> | undefined,
   ) {
     super(message);
     this.name = "ApiError";
@@ -161,7 +166,10 @@ async function failFromResponse(res: Response): Promise<never> {
   let message = `Request failed (${res.status})`;
   let conflictingRole: string | undefined;
   let conflictingId: string | undefined;
+  let details: Record<string, unknown> | undefined;
   try {
+    // The envelope is read whole, not field by field: a 409 whose fix needs more than its code
+    // (the login-email collision's existing account) keeps every field it answered with.
     const body = (await res.json()) as {
       error?: string;
       code?: string;
@@ -169,6 +177,7 @@ async function failFromResponse(res: Response): Promise<never> {
       conflictingRole?: string;
       conflictingId?: string;
     };
+    details = body as Record<string, unknown>;
     if (body.code) code = body.code;
     if (body.error) message = body.error;
     else if (body.message) message = body.message;
@@ -181,7 +190,7 @@ async function failFromResponse(res: Response): Promise<never> {
     // The server cleared the HttpOnly cookies; a live UI would lie. Go sign in again.
     bounceToLogin();
   }
-  throw new ApiError(res.status, code, message, conflictingRole, conflictingId);
+  throw new ApiError(res.status, code, message, conflictingRole, conflictingId, details);
 }
 
 /**

@@ -32,8 +32,9 @@ func provisionRouter(t *testing.T, pool *pgxpool.Pool) http.Handler {
 	return r
 }
 
-// merchantBody is one app application for a merchant identity: a FOOD shop with a valid licence (so an
-// approval can publish it, 0207) and one shop-front picture.
+// merchantBody is one application for a merchant identity: a FOOD shop with a valid licence (so an
+// approval can publish it, 0207), its own shop phone (the public form validates one per shop) and one
+// shop-front picture.
 func merchantBody(phone, email, shop string) string {
 	return `{"ownerName":"` + shop + ` Owner","stateCode":"TN","districtCode":"TTC",` +
 		`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"` + phone + `",` +
@@ -41,7 +42,8 @@ func merchantBody(phone, email, shop string) string {
 		`"termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 		`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
 		`"bankBeneficiary":"` + shop + ` Owner","passbookFileKey":"kyc/gate/passbook.jpg",` +
-		`"vendors":[{"name":"` + shop + `","app":"FOOD","platformFeePct":10,` +
+		`"vendors":[{"name":"` + shop + `","app":"FOOD","platformFeePct":10,"phone":"` + phone + `",` +
+		`"address":"12 Market Road","latitude":10.9,"longitude":79.8,` +
 		`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg",` +
 		`"fssaiAssetId":"asset_gate_fssai","shopPhotoIds":["img_testgate1"]}]}`
 }

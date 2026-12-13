@@ -315,6 +315,20 @@ export interface SellerLoginCredential {
   reassignedFromSellerId?: string | undefined;
 }
 
+/**
+ * The store merge behind the login-collision dialog (`POST /sellers/{id}/merge-into/{target}`): the
+ * source account retired in favour of the one that already owns the login email, and the shops it
+ * moved — they appear under that login in the Store Switcher.
+ */
+export interface SellerMergeResult {
+  sourceSellerId: string;
+  targetSellerId: string;
+  storeIds: string[];
+  /** The target account AFTER the move, so the dialog can name the login the shops now sit under. */
+  targetBusinessName?: string | undefined;
+  targetStoreCount: number;
+}
+
 export interface SellerDetail extends SellerRecord {
   bankAccount?: BankAccount | undefined;
   kycDocuments: KycDocument[];

@@ -95,6 +95,42 @@ func (p *SellerLoginProvisioner) ProvisionSellerLogin(ctx context.Context, selle
 	return p.mint(ctx, sellerID, email, displayName)
 }
 
+// CheckSellerLoginConflict reports the live login that already owns email, without minting,
+// reassigning or resetting anything — the read-only half of ProvisionSellerLogin. An approval asks it
+// BEFORE it commits the activation: activating a seller whose login can only be skipped leaves an ACTIVE
+// account with nothing to sign in with, which is the stranded row 0209 records on the credentials
+// board. Skipped=true means the address is taken; ExistingSellerID/ExistingUserID name the other
+// seller's owner login (the one collision a superadmin can merge or transfer), and both stay empty for
+// an admin or a staff login, which no seller may ever take over.
+func (p *SellerLoginProvisioner) CheckSellerLoginConflict(ctx context.Context, sellerID, email string) (contracts.SellerLogin, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if sellerID == "" || !validEmail(email) {
+		return contracts.SellerLogin{}, nil
+	}
+	// A seller that already holds a login can never collide: ProvisionSellerLogin reuses that row
+	// before it ever looks at the address (an email rotated since approval).
+	if _, ok, err := p.repo.BySellerID(ctx, sellerID); err != nil {
+		return contracts.SellerLogin{}, err
+	} else if ok {
+		return contracts.SellerLogin{}, nil
+	}
+	existing, ok, err := p.repo.ByEmailLower(ctx, email)
+	if err != nil || !ok {
+		return contracts.SellerLogin{}, err
+	}
+	// forceOverride is false on purpose: this answers what the approval would do on its own, and an
+	// override is the caller's separate, deliberate decision.
+	action, reason := collisionVerdict(existing, sellerID, false)
+	if action != collisionSkip {
+		return contracts.SellerLogin{}, nil
+	}
+	conflict := contracts.SellerLogin{Skipped: true, Reason: reason, Email: existing.Email}
+	if existing.Role == auth.RoleSeller && existing.SubRole == "" {
+		conflict.ExistingSellerID, conflict.ExistingUserID = existing.SellerID, existing.UserID
+	}
+	return conflict, nil
+}
+
 // resolveCollision handles the live login that already owns the address: reuse it when it is this
 // seller's own, refuse when it can never be used here, otherwise report the other seller so the
 // console can offer the override — and reassign + reset that login when the override was asked for.
