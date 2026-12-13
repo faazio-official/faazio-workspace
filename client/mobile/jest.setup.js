@@ -34,3 +34,26 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }))
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
+
+
+// Firebase's native SDK ships ESM-only builds that Jest's CommonJS runtime cannot `require` (the
+// suites that import it through GatewayClient fail with "Must use import to load ES Module"), and it
+// has no JS implementation under Jest. Only the native seam is stubbed here: OTP, session and push
+// logic still runs for real, and a suite that needs different Firebase behaviour re-mocks these two
+// itself (see src/services/__tests__/firebaseAuth.timeout.test.ts).
+jest.mock('@react-native-firebase/app', () => ({
+  getApps: () => [],
+  getApp: () => ({ options: {} }),
+  initializeApp: () => ({ options: {} }),
+  deleteApp: () => Promise.resolve(),
+  getUtils: () => ({}),
+}));
+
+jest.mock('@react-native-firebase/auth', () => {
+  const auth = { currentUser: null, settings: {}, onAuthStateChanged: () => () => {} };
+  return {
+    getAuth: () => auth,
+    signInWithPhoneNumber: () => Promise.reject(new Error('firebase auth is stubbed under Jest')),
+    signOut: () => Promise.resolve(),
+  };
+});

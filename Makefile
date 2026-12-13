@@ -46,8 +46,12 @@ gen-types:
 	fi
 	@echo "gen-types OK"
 
-# 2) Backend: migration-prefix uniqueness, Go build/vet/test/boundary lint, then the schema probes.
-test-backend: verify-migrations verify-go verify-db
+# 2) Backend: migration-prefix uniqueness, then the Go build, vet, tests and boundary lint. The
+# schema gate is the separate `verify-db` target on purpose: `cmd/dbcheck` asserts the
+# migrated-but-unseeded state (0196 requires every non-deleted product to carry variant_group_id,
+# which the seed's catalogue rows do not), so CI runs `make verify-db` between "apply migrations"
+# and "seed", and `make test-backend` after the seed.
+test-backend: verify-migrations verify-go
 
 # Every migration file has a unique numeric prefix; a duplicate means two changes race the same slot.
 verify-migrations:
@@ -68,8 +72,9 @@ verify-go:
 	cd $(GATEWAY) && go test -count=1 -p 1 ./...
 	cd $(GATEWAY) && go run ./tools/importlint
 
-# Schema gate: needs a migrated database. Exits 0 with a loud skip message when DATABASE_URL is
-# unset — a skip is never a pass, CI always sets it (see AGENTS.md).
+# Schema gate: `cmd/dbcheck` asserts the migrated-but-unseeded schema and data invariants, so CI
+# runs it between "apply migrations" and "seed" (see test-backend above). Needs a migrated database;
+# exits 0 with a loud skip message when DATABASE_URL is unset — a skip is never a pass.
 verify-db:
 	@cd $(GATEWAY) && { set -a; [ -f .env ] && . ./.env >/dev/null 2>&1; set +a; }; \
 	if [ -z "$$DATABASE_URL" ]; then \

@@ -155,10 +155,12 @@ no change is needed — but always check before finishing.
 ## Verification runner — TERMINAL or REMOTE (settle this before verifying)
 The gate is one thing, whoever runs it: `.github/workflows/verify.yml` runs the same targets
 `make verify` runs (`gen-types` = portal capabilities regenerated from the gateway registry with a
-drift check; `test-backend` = migration prefixes + `go build`/`vet`/`test`/`importlint` against a
-throwaway Postgres + `cmd/dbcheck`; `test-frontend` = mobile `ts:check` + `check:boundaries` + jest,
-portal `tsc` + vitest, plus `next build` in the `frontend` job). What differs is only **who runs
-it** — so establish your runner once per session and never guess:
+drift check; `test-backend` = migration prefixes + `go build`/`vet`/`test`/`importlint`;
+`test-frontend` = mobile `ts:check` + `check:boundaries` + jest, portal `tsc` + vitest, plus
+`next build` in the `frontend` job). The schema gate `verify-db` (`cmd/dbcheck`) is its own target
+because it asserts the migrated-but-unseeded state: CI runs it between "apply migrations" and "seed",
+before `make test-backend`. What differs is only **who runs it** — so establish your runner once per
+session and never guess:
 
 ```bash
 make verify-probe      # prints TERMINAL or REMOTE
@@ -252,12 +254,14 @@ ever compiled for these agents.
 
 `.github/workflows/verify.yml` triggers on `push` to `ai/**`, `feat/**`, `fix/**` and `main`, on
 `pull_request` (any branch), and on `workflow_dispatch`. It is a thin wrapper: three parallel jobs,
-each one `make` call, so `make verify` locally and CI run the same commands.
+each one make-driven, so `make verify` locally and CI run the same commands.
 
 ```bash
 make gen-types         # types job: capabilities.generated.ts regenerated + git diff --exit-code
+make verify-db         # backend job, between "apply migrations" and "seed": cmd/dbcheck (the schema
+                       #   gate asserts the migrated-but-unseeded state, so it cannot run after seed)
 make test-backend      # backend job: migration prefixes, go build/vet, the contract subset by name,
-                       #   go test ./..., importlint, cmd/dbcheck (against throwaway Postgres+Valkey)
+                       #   go test ./..., importlint (needs the seeded database)
 make test-frontend     # frontend job: mobile ts:check + check:boundaries + jest, portal tsc + vitest
 npx next build         # frontend job, after test-frontend (needs NEXT_PUBLIC_GATEWAY_URL)
 ```

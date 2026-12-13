@@ -1,8 +1,10 @@
 name: Verify
 
-# One gate for the whole monorepo. Each job runs exactly one target of the root `Makefile`, and
-# `make verify` is those three targets in order (gen-types -> test-backend -> test-frontend), so CI
-# and a dev machine cannot drift and nothing here duplicates a command that lives in `make`.
+# One gate for the whole monorepo. Every check is a target of the root `Makefile`: the `types` job
+# runs `make gen-types`, the `backend` job runs `make verify-db` then `make test-backend`, and the
+# `frontend` job runs `make test-frontend` plus `next build`. `make verify` is gen-types ->
+# test-backend -> test-frontend locally, so CI and a dev machine cannot drift and nothing here
+# duplicates a command that lives in `make`.
 #
 # This file is a thin wrapper on purpose: never add a second workflow or a helper `.sh` for a check
 # (AGENTS.md -> "CI and file boundaries"). A red job is fixed in code, never by narrowing or dropping
@@ -80,16 +82,21 @@ jobs:
         with:
           go-version-file: server/gateway/go.mod
           cache-dependency-path: server/gateway/go.sum
-      # Provision the throwaway database only. Everything that is a check lives in `make
-      # test-backend` (build, vet, the contract subset by name, `./...`, importlint, cmd/dbcheck),
-      # so this step must not grow test or lint commands of its own.
-      - name: Apply migrations + seed
+      # Provision the throwaway database only; every check is a make target. Order matters: the
+      # schema gate asserts the migrated-but-unseeded state, so it runs before the seed and
+      # `make test-backend` (which needs the seeded fixtures its integration tests assert on) runs
+      # after it.
+      - name: Apply migrations
         run: |
           for f in ../supabase/migrations/*.sql; do
             echo "applying $f"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
+      - name: Schema assertions (make verify-db)
+        run: make verify-db
+        working-directory: ${{ github.workspace }}
+      - name: Seed
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
       - name: Backend gate (make test-backend)
         run: make test-backend
         working-directory: ${{ github.workspace }}
