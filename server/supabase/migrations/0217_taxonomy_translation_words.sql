@@ -175,6 +175,10 @@ update taxonomy.categories c
 -- NOT VALID: existing rows are not checked (a gap reported today is fixed by authoring or by the next
 -- word), every new insert/update is. A category can therefore never go live in four languages with a
 -- blank one, and the Go write paths auto-fill via internal/translit before saving.
+--
+-- Bootstrap rows are exempt: `created_by` is `system` for `server/supabase/seed/` and `migration:*` for
+-- this repo's own migrations, and neither can author four languages at insert time. A row a super admin
+-- or seller creates through the portal carries their id and is enforced.
 do $$ begin
   if not exists (
     select 1 from pg_constraint
@@ -184,11 +188,17 @@ do $$ begin
     alter table taxonomy.categories
       add constraint categories_active_translated
       check (not (is_active or show_on_home_rail)
+             or coalesce(created_by, '') in ('system', 'seed')
+             or coalesce(created_by, '') like 'seed%'
+             or coalesce(created_by, '') like 'migration:%'
              or (btrim(name_ta) <> '' and btrim(name_kn) <> ''
                  and btrim(name_hi) <> '' and btrim(name_ml) <> ''))
       not valid;
   end if;
 end $$;
+
+comment on constraint categories_active_translated on taxonomy.categories is
+  'An active or home-rail category must carry ta/kn/hi/ml. NOT VALID: pre-existing rows are exempt until authored, and bootstrap rows (created_by system/seed/migration:*) are exempt because they cannot author four languages at insert time.';
 
 comment on constraint categories_active_translated on taxonomy.categories is
   'An active or home-rail category must carry ta/kn/hi/ml. NOT VALID: pre-existing rows are exempt until authored; every new write is enforced.';
