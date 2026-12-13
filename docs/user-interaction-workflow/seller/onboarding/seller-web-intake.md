@@ -41,12 +41,15 @@
    `SUSPENDED` the submit answers `409 application_already_exists` with
    `{ status, businessName, maskedPhone, matchedField }` (`matchedField` = `phone` / `email` /
    `both`) and no row is written; the form replaces itself with a status card naming the shop, the
-   masked number and the field that is already taken, with a **Use a different email** / **Use a
-   different phone number** button that returns to Step 1 with that input cleared and focused, and
-   telling the owner to sign in to the app to
-   see status or upload anything Super Admin asked for. A `REJECTED` application for the same merchant
-   is **not** blocked — the resubmission promotes that row back to `PENDING_REVIEW` in place with the
-   newly uploaded KYC and shop media.
+   masked number and the field that is already taken, with three actions: **Sign in to Seller Console
+   to manage or add a shop →** (`https://app.faazio.com/seller/stores` — the only surface that can
+   add a shop to an existing account), and a **Use a different email** / **Use a different phone
+   number** button that returns to Step 1 with that input cleared and focused, telling the owner to
+   sign in to the app to see status or upload anything Super Admin asked for. A `REJECTED`
+   application for the same merchant is **not** blocked — the resubmission promotes that row back to
+   `PENDING_REVIEW` in place with the newly uploaded KYC and shop media, matched by the owner
+   account, then the owner phone's trailing 10 digits (so a row recorded before `0197` in another
+   format still matches), then the contact email.
 
 ### Uploads
 
@@ -70,9 +73,10 @@
   the **Landing Page** source badge.
 - **Already applied:** `409 application_already_exists` renders "Application already submitted" —
   the shop name, the status in words (under review / active / on hold), the masked number to sign in
-  with, and **which submitted field collided** (`matchedField`: phone / email / both), with a **Use a
-  different email** / **Use a different phone number** button that returns to Step 1 with that input
-  cleared and focused — instead of a form or a bare `email_taken`.
+  with, and **which submitted field collided** (`matchedField`: phone / email / both), with a **Sign in
+  to Seller Console to manage or add a shop →** link (`https://app.faazio.com/seller/stores`) and a
+  **Use a different email** / **Use a different phone number** button that returns to Step 1 with that
+  input cleared and focused — instead of a form or a bare `email_taken`.
 - **Error:** field-level checks identify missing or malformed details; gateway failures and failed
   uploads are reported inline, with no fake success state.
 - **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.
@@ -96,4 +100,8 @@ The public endpoint aliases and KYC upload route are the gateway contract for th
 
 - [`seller-registration.md`](./seller-registration.md) — the separate customer-app application.
 - [`index.md`](./index.md) — the onboarding domain index.
+- [`../../../architecture/sell-with-us-web-vs-app.md`](../../../architecture/sell-with-us-web-vs-app.md)
+  — forensic trace of this page against the app pipeline: payload diff, the 409 guard, why this page
+  cannot add a shop to an existing account, and the login-provisioning collision behind "No shop linked
+  to this account yet".
 - `docs/FAAZIO_USER_FLOW_GUIDE.md` — landing page application flow and control inventory.

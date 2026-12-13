@@ -1336,8 +1336,13 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 // matchOpenInquiry finds an INQUIRY row this merchant already owns, by contact phone or email. It
 // returns its seller id and any shop photos it carries, so an app application promotes the enquiry
 // instead of duplicating it (0129). No match is the normal case.
+//
+// The phone is compared by its trailing ten digits, the identity sellers_phone_active_uniq and the
+// duplicate guard use: a row written before 0197 still holds the digits as typed, and the submitter
+// sends "+91 …", so comparing the strings would hand one merchant a second seller row.
 func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone, email string) (string, []ShopPhoto, error) {
-	if phone == "" && email == "" {
+	key := phoneMatchKey(phone)
+	if key == "" && email == "" {
 		return "", nil, nil
 	}
 	var (
@@ -1347,9 +1352,9 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 	err := q.QueryRow(ctx, `
 		select seller_id, shop_photos from sellers.sellers
 		 where status = 'INQUIRY'
-		   and ((nullif($1,'') is not null and phone = $1)
-		     or (nullif($2,'') is not null and lower(contact_email) = lower($2)))
-		 order by created_at desc limit 1`, phone, email).Scan(&id, &photos)
+		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
+		     or ($2 <> '' and lower(contact_email) = lower($2)))
+		 order by created_at desc limit 1`, key, email).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil
@@ -1361,9 +1366,15 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 
 // matchRejectedApplication finds a rejected application this account is resubmitting, by owner
 // account (the customer-app user) or by contact phone/email. Resubmitting rewrites that row instead
-// of inserting a second application, which the contact-email unique index would refuse.
+// of inserting a second application, which the contact-email unique index and
+// sellers_phone_active_uniq would refuse.
+//
+// The phone is compared by its trailing ten digits, exactly like the duplicate guard
+// (FindActiveByPhoneOrEmail) and the unique index: a REJECTED row written before 0197 stored the
+// digits as typed, so a "+91 …" resubmission of the same number is the same merchant.
 func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier, userID, phone, email string) (string, []ShopPhoto, error) {
-	if userID == "" && phone == "" && email == "" {
+	key := phoneMatchKey(phone)
+	if userID == "" && key == "" && email == "" {
 		return "", nil, nil
 	}
 	var (
@@ -1374,9 +1385,9 @@ func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier
 		select seller_id, shop_photos from sellers.sellers
 		 where status = 'REJECTED'
 		   and ((nullif($1,'') is not null and user_id = $1)
-		     or (nullif($2,'') is not null and phone = $2)
-		     or (nullif($3,'') is not null and lower(contact_email) = lower($3)))
-		 order by updated_at desc limit 1`, userID, phone, email).Scan(&id, &photos)
+		     or ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
+		     or ($3 <> '' and lower(contact_email) = lower($3)))
+		 order by updated_at desc limit 1`, userID, key, email).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil
