@@ -24,11 +24,19 @@ function voiceModule(): VoiceModule | null {
   return cached;
 }
 
-/** Speech locale for a Faazio language id. Falls back to Indian English. */
+/**
+ * Speech locale for a Faazio language id. Falls back to Indian English.
+ *
+ * One `*-IN` locale per shipped language, so a shopper who reads Kannada can speak Kannada. A device
+ * with no offline voice pack for that locale fires `onError` and the caller retries the phrase in
+ * English — that fallback is why this stays a plain map rather than probing the device first.
+ */
 export function speechLocaleForLanguage(language: string | undefined): string {
   switch ((language ?? 'en').toLowerCase()) {
     case 'ta':
       return 'ta-IN';
+    case 'kn':
+      return 'kn-IN';
     case 'ml':
       return 'ml-IN';
     case 'te':

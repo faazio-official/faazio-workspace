@@ -1589,18 +1589,32 @@ export class GatewayClient {
 
   /**
    * Voice search: up to three speech-recognition alternatives are fuzzy-matched
-   * against the catalog's English + native phonetic aliases (`GET /search/voice`).
-   * The server caches the phrase for an hour and ranks by trigram similarity.
+   * against the catalog's English + translated names and native phonetic aliases
+   * (`GET /search/voice`). The server caches the phrase for an hour and ranks by
+   * trigram similarity.
+   *
+   * `district` scopes the match to the shopper's delivery area — the same header
+   * `searchProducts` sends, so a spoken query returns what the typed search would.
+   * `locale` names the language the recognizer heard, so a Kannada phrase matches
+   * the Kannada translation of a Mart, Food or Pharma row instead of English only.
    */
-  async voiceSearch(candidates: string[], app?: AppBrand): Promise<ProductView[]> {
+  async voiceSearch(
+    candidates: string[],
+    app?: AppBrand,
+    locale?: string,
+  ): Promise<ProductView[]> {
     const params = new URLSearchParams();
     candidates
       .filter((c) => c.trim().length > 0)
       .slice(0, 3)
       .forEach((c, i) => params.set(`q${i + 1}`, c));
     if (app) params.set('app', app);
+    if (locale) params.set('locale', locale);
     return this.serverOnly(
-      () => this.http<ProductView[]>(`/search/voice?${params.toString()}`),
+      () =>
+        this.http<ProductView[]>(`/search/voice?${params.toString()}`, {
+          headers: this.districtHeader(),
+        }),
     );
   }
 
