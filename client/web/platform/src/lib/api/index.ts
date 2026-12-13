@@ -3454,6 +3454,9 @@ export async function createSellerVendor(input: CreateVendorInput): Promise<Sell
     openTime?: string;
     closeTime?: string;
     isOpen?: boolean;
+    // 0212: the shop's cash-on-delivery switch, in either spelling (camelCase first).
+    acceptsCod?: boolean;
+    accepts_cod?: boolean;
   }>("/seller/stores", {
     name: input.name,
     ...(input.nameTa ? { nameTa: input.nameTa } : {}),
