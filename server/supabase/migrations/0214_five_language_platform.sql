@@ -103,51 +103,75 @@ alter table catalog.products
 -- Existing rows carry name_ta (0107/0108), name_ml / name_hi (0161) and the Tamil descriptions; the
 -- backfill lifts them into `translations` without touching a key that is already set (|| keeps the
 -- right-hand side on a duplicate key, so translations wins and the backfill is idempotent).
-update taxonomy.categories set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' and description_ta = '' then null else jsonb_strip_nulls(
-      jsonb_build_object('name', nullif(name_ta, ''), 'desc', nullif(description_ta, ''))) end
-  )) || translations
- where translations = '{}'::jsonb and (name_ta <> '' or description_ta <> '');
+-- The description column is `description_ta` on some tables and `desc_text_ta` on others, so every
+-- backfill reads the row as jsonb: `to_jsonb(t) ->> 'col'` yields NULL for a column the table does
+-- not have instead of failing the migration.
+update taxonomy.categories c set translations = jsonb_strip_nulls(jsonb_build_object(
+    'ta', case when coalesce(to_jsonb(c) ->> 'name_ta', '') = ''
+                 and coalesce(to_jsonb(c) ->> 'description_ta', '') = ''
+               then null else jsonb_strip_nulls(jsonb_build_object(
+                 'name', nullif(coalesce(to_jsonb(c) ->> 'name_ta', ''), ''),
+                 'desc', nullif(coalesce(to_jsonb(c) ->> 'description_ta', ''), ''))) end
+  )) || c.translations
+ where c.translations = '{}'::jsonb and coalesce(to_jsonb(c) ->> 'name_ta', '') <> '';
 
-update taxonomy.subcategory_attribute_groups set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' then null else jsonb_build_object('name', name_ta) end
-  )) || translations
- where translations = '{}'::jsonb and name_ta <> '';
+update taxonomy.subcategory_attribute_groups g
+   set translations = jsonb_build_object('ta', jsonb_build_object('name', g.name_ta)) || g.translations
+ where g.translations = '{}'::jsonb and g.name_ta <> '';
 
-update taxonomy.attribute_options set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' then null else jsonb_build_object('name', name_ta) end
-  )) || translations
- where translations = '{}'::jsonb and name_ta <> '';
+update taxonomy.attribute_options o
+   set translations = jsonb_build_object('ta', jsonb_build_object('name', o.name_ta)) || o.translations
+ where o.translations = '{}'::jsonb and o.name_ta <> '';
 
-update directory.stores set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' and desc_text_ta = '' then null else jsonb_strip_nulls(
-      jsonb_build_object('name', nullif(name_ta, ''), 'desc', nullif(desc_text_ta, ''))) end
-  )) || translations
- where translations = '{}'::jsonb and (name_ta <> '' or desc_text_ta <> '');
+update directory.stores s set translations = jsonb_strip_nulls(jsonb_build_object(
+    'ta', case when coalesce(to_jsonb(s) ->> 'name_ta', '') = ''
+                 and coalesce(to_jsonb(s) ->> 'desc_text_ta', '') = ''
+               then null else jsonb_strip_nulls(jsonb_build_object(
+                 'name', nullif(coalesce(to_jsonb(s) ->> 'name_ta', ''), ''),
+                 'desc', nullif(coalesce(to_jsonb(s) ->> 'desc_text_ta', ''), ''))) end
+  )) || s.translations
+ where s.translations = '{}'::jsonb and coalesce(to_jsonb(s) ->> 'name_ta', '') <> '';
 
-update directory.menus set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' and description_ta = '' then null else jsonb_strip_nulls(
-      jsonb_build_object('name', nullif(name_ta, ''), 'desc', nullif(description_ta, ''))) end,
-    'ml', case when name_ml = '' then null else jsonb_build_object('name', name_ml) end,
-    'hi', case when name_hi = '' then null else jsonb_build_object('name', name_hi) end
-  )) || translations
- where translations = '{}'::jsonb
-   and (name_ta <> '' or description_ta <> '' or name_ml <> '' or name_hi <> '');
+update directory.menus m set translations = jsonb_strip_nulls(jsonb_build_object(
+    'ta', case when coalesce(to_jsonb(m) ->> 'name_ta', '') = ''
+                 and coalesce(to_jsonb(m) ->> 'description_ta', '') = ''
+               then null else jsonb_strip_nulls(jsonb_build_object(
+                 'name', nullif(coalesce(to_jsonb(m) ->> 'name_ta', ''), ''),
+                 'desc', nullif(coalesce(to_jsonb(m) ->> 'description_ta', ''), ''))) end,
+    'ml', case when coalesce(to_jsonb(m) ->> 'name_ml', '') = '' then null
+               else jsonb_build_object('name', to_jsonb(m) ->> 'name_ml') end,
+    'hi', case when coalesce(to_jsonb(m) ->> 'name_hi', '') = '' then null
+               else jsonb_build_object('name', to_jsonb(m) ->> 'name_hi') end
+  )) || m.translations
+ where m.translations = '{}'::jsonb
+   and (coalesce(to_jsonb(m) ->> 'name_ta', '') <> ''
+        or coalesce(to_jsonb(m) ->> 'name_ml', '') <> ''
+        or coalesce(to_jsonb(m) ->> 'name_hi', '') <> '');
 
-update directory.addons set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' and group_name_ta = '' then null else jsonb_strip_nulls(
-      jsonb_build_object('name', nullif(name_ta, ''), 'desc', nullif(group_name_ta, ''))) end
-  )) || translations
- where translations = '{}'::jsonb and (name_ta <> '' or group_name_ta <> '');
+update directory.addons a set translations = jsonb_strip_nulls(jsonb_build_object(
+    'ta', case when coalesce(to_jsonb(a) ->> 'name_ta', '') = ''
+                 and coalesce(to_jsonb(a) ->> 'group_name_ta', '') = ''
+               then null else jsonb_strip_nulls(jsonb_build_object(
+                 'name', nullif(coalesce(to_jsonb(a) ->> 'name_ta', ''), ''),
+                 'desc', nullif(coalesce(to_jsonb(a) ->> 'group_name_ta', ''), ''))) end
+  )) || a.translations
+ where a.translations = '{}'::jsonb and coalesce(to_jsonb(a) ->> 'name_ta', '') <> '';
 
-update catalog.products set translations = jsonb_strip_nulls(jsonb_build_object(
-    'ta', case when name_ta = '' and desc_text_ta = '' then null else jsonb_strip_nulls(
-      jsonb_build_object('name', nullif(name_ta, ''), 'desc', nullif(desc_text_ta, ''))) end,
-    'ml', case when name_ml = '' then null else jsonb_build_object('name', name_ml) end,
-    'hi', case when name_hi = '' then null else jsonb_build_object('name', name_hi) end
-  )) || translations
- where translations = '{}'::jsonb
-   and (name_ta <> '' or desc_text_ta <> '' or name_ml <> '' or name_hi <> '');
+update catalog.products p set translations = jsonb_strip_nulls(jsonb_build_object(
+    'ta', case when coalesce(to_jsonb(p) ->> 'name_ta', '') = ''
+                 and coalesce(to_jsonb(p) ->> 'desc_text_ta', '') = ''
+               then null else jsonb_strip_nulls(jsonb_build_object(
+                 'name', nullif(coalesce(to_jsonb(p) ->> 'name_ta', ''), ''),
+                 'desc', nullif(coalesce(to_jsonb(p) ->> 'desc_text_ta', ''), ''))) end,
+    'ml', case when coalesce(to_jsonb(p) ->> 'name_ml', '') = '' then null
+               else jsonb_build_object('name', to_jsonb(p) ->> 'name_ml') end,
+    'hi', case when coalesce(to_jsonb(p) ->> 'name_hi', '') = '' then null
+               else jsonb_build_object('name', to_jsonb(p) ->> 'name_hi') end
+  )) || p.translations
+ where p.translations = '{}'::jsonb
+   and (coalesce(to_jsonb(p) ->> 'name_ta', '') <> ''
+        or coalesce(to_jsonb(p) ->> 'name_ml', '') <> ''
+        or coalesce(to_jsonb(p) ->> 'name_hi', '') <> '');
 
 -- ============================================================ 3. the dual-write trigger
 -- One function for every translated entity. The sibling name_<lang> column wins when it holds text
