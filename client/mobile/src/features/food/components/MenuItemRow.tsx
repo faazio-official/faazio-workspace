@@ -9,7 +9,7 @@ import { ADD_CONTROL } from '@/theme/tokens';
 import { localizedDishDesc, localizedDishName } from '@/lib/localizedText';
 import { availabilityLabel, isOutsideWindow } from '@/lib/availability';
 import { useLanguageStore } from '@/state/languageStore';
-import { hs, ms } from '@/utils/responsive';
+import { hs, ms, vs } from '@/utils/responsive';
 import { foodTheme } from '../constants/theme';
 import { PRICE_COLOR } from '@/theme/brandTokens';
 import RemoteImage from './RemoteImage';
