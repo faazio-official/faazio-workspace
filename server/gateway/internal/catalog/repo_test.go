@@ -256,12 +256,12 @@ func TestProductQueriesMatchScanShape(t *testing.T) {
 		}
 	}
 
-	// The customer projection is 45 wide (the variant_order column feeds CollapseVariants'
-	// primary-pack pick, and the last four carry the selling store's manual pause + publication
-	// state so a card greys in place); the seller projection is 43 wide. Both are pinned here so
-	// widening a projection without widening its Scan fails loudly.
-	if got := destCount["scanProducts"]; got != 45 {
-		t.Fatalf("scanProducts has %d Scan destinations, want 45", got)
+	// The customer projection is 47 wide: 45 carried the variant_order / CollapseVariants pick and the
+	// selling store's manual pause + publication state, and 0213 added the shop's pause expiry and
+	// its temporary hours override so an item with no slots inherits the shop's real answer. Both
+	// projections are pinned here so widening a projection without widening its Scan fails loudly.
+	if got := destCount["scanProducts"]; got != 47 {
+		t.Fatalf("scanProducts has %d Scan destinations, want 47", got)
 	}
 	if destCount["scanSellerProduct"] == 0 {
 		t.Fatal("scanSellerProduct has no Scan call")

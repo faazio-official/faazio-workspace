@@ -70,7 +70,31 @@ func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID st
 		t.Skipf("no in-stock product with a store: %v", err)
 	}
 	openStoreForTest(t, pool, storeID)
+	// The same fixture rule for the ITEM (0195/0213): the commit re-checks each line's own selling
+	// windows, so a seeded window that does not cover the wall clock would refuse the placement as
+	// item_unavailable and this test would fail on the hour instead of on the transaction it pins.
+	openItemForTest(t, pool, productID)
 	return productID, storeID
+}
+
+// openItemForTest clears one product's IST selling windows for the test and puts them back afterwards.
+func openItemForTest(t *testing.T, pool *pgxpool.Pool, productID string) {
+	t.Helper()
+	ctx := context.Background()
+	var slots []byte
+	if err := pool.QueryRow(ctx, `
+		select coalesce(availability_slots, '[]'::jsonb)
+		  from catalog.products where id = $1`, productID).Scan(&slots); err != nil {
+		t.Fatalf("read product window: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			`update catalog.products set availability_slots = $2::jsonb where id = $1`, productID, slots)
+	})
+	if _, err := pool.Exec(ctx, `
+		update catalog.products set availability_slots = '[]'::jsonb where id = $1`, productID); err != nil {
+		t.Fatalf("open product for the order: %v", err)
+	}
 }
 
 // openStoreForTest widens one shop's selling window to the whole day and puts the original window back
@@ -90,7 +114,9 @@ func openStoreForTest(t *testing.T, pool *pgxpool.Pool, storeID string) {
 	})
 	if _, err := pool.Exec(ctx, `
 		update directory.stores
-		   set open_time = '00:00', close_time = '23:59', manual_closed = false, rush_until = null
+		   set open_time = '00:00', close_time = '23:59', manual_closed = false,
+		       manual_close_reason = '', paused_until = null, rush_until = null,
+		       open_override_until = null
 		 where id = $1`, storeID); err != nil {
 		t.Fatalf("open store for the order: %v", err)
 	}

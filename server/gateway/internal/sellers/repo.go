@@ -113,6 +113,12 @@ type Seller struct {
 	StoreID        string `json:"storeId,omitempty"`
 	ShowSellerName bool   `json:"showSellerName"`
 	ShowAddress    bool   `json:"showAddress"`
+	// StoreApprovalStatus + StoreIsLive are the first shop's own verdict and listing switch (0201).
+	// An account can be ACTIVE while the shop it just registered still waits as PENDING_REVIEW, and
+	// that mismatch is exactly what read as "Your shop / Not live yet" on the seller console: the
+	// Super Admin list now carries both, so the two states are never confused again.
+	StoreApprovalStatus string `json:"storeApprovalStatus,omitempty"`
+	StoreIsLive         bool   `json:"storeIsLive"`
 	// The first shop's Mart binding (0192), so the admin seller list can show the one root category
 	// and sub-category a seller is registered under without opening the detail page.
 	VendorCategoryName    string `json:"vendorCategoryName,omitempty"`
@@ -501,6 +507,8 @@ const vendorRollup = `
 	  select seller_id as vendor_seller_id, count(*)::int as vendor_count,
 	         array_agg(distinct app::text) as vendor_apps,
 	         (array_agg(id order by created_at))[1] as vendor_store_id,
+	         (array_agg(approval_status::text order by created_at))[1] as vendor_approval_status,
+	         (array_agg(is_live order by created_at))[1] as vendor_is_live,
 	         bool_and(show_seller_name) as show_seller_name,
 	         bool_and(show_address) as show_address
 	    from directory.stores group by seller_id
@@ -520,7 +528,8 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 	           order by st.created_at limit 1), s.owner_name),
 	coalesce(vcat.name, ''), coalesce(vsub.name, ''),
-	coalesce(vst.seller_subcategory_ids, '{}'::text[]), coalesce(vst.dietary_mode, 'BOTH')`
+	coalesce(vst.seller_subcategory_ids, '{}'::text[]), coalesce(vst.dietary_mode, 'BOTH'),
+	coalesce(v.vendor_approval_status, ''), coalesce(v.vendor_is_live, false)`
 
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
 // and the admin detail so every seller read exposes vendorCount/vendorApps consistently. The base
@@ -2291,7 +2300,8 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	var apps []string
 	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName,
 		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName,
-		&sc.s.VendorSubCategoryIDs, &sc.s.VendorDietaryMode)
+		&sc.s.VendorSubCategoryIDs, &sc.s.VendorDietaryMode,
+		&sc.s.StoreApprovalStatus, &sc.s.StoreIsLive)
 	if err := row.Scan(dest...); err != nil {
 		return Seller{}, err
 	}

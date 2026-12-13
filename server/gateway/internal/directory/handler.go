@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/auth"
@@ -1014,53 +1015,105 @@ func (h *Handler) setStoreLive(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, store)
 }
 
-// setStoreAvailability flips the seller's manual open/close switch and (re)starts or clears a rush
-// window (0199). It is the write behind the portal's Open/Closed and Rush hour controls; every
-// read path (directory cards, cart, checkout) honours the same columns.
+// setStoreAvailability writes the seller's three availability statements (0199/0213). They are separate
+// fields on purpose — one overloaded minute count could not say "pause for 30 min" and "stay open 30 min
+// more" apart, which is exactly how a MART hours override got read as a Food kitchen rush. It is the
+// write behind the portal's Pause / Hours / Rush controls and the app's status pill; every read path
+// (directory cards, cart, checkout) honours the same columns.
 func (h *Handler) setStoreAvailability(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
 		ManualClosed *bool   `json:"manualClosed"`
 		Reason       *string `json:"reason"`
-		RushMinutes  *int    `json:"rushMinutes"`
+		// pauseMinutes: 0 = until the seller reopens, >0 = auto-resume after that many minutes.
+		PauseMinutes *int `json:"pauseMinutes"`
+		// overrideMinutes: -1 keep, 0 clear, 1..240 open outside the scheduled hours (MART/FOOD/PHARMA).
+		OverrideMinutes *int `json:"overrideMinutes"`
+		// rushMinutes: -1 keep, 0 clear, 15..120 Kitchen Rush window (FOOD only).
+		RushMinutes *int `json:"rushMinutes"`
+		// rushPrepBufferMins: 5..30 extra prep minutes the rush adds (FOOD only).
+		RushPrepBufferMins *int `json:"rushPrepBufferMins"`
 	}
 	if err := httpx.Decode(r, &body); err != nil || body.ManualClosed == nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "`manualClosed` boolean is required")
 		return
 	}
-	if body.RushMinutes != nil && (*body.RushMinutes < -1 || *body.RushMinutes > 24*60) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "rushMinutes must be between -1 and 1440")
-		return
-	}
-	reason := ""
+	in := AvailabilityInput{ManualClosed: *body.ManualClosed, OverrideMinutes: -1, RushMinutes: -1}
 	if body.Reason != nil {
-		reason = strings.TrimSpace(*body.Reason)
+		in.Reason = strings.TrimSpace(*body.Reason)
 	}
-	if len(reason) > 500 {
+	if len(in.Reason) > 500 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "reason must be 500 characters or fewer")
 		return
 	}
-	rushMinutes := -1
+	if body.PauseMinutes != nil {
+		if *body.PauseMinutes < 0 || *body.PauseMinutes > maxPauseMinutes {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "pauseMinutes must be between 0 and 1440")
+			return
+		}
+		in.PauseMinutes = *body.PauseMinutes
+	}
+	if body.OverrideMinutes != nil {
+		if *body.OverrideMinutes < -1 || *body.OverrideMinutes > maxOverrideMinutes {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "overrideMinutes must be between -1 and 240")
+			return
+		}
+		in.OverrideMinutes = *body.OverrideMinutes
+	}
+	rushStart := false
 	if body.RushMinutes != nil {
-		rushMinutes = *body.RushMinutes
+		v := *body.RushMinutes
+		if v < -1 || v > maxRushMinutes || (v > 0 && v < minRushMinutes) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"rushMinutes must be -1, 0, or between 15 and 120")
+			return
+		}
+		in.RushMinutes = v
+		rushStart = v > 0
+	}
+	// A rush with no buffer would promise nothing, so a start without one takes the default surge.
+	in.RushPrepBufferMins = defaultRushPrepBufferMins
+	if body.RushPrepBufferMins != nil {
+		if *body.RushPrepBufferMins < minRushPrepBufferMins || *body.RushPrepBufferMins > maxRushPrepBufferMins {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "rushPrepBufferMins must be between 5 and 30")
+			return
+		}
+		in.RushPrepBufferMins = *body.RushPrepBufferMins
 	}
 	sellerID, district, scopeOK := managementScope(r)
 	if !scopeOK {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no store scope on this account")
 		return
 	}
-	// Vertical scope (0130) is checked against the stored row before the write.
-	if app, found, appErr := h.repo.StoreApp(r.Context(), id, sellerID, district); appErr != nil {
+	// Vertical scope (0130) is checked against the stored row before the write, together with the one
+	// open rule: Kitchen Rush Mode is a FOOD-only statement about a kitchen that is open right now, so a
+	// MART/PHARMA shop, and a closed kitchen, can never enter it.
+	state, found, stateErr := h.repo.StoreOpenState(r.Context(), id, sellerID, district)
+	if stateErr != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
 	} else if !found {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
 		return
-	} else if !auth.CanAccessVertical(r.Context(), app) {
+	} else if !auth.CanAccessVertical(r.Context(), state.App) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
 		return
 	}
-	store, ok, err := h.repo.SetStoreAvailability(r.Context(), id, sellerID, district, *body.ManualClosed, reason, rushMinutes)
+	if rushStart {
+		if !strings.EqualFold(state.App, "FOOD") {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"Kitchen Rush Mode is available to Food shops only")
+			return
+		}
+		// The shop must be open when the rush starts, and it must stay open: a request that pauses
+		// and rushes in one breath would leave a closed kitchen promising extra prep time.
+		if in.ManualClosed || !state.OpenNow(time.Now()) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"Kitchen Rush Mode needs a shop that is open and accepting orders")
+			return
+		}
+	}
+	store, ok, err := h.repo.SetStoreAvailability(r.Context(), id, sellerID, district, in)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
@@ -1074,17 +1127,36 @@ func (h *Handler) setStoreAvailability(w http.ResponseWriter, r *http.Request) {
 	h.cache.Del(r.Context(), cache.Store(id))
 	h.flushGeo(r.Context(), store.Latitude, store.Longitude)
 	h.cache.Del(r.Context(), cache.StoreProducts(id))
+	h.cache.Del(r.Context(), cache.StoreStatus(id))
 	// The compiled Home/Mart/Food/Pharma feeds embed this shop and its window for five minutes. A
-	// pause has to land now, not after TTL, so every district/locale projection is dropped
-	// write-around; it recompiles on the next read.
+	// pause, an hours override or a rush has to land now, not after TTL, so every district/locale
+	// projection is dropped write-around; it recompiles on the next read.
 	h.cache.DelPrefix(r.Context(), cache.SduiPrefix)
 	action := "STORE_OPENED"
 	if store.ManualClosed {
 		action = "STORE_CLOSED"
 	}
 	h.log(r, "directory.stores", action, id)
+	if in.OverrideMinutes != 0 {
+		h.log(r, "directory.stores", "STORE_HOURS_OVERRIDE", id)
+	}
+	if in.RushMinutes != 0 {
+		h.log(r, "directory.stores", "STORE_KITCHEN_RUSH", id)
+	}
 	httpx.JSON(w, http.StatusOK, store)
 }
+
+// The seller-stated bounds of the three availability statements (0213): a pause may last a day, an
+// hours override a working day, and a kitchen rush is a peak, never a shift.
+const (
+	maxPauseMinutes           = 24 * 60
+	maxOverrideMinutes        = 240
+	minRushMinutes            = 15
+	maxRushMinutes            = 120
+	minRushPrepBufferMins     = 5
+	maxRushPrepBufferMins     = 30
+	defaultRushPrepBufferMins = 10
+)
 
 // setStoreCover links a confirmed PUBLIC media asset (by id or object key) as the store cover, or
 // clears it when neither is supplied, scoped to the owning seller unless admin.

@@ -91,3 +91,50 @@ Server: checkout re-checks the same rule at commit — `AssertStoresOpenTx` read
 `is_live`, `approval_status`, `open_time`, `close_time` and `rush_until` inside the order transaction
 and answers `409 store_closed` for a shop that `storehours.IsOpen` reports closed, so a window that
 closes between the quote and the commit cannot accept the order.
+
+
+
+## Update 0213 — hours override (every sector) vs. Kitchen Rush (Food only), and a pause that lifts itself
+
+`rush_until` used to mean two unrelated things, and the console offered the same "rush" control to a
+Mart, a pharmacy and a restaurant. `0213_hours_override_and_food_rush.sql` splits the column set:
+
+| Column | Sector | Meaning |
+|---|---|---|
+| `directory.stores.open_override_until` | MART · FOOD · PHARMA | Temporary hours override: the shop takes orders until this instant even outside `open_time`–`close_time`. |
+| `directory.stores.paused_until` | all | When a manual pause lifts itself. `NULL` on a running pause means "until the seller reopens". |
+| `directory.stores.rush_until` + `rush_prep_buffer_mins` | FOOD only | Kitchen Rush Mode: the window during which new orders take the extra prep minutes (5–30). A `CHECK` refuses either column on any other vertical. |
+| `checkout.orders.estimated_prep_mins` | FOOD | The prep promise locked on the order at placement (base estimate + the rush buffer active then), so a later rush never rewrites an order already in the kitchen. |
+
+`PUT /seller/stores/{id}/availability` now takes three discriminated fields — `manualClosed` (+
+`reason`, `pauseMinutes`), `overrideMinutes` (`-1` keep · `0` clear · `1..240` set/extend, capped 240
+minutes from now) and `rushMinutes` (+`rushPrepBufferMins`; `-1` keep · `0` clear · `15..120`). Each is
+its own `CASE` on its own column, so a pause never clears a running hours override and an override
+never unpauses a shop. `rushMinutes > 0` answers `400 bad_request` unless the shop is a FOOD shop that
+is open right now.
+
+`/seller/rush-hour` redirects to `/seller/restaurant-status`: it was the page that offered a Mart hours
+override under the word "rush".
+
+**Rows:** the status page now has three rows, not two.
+
+| Row | Sector | Sheet |
+|---|---|---|
+| Accepting orders | all | **Why are you closing?** — reason + *Reopen automatically* (30 min / 1 hour / 2 hours / until I turn it back on) |
+| Hours | all | 30m / 1h / 1.5h / 2h, or **End now** while an override runs |
+| Kitchen Rush · +Prep | FOOD, only while open | +10 / +15 / +20 min extra prep for 30m / 45m / 60m, or **End rush now** |
+
+The Orders strip (`ShopStatusStrip`) renders the same two extra controls, and renders
+`ShopScopeState` (skeleton → **Retry** → "No shop linked") when the list is loading, failed or empty:
+an unread shop can no longer surface as *Your shop / Pending Super Admin verification*.
+
+Server: `storehours.IsOpen(manualClosed, pausedUntil, openOverrideUntil, open, close, now)` is the one
+rule (`pause` → `override` → `window`), and `IsItemAvailable` takes the same shop inputs so an item with
+no `availability_slots` inherits an override-open shop (`409 item_unavailable` on an override cart line
+was this gap). `AssertStoresOpenTx` re-checks every shop **and** every line's slots inside the commit
+transaction, and `EstimatedPrepMins` freezes the promise on `checkout.orders.estimated_prep_mins`.
+
+Super Admin: `GET /sellers` now carries `storeApprovalStatus` + `storeIsLive` (the first shop's own
+verdict and listing switch), so `/admin/super/sellers` shows *Shop PENDING_REVIEW* / *Offline* next to an
+ACTIVE account instead of the roster and the seller console disagreeing. `PUT
+/admin/seller-stores/{id}/customer-visibility` applies across every store of that seller.

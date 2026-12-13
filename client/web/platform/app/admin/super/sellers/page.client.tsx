@@ -300,6 +300,32 @@ function SuperSellers() {
                   <TableCell className="num text-right">{seller.rating.toFixed(1)}</TableCell>
                   <TableCell>
                     <StatusPill status={seller.status} />
+                    {/* The shop's OWN verdict and listing switch (0201/0213). An account can be
+                        ACTIVE while the shop it just registered still waits as PENDING_REVIEW —
+                        that mismatch is what the seller console read as "Your shop / Not live yet"
+                        while this board said ACTIVE, so both states are named here. */}
+                    {seller.storeId ? (
+                      <span className="mt-1 flex flex-wrap items-center gap-1">
+                        <span
+                          className={
+                            seller.storeApprovalStatus === "ACTIVE"
+                              ? "rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success"
+                              : "rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold text-warning"
+                          }
+                        >
+                          Shop {seller.storeApprovalStatus || "unknown"}
+                        </span>
+                        <span
+                          className={
+                            seller.storeIsLive
+                              ? "rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-foreground"
+                              : "rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground"
+                          }
+                        >
+                          {seller.storeIsLive ? "Online" : "Offline"}
+                        </span>
+                      </span>
+                    ) : null}
                     {seller.status === "PENDING_DELETION" ? (
                       <span className="mt-1 block text-[11px] font-medium text-destructive">
                         Scheduled for deletion ({seller.activeOrderCount ?? 0} active order

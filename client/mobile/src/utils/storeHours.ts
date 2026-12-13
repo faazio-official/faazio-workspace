@@ -72,10 +72,25 @@ export interface StoreHours {
    */
   manualClosed?: boolean;
   /**
+   * When a manual pause lifts itself (0213). A paused shop with an auto-resume is closed now but can
+   * say "reopens 3:40 PM", so a shopper knows the shop is coming back rather than gone.
+   */
+  pausedUntil?: string;
+  /**
+   * A temporary hours override (0213) every sector may set — open early or stay open past
+   * `closeTime`. It is NOT Kitchen Rush Mode: a Mart or a pharmacy shop carries one too.
+   */
+  openOverrideUntil?: string;
+  /**
+   * Kitchen Rush Mode is running with this much extra prep (0213), FOOD only, so the card can warn
+   * "High demand · +15m prep" instead of the usual delivery estimate.
+   */
+  rushPrepBufferMins?: number;
+  /**
    * The server's own verdict (`storehours.IsOpen`): online, approved, not paused, and either in a
-   * rush window or inside the active hours. Present on Store/Product/DishCard reads now, so a card
-   * renders the server's answer instead of re-deriving it. `undefined` (an older row) falls back to
-   * the local clock rule below.
+   * running hours override or inside the active hours. Present on Store/Product/DishCard reads now, so
+   * a card renders the server's answer instead of re-deriving it. `undefined` (an older row) falls
+   * back to the local clock rule below.
    */
   isOpen?: boolean;
 }
@@ -100,21 +115,60 @@ function istMinutes(now: Date): number {
  * True when the shop accepts orders at `now` (default: right now).
  *
  * The server's own answer wins whenever it travelled with the row: `manualClosed` (0199) closes the
- * shop immediately, whatever the clock says, and `isOpen` is the whole rule (published, approved,
- * not paused, rush or hours) already evaluated by `storehours.IsOpen`. Only a row that carries
- * neither falls back to the local IST window rule — which mirrors `internal/directory.StoreOpenNow`,
- * and treats absent or unparseable clocks as "always open", so a data gap never invents a closure.
+ * shop immediately, whatever the clock says, and `isOpen` is the whole rule (published, approved, not
+ * paused, inside a running hours override or inside the hours) already evaluated by
+ * `storehours.IsOpen`. Only a row that carries neither falls back to the local IST window rule — with
+ * `openOverrideUntil`/`pausedUntil` honoured, so a card never greys a shop the server calls open.
+ *
+ * `rushPrepBufferMins` deliberately does NOT open anything: Kitchen Rush Mode adds prep time to a
+ * shop that is already open, and treating it as an open reason was the bug that made a Mart hours
+ * override and a Food prep buffer the same flag.
  */
 export function isStoreOpenNow(hours: StoreHours, now: Date = new Date()): boolean {
-  if (hours.manualClosed === true) return false;
+  if (hours.manualClosed === true) {
+    // A pause with an auto-resume still closes the shop until it lifts; the expiry only gives the
+    // card a "reopens at" line, it never reopens the shop on its own here.
+    return false;
+  }
   if (hours.isOpen === false) return false;
   if (hours.isOpen === true) return true;
+  const override = overrideEnd(hours.openOverrideUntil);
+  if (override !== null && override > now.getTime()) return true;
   const open = clockMinutes(hours.openTime);
   const close = clockMinutes(hours.closeTime);
   if (open === null || close === null || open === close) return true;
   const current = istMinutes(now);
   if (open < close) return current >= open && current < close;
   return current >= open || current < close;
+}
+
+/** The epoch millis of an ISO instant, or null when it is absent or unparseable. */
+function overrideEnd(iso?: string): number | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * The "High demand · +15m prep" note for a Food card, or '' when the kitchen is not rushing. It is
+ * read off the server's own buffer, so the app never invents a surcharge the kitchen did not set.
+ */
+export function rushPrepNote(hours: StoreHours): string {
+  const mins = hours.rushPrepBufferMins ?? 0;
+  if (mins <= 0 || !isStoreOpenNow(hours)) return '';
+  return `High demand · +${mins}m prep`;
+}
+
+/**
+ * The line under a paused card: "Paused · reopens 3:40 PM" when the seller set an auto-resume, and ''
+ * when the pause is indefinite (the card already says it is paused).
+ */
+export function pauseNote(hours: StoreHours): string {
+  if (hours.manualClosed !== true || !hours.pausedUntil) return '';
+  const at = overrideEnd(hours.pausedUntil);
+  if (at === null) return '';
+  const clock = new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return `Paused · reopens ${clock}`;
 }
 
 /** Display clock for a closed card ("09:00 – 21:00"), or '' when the shop has no window. */

@@ -48,7 +48,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
        show_seller_name, show_address,
        coalesce(manual_closed, false), rush_until, approval_status::text,
-       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
+       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH'),
+       open_override_until, paused_until, coalesce(rush_prep_buffer_mins, 0)
   from directory.stores`
 
 // storeListSelect is the public list projection: it never fetches the PII columns (address/phone),
@@ -63,7 +64,8 @@ select id, app::text, name, categories, rating, reviews_count, delivery_time, di
        case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
        show_seller_name, show_address,
        coalesce(manual_closed, false), rush_until, approval_status::text,
-       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
+       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH'),
+       open_override_until, paused_until, coalesce(rush_prep_buffer_mins, 0)
   from directory.stores`
 
 // ByApp returns stores for one app (empty app = all).
@@ -215,7 +217,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       case when app::text = 'PHARMA' then coalesce(drug_license_number,'') else '' end,
 		       show_seller_name, show_address,
 		       coalesce(manual_closed, false), rush_until, approval_status::text,
-		       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH')
+		       coalesce(seller_subcategory_ids, '{}'::text[]), coalesce(dietary_mode, 'BOTH'),
+		       open_override_until, paused_until, coalesce(rush_prep_buffer_mins, 0)
 		from directory.stores
 		where is_live
 		  and approval_status = 'ACTIVE'
@@ -320,7 +323,8 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[]),
 		       coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
-		       coalesce(m.availability_slots, '[]'::jsonb)
+		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
 		  left join taxonomy.categories sub on sub.id = m.sub_category_id
@@ -349,14 +353,20 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 			openTime  string
 			closeTime string
 			slotsRaw  []byte
+			// 0213: the venue's pause and its hours override, so a dish's selling window is judged
+			// against the shop the shopper would actually order from.
+			manualOut         bool
+			pausedUntil       *time.Time
+			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
 			&d.SectionID, &d.SubCategoryID, &d.SectionName, &d.SubCategoryName, &d.DietaryType,
-			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw); err != nil {
+			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw,
+			&manualOut, &pausedUntil, &openOverrideUntil); err != nil {
 			return nil, err
 		}
-		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
 		// The registry key wins when it can be resolved; otherwise the row's stored image text is
 		// used, moved onto the current media base if it is a legacy `/assets/{key}` reference.
 		if imageKey != nil && *imageKey != "" && r.cdnBase != "" {
@@ -452,6 +462,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
 		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
+		       st.open_override_until, st.paused_until, coalesce(st.rush_prep_buffer_mins, 0),
 		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
 		       coalesce(m.section_id, coalesce(sub.parent_id, '')), coalesce(sec.name, '')
 		  from directory.menus m
@@ -487,23 +498,27 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 			openTime  string
 			closeTime string
 			slotsRaw  []byte
-			manualOut bool
-			rushUntil *time.Time
-			live      bool
-			approval  string
+			manualOut         bool
+			rushUntil         *time.Time
+			live              bool
+			approval          string
+			openOverrideUntil *time.Time
+			pausedUntil       *time.Time
+			rushPrepMins      int
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
 			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw,
 			&manualOut, &rushUntil, &live, &approval,
+			&openOverrideUntil, &pausedUntil, &rushPrepMins,
 			&d.SubCategoryID, &d.SubCategoryName, &d.SectionID, &d.SectionName); err != nil {
 			return nil, err
 		}
-		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
 		// The venue window travels with the card so the SDUI rail can re-evaluate the flag when the
 		// five-minute cached feed is served; the pause flag travels with it for the same reason.
 		d.OpenTime, d.CloseTime = openTime, closeTime
 		d.ManualClosed = manualOut
-		d.IsOpen = storeOrderable(live, approval, manualOut, rushUntil, openTime, closeTime)
+		d.IsOpen = storeOrderable(live, approval, manualOut, pausedUntil, openOverrideUntil, openTime, closeTime)
 		d.Price = price / 100
 		if mrp != nil && *mrp > price {
 			orig := *mrp / 100
@@ -632,6 +647,7 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
 		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
+		       st.open_override_until, st.paused_until, coalesce(st.rush_prep_buffer_mins, 0),
 		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
 		       coalesce(m.section_id, coalesce(sub.parent_id, '')), coalesce(sec.name, '')
 		  from directory.menus m
@@ -677,10 +693,13 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 			openTime  string
 			closeTime string
 			slotsRaw  []byte
-			manualOut bool
-			rushUntil *time.Time
-			live      bool
-			approval  string
+			manualOut         bool
+			rushUntil         *time.Time
+			live              bool
+			approval          string
+			openOverrideUntil *time.Time
+			pausedUntil       *time.Time
+			rushPrepMins      int
 		)
 		if err := rows.Scan(&p.ID, &p.StoreID, &p.Shop, &p.Name, &p.NameTA,
 			&p.Desc, &p.DescTA,
@@ -688,6 +707,7 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 			&imageKey, &imageOld,
 			&openTime, &closeTime, &slotsRaw,
 			&manualOut, &rushUntil, &live, &approval,
+			&openOverrideUntil, &pausedUntil, &rushPrepMins,
 			&p.TaxonomyCategoryID, &p.SubCategoryName,
 			&p.ParentCategoryID, &p.SectionName); err != nil {
 			return nil, err
@@ -717,8 +737,8 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		}
 		p.ManualClosed = manualOut
 		p.OpenTime, p.CloseTime = openTime, closeTime
-		p.IsOpen = storeOrderable(live, approval, manualOut, rushUntil, openTime, closeTime)
-		p.AvailabilitySlots, p.IsAvailableNow, p.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw)
+		p.IsOpen = storeOrderable(live, approval, manualOut, pausedUntil, openOverrideUntil, openTime, closeTime)
+		p.AvailabilitySlots, p.IsAvailableNow, p.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
 		// The card names the dish's own family: the cuisine when the seller wrote one, else the
 		// leaf sub-category, so a search row is never blank under the name.
 		p.Category = strings.TrimSpace(cuisine)
@@ -761,6 +781,11 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			manualClosed   bool
 			rushUntil      *time.Time
 			approvalStatus string
+			// 0213: the temporary hours override (every vertical), the pause expiry and the
+			// Food-only Kitchen Rush prep buffer.
+			openOverrideUntil *time.Time
+			pausedUntil       *time.Time
+			rushPrepMins      int
 		)
 		if err := rows.Scan(
 			&s.ID, &s.App, &s.Name, &s.Categories, &rating, &reviews,
@@ -772,11 +797,23 @@ func scanStores(rows pgx.Rows, cdnBase string) ([]contracts.Store, error) {
 			&showSellerName, &showAddress,
 			&manualClosed, &rushUntil, &approvalStatus,
 			&s.SellerSubCategoryIDs, &s.DietaryMode,
+			&openOverrideUntil, &pausedUntil, &rushPrepMins,
 		); err != nil {
 			return nil, err
 		}
 		s.ManualClosed = manualClosed
-		s.IsOpen = storeOrderable(s.IsLive, approvalStatus, manualClosed, rushUntil, s.OpenTime, s.CloseTime)
+		s.IsOpen = storeOrderable(s.IsLive, approvalStatus, manualClosed, pausedUntil, openOverrideUntil, s.OpenTime, s.CloseTime)
+		s.PausedUntil = isoField(pausedUntil)
+		s.OpenOverrideUntil = isoField(openOverrideUntil)
+		// The rush end is clamped to the day's shutter, so a card never advertises a window the
+		// shop cannot actually run.
+		if end := storehours.RushEnd(rushUntil, s.OpenTime, s.CloseTime, openOverrideUntil, time.Now()); end != nil {
+			s.RushUntil = isoField(end)
+			if strings.EqualFold(s.App, "FOOD") {
+				s.RushPrepBufferMins = storehours.PrepBufferMins(s.App, rushPrepMins, rushUntil,
+					s.OpenTime, s.CloseTime, openOverrideUntil, time.Now())
+			}
+		}
 		// The registry key wins when it resolves; otherwise the stored cover text is used, moved onto
 		// the current media base if it is a legacy `/assets/{key}` reference.
 		if coverKey != nil && *coverKey != "" && cdnBase != "" {
@@ -900,7 +937,13 @@ type SellerStore struct {
 	// an active rush window keeps it orderable outside its scheduled hours.
 	ManualClosed      bool   `json:"manualClosed"`
 	ManualCloseReason string `json:"manualCloseReason,omitempty"`
-	RushUntil         string `json:"rushUntil,omitempty"`
+	// RushUntil is FOOD-only Kitchen Rush Mode (0213): the window during which new orders take the
+	// extra prep minutes below. PausedUntil is when a manual pause lifts itself (empty = indefinite),
+	// and OpenOverrideUntil is the temporary hours override every sector may set.
+	RushUntil          string `json:"rushUntil,omitempty"`
+	PausedUntil        string `json:"pausedUntil,omitempty"`
+	OpenOverrideUntil  string `json:"openOverrideUntil,omitempty"`
+	RushPrepBufferMins int    `json:"rushPrepBufferMins,omitempty"`
 }
 
 // rushActive reports whether the seller's rush window (0199) is still running at now.
@@ -973,9 +1016,11 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 	out := []SellerStore{}
 	for rows.Next() {
 		var (
-			s         SellerStore
-			updatedAt time.Time
-			rushUntil *time.Time
+			s                 SellerStore
+			updatedAt         time.Time
+			rushUntil         *time.Time
+			pausedUntil       *time.Time
+			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode, &s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
 			&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
@@ -987,16 +1032,21 @@ func (r *Repo) SellerStores(ctx context.Context, sellerID, district string) ([]S
 			&s.ShowSellerName, &s.ShowAddress,
 			&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
 			&s.SellerSubCategoryIDs, &s.DietaryMode, &s.AcceptsCOD, &s.ApprovalStatus,
+			&openOverrideUntil, &pausedUntil, &s.RushPrepBufferMins,
 			&s.SellerSubCategoryID, &s.SellerCategoryName, &s.SellerSubCategoryName); err != nil {
 			return nil, err
 		}
 		s.Rating = math.Round(s.Rating*10) / 10
 		s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 		s.Hours = s.OpenTime + " – " + s.CloseTime
-		if rushUntil != nil {
-			s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+		s.PausedUntil = isoField(pausedUntil)
+		s.OpenOverrideUntil = isoField(openOverrideUntil)
+		if end := storehours.RushEnd(rushUntil, s.OpenTime, s.CloseTime, openOverrideUntil, time.Now()); end != nil {
+			s.RushUntil = isoField(end)
+			s.RushPrepBufferMins = storehours.PrepBufferMins(s.App, s.RushPrepBufferMins, rushUntil,
+				s.OpenTime, s.CloseTime, openOverrideUntil, time.Now())
 		}
-		s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, rushUntil, s.OpenTime, s.CloseTime)
+		s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, pausedUntil, openOverrideUntil, s.OpenTime, s.CloseTime)
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -1035,7 +1085,7 @@ func (r *Repo) SetStoreLive(ctx context.Context, id, sellerID, district string, 
 	return s, true, nil
 }
 
-// StoreStatus is the public pause projection (0199): the two flags a customer screen needs to know
+// StoreStatus is the public pause projection (0199/0213): the flags a customer screen needs to know
 // whether a shop is taking orders, without the PII and commercial fields a full store row carries.
 type StoreStatus struct {
 	StoreID      string `json:"storeId"`
@@ -1043,7 +1093,13 @@ type StoreStatus struct {
 	ManualClosed bool   `json:"manualClosed"`
 	IsOpen       bool   `json:"isOpen"`
 	Reason       string `json:"reason,omitempty"`
-	RushUntil    string `json:"rushUntil,omitempty"`
+	// PausedUntil is when a pause lifts itself; OpenOverrideUntil is the temporary hours override
+	// (every sector). Both let the app say "back at 4:10 PM" / "open till 11:00 PM" exactly.
+	PausedUntil       string `json:"pausedUntil,omitempty"`
+	OpenOverrideUntil string `json:"openOverrideUntil,omitempty"`
+	// RushUntil + RushPrepBufferMins are FOOD-only Kitchen Rush Mode, already clamped server-side.
+	RushUntil          string `json:"rushUntil,omitempty"`
+	RushPrepBufferMins int    `json:"rushPrepBufferMins,omitempty"`
 }
 
 // StoreStatus reads one store's pause state for the public status endpoint. It is deliberately
@@ -1054,47 +1110,142 @@ func (r *Repo) StoreStatus(ctx context.Context, id string) (StoreStatus, bool, e
 		return StoreStatus{}, false, fmt.Errorf("directory: database not configured")
 	}
 	var (
-		s         StoreStatus
-		approval  string
-		openTime  string
-		closeTime string
-		rushUntil *time.Time
+		s                 StoreStatus
+		app               string
+		approval          string
+		openTime          string
+		closeTime         string
+		rushUntil         *time.Time
+		openOverrideUntil *time.Time
+		pausedUntil       *time.Time
+		rushPrepMins      int
 	)
 	err := r.pool.QueryRow(ctx, `
 		select id, is_live, coalesce(manual_closed, false), coalesce(manual_close_reason, ''),
 		       coalesce(open_time::text, '09:00'), coalesce(close_time::text, '21:00'),
-		       rush_until, approval_status::text
+		       rush_until, approval_status::text, app::text,
+		       open_override_until, paused_until, coalesce(rush_prep_buffer_mins, 0)
 		  from directory.stores where id = $1`, id).
-		Scan(&s.StoreID, &s.IsLive, &s.ManualClosed, &s.Reason, &openTime, &closeTime, &rushUntil, &approval)
+		Scan(&s.StoreID, &s.IsLive, &s.ManualClosed, &s.Reason, &openTime, &closeTime, &rushUntil, &approval,
+			&app, &openOverrideUntil, &pausedUntil, &rushPrepMins)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return StoreStatus{}, false, nil
 		}
 		return StoreStatus{}, false, err
 	}
-	s.IsOpen = storeOrderable(s.IsLive, approval, s.ManualClosed, rushUntil, openTime, closeTime)
-	if rushUntil != nil {
-		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+	s.IsOpen = storeOrderable(s.IsLive, approval, s.ManualClosed, pausedUntil, openOverrideUntil, openTime, closeTime)
+	s.PausedUntil = isoField(pausedUntil)
+	s.OpenOverrideUntil = isoField(openOverrideUntil)
+	if end := storehours.RushEnd(rushUntil, openTime, closeTime, openOverrideUntil, time.Now()); end != nil {
+		s.RushUntil = isoField(end)
+		s.RushPrepBufferMins = storehours.PrepBufferMins(app, rushPrepMins, rushUntil, openTime, closeTime, openOverrideUntil, time.Now())
 	}
 	return s, true, nil
 }
 
-// SetStoreAvailability writes the seller's manual open/close switch and rush window (0199), scoped
-// to the caller's seller_id or district (strict). Closed writes both the flag and the reason;
-// opening clears the reason. rushMinutes > 0 starts (or refreshes) a rush window, 0 clears it, and
-// -1 leaves it untouched.
-func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district string, manualClosed bool, reason string, rushMinutes int) (SellerStore, bool, error) {
+// AvailabilityInput is the discriminated availability write (0213). The three seller statements are
+// separate fields, never one overloaded minute count, so a pause can never clear a running hours
+// override and a rush can never silently unpause a shop:
+//
+//   - ManualClosed + Reason + PauseMinutes — the pause, and when it lifts itself (0 = until the
+//     seller reopens). Opening never touches the hours override.
+//   - OverrideMinutes — the temporary hours override of MART / FOOD / PHARMA: -1 keeps it, 0 clears
+//     it, 1..240 sets or extends it by that many minutes from max(now, the running override), capped
+//     at 240 minutes from now. It never alters manualClosed.
+//   - RushMinutes + RushPrepBufferMins — FOOD-only Kitchen Rush Mode: -1 keeps it, 0 clears the
+//     window and the buffer, 15..120 starts or extends it with a 5..30 minute prep buffer.
+type AvailabilityInput struct {
+	ManualClosed bool
+	Reason       string
+	PauseMinutes int
+
+	OverrideMinutes    int
+	RushMinutes        int
+	RushPrepBufferMins int
+}
+
+// StoreOpenState is the availability input a validated write needs: the shop's app brand plus the
+// flags and window that decide whether a Kitchen Rush window may start at all. Scoped to the caller.
+type StoreOpenState struct {
+	App               string
+	IsLive            bool
+	ApprovalStatus    string
+	ManualClosed      bool
+	PausedUntil       *time.Time
+	OpenOverrideUntil *time.Time
+	RushUntil         *time.Time
+	OpenTime          string
+	CloseTime         string
+}
+
+// OpenNow evaluates the one open rule on a stored state, so the handler decides a rush start with the
+// same rule the cards, the cart and checkout use.
+func (s StoreOpenState) OpenNow(now time.Time) bool {
+	if !s.IsLive || s.ApprovalStatus != "ACTIVE" {
+		return false
+	}
+	return storehours.IsOpen(s.ManualClosed, s.PausedUntil, s.OpenOverrideUntil, s.OpenTime, s.CloseTime, now)
+}
+
+// StoreOpenState reads the flags a Kitchen Rush start has to validate against, scoped to the caller's
+// seller_id or district (strict). ok=false means the store is not in the caller's scope.
+func (r *Repo) StoreOpenState(ctx context.Context, id, sellerID, district string) (StoreOpenState, bool, error) {
+	if r.pool == nil {
+		return StoreOpenState{}, false, fmt.Errorf("directory: database not configured")
+	}
+	var s StoreOpenState
+	err := r.pool.QueryRow(ctx, `
+		select s.app::text, coalesce(s.is_live, false), coalesce(s.approval_status::text, ''),
+		       coalesce(s.manual_closed, false), s.paused_until, s.open_override_until, s.rush_until,
+		       coalesce(s.open_time::text, '09:00'), coalesce(s.close_time::text, '21:00')
+		  from directory.stores s
+		 where s.id = $1 and (
+		       ($2 <> '' and s.seller_id = $2) or
+		       ($3 <> '' and exists (
+		          select 1 from sellers.sellers se
+		           where se.seller_id = s.seller_id and se.district_code = $3)) or
+		       ($2 = '' and $3 = ''))`, id, sellerID, district).
+		Scan(&s.App, &s.IsLive, &s.ApprovalStatus, &s.ManualClosed, &s.PausedUntil,
+			&s.OpenOverrideUntil, &s.RushUntil, &s.OpenTime, &s.CloseTime)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return StoreOpenState{}, false, nil
+		}
+		return StoreOpenState{}, false, err
+	}
+	return s, true, nil
+}
+
+// SetStoreAvailability writes the seller's pause, its temporary hours override and its Food-only
+// Kitchen Rush window (0199/0213), scoped to the caller's seller_id or district (strict). Each
+// statement is its own CASE on its own column, so one write can never cross-contaminate the others;
+// closed writes both the flag and the reason, opening clears the reason and the pause expiry.
+func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district string, in AvailabilityInput) (SellerStore, bool, error) {
 	if r.pool == nil {
 		return SellerStore{}, false, fmt.Errorf("directory: database not configured")
 	}
+	reason := in.Reason
 	if len(reason) > 500 {
 		reason = reason[:500]
 	}
-	if manualClosed && reason == "" {
+	if in.ManualClosed && reason == "" {
 		reason = "Closed by the seller"
 	}
-	if !manualClosed {
+	if !in.ManualClosed {
 		reason = ""
+	}
+	overrideMinutes := in.OverrideMinutes
+	if overrideMinutes < -1 {
+		overrideMinutes = -1
+	}
+	rushMinutes := in.RushMinutes
+	if rushMinutes < -1 {
+		rushMinutes = -1
+	}
+	rushPrep := in.RushPrepBufferMins
+	if rushPrep < 0 {
+		rushPrep = 0
 	}
 	// The written row is mapped by the SAME `scanSellerStore` as `SellerStores`, so the flag the
 	// console mirrors after this write is the flag the next list read reports: a shop that is paused,
@@ -1103,10 +1254,23 @@ func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district 
 		update directory.stores s
 		   set manual_closed = $3,
 		       manual_close_reason = $4,
+		       paused_until = case when $3 and $5 > 0 then now() + make_interval(mins => $5) end,
+		       open_override_until = case
+		           when $7 = -1 then s.open_override_until
+		           when $7 = 0 then null
+		           else least(
+		               greatest(now(), coalesce(s.open_override_until, now())) + make_interval(mins => $7),
+		               now() + make_interval(mins => 240))
+		       end,
 		       rush_until = case
-		           when $5 = -1 then s.rush_until
-		           when $5 = 0 then null
-		           else now() + make_interval(mins => $5)
+		           when $8 = -1 then s.rush_until
+		           when $8 = 0 then null
+		           else now() + make_interval(mins => $8)
+		       end,
+		       rush_prep_buffer_mins = case
+		           when $8 = -1 then s.rush_prep_buffer_mins
+		           when $8 = 0 then 0
+		           else $9
 		       end,
 		       updated_at = now()
 		 where s.id = $1 and (
@@ -1116,7 +1280,8 @@ func (r *Repo) SetStoreAvailability(ctx context.Context, id, sellerID, district 
 		           where se.seller_id = s.seller_id and se.district_code = $6)) or
 		       ($2 = '' and $6 = ''))
 		 returning `+sellerStoreColumns,
-		id, sellerID, manualClosed, reason, rushMinutes, district))
+		id, sellerID, in.ManualClosed, reason, in.PauseMinutes, district,
+		overrideMinutes, rushMinutes, rushPrep))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -1169,14 +1334,16 @@ func StoreOpenNow(open, close string, now time.Time) bool {
 }
 
 // storeOrderable is the ONE place a customer-facing "can I order right now?" flag is built for a
-// directory row: the shop must be published (is_live), approved, not paused by its seller (0199), and
-// either inside a running rush window or inside its active hours. Every store and product projection
-// in this package calls it, so the flag a card greys on is the flag checkout refuses on.
-func storeOrderable(live bool, approval string, manualClosed bool, rushUntil *time.Time, open, close string) bool {
+// directory row: the shop must be published (is_live), approved, not paused by its seller (0199, with
+// the 0213 pause expiry), and either inside a running temporary hours override or inside its active
+// hours. Kitchen Rush Mode is deliberately absent — it adds prep time to an open kitchen, it never opens
+// a closed one. Every store and product projection in this package calls it, so the flag a card greys on
+// is the flag checkout refuses on.
+func storeOrderable(live bool, approval string, manualClosed bool, pausedUntil, openOverrideUntil *time.Time, open, close string) bool {
 	if !live || approval != "ACTIVE" {
 		return false
 	}
-	return storehours.IsOpen(manualClosed, rushUntil, open, close, time.Now())
+	return storehours.IsOpen(manualClosed, pausedUntil, openOverrideUntil, open, close, time.Now())
 }
 
 const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''), coalesce(s.state_code,''),
@@ -1190,13 +1357,16 @@ const sellerStoreColumns = `s.id, s.name, s.app::text, coalesce(s.seller_id,''),
 	s.show_seller_name, s.show_address,
 	s.manual_closed, coalesce(s.manual_close_reason,''), s.rush_until,
 	coalesce(s.seller_subcategory_ids,'{}'::text[]), coalesce(s.dietary_mode,'BOTH'),
-	s.accepts_cod, s.approval_status::text`
+	s.accepts_cod, s.approval_status::text,
+	s.open_override_until, s.paused_until, coalesce(s.rush_prep_buffer_mins, 0)`
 
 func scanSellerStore(row pgx.Row) (SellerStore, error) {
 	var (
-		s         SellerStore
-		updatedAt time.Time
-		rushUntil *time.Time
+		s                 SellerStore
+		updatedAt         time.Time
+		rushUntil         *time.Time
+		pausedUntil       *time.Time
+		openOverrideUntil *time.Time
 	)
 	if err := row.Scan(&s.ID, &s.Name, &s.App, &s.SellerID, &s.StateCode, &s.Address, &s.Phone, &s.Hours, &s.DeliveryTime,
 		&s.IsVeg, &s.IsLive, &s.Rating, &updatedAt, &s.PlatformFeePct, &s.SellerCategoryID,
@@ -1207,18 +1377,25 @@ func scanSellerStore(row pgx.Row) (SellerStore, error) {
 		&s.InstantDelivery, &s.AcceptsScheduledOrders, &s.ScheduleLeadTimeMinutes, &s.ScheduleSlots,
 		&s.ShowSellerName, &s.ShowAddress,
 		&s.ManualClosed, &s.ManualCloseReason, &rushUntil,
-		&s.SellerSubCategoryIDs, &s.DietaryMode, &s.AcceptsCOD, &s.ApprovalStatus); err != nil {
+		&s.SellerSubCategoryIDs, &s.DietaryMode, &s.AcceptsCOD, &s.ApprovalStatus,
+		&openOverrideUntil, &pausedUntil, &s.RushPrepBufferMins); err != nil {
 		return SellerStore{}, err
 	}
 	s.Rating = math.Round(s.Rating*10) / 10
 	s.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	s.Hours = s.OpenTime + " – " + s.CloseTime
-	if rushUntil != nil {
-		s.RushUntil = rushUntil.UTC().Format(time.RFC3339)
+	s.PausedUntil = isoField(pausedUntil)
+	s.OpenOverrideUntil = isoField(openOverrideUntil)
+	// The rush end is clamped to the day's shutter, so the console never offers "until 23:00" for a
+	// kitchen that closes at 21:00.
+	if end := storehours.RushEnd(rushUntil, s.OpenTime, s.CloseTime, openOverrideUntil, time.Now()); end != nil {
+		s.RushUntil = isoField(end)
+		s.RushPrepBufferMins = storehours.PrepBufferMins(s.App, s.RushPrepBufferMins, rushUntil,
+			s.OpenTime, s.CloseTime, openOverrideUntil, time.Now())
 	}
 	// The ONE orderable rule: a read and a write answer with the same flag, so a paused, unapproved
 	// or out-of-hours shop can never look open on one response and closed on the next.
-	s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, rushUntil, s.OpenTime, s.CloseTime)
+	s.IsOpen = storeOrderable(s.IsLive, s.ApprovalStatus, s.ManualClosed, pausedUntil, openOverrideUntil, s.OpenTime, s.CloseTime)
 	return s, nil
 }
 
@@ -1393,15 +1570,35 @@ func (r *Repo) UpdateStore(ctx context.Context, id, sellerID, district string, i
 	return s, true, nil
 }
 
+// SetCustomerVisibility applies the Super Admin's name/address visibility to EVERY shop the seller
+// owning this store runs. One account may own shops in several apps (0071/0149), so a toggle written on
+// the first shop alone left the others publishing a seller name the admin had just hidden — the multi-store
+// toggle that "never moved". The id names the seller, the update covers all of its stores.
 func (r *Repo) SetCustomerVisibility(ctx context.Context, id string, showSellerName, showAddress bool) (SellerStore, bool, error) {
 	if r.pool == nil {
 		return SellerStore{}, false, fmt.Errorf("directory: database not configured")
+	}
+	var sellerID *string
+	if err := r.pool.QueryRow(ctx,
+		`select seller_id from directory.stores where id = $1`, id).Scan(&sellerID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerStore{}, false, nil
+		}
+		return SellerStore{}, false, err
+	}
+	if sellerID != nil && *sellerID != "" {
+		if _, err := r.pool.Exec(ctx, `
+			update directory.stores
+			   set show_seller_name = $2, show_address = $3, updated_at = now()
+			 where seller_id = $1`, *sellerID, showSellerName, showAddress); err != nil {
+			return SellerStore{}, false, err
+		}
 	}
 	s, err := scanSellerStore(r.pool.QueryRow(ctx, `
 		update directory.stores s
 		   set show_seller_name = $2, show_address = $3, updated_at = now()
 		 where s.id = $1
-		 returning `+sellerStoreColumns))
+		 returning `+sellerStoreColumns, id, showSellerName, showAddress))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SellerStore{}, false, nil
@@ -2036,15 +2233,25 @@ func slotParam(slots []storehours.TimeSlot) []byte {
 	return raw
 }
 
-// dishAvailability stamps the read-time flags every customer surface renders (0195). A malformed
-// payload reads as "inherit the venue window".
-func dishAvailability(open, close string, raw []byte) ([]storehours.TimeSlot, bool, string) {
+// dishAvailability stamps the read-time flags every customer surface renders (0195, 0213). A malformed
+// payload reads as "inherit the venue window"; a paused venue, and a running hours override, are judged
+// by the SAME `storehours.IsItemAvailable` the cart and checkout refuse on.
+func dishAvailability(open, close string, raw []byte, manualClosed bool, pausedUntil, openOverrideUntil *time.Time) ([]storehours.TimeSlot, bool, string) {
 	var slots []storehours.TimeSlot
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &slots)
 	}
-	ok, next := storehours.IsItemAvailable(open, close, slots, time.Now())
+	ok, next := storehours.IsItemAvailable(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, time.Now())
 	return slots, ok, next
+}
+
+// isoField formats an optional instant for the wire, so a DTO can omit it instead of publishing an
+// empty string a client would parse as a date.
+func isoField(at *time.Time) string {
+	if at == nil {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339)
 }
 
 // paisaPtr converts an optional rupees value (portal/text contract) to INT8 paisa for the DB.
