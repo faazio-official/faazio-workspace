@@ -950,6 +950,13 @@ type SellerLogin struct {
 // reset with a fresh password. It never applies to an admin or staff login.
 type SellerLoginProvisioner interface {
 	ProvisionSellerLogin(ctx context.Context, sellerID, email, displayName string, forceOverride bool) (SellerLogin, error)
+	// CheckSellerLoginConflict is the read-only half of the provisioner: it reports the live login that
+	// already owns email without creating, reassigning or resetting anything. An approval asks it BEFORE
+	// it commits, because activating a seller whose login can only be skipped leaves an ACTIVE account
+	// with nothing to sign in with. Skipped=false means the address is free (or already this seller's
+	// own login); Skipped=true with ExistingSellerID names the other seller's owner login — the one
+	// collision a superadmin can merge or transfer instead of stranding the account.
+	CheckSellerLoginConflict(ctx context.Context, sellerID, email string) (SellerLogin, error)
 }
 
 // Sub-user invite/credential errors (portal implements the provisioner; sellers maps them to HTTP).

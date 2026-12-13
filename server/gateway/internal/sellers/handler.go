@@ -282,6 +282,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/admin/seller-change-requests", h.listAdminDetailChangeRequests)
 		g.Patch("/admin/seller-change-requests/{requestId}/approve", h.approveDetailChangeRequest)
 		g.Patch("/admin/seller-change-requests/{requestId}/reject", h.rejectDetailChangeRequest)
+		// Store merge rescue for a login-email collision: the second application's shops move onto
+		// the account that already owns the sign-in, and the second account is retired. Super Admin
+		// only, like the force override it is the recommended alternative to.
+		g.Post("/sellers/{id}/merge-into/{targetSellerId}", h.mergeSellerInto)
 	})
 }
 
@@ -1200,6 +1204,17 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Activation mints the portal login, so an address that already belongs to another account is
+	// answered BEFORE the approval commits: activating anyway would approve a seller whose login can
+	// only be skipped, which is an ACTIVE account with nothing to sign in with. The 409 names the
+	// account that owns the address, so the admin merges this shop into it, picks another login
+	// email, or takes that login over — the three fixes, none of which a stranded row offers.
+	if req.Status == "ACTIVE" && req.LoginEmail == "" && !req.ForceOverride {
+		if conflict := h.loginCollision(r, before); conflict != nil {
+			httpx.JSON(w, http.StatusConflict, conflict)
+			return
+		}
+	}
 	after, ok, err := h.repo.SetStatus(r.Context(), id, req.Status, req.Reason, h.actor(r))
 	if err != nil {
 		// 0207: a FOOD shop cannot go live without a valid 14-digit FSSAI, so activating an
@@ -1228,7 +1243,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		// seller is visible on the credentials board with a one-click retry instead of being stranded.
 		// An alternate loginEmail mints on that address in the same request, so an admin who already
 		// knows the contact address collides never needs the retry at all.
-		resp.Credential = h.provisionLogin(r, after, req.LoginEmail, false)
+		resp.Credential = h.provisionLogin(r, after, req.LoginEmail, req.ForceOverride)
 		state, reason := loginVerdict(resp.Credential)
 		// `after` was read before the verdict was persisted, so the response carries the fresh state
 		// itself (reason is empty once the login exists, which clears a stale block reason).
@@ -1253,6 +1268,11 @@ type setStatusRequest struct {
 	// applied to that one mint only — sellers.sellers.contact_email is never rewritten — and minting a
 	// credential never sends a notification of its own.
 	LoginEmail string `json:"loginEmail,omitempty"`
+	// ForceOverride reassigns and resets the login that already owns the contact email instead of
+	// refusing the activation (the superadmin's transfer, 0209). It is the deliberate alternative to
+	// the login_email_conflict refusal, so it also skips that check — and it never applies to an admin
+	// or staff login, which no seller may take over.
+	ForceOverride bool `json:"forceOverride,omitempty"`
 }
 
 type platformFeeRequest struct {
@@ -1430,6 +1450,54 @@ func loginVerdict(c *contracts.SellerLogin) (state, reason string) {
 	}
 }
 
+// loginCollision is the 409 envelope an activation answers when the seller's own contact email already
+// belongs to another portal login: it names the account that holds it (the shop name and how many shops
+// it already runs, so the admin can merge into it) and the one action that fixes each case. nil means
+// nothing collides, so the activation may proceed.
+//
+// A read failure is deliberately NOT a conflict: the provisioner then records the ordinary FAILED verdict
+// after the approval, exactly as it did before this check existed, so a database hiccup never blocks an
+// approval the admin meant to commit.
+func (h *Handler) loginCollision(r *http.Request, s Seller) map[string]any {
+	if h.logins == nil {
+		return nil
+	}
+	ctx := r.Context()
+	conflict, err := h.logins.CheckSellerLoginConflict(ctx, s.SellerID, s.ContactEmail)
+	if err != nil {
+		slog.WarnContext(ctx, "seller_login_collision_check_failed",
+			"seller_id", s.SellerID, "error_type", fmt.Sprintf("%T", err))
+		return nil
+	}
+	if !conflict.Skipped {
+		return nil
+	}
+	existing := SellerIdentity{}
+	if conflict.ExistingSellerID != "" {
+		identity, ok, ierr := h.repo.Identity(ctx, conflict.ExistingSellerID)
+		if ierr != nil {
+			slog.WarnContext(ctx, "seller_login_collision_identity_failed",
+				"seller_id", conflict.ExistingSellerID, "error_type", fmt.Sprintf("%T", ierr))
+		} else if ok {
+			existing = identity
+		}
+	}
+	h.log(r, "SELLER_LOGIN_CONFLICT", s.SellerID, map[string]string{"status": s.Status},
+		map[string]string{"existingSellerId": conflict.ExistingSellerID, "reason": conflict.Reason})
+	return map[string]any{
+		"code": "login_email_conflict",
+		"error": "this contact email already has a portal login — merge this shop into that " +
+			"account, use a different login email, or transfer that login to this seller",
+		"reason":               conflict.Reason,
+		"existingSellerId":     conflict.ExistingSellerID,
+		"existingUserId":       conflict.ExistingUserID,
+		"existingEmail":        conflict.Email,
+		"existingBusinessName": existing.BusinessName,
+		"existingStoreCount":   existing.StoreCount,
+		"seller":               s,
+	}
+}
+
 // provisionLogin creates (or reuses) the seller's portal login and records the verdict on the account
 // (0209). overrideEmail replaces the application's contact email for the retry path, where that address
 // already belongs to another portal login — the reason the automatic provisioning was skipped.
@@ -1562,6 +1630,54 @@ func (h *Handler) provisionSellerLogin(w http.ResponseWriter, r *http.Request) {
 
 type verifyDocRequest struct {
 	Notes string `json:"notes"`
+}
+
+// mergeSellerInto moves every shop of {id} onto {targetSellerId} and retires {id}, so a merchant whose
+// second application collided on the login email keeps ONE sign-in that already shows the new shop in its
+// Store Switcher (POST /sellers/{id}/merge-into/{targetSellerId}). It is the recommended fix on the
+// login-collision dialog, and like the force override it is Super Admin only: it moves a live shop under
+// another merchant's account and retires the one it came from.
+func (h *Handler) mergeSellerInto(w http.ResponseWriter, r *http.Request) {
+	sourceID := chi.URLParam(r, "id")
+	targetID := chi.URLParam(r, "targetSellerId")
+	if auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "merging a seller is a super admin action")
+		return
+	}
+	if sourceID == targetID {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a seller cannot be merged into itself")
+		return
+	}
+	merged, ok, err := h.repo.MergeSellerInto(r.Context(), sourceID, targetID)
+	if err != nil {
+		logSellerPersistenceError(r, "merge", err)
+		httpx.Fail(w, http.StatusInternalServerError, "seller_merge_failed", "could not merge the seller")
+		return
+	}
+	if !ok {
+		// Every refusal is the same 409: the two ids name what was asked, and the fix (pick an
+		// approved, still-live target) is the same whether one account is gone, the target is
+		// suspended or being purged, or the source is already retired.
+		httpx.Fail(w, http.StatusConflict, "merge_not_allowed",
+			"the merge needs two live sellers: the target must be approved and the source must not be retired or scheduled for deletion")
+		return
+	}
+	h.log(r, "SELLER_MERGED", merged.SourceSellerID,
+		map[string]string{"status": "MOVED"},
+		map[string]string{
+			"targetSellerId": merged.TargetSellerID,
+			"storeCount":     strconv.Itoa(len(merged.StoreIDs)),
+		})
+	// The shops changed owner and published, so every cached console read of BOTH accounts is stale:
+	// the whole sellers subtree (list, me, activity, credentials) plus each moved shop's own rows.
+	h.cache.DelPrefix(r.Context(), cache.SellersPrefix)
+	h.cache.DelPrefix(r.Context(), cache.SellerStoresPrefix())
+	h.cache.DelPrefix(r.Context(), cache.SellerMenusPrefix())
+	for _, storeID := range merged.StoreIDs {
+		h.cache.Del(r.Context(), cache.Store(storeID))
+		h.cache.Del(r.Context(), cache.StoreStatus(storeID))
+	}
+	httpx.JSON(w, http.StatusOK, merged)
 }
 
 func (h *Handler) verifyDoc(w http.ResponseWriter, r *http.Request) {

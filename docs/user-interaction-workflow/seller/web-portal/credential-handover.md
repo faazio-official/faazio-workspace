@@ -85,15 +85,42 @@ persisted on the account (`sellers.sellers.login_state` = `PENDING_APPROVAL` | `
    success, `SELLER_LOGIN_REASSIGNED` on the seller that lost a reassigned login) and the board
    re-reads, so a retried seller moves out of the list the moment a login exists.
 6. On `/admin/super/sellers` an `ACTIVE` seller whose `loginState` is `SKIPPED`/`FAILED` carries a
-   **No portal login** warning badge with the exact `loginBlockReason` under it, plus two actions:
-   **Retry Login** (opens the same sheet, normally to mint on an alternate email) and **Assign /
-   Reassign Login**, which after one confirmation calls `POST /sellers/{id}/provision-login` with
-   `{forceOverride: true}` on the seller's `contact_email` and opens **Credential ready** at once —
-   the login collision behind a recently approved shop that no sign-in can reach is fixed from the
-   row itself, without first reproducing the refusal in the sheet.
+   **No portal login** warning badge with the exact `loginBlockReason` under it, plus three actions:
+   **Resolve Login** (re-runs the activation: a freed address mints the login, a colliding one opens the
+   collision dialog below), **Retry Login** (opens the same sheet, normally to mint on an alternate
+   email) and **Assign / Reassign Login**, which after one confirmation calls
+   `POST /sellers/{id}/provision-login` with `{forceOverride: true}` on the seller's `contact_email`
+   and opens **Credential ready** at once — the login collision behind a recently approved shop that no
+   sign-in can reach is fixed from the row itself, without first reproducing the refusal in the sheet.
 7. The retry sheet (**Provision login**, opened from a row or **Retry Login**) offers the same
    **Override & Reset Login for This Seller** button on that refusal, so a super admin never hits a
    dead end there either.
+
+### G. Resolve a login-email collision (`/admin/super/sellers`)
+
+An approval no longer commits when the seller's contact email already belongs to another portal login:
+`PATCH /sellers/{id}/status` answers `409 login_email_conflict` **before** the status change, naming the
+account that holds the address (`existingSellerId`, `existingEmail`, `existingBusinessName`,
+`existingStoreCount`), and the seller stays in review. **Activate** on a row, and **Resolve Login** on an
+`ACTIVE` row whose login was skipped, both open the **Login email already in use** dialog:
+
+1. The dialog names the account that already signs in with the address and how many shops it runs,
+   and says that one login carries several Mart, Food or Pharma shops.
+2. **Merge store into existing account** (recommended) — `POST /sellers/{id}/merge-into/{existingSellerId}`.
+   Every shop of this application moves under the existing login, published, and appears in that
+   merchant's **Store Switcher**; the second application is retired (`REJECTED`, `login_state='SKIPPED'`,
+   `login_block_reason='Merged store(s) into …'`). No password is reset and nothing is handed over.
+3. **Use a different login email** — the typed address is sent as `loginEmail` on the same `PATCH`
+   (or on `POST /sellers/{id}/provision-login` when the row is already `ACTIVE`); the account's
+   `contact_email` is never rewritten.
+4. **Transfer login to this seller** — one confirmation, then the same `PATCH` with
+   `forceOverride: true` (or `POST /sellers/{id}/provision-login` with `{forceOverride: true}` when the
+   row is already `ACTIVE`): the credential is repointed here and its password is reset, the previous
+   owner records `SKIPPED` ("Login reassigned by super admin"), and **Credential ready** opens so the
+   new password can be copied. Only for an abandoned older account.
+5. Every outcome is audited (`SELLER_LOGIN_CONFLICT` on the refusal, `SELLER_MERGED` on the merge,
+   `SELLER_LOGIN_PROVISIONED`/`SELLER_LOGIN_REASSIGNED` on the retries), the roster and the directory
+   caches are purged for both accounts, so the merged shops appear on the very next read.
 
 ### B. View a credential password (`/admin/super/credentials`)
 
@@ -154,14 +181,28 @@ same card under **Seller login** — identical copy/WhatsApp hand-over.
   page-local, like `issued`.
 - `override` (the colliding-login offer) is page-local in both provision sheets: a refusal that names
   another seller's login sets it, and editing the email or reopening the sheet clears it.
+- `collision` on `/admin/super/sellers` (the seller, the `login_email_conflict` envelope and its
+  `approve`/`recover` mode) is page-local too: it opens the collision dialog and is cleared on close, so
+  a dismissed dialog leaves nothing armed.
 
 ## Data path
 
-- `setSellerStatus()` → `PATCH /sellers/{id}/status` (optional `{reason, loginEmail}`) →
-  `sellers/handler.go setStatus` → `portal/seller_login.go ProvisionSellerLogin` →
-  `admins.portal_users` (Argon2id via `PORTAL_PEPPER`), then `Repo.SaveLoginProvision` records the
-  verdict in `sellers.sellers.login_state` / `login_block_reason` (`0209`). A `loginEmail` shapes that
-  one mint's address only — `contact_email` is never rewritten and the mint sends no notification.
+- `setSellerStatus()` → `PATCH /sellers/{id}/status` (optional `{reason, loginEmail, forceOverride}`) →
+  `sellers/handler.go setStatus` → for `ACTIVE` without `loginEmail`/`forceOverride`, `loginCollision` →
+  `portal/seller_login.go CheckSellerLoginConflict` (`collisionVerdict`, read-only) answers
+  `409 login_email_conflict` **before** the write, so no seller is approved with a login that can only be
+  skipped → `portal/seller_login.go ProvisionSellerLogin` → `admins.portal_users` (Argon2id via
+  `PORTAL_PEPPER`), then `Repo.SaveLoginProvision` records the verdict in `sellers.sellers.login_state` /
+  `login_block_reason` (`0209`). A `loginEmail` shapes that one mint's address only — `contact_email` is
+  never rewritten and the mint sends no notification.
+- `mergeSellerInto()` → `POST /sellers/{id}/merge-into/{targetSellerId}` (SUPER_ADMIN) →
+  `sellers/handler.go mergeSellerInto` → `repo.go MergeSellerInto` in one transaction: both accounts are
+  locked in `seller_id` order, the source's `directory.stores` rows are repointed at the target
+  (`approval_status='ACTIVE'`, `is_live=true`, except a FOOD shop without a valid 14-digit FSSAI, which
+  `0207` keeps offline), the source becomes `REJECTED` with `login_state='SKIPPED'` +
+  `login_block_reason='Merged store(s) into {target}'`, and the response carries `storeIds`,
+  `targetBusinessName`, `targetStoreCount`. The handler audits `SELLER_MERGED` and purges the sellers,
+  seller-store and seller-menu subtrees plus each moved shop's `Store`/`StoreStatus` keys.
 - `verifySellerKyc()` → `POST /sellers/{id}/verify-kyc` → same provisioner + verdict write.
 - `provisionSellerLogin()` → `POST /sellers/{id}/provision-login` → `sellers/handler.go
   provisionSellerLogin` (admin-scoped, `ACTIVE` only, optional `{email, forceOverride}`) → the same

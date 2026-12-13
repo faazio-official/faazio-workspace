@@ -88,10 +88,15 @@ web application (/sell-with-us → public form → POST /public/sellers, source 
   temporary password to the approving admin in the response (never logged). Provisioning is
   idempotent — an existing login is reused, and an email already owned by another account is
   reported as skipped, in which case a superadmin can still issue one at `/admin/super/credentials`
-  (HS256 JWT in HttpOnly cookies). Every approval surface **shows** that one-time credential with
-  copy + WhatsApp hand-over (super board sheet, district review card); a login whose password was
-  missed is reset and re-shared from `/admin/super/credentials` (the role-tabbed board, Sellers tab)
-  — see [`web-portal/credential-handover.md`](../web-portal/credential-handover.md).
+  (HS256 JWT in HttpOnly cookies). An `ACTIVE` patch whose contact email already owns another
+  seller's login is **refused before the status changes** (`409 login_email_conflict`, naming that
+  account) so no seller is approved with a login that can never exist; the fixes are
+  `POST /sellers/{id}/merge-into/{targetSellerId}` (the shop joins the existing login), an alternate
+  `loginEmail`, or `forceOverride` (that login is transferred here). Every approval surface **shows**
+  that one-time credential with copy + WhatsApp hand-over (super board sheet, district review card); a
+  login whose password was missed is reset and re-shared from `/admin/super/credentials` (the
+  role-tabbed board, Sellers tab) — see
+  [`web-portal/credential-handover.md`](../web-portal/credential-handover.md).
 - **Compliance is recomputed, not frozen:** the format/checksum adapter runs at application creation
   and is re-run on `PUT /sellers/{id}/bank-account`, `PATCH /sellers/{id}`, `POST /sellers/{id}/edit`,
   and at activation (`verify-kyc` / `PATCH status → ACTIVE`). A `FAILED` verdict blocks activation

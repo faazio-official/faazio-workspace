@@ -40,6 +40,10 @@ import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard
 import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
 import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import {
+  SellerLoginCollisionDialog,
+  type LoginCollisionMode,
+} from "@/components/sellers/SellerLoginCollisionDialog";
+import {
   SellerLoginProvisionSheet,
   type SellerLoginProvisionTarget,
 } from "@/components/sellers/SellerLoginProvisionSheet";
@@ -48,10 +52,12 @@ import { formatDate } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import {
   cancelSellerDeletion,
+  loginEmailCollision,
   provisionSellerLogin,
   setSellerStatus,
   updateStoreCustomerVisibility,
 } from "@/lib/api";
+import type { LoginEmailCollision } from "@/lib/api";
 import { usePortalLoading, useSellers, useSellersBoard } from "@/lib/api/hooks";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
@@ -90,6 +96,14 @@ function SuperSellers() {
   // repoints that login here, so the collision is fixed from the board instead of through a second
   // refusal round in the sheet.
   const [reassigning, setReassigning] = useState<SellerRecord | null>(null);
+  // The login-email collision itself (0209): the gateway refuses the approval and names the account
+  // that holds the address, so the admin merges into it, activates on another address, or transfers
+  // that login — instead of approving a seller nothing can sign in as.
+  const [collision, setCollision] = useState<{
+    seller: SellerRecord;
+    collision: LoginEmailCollision;
+    mode: LoginCollisionMode;
+  } | null>(null);
   const sellers = useSellers({ status });
   // The roster is a live server read, not the snapshot hydration left behind: it is fetched on
   // mount, whenever this tab regains focus, and on Refresh — and a failed read says so with a retry
@@ -129,7 +143,50 @@ function SuperSellers() {
         toast.success("Seller activated");
       }
     } catch (err) {
+      const clash = loginEmailCollision(err);
+      if (clash) {
+        // The refusal is the fix's starting point, not an error to swallow: the dialog names the
+        // account that already signs in with this address.
+        setCollision({ seller, collision: clash, mode: "approve" });
+        return;
+      }
       toast.error("Could not activate the seller", {
+        description: err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // The recovery for a row already ACTIVE with a skipped login (0209): re-running the activation
+  // re-checks the address, so a freed one provisions a login and a colliding one opens the same
+  // dialog instead of a second stranded attempt.
+  const resolveLogin = async (seller: SellerRecord) => {
+    setBusy(seller.sellerId);
+    try {
+      const credential = await setSellerStatus(
+        seller.sellerId,
+        "ACTIVE",
+        "Super admin override: resolve the skipped login",
+      );
+      if (credential?.email) {
+        setIssued({
+          sellerId: seller.sellerId,
+          shopName: seller.shopName,
+          phone: seller.contactPhone,
+          credential,
+        });
+      } else {
+        toast.success("Login resolved");
+      }
+      refreshSellers();
+    } catch (err) {
+      const clash = loginEmailCollision(err);
+      if (clash) {
+        setCollision({ seller, collision: clash, mode: "recover" });
+        return;
+      }
+      toast.error("Could not resolve the login", {
         description: err instanceof ApiError ? err.message : err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -394,6 +451,18 @@ function SuperSellers() {
                             {seller.loginBlockReason}
                           </span>
                         ) : null}
+                        {/* The one-click recovery (0209): re-checks the address, so a freed one
+                            mints the login and a colliding one opens the merge/transfer dialog. */}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-1.5 h-7 gap-1.5"
+                          disabled={busy === seller.sellerId}
+                          onClick={() => void resolveLogin(seller)}
+                        >
+                          <KeyRound aria-hidden className="size-3.5" />
+                          {busy === seller.sellerId ? "Resolving…" : "Resolve Login"}
+                        </Button>
                       </span>
                     ) : null}
                   </TableCell>
@@ -548,6 +617,26 @@ function SuperSellers() {
         open={Boolean(retrying)}
         onOpenChange={(next) => !next && setRetrying(null)}
         onProvisioned={refreshSellers}
+      />
+
+      <SellerLoginCollisionDialog
+        seller={collision?.seller ?? null}
+        collision={collision?.collision ?? null}
+        mode={collision?.mode ?? "approve"}
+        open={Boolean(collision)}
+        onOpenChange={(next) => !next && setCollision(null)}
+        onResolved={refreshSellers}
+        onCredential={(credential) => {
+          // The retry minted (or reassigned) the credential: it is shown once, in the same sheet an
+          // ordinary activation uses, so the password can actually be handed over.
+          if (!collision) return;
+          setIssued({
+            sellerId: collision.seller.sellerId,
+            shopName: collision.seller.shopName,
+            phone: collision.seller.contactPhone,
+            credential,
+          });
+        }}
       />
 
       <AlertDialog

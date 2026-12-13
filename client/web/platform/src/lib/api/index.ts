@@ -68,6 +68,7 @@ import type {
   ShopPhoto,
 
   SellerLoginCredential,
+  SellerMergeResult,
   SellerCredentialGap,
   SellerProfilePatch,
   SellerRecord,
@@ -2535,12 +2536,19 @@ export async function upsertBankAccount(sellerId: string, input: BankAccountInpu
  * fix: a contact email that already belongs to another portal login (`loginEmail`). It shapes the
  * minted credential only — the seller's `contactEmail` on the account is never rewritten — and no
  * notification or message is sent for the credential itself.
+ *
+ * The address collision itself is refused BEFORE the approval commits, as `login_email_conflict` with
+ * the existing account named (`loginEmailCollision(err)`): activating anyway would only approve a
+ * seller whose login can never exist. `forceOverride` is the superadmin's transfer of that existing
+ * login (it is repointed here and reset) and `loginEmail` the different-address fix, so both skip the
+ * refusal; merging the shop into the existing account is `mergeSellerInto`.
  */
 export async function setSellerStatus(
   sellerId: string,
   status: SellerStatus,
   reason?: string,
   loginEmail?: string,
+  opts: { forceOverride?: boolean } = {},
 ): Promise<SellerLoginCredential | null> {
   const before = getSeller(sellerId);
   state().set((s) => ({
@@ -2557,6 +2565,7 @@ export async function setSellerStatus(
         status,
         ...(reason ? { reason } : {}),
         ...(alternate ? { loginEmail: alternate } : {}),
+        ...(opts.forceOverride ? { forceOverride: true } : {}),
       },
     );
     // The gateway is the authority on the resulting status (it can refuse an activation).
@@ -2574,6 +2583,58 @@ export async function setSellerStatus(
     if (before) patchSellerLocal(sellerId, { status: before.status });
     throw err;
   }
+}
+
+/** The account that already owns a colliding login email, as the `login_email_conflict` 409 names it. */
+export interface LoginEmailCollision {
+  /** The seller being approved whose contact email is already taken. */
+  sellerId: string;
+  /** The seller that already owns the address: its shops, and the login to reuse. */
+  existingSellerId: string;
+  existingUserId: string;
+  existingEmail: string;
+  /** Its customer-facing name and shop count, so the admin recognises the account before merging. */
+  existingBusinessName: string;
+  existingStoreCount: number;
+}
+
+/**
+ * The login-email collision an approval answered, or null for any other failure. Every fix on the
+ * collision dialog starts from this: merge the shop into `existingSellerId`, activate on another
+ * address, or transfer the existing login here.
+ */
+export function loginEmailCollision(err: unknown): LoginEmailCollision | null {
+  if (!(err instanceof ApiError) || err.code !== "login_email_conflict") return null;
+  const d = err.details ?? {};
+  // Bracket access: the envelope is an index signature, and the portal's tsconfig forbids a
+  // property read on one (noPropertyAccessFromIndexSignature).
+  const text = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
+  const count = typeof d["existingStoreCount"] === "number" ? (d["existingStoreCount"] as number) : 0;
+  const seller = d["seller"] as { sellerId?: string } | undefined;
+  return {
+    sellerId: seller?.sellerId ?? "",
+    existingSellerId: text("existingSellerId"),
+    existingUserId: text("existingUserId"),
+    existingEmail: text("existingEmail"),
+    existingBusinessName: text("existingBusinessName"),
+    existingStoreCount: count,
+  };
+}
+
+/**
+ * Move every shop of `sourceSellerId` onto `targetSellerId` and retire the source account
+ * (`POST /sellers/{id}/merge-into/{targetSellerId}`, superadmin only). It is the recommended fix for
+ * a login-email collision: the merchant keeps the ONE sign-in they already have and the new shop
+ * appears under it in the Store Switcher, with nothing stranded and no credential reassigned.
+ */
+export async function mergeSellerInto(
+  sourceSellerId: string,
+  targetSellerId: string,
+): Promise<SellerMergeResult> {
+  const res = await remote.post<SellerMergeResult>(
+    `/sellers/${encodeURIComponent(sourceSellerId)}/merge-into/${encodeURIComponent(targetSellerId)}`,
+  );
+  return toCamel<SellerMergeResult>(res);
 }
 
 /** Live review projection. Returns null in seed mode (the page falls back to local fixtures). */

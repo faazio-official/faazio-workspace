@@ -264,10 +264,25 @@ The handler then records the verdict **on the new seller row**:
 (`server/supabase/migrations/0209_seller_login_provision_state.sql:27-30`). The approval itself still
 commits (comment `handler.go:1438-1439`, "a provisioning failure must never roll back an approval").
 
-**Answer: yes — without `forceOverride` the colliding `admins.portal_users` row keeps the OLD
-`seller_id`, the newly approved seller is left with no credential and `login_state='SKIPPED'`.**
-Its store rows exist and are `ACTIVE`/`is_live=true`; they are simply behind a `seller_id` nobody can
-sign in as. Only the explicit override repoints it: `POST /sellers/{id}/provision-login
+**The collision is now answered BEFORE the approval commits** (`handler.go` `setStatus` →
+`loginCollision` → `CheckSellerLoginConflict`, `internal/portal/seller_login.go`): an `ACTIVE` patch with
+no `loginEmail` and no `forceOverride` asks the same `collisionVerdict` first, and a `collisionSkip`
+returns `409 login_email_conflict` with `existingSellerId`, `existingUserId`, `existingEmail`,
+`existingBusinessName`, `existingStoreCount` — so the seller stays in review instead of being approved
+with a dead login. The three fixes:
+
+| Fix | Call | What moves |
+|---|---|---|
+| **Merge the shop into that account** (recommended) | `POST /sellers/{id}/merge-into/{targetSellerId}` (SUPER_ADMIN, `handler.go` `mergeSellerInto` → `repo.go` `MergeSellerInto`) | every `directory.stores` row of `{id}` is repointed at `{targetSellerId}` and published, `{id}` becomes `REJECTED` with `login_state='SKIPPED'` + `login_block_reason='Merged store(s) into {target}'`; the ONE existing login now sees both shops |
+| **Different login email** | `PATCH /sellers/{id}/status {"status":"ACTIVE","loginEmail":"…"}` | the approval mints on that address; `contact_email` is never rewritten |
+| **Transfer the existing login** | `PATCH /sellers/{id}/status {"status":"ACTIVE","forceOverride":true}` or `POST /sellers/{id}/provision-login {"forceOverride":true}` (already ACTIVE) | `collisionOverride` → `ReassignSellerLogin`, and the previous owner is recorded `SKIPPED` + audited (`handler.go:1456-1463`) |
+
+**Answer: yes — without `forceOverride` a colliding `admins.portal_users` row keeps the OLD
+`seller_id`, so the approval is refused (`409 login_email_conflict`) instead of leaving the newly
+approved seller with no credential and `login_state='SKIPPED'`.** An already-stranded row (approved
+before this guard) is recovered from `/admin/super/sellers`: **Resolve Login** re-runs the same
+activation, which either mints on a freed address or opens the same three-action dialog. Only an explicit
+override repoints the credential: `POST /sellers/{id}/provision-login
 {"forceOverride":true}` (`handler.go:1486`, `:1523`) → `collisionOverride` → `ReassignSellerLogin`
 (`seller_login.go:133-151` → `internal/portal/repo.go:593-598`, `update admins.portal_users set
 seller_id = $2 …`), and the previous owner is recorded `SKIPPED` + audited (`handler.go:1456-1463`).
