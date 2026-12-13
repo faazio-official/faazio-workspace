@@ -57,7 +57,9 @@ func TestItemWindowErrorRefusesClosedItems(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := itemWindowError("sku-1", "Poha", tc.openTime, tc.closeTime, tc.slots, now)
+			got := itemWindowError("sku-1", sellableItem{
+				Name: "Poha", OpenTime: tc.openTime, CloseTime: tc.closeTime, Slots: tc.slots,
+			}, now)
 			if !tc.wantErr {
 				if got != nil {
 					t.Fatalf("want allowed, got %v", got)
@@ -86,7 +88,7 @@ func TestItemWindowErrorRefusesClosedItems(t *testing.T) {
 // A blank name means the id matched no product or dish row: the guard must stay out of the way so the
 // stock/seller checks and checkout report the real reason (removal paths depend on never blocking).
 func TestItemWindowErrorSkipsUnknownRows(t *testing.T) {
-	if got := itemWindowError("ghost", "", "", "", nil, time.Now()); got != nil {
+	if got := itemWindowError("ghost", sellableItem{}, time.Now()); got != nil {
 		t.Fatalf("unknown row must not refuse the add, got %v", got)
 	}
 }
