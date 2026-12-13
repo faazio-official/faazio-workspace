@@ -24,6 +24,7 @@ var rawDictionary []byte
 type Entry struct {
 	Roman []string `json:"roman"`
 	TA    []string `json:"ta"`
+	KN    []string `json:"kn"`
 	ML    []string `json:"ml"`
 	TE    []string `json:"te"`
 	HI    []string `json:"hi"`
@@ -72,7 +73,7 @@ func load() {
 					}
 				}
 			}
-			for _, list := range [][]string{e.TA, e.ML, e.TE, e.HI} {
+			for _, list := range [][]string{e.TA, e.KN, e.ML, e.TE, e.HI} {
 				for _, native := range list {
 					if k := normalizeNative(native); k != "" {
 						if _, exists := nativeIndex[k]; !exists {
@@ -296,6 +297,9 @@ var stopWords = func() map[string]struct{} {
 		"தேடுங்க", "எனக்கு", "ஒரு", "சாப்பிட", "சாப்பாடு",
 		// Malayalam
 		"വേണം", "കാണിക്കൂ", "കാണിക്കുക", "ചെയ്യുക", "തരൂ", "തരിക", "എനിക്ക്", "ഒരു",
+		// Kannada
+		"ಬೇಕು", "ಬೇಕಿತ್ತು", "ತೋರಿಸಿ", "ತೋರಿಸು", "ಕೊಡಿ", "ಕೊಡು", "ನನಗೆ", "ಒಂದು",
+		"ಹುಡುಕಿ", "ಹುಡುಕು", "ತಿಳಿಸಿ",
 		// Telugu
 		"కావాలి", "చూపించు", "చూపించండి", "ఇవ్వండి", "ఇవ్వు", "నాకు", "ఒక",
 		// Hindi

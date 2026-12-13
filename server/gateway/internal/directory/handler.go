@@ -885,7 +885,7 @@ func validVendorApp(a string) bool { return a == "MART" || a == "FOOD" || a == "
 // validTamil reports whether a translated field is Tamil-only (blank means "not translated") and
 // within its character budget.
 func validTamil(value string, maxRunes int) bool {
-	return locale.IsTamilText(value) && len([]rune(value)) <= maxRunes
+	return locale.IsValidLocalizedText("ta", value) && len([]rune(value)) <= maxRunes
 }
 
 // validTamilOpt is the optional-field form: absent (nil) is always valid, so a partial patch that

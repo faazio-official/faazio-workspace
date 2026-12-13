@@ -279,7 +279,7 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 			return nil, ErrInvalidAttribute
 		}
 		nameTA := strings.TrimSpace(g.NameTA)
-		if nameTA != "" && (!locale.IsTamilText(nameTA) || len([]rune(nameTA)) > 100) {
+		if nameTA != "" && (!locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 100) {
 			return nil, ErrInvalidAttribute
 		}
 		slug := strings.TrimSpace(g.Slug)
@@ -336,7 +336,7 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 				return nil, ErrInvalidAttribute
 			}
 			nameTA := strings.TrimSpace(o.NameTA)
-			if nameTA != "" && (!locale.IsTamilText(nameTA) || len([]rune(nameTA)) > 100) {
+			if nameTA != "" && (!locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 100) {
 				return nil, ErrInvalidAttribute
 			}
 			tab := strings.TrimSpace(o.ParentFilterTab)

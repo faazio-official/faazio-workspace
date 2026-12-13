@@ -565,8 +565,8 @@ func (h *Handler) createAddon(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid price")
 		return
 	}
-	if !locale.IsTamilText(strings.TrimSpace(body.NameTA)) || len([]rune(strings.TrimSpace(body.NameTA))) > 200 ||
-		!locale.IsTamilText(strings.TrimSpace(body.GroupNameTA)) || len([]rune(strings.TrimSpace(body.GroupNameTA))) > 120 {
+	if !locale.IsValidLocalizedText("ta", strings.TrimSpace(body.NameTA)) || len([]rune(strings.TrimSpace(body.NameTA))) > 200 ||
+		!locale.IsValidLocalizedText("ta", strings.TrimSpace(body.GroupNameTA)) || len([]rune(strings.TrimSpace(body.GroupNameTA))) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil fields accept Tamil letters only")
 		return
 	}
@@ -616,8 +616,8 @@ func (h *Handler) updateAddon(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid price")
 		return
 	}
-	if !locale.IsTamilText(strings.TrimSpace(body.NameTA)) || len([]rune(strings.TrimSpace(body.NameTA))) > 200 ||
-		!locale.IsTamilText(strings.TrimSpace(body.GroupNameTA)) || len([]rune(strings.TrimSpace(body.GroupNameTA))) > 120 {
+	if !locale.IsValidLocalizedText("ta", strings.TrimSpace(body.NameTA)) || len([]rune(strings.TrimSpace(body.NameTA))) > 200 ||
+		!locale.IsValidLocalizedText("ta", strings.TrimSpace(body.GroupNameTA)) || len([]rune(strings.TrimSpace(body.GroupNameTA))) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil fields accept Tamil letters only")
 		return
 	}

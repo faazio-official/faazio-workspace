@@ -353,7 +353,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.NameTA != nil {
 		nameTA := strings.TrimSpace(*body.NameTA)
-		if !locale.IsTamilText(nameTA) || len([]rune(nameTA)) > 200 {
+		if !locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 200 {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil name accepts Tamil letters only")
 			return
 		}
@@ -361,7 +361,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.DescriptionTA != nil {
 		descTA := strings.TrimSpace(*body.DescriptionTA)
-		if !locale.IsTamilText(descTA) || len([]rune(descTA)) > 4000 {
+		if !locale.IsValidLocalizedText("ta", descTA) || len([]rune(descTA)) > 4000 {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil description accepts Tamil letters only")
 			return
 		}
@@ -918,11 +918,11 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	if descTA == "" {
 		descTA = strings.TrimSpace(body.DescriptionTA)
 	}
-	if !locale.IsTamilText(nameTA) || len([]rune(nameTA)) > 200 {
+	if !locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 200 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil name accepts Tamil letters only")
 		return
 	}
-	if !locale.IsTamilText(descTA) || len([]rune(descTA)) > 4000 {
+	if !locale.IsValidLocalizedText("ta", descTA) || len([]rune(descTA)) > 4000 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil description accepts Tamil letters only")
 		return
 	}

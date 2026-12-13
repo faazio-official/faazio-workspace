@@ -185,7 +185,7 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptio
 // validTamil reports whether a translated field is Tamil-only (blank means "not translated") and
 // within its character budget.
 func validTamil(value string, maxRunes int) bool {
-	return locale.IsTamilText(value) && len([]rune(value)) <= maxRunes
+	return locale.IsValidLocalizedText("ta", value) && len([]rune(value)) <= maxRunes
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
