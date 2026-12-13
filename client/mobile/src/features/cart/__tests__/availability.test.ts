@@ -39,15 +39,29 @@ describe('checkoutErrorMessage for closed selling windows', () => {
   });
 
   it('falls back to the item name when the gateway sends no message', () => {
+    // 0213: an item outside its window reads "unavailable right now" — the shop may well be open,
+    // so "outside its selling hours" misnamed the cause of the refusal.
     expect(checkoutErrorMessage(409, 'item_unavailable', undefined, 'Poha')).toBe(
-      'Poha is outside its selling hours right now. Remove it and try again.',
+      'Poha is unavailable right now. Remove it and try again.',
     );
     expect(checkoutErrorMessage(409, 'item_unavailable')).toBe(
-      'An item in your cart is outside its selling hours right now. Remove it and try again.',
+      'An item in your cart is unavailable right now. Remove it and try again.',
     );
   });
 
-  it('keeps the existing codes working', () => {
-    expect(checkoutErrorMessage(409, 'store_closed')).toMatch(/closed/i);
+  it('names the shop state behind a store_closed refusal', () => {
+    // A pause, an hours-free shop and a kitchen that just stopped are three different problems for
+    // the shopper, so the copy follows the row the cart already holds (0213).
+    expect(checkoutErrorMessage(409, 'store_closed', undefined, undefined, { manualClosed: true })).toBe(
+      'This store is temporarily paused. Try again when it reopens.',
+    );
+    expect(checkoutErrorMessage(409, 'store_closed', undefined, undefined, { isOpen: false })).toBe(
+      'This store is outside its operating hours right now. Try again when it opens.',
+    );
+    // No row, or one that says nothing about the shop: the gateway's own copy, else a neutral line.
+    expect(checkoutErrorMessage(409, 'store_closed')).toMatch(/stopped taking orders/i);
+    expect(
+      checkoutErrorMessage(409, 'store_closed', 'This shop is closed for the day.'),
+    ).toBe('This shop is closed for the day.');
   });
 });
