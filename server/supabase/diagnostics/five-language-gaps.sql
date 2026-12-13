@@ -1,33 +1,32 @@
 -- Diagnostics — which taxonomy rows still have no translation, and which words to teach next.
 --
--- Not a migration and not run by CI: run it by hand after `deploy-migrations.yml` has applied 0214,
--- 0215 and 0216 (or against the live database through `server/supabase/apply-migration.sh`). It
--- answers exactly what the five-language seed still owes — the schema probe reports counts, not names.
+-- Read-only. Runs in the `Taxonomy language gaps` workflow against the live database, so it must
+-- work on a schema that has not received 0214/0216/0217 yet: every language column is read through
+-- `to_jsonb(row) ->> 'col'`, which yields NULL for a column the table does not have instead of
+-- failing the query. A missing column reads as "not translated", which is the truth on that schema.
 --
 --   1. per app, how many rows carry each language
 --   2. every row that is missing a language
---   3. the distinct English words of those rows, most frequent first: add the missing ones to
---      `_five_lang_words` in the next seed migration and 0216's composition fills the row itself
---
--- Authority: docs/architecture/db-schema.md §taxonomy, migrations 0214 (translations + trigger),
--- 0215 (whole names) and 0216 (word composition).
+--   3. the distinct English words of those rows, most frequent first — the next seed migration adds
+--      them to `taxonomy.translation_words` and `catalog.compose_taxonomy_translation` fills the row
 
 -- ============================================================ 1. coverage per app
 select app,
-       count(*)                                                                        as rows,
-       count(*) filter (where name_ta <> '')                                            as ta,
-       count(*) filter (where name_kn <> '')                                            as kn,
-       count(*) filter (where name_hi <> '')                                            as hi,
-       count(*) filter (where name_ml <> '')                                            as ml,
-       count(*) filter (where name_ta = '' or name_kn = ''
-                          or name_hi = '' or name_ml = '')                             as any_missing
-  from taxonomy.categories
- where deleted_at is null
+       count(*)                                                              as rows,
+       count(*) filter (where coalesce(to_jsonb(c) ->> 'name_ta', '') <> '')  as ta,
+       count(*) filter (where coalesce(to_jsonb(c) ->> 'name_kn', '') <> '')  as kn,
+       count(*) filter (where coalesce(to_jsonb(c) ->> 'name_hi', '') <> '')  as hi,
+       count(*) filter (where coalesce(to_jsonb(c) ->> 'name_ml', '') <> '')  as ml,
+       count(*) filter (where coalesce(to_jsonb(c) ->> 'name_ta', '') = ''
+                           or coalesce(to_jsonb(c) ->> 'name_kn', '') = ''
+                           or coalesce(to_jsonb(c) ->> 'name_hi', '') = ''
+                           or coalesce(to_jsonb(c) ->> 'name_ml', '') = '') as any_missing
+  from taxonomy.categories c
+ where c.deleted_at is null
  group by app
  order by app;
 
 -- ============================================================ 2. the rows themselves
--- One row per missing language, so the list can be handed to whoever authors the copy.
 select c.app,
        c.id,
        c.name,
@@ -35,24 +34,22 @@ select c.app,
   from taxonomy.categories c
   cross join (values ('ta'), ('kn'), ('hi'), ('ml')) as lang(code)
  where c.deleted_at is null
-   and case lang.code
-         when 'ta' then c.name_ta = ''
-         when 'kn' then c.name_kn = ''
-         when 'hi' then c.name_hi = ''
-         else c.name_ml = ''
-       end
- order by c.app, c.name, lang.code;
+   and coalesce(to_jsonb(c) ->> ('name_' || lang.code), '') = ''
+ order by c.app, c.name, lang.code
+ limit 500;
 
 -- ============================================================ 3. the words to teach next
--- Only the rows that need copy contribute, so a word already covered drops out by itself. Splitting
--- on whitespace mirrors 0216 exactly: a word still listed here is what blocks that row.
 select word,
-       count(*)                                                       as rows_blocked,
-       array_agg(distinct c.app order by c.app)                        as apps
+       count(*)                                 as rows_blocked,
+       array_agg(distinct c.app order by c.app)  as apps
   from taxonomy.categories c
-  cross join lateral unnest(string_to_array(lower(btrim(c.name)), ' ')) as t(word)
+  cross join lateral unnest(string_to_array(
+         regexp_replace(lower(coalesce(c.name, '')), '[^a-z0-9]+', ' ', 'g'), ' ')) as t(word)
  where c.deleted_at is null
-   and (c.name_ta = '' or c.name_kn = '' or c.name_hi = '' or c.name_ml = '')
+   and (coalesce(to_jsonb(c) ->> 'name_ta', '') = ''
+        or coalesce(to_jsonb(c) ->> 'name_kn', '') = ''
+        or coalesce(to_jsonb(c) ->> 'name_hi', '') = ''
+        or coalesce(to_jsonb(c) ->> 'name_ml', '') = '')
    and word <> ''
  group by word
  order by rows_blocked desc, word
