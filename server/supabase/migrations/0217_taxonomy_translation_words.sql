@@ -42,7 +42,7 @@ comment on table taxonomy.translation_words is
 -- `distinct on (en)` so a word listed twice converges instead of tripping
 -- "ON CONFLICT DO UPDATE cannot affect row a second time".
 insert into taxonomy.translation_words (en, ta, kn, hi, ml)
-select distinct on (en) en, ta, kn, hi, ml from (values (
+select distinct on (en) en, ta, kn, hi, ml from (values
   -- punctuation / hyphen compounds left over after 0216 (it split on whitespace only)
   ('anti',          'எதிர்ப்பு',            'ವಿರೋಧಿ',                'विरोधी',                  'വിരുദ്ധ'),
   ('aging',         'வயதாகுதல்',            'ವಯಸ್ಸಾಗುವಿಕೆ',           'उम्र बढ़ना',               'വാർദ്ധക്യം'),
