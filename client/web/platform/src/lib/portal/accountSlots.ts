@@ -279,6 +279,14 @@ export function recordSellerProfile(me: SellerRecord, targetSlot: number | null)
     removeAccount(targetSlot);
     return;
   }
+  // The seller's own shop name (its first shop, server-derived) and the shop's sector, so a
+  // switcher card names the shop the account sells for instead of falling back to the owner's
+  // personal `session.name` — with several accounts saved, that fallback made every card read the
+  // same. A name identical to the owner name carries no shop information, so it is not written and
+  // `GET /seller/stores` fills the card instead.
+  const shopName = (me.shopName ?? "").trim();
+  const namesShop = shopName !== "" && shopName !== (me.ownerName ?? "").trim();
+  const sector = me.vendorApps?.[0];
   upsertAccount({
     slot: targetSlot,
     sellerId,
@@ -287,6 +295,8 @@ export function recordSellerProfile(me: SellerRecord, targetSlot: number | null)
     ownerName: me.ownerName ?? "",
     phone: me.contactPhone ?? "",
     email: me.contactEmail ?? "",
+    ...(namesShop ? { shopName } : {}),
+    ...(sector ? { sector } : {}),
   });
 }
 

@@ -82,8 +82,9 @@ Domain indexes are the entry point for each area; every flow page is linked from
   `/api/gateway/[...path]`; there are no Server Actions. No bundled demo rows.
 - **No fake latency:** portal loading comes from `usePortalLoading()` (real gateway hydration);
   fabricated `useMockLoading` timers are removed.
-- **Honest local-only states:** support/rush-hour/restaurant-status are currently client-local;
-  they are documented as gaps, not live flows. Notifications are gateway-backed.
+- **Honest local-only states:** the support tickets and the `hub` checklist are currently
+  client-local; they are documented as gaps, not live flows. The shop status, rush window and store
+  hours (`restaurant-status`, `rush-hour`) are gateway-backed — notifications are too.
 
 ## Known gaps
 

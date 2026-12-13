@@ -307,10 +307,10 @@ The separate Business Hub page (`/seller/hub`) was removed; `/seller/hub` perman
 |---|---|---|
 | Delivery status | tap | the outlet switch — turning it off opens the reason sheet first |
 | Kitchen is full | tap | sector reasons (`Staff shortage`, `Closing early today`, `Technical issue`, `Other`; non-food swaps in `Inventory unavailable`) |
-| Go offline | tap | stops new orders — **client-local** in this release |
+| Go offline | tap | stops new orders — writes `PUT /seller/stores/{id}/availability` (`manualClosed: true` + the reason) |
 | Edit | tap | delivery settings: minimum order, packaging charge, delivery radius — **client-local** |
-| 30 minutes | type | rush window: 30 min / 1 h / 2 h / 3 h |
-| Confirm | tap | turns rush mode on — **client-local**; the Explore tile shows ON |
+| 30 minutes | type | rush window presets: 30 min / 1 h / 1.5 h / 2 h (every sector, not only Food) |
+| Confirm | tap | turns rush mode on — writes `rushMinutes`, so the customer app stops/accepts orders at the same moment |
 
 ### 22. Support (portal `/seller/support`)
 
@@ -321,8 +321,8 @@ The separate Business Hub page (`/seller/hub`) was removed; `/seller/hub` perman
 
 ## Honesty rules
 
-- Local-only surfaces (`hub` checklist, `restaurant-status`, delivery settings, `rush-hour`,
-  `support` tickets) are labelled in the step copy and described as client-local; the walkthrough
+- Local-only surfaces (`hub` checklist, delivery settings, `support` tickets) are labelled in the step
+  copy and described as client-local; the walkthrough
   never animates a fake save.
 - The payout model is manual; the help centre says an admin marks it paid.
 - The invoice PDF may lag the JSON invoice.
