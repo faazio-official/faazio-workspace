@@ -51,21 +51,33 @@ create unique index if not exists seller_detail_change_requests_one_pending_idx
   on sellers.seller_detail_change_requests (seller_id, request_type)
   where status = 'PENDING';
 
+-- Read policy: the seller's own rows, a super admin, and — where the district predicate still
+-- exists — the admin who reviews that seller. The predicate is probed before it is used: a database
+-- where 0210 dropped `is_state_admin_for` must still apply this file (the gateway reads these rows
+-- with the service role, so the policy is defence in depth, never the only gate).
 do $$
+declare
+  admin_branch text := '';
 begin
+  if exists (
+    select 1 from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'sellers' and p.proname = 'is_admin_for'
+  ) then
+    admin_branch := ' or exists (select 1 from sellers.sellers s
+                                   where s.seller_id = seller_detail_change_requests.seller_id
+                                     and sellers.is_admin_for(s.state_code, coalesce(s.district_code, '''')))';
+  end if;
+
   if exists (select 1 from pg_namespace where nspname = 'auth')
      and exists (select 1 from pg_roles where rolname = 'authenticated') then
     grant select on sellers.seller_detail_change_requests to authenticated;
     execute 'alter table sellers.seller_detail_change_requests enable row level security';
     execute 'drop policy if exists seller_detail_request_read on sellers.seller_detail_change_requests';
-    execute $p$create policy seller_detail_request_read on sellers.seller_detail_change_requests
-      for select to authenticated
-      using (seller_id = sellers.current_seller_id()
-             or sellers.is_super()
-             or exists (
-               select 1 from sellers.sellers s
-                where s.seller_id = seller_detail_change_requests.seller_id
-                  and sellers.is_state_admin_for(s.state_code))) $p$;
+    execute 'create policy seller_detail_request_read on sellers.seller_detail_change_requests
+               for select to authenticated
+               using (seller_id = sellers.current_seller_id() or sellers.is_super()'
+                 || admin_branch || ')';
   end if;
 end;
 $$;
