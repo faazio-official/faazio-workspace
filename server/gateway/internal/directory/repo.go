@@ -625,10 +625,44 @@ func (r *Repo) VoiceSearchDishes(ctx context.Context, candidates []string, distr
 	return r.searchDishes(ctx, terms, district, "", "", limit)
 }
 
+// dishVoiceText mirrors the menus_voice_search_trgm_idx expression (0214) byte for byte: the
+// language list is written once in the migration and once here, so the index and the query can never
+// drift apart and silently fall back to a sequential scan.
+const dishVoiceText = `lower(coalesce(m.name, '') || ' ' ||
+          coalesce(m.name_ta, '') || ' ' ||
+          coalesce(m.name_kn, '') || ' ' ||
+          coalesce(m.name_hi, '') || ' ' ||
+          coalesce(m.name_ml, '') || ' ' ||
+          catalog.localized_name(m.translations, 'ta') || ' ' ||
+          catalog.localized_name(m.translations, 'kn') || ' ' ||
+          catalog.localized_name(m.translations, 'hi') || ' ' ||
+          catalog.localized_name(m.translations, 'ml') || ' ' ||
+          coalesce(m.phonetic_aliases, ''))`
+
+// addonVoiceText mirrors addons_voice_search_trgm_idx (0214) for the add-ons a dish offers, so a
+// shopper who says "extra cheese" finds the dishes that carry that add-on.
+const addonVoiceText = `lower(coalesce(a.name, '') || ' ' ||
+          coalesce(a.name_ta, '') || ' ' ||
+          coalesce(a.name_kn, '') || ' ' ||
+          coalesce(a.name_hi, '') || ' ' ||
+          coalesce(a.name_ml, '') || ' ' ||
+          catalog.localized_name(a.translations, 'ta') || ' ' ||
+          catalog.localized_name(a.translations, 'kn') || ' ' ||
+          catalog.localized_name(a.translations, 'hi') || ' ' ||
+          catalog.localized_name(a.translations, 'ml') || ' ' ||
+          coalesce(a.phonetic_aliases, ''))`
+
 // searchDishes runs the one dish search: ACTIVE, in-stock dishes of live, approved FOOD shops in
 // the district. An empty term list means "no text filter" (a pure leaf drill-in). categoryID matches
 // the dish's section root or that same leaf, subCategoryID matches the leaf alone, so both customer
 // drill-ins and a Studio-scoped rail resolve through the same read.
+//
+// The text leg is pg_trgm word-similarity over the five-language name/translation/alias blob, exactly
+// as catalog/repo.go matches a product: a shopper who types or says "dhosa" or "upitu" still finds
+// dosa and uppuma, and a Kannada or Malayalam speaker matches the dish's own spelling. The threshold
+// is transaction-local (0.3) so the GIN trigram index drives the scan while a short spoken word stays
+// recall-friendly. The section and sub-category labels stay a substring match: they are short curated
+// labels ("snacks" inside "Snacks & Biscuits"), where a trigram would only add false negatives.
 func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, categoryID, subCategoryID string, limit int) ([]contracts.Product, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
@@ -639,7 +673,15 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 	if len(candidates) == 0 {
 		candidates = nil
 	}
-	rows, err := r.pool.Query(ctx, `
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `select set_config('pg_trgm.word_similarity_threshold', '0.3', true)`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
 		select m.dish_id, m.venue_id, coalesce(st.name, ''), m.name, coalesce(m.name_ta, ''),
 		       coalesce(m.description, ''), coalesce(m.description_ta, ''),
 		       m.price_paisa, m.mrp_paisa, m.is_veg, m.rating, coalesce(m.cuisine, ''),
@@ -666,13 +708,17 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
 		   and (coalesce(array_length($1::text[], 1), 0) = 0 or exists (
 		         select 1 from unnest($1::text[]) as term(t)
-		          where lower(coalesce(m.name, '') || ' ' || coalesce(m.name_ta, '') || ' ' ||
-		                      coalesce(m.name_ml, '') || ' ' || coalesce(m.name_te, '') || ' ' ||
-		                      coalesce(m.name_hi, '') || ' ' || coalesce(m.phonetic_aliases, ''))
-		                like '%' || lower(term.t) || '%'
-		             or lower(coalesce(m.cuisine, '')) like '%' || lower(term.t) || '%'
+		          where term.t <% `+dishVoiceText+`
+		             or term.t <% lower(coalesce(m.cuisine, ''))
 		             or lower(coalesce(sub.name, '')) like '%' || lower(term.t) || '%'
-		             or lower(coalesce(sec.name, '')) like '%' || lower(term.t) || '%'))
+		             or lower(coalesce(sec.name, '')) like '%' || lower(term.t) || '%'
+		             or exists (
+		                  select 1 from directory.menu_addon_links l
+		                    join directory.addons a on a.addon_id = l.addon_id
+		                   where l.venue_id = m.venue_id and l.dish_id = m.dish_id and l.is_enabled
+		                     and a.status = 'ACTIVE'::product_status
+		                     and (term.t <% `+addonVoiceText+`
+		                          or lower(coalesce(a.group_name, '')) like '%' || lower(term.t) || '%'))))
 		 order by m.rating desc nulls last, m.name asc, m.dish_id asc
 		 limit $4`, candidates, district, categoryID, limit, subCategoryID)
 	if err != nil {
@@ -747,7 +793,14 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // menuImageURL resolves a dish's media-registry key against the media base. With no base the key is

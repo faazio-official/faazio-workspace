@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -75,6 +76,39 @@ type Category struct {
 	DeletedAt    string `json:"deletedAt,omitempty"`
 	DeleteReason string `json:"deleteReason,omitempty"`
 	PurgeAt      string `json:"purgeAt,omitempty"`
+	// Translations is the five-language copy of a category (0214):
+	// {"ta": {"name": …}, "kn": …, "hi": …, "ml": …}. A language that is absent or blank is
+	// "not translated yet" and reads fall back to English, so this field is display copy only.
+	Translations map[string]Translation `json:"translations,omitempty"`
+	// LocalizedName is Translations[locale].name resolved for the caller's `?locale=`, falling back
+	// to the legacy name_<lang> column and then to the English name. It is filled on the read path
+	// only (Localize), so the customer rail and the seller picker never re-derive it themselves.
+	LocalizedName string `json:"localizedName,omitempty"`
+}
+
+// Translation is one language's translated copy of a category, group or option. The write paths
+// store an object ({"name": …, "desc": …}); a row written before 0214 may still carry the bare
+// string, which unmarshals as a name.
+type Translation struct {
+	Name string `json:"name,omitempty"`
+	Desc string `json:"desc,omitempty"`
+}
+
+// UnmarshalJSON accepts both stored shapes: the object every write path produces and the bare
+// string an older row still carries.
+func (t *Translation) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		t.Name = s
+		return nil
+	}
+	type plain Translation
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*t = Translation(p)
+	return nil
 }
 
 // CategoryTrashWindow is how long a deleted category stays restorable before the purger removes it
@@ -146,6 +180,10 @@ type ListOptions struct {
 	// HomeRailOnly restricts the result to the shared main app header list. FOOD is excluded here as
 	// well as on write, so a legacy row flagged before the rule existed can never surface a FOOD chip.
 	HomeRailOnly bool
+	// Locale is the caller's UI language (en / ta / kn / hi / ml). It never filters the list: it is
+	// the language Localize resolves LocalizedName in and a segment of the read-through cache key, so
+	// one page can never answer another language's read.
+	Locale string
 }
 
 // Curated header labels accepted by taxonomy.category_headers.header (0115).
@@ -247,6 +285,76 @@ func scanCategory(row pgx.Row) (Category, error) {
 		c.PurgeAt = deletedAt.Add(CategoryTrashWindow).UTC().Format(time.RFC3339)
 	}
 	return c, err
+}
+
+// Localize fills Translations and LocalizedName on one page of categories for lang. It is a second
+// tiny read (id, translations and the resolved name) rather than five more columns on rowSelect, so
+// every existing scan and its hand-counted column list stay exactly as they were.
+//
+// The resolved name prefers the translations map, then the legacy name_<lang> column, then English —
+// so a row the 0214 backfill and trigger have not reached still shows a label instead of a blank.
+func (r *Repo) Localize(ctx context.Context, items []Category, lang string) ([]Category, error) {
+	if len(items) == 0 {
+		return items, nil
+	}
+	if r.pool == nil {
+		return nil, fmt.Errorf("categories: database not configured")
+	}
+	ids := make([]string, 0, len(items))
+	for _, c := range items {
+		ids = append(ids, c.ID)
+	}
+	rows, err := r.pool.Query(ctx, `
+		select id, coalesce(translations, '{}'::jsonb)::text,
+		       coalesce(nullif(catalog.localized_name(translations, $2), ''),
+		                nullif(case $2 when 'ta' then name_ta when 'kn' then name_kn
+		                               when 'hi' then name_hi when 'ml' then name_ml
+		                               else '' end, ''),
+		                name)
+		  from taxonomy.categories
+		 where id = any($1::text[])`, ids, lang)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type row struct {
+		translations map[string]Translation
+		name         string
+	}
+	localized := make(map[string]row, len(items))
+	for rows.Next() {
+		var (
+			id     string
+			raw    string
+			name   string
+		)
+		if err := rows.Scan(&id, &raw, &name); err != nil {
+			return nil, err
+		}
+		entry := row{name: name}
+		if raw != "" {
+			var translations map[string]Translation
+			if err := json.Unmarshal([]byte(raw), &translations); err != nil {
+				return nil, err
+			}
+			entry.translations = translations
+		}
+		localized[id] = entry
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		entry, ok := localized[items[i].ID]
+		if ok {
+			items[i].Translations = entry.translations
+			items[i].LocalizedName = entry.name
+		}
+		if items[i].LocalizedName == "" {
+			items[i].LocalizedName = items[i].Name
+		}
+	}
+	return items, nil
 }
 
 // List returns categories matching opts, ordered top-level-first by sort_order. A trashed row is

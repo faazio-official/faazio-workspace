@@ -78,13 +78,15 @@ func validApp(s string) bool {
 	return false
 }
 
-// readListFilters applies the shared `?app=`, `?parent_id=`, `?top_level=` and `?header=` query
-// filters, writing a 400 and returning false when one is malformed.
+// readListFilters applies the shared `?app=`, `?parent_id=`, `?top_level=`, `?header=` and
+// `?locale=` query filters, writing a 400 and returning false when one is malformed. `locale` never
+// filters: it is the language the response resolves LocalizedName in, and a segment of the cache key.
 func readListFilters(w http.ResponseWriter, r *http.Request) (ListOptions, bool) {
 	q := r.URL.Query()
 	opts := ListOptions{
 		App:    strings.ToUpper(strings.TrimSpace(q.Get("app"))),
 		Header: strings.ToUpper(strings.TrimSpace(q.Get("header"))),
+		Locale: httpx.LocaleParam(r),
 	}
 	if opts.App != "" && !validApp(opts.App) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "unknown app")
@@ -163,9 +165,10 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptio
 	}
 	// The taxonomy list is a wide scan (a parent join plus two header EXISTS sub-queries) that the
 	// customer filter drawer and the seller form re-read on every open, so it is cached per filter
-	// shape and revalidated by ETag. Any category write purges the subtree (see purgeOnWrite).
+	// shape *and* per language — the body carries the resolved localizedName — and revalidated by
+	// ETag. Any category write purges the subtree (see purgeOnWrite).
 	key := cache.TaxonomyCategories(cache.QueryKey(
-		opts.App, parentID,
+		opts.App, parentID, opts.Locale,
 		strconv.FormatBool(opts.TopLevel), strconv.FormatBool(opts.ActiveOnly),
 		opts.Header, strconv.FormatBool(opts.HomeRailOnly), strconv.FormatBool(opts.Trash)))
 	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLTaxonomyList,
@@ -173,6 +176,9 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptio
 		func(ctx context.Context) (any, error) {
 			items, err := h.repo.List(ctx, opts)
 			if err != nil {
+				return nil, err
+			}
+			if items, err = h.repo.Localize(ctx, items, opts.Locale); err != nil {
 				return nil, err
 			}
 			if items == nil {

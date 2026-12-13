@@ -9,8 +9,12 @@ import (
 // The four translated languages share one syllable rule: a bare consonant carries the inherent
 // vowel, a virama closes a syllable, a vowel that starts a syllable takes its independent letter and
 // a vowel after a consonant takes its matra. Tamil lives in translit.go (it has the grantha letters
-// and the long-vowel loan rule the other three do not need); this file holds Kannada, Hindi
-// (Devanagari) and Malayalam, and the /transliterate?lang=all batch that fills all four at once.
+// and the long-vowel loan rule the other three do not need); Hindi (Devanagari) and Malayalam live
+// here, and the /transliterate?lang=all batch fills all four at once.
+//
+// Kannada is the fourth: its rule table lives in internal/voice (voice.SpellKannada), because the
+// spoken-word index spells the catalogue's Mart and Pharma vocabulary with it and the two readers must
+// never disagree about how a word is written.
 //
 // As with Tamil this is a spelling aid, not a dictionary: a word the seller knows better stays
 // editable in every language.
@@ -32,23 +36,9 @@ type scriptLetters struct {
 	vowels     map[string]vowelRule
 }
 
+// scripts holds the two scripts rendered by the generic rule engine here. Kannada is absent on
+// purpose: scriptSpeller routes it to voice.SpellKannada.
 var scripts = map[string]scriptLetters{
-	"kn": {
-		virama: "್",
-		consonants: map[string]string{
-			"chh": "ಛ", "zh": "ಜ", "ng": "ಂಗ", "nj": "ಂಜ", "sh": "ಷ", "th": "ತ", "dh": "ದ",
-			"kh": "ಖ", "gh": "ಗ", "ph": "ಫ", "bh": "ಬ", "ch": "ಚ", "ks": "ಕ್ಸ", "k": "ಕ",
-			"g": "ಗ", "c": "ಚ", "j": "ಜ", "t": "ಟ", "d": "ಡ", "n": "ನ", "p": "ಪ", "b": "ಬ",
-			"m": "ಮ", "y": "ಯ", "r": "ರ", "l": "ಲ", "v": "ವ", "w": "ವ", "s": "ಸ", "h": "ಹ",
-			"f": "ಫ", "z": "ಜ", "q": "ಕ", "x": "ಕ್ಸ",
-		},
-		vowels: map[string]vowelRule{
-			"au": {"au", "ಔ", "ೌ"}, "ai": {"ai", "ಐ", "ೈ"}, "aa": {"aa", "ಆ", "ಾ"},
-			"ee": {"ee", "ಈ", "ೀ"}, "ii": {"ii", "ಈ", "ೀ"}, "oo": {"oo", "ಊ", "ೂ"},
-			"uu": {"uu", "ಊ", "ೂ"}, "a": {"a", "ಅ", ""}, "e": {"e", "ಎ", "ೆ"},
-			"i": {"i", "ಇ", "ಿ"}, "o": {"o", "ಒ", "ೊ"}, "u": {"u", "ಉ", "ು"},
-		},
-	},
 	"hi": {
 		virama: "्",
 		consonants: map[string]string{
@@ -83,6 +73,19 @@ var scripts = map[string]scriptLetters{
 	},
 }
 
+// scriptSpeller resolves one language's word speller, or nil for a language the platform does not
+// ship. Kannada comes from internal/voice so the write path and the spoken-word index agree.
+func scriptSpeller(lang string) func(string) string {
+	switch lang {
+	case "kn":
+		return voice.SpellKannada
+	case "hi", "ml":
+		letters := scripts[lang]
+		return func(token string) string { return applyScript(letters, token) }
+	}
+	return nil
+}
+
 // AllResult is the /transliterate?lang=all response: the same Result shape per translated
 // language, so one typed English name fills the Tamil, Kannada, Hindi and Malayalam fields in one
 // round-trip instead of four debounced calls.
@@ -114,24 +117,24 @@ func TransliterateAll(q string) AllResult {
 	}
 }
 
-// renderScript is Transliterate for a script in the tables above. Known words still come from the
+// renderScript is Transliterate for a script in scriptSpeller. Known words still come from the
 // Aksharantar dictionary the voice package embeds (so "biryani" keeps its familiar spelling);
 // everything else falls back to the deterministic syllable rules.
 func renderScript(q, lang string) Result {
+	res := Result{Text: "", Candidates: []string{}, Words: []Word{}}
 	fields := strings.Fields(q)
-	res := Result{Text: "", Candidates: []string{}, Words: make([]Word, 0, len(fields))}
 	if len(fields) == 0 {
 		return res
 	}
-	letters, ok := scripts[lang]
-	if !ok {
+	spell := scriptSpeller(lang)
+	if spell == nil {
 		return res
 	}
 	parts := make([]string, 0, len(fields))
 	variants := make([]string, 0, len(fields))
 	variantDiffers := false
 	for _, f := range fields {
-		w := scriptWord(letters, lang, f)
+		w := scriptWord(lang, spell, f)
 		res.Words = append(res.Words, w)
 		parts = append(parts, w.Text)
 		if len(w.Candidates) > 1 {
@@ -154,7 +157,7 @@ func renderScript(q, lang string) Result {
 // scriptWord renders one English token. A token that already holds a digit, a non-Latin script or a
 // known unit stays verbatim, so "650mg", "1L" and "5kg" never change (the catalogue compares pack
 // sizes, and the pharma dosage copy must stay readable).
-func scriptWord(letters scriptLetters, lang, token string) Word {
+func scriptWord(lang string, spell func(string) string, token string) Word {
 	trimmed := strings.TrimSpace(token)
 	if trimmed == "" {
 		return Word{Source: token, Text: token, Candidates: []string{token}}
@@ -172,7 +175,7 @@ func scriptWord(letters scriptLetters, lang, token string) Word {
 			}
 		}
 	}
-	primary := applyScript(letters, trimmed)
+	primary := spell(trimmed)
 	cands := []string{primary}
 	return Word{Source: trimmed, Text: primary, Candidates: cands}
 }

@@ -98,6 +98,7 @@ func (h *Handler) Register(r chi.Router) {
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	district := httpx.DistrictParam(r)
+	lang := httpx.LocaleParam(r)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	app := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("app")))
 	categoryID := strings.TrimSpace(r.URL.Query().Get("category_id"))
@@ -119,7 +120,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "use category_id or subcategory_id, not both")
 			return
 		}
-		key := cache.CategoryBrowseQuery(app, district, categoryID, subcategoryID, limit)
+		key := cache.CategoryBrowseQuery(app, district, lang, categoryID, subcategoryID, limit)
 		var cached []contracts.Product
 		if h.cache.GetJSON(r.Context(), key, &cached) {
 			httpx.JSON(w, http.StatusOK, cached)
@@ -157,7 +158,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	// Cache key: faazio:v1:search:q:{app}:{limit}:{query}. The app and limit are fixed leading
 	// segments so neither the query string nor a small-limit request can collide with or poison
 	// another variant (see cache.SearchQuery).
-	key := cache.SearchQuery(app, district, q, limit)
+	key := cache.SearchQuery(app, district, lang, q, limit)
 	var cached []contracts.Product
 	if h.cache.GetJSON(r.Context(), key, &cached) {
 		httpx.JSON(w, http.StatusOK, cached)
@@ -216,9 +217,10 @@ func (h *Handler) voice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	district := httpx.DistrictParam(r)
-	// App and limit are part of the key so a scoped request can never read a
+	lang := httpx.LocaleParam(r)
+	// App, locale and limit are part of the key so a scoped request can never read a
 	// broader result, mirroring cache.SearchQuery.
-	key := cache.VoiceQuery(district, append(candidates, "app="+app, "limit="+strconv.Itoa(limit))...)
+	key := cache.VoiceQuery(district, lang, append(candidates, "app="+app, "limit="+strconv.Itoa(limit))...)
 	var cached []contracts.Product
 	if h.cache.GetJSON(r.Context(), key, &cached) {
 		httpx.JSON(w, http.StatusOK, cached)

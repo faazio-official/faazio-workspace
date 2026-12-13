@@ -25,40 +25,50 @@ import (
 // request would write the same key a legitimate `?q=coffee&app=MART` reads, letting an unscoped
 // search poison the app-scoped result. limit is part of the key because the cached value is the
 // limited slice — a `?limit=1` request must not shorten every later caller's result.
-// SearchQuery builds the search cache key. `district` is a key segment ("" → "all"): a
-// district-scoped result list must never answer an unscoped or other-district read.
-func SearchQuery(app, district, q string, limit int) string {
+// `district` and `locale` are key segments too ("" → "all" / "en"): a district-scoped or
+// language-scoped result list must never answer an unscoped, other-district or other-language read.
+func SearchQuery(app, district, locale, q string, limit int) string {
 	if app == "" {
 		app = "all"
 	}
 	if district == "" {
 		district = "all"
 	}
-	return fmt.Sprintf("faazio:v1:search:q:%s:%s:%d:%s", app, district, limit, q)
+	if locale == "" {
+		locale = "en"
+	}
+	return fmt.Sprintf("faazio:v1:search:q:%s:%s:%s:%d:%s", app, district, locale, limit, q)
 }
 
 // VoiceQuery builds the voice-search cache key from the (already normalized)
 // speech candidates. Candidates are joined then hashed so a long spoken phrase
-// never becomes a huge key; the app and limit lead the key like SearchQuery.
-func VoiceQuery(district string, candidates ...string) string {
+// never becomes a huge key; the district, locale, app and limit lead the key like
+// SearchQuery.
+func VoiceQuery(district, locale string, candidates ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(candidates, "\x00")))
 	if district == "" {
 		district = "all"
 	}
-	return fmt.Sprintf("faazio:v1:search:voice:%s:%s", district, hex.EncodeToString(sum[:12]))
+	if locale == "" {
+		locale = "en"
+	}
+	return fmt.Sprintf("faazio:v1:search:voice:%s:%s:%s", district, locale, hex.EncodeToString(sum[:12]))
 }
 
 // CategoryBrowseQuery builds the cache key for an id-based category drill-in
 // (`?category_id=` / `?subcategory_id=`). The ids are fixed leading segments after the app,
 // exactly like SearchQuery, so one id-scoped result can never answer another id's read.
-func CategoryBrowseQuery(app, district, categoryID, subcategoryID string, limit int) string {
+func CategoryBrowseQuery(app, district, locale, categoryID, subcategoryID string, limit int) string {
 	if app == "" {
 		app = "all"
 	}
 	if district == "" {
 		district = "all"
 	}
-	return fmt.Sprintf("faazio:v1:search:cat:%s:%s:%d:%s:%s", app, district, limit, categoryID, subcategoryID)
+	if locale == "" {
+		locale = "en"
+	}
+	return fmt.Sprintf("faazio:v1:search:cat:%s:%s:%s:%d:%s:%s", app, district, locale, limit, categoryID, subcategoryID)
 }
 
 // VoiceMissKey is the hash of empty-result voice queries (field = query, value =
