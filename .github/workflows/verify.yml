@@ -1,38 +1,49 @@
 name: Verify
 
-# One gate for the whole monorepo: the same targets `make verify-all` runs locally.
-# Server job applies every migration to a throwaway Postgres, then runs cmd/dbcheck,
-# which exits 1 on any schema/data mismatch — so a migration without its probe fails here.
+# One gate for the whole monorepo. Each job runs exactly one target of the root `Makefile`, and
+# `make verify` is those three targets in order (gen-types -> test-backend -> test-frontend), so CI
+# and a dev machine cannot drift and nothing here duplicates a command that lives in `make`.
 #
-# Triggers are deliberately broad: **every branch push** (`main`, `feat/**`, `fix/**` — "**" covers
-# all three), every pull request, and a manual dispatch. A shell-less agent (no terminal — see
-# AGENTS.md → "Shell-Less / Mobile Agent Protocol") works on a `feat/*` or `fix/*` branch, so its
-# very first push gets the full gate without waiting for a PR to be opened; a TERMINAL agent's branch
-# is gated the same way before its PR is reviewed. A branch that also has a PR open runs twice (push
-# ref + PR merge ref); that is intended — the push run is the one an agent reads, and `concurrency`
-# cancels a superseded run on the same ref.
+# This file is a thin wrapper on purpose: never add a second workflow or a helper `.sh` for a check
+# (AGENTS.md -> "CI and file boundaries"). A red job is fixed in code, never by narrowing or dropping
+# a step, and the targets below must keep covering every check they cover today.
 #
-# The checks this gate must always run (never delete or narrow one to make a branch pass):
-#   cd server/gateway      && go vet ./... && go test ./internal/{directory,checkout,sdui,ads,catalog,cartstock}/...   (server job, then ./...)
-#   cd client/web/platform && npx tsc --noEmit && next build                                                         (web job)
-#   cd client/mobile       && npm run ts:check && check:boundaries                                                    (mobile job)
+# Triggers: agent branches (`ai/**`, plus the older `feat/**` / `fix/**`), `main` after a merge, every
+# pull request and a manual dispatch — so a shell-less agent's first push already gets the full gate
+# without waiting for a PR. `concurrency` cancels the superseded run of the same ref.
 on:
   pull_request:
   push:
-    branches: ["**"]
-  # Lets a shell-less agent start the gate on its branch without inventing an empty commit.
+    branches:
+      - main
+      - "ai/**"
+      - "feat/**"
+      - "fix/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  server:
-    name: server (go + migrations + dbcheck)
+  types:
+    name: types (generated schema in sync)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # `make gen-types` only needs node + git (the generator imports no packages and reads the
+      # gateway's capability registry), so this job skips `npm ci` and stays seconds long.
+      - name: Generated types in sync (make gen-types)
+        run: make gen-types
+
+  backend:
+    name: backend (go + migrations + schema probes)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -69,43 +80,22 @@ jobs:
         with:
           go-version-file: server/gateway/go.mod
           cache-dependency-path: server/gateway/go.sum
-      - name: Reject duplicate migration prefixes
-        working-directory: server/supabase/migrations
-        run: |
-          dup=$(ls *.sql | cut -d_ -f1 | sort | uniq -d)
-          if [ -n "$dup" ]; then
-            echo "Duplicate migration prefix: $dup (renumber the newer file, never reuse a prefix)"
-            exit 1
-          fi
-      # Compile before the database gate: a Go build error must be reported as one, not hidden
-      # behind a fixture/migration failure that stops the job earlier.
-      - name: Build (go build ./...)
-        run: go build ./...
-      - name: Vet (go vet ./...)
-        run: go vet ./...
-      - name: Apply migrations
+      # Provision the throwaway database only. Everything that is a check lives in `make
+      # test-backend` (build, vet, the contract subset by name, `./...`, importlint, cmd/dbcheck),
+      # so this step must not grow test or lint commands of its own.
+      - name: Apply migrations + seed
         run: |
           for f in ../supabase/migrations/*.sql; do
             echo "applying $f"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
-      - name: Schema assertions (cmd/dbcheck)
-        run: go run ./cmd/dbcheck
-      - name: Seed
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
-      # The availability/checkout contract first, by name: a store-pause/catalogue regression then
-      # fails in its own step instead of somewhere inside the full `./...` run.
-      - name: Targeted tests (directory + checkout + catalogue)
-        run: |
-          go test -count=1 -p 1 ./internal/directory/... ./internal/checkout/... \
-            ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
-      - name: Test (go test -count=1 -p 1 ./...)
-        run: go test -count=1 -p 1 ./...
-      - name: Boundary lint
-        run: go run ./tools/importlint
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
+      - name: Backend gate (make test-backend)
+        run: make test-backend
+        working-directory: ${{ github.workspace }}
 
-  web:
-    name: web platform
+  frontend:
+    name: frontend (mobile jest + portal vitest + build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,35 +103,24 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: client/web/platform/package-lock.json
-      - name: Install
+          cache-dependency-path: |
+            client/mobile/package-lock.json
+            client/web/platform/package-lock.json
+      - name: Install (mobile)
+        run: npm ci
+        working-directory: client/mobile
+      - name: Install (portal)
         run: npm ci
         working-directory: client/web/platform
-      # `make verify-web` is exactly `cd client/web/platform && npx tsc --noEmit`, the same target
-      # `make verify-all` runs — CI and the local gate cannot drift.
-      - name: Typecheck (npx tsc --noEmit)
-        run: make verify-web
+      # `make test-frontend` is mobile `ts:check` + `check:boundaries` + jest, then portal
+      # `tsc --noEmit` + vitest — the same checks `make verify` runs locally.
+      - name: Frontend gate (make test-frontend)
+        run: make test-frontend
       # The typecheck alone does not catch a Next-only failure (a prerender or a build-time env
-      # guard), which is what a hosting build reports as a red deployment. Build it here too.
+      # guard), which is what a hosting build reports as a red deployment. Kept out of the Makefile
+      # because `prebuild` needs NEXT_PUBLIC_GATEWAY_URL, which only CI supplies.
       - name: Build (next build)
         run: npm run build
         working-directory: client/web/platform
         env:
           NEXT_PUBLIC_GATEWAY_URL: https://api.faazio.com
-
-  mobile:
-    name: mobile app
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: client/mobile/package-lock.json
-      - name: Install
-        run: npm ci
-        working-directory: client/mobile
-      # `make verify-mobile` is `cd client/mobile && npm run ts:check && npm run check:boundaries`.
-      - name: Typecheck (npm run ts:check) + boundaries
-        run: make verify-mobile
