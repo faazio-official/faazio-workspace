@@ -116,14 +116,84 @@ func TestHandlerShape(t *testing.T) {
 	}
 }
 
+// The platform ships en + ta + kn + hi + ml; any other language is rejected rather than silently
+// answered in Tamil, so a caller cannot think Telugu was transliterated.
 func TestHandlerRejectsOtherLanguages(t *testing.T) {
 	r := chi.NewRouter()
 	NewHandler(nil).Register(r)
 
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/transliterate?lang=hi&q=chicken", nil))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/transliterate?lang=te&q=chicken", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+// Every shipped translated language answers, and each one is written in its own script.
+func TestHandlerAcceptsFiveLanguages(t *testing.T) {
+	r := chi.NewRouter()
+	NewHandler(nil).Register(r)
+
+	cases := []struct {
+		lang  string
+		block rune
+	}{
+		{"ta", '\u0B80'},
+		{"kn", '\u0C80'},
+		{"hi", '\u0900'},
+		{"ml", '\u0D00'},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/transliterate?lang="+tc.lang+"&q=dosa", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200 (%s)", tc.lang, rec.Code, rec.Body.String())
+		}
+		var body Result
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: decode: %v", tc.lang, err)
+		}
+		if body.Text == "" {
+			t.Fatalf("%s: empty text", tc.lang)
+		}
+		first := []rune(body.Text)[0]
+		if first < tc.block || first > tc.block+0x7F {
+			t.Fatalf("%s: %q is not written in its own script", tc.lang, body.Text)
+		}
+	}
+}
+
+// lang=all is the one-round-trip auto-fill: the four translated fields come back together.
+func TestHandlerAllLanguages(t *testing.T) {
+	r := chi.NewRouter()
+	NewHandler(nil).Register(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/transliterate?lang=all&q=Tata%20Salt", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var body map[string]Result
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, lang := range []string{"ta", "kn", "hi", "ml"} {
+		if body[lang].Text == "" || len(body[lang].Words) != 2 {
+			t.Fatalf("%s = %+v, want text and one entry per word", lang, body[lang])
+		}
+	}
+	if len(body) != 4 {
+		t.Fatalf("keys = %d, want exactly the four translated languages", len(body))
+	}
+}
+
+// The pack size survives transliteration in every language: "650mg" is a dosage, not a word.
+func TestTransliterateKeepsUnits(t *testing.T) {
+	for _, lang := range []string{"ta", "kn", "hi", "ml"} {
+		res := TransliterateLang(lang, "Dolo 650mg")
+		if !strings.Contains(res.Text, "650mg") {
+			t.Fatalf("%s: %q lost the dosage", lang, res.Text)
+		}
 	}
 }
 
