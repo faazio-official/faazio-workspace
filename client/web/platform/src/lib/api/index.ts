@@ -2606,9 +2606,11 @@ export interface LoginEmailCollision {
 export function loginEmailCollision(err: unknown): LoginEmailCollision | null {
   if (!(err instanceof ApiError) || err.code !== "login_email_conflict") return null;
   const d = err.details ?? {};
+  // Bracket access: the envelope is an index signature, and the portal's tsconfig forbids a
+  // property read on one (noPropertyAccessFromIndexSignature).
   const text = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
-  const count = typeof d.existingStoreCount === "number" ? d.existingStoreCount : 0;
-  const seller = d.seller as { sellerId?: string } | undefined;
+  const count = typeof d["existingStoreCount"] === "number" ? (d["existingStoreCount"] as number) : 0;
+  const seller = d["seller"] as { sellerId?: string } | undefined;
   return {
     sellerId: seller?.sellerId ?? "",
     existingSellerId: text("existingSellerId"),

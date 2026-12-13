@@ -49,9 +49,13 @@ func merchantBody(phone, email, shop string) string {
 }
 
 // createTestSellerBody posts one application for a merchant identity and returns the created row.
-func createTestSellerBody(t *testing.T, h http.Handler, phone, body string) Seller {
+// `user` must be unique per merchant: a create with the caller's own account reads it back
+// (GetByUserID), and an empty id would match the first account whose user_id is NULL — adding a
+// shop to THAT merchant instead of filing a new application.
+func createTestSellerBody(t *testing.T, h http.Handler, user, phone, body string) Seller {
 	t.Helper()
-	rec := do(t, h, http.MethodPost, "/sellers", body, map[string]string{"X-Dev-Phone": phone})
+	rec := do(t, h, http.MethodPost, "/sellers", body,
+		map[string]string{"X-Dev-Phone": phone, "X-Dev-User": user})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create application = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -105,7 +109,7 @@ func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 	)
 	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail)
 
-	holder := createTestSellerBody(t, h, holderPhone,
+	holder := createTestSellerBody(t, h, "user-enterprise-holder", holderPhone,
 		merchantBody(holderPhone, sharedEmail, "Enterprise Holder"))
 	if code, body := approveAsDistrictAdmin(t, h, holder.SellerID); code != http.StatusOK {
 		t.Fatalf("holder approval = %d body=%s", code, body)
@@ -117,7 +121,7 @@ func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 		t.Fatalf("rotate holder email: %v", err)
 	}
 
-	applicant := createTestSellerBody(t, h, applicantPhone,
+	applicant := createTestSellerBody(t, h, "user-enterprise-applicant", applicantPhone,
 		merchantBody(applicantPhone, sharedEmail, "Enterprise Applicant"))
 	if applicant.Status != "PENDING_REVIEW" {
 		t.Fatalf("applicant status = %q, want PENDING_REVIEW", applicant.Status)
@@ -251,7 +255,7 @@ func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 	)
 	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail)
 
-	holder := createTestSellerBody(t, h, holderPhone,
+	holder := createTestSellerBody(t, h, "user-enterprise-override-holder", holderPhone,
 		merchantBody(holderPhone, sharedEmail, "Override Holder"))
 	if code, body := approveAsDistrictAdmin(t, h, holder.SellerID); code != http.StatusOK {
 		t.Fatalf("holder approval = %d body=%s", code, body)
@@ -260,7 +264,7 @@ func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 		holder.SellerID, rotatedEmail); err != nil {
 		t.Fatalf("rotate holder email: %v", err)
 	}
-	applicant := createTestSellerBody(t, h, applicantPhone,
+	applicant := createTestSellerBody(t, h, "user-enterprise-override-applicant", applicantPhone,
 		merchantBody(applicantPhone, sharedEmail, "Override Applicant"))
 
 	rec := do(t, h, http.MethodPatch, "/sellers/"+applicant.SellerID+"/status",
@@ -321,7 +325,7 @@ func TestDuplicateGuardMatchesLegacyPhoneFormat(t *testing.T) {
 	)
 	cleanupMerchantAccounts(t, pool, legacyEmail, retryEmail)
 
-	held := createTestSellerBody(t, h, phoneKey,
+	held := createTestSellerBody(t, h, "user-enterprise-legacy-phone", phoneKey,
 		merchantBody("+91"+phoneKey, legacyEmail, "Legacy Phone"))
 	if _, err := pool.Exec(ctx, `update sellers.sellers set phone = $2 where seller_id = $1`,
 		held.SellerID, "+91 98765 00303"); err != nil {
