@@ -15,8 +15,9 @@ func TestKeyBuildersFreeze(t *testing.T) {
 	cases := []struct {
 		got, want string
 	}{
-		{SearchQuery("", "", "coffee", 20), "faazio:v1:search:q:all:all:20:coffee"},
-		{SearchQuery("MART", "TCH", "coffee", 20), "faazio:v1:search:q:MART:TCH:20:coffee"},
+		{SearchQuery("", "", "en", "coffee", 20), "faazio:v1:search:q:all:all:en:20:coffee"},
+		{SearchQuery("MART", "TCH", "kn", "coffee", 20), "faazio:v1:search:q:MART:TCH:kn:20:coffee"},
+		{CategoryBrowseQuery("", "", "ta", "", "", 20), "faazio:v1:search:cat:all:all:ta:20::"},
 		{Product("md-1"), "faazio:v1:catalog:product:md-1"},
 		{Store("store-m3"), "faazio:v1:directory:store:store-m3"},
 		{Menu("store-f1"), "faazio:v1:directory:menu:store-f1"},
