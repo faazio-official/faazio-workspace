@@ -1923,3 +1923,21 @@ Use this map if a flow changes and the diagram needs to be updated.
 | 1.0 | 26 Nov 2026 | First complete visual workflow guide for customer app + partner web portal |
 
 > This document is a living reference. If a screen, route, tab or button changes, update the matching diagram and the quick-reference table in the same change.
+
+
+## Change log — 0212 (seller change requests, 4th tab, one shop status)
+
+- **Seller web portal, mobile bar:** three tabs → **Orders · Shop · Money · Notifications**, the
+  Notifications tab carrying an unread pill.
+- **Orders page:** one status reading. The strip shows *Paused by you* / *Closed (Opens at HH:MM)* /
+  *Accepting orders* / *Not live yet* from the gateway's `isOpen`; the header chip is a plain
+  **Shop status** link, so a green "Online" can no longer sit beside a paused switch.
+- **Settings → Bank & shop:** the applied bank account, the cash-on-delivery switch and the shop
+  details now **submit a change request** (*"Change request submitted for Super Admin approval."*)
+  instead of writing live. Full flow:
+  [seller/web-portal/change-requests.md](user-interaction-workflow/seller/web-portal/change-requests.md).
+- **Super Admin → Supply → Seller change requests:** new review board with Current → Requested pills,
+  Approve and Reject (reason required).
+- **Money tab:** the Product GST / Platform GST rows are gone and "Gross order value" is now
+  **Total item sales** (same wording everywhere, incl. the payout board and the Super Admin seller
+  KPIs).

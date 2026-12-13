@@ -507,3 +507,18 @@ No new package, so no extraction decision changes.
 | Catalog | `GET /categories/{id}/products?lat&lng&radiusKm` (root id includes its leaves; ACTIVE + in-stock + store coordinate inside radius; variants folded) | `internal/catalog` (`BrowseByCategoryNear`) |
 | Media | `POST /admin/sdui/media?folder=categories` writes `categories/image/<nano>-poster<ext>`; the shared `sdui/image/` prefix stays the default and any other folder is a 400 | `internal/sdui` (`control_handler.go`) |
 | Taxonomy | `railImageUrl` / `iconUrl` must be empty or an absolute `https://` URL ≤512 chars on create and update (`imageURLError`) | `internal/categories` |
+
+
+## 0212 — seller detail change requests (sellers context, directory context)
+
+| Context | Table / column | Endpoints |
+|---|---|---|
+| sellers | `sellers.seller_detail_change_requests` (`current_snapshot` / `requested_payload` jsonb, `PENDING`/`APPROVED`/`REJECTED`/`CANCELLED`, one open row per `(seller_id, request_type)`) | `GET /sellers/{id}/change-requests`, `POST /sellers/{id}/change-requests` (seller-owned; `202` + the PENDING row), `GET /admin/seller-change-requests`, `PATCH /admin/seller-change-requests/{requestId}/approve` · `…/reject` (SUPER_ADMIN) |
+| sellers | `sellers.bank_accounts` — written only by the approve transaction when a `BANK_ACCOUNT` request is applied | `PUT /sellers/{id}/bank-account` answers `202` with a PENDING request for a `SELLER` caller; the reviewer roles keep the direct write |
+| directory | `directory.stores.accepts_cod` (`0212`, default `true`) written by a `COD_SETTINGS` approval; `directory.stores` name/address/phone/`open_time`/`close_time` by a `SHOP_DETAILS` approval | read on `GET /seller/stores` as `acceptsCod` (and on the writes that project the row) |
+
+Approving is one SQL transaction (`UPDATE` the live columns → mark the request `APPROVED`); the
+handler then purges `faazio:v1:sellers:*`, `faazio:v1:directory:seller-stores:*`, `directory:store:{id}`
+and `directory:store-status:{id}` and writes `SELLER_CHANGE_REQUEST_APPROVED` to `admins.audit_logs`.
+Extraction follows the sellers context (Postgres, no cache key of its own); the directory write is the
+same context boundary as `PUT /seller/stores/{id}/availability`.

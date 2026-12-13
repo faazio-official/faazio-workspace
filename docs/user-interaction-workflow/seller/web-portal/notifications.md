@@ -103,3 +103,11 @@ The page carries no descriptive copy (titles only).
 - `docs/architecture/web-portal.md`
 - `docs/architecture/monolith-breakdown.md` (notifications row)
 - `docs/architecture/db-schema.md` §12.12
+
+
+## Update 0212 — the inbox is a bottom tab
+
+`/seller/notifications` is reachable from the 4th mobile tab (with an unread badge) as well as the
+header bell. Both read `GET /notifications/unread-count` through `useUnreadNotifications()` (60 s poll + on
+focus), so one read state backs both surfaces. See
+[seller-console.md](./seller-console.md#update-0212--notifications-is-the-4th-mobile-tab).

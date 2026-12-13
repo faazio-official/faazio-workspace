@@ -45,3 +45,20 @@ Rush is food-sector only (`sector === "FOOD"`). The checkout gate accepts orders
 
 - Store hours are edited on the store profile (`/seller/stores`), not here.
 - Delivery radius/fee are computed per order by the delivery network and are not editable on this page.
+
+
+## Update 0212 — one status reading, and the schedule is part of it
+
+The switch, the Orders strip and this page all read `shopStatus()` from
+`src/components/sellers/shells.tsx`, which folds the gateway's `isOpen` in:
+
+| State | Shown | Switch |
+|---|---|---|
+| `manualClosed === true` | "Paused by you" | OFF |
+| `!manualClosed && !isOpen` (outside the shop's hours) | `Closed (Opens at <openTime>)` | OFF — turning it ON offers **Open temporarily** (rush) instead of a write that changes nothing |
+| `!manualClosed && isOpen` | "Accepting orders" | ON |
+| `!isLive` | "Not live yet" | OFF — the Hours link points at `/seller/stores` |
+
+`OrdersTopBar` no longer repeats the state: it links to this page as **Shop status**, so the Orders
+screen has one authoritative indicator. A duplicate tap while a write is in the air is dropped
+(single-flight) and leaves the switch alone; a refused write still rolls back and says so inline.
