@@ -1305,10 +1305,16 @@ export function useSellerScope(): {
   storeId: string;
   storeScopeVersion: number;
   loading: boolean;
+  /** Why the last `GET /seller/stores` read failed, or null — a page says so instead of guessing. */
+  sellerStoresError: string | null;
+  /** Re-read the shop list after a failed read (the retry a page offers). */
+  reloadStores: () => void;
   setActiveStoreId: (id: string | null) => void;
 } {
   const sellerId = usePortalStore((s) => s.session?.sellerId ?? "");
+  const sellerStoresError = usePortalStore((s) => s.sellerStoresError);
   const { stores, activeStore, loading, storeScopeVersion, setActiveStoreId } = useActiveStore();
+  const { reload } = useSellerStores();
   return {
     sellerId,
     stores,
@@ -1316,6 +1322,8 @@ export function useSellerScope(): {
     storeId: activeStore?.storeId ?? "",
     storeScopeVersion,
     loading,
+    sellerStoresError,
+    reloadStores: reload,
     setActiveStoreId,
   };
 }

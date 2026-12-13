@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -1439,29 +1438,44 @@ func (r *Repo) StoreCoordinates(ctx context.Context, storeIDs []string) (map[str
 	return out, rows.Err()
 }
 
-// AssertStoresOpenTx re-reads the pause and publication flags INSIDE the order transaction. The gate
-// at the top of CreateOrder can be a second old by the time the row is written, so a shop paused in
-// that window would still take the order; this closes the gap at commit time and returns
-// ErrStoreClosed for the first shop that is no longer orderable.
+// AssertStoresOpenTx re-reads the pause, publication and trading-hours flags INSIDE the order
+// transaction. The gate at the top of CreateOrder can be a second old by the time the row is written,
+// so a shop paused — or one whose window closed — in that window would still take the order; this
+// closes the gap at commit time and returns ErrStoreClosed for the first shop that is no longer
+// orderable. The scheduled hours (0155) and the rush window (0199) are re-evaluated with the same
+// storehours.IsOpen rule the cart and the directory cards use, so a shop that closed between the
+// quote and the commit can never accept the order.
 func (r *Repo) AssertStoresOpenTx(ctx context.Context, tx pgx.Tx, storeIDs []string) error {
 	if len(storeIDs) == 0 {
 		return nil
 	}
-	var closed string
-	err := tx.QueryRow(ctx, `
-		select id from directory.stores
-		 where id = any($1)
-		   and (coalesce(manual_closed, false)
-		        or not coalesce(is_live, false)
-		        or coalesce(approval_status::text, '') <> 'ACTIVE')
-		 limit 1`, storeIDs).Scan(&closed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
+	rows, err := tx.Query(ctx, `
+		select id, coalesce(manual_closed, false), coalesce(is_live, false),
+		       coalesce(approval_status::text, ''),
+		       coalesce(open_time,'09:00'), coalesce(close_time,'21:00'), rush_until
+		  from directory.stores
+		 where id = any($1)`, storeIDs)
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: store %s", ErrStoreClosed, closed)
+	defer rows.Close()
+	now := time.Now()
+	for rows.Next() {
+		var id, approval, openTime, closeTime string
+		var manualClosed, isLive bool
+		var rushUntil *time.Time
+		if err := rows.Scan(&id, &manualClosed, &isLive, &approval,
+			&openTime, &closeTime, &rushUntil); err != nil {
+			return err
+		}
+		if !storehours.IsOpen(manualClosed, rushUntil, openTime, closeTime, now) {
+			return fmt.Errorf("%w: store %s", ErrStoreClosed, id)
+		}
+		if !isLive || approval != "ACTIVE" {
+			return fmt.Errorf("%w: store %s", ErrStoreClosed, id)
+		}
+	}
+	return rows.Err()
 }
 
 // StoreFeeProfile is the per-vendor commercial identity needed for commission and invoicing. The fee

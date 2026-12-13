@@ -1,13 +1,13 @@
 "use client";
-// One-line shop status for the Orders tab: is the shop taking orders, the Food rush window, and the
-// two queues that are not order statuses (return requests, pharmacy prescriptions). Absorbs the
-// standalone /seller/restaurant-status and /seller/rush-hour screens into the page the seller is
-// already on, so pausing for a shift costs no navigation.
+// One-line shop status for the Orders tab: is the shop taking orders, its rush window (every
+// sector, not just Food), and the two queues that are not order statuses (return requests, pharmacy
+// prescriptions). Mirrors the standalone /seller/restaurant-status and /seller/rush-hour screens on
+// the page the seller is already on, so pausing for a shift costs no navigation.
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Clock, FileText, RotateCcw, Zap } from "lucide-react";
+import { ChevronRight, Clock, FileText, RotateCcw, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
-import { shopStatus, shopStatusLabel } from "@/components/sellers/shells";
+import { shopStatus, shopStatusLabel, NOT_LIVE_PENDING_COPY } from "@/components/sellers/shells";
 import { setStoreAvailability } from "@/lib/api";
 import { useActiveStore } from "@/lib/api/hooks";
 import { usePortalStore } from "@/lib/api/store";
@@ -33,6 +33,69 @@ const RUSH_PRESETS = [30, 60, 90, 120] as const;
 
 function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+/**
+ * What a shop-scoped page shows when there is no shop row to describe: the list read is still in
+ * the air (a skeleton — never "Not live yet", which was a lie about a shop nobody had read yet), it
+ * failed (an inline error with a retry, so a transient 5xx is not a dead end), or the account really
+ * has no shop (a link to the place that creates or links one).
+ *
+ * `/seller/restaurant-status` and `/seller/rush-hour` both use it, so the two pages cannot describe
+ * the same account differently.
+ */
+export function ShopScopeState({
+  loading,
+  error,
+  onRetry,
+}: {
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  if (loading) {
+    return (
+      <div aria-busy="true" className="flex flex-col gap-2">
+        <p className="px-1 text-xs text-muted-foreground">Loading your shop details…</p>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />
+        ))}
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+      >
+        <p className="font-semibold">Your shop details could not be loaded.</p>
+        <p className="leading-relaxed">{error}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="min-h-9 self-start rounded-md border border-destructive/50 px-2.5 text-xs font-semibold text-destructive"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-xl border border-border bg-card p-4 text-xs leading-relaxed text-muted-foreground">
+      <p className="text-sm font-semibold text-foreground">No shop linked to this account yet</p>
+      <p className="mt-1">
+        A status, a rush window and store hours all belong to a shop, so nothing can be shown until
+        this account owns one.
+      </p>
+      <Link
+        href="/seller/stores"
+        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-info"
+      >
+        Set up your shop <ChevronRight className="h-3.5 w-3.5" />
+      </Link>
+    </div>
+  );
 }
 
 export function ShopStatusStrip() {
@@ -118,15 +181,18 @@ export function ShopStatusStrip() {
           <Toggle
             label="Accepting orders"
             checked={open}
-            disabled={!storeId || save.pending}
+            // A shop waiting on the Super Admin verdict cannot be opened from here at all: the
+            // switch stays visible but locked, so a tap never promises orders checkout refuses.
+            disabled={!storeId || save.pending || notLive}
             onChange={(v) => {
               if (!storeId) return;
               if (!v) {
                 setCloseOpen(true);
                 return;
               }
-              // Turning it on outside the scheduled hours cannot open the shop — the gateway keeps the
-              // window authoritative — so offer the rush window instead of a write that changes nothing.
+              // Turning it on outside the scheduled hours cannot open the shop — the gateway keeps
+              // the window authoritative — so the rush window is offered instead of a write that
+              // changes nothing. Same prompt on /seller/restaurant-status.
               if (offHours) setRushOpen(true);
               else void setStatus(true);
             }}
@@ -138,7 +204,7 @@ export function ShopStatusStrip() {
           </span>
         </div>
 
-        {offHours || notLive ? (
+        {notLive || offHours ? (
           <Link
             href="/seller/stores"
             className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
@@ -148,22 +214,24 @@ export function ShopStatusStrip() {
           </Link>
         ) : null}
 
-        {isFood ? (
-          <button
-            onClick={() => setRushOpen(true)}
-            className={cn(
-              "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold",
-              rushLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
-            )}
-          >
-            <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
-            {rushLive && rush
-              ? `Rush till ${clock(rush.toISOString())}`
-              : offHours
-                ? "Open temporarily"
-                : "Rush"}
-          </button>
-        ) : null}
+        {/* Rush mode is not a Food-only idea: a Mart or Pharma shop also opens early or stays open
+            late with it, so the preset window is offered on every sector's strip. */}
+        <button
+          type="button"
+          disabled={!storeId || notLive || save.pending}
+          onClick={() => setRushOpen(true)}
+          className={cn(
+            "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold disabled:opacity-40",
+            rushLive ? "border-brand/40 bg-brand-soft text-brand" : "border-border text-muted-foreground",
+          )}
+        >
+          <Zap className={cn("h-3 w-3", rushLive && "fill-brand")} />
+          {rushLive && rush
+            ? `Rush till ${clock(rush.toISOString())}`
+            : offHours
+              ? "Open early"
+              : "Rush"}
+        </button>
 
         <Link
           href="/seller/returns"
@@ -183,6 +251,12 @@ export function ShopStatusStrip() {
           </Link>
         ) : null}
       </div>
+
+      {notLive ? (
+        <p className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] font-semibold text-warning">
+          {NOT_LIVE_PENDING_COPY}
+        </p>
+      ) : null}
 
       {error ? (
         <p
@@ -227,7 +301,7 @@ export function ShopStatusStrip() {
       <Sheet
         open={rushOpen}
         onClose={() => setRushOpen(false)}
-        title="Rush hour"
+        title="Open early / take orders now"
         footer={
           <div className="flex gap-2">
             {rushLive ? (

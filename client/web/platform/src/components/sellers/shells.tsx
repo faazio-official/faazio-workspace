@@ -118,7 +118,15 @@ type ShopStatusFields = {
   manualClosed?: boolean | undefined;
   isOpen?: boolean | undefined;
   openTime?: string | undefined;
+  closeTime?: string | undefined;
 };
+
+/**
+ * The one sentence for a shop the Super Admin has not approved yet. The status page and the Orders
+ * strip both read it, so the seller never sees two different explanations for the same lock.
+ */
+export const NOT_LIVE_PENDING_COPY =
+  "Pending Super Admin verification — your shop will go live once approved";
 
 /**
  * ONE definition of "what is this shop doing right now" for the whole console. `isOpen` is the
@@ -139,7 +147,11 @@ export function shopStatusLabel(store?: ShopStatusFields | null): string {
     case "PAUSED":
       return "Paused by you";
     case "OFF_HOURS":
-      return `Closed (Opens at ${store?.openTime || "the scheduled time"})`;
+      // The window is the reason the switch is off, so it is named on the switch itself (and the
+      // same line links to /seller/stores on the status page to change it).
+      return store?.openTime || store?.closeTime
+        ? `Closed (Scheduled hours: ${store?.openTime || "—"} – ${store?.closeTime || "—"})`
+        : "Closed (outside your scheduled hours)";
     case "OPEN":
       return "Accepting orders";
     default:
@@ -329,14 +341,20 @@ export const OrdersHeaderIcons = ({ onScan }: { onScan: () => void }) => (
  * The seller's real account state, stated plainly at the top of every console page: a shop under
  * review, or one that is not live, cannot take orders — say so instead of letting the seller find
  * out from an empty order list.
+ *
+ * `/seller/restaurant-status` is the page that owns this state (it names the reason and the switch
+ * for it), so the shell's banner is not repeated there: the same warning twice on one screen reads
+ * like two different problems.
  */
 function SellerStatusBanner() {
   const { me } = useSellerMe();
   const { activeStore } = useActiveStore();
+  const pathname = usePathname();
   const underReview =
     me?.status === "PENDING_REVIEW" || activeStore?.approvalStatus === "PENDING_REVIEW";
   const notLive = Boolean(activeStore) && !activeStore?.isLive;
   if (!underReview && !notLive) return null;
+  if (pathname === "/seller/restaurant-status") return null;
   return (
     <div className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-[12px] leading-relaxed text-warning">
       {underReview ? (
