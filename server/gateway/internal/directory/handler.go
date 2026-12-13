@@ -428,6 +428,9 @@ type vendorRequest struct {
 	// because httpx.Decode rejects any field this struct does not declare.
 	IsVeg  *bool `json:"isVeg"`
 	IsLive *bool `json:"isLive"`
+	// AcceptsCOD is the shop's cash-on-delivery switch (0212). Optional: nil keeps the stored value,
+	// which the seller can only move through an approved change request.
+	AcceptsCOD *bool `json:"acceptsCod"`
 	// Active hours (0155). Both clocks travel together or not at all; an unset pair keeps the stored
 	// window (create falls back to the 09:00–21:00 schema default). `hours` is now derived server-side.
 	OpenTime  *string `json:"openTime"`
@@ -640,6 +643,7 @@ func (h *Handler) createStore(w http.ResponseWriter, r *http.Request) {
 		AcceptsScheduledOrders:  req.AcceptsScheduledOrders,
 		ScheduleLeadTimeMinutes: req.ScheduleLeadTimeMinutes,
 		ScheduleSlots:           req.ScheduleSlots,
+		AcceptsCOD:              req.AcceptsCOD,
 	})
 	if err != nil {
 		if errors.Is(err, ErrVendorExists) {
@@ -793,6 +797,7 @@ func (h *Handler) updateStore(w http.ResponseWriter, r *http.Request) {
 		AcceptsScheduledOrders:  req.AcceptsScheduledOrders,
 		ScheduleLeadTimeMinutes: req.ScheduleLeadTimeMinutes,
 		ScheduleSlots:           req.ScheduleSlots,
+		AcceptsCOD:              req.AcceptsCOD,
 	})
 	if err != nil {
 		// 0207: an edit that leaves the shop live on an invalid FSSAI is refused by the check.

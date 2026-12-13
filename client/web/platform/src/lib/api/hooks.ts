@@ -26,6 +26,7 @@ import type {
   OrderStatus,
   ProductRecord,
   Role,
+  SellerDetailChangeRequest,
   SellerRecord,
   SellerStatus,
   SellerDraftRecord,
@@ -463,6 +464,46 @@ export function useSellerFeeChangeRequests(sellerId: string): {
     setLoading(true);
     api
       .listSellerFeeChangeRequests(sellerId)
+      .then((rows) => {
+        if (!cancelled) setRequests(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setRequests([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sellerId, version, dataVersion]);
+  return { requests, loading, reload };
+}
+
+/**
+ * The seller's own bank / COD / shop-detail change requests (`GET /sellers/{id}/change-requests`,
+ * 0212). The gateway scopes the read to the caller; a PENDING row is a change awaiting a
+ * SUPER_ADMIN decision, and a REJECTED one carries the reason on the row.
+ */
+export function useSellerDetailChangeRequests(sellerId: string): {
+  requests: SellerDetailChangeRequest[];
+  loading: boolean;
+  reload: () => void;
+} {
+  const [requests, setRequests] = useState<SellerDetailChangeRequest[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [version, setVersion] = useState(0);
+  const dataVersion = usePortalDataVersion();
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    if (!sellerId || !remoteConfigured()) {
+      setRequests([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    api
+      .fetchSellerDetailChangeRequests(sellerId)
       .then((rows) => {
         if (!cancelled) setRequests(rows);
       })

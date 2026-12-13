@@ -82,7 +82,6 @@ function SellerMoney() {
   const commission = ledger.reduce((t, l) => t + l.commissionPaisa, 0);
   const tcs = ledger.reduce((t, l) => t + l.tcsPaisa, 0);
   const tds = ledger.reduce((t, l) => t + l.tdsPaisa, 0);
-  const productTax = ledger.reduce((t, l) => t + l.productTaxPaisa, 0);
   const net = ledger.reduce((t, l) => t + l.netPayoutPaisa, 0);
 
   const cycles = Array.from(new Set(ledger.map((l) => l.cycle))).sort().reverse();
@@ -115,16 +114,12 @@ function SellerMoney() {
           <p className="text-[11px] text-muted-foreground">Net payout after commission &amp; taxes</p>
           <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
             <div>
-              <p className="text-muted-foreground">Gross order value</p>
+              <p className="text-muted-foreground">Total item sales</p>
               <b>{formatINR(gross)}</b>
             </div>
             <div>
               <p className="text-muted-foreground">Platform commission</p>
               <b className="text-brand">−{formatINR(commission)}</b>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Product GST</p>
-              <b>{formatINR(productTax)}</b>
             </div>
             <div>
               <p className="text-muted-foreground">TCS {config.tcsPercent}%</p>
@@ -200,10 +195,6 @@ function SellerMoney() {
                         <div>
                           <p className="text-muted-foreground">TCS</p>
                           <span className="text-brand">−{formatINR(entry.tcsPaisa)}</span>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground">Product GST</p>
-                          <span>{formatINR(entry.productTaxPaisa)}</span>
                         </div>
                       </div>
                       <p className="mt-3 flex items-center justify-center gap-1 text-center text-xs font-semibold text-info">
@@ -294,7 +285,7 @@ function SellerMoney() {
                   </p>
                 </div>
               </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
+              <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                 <div className="min-w-0">
                   <p className="text-muted-foreground">TCS collected</p>
                   <b className="break-words text-brand">−{formatINR(tcs)}</b>
@@ -302,10 +293,6 @@ function SellerMoney() {
                 <div className="min-w-0">
                   <p className="text-muted-foreground">TDS deducted</p>
                   <b className="break-words text-brand">−{formatINR(tds)}</b>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-muted-foreground">Product GST</p>
-                  <b className="break-words">{formatINR(productTax)}</b>
                 </div>
               </div>
             </Card>
@@ -403,8 +390,6 @@ function SellerMoney() {
               },
               { label: "TCS", value: `−${formatINR(detail.tcsPaisa)}`, negative: true },
               { label: "TDS", value: `−${formatINR(detail.tdsPaisa)}`, negative: true },
-              { label: "Product GST", value: formatINR(detail.productTaxPaisa) },
-              { label: "Platform GST", value: formatINR(detail.platformGstPaisa) },
             ].map((row) => (
               <div key={row.label} className="flex justify-between border-b border-border py-2.5 text-sm">
                 <span className="text-muted-foreground">{row.label}</span>

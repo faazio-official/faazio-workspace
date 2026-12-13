@@ -81,6 +81,8 @@ import type {
   SubUserInvite,
   SubUserRole,
   FeeChangeRequest,
+  SellerDetailChangeInput,
+  SellerDetailChangeRequest,
   NetUnit,
   PackType,
   TicketRecord,
@@ -3083,6 +3085,11 @@ export interface SellerStoreSummary {
   sellerSubCategoryIds?: string[];
   /** 0211: the Food shop's declared diet (VEG / NON_VEG / BOTH); other verticals are BOTH. */
   dietaryMode?: string;
+  /**
+   * Whether the shop takes cash on delivery (0212). The seller cannot flip it directly: the console
+   * files a change request and a SUPER_ADMIN applies it, so this is a read of the live value.
+   */
+  acceptsCod: boolean;
   /** Per-shop review verdict (0192): a shop added by an approved seller waits as PENDING_REVIEW. */
   approvalStatus?: SellerStatus;
   /** Per-shop licences: FOOD FSSAI (0069) and PHARMA drug licence (0076). */
@@ -3157,6 +3164,9 @@ interface RawSellerStore {
   manualClosed?: boolean;
   manualCloseReason?: string;
   rushUntil?: string;
+  // 0212: the shop's cash-on-delivery switch.
+  acceptsCod?: boolean;
+  accepts_cod?: boolean;
   // snake_case twins (an older gateway build, or a DB row passed straight through).
   is_open?: boolean;
   is_live?: boolean;
@@ -3228,6 +3238,8 @@ function mapSellerStoreRow(raw: RawSellerStore): SellerStoreSummary {
     closeTime: closeTime || "21:00",
     isOpen: (raw.isOpen ?? raw.is_open) !== false,
     manualClosed,
+    // 0212: absent on an older gateway build means "cash on delivery is accepted" (the DB default).
+    acceptsCod: (raw.acceptsCod ?? raw.accepts_cod) !== false,
     ...(manualCloseReason ? { manualCloseReason } : {}),
     ...(rushUntil ? { rushUntil } : {}),
   };
@@ -4441,6 +4453,105 @@ export async function approveFeeChangeRequest(requestId: string): Promise<void> 
 export async function rejectFeeChangeRequest(requestId: string, reason: string): Promise<void> {
   await remote.patch(`/seller/fee-change-requests/${encodeURIComponent(requestId)}/reject`, { reason });
   audit({ action: "FEE_CHANGE_REJECT", entity: "sellers.seller_fee_change_requests", entityId: requestId, after: { reason } });
+}
+
+/* ------------------ seller detail change requests (0212) ------------------ */
+
+/**
+ * One seller's own bank / COD / shop-detail change requests (`GET /sellers/{id}/change-requests`).
+ * A PENDING row is a change awaiting a SUPER_ADMIN decision; the live value is untouched until then.
+ */
+export async function fetchSellerDetailChangeRequests(
+  sellerId: string,
+): Promise<SellerDetailChangeRequest[]> {
+  if (!remoteConfigured()) return [];
+  return remote.get<SellerDetailChangeRequest[]>(
+    `/sellers/${encodeURIComponent(sellerId)}/change-requests`,
+  );
+}
+
+/**
+ * File one change request (`POST /sellers/{id}/change-requests`). The gateway answers 202 with the
+ * PENDING row: nothing is applied, and the value in force is unchanged until it is approved.
+ */
+export async function submitSellerDetailChangeRequest(
+  sellerId: string,
+  input: SellerDetailChangeInput,
+): Promise<SellerDetailChangeRequest> {
+  const body = {
+    requestType: input.requestType,
+    storeId: input.storeId ?? "",
+    sellerNote: input.sellerNote ?? "",
+    bankName: input.bankName ?? "",
+    accountNumberMasked: input.accountNumberMasked ?? "",
+    ifsc: input.ifsc ?? "",
+    beneficiaryName: input.beneficiaryName ?? "",
+    upiId: input.upiId ?? "",
+    ...(input.acceptsCod !== undefined ? { acceptsCod: input.acceptsCod } : {}),
+    shopName: input.shopName ?? "",
+    shopAddress: input.shopAddress ?? "",
+    shopPhone: input.shopPhone ?? "",
+    openTime: input.openTime ?? "",
+    closeTime: input.closeTime ?? "",
+    ownerName: input.ownerName ?? "",
+    contactEmail: input.contactEmail ?? "",
+  };
+  const created = await remote.post<SellerDetailChangeRequest>(
+    `/sellers/${encodeURIComponent(sellerId)}/change-requests`,
+    body,
+  );
+  audit({
+    action: "SELLER_CHANGE_REQUEST",
+    entity: "sellers.seller_detail_change_requests",
+    entityId: created.requestId,
+    after: { requestType: input.requestType },
+  });
+  return created;
+}
+
+/** Super Admin review queue (`GET /admin/seller-change-requests`), optionally by status. */
+export async function fetchAdminSellerDetailChangeRequests(
+  status?: string,
+): Promise<SellerDetailChangeRequest[]> {
+  if (!remoteConfigured()) return [];
+  return remote.get<SellerDetailChangeRequest[]>("/admin/seller-change-requests", {
+    query: { status },
+  });
+}
+
+/** Apply a change request (`PATCH …/approve`): the gateway writes the value and the verdict. */
+export async function approveSellerDetailChangeRequest(
+  requestId: string,
+  note = "",
+): Promise<SellerDetailChangeRequest> {
+  const approved = await remote.patch<SellerDetailChangeRequest>(
+    `/admin/seller-change-requests/${encodeURIComponent(requestId)}/approve`,
+    { note },
+  );
+  audit({
+    action: "SELLER_CHANGE_REQUEST_APPROVE",
+    entity: "sellers.seller_detail_change_requests",
+    entityId: requestId,
+  });
+  return approved;
+}
+
+/** Reject a change request (`PATCH …/reject`): the live value is left exactly as it was. */
+export async function rejectSellerDetailChangeRequest(
+  requestId: string,
+  reason: string,
+): Promise<SellerDetailChangeRequest> {
+  const rejected = await remote.patch<SellerDetailChangeRequest>(
+    `/admin/seller-change-requests/${encodeURIComponent(requestId)}/reject`,
+    { reason },
+  );
+  audit({
+    action: "SELLER_CHANGE_REQUEST_REJECT",
+    entity: "sellers.seller_detail_change_requests",
+    entityId: requestId,
+    after: { reason },
+  });
+  return rejected;
 }
 
 /* --------------------------------- reviews ------------------------------- */

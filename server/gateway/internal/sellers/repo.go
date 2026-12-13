@@ -2513,6 +2513,430 @@ func (r *Repo) RejectFeeChangeRequest(ctx context.Context, requestID, reviewer, 
 	return req, true, nil
 }
 
+/* ------------------- detail change requests (0212) ------------------------ */
+
+// ErrDetailRequestPending reports a second PENDING request for the same field group. The database's
+// partial unique index (0212) is the authority; this is what the handler turns into a 409.
+var ErrDetailRequestPending = errors.New("sellers: a change request for this field is already pending")
+
+// ErrStoreNotOwned reports a request naming a shop this seller does not own.
+var ErrStoreNotOwned = errors.New("sellers: store is not owned by this seller")
+
+// SellerDetailChangeRequest is one sellers.seller_detail_change_requests row, joined with the
+// account and the shop so the review console renders a decision without a second read.
+type SellerDetailChangeRequest struct {
+	RequestID   string `json:"requestId"`
+	SellerID    string `json:"sellerId"`
+	StoreID     string `json:"storeId,omitempty"`
+	RequestType string `json:"requestType"`
+	// CurrentSnapshot is the value in force when the request was filed, captured server-side.
+	CurrentSnapshot json.RawMessage `json:"currentSnapshot,omitempty"`
+	// RequestedPayload carries only the fields the seller asked to change.
+	RequestedPayload json.RawMessage `json:"requestedPayload,omitempty"`
+	SellerNote       string          `json:"sellerNote,omitempty"`
+	Status           string          `json:"status"`
+	OwnerName        string          `json:"ownerName,omitempty"`
+	SellerPhone      string          `json:"sellerPhone,omitempty"`
+	ShopName         string          `json:"shopName,omitempty"`
+	ReviewedBy       string          `json:"reviewedBy,omitempty"`
+	ReviewedAt       string          `json:"reviewedAt,omitempty"`
+	ReviewReason     string          `json:"reviewReason,omitempty"`
+	CreatedAt        string          `json:"createdAt"`
+	UpdatedAt        string          `json:"updatedAt"`
+}
+
+// detailRequestColumns + detailRequestJoin are one definition of the review projection: every read,
+// insert-then-read and approve/reject answer goes through `scanDetailRequest`, so a request can never
+// be shaped one way on the seller's screen and another on the admin's.
+const detailRequestColumns = `r.request_id, r.seller_id, coalesce(r.store_id,''), r.request_type,
+	coalesce(r.current_snapshot,'{}'::jsonb)::text, coalesce(r.requested_payload,'{}'::jsonb)::text,
+	coalesce(r.seller_note,''), r.status, coalesce(s.owner_name,''), coalesce(s.contact_phone,''),
+	coalesce(st.name,''), coalesce(r.reviewed_by,''), r.reviewed_at, coalesce(r.review_reason,''),
+	r.created_at, r.updated_at`
+
+const detailRequestJoin = ` from sellers.seller_detail_change_requests r
+	 join sellers.sellers s on s.seller_id = r.seller_id
+	 left join directory.stores st on st.id = r.store_id`
+
+// rawJSON keeps a stored jsonb snapshot as the object the console diffs; "{}" is no snapshot.
+func rawJSON(value string) json.RawMessage {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || trimmed == "{}" {
+		return nil
+	}
+	return json.RawMessage(trimmed)
+}
+
+func scanDetailRequest(row rowScanner) (SellerDetailChangeRequest, error) {
+	var (
+		d                     SellerDetailChangeRequest
+		current, requested    string
+		reviewedAt            *time.Time
+		createdAt, updatedAt  time.Time
+	)
+	if err := row.Scan(&d.RequestID, &d.SellerID, &d.StoreID, &d.RequestType, &current, &requested,
+		&d.SellerNote, &d.Status, &d.OwnerName, &d.SellerPhone, &d.ShopName, &d.ReviewedBy,
+		&reviewedAt, &d.ReviewReason, &createdAt, &updatedAt); err != nil {
+		return SellerDetailChangeRequest{}, err
+	}
+	d.CurrentSnapshot = rawJSON(current)
+	d.RequestedPayload = rawJSON(requested)
+	d.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+	d.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	if reviewedAt != nil {
+		d.ReviewedAt = reviewedAt.UTC().Format(time.RFC3339)
+	}
+	return d, nil
+}
+
+// DetailChangeRequestInput is one seller-filed change: the type, the shop it targets (COD/SHOP) and
+// the payload the reviewer applies. The current value is read from the database, never supplied.
+type DetailChangeRequestInput struct {
+	SellerID         string
+	StoreID          string
+	RequestType      string
+	CurrentSnapshot  map[string]any
+	RequestedPayload map[string]any
+	SellerNote       string
+}
+
+// CreateDetailChangeRequest records one PENDING request and returns it as the queue will read it.
+func (r *Repo) CreateDetailChangeRequest(ctx context.Context, in DetailChangeRequestInput) (SellerDetailChangeRequest, error) {
+	if r.pool == nil {
+		return SellerDetailChangeRequest{}, fmt.Errorf("sellers: database not configured")
+	}
+	note := in.SellerNote
+	if len(note) > 500 {
+		note = note[:500]
+	}
+	current, err := json.Marshal(in.CurrentSnapshot)
+	if err != nil {
+		return SellerDetailChangeRequest{}, err
+	}
+	requested, err := json.Marshal(in.RequestedPayload)
+	if err != nil {
+		return SellerDetailChangeRequest{}, err
+	}
+	var requestID string
+	err = r.pool.QueryRow(ctx, `
+		insert into sellers.seller_detail_change_requests
+		  (request_id, seller_id, store_id, request_type, current_snapshot, requested_payload, seller_note)
+		values ($1, $2, nullif($3,''), $4, $5::jsonb, $6::jsonb, $7)
+		returning request_id`,
+		"dreq-"+shortID(), in.SellerID, in.StoreID, in.RequestType, string(current), string(requested), note).
+		Scan(&requestID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return SellerDetailChangeRequest{}, ErrDetailRequestPending
+		}
+		return SellerDetailChangeRequest{}, err
+	}
+	return r.DetailChangeRequestByID(ctx, requestID)
+}
+
+// DetailChangeRequestByID returns one request with the seller/store names the queue shows.
+func (r *Repo) DetailChangeRequestByID(ctx context.Context, requestID string) (SellerDetailChangeRequest, error) {
+	if r.pool == nil {
+		return SellerDetailChangeRequest{}, fmt.Errorf("sellers: database not configured")
+	}
+	return scanDetailRequest(r.pool.QueryRow(ctx, `
+		select `+detailRequestColumns+detailRequestJoin+`
+		 where r.request_id = $1`, requestID))
+}
+
+// ListSellerDetailChangeRequests returns one seller's own change requests, newest first.
+func (r *Repo) ListSellerDetailChangeRequests(ctx context.Context, sellerID string) ([]SellerDetailChangeRequest, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("sellers: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select `+detailRequestColumns+detailRequestJoin+`
+		 where r.seller_id = $1
+		 order by r.created_at desc
+		 limit 50`, sellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SellerDetailChangeRequest{}
+	for rows.Next() {
+		d, err := scanDetailRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// ListDetailChangeRequests returns the Super Admin review queue newest first, optionally by status.
+func (r *Repo) ListDetailChangeRequests(ctx context.Context, status string) ([]SellerDetailChangeRequest, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("sellers: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select `+detailRequestColumns+detailRequestJoin+`
+		 where ($1 = '' or r.status = $1)
+		 order by r.created_at desc
+		 limit 200`, strings.ToUpper(strings.TrimSpace(status)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SellerDetailChangeRequest{}
+	for rows.Next() {
+		d, err := scanDetailRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// StoreOwnedBy reports whether the shop exists and belongs to the seller (an owner may only ask to
+// change their own shop, and a SUPER_ADMIN-scoped request never names another account's shop).
+func (r *Repo) StoreOwnedBy(ctx context.Context, storeID, sellerID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		select exists(select 1 from directory.stores where id = $1 and seller_id = $2)`,
+		storeID, sellerID).Scan(&ok)
+	return ok, err
+}
+
+// CurrentDetailSnapshot reads the value in force for one change type. It is captured when the
+// request is filed so the reviewer sees a real before/after and the seller cannot type the "before".
+func (r *Repo) CurrentDetailSnapshot(ctx context.Context, sellerID, storeID, requestType string) (map[string]any, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("sellers: database not configured")
+	}
+	switch requestType {
+	case "BANK_ACCOUNT":
+		b, found, err := r.BankAccount(ctx, sellerID)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return map[string]any{}, nil
+		}
+		return map[string]any{
+			"bankName": b.BankName, "accountNumberMasked": b.AccountNumberMasked,
+			"ifsc": b.IFSC, "beneficiaryName": b.BeneficiaryName, "upiId": b.UPIID,
+		}, nil
+	case "COD_SETTINGS":
+		var accepts bool
+		err := r.pool.QueryRow(ctx, `
+			select coalesce(accepts_cod, true) from directory.stores where id = $1 and seller_id = $2`,
+			storeID, sellerID).Scan(&accepts)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrStoreNotOwned
+			}
+			return nil, err
+		}
+		return map[string]any{"acceptsCod": accepts, "storeId": storeID}, nil
+	case "SHOP_DETAILS":
+		var (
+			shopName, address, phone, openTime, closeTime, ownerName, contactEmail string
+		)
+		err := r.pool.QueryRow(ctx, `
+			select coalesce(st.name,''), coalesce(st.address,''), coalesce(st.phone,''),
+			       coalesce(st.open_time,''), coalesce(st.close_time,''),
+			       coalesce(s.owner_name,''), coalesce(s.contact_email,'')
+			  from directory.stores st
+			  join sellers.sellers s on s.seller_id = st.seller_id
+			 where st.id = $1 and st.seller_id = $2`, storeID, sellerID).
+			Scan(&shopName, &address, &phone, &openTime, &closeTime, &ownerName, &contactEmail)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrStoreNotOwned
+			}
+			return nil, err
+		}
+		return map[string]any{
+			"storeId": storeID, "shopName": shopName, "shopAddress": address, "shopPhone": phone,
+			"openTime": openTime, "closeTime": closeTime, "ownerName": ownerName,
+			"contactEmail": contactEmail,
+		}, nil
+	default:
+		return nil, fmt.Errorf("sellers: unknown change request type %q", requestType)
+	}
+}
+
+// detailBankPayload / detailCODPayload / detailShopPayload are the stored requested_payload shapes.
+type detailBankPayload struct {
+	BankName            string `json:"bankName"`
+	AccountNumberMasked string `json:"accountNumberMasked"`
+	IFSC                string `json:"ifsc"`
+	BeneficiaryName     string `json:"beneficiaryName"`
+	UPIID               string `json:"upiId"`
+}
+
+type detailCODPayload struct {
+	AcceptsCOD bool `json:"acceptsCod"`
+}
+
+type detailShopPayload struct {
+	ShopName     string `json:"shopName"`
+	ShopAddress  string `json:"shopAddress"`
+	ShopPhone    string `json:"shopPhone"`
+	OpenTime     string `json:"openTime"`
+	CloseTime    string `json:"closeTime"`
+	OwnerName    string `json:"ownerName"`
+	ContactEmail string `json:"contactEmail"`
+}
+
+// ApproveDetailChangeRequest applies the requested value and marks the row APPROVED in one
+// transaction: a half-applied change (a bank written, the request still PENDING) is impossible.
+func (r *Repo) ApproveDetailChangeRequest(ctx context.Context, requestID, reviewer, note string) (SellerDetailChangeRequest, bool, error) {
+	if r.pool == nil {
+		return SellerDetailChangeRequest{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		sellerID    string
+		storeID     *string
+		requestType string
+		payload     []byte
+	)
+	err = tx.QueryRow(ctx, `
+		select seller_id, store_id, request_type, requested_payload
+		  from sellers.seller_detail_change_requests
+		 where request_id = $1 and status = 'PENDING'
+		 for update`, requestID).Scan(&sellerID, &storeID, &requestType, &payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SellerDetailChangeRequest{}, false, nil
+	}
+	if err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	store := ""
+	if storeID != nil {
+		store = *storeID
+	}
+	switch requestType {
+	case "BANK_ACCOUNT":
+		var p detailBankPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+		if _, err := upsertBank(ctx, tx, BankAccount{
+			SellerID: sellerID, BankName: p.BankName, AccountNumberMasked: p.AccountNumberMasked,
+			IFSC: p.IFSC, BeneficiaryName: p.BeneficiaryName, UPIID: p.UPIID,
+		}); err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+	case "COD_SETTINGS":
+		var p detailCODPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+		if store == "" {
+			return SellerDetailChangeRequest{}, false, ErrStoreNotOwned
+		}
+		tag, err := tx.Exec(ctx, `
+			update directory.stores set accepts_cod = $2, updated_at = now()
+			 where id = $1 and seller_id = $3`, store, p.AcceptsCOD, sellerID)
+		if err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+		if tag.RowsAffected() == 0 {
+			return SellerDetailChangeRequest{}, false, ErrStoreNotOwned
+		}
+	case "SHOP_DETAILS":
+		var p detailShopPayload
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+		if store == "" {
+			return SellerDetailChangeRequest{}, false, ErrStoreNotOwned
+		}
+		tag, err := tx.Exec(ctx, `
+			update directory.stores set
+			  name = coalesce(nullif($2,''), name),
+			  address = coalesce(nullif($3,''), address),
+			  phone = coalesce(nullif($4,''), phone),
+			  open_time = coalesce(nullif($5,''), open_time),
+			  close_time = coalesce(nullif($6,''), close_time),
+			  hours = coalesce(nullif($5,''), open_time) || ' – ' || coalesce(nullif($6,''), close_time),
+			  updated_at = now()
+			 where id = $1 and seller_id = $7`,
+			store, p.ShopName, p.ShopAddress, p.ShopPhone, p.OpenTime, p.CloseTime, sellerID)
+		if err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+		if tag.RowsAffected() == 0 {
+			return SellerDetailChangeRequest{}, false, ErrStoreNotOwned
+		}
+		if _, err := tx.Exec(ctx, `
+			update sellers.sellers set
+			  owner_name = coalesce(nullif($2,''), owner_name),
+			  contact_email = coalesce(nullif($3,''), contact_email),
+			  updated_at = now()
+			 where seller_id = $1`, sellerID, p.OwnerName, p.ContactEmail); err != nil {
+			return SellerDetailChangeRequest{}, false, err
+		}
+	default:
+		return SellerDetailChangeRequest{}, false, fmt.Errorf("sellers: unknown change request type %q", requestType)
+	}
+
+	// A KYC-bearing account edit re-enters review, exactly like PATCH /sellers/{id} (the admin is the
+	// reviewer here, so the account itself is not re-queued) — the shop profile edit only moves the
+	// columns the seller asked for.
+	if _, err := tx.Exec(ctx, `
+		update sellers.seller_detail_change_requests
+		   set status = 'APPROVED', reviewed_by = $2, reviewed_at = now(), review_reason = $3,
+		       updated_at = now()
+		 where request_id = $1`, requestID, reviewer, note); err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	approved, err := scanDetailRequest(tx.QueryRow(ctx, `
+		select `+detailRequestColumns+detailRequestJoin+`
+		 where r.request_id = $1`, requestID))
+	if err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	return approved, true, nil
+}
+
+// RejectDetailChangeRequest marks a pending request REJECTED, leaving the live value untouched.
+func (r *Repo) RejectDetailChangeRequest(ctx context.Context, requestID, reviewer, reason string) (SellerDetailChangeRequest, bool, error) {
+	if r.pool == nil {
+		return SellerDetailChangeRequest{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	if _, err := r.pool.Exec(ctx, `
+		update sellers.seller_detail_change_requests
+		   set status = 'REJECTED', reviewed_by = $2, reviewed_at = now(), review_reason = $3,
+		       updated_at = now()
+		 where request_id = $1 and status = 'PENDING'`, requestID, reviewer, reason); err != nil {
+		return SellerDetailChangeRequest{}, false, err
+	}
+	req, err := r.DetailChangeRequestByID(ctx, requestID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SellerDetailChangeRequest{}, false, nil
+		}
+		return SellerDetailChangeRequest{}, false, err
+	}
+	if req.Status != "REJECTED" {
+		// The row was not PENDING (already decided or gone): report "not pending" without mutating.
+		return SellerDetailChangeRequest{}, false, nil
+	}
+	return req, true, nil
+}
+
 // ErrSubUserExists is returned when a live (non-revoked) invite already exists for the email.
 var ErrSubUserExists = errors.New("sellers: sub-user already invited")
 

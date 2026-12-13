@@ -196,6 +196,10 @@ func (h *Handler) Register(r chi.Router) {
 		// Payout account + business profile are owner-only for a seller sub-user (admins unaffected).
 		g.With(auth.RequireSellerOwner).Get("/sellers/{id}/bank-account", h.getBank)
 		g.With(auth.RequireSellerOwner).Put("/sellers/{id}/bank-account", h.putBank)
+		// Bank / COD / shop-detail changes a seller may only REQUEST (0212): the live value moves
+		// when a SUPER_ADMIN approves, so a seller can never redirect a payout unilaterally.
+		g.Get("/sellers/{id}/change-requests", h.listSellerDetailChangeRequests)
+		g.With(auth.RequireSellerOwner).Post("/sellers/{id}/change-requests", h.createSellerDetailChangeRequest)
 		g.Patch("/sellers/{id}/status", h.setStatus)
 		// One-click login provisioning retry (0209): an approval whose automatic provisioning was
 		// skipped — e.g. the contact email already belongs to another portal login — is recoverable
@@ -269,6 +273,15 @@ func (h *Handler) Register(r chi.Router) {
 		// requests, scoped like the rest of the console. Read straight from the seller tables, not
 		// the customer push outbox (which has no admin recipient).
 		g.Get("/admin/seller-activity", h.sellerActivity)
+	})
+
+	// Bank / COD / shop-detail change review (0212): Super Admin only — the request moves money or
+	// a customer-facing promise, so a district admin cannot decide it.
+	r.Group(func(g chi.Router) {
+		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		g.Get("/admin/seller-change-requests", h.listAdminDetailChangeRequests)
+		g.Patch("/admin/seller-change-requests/{requestId}/approve", h.approveDetailChangeRequest)
+		g.Patch("/admin/seller-change-requests/{requestId}/reject", h.rejectDetailChangeRequest)
 	})
 }
 
@@ -2305,6 +2318,281 @@ func (h *Handler) adminFeeRequest(w http.ResponseWriter, r *http.Request) (FeeCh
 	return f, true
 }
 
+/* ------------------- detail change requests (0212) ------------------------ */
+
+// detailChangeRequestInput is one seller-filed change. Every field is declared because
+// httpx.Decode rejects a key the struct does not name, and the type decides which are read.
+type detailChangeRequestInput struct {
+	RequestType string `json:"requestType"`
+	StoreID     string `json:"storeId"`
+	SellerNote  string `json:"sellerNote"`
+	// BANK_ACCOUNT
+	BankName            string `json:"bankName"`
+	AccountNumberMasked string `json:"accountNumberMasked"`
+	IFSC                string `json:"ifsc"`
+	BeneficiaryName     string `json:"beneficiaryName"`
+	UPIID               string `json:"upiId"`
+	// COD_SETTINGS
+	AcceptsCOD *bool `json:"acceptsCod"`
+	// SHOP_DETAILS
+	ShopName     string `json:"shopName"`
+	ShopAddress  string `json:"shopAddress"`
+	ShopPhone    string `json:"shopPhone"`
+	OpenTime     string `json:"openTime"`
+	CloseTime    string `json:"closeTime"`
+	OwnerName    string `json:"ownerName"`
+	ContactEmail string `json:"contactEmail"`
+}
+
+// validStoreClock reports whether s is a 24-hour HH:MM clock (the store window's own format).
+func validStoreClock(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
+	}
+	h, errH := strconv.Atoi(s[:2])
+	m, errM := strconv.Atoi(s[3:])
+	return errH == nil && errM == nil && h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
+// createSellerDetailChangeRequest files a PENDING bank / COD / shop-detail change for review. The
+// current value is captured from the database, and 202 is returned (not 200): nothing is applied.
+func (h *Handler) createSellerDetailChangeRequest(w http.ResponseWriter, r *http.Request) {
+	s, ok, err := h.repo.ByID(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	// A seller may only file against their own account; an admin path is not offered here.
+	if !ok || (auth.Role(r.Context()) != auth.RoleSuperAdmin && s.SellerID != auth.SellerID(r.Context())) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+		return
+	}
+	var req detailChangeRequestInput
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	requestType := strings.ToUpper(strings.TrimSpace(req.RequestType))
+	storeID := strings.TrimSpace(req.StoreID)
+	note := strings.TrimSpace(req.SellerNote)
+	if len(note) > 500 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "note must be 500 characters or fewer")
+		return
+	}
+	payload := map[string]any{}
+	switch requestType {
+	case "BANK_ACCOUNT":
+		bankName := strings.TrimSpace(req.BankName)
+		masked := strings.TrimSpace(req.AccountNumberMasked)
+		ifsc := strings.ToUpper(strings.TrimSpace(req.IFSC))
+		beneficiary := strings.TrimSpace(req.BeneficiaryName)
+		upi := strings.TrimSpace(req.UPIID)
+		// Only a masked tail may be stored — the full number never reaches Postgres.
+		if !strings.Contains(masked, "*") || !isIFSC(ifsc) || beneficiary == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"provide a masked account number, a valid IFSC (e.g. HDFC0001234) and a beneficiary")
+			return
+		}
+		if upi != "" && !isUPI(upi) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "UPI ID must look like name@bank")
+			return
+		}
+		payload = map[string]any{
+			"bankName": bankName, "accountNumberMasked": masked, "ifsc": ifsc,
+			"beneficiaryName": beneficiary, "upiId": upi,
+		}
+	case "COD_SETTINGS":
+		if storeID == "" || req.AcceptsCOD == nil {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId and acceptsCod are required")
+			return
+		}
+		payload = map[string]any{"storeId": storeID, "acceptsCod": *req.AcceptsCOD}
+	case "SHOP_DETAILS":
+		openTime := strings.TrimSpace(req.OpenTime)
+		closeTime := strings.TrimSpace(req.CloseTime)
+		email := strings.TrimSpace(req.ContactEmail)
+		if openTime != "" && !validStoreClock(openTime) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "openTime must be HH:MM")
+			return
+		}
+		if closeTime != "" && !validStoreClock(closeTime) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "closeTime must be HH:MM")
+			return
+		}
+		if openTime != "" && openTime == closeTime {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request",
+				"opening and closing time must differ — that is what taking the shop off live is for")
+			return
+		}
+		if email != "" && !validEmailAddress(email) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "enter a valid contact email")
+			return
+		}
+		fields := map[string]string{
+			"shopName": strings.TrimSpace(req.ShopName), "shopAddress": strings.TrimSpace(req.ShopAddress),
+			"shopPhone": strings.TrimSpace(req.ShopPhone), "openTime": openTime, "closeTime": closeTime,
+			"ownerName": strings.TrimSpace(req.OwnerName), "contactEmail": email,
+		}
+		for key, value := range fields {
+			if value != "" {
+				payload[key] = value
+			}
+		}
+		if len(payload) == 0 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "nothing to change")
+			return
+		}
+		payload["storeId"] = storeID
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "bad_request",
+			"requestType must be BANK_ACCOUNT, COD_SETTINGS or SHOP_DETAILS")
+		return
+	}
+	// A COD or shop-detail change names a shop: it must be this seller's own.
+	if requestType != "BANK_ACCOUNT" {
+		if storeID == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId is required")
+			return
+		}
+		owned, ownErr := h.repo.StoreOwnedBy(r.Context(), storeID, s.SellerID)
+		if ownErr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+			return
+		}
+		if !owned {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+			return
+		}
+	}
+	current, err := h.repo.CurrentDetailSnapshot(r.Context(), s.SellerID, storeID, requestType)
+	if err != nil {
+		if errors.Is(err, ErrStoreNotOwned) {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "store not found")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	created, err := h.repo.CreateDetailChangeRequest(r.Context(), DetailChangeRequestInput{
+		SellerID: s.SellerID, StoreID: storeID, RequestType: requestType,
+		CurrentSnapshot: current, RequestedPayload: payload, SellerNote: note,
+	})
+	if err != nil {
+		if errors.Is(err, ErrDetailRequestPending) {
+			httpx.Fail(w, http.StatusConflict, "request_pending",
+				"a change request for this field is already waiting for review")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "request_create_failed", "could not file the change request")
+		return
+	}
+	h.log(r, "SELLER_CHANGE_REQUEST", s.SellerID, current, payload)
+	httpx.JSON(w, http.StatusAccepted, created)
+}
+
+// listSellerDetailChangeRequests returns one seller's own change history, newest first.
+func (h *Handler) listSellerDetailChangeRequests(w http.ResponseWriter, r *http.Request) {
+	s, ok, err := h.repo.ByID(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !ok || !auth.CanActForSellerDistrict(r.Context(), s.SellerID, s.DistrictCode, s.StateCode) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+		return
+	}
+	items, err := h.repo.ListSellerDetailChangeRequests(r.Context(), s.SellerID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "change requests unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, items)
+}
+
+// listAdminDetailChangeRequests is the Super Admin queue, optionally filtered by ?status=PENDING.
+func (h *Handler) listAdminDetailChangeRequests(w http.ResponseWriter, r *http.Request) {
+	items, err := h.repo.ListDetailChangeRequests(r.Context(),
+		strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status"))))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "change requests unavailable")
+		return
+	}
+	if allowed := auth.AllowedVerticals(r.Context()); allowed != nil {
+		filtered := items[:0]
+		for _, it := range items {
+			apps, appErr := h.repo.SellerApps(r.Context(), it.SellerID)
+			if appErr != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "change requests unavailable")
+				return
+			}
+			if auth.AllowsVertical(r.Context(), apps...) {
+				filtered = append(filtered, it)
+			}
+		}
+		items = filtered
+	}
+	httpx.JSON(w, http.StatusOK, items)
+}
+
+// approveDetailChangeRequest applies the requested value and marks the request APPROVED.
+func (h *Handler) approveDetailChangeRequest(w http.ResponseWriter, r *http.Request) {
+	requestID := chi.URLParam(r, "requestId")
+	var body reviewFeeRequestBody
+	_ = httpx.Decode(r, &body)
+	approved, ok, err := h.repo.ApproveDetailChangeRequest(r.Context(), requestID,
+		h.actor(r), strings.TrimSpace(body.Note))
+	if err != nil {
+		if errors.Is(err, ErrStoreNotOwned) {
+			httpx.Fail(w, http.StatusConflict, "store_not_owned", "the shop in this request is not owned by that seller")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "request_update_failed", "could not approve the request")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusConflict, "not_pending", "request is not pending")
+		return
+	}
+	// The applied value moves a console read and the customer-facing shop row: drop both subtrees so
+	// the seller and the shop list answer from the new value on the very next read.
+	h.log(r, "SELLER_CHANGE_REQUEST_APPROVED", approved.SellerID,
+		approved.CurrentSnapshot, approved.RequestedPayload)
+	h.cache.DelPrefix(r.Context(), cache.SellersPrefix)
+	h.cache.DelPrefix(r.Context(), cache.SellerStoresPrefix())
+	if approved.StoreID != "" {
+		h.cache.Del(r.Context(), cache.Store(approved.StoreID))
+		h.cache.Del(r.Context(), cache.StoreStatus(approved.StoreID))
+	}
+	httpx.JSON(w, http.StatusOK, approved)
+}
+
+// rejectDetailChangeRequest marks a pending request REJECTED, leaving the live value untouched.
+func (h *Handler) rejectDetailChangeRequest(w http.ResponseWriter, r *http.Request) {
+	var body reviewFeeRequestBody
+	if err := httpx.Decode(r, &body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if len(reason) < 4 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "a rejection reason is required")
+		return
+	}
+	rejected, ok, err := h.repo.RejectDetailChangeRequest(r.Context(), chi.URLParam(r, "requestId"),
+		h.actor(r), reason)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "request_update_failed", "could not reject the request")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusConflict, "not_pending", "request is not pending")
+		return
+	}
+	h.log(r, "SELLER_CHANGE_REQUEST_REJECTED", rejected.SellerID,
+		rejected.RequestedPayload, map[string]string{"reason": reason})
+	httpx.JSON(w, http.StatusOK, rejected)
+}
+
 // storeApplicationRequest is the Super Admin adjustment of one shop's review (0192) and of its licence
 // (0207): the Mart category binding, the per-shop verdict, and the FOOD FSSAI number + certificate.
 // The licence fields are optional pointers, so an adjustment that only sets a verdict leaves them as
@@ -2842,6 +3130,37 @@ func (h *Handler) putBank(w http.ResponseWriter, r *http.Request) {
 	// UPI is optional; when given it must look like name@bank, never a phone number or a raw account.
 	if req.UPIID != "" && !isUPI(req.UPIID) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "UPI ID must look like name@bank")
+		return
+	}
+	// A seller cannot move the payout destination on their own (0212): the write is parked as a
+	// PENDING change request and only a SUPER_ADMIN approval applies it. The reviewer roles keep the
+	// direct write — they are the ones deciding, so queueing their own correction would be a
+	// self-review loop — and a seller's path returns 202, never 200.
+	if auth.Role(r.Context()) == auth.RoleSeller {
+		payload := map[string]any{
+			"bankName": strings.TrimSpace(req.BankName), "accountNumberMasked": req.AccountNumberMasked,
+			"ifsc": req.IFSC, "beneficiaryName": req.BeneficiaryName, "upiId": req.UPIID,
+		}
+		current, snapErr := h.repo.CurrentDetailSnapshot(r.Context(), s.SellerID, "", "BANK_ACCOUNT")
+		if snapErr != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "bank_unavailable", "bank account unavailable")
+			return
+		}
+		created, createErr := h.repo.CreateDetailChangeRequest(r.Context(), DetailChangeRequestInput{
+			SellerID: s.SellerID, RequestType: "BANK_ACCOUNT",
+			CurrentSnapshot: current, RequestedPayload: payload,
+		})
+		if createErr != nil {
+			if errors.Is(createErr, ErrDetailRequestPending) {
+				httpx.Fail(w, http.StatusConflict, "request_pending",
+					"a bank change is already waiting for review")
+				return
+			}
+			httpx.Fail(w, http.StatusInternalServerError, "bank_update_failed", "could not update bank account")
+			return
+		}
+		h.log(r, "SELLER_BANK_CHANGE_REQUEST", s.SellerID, current, payload)
+		httpx.JSON(w, http.StatusAccepted, created)
 		return
 	}
 	b, err := h.repo.UpsertBankAccount(r.Context(), BankAccount{

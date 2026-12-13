@@ -83,6 +83,11 @@ func main() {
 		// A directory row scoped to a district code the master does not know is invisible to a shopper
 		// in that district (the feed filters on district_code) and never appears in any other one.
 		{"no orphan store district_code", `select (count(*)=0)::text from directory.stores s where coalesce(s.district_code,'') <> '' and not exists (select 1 from admins.district_master m where m.district_code = s.district_code)`, "true"},
+		// 0212: the per-shop COD switch and the seller-filed change-request queue. A shop field the
+		// seller can move without a request would bypass the Super Admin review entirely.
+		{"0212 directory.stores.accepts_cod", `select (count(*)=1)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name='accepts_cod'`, "true"},
+		{"0212 seller_detail_change_requests", `select count(*)::text from information_schema.tables where table_schema='sellers' and table_name='seller_detail_change_requests'`, "1"},
+		{"0212 one pending change per field", `select (count(*)=1)::text from pg_indexes where schemaname='sellers' and indexname='seller_detail_change_requests_one_pending_idx'`, "true"},
 	}
 	for _, p := range probes {
 		var got string
