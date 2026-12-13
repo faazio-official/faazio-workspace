@@ -1004,7 +1004,7 @@ function SellerMenus() {
               <EmptyState
                 text={
                   sectionFilter !== "ALL"
-                    ? "No dishes in this section yet — pick “All sections”, or add a dish here"
+                    ? "No dishes in this section yet — tap Menu, pick “All items”, or add a dish here"
                     : "No dishes yet — add a dish under a sub-category, or change the status filter"
                 }
               />
