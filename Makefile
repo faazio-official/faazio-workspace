@@ -1,23 +1,59 @@
-# Faazio — one gate for "done". `make verify-all` must exit 0 before a change is reported complete.
-# A harness without this toolchain runs the same gate as `.github/workflows/verify.yml` — see AGENTS.md.
+# Faazio — one gate for "done". `make verify` must exit 0 before a change is reported complete:
+# it is exactly what the three jobs of `.github/workflows/verify.yml` run, so a local run and a CI run
+# cannot drift. This Makefile is the only home for build/test commands — never add a helper `.sh` that
+# duplicates a target (AGENTS.md -> "CI and file boundaries").
 SHELL := /bin/bash
+.DEFAULT_GOAL := verify
 
-.PHONY: verify-all verify-probe verify-migrations verify-go verify-web verify-mobile verify-db graphify
+# Detected stack: Go 1.22 (`server/gateway`), Node 22 + npm for the Next.js portal
+# (`client/web/platform`) and the bare React Native app (`client/mobile`).
+GATEWAY := server/gateway
+WEB     := client/web/platform
+MOBILE  := client/mobile
 
-verify-all: verify-migrations verify-go verify-web verify-mobile
+.PHONY: verify verify-all gen-types test-backend test-frontend \
+        verify-probe verify-migrations verify-go verify-web verify-mobile verify-db graphify
+
+# The whole gate: generated types in sync -> backend -> frontend.
+verify: gen-types test-backend test-frontend
+
+# Backwards-compatible alias — `README.md`, `CLAUDE.md`, `docs/` and `.opencode/` still say this name.
+verify-all: verify
 
 # 0) Which verification runner is this harness? TERMINAL = the toolchain is here, so run
-# verify-all before reporting done. REMOTE = no node/go/make here (a phone or web chat agent):
+# `make verify` before reporting done. REMOTE = no node/go/make here (a phone or web chat agent):
 # push and read the `Verify` workflow instead — never fake a local pass (see AGENTS.md).
 verify-probe:
 	@ok=1; for c in go node npx; do command -v "$$c" >/dev/null 2>&1 || ok=0; done; \
 	if [ "$$ok" = 1 ]; then \
-		echo "TERMINAL: run 'make verify-all' before reporting done"; \
+		echo "TERMINAL: run 'make verify' before reporting done"; \
 	else \
 		echo "REMOTE: do not run the gate here — push and read the 'Verify' run"; \
 	fi
 
-# 1) Every migration file has a unique numeric prefix; a duplicate means two changes race the same slot.
+# 1) Generated types must match their source of truth. The portal's capability list is generated
+# from the gateway registry (`server/gateway/internal/platform/auth/capabilities.json`) into
+# `client/web/platform/src/lib/auth/capabilities.generated.ts` — the one generated seam in this repo.
+# Changing the registry without regenerating (or hand-editing the output) silently changes the
+# portal's permission model, so any diff after regeneration fails here. An OpenAPI/contract
+# generator would slot in as one more line once such a tool exists; none is installed today.
+gen-types:
+	@cd $(WEB) && node scripts/gen-capabilities.mjs
+	@if ! git diff --quiet -- $(WEB)/src/lib/auth/capabilities.generated.ts; then \
+		echo "gen-types FAILED: $(WEB)/src/lib/auth/capabilities.generated.ts is out of sync with $(GATEWAY)/internal/platform/auth/capabilities.json." >&2; \
+		echo "Run 'make gen-types' and commit the regenerated file." >&2; \
+		exit 1; \
+	fi
+	@echo "gen-types OK"
+
+# 2) Backend: migration-prefix uniqueness, then the Go build, vet, tests and boundary lint. The
+# schema gate is the separate `verify-db` target on purpose: `cmd/dbcheck` asserts the
+# migrated-but-unseeded state (0196 requires every non-deleted product to carry variant_group_id,
+# which the seed's catalogue rows do not), so CI runs `make verify-db` between "apply migrations"
+# and "seed", and `make test-backend` after the seed.
+test-backend: verify-migrations verify-go
+
+# Every migration file has a unique numeric prefix; a duplicate means two changes race the same slot.
 verify-migrations:
 	@dups="$$(ls server/supabase/migrations/ | sed 's/_.*//' | sort | uniq -d)"; \
 	if [ -n "$$dups" ]; then \
@@ -26,27 +62,48 @@ verify-migrations:
 	fi
 	@echo "verify-migrations OK"
 
-# 2) Go: build, vet, test every package, then enforce the sibling-context import ban.
+# Go: build, vet, the availability/checkout contract subset by name (so a store-pause or catalogue
+# regression fails in its own line instead of somewhere inside `./...`), every package, then the
+# sibling-context import ban.
 verify-go:
-	cd server/gateway && go build ./... && go vet ./... && go test -count=1 ./... && go run ./tools/importlint
+	cd $(GATEWAY) && go build ./...
+	cd $(GATEWAY) && go vet ./...
+	cd $(GATEWAY) && go test -count=1 -p 1 ./internal/directory/... ./internal/checkout/... ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
+	cd $(GATEWAY) && go test -count=1 -p 1 ./...
+	cd $(GATEWAY) && go run ./tools/importlint
 
-# 3) Web platform typecheck (App Router under client/web/platform).
-verify-web:
-	cd client/web/platform && npx tsc --noEmit
-
-# 4) Mobile typecheck + dependency boundaries.
-verify-mobile:
-	cd client/mobile && npm run ts:check && npm run check:boundaries
-
-# Optional schema gate: needs server/gateway/.env with DATABASE_URL and every migration applied.
-# CI runs this against a throwaway Postgres; locally it exits 1 on any probe mismatch.
+# Schema gate: `cmd/dbcheck` asserts the migrated-but-unseeded schema and data invariants, so CI
+# runs it between "apply migrations" and "seed" (see test-backend above). Needs a migrated database;
+# exits 0 with a loud skip message when DATABASE_URL is unset — a skip is never a pass.
 verify-db:
-	@cd server/gateway && { set -a; [ -f .env ] && . ./.env >/dev/null 2>&1; set +a; }; \
+	@cd $(GATEWAY) && { set -a; [ -f .env ] && . ./.env >/dev/null 2>&1; set +a; }; \
 	if [ -z "$$DATABASE_URL" ]; then \
 		echo "verify-db SKIPPED: DATABASE_URL unset — not a pass"; \
 	else \
 		go run ./cmd/dbcheck; \
 	fi
+
+# 3) Frontend: strict typecheck + dependency boundaries + unit tests, both clients. `next build` is
+# deliberately NOT here: its `prebuild` env guard needs NEXT_PUBLIC_GATEWAY_URL, so CI runs it as its
+# own step and this target stays runnable on a machine with no build environment.
+test-frontend:
+	@echo "== mobile: ts:check =="
+	cd $(MOBILE) && npm run ts:check
+	@echo "== mobile: check:boundaries =="
+	cd $(MOBILE) && npm run check:boundaries
+	@echo "== mobile: jest =="
+	cd $(MOBILE) && npm test -- --ci
+	@echo "== portal: tsc --noEmit =="
+	cd $(WEB) && npx tsc --noEmit
+	@echo "== portal: vitest =="
+	cd $(WEB) && npm test
+
+# One area at a time, for a quick loop while editing (CI still runs the whole gate).
+verify-web:
+	cd $(WEB) && npx tsc --noEmit
+
+verify-mobile:
+	cd $(MOBILE) && npm run ts:check && npm run check:boundaries
 
 graphify:
 	graphify update .

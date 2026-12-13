@@ -6,6 +6,44 @@ Build **lightweight, fast, secure**. Every change must justify its size:
 - **Fast** — efficient rendering, lazy/native where sensible, minimal re-renders.
 - **Secure** — never log or commit secrets/PII; tokens via `react-native-keychain`; prescriptions & payments never in plain logs.
 
+## CI and file boundaries
+- The gate is `.github/workflows/verify.yml` + the root `Makefile`. **Never create, modify or delete
+  anything under `.github/workflows/`** — and never add an ad-hoc CI script (a `.sh`, a `ci-*.mjs`, a
+  second workflow) for a check. Both are a separate, explicit request, never a side effect of a
+  feature branch.
+- **`Makefile` is the single source of truth for build/test commands.** `make verify` is the whole
+  gate (`gen-types` → `test-backend` → `test-frontend`) and each CI job calls one of those targets.
+  A new check is a new target called from `verify`, never a command inlined into YAML.
+- A red check is fixed in code. Never widen, skip, delete, `|| true` or "temporarily disable" a target
+  or a step to make a branch pass; a check nobody saw pass is not a pass.
+
+## End-to-end type safety
+- A backend model, API payload, enum label or DB column type is not a one-file change: grep
+  `server/`, `client/web/` and `client/mobile/` for every table, column, JSON key and wire form
+  touched, and update every consumer in the same commit.
+- **Generated code is regenerated, never hand-edited.** The portal's capability list is generated
+  from `server/gateway/internal/platform/auth/capabilities.json` into
+  `client/web/platform/src/lib/auth/capabilities.generated.ts`: run `make gen-types` and commit the
+  result — CI fails on any drift (`gen-types` job).
+- **Never break an existing API response shape, route path, enum value or DB column type** without
+  updating every consumer plus the matching doc (see "Update docs by default").
+
+## Scope discipline
+- A bugfix or feature touches only the code it needs. No drive-by refactor, rename, reformat,
+  "while I'm here" cleanup or deletion of unrelated code: it hides the real change from review and is
+  reverted. If the fix seems to need a refactor, say so and land the refactor as its own change.
+- No placeholder, `TODO` or dead branch is left behind to make a target pass.
+
+## Test-before-fix CI protocol (two-commit PR)
+A shell-less harness has no compiler, so the reproduction *is* the proof. On an `ai/<task-name>`
+branch:
+1. **Commit the failing reproduction test first**, push, and read `Verify` until it fails *on that
+   test* (name it in the failed-job log). A test that is green before the fix reproduces nothing.
+2. **Commit the minimal fix second**, push, and require every job of `Verify` — the
+   `types`, `backend` and `frontend` jobs — green, including the test added in step 1.
+Never merge a branch whose only commit is the fix with no red run behind it, and never delete the
+reproduction test once it is green.
+
 ## Phase: Production (live)
 **Status: Production (live).** The backend is a **Go Chi modular monolith** over **Supabase (Postgres) + MongoDB Atlas M0 + Aiven Valkey**, with Cloudflare in front. It serves live data per module (`@mock` → `@server`) and is the production runtime today.
 The microservices scaling target — Rust/Tantivy search, CockroachDB, DynamoDB, per-service Postgres — is the **scaling stage** and stays documented. Single authorities: **`docs/architecture/mvp-backend.md`** (production) and **`docs/architecture/monolith-breakdown.md`** (context → package → scaling-service mapping + extraction playbook).
@@ -66,7 +104,7 @@ Anyone doing UI work reads `docs/UI_DESIGN_SYSTEM.md` first.
 12. **Refactor-doc freshness** — any new server function/handler/package, DB table/column/index, cache key/TTL, endpoint, or `GatewayClient` method MUST update `docs/architecture/monolith-breakdown.md` (ownership table + extraction checklist) in the same change. PRs that add server code without the doc touch fail review. If no doc change is needed, state why in the PR.
 13. **User Interaction Workflow freshness** — any code change that touches a user-facing flow (screen, route, tab, bottom sheet, action, store, `GatewayClient` method, endpoint, or DB read/write in a flow) MUST update the matching page under `docs/user-interaction-workflow/<app>/<domain>/` in the same change. A PR that ships behavior without the workflow page is incomplete and fails review. No **undocumented** partial or half-built user-interaction workflows may exist: if a route/screen/endpoint exists, its end-to-end flow (trigger → steps → screens → state → API → DB → success/error/empty) is documented before or alongside the code, and every partial flow is marked **Status: Partial** on its page and listed in `docs/user-interaction-workflow/KNOWN_GAPS.md`. Deleting a flow removes its page in the same change. New pages are added to `docs/user-interaction-workflow/README.md` and its app README; new folders are also added to `docs/README.md` and this Documentation map.
 14. **No mocked setup — DB-driven data only** — no fixture, fake latency, hardcoded response, or in-memory seed may act as the online origin on the client or the server. `@data/*` fixtures are explicitly labelled offline/error shells or type/seed sources only; `GatewayClient` is server-only and never substitutes fixtures on a remote failure. See "No mocked setup" below.
-15. **No new branches without asking** — never create a git branch (`git branch`, `git switch -c`, `git checkout -b`, or a worktree branch) unless the user explicitly asks for one. Work on the existing checked-out branch; only `main` is permanent. Deleting branches also requires an explicit request. **Shell-less harnesses** (no shell — FreeMilK, DeepSeek web, any phone/chat agent) are the one standing exception and the one inverse rule: they must push a `feat/*` or `fix/*` branch and never `main`, because CI is the only gate they have (see "Shell-Less / Mobile Agent Protocol").
+15. **No new branches without asking** — never create a git branch (`git branch`, `git switch -c`, `git checkout -b`, or a worktree branch) unless the user explicitly asks for one. Work on the existing checked-out branch; only `main` is permanent. Deleting branches also requires an explicit request. **Shell-less harnesses** (no shell — FreeMilK, DeepSeek web, any phone/chat agent) are the one standing exception and the one inverse rule: they must push an `ai/<task-name>` (or older `feat/*` / `fix/*`) branch and never `main`, because CI is the only gate they have (see "Shell-Less / Mobile Agent Protocol").
 16. **User Flow Guide freshness (every agent)** — `docs/FAAZIO_USER_FLOW_GUIDE.md` is the canonical, client-facing visual map of the customer app + partner web portal (screens, buttons, Mermaid diagrams, quick-reference tables). **Any** agent or agent harness — opencode, Cline, Claude Code, or any other — that adds, changes, or removes a user-facing flow, screen, route, tab, bottom sheet, button/control, or its destination MUST update this guide in the same change (the matching diagram **and** the button/table rows). Bump the change-log version and date when the flow surface changes. A change that alters a flow without touching this guide is incomplete and fails review. If a genuinely flow-neutral change is made, state why no flow update was needed.
 
 ## No mocked setup — DB-driven data only (client + server)
@@ -116,9 +154,13 @@ no change is needed — but always check before finishing.
 
 ## Verification runner — TERMINAL or REMOTE (settle this before verifying)
 The gate is one thing, whoever runs it: `.github/workflows/verify.yml` runs the same targets
-`make verify-all` runs (server `go build`/`vet`/`test`/`importlint` against a throwaway Postgres +
-`cmd/dbcheck`; web `tsc` + `next build`; mobile `ts:check` + `check:boundaries`). What differs is
-only **who runs it** — so establish your runner once per session and never guess:
+`make verify` runs (`gen-types` = portal capabilities regenerated from the gateway registry with a
+drift check; `test-backend` = migration prefixes + `go build`/`vet`/`test`/`importlint`;
+`test-frontend` = mobile `ts:check` + `check:boundaries` + jest, portal `tsc` + vitest, plus
+`next build` in the `frontend` job). The schema gate `verify-db` (`cmd/dbcheck`) is its own target
+because it asserts the migrated-but-unseeded state: CI runs it between "apply migrations" and "seed",
+before `make test-backend`. What differs is only **who runs it** — so establish your runner once per
+session and never guess:
 
 ```bash
 make verify-probe      # prints TERMINAL or REMOTE
@@ -129,7 +171,11 @@ make verify-probe      # prints TERMINAL or REMOTE
 
 **TERMINAL** — a dev machine (this checkout, `make`/`go`/`node` present). Run the gate here, repo root:
 ```bash
-make verify-all        # migration prefixes + go build/vet/test/importlint + web tsc + mobile ts:check/boundaries
+make verify            # the whole gate: gen-types -> test-backend -> test-frontend
+make gen-types         # regenerate portal types from the gateway registry; fails on drift
+make test-backend      # migration prefixes + go build/vet/test/importlint + cmd/dbcheck
+make test-frontend     # mobile ts:check/boundaries/jest + portal tsc/vitest
+make verify-all        # alias of `make verify` (older docs name this)
 make verify-go         # server only
 make verify-mobile     # client/mobile ts:check + boundaries
 make verify-web        # client/web/platform tsc
@@ -139,8 +185,9 @@ make verify-db         # cmd/dbcheck schema gate (needs server/gateway/.env with
 **REMOTE** — no shell, or a shell without the toolchain (`node`/`go`/`make` absent: a phone or web
 chat agent, e.g. FreeMilk on iPhone/iPad). Never run the gate, never simulate it, and never report it
 as passed:
-1. Push the `feat/*` or `fix/*` branch (rule 15 + "Shell-Less / Mobile Agent Protocol") — never
-   `main`. `Verify` runs on **every branch push**, on every `pull_request`, and on `workflow_dispatch`.
+1. Push the `ai/<task-name>` branch (or `feat/*` / `fix/*` — rule 15 + "Shell-Less / Mobile Agent
+   Protocol") — never `main`. `Verify` runs on every push to `ai/**`, `feat/**`, `fix/**` and `main`,
+   on every `pull_request`, and on `workflow_dispatch`.
 2. Read the run with whatever GitHub access you have: `gh run watch` + `gh run view --log-failed` when
    `gh` exists, or the harness's own checks tool (status / failed-job log / re-run) when it does not.
 3. Fix what the log names, push, read the new run.
@@ -166,10 +213,10 @@ ever compiled for these agents.
 
 ### Mandatory Branch-and-CI Loop
 
-1. **Branch: `feat/<topic>` or `fix/<topic>`.** Always commit and push to a dedicated branch
-   (`feat/seller-mobile-overlays`, `fix/store-pause-sync`). `Verify` runs on every branch push, so
-   the first push already gets the full gate. Open a PR (draft is fine) once the branch has its
-   first run.
+1. **Branch: `ai/<task-name>` (or older `feat/<topic>` / `fix/<topic>`).** Always commit and push
+   to a dedicated branch (`ai/setup-ci-guardrails`, `feat/seller-mobile-overlays`,
+   `fix/store-pause-sync`). `Verify` runs on every push to those prefixes, so the first push already
+   gets the full gate. Open a PR (draft is fine) once the branch has its first run.
 2. **Static signature pass before every push.** No compiler runs in the harness, so the agent is the
    compiler for one pass. Re-open every touched file **and every file that calls a symbol it
    changed**, and confirm:
@@ -205,18 +252,23 @@ ever compiled for these agents.
 
 ### The gate CI must run for this loop
 
-`.github/workflows/verify.yml` triggers on `push` to **every** branch (so `main`, `feat/**` and
-`fix/**` alike), on `pull_request`, and on `workflow_dispatch`, and runs:
+`.github/workflows/verify.yml` triggers on `push` to `ai/**`, `feat/**`, `fix/**` and `main`, on
+`pull_request` (any branch), and on `workflow_dispatch`. It is a thin wrapper: three parallel jobs,
+each one make-driven, so `make verify` locally and CI run the same commands.
 
 ```bash
-cd server/gateway && go build ./... && go vet ./... && go test ./internal/directory/... \
-  ./internal/checkout/... ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
-cd client/web/platform && npx tsc --noEmit
-cd client/mobile      && npm run ts:check
+make gen-types         # types job: capabilities.generated.ts regenerated + git diff --exit-code
+make verify-db         # backend job, between "apply migrations" and "seed": cmd/dbcheck (the schema
+                       #   gate asserts the migrated-but-unseeded state, so it cannot run after seed)
+make test-backend      # backend job: migration prefixes, go build/vet, the contract subset by name,
+                       #   go test ./..., importlint (needs the seeded database)
+make test-frontend     # frontend job: mobile ts:check + check:boundaries + jest, portal tsc + vitest
+npx next build         # frontend job, after test-frontend (needs NEXT_PUBLIC_GATEWAY_URL)
 ```
 
-Never delete or narrow a job to make a branch pass. A change to the workflow's trigger or targets is
-a change to the gate itself: keep the three checks above in it.
+Never delete, narrow, skip or `|| true` a job or a target to make a branch pass, and never add a second
+workflow or a helper script for a check. A change to the triggers or targets is a change to the gate
+itself: all three jobs stay, and each target keeps every check it covers today.
 
 ## Native builds are CI-only — never run Gradle locally (any runner)
 **Never run `npm run android` / `react-native run-android` / `./gradlew` on this machine.** Local Gradle
