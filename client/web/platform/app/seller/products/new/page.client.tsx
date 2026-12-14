@@ -341,7 +341,7 @@ export function ProductFormView({
         name.trim().length > 2 ? "" : "Product name needs at least 3 characters",
         description.trim().length > 5 ? "" : "Description needs at least 6 characters",
         image ? "" : "Add the product photo",
-        nameTaError ?? "",
+        tamilFieldError(nameTa, 200) ?? "",
         descriptionTaError ?? "",
       ].filter(Boolean),
     },
