@@ -42,8 +42,9 @@
 
 ## Language selection
 
-1. `LanguageSelectionScreen` offers the shipped languages from `src/lib/languages.ts` — **English
-   (default, pre-selected)** and **Tamil (`ta`)**.
+1. `LanguageSelectionScreen` offers the five shipped languages from `src/lib/languages.ts` — **English
+   (default, pre-selected)**, **Tamil (`ta`)**, **Kannada (`kn`)**, **Hindi (`hi`)** and
+   **Malayalam (`ml`)**.
 2. Tapping a row selects it; `handleContinue` writes `useLanguageStore.setLanguage(id)` and
    navigates to `Location`.
 3. Back returns to `Login` when there is no history.

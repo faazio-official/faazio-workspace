@@ -34,6 +34,7 @@ import { refreshIdToken } from '../firebaseAuth';
 import { registerHoursFromPayload, registerProductHours, registerStoreHours } from '@/state/storeHoursStore';
 import { useAuthStore } from '@/state/authStore';
 import { useLanguageStore } from '@/state/languageStore';
+import { isShippedLanguage } from '@/lib/languages';
 import { selectOrigin, useLocationStore } from '@/state/locationStore';
 import { APP_VERSION, DEV_USER, GATEWAY_URL, STRICT, USE_GATEWAY } from '../../lib/config';
 import { APP_VARIANT } from '../../lib/appVariant';
@@ -1229,7 +1230,9 @@ export class GatewayClient {
    * sending it silently disables every `maxDistanceKm` section and compiles the feed for the
    * default locale only. A missing fix is simply omitted: the gateway treats a half pair as "no
    * location", and a Null Island placeholder must never travel. The chosen UI language is
-   * `en`/`ta`; the server compiles those two and falls back to `en` for anything else.
+   * one of the five the platform ships (`en`/`ta`/`kn`/`hi`/`ml`); the server compiles them all
+   * and falls back to `en` for anything else, so an unknown stored value is sent as `en` rather
+   * than a language no reader answers.
    */
   private feedQuery(): string {
     // `selectOrigin` is the one owner of "is there a usable fix": it refuses a half pair, a
@@ -1240,8 +1243,14 @@ export class GatewayClient {
     if (origin) {
       parts.push(`lat=${origin.latitude.toFixed(6)}`, `lng=${origin.longitude.toFixed(6)}`);
     }
-    parts.push(`locale=${useLanguageStore.getState().language === 'ta' ? 'ta' : 'en'}`);
+    parts.push(`locale=${this.localeParam()}`);
     return `?${parts.join('&')}`;
+  }
+
+  /** The shopper's selected language when the platform ships it, else English. */
+  private localeParam(): string {
+    const selected = useLanguageStore.getState().language;
+    return isShippedLanguage(selected) ? selected : 'en';
   }
 
   /** True when the client can reach the gateway; reads/writes never fall back to fixtures. */
@@ -1327,7 +1336,7 @@ export class GatewayClient {
   ): Promise<SduiLayoutFetch> {
     const query = `vertical=${encodeURIComponent(vertical)}&screen=${encodeURIComponent(screen)}${
       districtId ? `&district_id=${encodeURIComponent(districtId)}` : ''
-    }`;
+    }&locale=${this.localeParam()}`;
     return this.serverOnly(async () => {
       // A hung read holds the hero blank, so cap it: the caller retries on the next poll/focus.
       const controller = new AbortController();

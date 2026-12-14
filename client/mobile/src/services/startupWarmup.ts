@@ -7,6 +7,7 @@ import {
   writeCachedLayout,
 } from '@/services/api/sduiLayoutCache';
 import { BOOT_FEED_TTL_MS, BOOT_RAIL_TTL_MS, bootCacheFresh, useBootCache } from '@/state/bootCacheStore';
+import { useLanguageStore } from '@/state/languageStore';
 
 /**
  * The Home reads that used to start only after Home mounted, fired while the splash is still up.
@@ -76,7 +77,9 @@ export function readCategoryRail(force = false): Promise<Category[]> {
  */
 function warmHomeLayout(): Promise<void> {
   if (layoutInFlight) return layoutInFlight;
-  const key = layoutStorageKey('home', 'home');
+  // The hydrated language is already applied before the app renders (App.tsx awaits it with the other
+  // stores), so the warm read uses the same disk key the Home hero will read.
+  const key = layoutStorageKey('home', 'home', undefined, useLanguageStore.getState().language);
   const run = (async () => {
     const cached = await readCachedLayout(key);
     const res = await gateway.getSduiLayout('home', 'home', undefined, cached?.etag ?? null);

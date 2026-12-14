@@ -435,6 +435,32 @@ read (`revalidateCached`), which is what makes a section appear or disappear at 
 window opens or closes rather than up to `TTLSdui` later.
 
 
+## 0214 — the language is a key segment and an ETag segment (2026-12-14)
+
+The five shipped languages (`en`/`ta`/`kn`/`hi`/`ml`) are exposed on every read that answers
+translated copy, so the language is part of the key everywhere it changes the body:
+
+- **Feeds.** `GET /sdui/home|mart|food|pharma` already took `?locale=` and already keyed
+  `SduiHome/SduiMart/SduiFood/SduiPharma(locale, district)`; the **ETag** now carries it too
+  (`internal/sdui/handler.go` `localeTag`, `-l:kn`), because the compiled body resolves the
+  `*_i18n` maps for one language. English adds no segment, so a pre-`0214` ETag keeps its shape.
+  `GET /sdui/layout` gains the same segment (an `en` read is unchanged), and its `sector_tiles_i18n`
+  / `search_placeholders_i18n` maps are resolved per request — the cached compile stays
+  language-neutral, like the CDN rewrite beside it.
+- **Search.** `cache.SearchQuery(app, district, locale, q, limit)`,
+  `cache.VoiceQuery(district, locale, candidates…)` and
+  `cache.CategoryBrowseQuery(app, district, locale, categoryId, subCategoryId, limit)` take the
+  language as a fixed segment ("" → `en`). A body that resolved the five-language blob for one
+  locale must never answer another locale's read; the frozen key test
+  (`internal/platform/cache/cache_test.go`) pins the new shape in the same commit.
+- **Taxonomy.** The category list is cached per filter *and* language
+  (`cache.TaxonomyCategories`), because each row carries its resolved `localizedName`. A category
+  write purges the whole subtree prefix exactly as before, so a rename in any language still clears
+  every page.
+- **Voice index.** `voice` seeds a Kannada spelling for every dictionary entry it can (curated dish
+  spellings first, then the deterministic syllable rules), so the in-memory index has no key or TTL of
+  its own to change — the `/search/voice` Valkey key above is the only cached artifact.
+
 ## 0212 — approving a seller detail change
 
 `PATCH /admin/seller-change-requests/{requestId}/approve` writes the value and the verdict in one
