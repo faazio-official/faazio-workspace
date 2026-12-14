@@ -2083,12 +2083,13 @@ func newSplitID() string {
 
 // newPickupOTP generates a 6-digit seller pickup OTP (crypto/rand, so never a clock-derived value).
 func newPickupOTP() string {
-	n, err := crand.Int(crand.Reader, big.NewInt(900000))
+	// checkout.order_splits.pickup_otp requires exactly four digits (0221).
+	n, err := crand.Int(crand.Reader, big.NewInt(9000))
 	if err != nil {
 		// A crypto failure must not yield a guessable OTP: fail the order instead.
 		return ""
 	}
-	return fmt.Sprintf("%06d", n.Int64()+100000)
+	return fmt.Sprintf("%04d", n.Int64()+1000)
 }
 
 // resolveSplitSellers fills each split's seller from directory.stores when the fee profile did not
