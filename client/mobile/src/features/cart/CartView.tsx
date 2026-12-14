@@ -192,6 +192,8 @@ export default function CartView({
    *  settles the same discount; mutually exclusive with a coupon code. */
   const [usingStreakCard, setUsingStreakCard] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
+  /** Delivery tip in whole rupees; 100% pass-through to the rider, sent at placement. */
+  const [tipRupees, setTipRupees] = useState(0);
   const [expandedCategories, setExpandedCategories] = useState<CartCategory[]>(CATEGORY_ORDER);
   const [showCouponSheet, setShowCouponSheet] = useState(false);
   const [deselectedIds, setDeselectedIds] = useState<Set<string>>(new Set());
@@ -712,6 +714,7 @@ export default function CartView({
           paymentMethod: method,
           idempotencyKey,
           ...(appliedCouponCode ? { couponCode: appliedCouponCode } : {}),
+          ...(tipRupees > 0 && !isPickup ? { tip: tipRupees } : {}),
           ...(usingStreakCard ? { useDiscountCard: true } : {}),
           ...(attributedSlotId ? { attribution: { slotId: attributedSlotId } } : {}),
           ...(!isPickup && hasLiveFix
@@ -1289,6 +1292,8 @@ export default function CartView({
           processing={paymentProcessing}
           error={paymentError}
           storeClosed={pausedStoreIds.length > 0}
+          tip={tipRupees}
+          onTipChange={setTipRupees}
           onBack={() => setStep('FULFILLMENT')}
           onPlaceOrder={handlePlaceOrder}
         />

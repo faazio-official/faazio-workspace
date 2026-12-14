@@ -72,6 +72,10 @@ export interface PaymentOptionsScreenProps {
    */
   storeClosed?: boolean;
   onBack?: () => void;
+  /** Delivery tip in whole rupees the shopper picked; hidden for pickup. */
+  tip?: number;
+  /** Fired when the shopper taps a tip chip. */
+  onTipChange?: (rupees: number) => void;
   /** Fired with the chosen method + coins being redeemed when the shopper pays. */
   onPlaceOrder?: (payload: PlaceOrderPayload) => void;
 }
@@ -98,6 +102,8 @@ export default function PaymentOptionsScreen({
   error = null,
   storeClosed = false,
   onBack,
+  tip = 0,
+  onTipChange,
   onPlaceOrder,
 }: PaymentOptionsScreenProps) {
   const insets = useSafeAreaInsets();
@@ -179,6 +185,28 @@ export default function PaymentOptionsScreen({
       >
         <BreakdownCard total={payableTotal} subtotal={subtotal} discount={discount} />
 
+        {fulfillment === 'DELIVERY' && onTipChange ? (
+          <View style={styles.tipCard}>
+            <AppText style={styles.tipTitle}>Tip your delivery partner</AppText>
+            <View style={styles.tipRow}>
+              {[0, 10, 20, 30].map((amount) => (
+                <TouchableOpacity
+                  key={amount}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: tip === amount }}
+                  onPress={() => onTipChange(amount)}
+                  style={[styles.tipChip, tip === amount && styles.tipChipActive]}
+                >
+                  <AppText style={[styles.tipChipText, tip === amount && styles.tipChipTextActive]}>
+                    {amount === 0 ? 'No tip' : `₹${amount}`}
+                  </AppText>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <AppText style={styles.tipHint}>Goes 100% to the rider.</AppText>
+          </View>
+        ) : null}
+
         <DeliveryInfoCard
           origin={originLabel}
           originAddress={address.address}
@@ -253,6 +281,50 @@ export default function PaymentOptionsScreen({
 }
 
 const styles = StyleSheet.create({
+  tipCard: {
+    marginHorizontal: hs(16),
+    marginTop: vs(12),
+    padding: hs(14),
+    borderRadius: ms(14),
+    borderWidth: 1,
+    borderColor: BRAND.border,
+    backgroundColor: '#FFFFFF',
+  },
+  tipTitle: {
+    fontSize: ms(13),
+    fontWeight: '700',
+    color: BRAND.ink,
+  },
+  tipRow: {
+    flexDirection: 'row',
+    gap: hs(8),
+    marginTop: vs(10),
+  },
+  tipChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: vs(8),
+    borderRadius: ms(10),
+    borderWidth: 1,
+    borderColor: BRAND.border,
+  },
+  tipChipActive: {
+    borderColor: BRAND.green,
+    backgroundColor: 'rgba(18,163,75,0.10)',
+  },
+  tipChipText: {
+    fontSize: ms(12),
+    fontWeight: '600',
+    color: BRAND.section,
+  },
+  tipChipTextActive: {
+    color: BRAND.green,
+  },
+  tipHint: {
+    marginTop: vs(6),
+    fontSize: ms(11),
+    color: BRAND.section,
+  },
   root: {
     flex: 1,
     backgroundColor: BRAND.screenBg,

@@ -387,6 +387,8 @@ export interface PlaceOrderInput {
   deliveryLocation?: { latitude: number; longitude: number };
   /** Last-clicked sponsored slot for closed-loop ads attribution (best-effort). */
   attribution?: { slotId?: string };
+  /** Optional delivery tip in whole rupees (100% pass-through to the rider, capped at ₹1,000). */
+  tip?: number;
 }
 
 /** Server-authoritative coupon ruling (`POST /checkout/validate-coupon`); money in whole rupees. */
