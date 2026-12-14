@@ -714,7 +714,80 @@ func (r *Repo) SellerOrders(ctx context.Context, scope SellerScope, status, filt
 	if err != nil {
 		return nil, err
 	}
-	return r.attachOrderItems(ctx, orders)
+	withItems, err := r.attachOrderItems(ctx, orders)
+	if err != nil {
+		return nil, err
+	}
+	// A seller sees only their slice of a multi-store order (0221): their items, their split with
+	// its own pickup OTP. Admin scopes keep the whole order.
+	if scope.SellerID != "" {
+		return r.narrowOrdersToSeller(ctx, withItems, scope.SellerID)
+	}
+	return withItems, nil
+}
+
+// narrowOrdersToSeller reduces every order to the caller's stores: line items of those stores only,
+// Splits reduced to those stores' rows (pickup OTP included), and the order dropped entirely when
+// nothing of it belongs to the seller.
+func (r *Repo) narrowOrdersToSeller(ctx context.Context, orders []Order, sellerID string) ([]Order, error) {
+	storeRows, err := r.pool.Query(ctx, `select id from directory.stores where seller_id = $1`, sellerID)
+	if err != nil {
+		return nil, err
+	}
+	defer storeRows.Close()
+	stores := map[string]bool{}
+	for storeRows.Next() {
+		var id string
+		if err := storeRows.Scan(&id); err != nil {
+			return nil, err
+		}
+		stores[id] = true
+	}
+	if err := storeRows.Err(); err != nil {
+		return nil, err
+	}
+	splitRows, err := r.pool.Query(ctx, `
+		select split_id, order_id, store_id, coalesce(seller_id,''), subtotal_paisa, product_tax_paisa,
+		       platform_fee_paisa, platform_gst_paisa, seller_payout_paisa, pickup_otp, status
+		  from checkout.order_splits where order_id = any($1)`, orderIDs(orders))
+	if err != nil {
+		return nil, err
+	}
+	defer splitRows.Close()
+	splitsByOrder := map[string][]OrderSplit{}
+	for splitRows.Next() {
+		var sp OrderSplit
+		if err := splitRows.Scan(&sp.SplitID, &sp.OrderID, &sp.StoreID, &sp.SellerID, &sp.SubtotalPaisa, &sp.ProductTaxPaisa,
+			&sp.PlatformFeePaisa, &sp.PlatformGSTPaisa, &sp.SellerPayoutPaisa, &sp.PickupOTP, &sp.Status); err != nil {
+			return nil, err
+		}
+		splitsByOrder[sp.OrderID] = append(splitsByOrder[sp.OrderID], sp)
+	}
+	if err := splitRows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Order, 0, len(orders))
+	for _, o := range orders {
+		var mine []OrderLineItem
+		for _, li := range o.LineItems {
+			if stores[li.StoreID] {
+				mine = append(mine, li)
+			}
+		}
+		var mySplits []OrderSplit
+		for _, sp := range splitsByOrder[o.ID] {
+			if stores[sp.StoreID] {
+				mySplits = append(mySplits, sp)
+			}
+		}
+		if len(mySplits) == 0 && len(mine) == 0 {
+			continue
+		}
+		o.LineItems = mine
+		o.Splits = mySplits
+		out = append(out, o)
+	}
+	return out, nil
 }
 
 // adminOrderSelect is the shared admin-board projection. The order's vendor is resolved from its
