@@ -4129,9 +4129,11 @@ file the same application twice, or file it once and never find it again after i
   or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
   application, or a second shop of one account. `POST /media/avif` still reuses a stored `DRAFT` row
   for identical bytes; when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row
-  over its own `r2_key` instead (`media_assets_r2_key_uniq` makes the key part of the identity too,
-  and the copy drops the hash that names the claimed row), so a shared blob never hands one merchant
-  another's asset and never blocks a claim.
+  instead, over a key the registry mints for it — `media_assets_r2_key_uniq` makes the key part of the
+  identity and the caller's key is content-addressed, so the copy drops the hash that names the claimed
+  row and derives `media/<hash[:2]>/<hash>-<assetId>.<ext>` (the stored object's extension) — so a
+  shared blob never hands one merchant another's asset, and a retried upload never fails the insert
+  with a `23505`.
 - **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
   persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
   the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the

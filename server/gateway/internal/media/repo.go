@@ -7,6 +7,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"path"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -34,8 +35,10 @@ from media.assets`
 // A row that was already claimed (ACTIVE) belongs to the owner who claimed it, so it is neither
 // handed back nor repointed: the uploader gets its own DRAFT row for the bytes it just sent, which
 // is what keeps `Claim` "an image you uploaded" and never another shop's photo. media_assets_r2_key_uniq
-// (0025) makes the object key the blob's identity too, so the copy keeps this request's own key and
-// drops the hash that already names the claimed row — it is deliberately not deduplicated.
+// (0025) makes the object key part of the identity too, and the caller's key is content-addressed
+// (mintKey hashes the bytes), so the copy drops the hash that names the claimed row AND mints an
+// asset-scoped key: keeping either would collide with the row that already owns these bytes, and the
+// re-upload the merchant is retrying would fail on the unique index with a 23505 instead.
 func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error) {
 	if r.pool == nil {
 		return contracts.MediaAsset{}, fmt.Errorf("media: database not configured")
@@ -59,6 +62,16 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 	}
 	fresh := a
 	fresh.Hash = ""
+	// The copy cannot keep the caller's key: it is content-addressed, so it names the claimed row
+	// too and the insert would violate media_assets_r2_key_uniq. The asset id is unique by
+	// construction, so a key scoped by it is unique as well; the object's own extension is kept so
+	// a JPEG/PNG row (a KYC document) is never stored under an .avif name.
+	ext := path.Ext(a.Key)
+	if len(a.Hash) >= 2 {
+		fresh.Key = fmt.Sprintf("media/%s/%s-%s%s", a.Hash[:2], a.Hash, a.ID, ext)
+	} else {
+		fresh.Key = fmt.Sprintf("media/dup/%s%s", a.ID, ext)
+	}
 	return r.insert(ctx, fresh, "")
 }
 

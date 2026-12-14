@@ -100,14 +100,73 @@ func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 	if second.Status != "DRAFT" {
 		t.Fatalf("re-upload status = %q, want DRAFT", second.Status)
 	}
-	if second.Key != secondKey {
-		t.Fatalf("re-upload key = %q, want its own %q", second.Key, secondKey)
+	// The copy's key is the registry's own, scoped by the asset id: the caller's key is
+	// content-addressed, so keeping it (or the claimed row's) collides on media_assets_r2_key_uniq.
+	if second.Key == first.Key || second.Key == secondKey {
+		t.Fatalf("re-upload key = %q, want an asset-scoped key of its own", second.Key)
 	}
 	if _, err := repo.Claim(ctx, pool, []string{second.ID}, "SHOP", "sel-create-owner-b"); err != nil {
 		t.Fatalf("claim of the re-uploaded copy: %v", err)
 	}
 	// The claimed original must still belong to its own owner.
 	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-create-owner-b"); !errors.Is(err, contracts.ErrPhotoNotClaimable) {
+		t.Fatalf("claim of another seller's photo = %v, want ErrPhotoNotClaimable", err)
+	}
+}
+
+// TestRepoCreateTwiceOnClaimedHashMintsOwnKey pins the re-upload exactly as POST /media/avif asks for
+// it. The handler mints a content-addressed key (mintKey hashes the encoded bytes), so a second
+// upload of the same bytes after the first row was claimed used to hand the copy that same key and the
+// insert failed on media_assets_r2_key_uniq (0025) with a 23505 — the merchant retrying a submission
+// could never get a photo through again. The copy must succeed as its own DRAFT with a distinct id and
+// a distinct key, and be claimable by the merchant who uploaded it.
+func TestRepoCreateTwiceOnClaimedHashMintsOwnKey(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+	hash := strings.Repeat("e", 64)
+	ids := []string{}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where hash=$1`, hash)
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where id = any($1::text[])`, ids)
+	})
+	// One upload as the handler mints it: a fresh id and the content-addressed key over those bytes.
+	upload := func(actor string) contracts.MediaAsset {
+		t.Helper()
+		id := mintID()
+		ids = append(ids, id)
+		asset, err := repo.Create(ctx, contracts.MediaAsset{
+			ID: id, OwnerType: "SHOP", Kind: "PUBLIC", Bucket: "faazio-public",
+			Key: mintKey(id, hash, "avif"), Mime: "image/avif", Bytes: 64,
+			Hash: hash, CreatedBy: actor,
+		})
+		if err != nil {
+			t.Fatalf("upload as %s: %v", actor, err)
+		}
+		return asset
+	}
+
+	first := upload("actor-first")
+	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-twice-owner-a"); err != nil {
+		t.Fatalf("claim first upload: %v", err)
+	}
+
+	// The same bytes again, after the first row was claimed: this is the merchant's retry.
+	second := upload("actor-second")
+	if second.ID == first.ID {
+		t.Fatalf("re-upload returned the claimed row %s, want a DRAFT of its own", first.ID)
+	}
+	if second.Status != "DRAFT" {
+		t.Fatalf("re-upload status = %q, want DRAFT", second.Status)
+	}
+	if second.Key == first.Key {
+		t.Fatalf("re-upload key = %q, want a key of its own, not the claimed row's", second.Key)
+	}
+	if _, err := repo.Claim(ctx, pool, []string{second.ID}, "SHOP", "sel-twice-owner-b"); err != nil {
+		t.Fatalf("claim of the re-uploaded copy: %v", err)
+	}
+	// The claimed original still belongs to the merchant who claimed it first.
+	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-twice-owner-b"); !errors.Is(err, contracts.ErrPhotoNotClaimable) {
 		t.Fatalf("claim of another seller's photo = %v, want ErrPhotoNotClaimable", err)
 	}
 }

@@ -495,9 +495,12 @@ func (h *Handler) avifUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.FailServer(w, r, "media_unavailable", "could not register image", err)
 		return
 	}
-	// Identical bytes are one asset: Create returns the stored row, whose blob is already in R2. Only a row
-	// this request minted may be re-uploaded or deleted on failure.
-	if asset.Key == key {
+	// The registry tells this request's own new row apart by the id it minted: a deduplicated row
+	// (the same bytes the caller already stored) keeps its own id and its blob is already in R2,
+	// while a row minted here — a first upload, or the fresh DRAFT Create adds over an already
+	// claimed blob, whose key is scoped to that id — still needs its bytes written. Only that row
+	// may be deleted on failure.
+	if asset.ID == id {
 		if err := h.signer.PutObject(r.Context(), asset.Bucket, asset.Key, imgconv.MimeAVIF, out); err != nil {
 			_, _ = h.repo.Delete(r.Context(), asset.ID, actorID(r), true)
 			httpx.FailServer(w, r, "media_unavailable", "could not store image", err)
@@ -573,8 +576,9 @@ func (h *Handler) serveKYC(w http.ResponseWriter, r *http.Request, reg assetWrit
 		return
 	}
 	// Identical bytes are one asset: Create hands back the row that already owns them, whose blob is in R2.
-	// Only a row this request minted may be written or deleted here.
-	fresh := asset.Key == key
+	// Only a row this request minted (by the id it minted) may be written or deleted here — a copy
+	// minted over an already claimed blob carries a key of its own, so it needs its bytes too.
+	fresh := asset.ID == id
 	if fresh {
 		if err := obj.PutObject(r.Context(), asset.Bucket, asset.Key, mime, body); err != nil {
 			_, _ = reg.Delete(context.WithoutCancel(r.Context()), asset.ID, "anonymous", true)
