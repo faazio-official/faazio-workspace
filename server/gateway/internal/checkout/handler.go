@@ -612,6 +612,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, contracts.ErrSellerDeleting):
 		httpx.Fail(w, http.StatusConflict, "seller_removed", "a store in this order is being removed; remove its items to continue")
 	case err != nil:
+		// The client gets a generic message; the cause goes to the server log (never the response).
+		slog.Error("place order failed", "err", err)
 		httpx.Fail(w, http.StatusInternalServerError, "order_failed", "could not place order")
 	default:
 		// A new order must be on both boards on the very next read: the seller's poll would
