@@ -316,7 +316,6 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		select m.dish_id, m.name, m.price_paisa, m.mrp_paisa, m.is_veg, m.cuisine, m.rating, m.image, m.image_key,
 		       m.description, m.emoji, m.delivery_time,
 		       coalesce(m.name_ta, ''), coalesce(m.description_ta, ''),
-       coalesce(m.name_kn, ''), coalesce(m.name_hi, ''), coalesce(m.name_ml, ''),
 		       coalesce(m.section_id, ''), coalesce(m.sub_category_id, ''),
 		       coalesce(sec.name, ''), coalesce(sub.name, ''), coalesce(m.dietary_type, ''),
 		       coalesce((select array_agg(a.option_id order by a.option_id)
