@@ -45,6 +45,8 @@ interface PortalResponse {
   alreadyLoggedIn?: boolean;
   /** logout only: the signed-in account to become after this one signs out, if any. */
   nextSlot?: number | null;
+  /** The console language saved on the account (`/auth/portal/preferences`, 0214). */
+  preferredLanguage?: string;
 }
 
 export class PortalError extends Error {
@@ -472,6 +474,30 @@ export async function changePortalEmail(
   newEmail: string,
 ): Promise<void> {
   await call("/api/auth/portal/email", "PUT", { currentPassword, newEmail });
+}
+
+/**
+ * The signed-in account's saved console language (`GET /api/auth/portal/preferences`), or null when
+ * it cannot be read — the language card then keeps the device's own choice and the console stays
+ * usable, so a gateway hiccup never blocks a page.
+ */
+export async function fetchPortalLanguage(): Promise<string | null> {
+  try {
+    const data = await call("/api/auth/portal/preferences", "GET");
+    const lang = typeof data.preferredLanguage === "string" ? data.preferredLanguage : "";
+    return lang || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Save the console's language on the portal account, so the choice follows the seller to another
+ * device instead of living only in this browser's localStorage. Best-effort by design: the device
+ * copy already changed and the console must not wait on a write to re-render.
+ */
+export async function savePortalLanguage(language: string): Promise<void> {
+  await call("/api/auth/portal/preferences", "PUT", { preferredLanguage: language });
 }
 
 /**

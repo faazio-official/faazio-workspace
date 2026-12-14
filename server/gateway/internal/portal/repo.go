@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -251,6 +252,46 @@ func (r *Repo) DistrictVerticalScope(ctx context.Context, email, districtCode st
 		return false, false, false, false, err
 	}
 	return mart, food, pharma, true, nil
+}
+
+// PreferredLanguage reads one live portal account's saved console language (migration 0214). An
+// account that never picked one — or a row written before the column existed — reads as English.
+func (r *Repo) PreferredLanguage(ctx context.Context, userID string) (string, bool, error) {
+	if err := r.ready(); err != nil {
+		return "", false, err
+	}
+	var lang string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(preferred_language, 'en')
+		  from admins.portal_users
+		 where user_id = $1 and deleted_at is null`, userID).Scan(&lang)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if !locale.IsLanguage(lang) {
+		lang = locale.English
+	}
+	return lang, true, nil
+}
+
+// SetPreferredLanguage saves the signed-in portal account's console language, so a seller who signs in
+// on another device reads the console in the language they picked instead of only the browser they
+// picked it in. ok=false when the account is absent or trashed.
+func (r *Repo) SetPreferredLanguage(ctx context.Context, userID, lang string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update admins.portal_users
+		   set preferred_language = $2
+		 where user_id = $1 and deleted_at is null`, userID, lang)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ByID returns one live account. ok=false when absent or trashed.

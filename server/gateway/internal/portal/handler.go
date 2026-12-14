@@ -19,6 +19,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/geo"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -69,6 +70,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(httpx.MaxBytes(maxBodyBytes))
 		g.Use(auth.Require)
 		g.Get("/auth/portal/me", h.me)
+		// The console's language, saved per account (0214): a seller who signs in on another device
+		// reads the portal in the language they picked, not only in the browser they picked it in.
+		g.Get("/auth/portal/preferences", h.getPreferredLanguage)
+		g.Put("/auth/portal/preferences", h.setPreferredLanguage)
 		g.Put("/auth/portal/password", h.changePassword)
 		g.Put("/auth/portal/email", h.changeEmail)
 	})
@@ -1068,6 +1073,67 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, toUserDTO(user))
+}
+
+// preferredLanguageDTO is the console's language as the seller portal reads and writes it. Kept out of
+// the /auth/portal/me body so a language switch never re-issues a session, and so me keeps one
+// response shape for every role.
+type preferredLanguageDTO struct {
+	PreferredLanguage string `json:"preferredLanguage"`
+}
+
+// getPreferredLanguage answers the signed-in account's saved console language (en / ta / kn / hi / ml).
+// The portal keeps a copy in localStorage for the first paint; this read is what makes the choice
+// follow the seller onto another device.
+func (h *Handler) getPreferredLanguage(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsPortal(r.Context()) {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	lang, found, err := h.repo.PreferredLanguage(r.Context(), auth.UserID(r.Context()))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "portal_unavailable", "portal unavailable")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, preferredLanguageDTO{PreferredLanguage: lang})
+}
+
+// setPreferredLanguage saves the console language on the seller's own portal account. A language the
+// platform does not ship is refused rather than stored, so every reader keeps one closed set.
+func (h *Handler) setPreferredLanguage(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsPortal(r.Context()) {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	if !isJSON(r) {
+		httpx.Fail(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+		return
+	}
+	var req preferredLanguageDTO
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	lang := strings.ToLower(strings.TrimSpace(req.PreferredLanguage))
+	if !locale.IsLanguage(lang) {
+		httpx.Fail(w, http.StatusBadRequest, "unsupported_language",
+			"preferredLanguage must be one of en, ta, kn, hi or ml")
+		return
+	}
+	saved, err := h.repo.SetPreferredLanguage(r.Context(), auth.UserID(r.Context()), lang)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "portal_unavailable", "portal unavailable")
+		return
+	}
+	if !saved {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthorized", "portal session required")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, preferredLanguageDTO{PreferredLanguage: lang})
 }
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {

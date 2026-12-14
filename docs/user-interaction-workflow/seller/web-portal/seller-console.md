@@ -276,3 +276,19 @@ The mobile bar is now **Orders · Shop · Money · Notifications** (`sellerTabs(
 route (`/seller/notifications`, removed from `money.matches`) and shows an unread pill (`99+` capped)
 from `useUnreadNotifications()` — the same 60 s counter the header bell reads, so the tab and the bell
 never disagree. The desktop sidebar keeps its own `Notifications` row (`src/components/layout/nav.ts`).
+
+## The console's language lives on the account
+
+`/seller/money` carries the **App language** card (`SellerLanguageCard`), and it is the only place the
+console's language is chosen — never the top mobile header and never `StoreSwitcher`, so a header stays
+a header. Choosing a row writes `useSellerLocale().setLanguage` (localStorage
+`faazio:sellerLanguage`, which repaints the shell and every page below it with no reload) and then
+saves the same choice on the seller's portal account: `PUT /api/auth/portal/preferences` (same-origin
+route) → gateway `PUT /auth/portal/preferences` → `admins.portal_users.preferred_language`
+(`en` / `ta` / `kn` / `hi` / `ml`, migration `0214`). On mount the card reads
+`GET /api/auth/portal/preferences` and applies the account's saved language, so a seller who signs in
+on another device reads the console in the language they picked instead of only in the browser they
+picked it in. Both directions are best-effort: a failed read leaves the device's language alone, and a
+failed write still leaves the seller with the language they chose on that device. A language the
+platform does not ship is refused by the gateway (`400 unsupported_language`) rather than stored.
+Currency, order numbers, timestamps, GST/FSSAI codes and SKUs are never translated by any of this.
