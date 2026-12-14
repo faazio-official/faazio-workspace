@@ -1,4 +1,4 @@
--- 0224_seller_approved_at.sql
+-- 0228_seller_approved_at.sql
 -- Why: an approval is the one seller transition with no record of its own. `sellers.sellers.status`
 -- says ACTIVE, and `validated_at`/`validated_by` (0100) record the compliance verdict — but nothing
 -- says WHEN the application was approved or WHICH admin approved it. Without that pair the admin
@@ -19,6 +19,6 @@ alter table sellers.sellers
   add column if not exists approved_by text;
 
 comment on column sellers.sellers.approved_at is
-  'When the application first reached ACTIVE (POST /sellers/{id}/verify-kyc, or PATCH /sellers/{id}/status → ACTIVE). NULL = never approved, or approved before 0224.';
+  'When the application first reached ACTIVE (POST /sellers/{id}/verify-kyc, or PATCH /sellers/{id}/status → ACTIVE). NULL = never approved, or approved before 0228.';
 comment on column sellers.sellers.approved_by is
   'admins.portal_users.user_id of the admin whose action approved the application. Kept through a later suspension — the approval happened, even if the account then stopped selling.';

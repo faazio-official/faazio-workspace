@@ -141,7 +141,7 @@ type Seller struct {
 	// empty on a landing-page submission, which the app later claims by phone (0197), so the review
 	// page can say which of the two routes created the row. No PII beyond the account id.
 	UserID string `json:"userId,omitempty"`
-	// ApprovedAt/ApprovedBy record the ACTIVE transition (0224): when the application was first
+	// ApprovedAt/ApprovedBy record the ACTIVE transition (0228): when the application was first
 	// approved and the admin whose action did it. Empty for a row that never reached ACTIVE, and never
 	// cleared by a later suspension — the approval happened even if the account then stopped selling.
 	ApprovedAt string `json:"approvedAt,omitempty"`
@@ -1536,7 +1536,7 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 		         when $2::seller_status = 'REJECTED'::seller_status and $3::text <> '' then
 		           rejection_history || jsonb_build_object('reason', $3::text, 'adminId', $4::text, 'createdAt', now())
 		         else rejection_history end,
-		       -- 0224: the first ACTIVE transition is the approval, so the moment is stamped once
+		       -- 0228: the first ACTIVE transition is the approval, so the moment is stamped once
 		       -- (coalesce keeps it through a suspend → reactivate round trip) and the admin whose
 		       -- action landed it is recorded. Both are read back by the admin seller detail.
 		       approved_at = case

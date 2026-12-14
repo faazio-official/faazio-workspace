@@ -154,7 +154,7 @@ export interface SellerRecord {
   /** The customer-app account that filed the application (`sellers.user_id`, 0084). Empty on a
    *  landing-page submission, which the app claims by phone (0197). */
   userId?: string | undefined;
-  /** When the application first reached ACTIVE, and the admin whose action approved it (0224).
+  /** When the application first reached ACTIVE, and the admin whose action approved it (0228).
    *  Empty for a row that never reached ACTIVE, or one approved before the column existed. */
   approvedAt?: string | undefined;
   approvedBy?: string | undefined;

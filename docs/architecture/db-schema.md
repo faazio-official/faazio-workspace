@@ -4193,12 +4193,12 @@ approval, so it is exactly the stranded case). Partial index `sellers_login_stat
 `(status, login_state)` covers the three waiting states.
 
 
-### 12.61 Seller approval record (migration `0224`)
+### 12.61 Seller approval record (migration `0228`)
 
 **Authority:** `SELLER_WORKFLOWS.md` (onboarding → approval),
 `docs/architecture/sell-with-us-web-vs-app.md`, `internal/sellers/repo.go` (`SetStatus`).
 
-**`0224_seller_approved_at.sql`** — additive columns on `sellers.sellers`:
+**`0228_seller_approved_at.sql`** — additive columns on `sellers.sellers`:
 
 - `approved_at timestamptz NULL` — when the application first reached `ACTIVE`
   (`POST /sellers/{id}/verify-kyc`, or `PATCH /sellers/{id}/status` → `ACTIVE`). `NULL` means never
