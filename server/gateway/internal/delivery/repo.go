@@ -11,17 +11,25 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/db"
-	"github.com/faazio/server/gateway/internal/rewards"
 	"github.com/jackc/pgx/v5"
 )
 
 // Repo is the Postgres store for the delivery context.
 type Repo struct {
-	pool *db.Pool
+	pool        *db.Pool
+	onDelivered func(ctx context.Context, tx pgx.Tx, customerOrderID string) error
 }
 
 // New returns a delivery repo.
 func New(pool *db.Pool) *Repo { return &Repo{pool: pool} }
+
+// WithDeliveredHook attaches the referral payout that rides the delivery drop transaction. The
+// rewards context owns that ledger; the composition root wires the two together so delivery never
+// imports a sibling context. Nil is safe (no referral is credited).
+func (r *Repo) WithDeliveredHook(fn func(context.Context, pgx.Tx, string) error) *Repo {
+	r.onDelivered = fn
+	return r
+}
 
 func shortID() string {
 	b := make([]byte, 8)
@@ -979,14 +987,16 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 				}
 				// Referral payout rides the same transaction: the referee's first delivered order
 				// unlocks the referrer's 50 coins exactly once (0223).
-				var customerOrderID string
-				if err := tx.QueryRow(ctx, `
-					select customer_order_id from delivery.delivery_orders where order_id = $1`,
-					orderID).Scan(&customerOrderID); err != nil {
-					return Order{}, err
-				}
-				if err := rewards.CreditReferralOnDelivery(ctx, tx, customerOrderID); err != nil {
-					return Order{}, err
+				if r.onDelivered != nil {
+					var customerOrderID string
+					if err := tx.QueryRow(ctx, `
+						select customer_order_id from delivery.delivery_orders where order_id = $1`,
+						orderID).Scan(&customerOrderID); err != nil {
+						return Order{}, err
+					}
+					if err := r.onDelivered(ctx, tx, customerOrderID); err != nil {
+						return Order{}, err
+					}
 				}
 			} else if delivered == 0 {
 				// A route whose only drop failed is terminal for the rider but unresolved for the

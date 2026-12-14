@@ -159,7 +159,7 @@ func NewRouter(d Deps) http.Handler {
 	// Gateway-native portal credentials (0032 + 0033) and credential management. Audited through the admins context.
 	portalRepo := portal.New(d.Pool)
 	// Delivery partner (0042/0043): rider onboarding/KYC, availability, dispatch fallback and multi-stop execution.
-	deliveryRepo := delivery.New(d.Pool)
+	deliveryRepo := delivery.New(d.Pool).WithDeliveredHook(rewards.CreditReferralOnDelivery)
 	deliveryMatrix := delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
 		d.Config.DeliveryMaxDispatchAttempts).
