@@ -45,8 +45,8 @@ export function VerticalUnavailablePage({
   }, [check]);
 
   const body = districtName
-    ? `${label} isn't switched on in ${districtName} right now. We've logged your visit so the Faazio team can see the demand, and the rest of the app is still open.`
-    : `${label} isn't switched on in your area right now. We've logged your visit so the Faazio team can see the demand, and the rest of the app is still open.`;
+    ? `${label} is not live in ${districtName} yet. The rest of Faazio is still open.`
+    : `${label} is not live in your area yet. The rest of Faazio is still open.`;
 
   return (
     <View
@@ -68,7 +68,7 @@ export function VerticalUnavailablePage({
       </View>
 
       <AppText style={[styles.title, { color: palette.text }]}>
-        {`${label} from Faazio is not active in your area`}
+        We will be sooner in your location
       </AppText>
       <AppText style={[styles.body, { color: palette.textMuted }]}>{body}</AppText>
 
