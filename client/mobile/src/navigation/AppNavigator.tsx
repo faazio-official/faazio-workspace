@@ -58,6 +58,7 @@ const BloodDonorScreen = lazyNamed(() => import('@/features/pharma/blood-donor/B
 const BloodDonorDetailsScreen = lazyNamed(() => import('@/features/pharma/blood-donor/DonorDetailsScreen'), 'DonorDetailsScreen');
 const BloodRequestDescriptionScreen = lazyNamed(() => import('@/features/pharma/blood-donor/BloodRequestDescriptionScreen'), 'BloodRequestDescriptionScreen');
 const FaazioRewardsScreen = lazyNamed(() => import('@/features/rewards/FaazioRewardsScreen'), 'FaazioRewardsScreen');
+const ReferralScreen = lazyNamed(() => import('@/features/rewards/ReferralScreen'), 'ReferralScreen');
 const SellWithUsScreen = lazyNamed(() => import('@/features/seller-onboarding/SellerRegistrationScreen'), 'SellerRegistrationScreen');
 const SellerRequestsScreen = lazyNamed(() => import('@/features/seller-onboarding/SellerRequestsScreen'), 'SellerRequestsScreen');
 const SellerRequestDetailScreen = lazyNamed(() => import('@/features/seller-onboarding/SellerRequestDetailScreen'), 'SellerRequestDetailScreen');
@@ -281,6 +282,11 @@ export function AppNavigator() {
             <Stack.Screen
               name="FaazioRewards"
               component={FaazioRewardsScreen}
+              options={{ animation: 'fade', animationDuration: 180 }}
+            />
+            <Stack.Screen
+              name="Referral"
+              component={ReferralScreen}
               options={{ animation: 'fade', animationDuration: 180 }}
             />
             <Stack.Screen

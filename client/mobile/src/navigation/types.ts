@@ -143,6 +143,8 @@ export type RootStackParamList = {
   MedicalShopDetails: { storeId: string; initialQuery?: string };
   /** FaazioRewards — coins, order streak, and the streak discount card. */
   FaazioRewards: undefined;
+  /** Referral — the caller's code, referred friends and their "signed up / 50 coins" status. */
+  Referral: undefined;
   /** Seller onboarding wizard: business, payout, private-bucket KYC and OTP signature. */
   SellWithUs: undefined;
   /** Admin platform-fee review queue (DISTRICT_ADMIN scoped / SUPER_ADMIN all). Role-gated in-screen. */

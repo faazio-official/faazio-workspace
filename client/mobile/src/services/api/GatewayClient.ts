@@ -472,6 +472,24 @@ export interface RewardsView {
   }[];
 }
 
+/** One friend the caller referred, with its live reward status. */
+export interface ReferralEntry {
+  referralId: string;
+  refereeUserId: string;
+  /** PENDING → friend has not completed a delivered order yet; REWARDED → 50 coins paid out. */
+  status: 'PENDING' | 'REWARDED' | 'CANCELLED';
+  createdAt: string;
+  rewardedAt?: string | null;
+}
+
+/** GET /rewards/referrals/me — the caller's shareable code and their referral list. */
+export interface MyReferralsView {
+  referralCode: string;
+  rewardCoins: number;
+  earnedCoins: number;
+  items: ReferralEntry[];
+}
+
 /** One facet option applied to a dish, resolved by the gateway to its group and label. */
 export interface DishAttribute {
   optionId: string;
@@ -2028,6 +2046,21 @@ export class GatewayClient {
     return this.serverOnly(
       () => this.http<RewardsView>('/rewards'),
     );
+  }
+
+  /** The caller's referral code plus every friend they referred and its live status. */
+  async getMyReferrals(): Promise<MyReferralsView> {
+    return this.serverOnly(
+      () => this.http<MyReferralsView>('/rewards/referrals/me'),
+    );
+  }
+
+  /** Apply a friend's referral code to this account (once ever, PENDING until first delivery). */
+  async applyReferral(referralCode: string): Promise<void> {
+    await this.http<{ ok: boolean }>('/rewards/referrals/apply', {
+      method: 'POST',
+      body: JSON.stringify({ referralCode }),
+    });
   }
 
   /**

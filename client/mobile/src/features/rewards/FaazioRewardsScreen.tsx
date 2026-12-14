@@ -182,6 +182,23 @@ export function FaazioRewardsScreen({ navigation }: Props) {
               Coins are earned on every order and can be spent on Food orders only.
             </AppText>
           </View>
+
+          <TouchableOpacity
+            style={styles.referRow}
+            onPress={() => navigation.navigate('Referral')}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Refer a friend and earn 50 coins"
+          >
+            <View style={styles.referIcon}>
+              <Gift size={ms(16)} color={parentRamp.base} strokeWidth={2.2} />
+            </View>
+            <View style={styles.referBody}>
+              <AppText style={styles.referTitle}>Refer & Earn</AppText>
+              <AppText style={styles.referHint}>50 coins after their first delivered order</AppText>
+            </View>
+            <ChevronRight size={ms(16)} color={neutral.inkSubtle} strokeWidth={2.2} />
+          </TouchableOpacity>
         </View>
 
         {/* History */}
@@ -456,6 +473,26 @@ const styles = StyleSheet.create({
     backgroundColor: '#E6E9F2',
     marginTop: vs(12),
   },
+  referRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(10),
+    marginTop: vs(12),
+    padding: hs(12),
+    borderRadius: 12,
+    backgroundColor: neutral.surface,
+  },
+  referIcon: {
+    width: ms(34),
+    height: ms(34),
+    borderRadius: ms(10),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: parentRamp.tint,
+  },
+  referBody: { flex: 1 },
+  referTitle: { fontSize: ms(14), fontWeight: '700', color: neutral.ink },
+  referHint: { fontSize: ms(11), color: neutral.inkMuted, marginTop: vs(1) },
   noteRow: {
     flexDirection: 'row',
     gap: hs(9),
