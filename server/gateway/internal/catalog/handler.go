@@ -231,6 +231,9 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		Name               *string   `json:"name"`
 		Description        *string   `json:"description"`
 		NameTA             *string   `json:"nameTa"`
+		// Translations are the same name/description in Tamil, Kannada, Hindi and Malayalam. A seller
+		// form fills all four from the English name by default; nil leaves the row's own map alone.
+		Translations map[string]map[string]string `json:"translations"`
 		DescriptionTA      *string   `json:"descriptionTa"`
 		Category           *string   `json:"category"`
 		TaxonomyCategoryID *string   `json:"taxonomyCategoryId"`
@@ -424,11 +427,18 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	// queue). A Super Admin or district admin save keeps the current review status intact so the
 	// approve / request-changes decision stays a deliberate action.
 	resubmit := !auth.IsAdmin(r.Context())
+	translations, translationsOK := locale.CleanTranslations(body.Translations, 200, 4000)
+	if !translationsOK {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request",
+			"translations must name a shipped language and hold that language's own script")
+		return
+	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, ProductEdit{
 		Price: body.Price, InStock: body.InStock, Available: body.Available,
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
 		Name: body.Name, Description: body.Description, Category: body.Category,
 		NameTA: body.NameTA, DescriptionTA: body.DescriptionTA,
+		Translations:       translations,
 		TaxonomyCategoryID: body.TaxonomyCategoryID,
 		IsVeg:              body.IsVeg, IsPrescription: body.IsPrescription,
 		Mrp: body.Mrp, PackType: body.PackType, NetQty: body.NetQty,

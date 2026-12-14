@@ -130,6 +130,46 @@ func validToken(block scriptRange, token string) bool {
 	return true
 }
 
+// CleanTranslations bounds the five-language map a seller form posts for one row: a shipped
+// translated language only, each value in its own script and inside that field's budget. A blank
+// entry is dropped rather than stored, so "not authored yet" never overwrites a saved spelling; nil
+// (or an all-blank map) means "leave the row's translations alone".
+func CleanTranslations(in map[string]map[string]string, maxName, maxDesc int) (map[string]map[string]string, bool) {
+	if len(in) == 0 {
+		return nil, true
+	}
+	out := make(map[string]map[string]string, len(in))
+	for lang, entry := range in {
+		lang = strings.ToLower(strings.TrimSpace(lang))
+		if !IsTranslated(lang) {
+			return nil, false
+		}
+		name := strings.TrimSpace(entry["name"])
+		desc := strings.TrimSpace(entry["desc"])
+		if len([]rune(name)) > maxName || len([]rune(desc)) > maxDesc {
+			return nil, false
+		}
+		if !IsValidLocalizedText(lang, name) || !IsValidLocalizedText(lang, desc) {
+			return nil, false
+		}
+		if name == "" && desc == "" {
+			continue
+		}
+		clean := map[string]string{}
+		if name != "" {
+			clean["name"] = name
+		}
+		if desc != "" {
+			clean["desc"] = desc
+		}
+		out[lang] = clean
+	}
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, true
+}
+
 // hasDigit reports whether a token carries a number, which is what makes a Latin suffix a unit
 // ("500g") rather than a word ("Milk").
 func hasDigit(token string) bool {

@@ -1840,7 +1840,10 @@ func newProductID(app string) string {
 // ProductEdit is the seller price/stock/image edit payload (money in whole rupees; nil = leave
 // unchanged). ImageKey/ImageAssetID link a confirmed media asset; a pointer to "" clears the image.
 type ProductEdit struct {
-	Price *int64
+	// Translations is the product's name/description per language (`ta` / `kn` / `hi` / `ml`). nil
+	// leaves the stored map alone; the 0214 trigger fills a language with no name_<lang> column.
+	Translations map[string]map[string]string
+	Price        *int64
 	// InStock flips the seller's In stock / Out of stock toggle (nil = leave unchanged). The numeric
 	// stock counts it replaced are gone (0187).
 	InStock            *bool
@@ -2008,6 +2011,20 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			update catalog.products
 			   set price_paisa = coalesce($2, price_paisa)
 			 where id = $1`, id, mul100(e.Price)); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	if len(e.Translations) > 0 {
+		// The seller authored the same name in all five languages: one jsonb write per save, and the
+		// 0214 trigger copies each language with no name_<lang> column into it.
+		payload, err := json.Marshal(e.Translations)
+		if err != nil {
+			return SellerProduct{}, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set translations = $2::jsonb
+			 where id = $1`, id, payload); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
