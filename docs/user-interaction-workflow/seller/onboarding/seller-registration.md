@@ -198,7 +198,16 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
   - `409 email_taken` — the lower-cased `contactEmail` already belongs to another application
     (`sellers_contact_email_lower_uniq`, 0068); surfaced on both `POST /sellers` and
     `POST /sellers/{id}/edit`. Since `0197` the handler answers `application_already_exists` first, so
-    this is the database-level backstop (a race between two submits).
+    this is the database-level backstop (a race between two submits) — and the `23505` is classified
+    by its constraint name, so it is only this code when the email is what collided.
+  - `409 phone_taken` — the same backstop on the owner phone (`sellers_phone_active_uniq`): the
+    trailing ten digits already belong to another application that the guard did not read (a
+    concurrent submit, or an `INQUIRY` row it does not match). It used to answer `email_taken`, so
+    the merchant was told to change a field that was still free.
+  - `409 shop_photo_unavailable` — an attached shop photo is no longer a claimable `PUBLIC` `image/avif`
+    asset (swept, or owned by someone else). The landing page drops the photo references and asks for
+    a re-upload; the app empties the shop's photo picks on that code and shows the gateway's message,
+    so the retry re-captures the photo instead of resending the same files.
   - `409 application_already_exists` — the same merchant already holds a `PENDING_REVIEW`, `ACTIVE` or
     `SUSPENDED` application, matched on the normalised owner phone (trailing 10 digits) or the contact
     email (`0197`). The body carries `{ status, businessName, maskedPhone, matchedField }` and no row is

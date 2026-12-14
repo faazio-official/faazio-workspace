@@ -151,6 +151,16 @@ export interface SellerRecord {
    *  then PROVISIONED, or SKIPPED/FAILED with `loginBlockReason` saying why. */
   loginState?: SellerLoginState | undefined;
   loginBlockReason?: string | undefined;
+  /** The customer-app account that filed the application (`sellers.user_id`, 0084). Empty on a
+   *  landing-page submission, which the app claims by phone (0197). */
+  userId?: string | undefined;
+  /** When the application first reached ACTIVE, and the admin whose action approved it (0224).
+   *  Empty for a row that never reached ACTIVE, or one approved before the column existed. */
+  approvedAt?: string | undefined;
+  approvedBy?: string | undefined;
+  /** The Super Admin drain request that parked the account in PENDING_DELETION (0193). */
+  deletionRequestedAt?: string | undefined;
+  deletionRequestedBy?: string | undefined;
 }
 
 /** sellers.sellers.login_state (0209) — whether this account has a portal login to sign in with. */
@@ -273,8 +283,20 @@ export interface SellerVendorRecord {
   sellerSubCategoryId?: string | undefined;
   /** 0211: every leaf the shop is bound to (`sellerSubCategoryId` is still the first one). */
   sellerSubCategoryIds?: string[] | undefined;
+  /** The leaves' names in the shop's own order, resolved from taxonomy.categories on read. */
+  sellerSubCategoryNames?: string[] | undefined;
+  /** This shop's OWN approval verdict (0192): a second shop on an approved account still waits
+   *  as PENDING_REVIEW, so the verdict is never taken from the account-level rollup. */
+  approvalStatus?: SellerStatus | undefined;
   /** 0211: a Food shop's declared diet; every other vertical is BOTH. */
   dietaryMode?: string | undefined;
+  /** The shop's IST selling window (0155); `hours` is the display copy of the same two clocks. */
+  openTime?: string | undefined;
+  closeTime?: string | undefined;
+  /** This shop's own customer-visibility flags (0169): the account rollup is the AND over its
+   *  shops, so one hidden shop cannot be read from the account-level value. */
+  showSellerName?: boolean | undefined;
+  showAddress?: boolean | undefined;
   /** Names resolved from taxonomy.categories on the gateway read (never re-derived client-side). */
   sellerCategoryName?: string | undefined;
   sellerSubCategoryName?: string | undefined;

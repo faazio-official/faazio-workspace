@@ -260,7 +260,20 @@ caller) and are event-purged on store live toggle and product edit/status change
   check `Repo.FindActiveByPhoneOrEmail` before inserting and answer
   `409 application_already_exists` (`{status, businessName, maskedPhone, matchedField}`) for a
   `PENDING_REVIEW`, `ACTIVE` or `SUSPENDED` duplicate; `matchedField` is `phone`, `email` or `both`,
-  and `error.message` names the same field. A `REJECTED` row is still resubmitted in place. `GET /sellers/me`
+  and `message`/`error.message` names the same field. A `REJECTED` row is still resubmitted in place.
+  A duplicate the guard cannot see — a concurrent submit, or a status it does not read
+  (`INQUIRY`, `PENDING_DELETION`) — is caught by the two unique indexes instead; their `23505` is
+  classified by `ConstraintName` (`ErrPhoneTaken` / `ErrEmailTaken`, `repo.conflictErr`), looked up
+  across every status (`Repo.FindConflictByPhone` / `FindConflictByEmail`) and answered with the
+  same `409 application_already_exists` body, so the public form always renders its duplicate card
+  and names the field that actually collided (`POST /sellers` keeps its `email_taken` /
+  `phone_taken` codes for the app's own copy). A shop photo that is no longer claimable answers
+  `409 shop_photo_unavailable` instead of a 500, and both clients empty the photo field on that code
+  so the retry re-captures the photo. `POST /media/avif` reuses a stored `DRAFT` row for identical
+  bytes, but when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row over a key
+  the registry mints for it (asset-scoped, since `media_assets_r2_key_uniq` makes the key part of the
+  identity and the caller's key is content-addressed), so the retry the merchant is making never
+  collides on the unique index. `GET /sellers/me`
   (and the `me` document-request routes) claim an unclaimed row whose normalised phone equals the
   token's verified phone — `Repo.ClaimByPhone`, guarded by `user_id IS NULL`, setting
   `otp_verified = true` and auditing `SELLER_CLAIM` — so the app shows the live status and any queued

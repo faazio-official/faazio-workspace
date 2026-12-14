@@ -4120,6 +4120,20 @@ file the same application twice, or file it once and never find it again after i
   `409 application_already_exists` with `{status, businessName, maskedPhone}` and writes nothing. A
   `REJECTED` row is not blocked — the resubmission promotes it back to `PENDING_REVIEW` in place. The
   email uniqueness check (`contact_email`) is unchanged and runs independently of the phone index.
+  A duplicate the guard does not read (`INQUIRY`, `PENDING_DELETION`) or one created by a concurrent
+  submit reaches the write and collides on `sellers_contact_email_lower_uniq` or
+  `sellers_phone_active_uniq`; the `23505` is classified by `ConstraintName`, looked up across every
+  status and answered with the same 409, so neither index failure becomes a 500 or an
+  email-vs-phone mix-up.
+- **Shop photo claim.** `media.Claim` accepts a PUBLIC `image/avif` asset that is still a `DRAFT`,
+  or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
+  application, or a second shop of one account. `POST /media/avif` still reuses a stored `DRAFT` row
+  for identical bytes; when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row
+  instead, over a key the registry mints for it — `media_assets_r2_key_uniq` makes the key part of the
+  identity and the caller's key is content-addressed, so the copy drops the hash that names the claimed
+  row and derives `media/<hash[:2]>/<hash>-<assetId>.<ext>` (the stored object's extension) — so a
+  shared blob never hands one merchant another's asset, and a retried upload never fails the insert
+  with a `23505`.
 - **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
   persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
   the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the
@@ -4177,6 +4191,25 @@ Backfill: an account with a live login becomes `PROVISIONED`; an `ACTIVE` accoun
 becomes `SKIPPED` with `No login provisioned on activation` (it can no longer be provisioned by an
 approval, so it is exactly the stranded case). Partial index `sellers_login_state_idx` on
 `(status, login_state)` covers the three waiting states.
+
+
+### 12.61 Seller approval record (migration `0224`)
+
+**Authority:** `SELLER_WORKFLOWS.md` (onboarding → approval),
+`docs/architecture/sell-with-us-web-vs-app.md`, `internal/sellers/repo.go` (`SetStatus`).
+
+**`0224_seller_approved_at.sql`** — additive columns on `sellers.sellers`:
+
+- `approved_at timestamptz NULL` — when the application first reached `ACTIVE`
+  (`POST /sellers/{id}/verify-kyc`, or `PATCH /sellers/{id}/status` → `ACTIVE`). `NULL` means never
+  approved, or approved before this migration; no backfill runs, because a stamped `now()` on every
+  already-`ACTIVE` row would invent a moment the audit never witnessed.
+- `approved_by text NULL` — `admins.portal_users.user_id` of the admin whose action approved it. Kept
+  through a later suspension: the approval happened, even if the account then stopped selling.
+
+Both are written by the same `UPDATE … RETURNING` in `Repo.SetStatus` that cascades the verdict to
+`directory.stores`, and read back on `GET /sellers/{id}` as `approvedAt`/`approvedBy`. The status
+itself is unchanged — this only records the transition an approval already made.
 
 
 

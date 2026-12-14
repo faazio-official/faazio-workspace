@@ -20,6 +20,14 @@ hint=apply migrations 0032 + 0033`). If a migration is pending, the affected rou
   credentials in `server/gateway/.env` (git-ignored — the pooler `DATABASE_URL` is the same project
   the gateway on Render talks to), when CI is unavailable or you need an out-of-band fix.
 
+> **A red apply is not retried by the next push.** The workflow resolves only the files added/modified
+> in *that* push, so a run that stops on statement N leaves its file — and every file after it, even a
+> higher-numbered one — unapplied, and a later green run that touches different files never picks them
+> up. `0222`/`0223` were only re-applied because they were edited again after `6551150`'s run died on
+> `0222` statement 17 (`column pu.vertical_access does not exist`). After a red `apply migrations`,
+> re-run it with `workflow_dispatch` — `from` the first file the failed run did not finish — before
+> merging anything that reads what that migration adds.
+
 Recommended order on a release: **apply migrations → deploy/roll the gateway**, so the new code never
 runs against an un-migrated schema. CI applies on merge to `main`, so merge the migration PR before
 (or with) the gateway deploy.
@@ -165,6 +173,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/migrations/0065_tiruchira
 - `*_unavailable` (500) on search/sellers/portal routes while Postgres is healthy.
 - Boot log: `portal_tables=missing|partial hint=apply migration NN`.
 - Request log: `sqlstate=42703 column=...` (column added by a migration you have not applied).
+- A red `apply migrations` run on `main` (Actions → the run's "Apply migrations" job) — its files,
+  and every higher-numbered file the run never reached, are still pending (see the note in §1).
 
 Fix = run the pending migration with §1 (or §2), then roll the Render deploy if the gateway needs a
 restart (it does not auto-apply anything).

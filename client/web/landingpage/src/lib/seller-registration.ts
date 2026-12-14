@@ -438,3 +438,56 @@ export function clearWebDraft(): void {
     // ignore
   }
 }
+
+/* --------------------------- cross-tab submit lock --------------------------- */
+
+/**
+ * The half of the submit guard the tabs share. Two tabs that restored the same draft each hold their
+ * own `submitting` state, so neither can see the other about to POST the same application; this key
+ * is the only thing they have in common (localStorage is per origin, not per tab).
+ */
+export const WEB_SUBMIT_LOCK_KEY = `${WEB_DRAFT_KEY}:submit`;
+
+/** How long a lock outlives the tab that took it: a submit answers inside the gateway's 10 s budget. */
+const SUBMIT_LOCK_TTL_MS = 60_000;
+
+/**
+ * Take the submit lock and return its token, or null when another tab holds a live one. `""` means
+ * storage is unavailable (private mode, storage disabled): there is no cross-tab guard then, and the
+ * caller's in-tab latch is the only one — the form must still work.
+ *
+ * localStorage has no compare-and-swap, so the token is written and then read back: a tab that no
+ * longer reads its own token lost the race and stands down. That closes a double click in two tabs;
+ * two writes landing inside one instant would both win, which the gateway's 409 then answers.
+ */
+export function acquireSubmitLock(now: number = Date.now()): string | null {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = window.localStorage.getItem(WEB_SUBMIT_LOCK_KEY);
+    if (raw) {
+      const held = JSON.parse(raw) as { at?: number };
+      if (typeof held.at === "number" && now - held.at < SUBMIT_LOCK_TTL_MS) return null;
+    }
+    const token = Math.random().toString(36).slice(2, 12);
+    window.localStorage.setItem(WEB_SUBMIT_LOCK_KEY, JSON.stringify({ token, at: now }));
+    const stored = window.localStorage.getItem(WEB_SUBMIT_LOCK_KEY);
+    if (!stored) return token;
+    const read = JSON.parse(stored) as { token?: string };
+    return read.token === token ? token : null;
+  } catch {
+    return "";
+  }
+}
+
+/** Release the lock this tab holds. A lock another tab took (an expired-and-retaken one) is left. */
+export function releaseSubmitLock(token: string): void {
+  if (!token || typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(WEB_SUBMIT_LOCK_KEY);
+    if (!raw) return;
+    const held = JSON.parse(raw) as { token?: string };
+    if (held.token === token) window.localStorage.removeItem(WEB_SUBMIT_LOCK_KEY);
+  } catch {
+    // ignore
+  }
+}

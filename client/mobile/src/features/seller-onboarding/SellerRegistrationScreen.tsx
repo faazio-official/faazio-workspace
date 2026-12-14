@@ -104,6 +104,20 @@ function describeSubmitError(err: unknown): string {
     switch (err.code) {
       case 'email_taken':
         return 'This email is already linked to a seller application. Use a different email, or open the app with the account that applied.';
+      case 'phone_taken':
+        return 'This phone number is already linked to a seller application. Use a different number, or open the app with the account that applied.';
+      case 'application_already_exists':
+        // The application already exists for this phone or email but belongs to another account (or a
+        // status this account cannot see): the gateway names the field, so say which one collided.
+        return (
+          err.message ||
+          'A seller application already exists for these details. Open the app with the account that applied to see its status.'
+        );
+      case 'shop_photo_unavailable':
+        // A shop photo the gateway can no longer attach (the upload was swept, or it is no longer
+        // one this merchant may claim). The picks are dead references, so submit() empties the
+        // photo field: the merchant re-captures them instead of resending the same files.
+        return err.message || 'One of your shop photos could not be attached. Capture it again and submit.';
       case 'otp_unverified':
       case 'otp_required':
         return 'Sign in with the owner’s phone number before submitting — the application is signed by your session, not by a code.';
@@ -1069,6 +1083,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       void clearSellerDraft(user?.id ?? '');
       void gateway.clearSellerDraft().catch(() => {});
     } catch (err) {
+      // A shop photo the gateway cannot claim is a dead reference: emptying the field is the one
+      // step that makes the retry work, so the merchant re-captures the photo instead of
+      // resubmitting the same files that will fail again.
+      if (err instanceof GatewayHttpError && err.code === 'shop_photo_unavailable') {
+        updateVendor(shop.key, { shopPhotoUris: [] });
+      }
       setError(describeSubmitError(err));
     } finally {
       setSubmitting(false);
