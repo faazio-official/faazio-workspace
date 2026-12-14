@@ -332,7 +332,7 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		  -- parent leaf of the picked id fills the rail instead of returning 0 rows.
 		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[])
 		       or tc.parent_id = any($4::text[]))
-		  and public.is_item_available_ist(d.open_time, d.close_time, p.availability_slots, coalesce(p.timing_only_mode, false))
+		  and public.is_item_available_ist_timed(d.open_time, d.close_time, p.availability_slots, coalesce(p.timing_only_mode, false))
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
 	if err != nil {

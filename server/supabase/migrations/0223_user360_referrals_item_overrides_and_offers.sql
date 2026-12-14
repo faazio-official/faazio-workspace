@@ -124,10 +124,11 @@ create index if not exists products_admin_locked_idx
 create index if not exists menus_admin_locked_idx
   on directory.menus (admin_locked_disabled) where admin_locked_disabled;
 
--- The timing-only overload: when `timing_only` is true the slot list alone decides availability,
--- regardless of the store's base hours (0195's evaluator keeps its 4-argument signature so no
--- existing caller changes). An item with timing-only mode on and no slots is never available.
-create or replace function public.is_item_available_ist(
+-- The timing-only evaluator: when `timing_only` is true the slot list alone decides availability,
+-- regardless of the store's base hours. It is its OWN name, not an overload — `cmd/dbcheck` asserts
+-- that `is_item_available_ist` exists exactly once (0195/0213 own that 7-argument signature), and an
+-- item with timing-only mode on and no slots is never available.
+create or replace function public.is_item_available_ist_timed(
   store_open text,
   store_close text,
   slots jsonb,
