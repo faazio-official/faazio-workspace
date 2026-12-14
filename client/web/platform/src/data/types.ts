@@ -1049,6 +1049,11 @@ export interface MenuItemRecord {
   name: string;
   /** Tamil display copy (0108). Empty → the app falls back to `name`. */
   nameTa?: string | undefined;
+  /** Kannada / Hindi / Malayalam display names (0214). Empty → the app falls back to `name`. */
+  nameKn?: string | undefined;
+  nameHi?: string | undefined;
+  nameMl?: string | undefined;
+  /** The same four spellings of the description, keyed by language on the wire. */
   descriptionTa?: string | undefined;
   /** English description for the dish. */
   description?: string | undefined;

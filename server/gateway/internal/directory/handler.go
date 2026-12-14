@@ -1310,6 +1310,49 @@ type menuRequest struct {
 	// AvailabilitySlots are the dish's IST selling windows (0195). Nil leaves them unchanged; an
 	// empty list inherits the venue's open/close window. Never resets the dish's review status.
 	AvailabilitySlots *[]storehours.TimeSlot `json:"availabilitySlots"`
+	// Translations are the same name/description in Tamil, Kannada, Hindi and Malayalam, keyed by
+	// language. The seller form fills all four by default and every box stays editable; nil leaves
+	// the row's own translations alone, and the write path fills any blank language (0214).
+	Translations map[string]map[string]string `json:"translations"`
+}
+
+// menuTranslations bounds the four authored languages of a dish: a shipped language only, each in its
+// own script, inside the dish's own name/description budgets. A blank entry is dropped rather than
+// stored, so "not authored yet" keeps the row's own spelling and the English fallback.
+func menuTranslations(in map[string]map[string]string) (map[string]map[string]string, bool) {
+	if len(in) == 0 {
+		return nil, true
+	}
+	out := make(map[string]map[string]string, len(in))
+	for lang, copy := range in {
+		lang = strings.ToLower(strings.TrimSpace(lang))
+		if !locale.IsTranslated(lang) {
+			return nil, false
+		}
+		name := strings.TrimSpace(copy["name"])
+		desc := strings.TrimSpace(copy["desc"])
+		if len([]rune(name)) > 200 || len([]rune(desc)) > 2000 {
+			return nil, false
+		}
+		if !locale.IsValidLocalizedText(lang, name) || !locale.IsValidLocalizedText(lang, desc) {
+			return nil, false
+		}
+		if name == "" && desc == "" {
+			continue
+		}
+		entry := map[string]string{}
+		if name != "" {
+			entry["name"] = name
+		}
+		if desc != "" {
+			entry["desc"] = desc
+		}
+		out[lang] = entry
+	}
+	if len(out) == 0 {
+		return nil, true
+	}
+	return out, true
 }
 
 // slotsValue flattens a validated optional slot list for the repo: nil keeps the stored windows.
@@ -1419,10 +1462,17 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	translations, ok := menuTranslations(req.Translations)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request",
+			"translations must name a shipped language and hold that language's own script")
+		return
+	}
 	m, found, err := h.repo.UpsertMenu(r.Context(), SellerMenu{
 		VenueID: req.VenueID, DishID: req.DishID, Name: req.Name,
 		NameTA: strings.TrimSpace(req.NameTA), DescriptionTA: strings.TrimSpace(req.DescTA),
-		Description: strings.TrimSpace(req.Description),
+		Description:  strings.TrimSpace(req.Description),
+		Translations: translations,
 		SectionID:   req.SectionID, SubCategoryID: req.SubCategoryID, DietaryType: req.DietaryType,
 		Price: req.Price, MRP: req.MRP,
 		IsVeg: req.IsVeg, Cuisine: req.Cuisine, Rating: req.Rating, Image: req.Image,

@@ -5186,6 +5186,15 @@ export function listMenus(
 }
 
 /**
+ * A dish's translated copy, keyed by language (`ta` / `kn` / `hi` / `ml`). Mirrors the gateway's
+ * `translations` map: `name` and `desc` are each optional, a blank language is left out of the map,
+ * and the gateway spells any language the payload omits (`translit.TransliterateLang`, `0214`).
+ */
+export type MenusTranslations = Partial<
+  Record<"ta" | "kn" | "hi" | "ml", { name?: string; desc?: string }>
+>;
+
+/**
  * The corrected dish form's payload. The seller never types a venue or dish id: the venue comes from
  * the active shop scope and the gateway derives the dish id from the name. Money is whole rupees.
  */
@@ -5200,6 +5209,12 @@ export interface MenuDto {
   /** English description */
   description?: string | undefined;
   descriptionTa?: string | undefined;
+  /**
+   * The dish's name (and description) in Tamil, Kannada, Hindi and Malayalam, keyed by language. The
+   * seller form fills all four from the English name by default and every box stays editable; the
+   * gateway checks each script and stores the map, and spells any language left out (`0214`).
+   */
+  translations?: MenusTranslations | undefined;
   /** Section header (parent category) — resolved from the leaf's parent when omitted. */
   sectionId?: string | undefined;
   /** Leaf sub-category identifier — mandatory; the only selectable taxonomy level. */
@@ -5270,6 +5285,9 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(dto.nameTa?.trim() ? { nameTa: dto.nameTa.trim() } : {}),
     ...(dto.description?.trim() ? { description: dto.description.trim() } : {}),
     ...(dto.descriptionTa?.trim() ? { descriptionTa: dto.descriptionTa.trim() } : {}),
+    // The dish's name/description in the four translated languages (0214). The gateway validates each
+    // script and stores the map in `directory.menus.translations`; a blank language is not sent.
+    ...(dto.translations ? { translations: dto.translations } : {}),
     ...(dto.sectionId ? { sectionId: dto.sectionId } : {}),
     subCategoryId: dto.subCategoryId,
     ...(dto.dietaryType ? { dietaryType: dto.dietaryType } : {}),

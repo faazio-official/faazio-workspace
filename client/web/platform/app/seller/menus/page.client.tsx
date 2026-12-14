@@ -26,13 +26,12 @@ import {
   PageHeader,
   PillTabs,
   Sheet,
-  TamilSuggestions,
   TextField,
   Toggle,
   VegMark,
 } from "@/components/sellers/kit";
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
-import { useLiveTamil } from "@/lib/transliterateLive";
+import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { resolveImage, uploadProductImage } from "@/lib/media/productImages";
 import { SquareImageCropModal } from "@/components/media/SquareImageCropModal";
@@ -106,6 +105,9 @@ interface FormState {
   price: string;
   mrp: string;
   nameTa: string;
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
   descriptionTa: string;
   imageKey: string;
   imagePreview: string;
@@ -127,6 +129,9 @@ function emptyForm(): FormState {
     price: "",
     mrp: "",
     nameTa: "",
+    nameKn: "",
+    nameHi: "",
+    nameMl: "",
     descriptionTa: "",
     imageKey: "",
     imagePreview: "",
@@ -147,6 +152,9 @@ function toForm(m: MenuItemRecord): FormState {
     price: String(m.pricePaisa / 100),
     mrp: m.mrpPaisa != null ? String(m.mrpPaisa / 100) : "",
     nameTa: m.nameTa ?? "",
+    nameKn: m.nameKn ?? "",
+    nameHi: m.nameHi ?? "",
+    nameMl: m.nameMl ?? "",
     descriptionTa: m.descriptionTa ?? "",
     imageKey: m.imageKey ?? "",
     imagePreview: m.imageKey ? (resolveImage(m.imageKey) ?? "") : "",
@@ -395,14 +403,6 @@ function SellerMenus() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<MenuItemRecord | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
-  // Live English→Tamil fill of form.nameTa stops the moment the seller edits the Tamil box.
-  const [nameTaEdited, setNameTaEdited] = useState(false);
-  const liveTamil = useLiveTamil(form.name);
-  useEffect(() => {
-    if (nameTaEdited || !liveTamil.text) return;
-    const next = liveTamil.text;
-    setForm((f) => (f.nameTa === next ? f : { ...f, nameTa: next }));
-  }, [liveTamil.text, nameTaEdited]);
   const [busy, setBusy] = useState(false);
   // Deleting a dish is destructive and had no confirmation: the trash icon now arms a confirm
   // inside the same footer, so a stray tap can never remove a live dish.
@@ -544,7 +544,6 @@ function SellerMenus() {
   function openCreate() {
     setEditing(null);
     setForm(emptyForm());
-    setNameTaEdited(false);
     resetAttributes();
     setSelectedAddons([]);
     setTamilOpen(false);
@@ -556,7 +555,6 @@ function SellerMenus() {
   function openEdit(m: MenuItemRecord) {
     setEditing(m);
     setForm(toForm(m));
-    setNameTaEdited(Boolean(m.nameTa));
     setAttrSelected(m.attributeOptionIds ?? []);
     setAttrTouched(new Set(m.attributeOptionIds ?? []));
     setAttrSuppressed(new Set());
@@ -655,6 +653,15 @@ function SellerMenus() {
       ...(form.imageFile && form.imageSize ? { imageSize: form.imageSize } : {}),
       attributeOptionIds: attrSelected,
       availabilitySlots: form.availabilitySlots,
+      // The open dish in the four translated languages (0214). The boxes were filled from the
+      // English name by default and every box stays editable; the gateway re-checks each script,
+      // stores the map and spells any language left blank. A blank box is simply not sent.
+      translations: {
+        ...(form.nameTa.trim() ? { ta: { name: form.nameTa.trim() } } : {}),
+        ...(form.nameKn.trim() ? { kn: { name: form.nameKn.trim() } } : {}),
+        ...(form.nameHi.trim() ? { hi: { name: form.nameHi.trim() } } : {}),
+        ...(form.nameMl.trim() ? { ml: { name: form.nameMl.trim() } } : {}),
+      },
       sellerId,
     };
 
@@ -1323,24 +1330,29 @@ function SellerMenus() {
             placeholder="Mutton Biryani"
           />
 
-          <TamilSuggestions
-            value={form.nameTa}
-            candidates={liveTamil.candidates}
-            words={liveTamil.words}
-            onPick={(v) => {
-              setNameTaEdited(true);
-              setForm({ ...form, nameTa: v });
+          <AutoTransliterateFields
+            baseId="dish-name"
+            label="Dish name"
+            english={form.name}
+            maxLength={200}
+            value={{
+              nameTa: form.nameTa,
+              nameKn: form.nameKn,
+              nameHi: form.nameHi,
+              nameMl: form.nameMl,
             }}
-          />
-          <TextField
-            label="Tamil name"
-            value={form.nameTa}
-            lang="ta"
-            placeholder="Fills in as you type the dish name"
-            onChange={(v) => {
-              setNameTaEdited(true);
-              setForm({ ...form, nameTa: v });
-            }}
+            onChange={(language, v) =>
+              setForm((current) => ({
+                ...current,
+                ...(language === "ta"
+                  ? { nameTa: v }
+                  : language === "kn"
+                    ? { nameKn: v }
+                    : language === "hi"
+                      ? { nameHi: v }
+                      : { nameMl: v }),
+              }))
+            }
           />
 
           <TextField

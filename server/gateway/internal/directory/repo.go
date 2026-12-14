@@ -316,6 +316,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		select m.dish_id, m.name, m.price_paisa, m.mrp_paisa, m.is_veg, m.cuisine, m.rating, m.image, m.image_key,
 		       m.description, m.emoji, m.delivery_time,
 		       coalesce(m.name_ta, ''), coalesce(m.description_ta, ''),
+       coalesce(m.name_kn, ''), coalesce(m.name_hi, ''), coalesce(m.name_ml, ''),
 		       coalesce(m.section_id, ''), coalesce(m.sub_category_id, ''),
 		       coalesce(sec.name, ''), coalesce(sub.name, ''), coalesce(m.dietary_type, ''),
 		       coalesce((select array_agg(a.option_id order by a.option_id)
@@ -1822,6 +1823,9 @@ type SellerMenu struct {
 	DishID        string `json:"dishId"`
 	Name          string `json:"name"`
 	NameTA        string `json:"nameTa,omitempty"`
+	NameKn        string `json:"nameKn,omitempty"`
+	NameHi        string `json:"nameHi,omitempty"`
+	NameMl        string `json:"nameMl,omitempty"`
 	DescriptionTA string `json:"descriptionTa,omitempty"`
 	Description   string `json:"description,omitempty"`
 	SectionID     string `json:"sectionId,omitempty"`
@@ -1848,6 +1852,23 @@ type SellerMenu struct {
 	// AttributeOptionIDs are the superadmin-defined facet options the seller applied to this dish
 	// (Patty: Chicken, Bun: Brioche, …). Optional; nil on a write means "leave unchanged".
 	AttributeOptionIDs []string `json:"attributeOptionIds"`
+	// Translations are the dish's name/description per language (`ta` / `kn` / `hi` / `ml`), written
+	// into directory.menus.translations so one save ships five languages. nil keeps the stored map,
+	// and the 0214 trigger copies a language with no column back into its name_<lang> column.
+	Translations map[string]map[string]string `json:"translations,omitempty"`
+}
+
+// translationsJSON marshals an authored language map for the jsonb column. nil means "leave the row's
+// translations alone": a save that did not touch them must never erase what the row carries.
+func translationsJSON(m map[string]map[string]string) []byte {
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // sellerMenuSelect projects a menu row with its owner derived through the vendor store, plus the
@@ -1860,6 +1881,7 @@ select m.venue_id, m.dish_id, m.name, coalesce(m.description, ''), coalesce(m.se
        m.price_paisa, m.mrp_paisa, m.is_veg, m.cuisine, m.rating,
        m.image, m.image_key, coalesce(st.seller_id,''), m.status::text,
        coalesce(m.name_ta, ''), coalesce(m.description_ta, ''),
+       coalesce(m.name_kn, ''), coalesce(m.name_hi, ''), coalesce(m.name_ml, ''),
        coalesce(m.in_stock, true),
        coalesce((select array_agg(a.option_id order by a.option_id)
                    from directory.menu_item_attributes a
@@ -1945,7 +1967,7 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 		if err := rows.Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID,
 			&m.DietaryType, &m.SectionName, &m.SubCategoryName,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.InStock, &m.AttributeOptionIDs); err != nil {
+			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock, &m.AttributeOptionIDs); err != nil {
 			return nil, err
 		}
 		if imageKey != nil {
@@ -2021,7 +2043,7 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			with leaf as (
 				select c.id from taxonomy.categories c
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
-			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots)
+			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots, translations)
 			select $1,$2,$3,$14,$15,$16,
 			       -- A dish always sits under the real parent of the sub-category it was validated
 			       -- against: the caller's sectionId is never trusted, so a dish can not be filed
@@ -2030,7 +2052,7 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			       coalesce((select c.parent_id from taxonomy.categories c where c.id = (select id from leaf)), nullif($17,'')),
 			       (select id from leaf),
 			       nullif($19,''),
-			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb)
+			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb), coalesce($23::jsonb, '{}'::jsonb)
 
 		 where (select count(*) from leaf) = 1
 		   and ($12 or exists (
@@ -2043,7 +2065,8 @@ on conflict (venue_id, dish_id) do update
        is_veg = excluded.is_veg, cuisine = excluded.cuisine, rating = excluded.rating,
        image = excluded.image, image_key = excluded.image_key, image_asset_id = excluded.image_asset_id,
        phonetic_aliases = excluded.phonetic_aliases, in_stock = coalesce($21, directory.menus.in_stock),
-		   availability_slots = coalesce($22, directory.menus.availability_slots)
+		   availability_slots = coalesce($22, directory.menus.availability_slots),
+		   translations = coalesce($23::jsonb, directory.menus.translations)
 		 where $12 or exists (
 		         select 1 from directory.stores st
 		          where st.id = directory.menus.venue_id and st.seller_id = $13
@@ -2059,7 +2082,7 @@ on conflict (venue_id, dish_id) do update
 		nameTA, strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
 		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
-		translit.Aliases(m.Name, nameTA), inStock, slotsParam).
+		translit.Aliases(m.Name, nameTA), inStock, slotsParam, translationsJSON(m.Translations)).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
 			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA, &out.InStock, &slotsRaw)
@@ -2209,7 +2232,7 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		venueID, dishID, sellerID, status, all, inStock).
 		Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID, &m.DietaryType,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.InStock)
+			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// A refused ACTIVE on the caller's own FOOD shop that is not live is its own answer: the
