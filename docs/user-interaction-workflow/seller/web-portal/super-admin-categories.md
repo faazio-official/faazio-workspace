@@ -51,6 +51,8 @@ target.
    App and Parent are preselected, both selects are disabled and the level switch is replaced by a
    "Sub-category under <parent>" badge, so the row it came from cannot drift.
    The **top-level** form shows only **App**, **Name (English)**, **Name (Tamil)** (required),
+   **Name (Kannada)**, **Name (Hindi)** and **Name (Malayalam)** (optional — a blank one is spelled
+   from the English name on save),
    **Icon URL**, the 1:1 **Rail image** (Mart/Pharma), **Sort order**, **Active**, **Show on Home
    Rail** (Mart/Pharma) and the inline **Sub-Categories** builder — never GST rate, Allowed units,
    Pack size specs, Vendor search query or a nested builder. At least **one sub-category is
@@ -60,7 +62,8 @@ target.
    `allowedUnits`, `packSizeSpecs` or `searchQuery` key).
    A **sub-category** form shows only **App** + **Parent category** (strictly the active top-level
    roots of that app — `parentId === null && isActive`; a nested row is never offered), Name,
-   **Name (Tamil)** (required), **GST rate** (required, fixed to 5% on FOOD), **Allowed units**,
+   **Name (Tamil)** (required) with **Name (Kannada / Hindi / Malayalam)** beside it (optional),
+   **GST rate** (required, fixed to 5% on FOOD), **Allowed units**,
    **Pack size specs**, **Vendor search query**, **Sort order** and **Active** — no Show on Home
    Rail, no Rail image, no nested builder. Save calls
    `POST /categories`: a top-level save sends `parentId: ""` plus `subCategories`, a sub-category
@@ -68,14 +71,16 @@ target.
    rewrites the parent's own fields or its other children. Sibling names are unique
    (case- and space-insensitive, `lower(btrim(name))`) under one `(app, parent_id)` — checked in
    the sheet before the round trip and enforced by the gateway on create **and** update
-   (`409 duplicate_name`). The Tamil name field validates with
-   `tamilFieldError` (`src/lib/tamil.ts`) —
-   Tamil letters, digits and light punctuation only, blank = untranslated — and a filled value is sent
-   as `nameTa`; a non-Tamil character blocks Save with a toast before any request is made. The
+   (`409 duplicate_name`). The four translated fields render through one shared grid
+   (`src/components/admin/TranslatedFields.tsx`) and validate with `localizedFieldError`
+   (`src/lib/translationFields.ts`) — each language's own letters, digits and light punctuation
+   only, blank = untranslated — and a filled value is sent as `nameTa` / `nameKn` / `nameHi` /
+   `nameMl`; a spelling in the wrong script blocks Save with a toast before any request is made. The
    **Tamil name is mandatory at both levels** (the sheet blocks a blank value with
-   `requiredTamilError`). The gateway
-   re-validates (`internal/platform/locale.IsTamilText`) and returns `400` if bypassed. Category
-   descriptions were removed in `0140` — the sheet has no English or Tamil description field.
+   `requiredTamilError`); the other three are optional and the gateway spells a blank one from the
+   English name (`translit.TransliterateLang`), so a category is never English-only. The gateway
+   re-validates (`internal/platform/locale.IsValidLocalizedText`) and returns `400` if bypassed.
+   Category descriptions were removed in `0140` — the sheet has no English or Tamil description field.
 6. **GST pick (mandatory, sub-category only):** a top-level container never has a slab; **every
    inline sub-category row picks its own slab in the parent's sheet**, and a standalone
    sub-category form picks one too. A save is blocked while any sub-category row is unpicked. A **Main app
@@ -85,7 +90,8 @@ target.
    The stored `gst_rate_pct` is copied from the slab, never sent from the client — so a later slab
    re-rate does not silently re-price an existing category.
 7. **Inline sub-categories (top-level sheet only):** the sheet is wide (`sm:max-w-2xl lg:max-w-3xl`)
-   and each sub-category is a compact card: **Name** (+ remove button), **Name (Tamil)**, its own
+   and each sub-category is a compact card: **Name** (+ remove button), its four name fields
+   (**Tamil / Kannada / Hindi / Malayalam**), its own
    **GST pick** (read-only 5% for FOOD), **Allowed units**, **Pack size specs** and an **Active**
    switch. The Tamil name is **mandatory** — save is blocked with a toast while any child has an
    empty or non-Tamil Tamil name, and two rows sharing a name are refused before the request

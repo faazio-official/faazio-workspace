@@ -44,9 +44,8 @@ import {
   type ImportedGroup,
 } from "@/lib/import/facetSheet";
 import { cn } from "@/lib/utils";
+import { namePatch, TranslatedFields } from "@/components/admin/TranslatedFields";
 import {
-  LANGUAGE_LABEL,
-  LANGUAGE_PLACEHOLDER,
   LOCALIZED_LANGUAGES,
   localizedFieldError,
   type LocalizedLanguage,
@@ -175,48 +174,6 @@ function usedLabel(count: number | undefined): string | null {
   return `Used by ${count} dish${count === 1 ? "" : "es"}`;
 }
 
-/**
- * The four translated inputs of one group or option, in one grid so the operator fills a language row
- * at a time. A blank field is spelled from the English label on save, and each one is checked in its
- * own script here so a Tamil spelling can never be typed into the Kannada field unnoticed.
- */
-function TranslatedInputs({
-  baseId,
-  label,
-  value,
-  onChange,
-}: {
-  baseId: string;
-  label: string;
-  value: { nameTa: string; nameKn: string; nameHi: string; nameMl: string };
-  onChange: (language: LocalizedLanguage, text: string) => void;
-}) {
-  const names = translatedBy(value);
-  return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      {LOCALIZED_LANGUAGES.map((language) => {
-        const id = `${baseId}-${language}`;
-        const error = localizedFieldError(language, names[language], 100);
-        return (
-          <div key={language} className="space-y-1.5">
-            <Label htmlFor={id}>
-              {label} ({LANGUAGE_LABEL[language]})
-            </Label>
-            <Input
-              id={id}
-              lang={language}
-              value={names[language]}
-              onChange={(e) => onChange(language, e.target.value)}
-              placeholder={LANGUAGE_PLACEHOLDER[language]}
-            />
-            {error ? <p className="text-[11px] text-destructive">{error}</p> : null}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 /** One row's four translated fields keyed by language (blank = "not translated yet"). */
 function translatedBy(row: {
   nameTa: string;
@@ -225,23 +182,6 @@ function translatedBy(row: {
   nameMl: string;
 }): Record<LocalizedLanguage, string> {
   return { ta: row.nameTa, kn: row.nameKn, hi: row.nameHi, ml: row.nameMl };
-}
-
-/** The one row field a language writes, as a patch the row updaters accept. */
-function translationPatch(
-  language: LocalizedLanguage,
-  text: string,
-): { nameTa?: string; nameKn?: string; nameHi?: string; nameMl?: string } {
-  switch (language) {
-    case "ta":
-      return { nameTa: text };
-    case "kn":
-      return { nameKn: text };
-    case "hi":
-      return { nameHi: text };
-    default:
-      return { nameMl: text };
-  }
 }
 
 /** The writable `nameTa`/`nameKn`/`nameHi`/`nameMl` shape: only the languages that were typed. */
@@ -872,13 +812,11 @@ export function AttributeManagerSheet({
                   </span>
                 </div>
 
-                <TranslatedInputs
+                <TranslatedFields
                   baseId={`${group.key}-name`}
                   label="Group name"
                   value={group}
-                  onChange={(language, text) =>
-                    updateGroup(group.key, translationPatch(language, text))
-                  }
+                  onChange={(language, text) => updateGroup(group.key, namePatch(language, text))}
                 />
 
                 <div className="flex flex-wrap items-end gap-2">
@@ -1129,16 +1067,12 @@ export function AttributeManagerSheet({
                                 {optionUsed ?? "New option — not saved yet"}
                               </span>
 
-                              <TranslatedInputs
+                              <TranslatedFields
                                 baseId={`${option.key}-label`}
                                 label="Label"
                                 value={option}
                                 onChange={(language, text) =>
-                                  updateOption(
-                                    group.key,
-                                    option.key,
-                                    translationPatch(language, text),
-                                  )
+                                  updateOption(group.key, option.key, namePatch(language, text))
                                 }
                               />
                               <div className="grid gap-2 sm:grid-cols-2">

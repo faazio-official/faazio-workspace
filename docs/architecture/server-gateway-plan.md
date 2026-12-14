@@ -474,6 +474,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   order — so the customer card and dish detail badge the dish without a taxonomy read. A category
   delete counts `directory.menus` beside `catalog.products` (`dishCount`, `400/409` details) and
   re-files both when `moveTo` is given.
+- **Category names in five languages (`0214`):** `POST /categories` and `PUT /categories/{id}` accept
+  `nameKn`/`nameHi`/`nameMl` beside the mandatory `nameTa` and store the four `name_<lang>` columns.
+  Each is validated in its own script (`400` on a wrong script), a blank one is spelled from `name`
+  with `translit.TransliterateLang`, and an omitted one keeps the spelling the row already carries
+  (`keepTranslation`) — so a live row is never left with a blank language (`0217`'s
+  `categories_active_translated`) and a hand-corrected spelling is never erased. The list and by-id
+  reads return all four, so the portal sheet prefills every language it edits.
 - **Food master data (`internal/categories`, `0145`):** `GET /admin/food-master` (SUPER_ADMIN,
   read-only) returns `{ atomicTaxonomy, storeConfig, sampleMenu }` from
   `taxonomy.food_atomic_taxonomy` (147 cuisine sub-categories), `taxonomy.store_config_options`

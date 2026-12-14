@@ -855,6 +855,10 @@ export interface CategoryRow {
   slug: string;
   /** Tamil display name (0107). Empty → the app falls back to `name`. */
   nameTa?: string;
+  /** Kannada / Hindi / Malayalam display name (0214). Empty → the app falls back to `name`. */
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   /** Customer price-filter bucket set (0143): standard / premium / snack. */
   priceTierSet?: "standard" | "premium" | "snack";
   /** Atomic Food Taxonomy v2 mapping of a FOOD carousel category (0145). */
@@ -921,6 +925,10 @@ export interface SubCategoryInput {
   name: string;
   /** Mandatory Tamil name (0107) — every child is a customer-facing drill-in label. */
   nameTa: string;
+  /** Kannada / Hindi / Malayalam name (0214). Blank → the gateway spells it from `name`. */
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   searchQuery?: string;
   iconUrl?: string;
   sortOrder?: number;
@@ -938,6 +946,10 @@ export interface CategoryInput {
   name: string;
   slug?: string;
   nameTa?: string;
+  /** Kannada / Hindi / Malayalam name (0214). Blank → the gateway spells it from `name`. */
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   iconUrl?: string;
   /** Cropped square rail tile art (`0167`). Send "" to clear it back to the icon fallback. */
   railImageUrl?: string;

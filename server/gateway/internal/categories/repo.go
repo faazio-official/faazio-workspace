@@ -42,6 +42,10 @@ type Category struct {
 	UpdatedBy      string  `json:"updatedBy,omitempty"`
 	// Tamil display name (0107). Empty means "not translated" → the app falls back to English.
 	NameTA string `json:"nameTa,omitempty"`
+	// Kannada / Hindi / Malayalam display names (0214). Empty → the app falls back to English.
+	NameKn string `json:"nameKn,omitempty"`
+	NameHi string `json:"nameHi,omitempty"`
+	NameMl string `json:"nameMl,omitempty"`
 	// PriceTierSet selects the customer price-filter buckets for this category (0143):
 	// standard (100/200), premium (200/350) or snack (100/250).
 	PriceTierSet string `json:"priceTierSet,omitempty"`
@@ -124,6 +128,9 @@ type SubCategoryInput struct {
 	App               string `json:"app"`
 	Name              string `json:"name"`
 	NameTA            string `json:"nameTa"`
+	NameKn            string `json:"nameKn"`
+	NameHi            string `json:"nameHi"`
+	NameMl            string `json:"nameMl"`
 	SearchQuery       string `json:"searchQuery"`
 	IconURL           string `json:"iconUrl"`
 	SortOrder         int64  `json:"sortOrder"`
@@ -149,6 +156,11 @@ type Input struct {
 	IsActive       *bool   `json:"isActive"`
 	ShowOnHomeRail *bool   `json:"showOnHomeRail"` // nil on update = unchanged
 	NameTA         string  `json:"nameTa"`
+	// The other three translated names (0214). A blank one is spelled from Name, so a category is
+	// never English-only even when the console authors Tamil alone.
+	NameKn string `json:"nameKn"`
+	NameHi string `json:"nameHi"`
+	NameMl string `json:"nameMl"`
 	// HeaderLabels replaces the curated header lists when non-nil (0115). nil on update = unchanged.
 	// MAIN_APP_HEADER is also mirrored onto taxonomy.categories.show_on_home_rail.
 	HeaderLabels *[]string `json:"headerLabels"`
@@ -253,7 +265,10 @@ const rowSelect = `select taxonomy.categories.id, taxonomy.categories.app::text,
 	taxonomy.categories.show_on_home_rail, taxonomy.categories.sort_order,
 	taxonomy.categories.created_at::text, taxonomy.categories.updated_at::text, taxonomy.categories.created_by,
 	coalesce(taxonomy.categories.updated_by, ''),
-	coalesce(taxonomy.categories.name_ta, ''), coalesce(taxonomy.categories.price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
+	coalesce(taxonomy.categories.name_ta, ''),
+	coalesce(taxonomy.categories.name_kn, ''), coalesce(taxonomy.categories.name_hi, ''),
+	coalesce(taxonomy.categories.name_ml, ''),
+	coalesce(taxonomy.categories.price_tier_set, 'standard'), ` + headerLabelsSelect + `, ` + gstSelect + `, ` + packSpecsSelect + `,
 	(select count(*) from catalog.products p
 	  where p.deleted_at is null and p.taxonomy_category_id = taxonomy.categories.id),
 	(select count(*) from directory.menus m
@@ -266,7 +281,8 @@ func scanCategory(row pgx.Row) (Category, error) {
 	var deletedAt *time.Time
 	err := row.Scan(&c.ID, &c.App, &c.Name, &c.Slug, &c.IconURL, &c.RailImageURL,
 		&c.ParentID, &c.SearchQuery, &c.IsActive, &c.ShowOnHomeRail, &c.SortOrder,
-		&c.CreatedAt, &c.UpdatedAt, &c.CreatedBy, &c.UpdatedBy, &c.NameTA, &c.PriceTierSet,
+		&c.CreatedAt, &c.UpdatedAt, &c.CreatedBy, &c.UpdatedBy, &c.NameTA, &c.NameKn, &c.NameHi,
+		&c.NameMl, &c.PriceTierSet,
 		&c.HeaderLabels, &c.GSTRatePct, &c.GSTRateCategoryID, &c.GSTRateCategoryName,
 		&c.AllowedUnits, &c.PackSizeSpecs,
 		&c.ProductCount, &c.DishCount, &deletedAt, &c.DeleteReason,
@@ -496,7 +512,7 @@ func (r *Repo) Create(ctx context.Context, in Input, actor string) (Category, er
 		return Category{}, ErrSiblingNameTaken
 	}
 
-	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA)
+	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA, in.NameKn, in.NameHi, in.NameMl)
 	if _, err := tx.Exec(ctx, `
 		insert into taxonomy.categories
 		  (id, app, name, slug, icon_url, rail_image_url, parent_id, search_query, is_active,
@@ -592,7 +608,13 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 	}
 	labels, showOnRail := resolveHeaderLabels(in.App, in.HeaderLabels, rail, existing.HeaderLabels)
 
-	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA)
+	ta, kn, hi, ml := categoryTranslations(in.Name, in.NameTA, in.NameKn, in.NameHi, in.NameMl)
+	// A correction wins over the stored spelling, and a save that omits a language never erases one
+	// the row already carries (the sheet prefills all four, so a changed one always arrives).
+	ta = keepTranslation(in.NameTA, existing.NameTA, ta)
+	kn = keepTranslation(in.NameKn, existing.NameKn, kn)
+	hi = keepTranslation(in.NameHi, existing.NameHi, hi)
+	ml = keepTranslation(in.NameMl, existing.NameMl, ml)
 	tag, err := tx.Exec(ctx, `
 		update taxonomy.categories
 		   set app = $2::app_brand,
@@ -606,15 +628,15 @@ func (r *Repo) Update(ctx context.Context, id string, in Input, actor string) (C
 		       show_on_home_rail = $10,
 		       sort_order = $11,
 		       updated_by = $12,
-		       name_ta = coalesce(nullif($13, ''), nullif(name_ta, ''), $14),
-		       name_kn = coalesce(nullif(name_kn, ''), $15),
-		       name_hi = coalesce(nullif(name_hi, ''), $16),
-		       name_ml = coalesce(nullif(name_ml, ''), $17),
+		       name_ta = $13,
+		       name_kn = $14,
+		       name_hi = $15,
+		       name_ml = $16,
 		       updated_at = now()
 		 where id = $1`,
 		id, in.App, in.Name, slug, nullStr(in.IconURL), strings.TrimSpace(in.RailImageURL),
 		parentID, nullStr(in.SearchQuery), in.IsActive, showOnRail, in.SortOrder, actor,
-		strings.TrimSpace(in.NameTA), ta, kn, hi, ml)
+		ta, kn, hi, ml)
 	if err != nil {
 		return Category{}, err
 	}
@@ -664,20 +686,36 @@ func containerOnly(in Input) Input {
 }
 
 // categoryTranslations derives the four translated name columns a category row is written with. Tamil
-// is authored on the portal (mandatory there) and always wins; Kannada, Hindi and Malayalam are
-// auto-transliterated from the English name the admin typed, because no form authors them yet and
-// 0217's categories_active_translated refuses a live row with a blank language. The seller or super
-// admin can still override a spelling on a later save — the write path only fills a blank.
-func categoryTranslations(name, nameTA string) (ta, kn, hi, ml string) {
-	name = strings.TrimSpace(name)
-	ta = strings.TrimSpace(nameTA)
-	if ta == "" {
-		ta = translit.TransliterateLang("ta", name).Text
+// is authored on the portal (mandatory there) and always wins. Kannada, Hindi and Malayalam are the
+// spelling the super admin typed when they did, and the transliteration of the English name
+// otherwise, because `0217`'s categories_active_translated refuses a live row with a blank language.
+// The write only ever fills a blank, so a hand-corrected spelling is never overwritten.
+func categoryTranslations(name, nameTA, nameKn, nameHi, nameMl string) (ta, kn, hi, ml string) {
+	return translatedCategoryName("ta", nameTA, name),
+		translatedCategoryName("kn", nameKn, name),
+		translatedCategoryName("hi", nameHi, name),
+		translatedCategoryName("ml", nameMl, name)
+}
+
+// translatedCategoryName is one language's spelling: the submitted one, else the English name
+// spelled by the same rule table the seller forms and the facet write post through.
+func translatedCategoryName(lang, submitted, name string) string {
+	if value := strings.TrimSpace(submitted); value != "" {
+		return value
 	}
-	return ta,
-		translit.TransliterateLang("kn", name).Text,
-		translit.TransliterateLang("hi", name).Text,
-		translit.TransliterateLang("ml", name).Text
+	return translit.TransliterateLang(lang, strings.TrimSpace(name)).Text
+}
+
+// keepTranslation prefers the submitted spelling, then the row's stored one, then the derived one —
+// so a correction lands and a save that omits a language never erases what the row already carries.
+func keepTranslation(submitted, stored, derived string) string {
+	if value := strings.TrimSpace(submitted); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(stored); value != "" {
+		return value
+	}
+	return derived
 }
 
 // setCategoryGST links a category to the picked slab. The slab's own percentage is copied, never a
@@ -771,13 +809,13 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 		// An inline child is reached through its parent's drill-in, not as its own rail chip, so it
 		// carries only its primary app label and never mirrors onto show_on_home_rail.
 		labels := []string{childApp}
-		ta, kn, hi, ml := categoryTranslations(name, sub.NameTA)
+		ta, kn, hi, ml := categoryTranslations(name, sub.NameTA, sub.NameKn, sub.NameHi, sub.NameMl)
 		if _, err := tx.Exec(ctx, `
 			insert into taxonomy.categories
 			  (id, app, name, slug, icon_url, parent_id, search_query, is_active,
 			   show_on_home_rail, sort_order, created_by, updated_by, name_ta, name_kn, name_hi, name_ml)
 			values ($1, $2::app_brand, $3, $4, $5, $6, $7, coalesce($8::boolean, true),
-			        false, $9, $10, $10, coalesce(nullif($11, ''), $12), $13, $14, $15)
+			        false, $9, $10, $10, $11, $12, $13, $14)
 			on conflict (id) do update
 			  set app = excluded.app,
 			      name = excluded.name,
@@ -790,15 +828,14 @@ func replaceSubCategories(ctx context.Context, tx pgx.Tx, parentID, app string, 
 			                       else excluded.is_active end,
 			      sort_order = excluded.sort_order,
 			      updated_by = excluded.updated_by,
-			      name_ta = coalesce(nullif($11, ''), nullif(taxonomy.categories.name_ta, ''),
-			                         excluded.name_ta),
-			      name_kn = coalesce(nullif(taxonomy.categories.name_kn, ''), excluded.name_kn),
-			      name_hi = coalesce(nullif(taxonomy.categories.name_hi, ''), excluded.name_hi),
-			      name_ml = coalesce(nullif(taxonomy.categories.name_ml, ''), excluded.name_ml),
+			      name_ta = excluded.name_ta,
+			      name_kn = excluded.name_kn,
+			      name_hi = excluded.name_hi,
+			      name_ml = excluded.name_ml,
 			      updated_at = now()`,
 			id, childApp, name, slug, nullStr(strings.TrimSpace(sub.IconURL)), parentID,
 			nullStr(strings.TrimSpace(sub.SearchQuery)), active,
-			int64(i), actor, strings.TrimSpace(sub.NameTA), ta, kn, hi, ml); err != nil {
+			int64(i), actor, ta, kn, hi, ml); err != nil {
 			return err
 		}
 		// Pack vocabulary (0186) for this leaf, edited in the same inline row. A nil pair leaves the
