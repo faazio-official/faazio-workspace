@@ -3350,12 +3350,23 @@ export class GatewayClient {
     });
   }
 
-  /** Rider confirms "Payment received" for a COD-UPI/cash DROP before marking it delivered. */
-  async markDeliveryPaymentReceived(orderId: string, stopId: string): Promise<DeliveryOrder> {
+  /**
+   * Rider confirms the doorstep COD collection before marking a drop delivered. `mode` separates
+   * physical cash in hand from a GPay/UPI QR collection so the two never share a total.
+   */
+  async markDeliveryPaymentReceived(
+    orderId: string,
+    stopId: string,
+    mode: 'CASH' | 'UPI_QR' = 'CASH',
+    amountPaisa?: number,
+  ): Promise<DeliveryOrder> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryOrder>(
       `/delivery/${encodeURIComponent(orderId)}/stop/${encodeURIComponent(stopId)}/payment-received`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        body: JSON.stringify({ mode, ...(amountPaisa !== undefined ? { amountPaisa } : {}) }),
+      },
     );
   }
 

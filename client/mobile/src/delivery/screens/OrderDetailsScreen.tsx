@@ -31,7 +31,7 @@ import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { TripMap, navigateTo } from '../components/TripMap';
 import { ProgressStepper } from '../components/ProgressStepper';
 import { SwipeAction } from '../components/SwipeAction';
-import { VerificationModal } from '../components/VerificationModal';
+import { VerificationModal, type CollectedMode } from '../components/VerificationModal';
 import {
   codDuePaisa,
   dropOf,
@@ -175,13 +175,13 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
     void Linking.openURL(`tel:${stop.phone}`).catch(() => undefined);
   }, []);
 
-  /** Handover: COD cash confirmation, then the 4-digit code, then the DELIVERED stop. */
+  /** Handover: COD cash-vs-GPay confirmation, then the 4-digit code, then the DELIVERED stop. */
   const submitHandover = useCallback(
-    (otp: string, cashCollected: boolean) => {
+    (otp: string, collected: CollectedMode | null) => {
       if (!order || !drop) return;
       void run(async () => {
-        if (isCod(order) && cashCollected) {
-          await gateway.markDeliveryPaymentReceived(order.orderId, drop.stopId);
+        if (isCod(order) && collected) {
+          await gateway.markDeliveryPaymentReceived(order.orderId, drop.stopId, collected);
         }
         if (needsHandoverOtp(order)) {
           await gateway.verifyDeliveryOtp(drop.stopId, otp);

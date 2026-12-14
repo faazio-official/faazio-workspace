@@ -260,15 +260,13 @@ export function RouteScreen({ navigation }: Props) {
     setFailureFor(stop);
   }, []);
 
-  /** Rider confirms "Payment received" for a COD DROP (cash or delivery QR scan). */
-  const confirmPayment = useCallback(
-    async (stop: DeliveryStop) => {
-      const order = orderByStopId.get(stop.stopId);
-      if (!order) return;
+  /** Records how a COD drop was collected, then refreshes the route. */
+  const recordCollection = useCallback(
+    async (orderId: string, stopId: string, mode: 'CASH' | 'UPI_QR') => {
       setBusy(true);
       setError(null);
       try {
-        await gateway.markDeliveryPaymentReceived(order.orderId, stop.stopId);
+        await gateway.markDeliveryPaymentReceived(orderId, stopId, mode);
         await refresh();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not confirm the payment.');
@@ -276,7 +274,21 @@ export function RouteScreen({ navigation }: Props) {
         setBusy(false);
       }
     },
-    [orderByStopId, refresh],
+    [refresh],
+  );
+
+  /** Rider confirms "Payment received" for a COD DROP: physical cash or a GPay/UPI QR scan. */
+  const confirmPayment = useCallback(
+    (stop: DeliveryStop) => {
+      const order = orderByStopId.get(stop.stopId);
+      if (!order) return;
+      Alert.alert('How was it paid?', 'Cash in hand and GPay/UPI are recorded separately.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cash collected', onPress: () => void recordCollection(order.orderId, stop.stopId, 'CASH') },
+        { text: 'GPay / UPI QR', onPress: () => void recordCollection(order.orderId, stop.stopId, 'UPI_QR') },
+      ]);
+    },
+    [orderByStopId, recordCollection],
   );
 
   const deliverWithOtp = useCallback(

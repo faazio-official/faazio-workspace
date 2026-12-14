@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { Banknote, Check, ShieldCheck, X } from 'lucide-react-native';
+import { Banknote, QrCode, ShieldCheck, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import type { DeliveryOrder } from '@/services/api/GatewayClient';
 import { codDuePaisa, isCod, needsHandoverOtp } from '../stage';
@@ -15,13 +15,15 @@ interface Props {
   busy?: boolean;
   error?: string | null;
   onClose: () => void;
-  onSubmit: (otp: string, cashCollected: boolean) => void;
+  onSubmit: (otp: string, collected: CollectedMode | null) => void;
 }
 
-/** Handover verification: customer OTP and/or the COD cash confirmation gate. No item list. */
+export type CollectedMode = 'CASH' | 'UPI_QR';
+
+/** Handover verification: customer OTP and/or the COD cash-vs-GPay confirmation gate. No item list. */
 export function VerificationModal({ visible, order, busy = false, error, onClose, onSubmit }: Props) {
   const [otp, setOtp] = useState('');
-  const [cash, setCash] = useState(false);
+  const [collected, setCollected] = useState<CollectedMode | null>(null);
   const cod = isCod(order);
   const needsOtp = needsHandoverOtp(order);
   const due = codDuePaisa(order);
@@ -29,11 +31,11 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
   useEffect(() => {
     if (visible) {
       setOtp('');
-      setCash(false);
+      setCollected(null);
     }
   }, [visible]);
 
-  const ready = (!needsOtp || otp.length === 4) && (!cod || cash) && !busy;
+  const ready = (!needsOtp || otp.length === 4) && (!cod || collected !== null) && !busy;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
@@ -73,25 +75,28 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
           ) : null}
 
           {cod ? (
-            <Pressable
-              onPress={() => setCash((v) => !v)}
-              style={styles.cashRow}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: cash }}
-            >
-              <View style={[styles.checkbox, cash ? styles.checkboxOn : null]}>
-                {cash ? <Check size={ms(13)} color={COCKPIT.onBrand} strokeWidth={3} /> : null}
+            <View style={styles.cashBlock}>
+              <View style={styles.cashHead}>
+                <AppText style={styles.cashTitle}>
+                  {due > 0 ? `Collect ${headlineRupees(due)} from customer` : 'Collect payment from customer'}
+                </AppText>
+                <AppText style={styles.cashHint}>Cash and GPay/UPI are recorded separately.</AppText>
               </View>
-              <View style={styles.cashBody}>
-                <View style={styles.cashTitleRow}>
-                  <Banknote size={ms(14)} color={COCKPIT.warning} strokeWidth={2.2} />
-                  <AppText style={styles.cashTitle}>
-                    {due > 0 ? `Collected ${headlineRupees(due)} cash from customer` : 'Collected cash from customer'}
-                  </AppText>
-                </View>
-                <AppText style={styles.cashHint}>Cash is customer payment, not extra earnings.</AppText>
+              <View style={styles.modeRow}>
+                <ModeChoice
+                  icon={Banknote}
+                  label="Cash collected"
+                  selected={collected === 'CASH'}
+                  onPress={() => setCollected('CASH')}
+                />
+                <ModeChoice
+                  icon={QrCode}
+                  label="GPay / UPI QR"
+                  selected={collected === 'UPI_QR'}
+                  onPress={() => setCollected('UPI_QR')}
+                />
               </View>
-            </Pressable>
+            </View>
           ) : (
             <View style={styles.prepaid}>
               <ShieldCheck size={ms(15)} color={COCKPIT.success} strokeWidth={2.2} />
@@ -108,7 +113,7 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
           />
 
           <Pressable
-            onPress={() => onSubmit(otp, cash)}
+            onPress={() => onSubmit(otp, collected)}
             disabled={!ready}
             style={[styles.verify, !ready ? styles.verifyOff : null]}
             accessibilityRole="button"
@@ -118,6 +123,32 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
         </View>
       </View>
     </Modal>
+  );
+}
+
+type IconComponent = React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
+
+function ModeChoice({
+  icon: Icon,
+  label,
+  selected,
+  onPress,
+}: {
+  icon: IconComponent;
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      style={[styles.modeChoice, selected ? styles.modeChoiceOn : null]}
+    >
+      <Icon size={ms(16)} color={selected ? COCKPIT.onBrand : COCKPIT.inkMuted} strokeWidth={2.2} />
+      <AppText style={[styles.modeText, selected ? styles.modeTextOn : null]}>{label}</AppText>
+    </Pressable>
   );
 }
 
@@ -143,21 +174,31 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     ...NUMERAL,
   },
-  cashRow: {
-    flexDirection: 'row',
-    gap: hs(10),
+  cashBlock: {
     marginTop: vs(16),
     backgroundColor: COCKPIT.warningSoft,
     borderRadius: CT_RADIUS.md,
     padding: hs(12),
-    alignItems: 'flex-start',
   },
-  checkbox: { width: ms(22), height: ms(22), borderRadius: ms(6), borderWidth: 2, borderColor: COCKPIT.warning, alignItems: 'center', justifyContent: 'center', marginTop: ms(1) },
-  checkboxOn: { backgroundColor: COCKPIT.warning, borderColor: COCKPIT.warning },
-  cashBody: { flex: 1 },
-  cashTitleRow: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
-  cashTitle: { ...CT_TYPE.label, color: '#92400E', flex: 1 },
+  cashHead: { marginBottom: vs(10) },
+  cashTitle: { ...CT_TYPE.label, color: '#92400E' },
   cashHint: { ...CT_TYPE.micro, color: '#92400E', marginTop: vs(3) },
+  modeRow: { flexDirection: 'row', gap: hs(8) },
+  modeChoice: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: hs(6),
+    height: ms(42),
+    borderRadius: CT_RADIUS.md,
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+    backgroundColor: COCKPIT.card,
+  },
+  modeChoiceOn: { backgroundColor: COCKPIT.success, borderColor: COCKPIT.success },
+  modeText: { ...CT_TYPE.label, color: COCKPIT.inkMuted },
+  modeTextOn: { color: COCKPIT.onBrand },
   prepaid: { flexDirection: 'row', alignItems: 'center', gap: hs(7), marginTop: vs(16), backgroundColor: COCKPIT.successSoft, borderRadius: CT_RADIUS.md, padding: hs(12) },
   prepaidText: { ...CT_TYPE.label, color: COCKPIT.successStrong },
   error: { ...CT_TYPE.caption, color: COCKPIT.danger, marginTop: vs(10) },
