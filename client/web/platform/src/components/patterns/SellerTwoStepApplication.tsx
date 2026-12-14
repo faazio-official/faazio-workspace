@@ -1156,7 +1156,10 @@ export function SellerTwoStepApplication({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  disabled={busy === "decision" || isInquiry || detail.status === "ACTIVE"}
+                  // The whole Decision card is rendered only when the account is not ACTIVE
+                  // (`detail.status !== "ACTIVE"` above), so an ACTIVE row can never reach this
+                  // button and the guard is the enquiry alone.
+                  disabled={busy === "decision" || isInquiry}
                   onClick={() => void approve()}
                 >
                   {busy === "decision" ? "Activating…" : "Approve & activate"}
