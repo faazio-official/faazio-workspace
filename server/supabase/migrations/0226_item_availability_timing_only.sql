@@ -4,11 +4,11 @@
 -- sold 10:00–17:00 even while the shop trades 07:00–23:00). The database evaluator that feed queries
 -- call (0195) gates a slot on the store window first, so it had no way to express that.
 --
--- `is_item_available_ist` keeps its 3-argument signature and semantics (every 0195 caller keeps
--- working); a 4-argument overload adds the timing-only flag for the feeds that know it. Additive
--- only. Idempotent. Never auto-run on Render.
+-- `is_item_available_ist` keeps its signature and semantics (every 0195 caller keeps working); the
+-- timing-only evaluator is its own name so `cmd/dbcheck`'s one-function assertion stays true.
+-- Additive only. Idempotent. Never auto-run on Render.
 
-create or replace function public.is_item_available_ist(
+create or replace function public.is_item_available_ist_timed(
   store_open text,
   store_close text,
   slots jsonb,
