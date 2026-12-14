@@ -612,6 +612,26 @@ Self-pickup orders leave them null.
 prescription quote — `order_id` equals the Rx id and the partial unique index on `rx_id` makes the
 accept idempotent. Such rows are excluded from `GET /orders` (see §12.5).
 
+**Multi-seller splits, COD cash vs GPay/UPI, tips and coupon caps (0221–0227).**
+`checkout.order_splits` holds one row per `(order_id, store_id)` — `split_id` (PK), `seller_id`,
+`subtotal_paisa`, `product_tax_paisa`, `platform_fee_paisa`, `platform_gst_paisa`,
+`seller_payout_paisa`, a per-store 4-digit `pickup_otp`, `status` and timestamps, unique on
+`(order_id, store_id)`. `order_items`, `tax.tax_invoices` and `delivery.delivery_orders` each gained a
+nullable `split_id` FK, so every seller sees only their own sub-order and pickup code. Checkout writes
+one split per distinct cart store, resolving a missing split seller from `directory.stores.seller_id`.
+
+`checkout.orders` and `delivery.delivery_orders` gained `payment_mode`
+(`UPI` / `COD_CASH` / `COD_UPI`), `collected_mode` (`CASH` / `UPI_QR`, nullable) and
+`collected_amount_paisa`, so doorstep COD cash and COD GPay/UPI are separate collections; the rider's
+handover choice writes all three. `checkout.orders` also carries `coupon_code` and `tip_paisa`, and
+0227 adds `delivery_orders.tip_paisa` with a partial index on `(rider_id, completed_at desc) where
+tip_paisa > 0` — tips pass through 100% to the rider.
+
+`promo.coupons` gained `max_total_uses`, `per_user_limit`, `current_uses`, a nullable `store_id` (a
+seller-created store offer) and `created_by_role`; `promo.coupon_redemptions` records each redemption
+(`coupon_id`, `user_id`, `order_id`, `discount_paisa`, unique on `(coupon_id, order_id)`) and is what
+checkout counts against both caps atomically.
+
 **Unified lifecycle (0177):** `order_status` gains `ACCEPTED` (seller accepted → preparing) and
 `OUT_FOR_DELIVERY` (rider collected), appended to the enum; `accepted_at` records the seller's
 accept, so the 3-minute unaccepted-store and 5-minute no-rider escalations read a truthful stamp

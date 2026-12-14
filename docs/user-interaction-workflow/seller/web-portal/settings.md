@@ -2,9 +2,9 @@
 
 **App / route:** portal `/seller/settings` (`app/seller/settings/page.client.tsx`)
 **Status:** Shipped — profile, bank, notifications, appearance, **Security** (self-service sign-in
-email + password rotation) and the full sub-user invite lifecycle (one-time accept link → credential
-→ login → revoke). A sub-user (STAFF/VIEWER) sees only Appearance + Security; owner-only tabs are
-hidden and enforced server-side. See `accept-invite.md` for the invitee's side.
+email + password rotation), a **Signed-in devices** card and the full sub-user invite lifecycle
+(one-time accept link → credential → login → revoke). A sub-user (STAFF/VIEWER) sees only Appearance +
+Security; owner-only tabs are hidden and enforced server-side. See `accept-invite.md` for the invitee's side.
 **Trigger:** Seller opens `/seller/settings` from the console shell or the Explore menu
 (`app/seller/explore/page.client.tsx`).
 
@@ -149,3 +149,14 @@ Bank, COD and shop-detail edits are **requests**, not writes: each submit answer
 Admin approves it on `/admin/super/seller-change-requests`. One `PENDING` request per field group is
 allowed (`409 request_pending` on a second). End-to-end flow:
 [change-requests.md](./change-requests.md).
+
+## Signed-in devices
+
+The profile tab renders a **Signed-in devices** card (`DevicesCard` in the settings page). It reads
+`GET /sellers/{id}/devices` (the owner's own id; `CanActForSeller` authorises it) and prints the active
+session count plus one row per session: the coarse device label from the sign-in User-Agent
+(`Chrome · Windows`), the last-seen time and a **Sign out** button that calls
+`DELETE /sellers/{id}/devices/{sessionId}` and re-reads the list. The same routes exist under
+`/admin/sellers/{id}/devices` for a Super Admin. Sessions expire on their own (`expiresAt`) and are all
+revoked at once when the account's password changes or is reset.
+

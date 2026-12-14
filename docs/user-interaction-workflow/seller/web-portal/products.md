@@ -1,8 +1,21 @@
 # Seller products list
 
 **App / route:** portal `/seller/products` (`app/seller/products/page.client.tsx`)
-**Status:** Shipped
+**Status:** Shipped — including the Super Admin override lock and timing-only schedules
 **Trigger:** Seller opens Products from the console nav / hub.
+
+## Super Admin lock and timing-only schedules
+
+- A listing the Super Admin disabled (`catalog.products.admin_locked_disabled`) shows a
+  **Disabled by Super Admin** badge — with the admin's `admin_lock_reason` as its tooltip — in place of
+  the in-stock switch. The seller cannot re-enable it; only the Super Admin clears the flag
+  (`PATCH /admin/items/{type}/{id}/override`).
+- The listing's edit sheet keeps the selling-windows editor and adds **Timing-only availability**,
+  saved as `timingOnlyMode` on `PUT /seller/products/{id}`. When on, the item is orderable only inside
+  its own `availabilitySlots` and the store's opening hours are ignored
+  (`public.is_item_available_ist_timed`); when off, the item follows the store window and the slots
+  narrow it as before.
+
 
 ## Steps
 

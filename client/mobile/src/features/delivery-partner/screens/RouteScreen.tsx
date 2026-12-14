@@ -420,6 +420,12 @@ export function RouteScreen({ navigation }: Props) {
                 value={headlineRupees(payout)}
               />
               <DPStat size="label" style={styles.summaryStat} label="Stops" value={String(stops.length)} />
+              <DPStat
+                size="label"
+                style={styles.summaryStat}
+                label="Pickups"
+                value={String(stops.filter((s) => s.stopType === 'PICKUP').length)}
+              />
               <DPStat size="label" style={styles.summaryStat} label="Orders" value={String(acceptedCount)} />
               <DPStat size="label" style={styles.summaryStat} label="Distance" value={formatKm(distance)} />
             </DPStatStrip>

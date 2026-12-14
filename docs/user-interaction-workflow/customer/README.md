@@ -51,6 +51,7 @@ Domain indexes are the entry point for each area; every flow page is linked from
 | Profile | Profile details | `UserDetails` (`UserDetailsScreen.tsx`) | [profile/user-details.md](./profile/user-details.md) |
 | Profile | Saved addresses | `SavedAddresses` | [saved-addresses.md](./profile/saved-addresses.md) |
 | Profile | Rewards ledger | `FaazioRewards` | [rewards-ledger.md](./profile/rewards-ledger.md) |
+| Profile | Refer & Earn | `Referral` | [referral.md](./profile/referral.md) |
 | Profile | Rate vendor | `RateVendor` | [rate-vendor.md](./profile/rate-vendor.md) |
 | Profile | Language (English / Tamil) | `Language` (`features/profile/LanguageScreen.tsx`) | [profile/language.md](./profile/language.md) |
 | Notifications | In-app inbox + badge | `Notifications` (`features/notifications/NotificationsScreen.tsx`) | [profile/notifications.md](./profile/notifications.md) |

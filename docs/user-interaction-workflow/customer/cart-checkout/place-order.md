@@ -2,8 +2,17 @@
 
 **App / route:** customer · `Cart` (`CartView.tsx`), `PaymentCallback`
 (`features/cart/payment/PaymentCallbackScreen.tsx`), `PaymentStatusScreen`
-**Status:** Shipped (server-derived pickup points; COD/UPI placement)
+**Status:** Shipped (server-derived pickup points; COD/UPI placement; rider tip)
 **Trigger:** Tapping **Place Order** on the PAYMENT step.
+
+## Tip your delivery partner
+
+The PAYMENT step carries a **Tip your delivery partner** card (chips: no tip / ₹10 / ₹20 / ₹30) above
+the pay button — hidden for a PICKUP fulfilment, since no rider carries the order. The choice is held
+in `CartView` state as whole rupees and sent as `tip` on `placeOrder` only when above zero; the gateway
+stores it on `checkout.orders.tip_paisa`, copies it to `delivery.delivery_orders.tip_paisa` at job
+creation and pays it 100% to the rider (shown under **Customer Tips** in the rider's Pocket).
+
 
 ## Steps
 

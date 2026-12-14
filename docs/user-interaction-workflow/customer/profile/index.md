@@ -14,6 +14,7 @@
 | Profile details | [user-details.md](./user-details.md) |
 | Saved addresses | [saved-addresses.md](./saved-addresses.md) |
 | Rewards ledger | [rewards-ledger.md](./rewards-ledger.md) |
+| Refer & Earn | [referral.md](./referral.md) |
 | Rate vendor | [rate-vendor.md](./rate-vendor.md) |
 | Language (English / Tamil) | [language.md](./language.md) |
 | Notifications (in-app inbox + badge) | [notifications.md](./notifications.md) |
