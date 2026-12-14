@@ -31,9 +31,11 @@ from media.assets`
 // are never stored twice: when a row already carries the same hash the existing row is returned
 // untouched (the caller sees a key other than the one it minted and reuses that stored blob).
 //
-// A row that was already claimed (ACTIVE) belongs to the owner who claimed it, so it is not handed
-// back: a second uploader gets its own DRAFT row over the same stored object instead (no second R2
-// upload, and the claim path below stays "an image you uploaded" — never another shop's photo).
+// A row that was already claimed (ACTIVE) belongs to the owner who claimed it, so it is neither
+// handed back nor repointed: the uploader gets its own DRAFT row for the bytes it just sent, which
+// is what keeps `Claim` "an image you uploaded" and never another shop's photo. media_assets_r2_key_uniq
+// (0025) makes the object key the blob's identity too, so the copy keeps this request's own key and
+// drops the hash that already names the claimed row — it is deliberately not deduplicated.
 func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error) {
 	if r.pool == nil {
 		return contracts.MediaAsset{}, fmt.Errorf("media: database not configured")
@@ -55,11 +57,9 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 	if stored.Status != "ACTIVE" {
 		return stored, nil
 	}
-	return r.insert(ctx, contracts.MediaAsset{
-		ID: a.ID, OwnerType: a.OwnerType, OwnerID: a.OwnerID, Kind: a.Kind,
-		Bucket: stored.Bucket, Key: stored.Key, Mime: stored.Mime, Bytes: stored.Bytes,
-		Width: stored.Width, Height: stored.Height, CreatedBy: a.CreatedBy,
-	}, "")
+	fresh := a
+	fresh.Hash = ""
+	return r.insert(ctx, fresh, "")
 }
 
 // insert runs the row write. With `on conflict (hash) do nothing` it returns no row when those bytes are

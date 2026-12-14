@@ -68,8 +68,9 @@ func TestRepoClaimReclaimsOwnActivePhoto(t *testing.T) {
 // TestRepoCreateMintsDraftCopyForClaimedHash pins the upload half. media_assets_hash_uniq makes the
 // blob the identity, so identical bytes are stored once — but once that row is ACTIVE it belongs to
 // whoever claimed it, and returning it to a new uploader would both hand them an unclaimable asset
-// (the 500 above) and point a new shop at another merchant's photo. The new uploader gets its own
-// DRAFT row over the stored object instead: no second R2 upload, and a claim that works.
+// (the 500 above) and point a new shop at another merchant's photo. The uploader gets its own DRAFT
+// row instead — over its own object key, because media_assets_r2_key_uniq makes the key part of the
+// identity too — so the claim that follows is theirs and nobody else's.
 func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
@@ -81,9 +82,10 @@ func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 		t.Fatalf("claim first upload: %v", err)
 	}
 
+	secondKey := "media/claim/" + mintID() + ".avif"
 	second, err := repo.Create(ctx, contracts.MediaAsset{
 		ID: mintID(), Kind: "PUBLIC", Bucket: "faazio-public",
-		Key: "media/claim/" + mintID() + ".avif", Mime: "image/avif", Bytes: 64,
+		Key: secondKey, Mime: "image/avif", Bytes: 64,
 		Hash: hash, CreatedBy: "actor-create-b",
 	})
 	if err != nil {
@@ -98,10 +100,14 @@ func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 	if second.Status != "DRAFT" {
 		t.Fatalf("re-upload status = %q, want DRAFT", second.Status)
 	}
-	if second.Key != first.Key {
-		t.Fatalf("re-upload key = %q, want the stored blob %q", second.Key, first.Key)
+	if second.Key != secondKey {
+		t.Fatalf("re-upload key = %q, want its own %q", second.Key, secondKey)
 	}
 	if _, err := repo.Claim(ctx, pool, []string{second.ID}, "SHOP", "sel-create-owner-b"); err != nil {
 		t.Fatalf("claim of the re-uploaded copy: %v", err)
+	}
+	// The claimed original must still belong to its own owner.
+	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-create-owner-b"); !errors.Is(err, contracts.ErrPhotoNotClaimable) {
+		t.Fatalf("claim of another seller's photo = %v, want ErrPhotoNotClaimable", err)
 	}
 }

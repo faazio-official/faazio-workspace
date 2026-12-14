@@ -4127,9 +4127,11 @@ file the same application twice, or file it once and never find it again after i
   email-vs-phone mix-up.
 - **Shop photo claim.** `media.Claim` accepts a PUBLIC `image/avif` asset that is still a `DRAFT`,
   or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
-  application, or a second shop of one account. `POST /media/avif` reuses the stored `r2_key` for
-  identical bytes but mints a fresh `DRAFT` row when the existing row is already `ACTIVE`, so a
-  deduplicated blob never hands one merchant another's asset and never blocks a claim.
+  application, or a second shop of one account. `POST /media/avif` still reuses a stored `DRAFT` row
+  for identical bytes; when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row
+  over its own `r2_key` instead (`media_assets_r2_key_uniq` makes the key part of the identity too,
+  and the copy drops the hash that names the claimed row), so a shared blob never hands one merchant
+  another's asset and never blocks a claim.
 - **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
   persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
   the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the
