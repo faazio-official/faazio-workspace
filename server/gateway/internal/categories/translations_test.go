@@ -2,10 +2,10 @@ package categories
 
 import "testing"
 
-// A live category may not carry a blank language (0217's categories_active_translated), and no portal
-// form authors Kannada, Hindi or Malayalam yet, so the write path derives them from the English name.
+// A live category may not carry a blank language (0217's categories_active_translated), so a write
+// that arrives with no translated names derives all four from the English name.
 func TestCategoryTranslationsFillsFiveLanguages(t *testing.T) {
-	ta, kn, hi, ml := categoryTranslations("Fresh Tomatoes", "")
+	ta, kn, hi, ml := categoryTranslations("Fresh Tomatoes", "", "", "", "")
 	for _, tt := range []struct {
 		lang  string
 		value string
@@ -28,7 +28,7 @@ func TestCategoryTranslationsFillsFiveLanguages(t *testing.T) {
 // An authored Tamil name always wins: the admin's spelling is the translation, not a rendering of the
 // English name, and a later save must never replace it with the transliteration.
 func TestCategoryTranslationsKeepsAuthoredTamil(t *testing.T) {
-	ta, _, _, _ := categoryTranslations("Fresh Tomatoes", "புதிய தக்காளி")
+	ta, _, _, _ := categoryTranslations("Fresh Tomatoes", "புதிய தக்காளி", "", "", "")
 	if ta != "புதிய தக்காளி" {
 		t.Fatalf("ta = %q, want the authored name", ta)
 	}
@@ -36,7 +36,7 @@ func TestCategoryTranslationsKeepsAuthoredTamil(t *testing.T) {
 
 // A blank name has nothing to derive from; the columns stay blank rather than failing the write.
 func TestCategoryTranslationsBlankName(t *testing.T) {
-	ta, kn, hi, ml := categoryTranslations("", "")
+	ta, kn, hi, ml := categoryTranslations("", "", "", "", "")
 	if ta != "" || kn != "" || hi != "" || ml != "" {
 		t.Fatalf("blank name derived %q/%q/%q/%q, want empty", ta, kn, hi, ml)
 	}
