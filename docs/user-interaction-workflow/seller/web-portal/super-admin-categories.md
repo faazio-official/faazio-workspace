@@ -71,9 +71,11 @@ target.
    rewrites the parent's own fields or its other children. Sibling names are unique
    (case- and space-insensitive, `lower(btrim(name))`) under one `(app, parent_id)` — checked in
    the sheet before the round trip and enforced by the gateway on create **and** update
-   (`409 duplicate_name`). The four translated fields render through one shared grid
-   (`src/components/admin/TranslatedFields.tsx`) and validate with `localizedFieldError`
-   (`src/lib/translationFields.ts`) — each language's own letters, digits and light punctuation
+   (`409 duplicate_name`). The four translated fields render through
+   `src/components/sellers/AutoTransliterateFields.tsx` — the shared
+   `src/components/admin/TranslatedFields.tsx` grid plus auto-fill — and validate with
+   `localizedFieldError` (`src/lib/translationFields.ts`) — each language's own letters, digits and
+   light punctuation
    only, blank = untranslated — and a filled value is sent as `nameTa` / `nameKn` / `nameHi` /
    `nameMl`; a spelling in the wrong script blocks Save with a toast before any request is made. The
    **Tamil name is mandatory at both levels** (the sheet blocks a blank value with
@@ -154,7 +156,12 @@ target.
    fields in the facet sheet — **Group name (Tamil | Kannada | Hindi | Malayalam)** and the same four
    labels per option (`nameTa`/`nameKn`/`nameHi`/`nameMl`) — laid out as one language row per row, each
    checked in its own script (`src/lib/translationFields.ts`) so a Tamil spelling cannot land in the
-   Kannada field unnoticed. A blank language is spelled from the English name by the gateway
+   Kannada field unnoticed. Every translated box **fills itself from the English name by default**
+   (`AutoTransliterateFields` → `GET /transliterate?lang=all`, 250 ms debounce, local rule-table
+   fallback when the gateway is unreachable); a box the operator types in is marked dirty and keeps
+   their spelling, a box that loaded a saved translation is left untouched, and **Reset to auto**
+   hands it back to the live spelling. A blank language is otherwise spelled from the English name by
+   the gateway
    (`translit.TransliterateLang`), so a facet authored in English alone still ships all five
    languages; the seeded FOOD master is translated for all 12 groups / 164 options. A blank field is
    "not translated yet" and falls back to the English name, which stays the stable key the dish tags

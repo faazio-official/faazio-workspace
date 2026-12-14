@@ -44,7 +44,8 @@ import {
   type ImportedGroup,
 } from "@/lib/import/facetSheet";
 import { cn } from "@/lib/utils";
-import { namePatch, TranslatedFields } from "@/components/admin/TranslatedFields";
+import { namePatch } from "@/components/admin/TranslatedFields";
+import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import {
   LOCALIZED_LANGUAGES,
   localizedFieldError,
@@ -812,9 +813,10 @@ export function AttributeManagerSheet({
                   </span>
                 </div>
 
-                <TranslatedFields
+                <AutoTransliterateFields
                   baseId={`${group.key}-name`}
                   label="Group name"
+                  english={group.displayName}
                   value={group}
                   onChange={(language, text) => updateGroup(group.key, namePatch(language, text))}
                 />
@@ -1067,9 +1069,10 @@ export function AttributeManagerSheet({
                                 {optionUsed ?? "New option — not saved yet"}
                               </span>
 
-                              <TranslatedFields
+                              <AutoTransliterateFields
                                 baseId={`${option.key}-label`}
                                 label="Label"
+                                english={option.label}
                                 value={option}
                                 onChange={(language, text) =>
                                   updateOption(group.key, option.key, namePatch(language, text))

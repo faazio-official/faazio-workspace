@@ -6,6 +6,7 @@
 // Blank is valid: it means "not translated yet" and the gateway spells that language from the English
 // name on write. Each field is checked in its own script here (`@/lib/translationFields`), so a Tamil
 // spelling cannot land in the Kannada box unnoticed.
+import type { ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -46,6 +47,8 @@ export function namePatch(language: LocalizedLanguage, text: string): Partial<Tr
 /**
  * Renders one labelled input per translated language. `label` is the row's own field name ("Name",
  * "Group name", "Label"), so each input reads "Name (Kannada)" without repeating the layout.
+ * `action` is an optional control rendered beside one language's label — the auto-fill component puts
+ * its "Reset to auto" there, so both components share one input renderer.
  */
 export function TranslatedFields({
   baseId,
@@ -53,12 +56,14 @@ export function TranslatedFields({
   value,
   maxLength = 100,
   onChange,
+  action,
 }: {
   baseId: string;
   label: string;
   value: TranslatedNames;
   maxLength?: number;
   onChange: (language: LocalizedLanguage, text: string) => void;
+  action?: (language: LocalizedLanguage) => ReactNode;
 }) {
   const names = namesByLanguage(value);
   return (
@@ -68,9 +73,12 @@ export function TranslatedFields({
         const error = localizedFieldError(language, names[language], maxLength);
         return (
           <div key={language} className="space-y-1.5">
-            <Label htmlFor={id}>
-              {label} ({LANGUAGE_LABEL[language]})
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={id}>
+                {label} ({LANGUAGE_LABEL[language]})
+              </Label>
+              {action?.(language)}
+            </div>
             <Input
               id={id}
               lang={language}

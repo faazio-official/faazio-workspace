@@ -77,8 +77,9 @@ import type {
 } from "@/lib/api";
 import { useGSTRateCategories } from "@/lib/api/hooks";
 import { tamilFieldError } from "@/lib/tamil";
-import { LANGUAGE_PLACEHOLDER, localizedFieldError } from "@/lib/translationFields";
-import { namePatch, TranslatedFields } from "@/components/admin/TranslatedFields";
+import { type LocalizedLanguage } from "@/lib/translationFields";
+import { namePatch, type TranslatedNames } from "@/components/admin/TranslatedFields";
+import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import { cn } from "@/lib/utils";
 import { AttributeManagerSheet } from "./attribute-manager";
 
@@ -249,6 +250,29 @@ export function CategoriesPage() {
   const [formNameKn, setFormNameKn] = useState("");
   const [formNameHi, setFormNameHi] = useState("");
   const [formNameMl, setFormNameMl] = useState("");
+  // The four translated names in the one shape the auto-fill component reads, so the sheet fills
+  // Tamil/Kannada/Hindi/Malayalam from the English name by default while every box stays editable.
+  const formNames: TranslatedNames = {
+    nameTa: formNameTa,
+    nameKn: formNameKn,
+    nameHi: formNameHi,
+    nameMl: formNameMl,
+  };
+  const updateFormName = useCallback((language: LocalizedLanguage, text: string) => {
+    switch (language) {
+      case "ta":
+        setFormNameTa(text);
+        break;
+      case "kn":
+        setFormNameKn(text);
+        break;
+      case "hi":
+        setFormNameHi(text);
+        break;
+      default:
+        setFormNameMl(text);
+    }
+  }, []);
   const [formIconUrl, setFormIconUrl] = useState("");
   // Cropped square tile art for the sub-app category rail (0167). Empty = draw the icon instead.
   const [formRailImageUrl, setFormRailImageUrl] = useState("");
@@ -1632,66 +1656,14 @@ export function CategoriesPage() {
                     placeholder={isSubMode ? "e.g. Android phones" : "e.g. Electronics"}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-name-ta">Name (Tamil)</Label>
-                  <Input
-                    id="category-name-ta"
-                    lang="ta"
-                    value={formNameTa}
-                    onChange={(e) => setFormNameTa(e.target.value)}
-                    placeholder="தமிழில் மட்டும்"
-                  />
-                  {tamilFieldError(formNameTa, 120) ? (
-                    <p className="text-[11px] text-destructive">
-                      {tamilFieldError(formNameTa, 120)}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-name-kn">Name (Kannada)</Label>
-                  <Input
-                    id="category-name-kn"
-                    lang="kn"
-                    value={formNameKn}
-                    onChange={(e) => setFormNameKn(e.target.value)}
-                    placeholder={LANGUAGE_PLACEHOLDER.kn}
-                  />
-                  {localizedFieldError("kn", formNameKn, 120) ? (
-                    <p className="text-[11px] text-destructive">
-                      {localizedFieldError("kn", formNameKn, 120)}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-name-hi">Name (Hindi)</Label>
-                  <Input
-                    id="category-name-hi"
-                    lang="hi"
-                    value={formNameHi}
-                    onChange={(e) => setFormNameHi(e.target.value)}
-                    placeholder={LANGUAGE_PLACEHOLDER.hi}
-                  />
-                  {localizedFieldError("hi", formNameHi, 120) ? (
-                    <p className="text-[11px] text-destructive">
-                      {localizedFieldError("hi", formNameHi, 120)}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="category-name-ml">Name (Malayalam)</Label>
-                  <Input
-                    id="category-name-ml"
-                    lang="ml"
-                    value={formNameMl}
-                    onChange={(e) => setFormNameMl(e.target.value)}
-                    placeholder={LANGUAGE_PLACEHOLDER.ml}
-                  />
-                  {localizedFieldError("ml", formNameMl, 120) ? (
-                    <p className="text-[11px] text-destructive">
-                      {localizedFieldError("ml", formNameMl, 120)}
-                    </p>
-                  ) : null}
-                </div>
+                <AutoTransliterateFields
+                  baseId="category-name"
+                  label="Name"
+                  english={formName}
+                  maxLength={120}
+                  value={formNames}
+                  onChange={updateFormName}
+                />
                 {isSubMode ? null : (
                   <div className="space-y-1.5">
                     <Label htmlFor="category-icon">Icon URL</Label>
@@ -1899,9 +1871,10 @@ export function CategoriesPage() {
                             <Trash2 className="size-3.5" />
                           </Button>
                         </div>
-                        <TranslatedFields
+                        <AutoTransliterateFields
                           baseId={`${sub.key}-name`}
                           label="Name"
+                          english={sub.name}
                           value={sub}
                           maxLength={120}
                           onChange={(language, text) =>
