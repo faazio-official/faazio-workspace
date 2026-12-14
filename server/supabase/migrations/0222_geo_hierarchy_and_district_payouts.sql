@@ -21,7 +21,7 @@ alter table admins.portal_users
   check (role in (
     'SUPER_ADMIN', 'SUPER_SUB_ADMIN', 'SUPER_ZONAL_ADMIN', 'JILLA_ADMIN', 'ZONAL_ADMIN',
     'DISTRICT_ADMIN', 'DISTRICT_SUB_ADMIN',
-    'STATE_ADMIN', 'SELLER'
+    'SELLER'
   ));
 
 -- Jilla and zone scope live beside the existing district scope, so one grant layer reads them all.
@@ -34,8 +34,9 @@ create index if not exists portal_users_scope_jillas_idx
 create index if not exists portal_users_scope_zones_idx
   on admins.portal_users using gin (scope_zones);
 
--- Scope invariant per role: the 0179 clauses are kept verbatim and the two new levels added, so no
--- legacy row ever becomes invalid.
+-- Scope invariant per role: 0210's clauses are kept verbatim (a district admin still always names
+-- a district, so no state-wide login can come back) and the two new levels are added, so no legacy
+-- row ever becomes invalid.
 alter table admins.portal_users drop constraint if exists portal_users_scope_check;
 alter table admins.portal_users
   add constraint portal_users_scope_check check (
@@ -53,10 +54,9 @@ alter table admins.portal_users
       and cardinality(scope_zones) > 0) or
     (role = 'SELLER' and seller_id is not null and state_code is null and district_code is null) or
     (role = 'DISTRICT_ADMIN'
-      and seller_id is null and (district_code is not null or state_code is not null)) or
+      and seller_id is null and (district_code is not null or not active)) or
     (role = 'DISTRICT_SUB_ADMIN'
-      and seller_id is null and district_code is not null) or
-    (role = 'STATE_ADMIN' and seller_id is null and (district_code is not null or state_code is not null))
+      and seller_id is null and district_code is not null)
   );
 
 -- A zonal admin and a district sub admin both hang off a parent; the reverse is never true.
@@ -72,7 +72,7 @@ alter table admins.audit_logs drop constraint if exists audit_logs_actor_role_ch
 alter table admins.audit_logs
   add constraint audit_logs_actor_role_check
   check (actor_role in (
-    'SELLER', 'STATE_ADMIN', 'DISTRICT_ADMIN', 'DISTRICT_SUB_ADMIN',
+    'SELLER', 'DISTRICT_ADMIN', 'DISTRICT_SUB_ADMIN',
     'SUPER_ADMIN', 'SUPER_SUB_ADMIN', 'SUPER_ZONAL_ADMIN', 'JILLA_ADMIN', 'ZONAL_ADMIN'
   ));
 
@@ -104,40 +104,27 @@ create index if not exists stores_jilla_idx
   where jilla_code is not null;
 
 -- ---------------------------------------------------------------- backfill from the live ticks
--- A district whose active district admins have a vertical switched off today starts switched off, so
--- turning the flag into the district's own does not silently re-enable a vertical head office disabled.
+-- A district starts switched off where the rule already calls its vertical off — at least one active
+-- district admin holds it and none ticks it (0130's flags, exactly the expression
+-- districts.districtAvailableExpr reads) — so moving the switch onto the district never silently
+-- re-enables a vertical head office had disabled.
 update admins.district_master dm
    set pharma_enabled = false
  where dm.pharma_enabled
-   and exists (select 1 from admins.portal_users pu
-                where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                  and pu.district_code = dm.district_code)
-   and not exists (select 1 from admins.portal_users pu
-                    where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                      and pu.district_code = dm.district_code
-                      and coalesce((pu.vertical_access ->> 'pharma')::boolean, true));
+   and not coalesce((select bool_or(da.pharma_access) from admins.district_admins da
+                      where da.district_code = dm.district_code and da.active), true);
 
 update admins.district_master dm
    set mart_enabled = false
  where dm.mart_enabled
-   and exists (select 1 from admins.portal_users pu
-                where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                  and pu.district_code = dm.district_code)
-   and not exists (select 1 from admins.portal_users pu
-                    where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                      and pu.district_code = dm.district_code
-                      and coalesce((pu.vertical_access ->> 'mart')::boolean, true));
+   and not coalesce((select bool_or(da.mart_access) from admins.district_admins da
+                      where da.district_code = dm.district_code and da.active), true);
 
 update admins.district_master dm
    set food_enabled = false
  where dm.food_enabled
-   and exists (select 1 from admins.portal_users pu
-                where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                  and pu.district_code = dm.district_code)
-   and not exists (select 1 from admins.portal_users pu
-                    where pu.role = 'DISTRICT_ADMIN' and pu.deleted_at is null and pu.active
-                      and pu.district_code = dm.district_code
-                      and coalesce((pu.vertical_access ->> 'food')::boolean, true));
+   and not coalesce((select bool_or(da.food_access) from admins.district_admins da
+                      where da.district_code = dm.district_code and da.active), true);
 
 -- ================================================================ district payout accounts
 -- A district submits the bank/UPI account its settlements land in; Super Admin verifies it. Only the
