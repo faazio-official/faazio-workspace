@@ -707,7 +707,8 @@ export default function SellerLedgerPage() {
                         </TableRow>
                       ))}
                     </TableBody>
-                  </DataShell>
+                  </Table>
+                </DataShell>
               </SectionCard>
 
               <SellerDeletionCard sellerId={detail.sellerId} onChanged={() => void refreshAll()} />
