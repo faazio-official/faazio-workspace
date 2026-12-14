@@ -114,7 +114,7 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "home feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "home", sections, version, geo)
+	h.writeFeed(w, r, "home", locale, sections, version, geo)
 }
 
 // mart serves only the sections published under vertical "mart", so the Mart screen gets its own
@@ -130,7 +130,7 @@ func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "mart feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "mart", sections, version, geo)
+	h.writeFeed(w, r, "mart", locale, sections, version, geo)
 }
 
 // food serves only the Food rails (foodHero/foodSpecials/mostRatedVenues), so the Food screen gets
@@ -145,7 +145,7 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "food feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "food", sections, version, geo)
+	h.writeFeed(w, r, "food", locale, sections, version, geo)
 }
 
 // writeFeed emits the compiled feed with the layout version in its ETag (writeJSON) and answers
@@ -157,9 +157,20 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 // same product showed a caret in "View all" and none on the rail. A bare DB backfill (an owner or a
 // sibling SKU added without a publish) still leaves the version alone, so the bound TTL — not the
 // ETag — is what bounds that staleness.
-func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag string, sections []contracts.HomeSection, version int64, geo *GeoPoint) {
+func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag, locale string, sections []contracts.HomeSection, version int64, geo *GeoPoint) {
 	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
-	h.writeJSON(w, r, tag+districtTag(districtOf(r))+geoTag(geo), h.cdnSections(sections), version)
+	h.writeJSON(w, r, tag+districtTag(districtOf(r))+localeTag(locale)+geoTag(geo), h.cdnSections(sections), version)
+}
+
+// localeTag names the applied language in a feed's ETag. The body is resolved for one language, so
+// a validator minted for English must never answer a Kannada read with a 304 (and the reverse).
+// English is the source language and carries no segment, so every pre-0214 ETag keeps its shape.
+func localeTag(lang string) string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if lang == "" || lang == "en" {
+		return ""
+	}
+	return "-l:" + lang
 }
 
 // districtTag names the applied district in a feed's ETag. The body is district-scoped (every rail is
@@ -206,7 +217,7 @@ func (h *Handler) pharma(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "pharma feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "pharma", sections, version, nil)
+	h.writeFeed(w, r, "pharma", locale, sections, version, nil)
 }
 
 // campaigns serves the compiled anon editorial-campaign list (display-only projection).
@@ -217,7 +228,7 @@ func (h *Handler) campaigns(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "campaigns unavailable")
 		return
 	}
-	h.writeJSON(w, r, "home-campaigns", list, version)
+	h.writeJSON(w, r, "home-campaigns"+localeTag(locale), list, version)
 }
 
 // campaign serves one compiled editorial campaign by id (404 when unknown).
@@ -233,7 +244,7 @@ func (h *Handler) campaign(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "campaign not found")
 		return
 	}
-	h.writeJSON(w, r, "home-campaign", campaign, version)
+	h.writeJSON(w, r, "home-campaign"+localeTag(locale), campaign, version)
 }
 
 // previewResponse echoes the compile pass the app itself would run for the draft. compiledAt makes
@@ -272,7 +283,7 @@ func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
 		locale = "en"
 	}
 	district := adminDistrict(r, req.DistrictID)
-	sections, err := h.service.PreviewDraft(r.Context(), district, req.Sections)
+	sections, err := h.service.PreviewDraft(r.Context(), district, locale, req.Sections)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "preview unavailable")
 		return
@@ -367,6 +378,13 @@ func validSections(sections []contracts.SduiSection) bool {
 			len(s.SeeAllRoute) > maxRouteLen {
 			return false
 		}
+		// The five-language authoring maps (0214) carry the same budgets as the English fields, so
+		// a published layout can never grow one language past the width the phone draws.
+		if !validI18nValues(s.TitleI18n, maxTitleLen) ||
+			!validI18nValues(s.SubtitleI18n, maxSubtitleLen) ||
+			!validI18nValues(s.SeeAllLabelI18n, maxSeeAllLabelLen) {
+			return false
+		}
 		if s.Sort != "" && !contains(SortModes, s.Sort) {
 			return false
 		}
@@ -400,6 +418,9 @@ func validSections(sections []contracts.SduiSection) bool {
 			if c.ID == "" || len(c.ID) > maxSectionIDLen || len(c.Label) > maxTitleLen || len(c.Accent) > maxAccentLen {
 				return false
 			}
+			if !validI18nValues(c.LabelI18n, maxTitleLen) {
+				return false
+			}
 			if !validRefs(c.ProductIDs) {
 				return false
 			}
@@ -407,6 +428,9 @@ func validSections(sections []contracts.SduiSection) bool {
 		for _, b := range s.Banners {
 			if b.ID == "" || len(b.ID) > maxSectionIDLen || len(b.Title) > maxTitleLen ||
 				len(b.Subtitle) > maxSubtitleLen || len(b.Accent) > maxAccentLen || len(b.ImageURL) > maxImageURLLen {
+				return false
+			}
+			if !validI18nValues(b.TitleI18n, maxTitleLen) || !validI18nValues(b.SubtitleI18n, maxSubtitleLen) {
 				return false
 			}
 			if len(b.Route) > maxRouteLen || len(b.CouponCode) > maxCouponLen ||

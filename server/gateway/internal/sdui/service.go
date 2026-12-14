@@ -544,6 +544,10 @@ func (s *Service) compileWith(ctx context.Context, vertical, locale, district, c
 	if err != nil {
 		return nil, 0, err
 	}
+	// One published layout serves all five languages: the authored `*_i18n` maps are resolved into
+	// the plain copy the phone renders before the join and before the cache write, so the cached
+	// body (keyed per locale) is already in the requested language and a cached read needs no pass.
+	sections = localizedSections(sections, locale)
 	out, err := s.compileDraftWith(ctx, sections, district, vertical, geo)
 	if err != nil {
 		return nil, 0, err
@@ -1080,8 +1084,10 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 // PreviewDraft compiles an unsaved section draft against the live catalog and store readers. It is
 // read-only by construction: no layout document is written and the feed cache is never touched, so
 // the Studio can preview any arrangement — including a `fillMode: "auto"` rail — before publishing.
-func (s *Service) PreviewDraft(ctx context.Context, district string, sections []contracts.SduiSection) ([]contracts.HomeSection, error) {
-	return s.compileDraft(ctx, sections, district, "")
+// `locale` resolves the draft's `*_i18n` maps, so the Studio previews the same language it will
+// publish in rather than always English.
+func (s *Service) PreviewDraft(ctx context.Context, district, locale string, sections []contracts.SduiSection) ([]contracts.HomeSection, error) {
+	return s.compileDraft(ctx, localizedSections(sections, locale), district, "")
 }
 
 // restampAvailability re-evaluates every card's IST selling window at serve time. The compiled feed

@@ -21,9 +21,19 @@ export interface CachedLayout {
   cachedAt: number;
 }
 
-/** One entry per scope: a district change reads its own entry instead of another district's hero. */
-export function layoutStorageKey(vertical: string, screen: string, districtId?: string): string {
-  return `${PREFIX}${vertical}:${screen}:${districtId || 'PAN_INDIA'}`;
+/**
+ * One entry per scope and language: a district change reads its own entry instead of another
+ * district's hero, and a language switch reads its own copy instead of painting the previous
+ * language's header and hero from disk before the network answers. The server scopes its ETag the same
+ * way (`localeTag`), so a stored ETag only ever revalidates its own language.
+ */
+export function layoutStorageKey(
+  vertical: string,
+  screen: string,
+  districtId?: string,
+  language = 'en',
+): string {
+  return `${PREFIX}${vertical}:${screen}:${districtId || 'PAN_INDIA'}:${language || 'en'}`;
 }
 
 export async function readCachedLayout(key: string): Promise<CachedLayout | null> {

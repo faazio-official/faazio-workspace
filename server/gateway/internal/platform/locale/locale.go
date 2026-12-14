@@ -18,6 +18,11 @@ import (
 // English rather than left blank.
 const English = "en"
 
+// Tamil is the first translated language and the one the platform's own machinery (the
+// transliteration, the `name_ta`/`titleTa` columns) was built for first. It is a named constant so
+// a caller never writes the two-letter code beside a comment that has to keep it right.
+const Tamil = "ta"
+
 // Languages is the closed set the platform ships, in display order. A new language is added here, in
 // the DB CHECK constraints (migration 0214) and in client/mobile/src/lib/languages.ts.
 var Languages = []string{"en", "ta", "kn", "hi", "ml"}

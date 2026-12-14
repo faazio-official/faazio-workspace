@@ -10,8 +10,10 @@ const AppTextInput = React.forwardRef<TextInput, TextInputProps>(function AppTex
   ref,
 ) {
   const language = useLanguageStore((s) => s.language);
+  // The placeholder is chrome the app authors, so it follows the selected language; a field's value
+  // is the shopper's own input (or a server name) and is never translated.
   const translatedPlaceholder =
-    language === 'ta' && typeof placeholder === 'string'
+    language !== 'en' && typeof placeholder === 'string'
       ? translateUi(placeholder, language)
       : placeholder;
   const useTamil =

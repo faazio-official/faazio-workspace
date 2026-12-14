@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/platform/geo"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 )
 
 // Error is the JSON error envelope.
@@ -156,6 +157,27 @@ func DistrictParam(r *http.Request) string {
 		return ""
 	}
 	return code
+}
+
+// LocaleParam reads the caller's requested UI language from `?locale=`, falling back to the first
+// `Accept-Language` tag (the portal's browser sends one). Only the five shipped languages are
+// accepted and anything else answers English: the platform always has English copy, so a stale app
+// build or a hand-typed value can never blank a screen or land in a cache key nobody reads again.
+func LocaleParam(r *http.Request) string {
+	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("locale")))
+	if raw == "" {
+		raw = strings.ToLower(strings.TrimSpace(r.Header.Get("Accept-Language")))
+		if i := strings.IndexAny(raw, ",;"); i >= 0 {
+			raw = strings.TrimSpace(raw[:i])
+		}
+		if i := strings.IndexByte(raw, '-'); i >= 0 {
+			raw = raw[:i]
+		}
+	}
+	if !locale.IsLanguage(raw) {
+		return locale.English
+	}
+	return raw
 }
 
 // LimitParam reads a bounded `limit` query param. Falls back to def and never exceeds max

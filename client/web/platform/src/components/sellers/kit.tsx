@@ -12,6 +12,7 @@ import { useVisibleViewport } from "./useVisibleViewport";
 import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
 import type { TamilWord } from "@/lib/transliterateLive";
 import { sectorChip, sectorLabel } from "@/lib/sector";
+import { useSellerT } from "@/lib/i18n/seller";
 import type { Sector } from "@/data/types";
 
 export function Toggle({
@@ -236,13 +237,16 @@ export function PageHeader({
   back?: boolean | undefined;
 }) {
   const router = useRouter();
+  // The page title and its kicker are chrome: they follow the console's language, so every page
+  // that renders `SellerPageFrame`/`PageHeader` is translated without touching the page itself.
+  const t = useSellerT();
   return (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
       {back === false ? (
         <span className="w-7 shrink-0" aria-hidden />
       ) : (
         <button
-          aria-label="Back"
+          aria-label={t("Back")}
           onClick={onBack ?? (() => router.back())}
           className="-ml-1 shrink-0 rounded-full p-1 hover:bg-muted"
         >
@@ -252,10 +256,10 @@ export function PageHeader({
       <div className="min-w-0 flex-1">
         {sub && (
           <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            {sub}
+            {t(sub)}
           </p>
         )}
-        <h1 className="truncate text-base font-bold">{title}</h1>
+        <h1 className="truncate text-base font-bold">{t(title)}</h1>
       </div>
       {/* The actions sit on one line: they keep their natural width and the title truncates first,
           so a long shop/page name never pushes a button onto a second row. */}
@@ -273,6 +277,9 @@ export function PillTabs<T extends string>({
   value: T;
   onChange: (v: T) => void;
 }) {
+  // Tab chips are chrome: their labels follow the console's language, so a page's filter row is
+  // translated with the rest of it. The local `t` below is the tab, not the translate function.
+  const translate = useSellerT();
   return (
     <div className="no-scrollbar flex gap-2 overflow-x-auto">
       {tabs.map((t) => (
@@ -286,7 +293,7 @@ export function PillTabs<T extends string>({
               : "text-muted-foreground hover:bg-muted",
           )}
         >
-          {t.label}
+          {translate(t.label)}
           {t.count !== undefined && (
             <span
               className={cn(
@@ -312,6 +319,8 @@ export function UnderlineTabs<T extends string>({
   value: T;
   onChange: (v: T) => void;
 }) {
+  // Same contract as PillTabs: the underline tab labels are console chrome.
+  const translate = useSellerT();
   return (
     <div className="flex flex-wrap border-b border-border bg-card">
       {tabs.map((t) => (
@@ -325,7 +334,7 @@ export function UnderlineTabs<T extends string>({
               : "border-transparent text-muted-foreground",
           )}
         >
-          {t.label}
+          {translate(t.label)}
         </button>
       ))}
     </div>
@@ -469,7 +478,11 @@ export function PrimaryButton({
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {
-  return <h2 className="px-1 pb-2 pt-5 text-base font-bold">{children}</h2>;
+  // Every page's section headings are chrome the console authors, so they render in the seller's
+  // language like the tab labels: one primitive, so a new section is translated by its heading
+  // alone. A non-string child (a count, a link) passes through untouched.
+  const t = useSellerT();
+  return <h2 className="px-1 pb-2 pt-5 text-base font-bold">{typeof children === "string" ? t(children) : children}</h2>;
 }
 
 export function TextField({

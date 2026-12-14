@@ -86,13 +86,20 @@ without the rider losing their place. Auth/onboarding screens, the `AcceptReject
 ### Settings (`Settings`)
 
 1. Shows the account summary, app version (`lib/config.APP_VERSION`) and platform.
-2. The **Vibrate on new offer** preference is persisted locally via
+2. **Language** is the rider's own five-language picker (`RiderLanguagePicker`, reused by `Settings`
+   and reachable from `More`): English, தமிழ், ಕನ್ನಡ, हिन्दी and മലയാളം, the current one ticked.
+   Choosing a row writes `state/riderLanguageStore` (AsyncStorage `faazio:riderLanguage`) — never the
+   shopper's `faazio:selectedLanguage` — and saves `delivery.delivery_boys.preferred_language` on the
+   rider profile, so a rider who also shops keeps one language for the cockpit and another for the
+   storefront. The value is hydrated with auth in `DeliveryPartnerApp`, so the first cockpit frame is
+   already in the rider's language.
+3. The **Vibrate on new offer** preference is persisted locally via
    `useDeliverySettingsStore` (AsyncStorage `faazio.delivery.settings`) and honoured by `Feed`
    (haptic alert when a genuinely new offer arrives after mount). Beside it, **Sound on new offer**
    plays the bundled offer chime (`features/delivery-partner/offerAlert.ts`, `orderBeep.wav`); both
    default on and each toggle persists the pair.
-3. **System notification settings** opens Android settings (`Linking.openSettings`).
-4. Sign out clears the session and returns to `PhoneEntry`.
+4. **System notification settings** opens Android settings (`Linking.openSettings`).
+5. Sign out clears the session and returns to `PhoneEntry`.
 
 ### Support (`Support`)
 
@@ -105,6 +112,8 @@ without the rider losing their place. Auth/onboarding screens, the `AcceptReject
 - `useDeliveryPartnerStore` — rider projection.
 - `useDeliverySettingsStore` — `vibrateOnOffer` and `soundOnOffer` (AsyncStorage-persisted local
   preferences; each setter writes both).
+- `useRiderLanguageStore` — the rider's own language (`faazio:riderLanguage`, independent of the
+  shopper's choice); hydrated in `DeliveryPartnerApp` and written by `RiderLanguagePicker`.
 
 ## Success / error / empty
 

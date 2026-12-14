@@ -459,7 +459,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   /categories/{id}/attribute-groups` (the seller dish form and the Super Admin sheet share one
   definition); its options are ordered `coalesce(parent_filter_tab,''), display_order, label` so a tab
   never interleaves, and every group/option carries `usedDishCount` (a `count(*)` over
-  `directory.menu_item_attributes`, groups counting distinct dishes) so a delete is never blind. A dish
+  `directory.menu_item_attributes`, groups counting distinct dishes) so a delete is never blind.
+  Every group and option is stored in all four translated languages (`name_ta`/`name_kn`/`name_hi`/
+  `name_ml`, `0214`): the write takes each one as `nameTa`/`nameKn`/`nameHi`/`nameMl`, validates it
+  in its own script with `locale.IsValidLocalizedText` (a Tamil spelling posted as `nameKn` is
+  `400 invalid attribute`), and spells a blank one from the English name with
+  `translit.TransliterateLang`, so a facet authored in English alone still ships five languages and
+  `catalog.sync_entity_translations` fills the matching `translations` keys. A dish
   write (`POST`/`PUT /seller/menus`) accepts optional `attributeOptionIds`, persisted to
   `directory.menu_item_attributes` in the menu transaction; every option must belong to a group whose
   `subcategory_id` is the dish's own sub-category (`400 invalid_attribute`). Both the seller and public
@@ -468,6 +474,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   order — so the customer card and dish detail badge the dish without a taxonomy read. A category
   delete counts `directory.menus` beside `catalog.products` (`dishCount`, `400/409` details) and
   re-files both when `moveTo` is given.
+- **Category names in five languages (`0214`):** `POST /categories` and `PUT /categories/{id}` accept
+  `nameKn`/`nameHi`/`nameMl` beside the mandatory `nameTa` and store the four `name_<lang>` columns.
+  Each is validated in its own script (`400` on a wrong script), a blank one is spelled from `name`
+  with `translit.TransliterateLang`, and an omitted one keeps the spelling the row already carries
+  (`keepTranslation`) — so a live row is never left with a blank language (`0217`'s
+  `categories_active_translated`) and a hand-corrected spelling is never erased. The list and by-id
+  reads return all four, so the portal sheet prefills every language it edits.
 - **Food master data (`internal/categories`, `0145`):** `GET /admin/food-master` (SUPER_ADMIN,
   read-only) returns `{ atomicTaxonomy, storeConfig, sampleMenu }` from
   `taxonomy.food_atomic_taxonomy` (147 cuisine sub-categories), `taxonomy.store_config_options`

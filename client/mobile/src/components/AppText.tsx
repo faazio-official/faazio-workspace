@@ -31,9 +31,14 @@ const AppText = React.forwardRef<Text, AppTextProps>(function AppText(
   const toneStyle = tone ? { color: TEXT[tone] } : undefined;
   const weightStyle = weight ? { fontWeight: WEIGHT[weight] } : undefined;
   // Tamil selection switches every label to the Tamil face; children carrying Tamil code points
-  // (a translated product or category name) get it even while the app runs in English.
+  // (a translated product or category name) get it even while the app runs in English. Kannada,
+  // Hindi and Malayalam copy renders with the platform family — the OS ships those scripts, and the
+  // bundled face only covers Tamil.
   const useTamil = language === 'ta' || childrenContainTamil(children);
-  const renderedChildren = language === 'ta' ? translateNode(children) : children;
+  // Every translated language resolves its own chrome copy; English is the source and keeps the
+  // literal children untouched, so nothing is rewritten for the default selection.
+  const renderedChildren =
+    language === 'en' ? children : translateNode(children, language);
 
   return (
     <Text

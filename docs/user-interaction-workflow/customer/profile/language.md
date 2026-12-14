@@ -10,14 +10,17 @@
    server-driven `GET /account-nav` groups (the server catalog is not modified). Its subtitle shows
    the current choice — `English` or `தமிழ் (Tamil)`.
 2. **Tap.** The row navigates to the typed root-stack route `Language`.
-3. **Select.** `LanguageScreen` shows the two shipped languages as radio rows (from
-   `src/lib/languages.ts`, the single list shared with onboarding), the current one checked. Choosing
-   the other language writes the store and returns to Account.
+3. **Select.** `LanguageScreen` shows the five shipped languages — English (`en`), தமிழ் (`ta`),
+   ಕನ್ನಡ (`kn`), हिन्दी (`hi`) and മലയാളം (`ml`) — as radio rows (from `src/lib/languages.ts`, the
+   single list shared with onboarding and the rider app), the current one checked. Choosing another
+   language writes the store and returns to Account.
 4. **Persist.** `setLanguage(id)` updates `languageStore` and writes AsyncStorage key
-   `faazio:selectedLanguage`. No gateway call.
+   `faazio:selectedLanguage`. No gateway call — the choice is device-local and the app reads it on
+   every render.
 5. **Apply.** Every consumer reads the store, so the switch is immediate — no restart:
    - `AppText`/`AppTextInput` re-resolve the font family (`theme/fonts.ts`) — the bundled Hind Madurai
-     face for Tamil, the platform family for English — and `App.tsx` rebuilds the navigation chrome
+     face for Tamil, the platform family for English and for Kannada/Hindi/Malayalam — and `App.tsx`
+     rebuilds the navigation chrome
      fonts.
    - The localized copy helpers (`lib/localizedText.ts`) re-read it, so product/category names,
      Food dish and add-on copy, and store/venue names switch to the seller-authored Tamil text.

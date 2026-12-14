@@ -39,6 +39,7 @@ import { SquareImageCropModal } from "@/components/media/SquareImageCropModal";
 import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
 import { assertUploadableImage } from "@/lib/media/imageCompression";
 import { tamilFieldError } from "@/lib/tamil";
+import { useSellerLocale, type SellerLanguage } from "@/lib/i18n/seller";
 import {
   approveAddon,
   createAddon,
@@ -196,9 +197,32 @@ function detectAttributeOptions(name: string, groups: MenuAttributeGroup[]): str
 }
 
 /**
+ * One facet's name in the console's language: the row's translated name when it carries one, else the
+ * English name. A facet authored in English alone therefore reads English rather than blank.
+ */
+function facetName(
+  row: { nameTa?: string; nameKn?: string; nameHi?: string; nameMl?: string },
+  language: SellerLanguage,
+  english: string,
+): string {
+  const translated =
+    language === "ta"
+      ? row.nameTa
+      : language === "kn"
+        ? row.nameKn
+        : language === "hi"
+          ? row.nameHi
+          : language === "ml"
+            ? row.nameMl
+            : "";
+  return (translated ?? "").trim() || english;
+}
+
+/**
  * One facet group rendered as a visual picker: its filter tabs on top (Chicken, Paneer, Vegetables…),
  * then a searchable grid of option cards. A 90-chip wall becomes five tabs of ~18 cards, and every
- * card carries its Tamil label so the seller picks by what the customer reads.
+ * card reads in the console's language with the English name beneath it, so the seller picks by what
+ * their shopper reads while the English label stays the key the dish tags reference.
  */
 function AttributeGroupPicker({
   group,
@@ -211,9 +235,11 @@ function AttributeGroupPicker({
   suggested: Set<string>;
   onToggle: (group: MenuAttributeGroup, optionId: string) => void;
 }) {
+  const { language } = useSellerLocale();
   const [tab, setTab] = useState("ALL");
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
+  const groupName = facetName(group, language, group.displayName);
   // Only the tabs this group actually carries, with their option counts.
   const tabs = useMemo(() => {
     const counts = new Map<string, number>();
@@ -227,11 +253,14 @@ function AttributeGroupPicker({
   const options = group.options.filter((option) => {
     if (activeTab !== "ALL" && (option.parentFilterTab ?? "").trim() !== activeTab) return false;
     if (!needle) return true;
-    return (
-      option.label.toLowerCase().includes(needle) ||
-      (option.nameTa ?? "").toLowerCase().includes(needle) ||
-      (option.keywords ?? []).some((keyword) => keyword.toLowerCase().includes(needle))
-    );
+    return [
+      option.label,
+      option.nameTa ?? "",
+      option.nameKn ?? "",
+      option.nameHi ?? "",
+      option.nameMl ?? "",
+    ].some((value) => value.toLowerCase().includes(needle)) ||
+      (option.keywords ?? []).some((keyword) => keyword.toLowerCase().includes(needle));
   });
   const chosen = group.options.filter((option) => selected.includes(option.id)).length;
   const pills = [{ key: "ALL", count: group.options.length }];
@@ -240,10 +269,10 @@ function AttributeGroupPicker({
     <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[12px] font-semibold">
-          {group.displayName}
-          {group.nameTa ? (
-            <span className="ml-1 font-normal text-muted-foreground">· {group.nameTa}</span>
-          ) : null}
+          <span lang={language}>{groupName}</span>
+          {groupName === group.displayName ? null : (
+            <span className="ml-1 font-normal text-muted-foreground">· {group.displayName}</span>
+          )}
         </p>
         <span className="shrink-0 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
           {group.inputType === "single_select" ? "Pick one" : "Any"}
@@ -296,6 +325,7 @@ function AttributeGroupPicker({
           {options.map((option) => {
             const on = selected.includes(option.id);
             const auto = suggested.has(option.id);
+            const name = facetName(option, language, option.label);
             return (
               <button
                 key={option.id}
@@ -329,16 +359,13 @@ function AttributeGroupPicker({
                 ) : null}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] font-medium leading-tight">
-                    {option.label}
+                    <span lang={language}>{name}</span>
                   </span>
-                  {option.nameTa ? (
-                    <span
-                      lang="ta"
-                      className="block truncate text-[10px] text-muted-foreground"
-                    >
-                      {option.nameTa}
+                  {name === option.label ? null : (
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {option.label}
                     </span>
-                  ) : null}
+                  )}
                 </span>
                 {auto && on ? (
                   <span className="shrink-0 text-[8px] font-bold text-muted-foreground">auto</span>
