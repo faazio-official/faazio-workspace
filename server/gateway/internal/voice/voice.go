@@ -50,6 +50,8 @@ func load() {
 			return
 		}
 		entries = d.Words
+		applyCuratedKannada(entries)
+		seedKannada(entries)
 		romanIndex = make(map[string]string, len(entries)*4)
 		nativeIndex = make(map[string]string, len(entries)*4)
 		// Sorted so a collision between two canonicals resolves the same way on
@@ -143,7 +145,7 @@ func Enrich(name string) string {
 			continue
 		}
 		e := entries[canonical]
-		for _, list := range [][]string{e.Roman, e.TA, e.ML, e.TE, e.HI} {
+		for _, list := range [][]string{e.Roman, e.TA, e.KN, e.ML, e.TE, e.HI} {
 			for _, alias := range list {
 				add(alias)
 			}
@@ -263,11 +265,22 @@ func normLatin(s string) string {
 	return string(out)
 }
 
-// stripNativeSuffix removes trailing vowel signs so a spoken word that the STT
-// engine cut short still matches its dictionary form (தோச vs தோசை).
+// stripNativeSuffix removes trailing vowel signs so a spoken word that the STT engine cut short still
+// matches its dictionary form (தோச vs தோசை, ದೋಸ vs ದೋಸೆ).
 func stripNativeSuffix(s string) string {
-	s = strings.TrimRight(s, "ைியுூுவ்ா")
-	return s
+	return strings.TrimRightFunc(s, isNativeVowelSign)
+}
+
+// isNativeVowelSign reports whether r is a vowel sign or virama in one of the four translated
+// scripts — the mark a truncated transcript drops from the end of a word.
+func isNativeVowelSign(r rune) bool {
+	switch r {
+	case 'ா', 'ி', 'ீ', 'ு', 'ூ', 'ெ', 'ே', 'ை', 'ொ', 'ோ', 'ௌ', '்':
+		return true // Tamil
+	}
+	return r >= '\u0CBE' && r <= '\u0CCC' || // Kannada
+		r >= '\u0D3E' && r <= '\u0D4C' || // Malayalam
+		r >= '\u093E' && r <= '\u094C' // Devanagari
 }
 
 func truncateRunes(s string, maxBytes int) string {

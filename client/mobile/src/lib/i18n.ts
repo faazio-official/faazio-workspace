@@ -1,15 +1,15 @@
 /**
  * Static UI copy translation for the customer, delivery-partner and seller apps.
  *
- * The app ships English and Tamil. Server-authored catalogue copy (seller product/dish names,
- * store names and their descriptions) is translated by the sellers themselves and is handled by
- * `lib/localizedText`; this module only covers the app's own hardcoded chrome — titles, labels,
- * buttons, empty states, hints and dialog copy. English remains the source language: every key is
- * the English string exactly as authored, so screens stay readable and a missing entry falls back
- * to English instead of leaving a blank label.
+ * The app ships five languages: English (the source), Tamil, Kannada, Hindi and Malayalam. Server-
+ * authored catalogue copy (seller product/dish names, store names and their descriptions) is
+ * translated by the sellers themselves and is handled by `lib/localizedText`; this module only covers
+ * the app's own hardcoded chrome — titles, labels, buttons, empty states, hints and dialog copy.
+ * English remains the source language: every key is the English string exactly as authored, so
+ * screens stay readable and a missing entry falls back to English instead of leaving a blank label.
  *
- * `AppText` / `AppTextInput` translate literal children and placeholders automatically when the
- * selected language is Tamil, so a screen does not need a hook just to render translated chrome.
+ * `AppText` / `AppTextInput` translate literal children and placeholders automatically when a
+ * translated language is selected, so a screen does not need a hook just to render translated chrome.
  * `useT` is available for imperative copy (alerts, a11y labels) outside those components.
  */
 import { isValidElement } from 'react';
@@ -17,8 +17,12 @@ import type { ReactNode } from 'react';
 import { Alert } from 'react-native';
 import type { AlertButton, AlertOptions } from 'react-native';
 import { useLanguageStore } from '@/state/languageStore';
+import { HINDI_UI, KANNADA_UI, MALAYALAM_UI } from '@/lib/i18n.indic';
 
 export const TAMIL_LANGUAGE = 'ta';
+
+/** English, the source language: `translateUi` is a no-op for it. */
+export const ENGLISH_LANGUAGE = 'en';
 
 /**
  * English → Tamil. Keys are trimmed and case-sensitive. Do not add seller/store/product copy —
@@ -1707,12 +1711,35 @@ export const TAMIL_UI: Record<string, string> = {
   'You\'re signed in, but we couldn\'t load your rider profile. Check your connection and tap Retry.': 'நீங்கள் உள்நுழைந்துள்ளீர்கள், ஆனால் உங்கள் ரைடர் சுயவிவரத்தை ஏற்ற முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சி என்பதைத் தட்டுங்கள்.',
 };
 
-/** Translate a single UI string when Tamil is selected; unknown strings pass through as English. */
+/**
+ * Every shipped language's dictionary, keyed by the language id the language store holds. English is
+ * absent on purpose: it is the source, so it needs no lookup and no translation.
+ */
+const UI_BY_LANGUAGE: Record<string, Record<string, string>> = {
+  ta: TAMIL_UI,
+  kn: KANNADA_UI,
+  hi: HINDI_UI,
+  ml: MALAYALAM_UI,
+};
+
+/** "Search in <place>" reads as a sentence in each language, so it is a template, not a lookup. */
+const SEARCH_IN_TEMPLATES: Record<string, (place: string) => string> = {
+  ta: (place) => `${place} இல் தேடு`,
+  kn: (place) => `${place} ನಲ್ಲಿ ಹುಡುಕಿ`,
+  hi: (place) => `${place} में खोजें`,
+  ml: (place) => `${place} എന്നതിൽ തിരയുക`,
+};
+
+/**
+ * Translate a single UI string into the selected language; English is returned unchanged, and so is
+ * a string the chosen dictionary does not carry (the documented fallback).
+ */
 export function translateUi(text: string, language: string = TAMIL_LANGUAGE): string {
-  if (language !== TAMIL_LANGUAGE) return text;
+  const dictionary = UI_BY_LANGUAGE[language];
+  if (!dictionary) return text;
   const trimmed = text.trim();
   if (!trimmed) return text;
-  const translated = TAMIL_UI[trimmed];
+  const translated = dictionary[trimmed];
   if (translated) {
     const leading = text.slice(0, text.indexOf(trimmed));
     const trailing = text.slice(text.indexOf(trimmed) + trimmed.length);
@@ -1722,7 +1749,9 @@ export function translateUi(text: string, language: string = TAMIL_LANGUAGE): st
   if (searchIn) {
     const leading = text.slice(0, text.indexOf(trimmed));
     const trailing = text.slice(text.indexOf(trimmed) + trimmed.length);
-    return `${leading}${searchIn[1]} இல் தேடு${trailing}`;
+    const template = SEARCH_IN_TEMPLATES[language];
+    if (!template) return text;
+    return `${leading}${template(searchIn[1])}${trailing}`;
   }
   return text;
 }
@@ -1731,12 +1760,17 @@ export function translateUi(text: string, language: string = TAMIL_LANGUAGE): st
  * Recursively translates string children (and arrays of strings) while leaving elements, numbers
  * and server-driven values untouched. Used by `AppText` so screens need no per-label wiring.
  */
-export function translateNode(node: ReactNode): ReactNode {
-  if (typeof node === 'string') return translateUi(node);
+/**
+ * Recursively translates string children (and arrays of strings) while leaving elements, numbers
+ * and server-driven values untouched. Used by `AppText` so screens need no per-label wiring. The
+ * language defaults to Tamil so an existing caller keeps its behaviour; English is a no-op.
+ */
+export function translateNode(node: ReactNode, language: string = TAMIL_LANGUAGE): ReactNode {
+  if (typeof node === 'string') return translateUi(node, language);
   if (Array.isArray(node)) {
     let changed = false;
     const next = node.map((child) => {
-      const translated = translateNode(child);
+      const translated = translateNode(child, language);
       if (translated !== child) changed = true;
       return translated;
     });

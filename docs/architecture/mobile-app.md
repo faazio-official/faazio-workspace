@@ -1688,13 +1688,16 @@ Shared, token-based primitives introduced by the UI-craft pass, all under `src/t
 - `scripts/check-ui.mjs` (`npm run check:ui`) — a ratchet baseline (`.ui-baseline.json`) that
   fails when hardcoded hex literals, sub-11pt type, 700–900 weights or emoji counts regress.
 
-### Localization — English + Tamil
+### Localization — English + Tamil + Kannada + Hindi + Malayalam
 
-The app ships exactly two languages, `en` (default) and `ta`, listed once in `src/lib/languages.ts`.
-`LanguageSelectionScreen` is the first-run picker (no search or "suggested" section) and
-`AccountView` → **Preferences → Language** (`features/profile/LanguageScreen.tsx`, route `Language`)
-is the change-anytime picker; both write the same store. `useLanguageStore` (`src/state/languageStore.ts`,
-AsyncStorage `faazio:selectedLanguage`) is the single source, and four layers read it:
+The app ships five languages, `en` (default), `ta`, `kn`, `hi` and `ml`, listed once in
+`src/lib/languages.ts` (`LANGUAGES`, `LANGUAGE_IDS`, `isShippedLanguage`). That list mirrors the DB
+CHECK in migration `0214`, the gateway's `platform/locale` package and `lib/localizedText`, so a new
+language is added in all four at once. `LanguageSelectionScreen` is the first-run picker (no search or
+"suggested" section) and `AccountView` → **Preferences → Language**
+(`features/profile/LanguageScreen.tsx`, route `Language`) is the change-anytime picker; both write the
+same store. `useLanguageStore` (`src/state/languageStore.ts`, AsyncStorage
+`faazio:selectedLanguage`) is the single source, and five layers read it:
 
 - **Fonts (`src/theme/fonts.ts`, `src/theme/tamilFont.ts`).** The Tamil face is **bundled**, not a
   platform font: Hind Madurai (SIL OFL 1.1, Indian Type Foundry — Tamil + Latin + digits) in four
@@ -1703,33 +1706,49 @@ AsyncStorage `faazio:selectedLanguage`) is the single source, and four layers re
   `assets/fonts/OFL-HindMadurai.txt`; `tamilFontFamilyForWeight` maps a text style's weight to
   `HindMadurai-Regular|Medium|SemiBold|Bold`. `AppText`/`AppTextInput` resolve the family per node —
   the Tamil face applies when `language === 'ta'` or the text itself contains Tamil code points
-  (`containsTamil`), so untranslated English labels still render inside a Tamil session.
+  (`containsTamil`), so untranslated English labels still render inside a Tamil session. Kannada,
+  Hindi and Malayalam copy uses the platform family: the OS ships those scripts (Noto on Android, the
+  system Indic faces on iOS), and the bundled face covers Tamil only — naming it for another script
+  would draw tofu.
   **Never combine the bundled family with `fontWeight`**: Android would synthesise a second face, so
   `resolveTextStyle` forces `fontWeight: undefined` whenever the Tamil family is used. There is no
   async font gate (`useAppFonts` returns `[true, null]`) — the native shell links the faces.
   `App.tsx` builds the navigation chrome fonts per language via `createNavigationFonts`.
-- **Content (`src/lib/localizedText.ts`).** `localizedName`/`localizedDesc` prefer the
-  server-authored `nameTa`/`descTa` (categories: `descriptionTa`) when the language is `ta` **and** a
-  translation exists; an empty translation always falls back to the English canonical value. The same
-  contract covers the directory surfaces via `localizedDishName`, `localizedDishDesc`,
-  `localizedAddonName` and `localizedAddonGroup`. Wired in `ProductCardBase`, `SearchProductRowCard`,
-  `ProductRowCard`, `CommonProductDetailView`, the category rail (`categoryToRailItem` →
-  `usePagedRail`), `CategoryDrillInPanel` titles, the Mart / Pharma / Home rails and cards,
-  `MenuItemRow`, `SearchDishCard`, `AddonPickerSheet`, `StoreCardBase`, `LocalVendorCard`,
-  `LocalMedicalCard`, `PharmaVendorCard`, `RestaurantCard`/`NearbyRestaurantRow`,
-  `RestaurantProfileScreen`, `RestaurantMenuScreen`, `RestaurantOffersScreen`, `StoreProductSection`,
-  `VendorDetailScreen` and `MedicalShopDetailsScreen`. Cart lines keep the canonical English name
+- **Content (`src/lib/localizedText.ts`).** `localizedName`/`localizedDesc` prefer
+  `translations[language].name`/`.desc` (the `0214` map, or the bare string an older row carries),
+  then the legacy `nameTa`/`descTa` column for Tamil, then the English canonical value. A blank
+  translation is "not translated yet", so it can never leave a blank label. The same contract covers
+  the directory surfaces via `localizedDishName`, `localizedDishDesc`, `localizedAddonName` and
+  `localizedAddonGroup`. Wired in `ProductCardBase`, `SearchProductRowCard`, `ProductRowCard`,
+  `CommonProductDetailView`, the category rail (`categoryToRailItem` → `usePagedRail`),
+  `CategoryDrillInPanel` titles, the Mart / Pharma / Home rails and cards, `MenuItemRow`,
+  `SearchDishCard`, `AddonPickerSheet`, `StoreCardBase`, `LocalVendorCard`, `LocalMedicalCard`,
+  `PharmaVendorCard`, `RestaurantCard`/`NearbyRestaurantRow`, `RestaurantProfileScreen`,
+  `RestaurantMenuScreen`, `RestaurantOffersScreen`, `StoreProductSection`, `VendorDetailScreen` and
+  `MedicalShopDetailsScreen`. Cart lines keep the canonical English name
   (`addToCart(id, product.name, …)`) so order identity never depends on the UI language.
-- **Search.** Tamil is searchable end to end. The type-ahead engine
-  (`src/features/search/suggestions.ts`) also matches `nameTa` and renders the Tamil name when the
-  app is in Tamil; each config's `searchableText` (`home`/`mart`/`pharma`/`food`) includes
-  `nameTa`/`descTa`; the in-menu and offers filters match `dishNameTa`/`descriptionTa`; and the
-  server-side FTS reads `search_vec`, which now indexes `name_ta` at weight A (`0108`).
-- **UI copy (`src/lib/i18n.ts`).** The app's own hardcoded chrome — screen titles, tab labels,
-  buttons, form labels/placeholders, empty and error states, and dialog copy — is translated by a
-  single English→Tamil dictionary. English stays the source language (each key is the English
-  string as authored), so a missing entry falls back to English rather than a blank label.
-  `AppText` translates literal string children when `language === 'ta'` (numbers, elements and
+- **Search.** All five languages are searchable end to end. The server FTS `search_vec` indexes
+  `name`, `name_ta`, `name_kn`, `name_hi`, `name_ml` and the `translations` map at weight A
+  (`0214`), the voice/typed trigram index covers the same blob plus `phonetic_aliases`, and the dish
+  search (`directory.menus`) matches with pg_trgm `word_similarity` across the same five languages and
+  the add-ons a dish offers. The type-ahead engine (`src/features/search/suggestions.ts`) also matches
+  the localized name each config's `searchableText` exposes. Voice search asks for the recognizer locale
+  of the selected language (`speechLocaleForLanguage`, `kn-IN`/`hi-IN`/`ml-IN`/`ta-IN`, falling back
+  to `en-IN` when the device ships no offline pack), and `GatewayClient.voiceSearch` sends both the
+  district header and `locale`, so a spoken phrase returns the same district-scoped rows the typed
+  search would.
+- **SDUI.** `GatewayClient.feedQuery` and `getSduiLayout` send `locale` for every feed and layout
+  read, and the device cache key (`layoutStorageKey`) carries the language beside the district: the
+  gateway compiles and ETags one document per language (`localeTag`), so a switch refetches instead of
+  replaying the previous language's header and hero from disk.
+- **UI copy (`src/lib/i18n.ts`, `src/lib/i18n.indic.ts`).** The app's own hardcoded chrome — screen
+  titles, tab labels, buttons, form labels/placeholders, empty and error states, and dialog copy — is
+  translated by one English-keyed dictionary per translated language (`TAMIL_UI`, `KANNADA_UI`,
+  `HINDI_UI`, `MALAYALAM_UI`, looked up through `UI_BY_LANGUAGE`). English stays the source language
+  (each key is the English string as authored), so a missing entry falls back to English rather than a
+  blank label, and the three later dictionaries cover the surfaces a shopper meets first — navigation,
+  cart and checkout, search, onboarding and sign-in, order/account states and the delivery cockpit.
+  `AppText` translates literal string children in the selected language (numbers, elements and
   server-driven values pass through untouched), `AppTextInput` translates `placeholder`, and
   `installLocalizedAlert()` (installed by all three app roots) translates `Alert.alert` titles,
   messages and button labels at open time. Seller-authored product/dish/store copy is **not** in

@@ -465,6 +465,14 @@ type SduiSection struct {
 	// TitleTa is the Tamil section headline. The app prefers it when the shopper's locale is `ta`
 	// and `Title` otherwise.
 	TitleTa string `json:"titleTa,omitempty"`
+	// TitleI18n / SubtitleI18n / SeeAllLabelI18n are the five-language maps the Studio authors
+	// (0214): {"en": …, "ta": …, "kn": …, "hi": …, "ml": …}. The compile pass resolves them into
+	// Title / Subtitle / SeeAllLabel for the requested `?locale=`, falling back to English when a
+	// language is blank — one published layout serves all five languages and the phone never has to
+	// pick. A payload authored before these maps existed keeps its plain fields.
+	TitleI18n       map[string]string `json:"titleI18n,omitempty"`
+	SubtitleI18n    map[string]string `json:"subtitleI18n,omitempty"`
+	SeeAllLabelI18n map[string]string `json:"seeAllLabelI18n,omitempty"`
 	// SeeAllLabel / SeeAllRoute are the section's trailing CTA ("See all" → a deep link). Empty
 	// means the section renders no CTA.
 	SeeAllLabel string `json:"seeAllLabel,omitempty"`
@@ -532,6 +540,9 @@ type SduiChip struct {
 	Label      string   `json:"label"`
 	Accent     string   `json:"accent"`
 	ProductIDs []string `json:"productIds"`
+	// LabelI18n is the five-language map of the chip label (0214), resolved per `?locale=` at
+	// compile time exactly like a section title.
+	LabelI18n map[string]string `json:"labelI18n,omitempty"`
 }
 
 // SduiBanner is one editorial hero banner (image + copy) carried by a section. It is the only
@@ -552,6 +563,10 @@ type SduiBanner struct {
 	// omitted from the compiled feed.
 	ActiveFrom string `json:"activeFrom,omitempty"`
 	ActiveTo   string `json:"activeTo,omitempty"`
+	// TitleI18n / SubtitleI18n are the five-language maps of the slide's headline and sub-line
+	// (0214), resolved per `?locale=` at compile time. A blank language falls back to English.
+	TitleI18n    map[string]string `json:"titleI18n,omitempty"`
+	SubtitleI18n map[string]string `json:"subtitleI18n,omitempty"`
 }
 
 // MediaAsset is a media.assets registry row: the single SQL identity for an image whose bytes live in

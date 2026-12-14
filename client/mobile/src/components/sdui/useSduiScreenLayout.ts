@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { gateway } from '@/services/api/GatewayClient';
+import { useLanguageStore } from '@/state/languageStore';
 import { parseScreenLayout, type SduiScreenLayout } from '@/services/api/sduiLayout';
 import {
   layoutStorageKey,
@@ -44,6 +45,10 @@ export function useSduiScreenLayout(
   districtId?: string,
 ): State {
   const focused = useIsFocused();
+  // The server compiles one layout per language, and scopes its ETag the same way, so the store's
+  // language is part of every read and of the disk key: a switch refetches instead of replaying the
+  // previous language's header and hero.
+  const language = useLanguageStore((s) => s.language);
   const [layout, setLayout] = useState<SduiScreenLayout | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(vertical !== null);
@@ -90,7 +95,7 @@ export function useSduiScreenLayout(
         // Overlap the poster download with the render, and keep the validated copy for the next
         // cold start (both best-effort; neither can fail the read).
         prefetchLayoutImages(parsed);
-        void writeCachedLayout(layoutStorageKey(vertical, screen, districtId), parsed, etag.current);
+        void writeCachedLayout(layoutStorageKey(vertical, screen, districtId, language), parsed, etag.current);
       } catch (err) {
         if (mounted.current) setError(err instanceof Error ? err.message : 'layout_unavailable');
       } finally {
@@ -98,14 +103,14 @@ export function useSduiScreenLayout(
         if (mounted.current) setLoading(false);
       }
     },
-    [vertical, screen, districtId],
+    [vertical, screen, districtId, language],
   );
 
   // Cold start: paint the last validated layout from disk immediately, then revalidate in the
   // background. The stored ETag makes that revalidation a bodyless 304 when nothing was published.
   useEffect(() => {
     if (vertical === null) return;
-    const key = layoutStorageKey(vertical, screen, districtId);
+    const key = layoutStorageKey(vertical, screen, districtId, language);
     let cancelled = false;
     void readCachedLayout(key).then((cached) => {
       if (cancelled || !cached) return;
@@ -117,7 +122,7 @@ export function useSduiScreenLayout(
     return () => {
       cancelled = true;
     };
-  }, [vertical, screen, districtId]);
+  }, [vertical, screen, districtId, language]);
 
   useEffect(() => {
     if (vertical === null) {

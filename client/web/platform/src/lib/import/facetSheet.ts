@@ -7,6 +7,13 @@
 //
 // Nothing here writes: the caller merges the result into the sheet state and saves it through the one
 // replace-all PUT, so a bad import is a preview the operator discards rather than a silent write.
+//
+// The four translated names (`name_ta` / `name_kn` / `name_hi` / `name_ml`) are optional columns: a
+// workbook that carries only the English label imports too, and every language it leaves out is spelled
+// from that label by the same rule tables the forms use — the gateway re-checks and re-fills on write.
+
+import { hasLatinLetters, transliterateTa } from "@/lib/transliterateTa";
+import { transliterateIndic } from "@/lib/transliterateIndic";
 
 /** One workbook sheet as a grid of cell strings (its first non-empty row may be a header). */
 export interface SheetGrid {
@@ -19,6 +26,9 @@ export interface SheetGrid {
 export interface ImportedOption {
   label: string;
   nameTa?: string | undefined;
+  nameKn?: string | undefined;
+  nameHi?: string | undefined;
+  nameMl?: string | undefined;
   tab?: string | undefined;
   keywords: string[];
 }
@@ -253,7 +263,11 @@ export function parseDelimited(text: string): string[][] {
 
 /* ---------------------------------------------------------------- rows → facet groups */
 
-/** Column aliases accepted from the workbook, matched case- and space-insensitively. */
+/**
+ * Column aliases accepted from the workbook, matched case- and space-insensitively. The four
+ * translated columns (`name_ta`, `name_kn`, `name_hi`, `name_ml`) are optional: a sheet that names
+ * only the English label imports too, and every language it leaves out is spelled from that label.
+ */
 const COLUMNS = {
   subcategory: ["subcategory id", "sub_category", "sub category", "subcategory", "sub-category"],
   group: ["facet group", "attribute group", "group name", "group_name", "group", "facet_group"],
@@ -261,6 +275,9 @@ const COLUMNS = {
   tab: ["parent_filter_tab", "filter tab", "parent filter tab", "tab", "master tab group"],
   label: ["facet option", "option label", "option", "option_label", "label"],
   nameTa: ["name_ta", "label_ta", "tamil", "tamil name", "option_ta"],
+  nameKn: ["name_kn", "label_kn", "kannada", "kannada name", "option_kn"],
+  nameHi: ["name_hi", "label_hi", "hindi", "hindi name", "option_hi"],
+  nameMl: ["name_ml", "label_ml", "malayalam", "malayalam name", "option_ml"],
   keywords: ["keywords", "keyword", "auto tag", "auto-tag", "auto tags"],
 } as const;
 
@@ -284,6 +301,20 @@ function headerMap(cells: string[]): ColumnMap | null {
   });
   // A header needs a group and an option column; anything else is prose, not a facet sheet.
   return map.group !== undefined && map.label !== undefined ? map : null;
+}
+
+/**
+ * One option's translated name: the workbook's own column when it has one, else the English label
+ * spelled into that script. An English label without a Latin letter (a label already in the script, a
+ * symbol) is left out rather than spelled, so a re-import never rewrites what is already right.
+ */
+function translatedName(
+  label: string,
+  value: string,
+  spell: (text: string) => string,
+): string | undefined {
+  if (value) return value;
+  return hasLatinLetters(label) ? spell(label) : undefined;
 }
 
 /**
@@ -330,7 +361,10 @@ export function matchFacetGroups(
       if (entry.options.some((option) => normalize(option.label) === normalize(label))) continue;
       entry.options.push({
         label,
-        nameTa: at("nameTa") || undefined,
+        nameTa: translatedName(label, at("nameTa"), transliterateTa),
+        nameKn: translatedName(label, at("nameKn"), (text) => transliterateIndic("kn", text)),
+        nameHi: translatedName(label, at("nameHi"), (text) => transliterateIndic("hi", text)),
+        nameMl: translatedName(label, at("nameMl"), (text) => transliterateIndic("ml", text)),
         tab: at("tab") || undefined,
         keywords: at("keywords")
           .split(/[,;|]/)

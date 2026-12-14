@@ -45,6 +45,7 @@ type aksharantarRow struct {
 type langEntry struct {
 	Roman []string `json:"roman"`
 	TA    []string `json:"ta,omitempty"`
+	KN    []string `json:"kn,omitempty"`
 	ML    []string `json:"ml,omitempty"`
 	TE    []string `json:"te,omitempty"`
 	HI    []string `json:"hi,omitempty"`
@@ -57,12 +58,16 @@ type dictionary struct {
 	Words         map[string]langEntry `json:"words"`
 }
 
+// languages are the Aksharantar archives this build streams. Kannada is absent from the corpus, so
+// its `kn` spellings come from curatedNative alone — every other entry is spelled at load time by
+// voice.SpellKannada, which is why the artifact stays truthful about what it actually carries.
 var languages = []struct {
 	code string
 	zip  string
 	key  string
 }{
 	{"ta", "tam", "TA"},
+	{"kn", "kan", "KN"},
 	{"ml", "mal", "ML"},
 	{"te", "tel", "TE"},
 	{"hi", "hin", "HI"},
@@ -148,38 +153,39 @@ var curatedVariants = map[string][]string{
 	"biryani_dum":  {"biryani", "dum biryani"},
 }
 
-// curatedFoods are canonical English words that may be absent from the small
-// Kaggle CSV but are common in Indian food delivery catalogs.
+// curatedNative holds the human-checked spelling of every shipped translated language for the
+// dishes a shopper actually says. Kannada is curated here for the same reason Tamil is: the corpus
+// (Aksharantar) ships tam/mal/tel/hin only, so a Kannada spelling has no corpus to come from.
 var curatedNative = map[string]map[string][]string{
-	"biryani":   {"ta": {"பிரியாணி"}, "ml": {"ബിരിയാണി"}, "te": {"బిర్యానీ"}, "hi": {"बिरयानी"}},
-	"dosa":      {"ta": {"தோசை"}, "ml": {"ദോശ"}, "te": {"దోసా"}, "hi": {"दोसा"}},
-	"idli":      {"ta": {"இட்லி"}, "ml": {"ഇഡ്ഡലി"}, "te": {"ఇడ్లీ"}, "hi": {"इडली"}},
-	"vada":      {"ta": {"வடை"}, "ml": {"വട"}, "te": {"వడ"}, "hi": {"वड़ा"}},
-	"sambar":    {"ta": {"சாம்பார்"}, "ml": {"സാമ്പാർ"}, "te": {"సాంబార్"}, "hi": {"सांभर"}},
-	"rasam":     {"ta": {"ரசம்"}, "ml": {"രസം"}, "te": {"రసం"}, "hi": {"रसम"}},
-	"kuzhambu":  {"ta": {"குழம்பு"}, "ml": {"കുഴമ്പ്"}},
-	"parotta":   {"ta": {"பரோட்டா"}, "ml": {"പൊറോട്ട"}, "te": {"పరోటా"}, "hi": {"परोट्टा"}},
-	"puttu":     {"ta": {"புட்டு"}, "ml": {"പുട്ട്"}, "te": {"పుట్టు"}, "hi": {"पुट्टू"}},
-	"appam":     {"ta": {"ஆப்பம்"}, "ml": {"അപ്പം"}, "te": {"అప్పం"}, "hi": {"अप्पम"}},
-	"pesarattu": {"ta": {"பெசரட்டு"}, "te": {"పెసరట్టు"}, "hi": {"पेसరट्टू"}},
-	"paneer":    {"ta": {"பன்னீர்"}, "ml": {"പനീർ"}, "te": {"పనీర్"}, "hi": {"पनीर"}},
-	"uttapam":   {"ta": {"ஊத்தப்பம்"}, "ml": {"ഉത്തപ്പം"}, "te": {"ఉత్తప్పం"}, "hi": {"उत्तपम"}},
-	"payasam":   {"ta": {"பாயசம்"}, "ml": {"പായസം"}, "te": {"పాయసం"}, "hi": {"पायसम"}},
-	"upma":      {"ta": {"உப்புமா"}, "ml": {"ഉപ്പുമാവ്"}, "te": {"ఉప్మా"}, "hi": {"उपमा"}},
-	"pongal":    {"ta": {"பொங்கல்"}, "ml": {"പൊങ്കൽ"}, "te": {"పొంగల్"}, "hi": {"पोंगल"}},
-	"poori":     {"ta": {"பூரி"}, "ml": {"പൂരി"}, "te": {"పూరి"}, "hi": {"पूरी"}},
-	"jalebi":    {"ta": {"ஜிலேபி"}, "ml": {"ജിലേബി"}, "te": {"జిలేబీ"}, "hi": {"जलेबी"}},
-	"laddu":     {"ta": {"லட்டு"}, "ml": {"ലഡ്ഡു"}, "te": {"లడ్డూ"}, "hi": {"लड्डू"}},
-	"halwa":     {"ta": {"அல்வா"}, "ml": {"ഹൽവ"}, "te": {"హల్వా"}, "hi": {"हलवा"}},
-	"kheer":     {"ta": {"பாயசம்"}, "ml": {"പായസം"}, "te": {"ఖీర్"}, "hi": {"खीर"}},
-	"chicken":   {"ta": {"கோழி"}, "ml": {"കോഴി"}, "te": {"చికెన్"}, "hi": {"चिकन"}},
-	"mutton":    {"ta": {"மட்டன்"}, "ml": {"മട്ടൻ"}, "te": {"మటన్"}, "hi": {"मटन"}},
-	"paniyaram": {"ta": {"பணியாரம்"}, "ml": {"പണിയാരം"}, "te": {"పనియారం"}, "hi": {"पनियारम"}},
-	"kanji":     {"ta": {"கஞ்சி"}, "ml": {"കഞ്ഞി"}, "te": {"గంజి"}, "hi": {"कांजी"}},
-	"thayir":    {"ta": {"தயிர்"}, "ml": {"തൈര്"}, "te": {"పెరుగు"}, "hi": {"दही"}},
-	"poha":      {"ta": {"அவல்"}, "ml": {"അവൽ"}, "te": {"అటుకులు"}, "hi": {"पोहा"}},
-	"samosa":    {"ta": {"சமோசா"}, "ml": {"സമോസ"}, "te": {"సమోసా"}, "hi": {"समोसा"}},
-	"idiyappam": {"ta": {"இடியாப்பம்"}, "ml": {"ഇടിയപ്പം"}, "te": {"ఇడియప్పం"}, "hi": {"इडियप्पम"}},
+	"biryani":   {"ta": {"பிரியாணி"}, "kn": {"ಬಿರಿಯಾನಿ"}, "ml": {"ബിരിയാണി"}, "te": {"బిర్యానీ"}, "hi": {"बिरयानी"}},
+	"dosa":      {"ta": {"தோசை"}, "kn": {"ದೋಸೆ"}, "ml": {"ദോശ"}, "te": {"దోసా"}, "hi": {"दोसा"}},
+	"idli":      {"ta": {"இட்லி"}, "kn": {"ಇಡ್ಲಿ"}, "ml": {"ഇഡ്ഡലി"}, "te": {"ఇడ్లీ"}, "hi": {"इडली"}},
+	"vada":      {"ta": {"வடை"}, "kn": {"ವಡೆ"}, "ml": {"വട"}, "te": {"వడ"}, "hi": {"वड़ा"}},
+	"sambar":    {"ta": {"சாம்பார்"}, "kn": {"ಸಾಂಬಾರ್"}, "ml": {"സാമ്പാർ"}, "te": {"సాంబార్"}, "hi": {"सांभर"}},
+	"rasam":     {"ta": {"ரசம்"}, "kn": {"ರಸಂ"}, "ml": {"രസം"}, "te": {"రసం"}, "hi": {"रसम"}},
+	"kuzhambu":  {"ta": {"குழம்பு"}, "kn": {"ಕುಳಂಬು"}, "ml": {"കുഴമ്പ്"}},
+	"parotta":   {"ta": {"பரோட்டா"}, "kn": {"ಪರೋಟ್ಟ"}, "ml": {"പൊറോട്ട"}, "te": {"పరోటా"}, "hi": {"परोट्टा"}},
+	"puttu":     {"ta": {"புட்டு"}, "kn": {"ಪುಟ್ಟು"}, "ml": {"പുട്ട്"}, "te": {"పుట్టు"}, "hi": {"पुट्टू"}},
+	"appam":     {"ta": {"ஆப்பம்"}, "kn": {"ಅಪ್ಪಂ"}, "ml": {"അപ്പം"}, "te": {"అప్పం"}, "hi": {"अप्पम"}},
+	"pesarattu": {"ta": {"பெசரட்டு"}, "kn": {"ಪೆಸರಟ್ಟು"}, "te": {"పెసరట్టు"}, "hi": {"पेसరट्टू"}},
+	"paneer":    {"ta": {"பன்னீர்"}, "kn": {"ಪನೀರ್"}, "ml": {"പനീർ"}, "te": {"పనీర్"}, "hi": {"पनीर"}},
+	"uttapam":   {"ta": {"ஊத்தப்பம்"}, "kn": {"ಉತ್ತಪ್ಪಂ"}, "ml": {"ഉത്തപ്പം"}, "te": {"ఉత్తప్పం"}, "hi": {"उत्तपम"}},
+	"payasam":   {"ta": {"பாயசம்"}, "kn": {"ಪಾಯಸ"}, "ml": {"പായസം"}, "te": {"పాయసం"}, "hi": {"पायसम"}},
+	"upma":      {"ta": {"உப்புமா"}, "kn": {"ಉಪ್ಮಾ"}, "ml": {"ഉപ്പുമാവ്"}, "te": {"ఉప్మా"}, "hi": {"उपमा"}},
+	"pongal":    {"ta": {"பொங்கல்"}, "kn": {"ಪೊಂಗಲ್"}, "ml": {"പൊങ്കൽ"}, "te": {"పొంగల్"}, "hi": {"पोंगल"}},
+	"poori":     {"ta": {"பூரி"}, "kn": {"ಪೂರಿ"}, "ml": {"പൂരി"}, "te": {"పూరి"}, "hi": {"पूरी"}},
+	"jalebi":    {"ta": {"ஜிலேபி"}, "kn": {"ಜಿಲೇಬಿ"}, "ml": {"ജിലേബി"}, "te": {"జిలేబీ"}, "hi": {"जलेबी"}},
+	"laddu":     {"ta": {"லட்டு"}, "kn": {"ಲಡ್ಡು"}, "ml": {"ലഡ്ഡു"}, "te": {"లడ్డూ"}, "hi": {"लड्डू"}},
+	"halwa":     {"ta": {"அல்வா"}, "kn": {"ಹಲ್ವಾ"}, "ml": {"ഹൽവ"}, "te": {"హల్వా"}, "hi": {"हलवा"}},
+	"kheer":     {"ta": {"பாயசம்"}, "kn": {"ಪಾಯಸ"}, "ml": {"പായസം"}, "te": {"ఖీర్"}, "hi": {"खीर"}},
+	"chicken":   {"ta": {"கோழி"}, "kn": {"ಚಿಕನ್"}, "ml": {"കോഴി"}, "te": {"చికెన్"}, "hi": {"चिकन"}},
+	"mutton":    {"ta": {"மட்டன்"}, "kn": {"ಮಟನ್"}, "ml": {"മട്ടൻ"}, "te": {"మటన్"}, "hi": {"मटन"}},
+	"paniyaram": {"ta": {"பணியாரம்"}, "kn": {"ಪಣಿಯಾರಂ"}, "ml": {"പണിയാരം"}, "te": {"పనియారం"}, "hi": {"पनियारम"}},
+	"kanji":     {"ta": {"கஞ்சி"}, "kn": {"ಗಂಜಿ"}, "ml": {"കഞ്ഞി"}, "te": {"గంజి"}, "hi": {"कांजी"}},
+	"thayir":    {"ta": {"தயிர்"}, "kn": {"ಮೊಸರು"}, "ml": {"തൈര്"}, "te": {"పెరుగు"}, "hi": {"दही"}},
+	"poha":      {"ta": {"அவல்"}, "kn": {"ಅವಲಕ್ಕಿ"}, "ml": {"അവൽ"}, "te": {"అటుకులు"}, "hi": {"पोहा"}},
+	"samosa":    {"ta": {"சமோசா"}, "kn": {"ಸಮೋಸಾ"}, "ml": {"സമോസ"}, "te": {"సమోసా"}, "hi": {"समोसा"}},
+	"idiyappam": {"ta": {"இடியாப்பம்"}, "kn": {"ಇಡಿಯಪ್ಪಂ"}, "ml": {"ഇടിയപ്പം"}, "te": {"ఇడియప్పం"}, "hi": {"इडियप्पम"}},
 }
 
 var curatedFoods = []string{
@@ -339,6 +345,8 @@ func main() {
 			switch lang.key {
 			case "TA":
 				entry.TA = topN(natives, n)
+			case "KN":
+				entry.KN = topN(natives, n)
 			case "ML":
 				entry.ML = topN(natives, n)
 			case "TE":
@@ -364,6 +372,7 @@ func main() {
 		}
 		e := dict.Words[canonical]
 		e.TA = mergeUnique(langs["ta"], e.TA)
+		e.KN = mergeUnique(langs["kn"], e.KN)
 		e.ML = mergeUnique(langs["ml"], e.ML)
 		e.TE = mergeUnique(langs["te"], e.TE)
 		e.HI = mergeUnique(langs["hi"], e.HI)
@@ -396,6 +405,7 @@ func main() {
 			continue
 		}
 		e.TA = keepOwned(e.TA, canonical)
+		e.KN = keepOwned(e.KN, canonical)
 		e.ML = keepOwned(e.ML, canonical)
 		e.TE = keepOwned(e.TE, canonical)
 		e.HI = keepOwned(e.HI, canonical)
@@ -404,7 +414,7 @@ func main() {
 
 	// Drop empty entries and sort every slice for a deterministic artifact.
 	for canonical, entry := range dict.Words {
-		if len(entry.TA)+len(entry.ML)+len(entry.TE)+len(entry.HI)+len(entry.Roman) == 0 {
+		if len(entry.TA)+len(entry.KN)+len(entry.ML)+len(entry.TE)+len(entry.HI)+len(entry.Roman) == 0 {
 			delete(dict.Words, canonical)
 			continue
 		}

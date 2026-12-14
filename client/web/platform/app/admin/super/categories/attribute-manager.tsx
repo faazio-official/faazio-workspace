@@ -44,13 +44,22 @@ import {
   type ImportedGroup,
 } from "@/lib/import/facetSheet";
 import { cn } from "@/lib/utils";
+import { namePatch, TranslatedFields } from "@/components/admin/TranslatedFields";
+import {
+  LOCALIZED_LANGUAGES,
+  localizedFieldError,
+  type LocalizedLanguage,
+} from "@/lib/translationFields";
 
 interface OptionRow {
   key: string;
   id?: string | undefined;
   label: string;
-  /** Tamil display label (0141); blank = fall back to the English label. */
+  /** Translated per language (0141 / 0214); blank = the gateway spells it from `label`. */
   nameTa: string;
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
   /** The filter tab this option sits in (empty = the General / Untagged tab). */
   parentFilterTab: string;
   iconUrl: string;
@@ -65,8 +74,11 @@ interface GroupRow {
   id?: string | undefined;
   slug: string;
   displayName: string;
-  /** Tamil display name (0141); blank = fall back to the English name. */
+  /** Translated per language (0141 / 0214); blank = the gateway spells it from `displayName`. */
   nameTa: string;
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
   inputType: "single_select" | "multi_select";
   options: OptionRow[];
   /** Live dishes applying any option of this group (undefined = a new, unsaved group). */
@@ -110,6 +122,9 @@ function newOption(tab = ""): OptionRow {
     key: nextKey("opt"),
     label: "",
     nameTa: "",
+    nameKn: "",
+    nameHi: "",
+    nameMl: "",
     parentFilterTab: tab,
     iconUrl: "",
     keywords: "",
@@ -122,6 +137,9 @@ function newGroup(): GroupRow {
     slug: "",
     displayName: "",
     nameTa: "",
+    nameKn: "",
+    nameHi: "",
+    nameMl: "",
     inputType: "multi_select",
     options: [newOption()],
   };
@@ -156,14 +174,61 @@ function usedLabel(count: number | undefined): string | null {
   return `Used by ${count} dish${count === 1 ? "" : "es"}`;
 }
 
-/** The rows a search keeps: label, Tamil label and keywords, so "peri" finds Peri Peri. */
+/** One row's four translated fields keyed by language (blank = "not translated yet"). */
+function translatedBy(row: {
+  nameTa: string;
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
+}): Record<LocalizedLanguage, string> {
+  return { ta: row.nameTa, kn: row.nameKn, hi: row.nameHi, ml: row.nameMl };
+}
+
+/** The writable `nameTa`/`nameKn`/`nameHi`/`nameMl` shape: only the languages that were typed. */
+function translationFields(row: {
+  nameTa: string;
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
+}): { nameTa?: string; nameKn?: string; nameHi?: string; nameMl?: string } {
+  const names = translatedBy(row);
+  const out: { nameTa?: string; nameKn?: string; nameHi?: string; nameMl?: string } = {};
+  for (const language of LOCALIZED_LANGUAGES) {
+    const value = names[language].trim();
+    if (!value) continue;
+    if (language === "ta") out.nameTa = value;
+    else if (language === "kn") out.nameKn = value;
+    else if (language === "hi") out.nameHi = value;
+    else out.nameMl = value;
+  }
+  return out;
+}
+
+/** The first translated field written in the wrong script, or null when every one is acceptable. */
+function firstTranslatedError(
+  rows: { nameTa: string; nameKn: string; nameHi: string; nameMl: string }[],
+): string | null {
+  for (const row of rows) {
+    const names = translatedBy(row);
+    for (const language of LOCALIZED_LANGUAGES) {
+      const error = localizedFieldError(language, names[language], 100);
+      if (error) return error;
+    }
+  }
+  return null;
+}
+
+/** The rows a search keeps: every language's label plus the keywords, so "ಚಿಕನ್" finds Chicken. */
 function matchesQuery(option: OptionRow, needle: string): boolean {
   if (!needle) return true;
-  return (
-    option.label.toLowerCase().includes(needle) ||
-    option.nameTa.toLowerCase().includes(needle) ||
-    option.keywords.toLowerCase().includes(needle)
-  );
+  return [
+    option.label,
+    option.nameTa,
+    option.nameKn,
+    option.nameHi,
+    option.nameMl,
+    option.keywords,
+  ].some((value) => value.toLowerCase().includes(needle));
 }
 
 /** Re-key one group or option row from the replace-all read. */
@@ -172,12 +237,18 @@ function toGroupRow(g: {
   slug: string;
   displayName: string;
   nameTa?: string | undefined;
+  nameKn?: string | undefined;
+  nameHi?: string | undefined;
+  nameMl?: string | undefined;
   inputType: "single_select" | "multi_select";
   usedDishCount?: number | undefined;
   options: {
     id: string;
     label: string;
     nameTa?: string | undefined;
+    nameKn?: string | undefined;
+    nameHi?: string | undefined;
+    nameMl?: string | undefined;
     parentFilterTab?: string | undefined;
     iconUrl?: string | undefined;
     keywords?: string[] | undefined;
@@ -190,6 +261,9 @@ function toGroupRow(g: {
     slug: g.slug,
     displayName: g.displayName,
     nameTa: g.nameTa ?? "",
+    nameKn: g.nameKn ?? "",
+    nameHi: g.nameHi ?? "",
+    nameMl: g.nameMl ?? "",
     inputType: g.inputType,
     usedDishCount: g.usedDishCount ?? 0,
     options: g.options.map((o) => ({
@@ -197,6 +271,9 @@ function toGroupRow(g: {
       id: o.id,
       label: o.label,
       nameTa: o.nameTa ?? "",
+      nameKn: o.nameKn ?? "",
+      nameHi: o.nameHi ?? "",
+      nameMl: o.nameMl ?? "",
       parentFilterTab: o.parentFilterTab ?? "",
       iconUrl: o.iconUrl ?? "",
       keywords: (o.keywords ?? []).join(", "),
@@ -447,11 +524,17 @@ export function AttributeManagerSheet({
           slug,
           displayName: incoming.displayName,
           nameTa: "",
+          nameKn: "",
+          nameHi: "",
+          nameMl: "",
           inputType: incoming.inputType,
           options: incoming.options.map((option) => ({
             key: nextKey("opt"),
             label: option.label,
             nameTa: option.nameTa ?? "",
+            nameKn: option.nameKn ?? "",
+            nameHi: option.nameHi ?? "",
+            nameMl: option.nameMl ?? "",
             parentFilterTab: option.tab ?? "",
             iconUrl: "",
             keywords: option.keywords.join(", "),
@@ -467,9 +550,13 @@ export function AttributeManagerSheet({
         );
         if (hit) {
           optionsMatched += 1;
-          // A matched option keeps its id; the sheet's own copy wins for a hand-edited label.
+          // A matched option keeps its id, and the sheet's own copy wins for a hand-edited label.
+          // A language the field already holds is never replaced by the sheet's spelling.
           if (option.tab) hit.parentFilterTab = option.tab;
           if (option.nameTa && !hit.nameTa) hit.nameTa = option.nameTa;
+          if (option.nameKn && !hit.nameKn) hit.nameKn = option.nameKn;
+          if (option.nameHi && !hit.nameHi) hit.nameHi = option.nameHi;
+          if (option.nameMl && !hit.nameMl) hit.nameMl = option.nameMl;
           if (option.keywords.length > 0) hit.keywords = option.keywords.join(", ");
           continue;
         }
@@ -478,6 +565,9 @@ export function AttributeManagerSheet({
           key: nextKey("opt"),
           label: option.label,
           nameTa: option.nameTa ?? "",
+          nameKn: option.nameKn ?? "",
+          nameHi: option.nameHi ?? "",
+          nameMl: option.nameMl ?? "",
           parentFilterTab: option.tab ?? "",
           iconUrl: "",
           keywords: option.keywords.join(", "),
@@ -521,12 +611,17 @@ export function AttributeManagerSheet({
         toast.error("Every attribute group needs a name.");
         return;
       }
+      const translatedError = firstTranslatedError([g, ...g.options]);
+      if (translatedError) {
+        toast.error("Check the translated names", { description: translatedError });
+        return;
+      }
       const options = g.options
         .filter((o) => o.label.trim())
         .map((o, order) => ({
           ...(o.id ? { id: o.id } : {}),
           label: o.label.trim(),
-          ...(o.nameTa.trim() ? { nameTa: o.nameTa.trim() } : {}),
+          ...translationFields(o),
           ...(o.parentFilterTab.trim() ? { parentFilterTab: o.parentFilterTab.trim() } : {}),
           ...(o.iconUrl.trim() ? { iconUrl: o.iconUrl.trim() } : {}),
           keywords: o.keywords
@@ -540,7 +635,9 @@ export function AttributeManagerSheet({
         ...(g.id ? { id: g.id } : {}),
         slug: g.slug.trim() || slugify(displayName),
         displayName,
-        ...(g.nameTa.trim() ? { nameTa: g.nameTa.trim() } : {}),
+        // A language left blank is spelled by the gateway from `displayName`, so the row ships in
+        // all five languages whether or not the operator typed a translation.
+        ...translationFields(g),
         inputType: g.inputType,
         displayOrder: index,
         options,
@@ -570,7 +667,8 @@ export function AttributeManagerSheet({
             Category-specific facets sellers apply to a dish (e.g. Patty, Cheese Type, Bun). They are
             separate from the category tree so they never create duplicate sub-categories. Options are
             grouped by their filter tab; every tag stays optional, and a delete that live dishes still
-            use asks before it goes.
+            use asks before it goes. Each name is authored in Tamil, Kannada, Hindi and Malayalam —
+            a language left blank is spelled from the English one on save.
           </SheetDescription>
           {totals.options > 0 ? (
             <p className="text-[11px] text-muted-foreground">
@@ -714,16 +812,12 @@ export function AttributeManagerSheet({
                   </span>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${group.key}-name-ta`}>Group name (Tamil)</Label>
-                  <Input
-                    id={`${group.key}-name-ta`}
-                    lang="ta"
-                    value={group.nameTa}
-                    onChange={(e) => updateGroup(group.key, { nameTa: e.target.value })}
-                    placeholder="தமிழில் மட்டும்"
-                  />
-                </div>
+                <TranslatedFields
+                  baseId={`${group.key}-name`}
+                  label="Group name"
+                  value={group}
+                  onChange={(language, text) => updateGroup(group.key, namePatch(language, text))}
+                />
 
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="min-w-40 flex-1 space-y-1.5">
@@ -973,18 +1067,14 @@ export function AttributeManagerSheet({
                                 {optionUsed ?? "New option — not saved yet"}
                               </span>
 
-                              <div className="space-y-1.5">
-                                <Label htmlFor={`${option.key}-label-ta`}>Label (Tamil)</Label>
-                                <Input
-                                  id={`${option.key}-label-ta`}
-                                  lang="ta"
-                                  value={option.nameTa}
-                                  onChange={(e) =>
-                                    updateOption(group.key, option.key, { nameTa: e.target.value })
-                                  }
-                                  placeholder="தமிழில் மட்டும்"
-                                />
-                              </div>
+                              <TranslatedFields
+                                baseId={`${option.key}-label`}
+                                label="Label"
+                                value={option}
+                                onChange={(language, text) =>
+                                  updateOption(group.key, option.key, namePatch(language, text))
+                                }
+                              />
                               <div className="grid gap-2 sm:grid-cols-2">
                                 <div className="space-y-1.5">
                                   <Label htmlFor={`${option.key}-tab`}>Filter tab (optional)</Label>

@@ -78,13 +78,15 @@ func validApp(s string) bool {
 	return false
 }
 
-// readListFilters applies the shared `?app=`, `?parent_id=`, `?top_level=` and `?header=` query
-// filters, writing a 400 and returning false when one is malformed.
+// readListFilters applies the shared `?app=`, `?parent_id=`, `?top_level=`, `?header=` and
+// `?locale=` query filters, writing a 400 and returning false when one is malformed. `locale` never
+// filters: it is the language the response resolves LocalizedName in, and a segment of the cache key.
 func readListFilters(w http.ResponseWriter, r *http.Request) (ListOptions, bool) {
 	q := r.URL.Query()
 	opts := ListOptions{
 		App:    strings.ToUpper(strings.TrimSpace(q.Get("app"))),
 		Header: strings.ToUpper(strings.TrimSpace(q.Get("header"))),
+		Locale: httpx.LocaleParam(r),
 	}
 	if opts.App != "" && !validApp(opts.App) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "unknown app")
@@ -163,9 +165,10 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptio
 	}
 	// The taxonomy list is a wide scan (a parent join plus two header EXISTS sub-queries) that the
 	// customer filter drawer and the seller form re-read on every open, so it is cached per filter
-	// shape and revalidated by ETag. Any category write purges the subtree (see purgeOnWrite).
+	// shape *and* per language — the body carries the resolved localizedName — and revalidated by
+	// ETag. Any category write purges the subtree (see purgeOnWrite).
 	key := cache.TaxonomyCategories(cache.QueryKey(
-		opts.App, parentID,
+		opts.App, parentID, opts.Locale,
 		strconv.FormatBool(opts.TopLevel), strconv.FormatBool(opts.ActiveOnly),
 		opts.Header, strconv.FormatBool(opts.HomeRailOnly), strconv.FormatBool(opts.Trash)))
 	httpx.ServeCachedJSONCode(w, r, h.cache, key, cache.TTLTaxonomyList,
@@ -173,6 +176,9 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, opts ListOptio
 		func(ctx context.Context) (any, error) {
 			items, err := h.repo.List(ctx, opts)
 			if err != nil {
+				return nil, err
+			}
+			if items, err = h.repo.Localize(ctx, items, opts.Locale); err != nil {
 				return nil, err
 			}
 			if items == nil {
@@ -198,13 +204,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.ID = strings.TrimSpace(req.ID)
 	req.NameTA = strings.TrimSpace(req.NameTA)
+	req.NameKn = strings.TrimSpace(req.NameKn)
+	req.NameHi = strings.TrimSpace(req.NameHi)
+	req.NameMl = strings.TrimSpace(req.NameMl)
 	req.ParentID = readParentID(req.ParentID)
 	req.HeaderLabels = normalizeHeaderLabels(req.HeaderLabels)
 	if !validApp(req.App) || req.Name == "" || len(req.Name) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app and name are required")
 		return
 	}
-	if msg := tamilNameError(req.NameTA); msg != "" {
+	if msg := translatedNamesError(req.NameTA, req.NameKn, req.NameHi, req.NameMl); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
@@ -278,13 +287,16 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	req.App = strings.ToUpper(strings.TrimSpace(req.App))
 	req.Name = strings.TrimSpace(req.Name)
 	req.NameTA = strings.TrimSpace(req.NameTA)
+	req.NameKn = strings.TrimSpace(req.NameKn)
+	req.NameHi = strings.TrimSpace(req.NameHi)
+	req.NameMl = strings.TrimSpace(req.NameMl)
 	req.ParentID = readParentID(req.ParentID)
 	req.HeaderLabels = normalizeHeaderLabels(req.HeaderLabels)
 	if !validApp(req.App) || req.Name == "" || len(req.Name) > 120 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "app and name are required")
 		return
 	}
-	if msg := tamilNameError(req.NameTA); msg != "" {
+	if msg := translatedNamesError(req.NameTA, req.NameKn, req.NameHi, req.NameMl); msg != "" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
@@ -661,8 +673,8 @@ func subCategoryError(app string, subs *[]SubCategoryInput) string {
 		if strings.TrimSpace(sub.NameTA) == "" {
 			return "every sub-category needs a Tamil name"
 		}
-		if !validTamil(sub.NameTA, 120) {
-			return "sub-category Tamil name accepts Tamil letters only"
+		if msg := translatedNamesError(sub.NameTA, sub.NameKn, sub.NameHi, sub.NameMl); msg != "" {
+			return "sub-category " + msg
 		}
 		childApp := strings.ToUpper(strings.TrimSpace(sub.App))
 		if childApp == "" {
@@ -700,6 +712,47 @@ func tamilNameError(value string) string {
 		return "Tamil name accepts Tamil letters only"
 	}
 	return ""
+}
+
+// translatedNamesError validates the four translated names of one category. Tamil is mandatory;
+// Kannada, Hindi and Malayalam may be blank — the write spells those from the English name — but a
+// spelling that is present must be in its own script, so a Tamil label posted as `nameKn` is refused
+// rather than stored and shown to a Kannada shopper.
+func translatedNamesError(nameTA, nameKn, nameHi, nameMl string) string {
+	if msg := tamilNameError(nameTA); msg != "" {
+		return msg
+	}
+	for _, check := range []struct{ lang, value string }{
+		{lang: "kn", value: nameKn},
+		{lang: "hi", value: nameHi},
+		{lang: "ml", value: nameMl},
+	} {
+		if strings.TrimSpace(check.value) == "" {
+			continue
+		}
+		if !locale.IsValidLocalizedText(check.lang, check.value) || len([]rune(check.value)) > 120 {
+			name := languageLabel(check.lang)
+			return name + " name accepts " + name + " letters only"
+		}
+	}
+	return ""
+}
+
+// languageLabel is one translated language's own name, so an error message reads "Kannada name…"
+// rather than naming a two-letter code the operator has to look up.
+func languageLabel(lang string) string {
+	switch lang {
+	case "ta":
+		return "Tamil"
+	case "kn":
+		return "Kannada"
+	case "hi":
+		return "Hindi"
+	case "ml":
+		return "Malayalam"
+	default:
+		return "Translated"
+	}
 }
 
 // topLevelError validates a top-level payload. A root is a CONTAINER: it holds identity (app, name,

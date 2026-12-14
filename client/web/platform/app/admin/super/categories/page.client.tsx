@@ -77,6 +77,8 @@ import type {
 } from "@/lib/api";
 import { useGSTRateCategories } from "@/lib/api/hooks";
 import { tamilFieldError } from "@/lib/tamil";
+import { LANGUAGE_PLACEHOLDER, localizedFieldError } from "@/lib/translationFields";
+import { namePatch, TranslatedFields } from "@/components/admin/TranslatedFields";
 import { cn } from "@/lib/utils";
 import { AttributeManagerSheet } from "./attribute-manager";
 
@@ -154,6 +156,10 @@ interface SubRow {
   name: string;
   /** Mandatory Tamil name (0107) — every child is a customer-facing drill-in label. */
   nameTa: string;
+  /** Kannada / Hindi / Malayalam name (0214). Blank = the gateway spells it from `name`. */
+  nameKn: string;
+  nameHi: string;
+  nameMl: string;
   gstRateCategoryId: string;
   /** Comma-separated net units this leaf may be sold in (`0186`), e.g. "g, kg, Pcs". */
   units: string;
@@ -170,6 +176,9 @@ function newSubRow(name = "", gstRateCategoryId = ""): SubRow {
     key: `sub-${subRowSeq}`,
     name,
     nameTa: "",
+    nameKn: "",
+    nameHi: "",
+    nameMl: "",
     gstRateCategoryId,
     units: "",
     sizes: "",
@@ -236,6 +245,10 @@ export function CategoriesPage() {
   const [formName, setFormName] = useState("");
   // Optional Tamil name (0107). Tamil letters only; blank = not translated.
   const [formNameTa, setFormNameTa] = useState("");
+  // The other three translated names (0214). Blank = the gateway spells it from the English name.
+  const [formNameKn, setFormNameKn] = useState("");
+  const [formNameHi, setFormNameHi] = useState("");
+  const [formNameMl, setFormNameMl] = useState("");
   const [formIconUrl, setFormIconUrl] = useState("");
   // Cropped square tile art for the sub-app category rail (0167). Empty = draw the icon instead.
   const [formRailImageUrl, setFormRailImageUrl] = useState("");
@@ -340,6 +353,9 @@ export function CategoriesPage() {
     setFormParentId("");
     setFormName("");
     setFormNameTa("");
+    setFormNameKn("");
+    setFormNameHi("");
+    setFormNameMl("");
     setFormIconUrl("");
     setFormRailImageUrl("");
     setFormSearchQuery("");
@@ -367,6 +383,9 @@ export function CategoriesPage() {
     setFormParentId(row.parentId ?? "");
     setFormName(row.name);
     setFormNameTa(row.nameTa ?? "");
+    setFormNameKn(row.nameKn ?? "");
+    setFormNameHi(row.nameHi ?? "");
+    setFormNameMl(row.nameMl ?? "");
     setFormIconUrl(row.iconUrl ?? "");
     setFormRailImageUrl(row.railImageUrl ?? "");
     setFormSearchQuery(row.searchQuery ?? "");
@@ -394,6 +413,9 @@ export function CategoriesPage() {
           id: r.id,
           name: r.name,
           nameTa: r.nameTa ?? "",
+          nameKn: r.nameKn ?? "",
+          nameHi: r.nameHi ?? "",
+          nameMl: r.nameMl ?? "",
           gstRateCategoryId: r.gstRateCategoryId ?? "",
           units: (r.allowedUnits ?? []).join(", "),
           sizes: (r.packSizeSpecs ?? []).join(", "),
@@ -551,6 +573,10 @@ export function CategoriesPage() {
       app: formApp,
       name: s.name.trim(),
       nameTa: s.nameTa.trim(),
+      // Only the languages that were typed: a blank one is spelled by the gateway from `name`.
+      ...(s.nameKn.trim() ? { nameKn: s.nameKn.trim() } : {}),
+      ...(s.nameHi.trim() ? { nameHi: s.nameHi.trim() } : {}),
+      ...(s.nameMl.trim() ? { nameMl: s.nameMl.trim() } : {}),
       gstRateCategoryId: s.gstRateCategoryId,
       sortOrder: index,
       // Echo each child's stored visibility: an untouched toggle is a no-op server-side.
@@ -582,6 +608,10 @@ export function CategoriesPage() {
       app: formApp,
       name: formName.trim(),
       nameTa: formNameTa.trim(),
+      // Only the languages that were typed: a blank one is spelled by the gateway from `name`.
+      ...(formNameKn.trim() ? { nameKn: formNameKn.trim() } : {}),
+      ...(formNameHi.trim() ? { nameHi: formNameHi.trim() } : {}),
+      ...(formNameMl.trim() ? { nameMl: formNameMl.trim() } : {}),
       sortOrder: Number.isFinite(Number(formSortOrder)) ? Number(formSortOrder) : 0,
       isActive: formActive,
       headerLabels,
@@ -1617,6 +1647,51 @@ export function CategoriesPage() {
                     </p>
                   ) : null}
                 </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-name-kn">Name (Kannada)</Label>
+                  <Input
+                    id="category-name-kn"
+                    lang="kn"
+                    value={formNameKn}
+                    onChange={(e) => setFormNameKn(e.target.value)}
+                    placeholder={LANGUAGE_PLACEHOLDER.kn}
+                  />
+                  {localizedFieldError("kn", formNameKn, 120) ? (
+                    <p className="text-[11px] text-destructive">
+                      {localizedFieldError("kn", formNameKn, 120)}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-name-hi">Name (Hindi)</Label>
+                  <Input
+                    id="category-name-hi"
+                    lang="hi"
+                    value={formNameHi}
+                    onChange={(e) => setFormNameHi(e.target.value)}
+                    placeholder={LANGUAGE_PLACEHOLDER.hi}
+                  />
+                  {localizedFieldError("hi", formNameHi, 120) ? (
+                    <p className="text-[11px] text-destructive">
+                      {localizedFieldError("hi", formNameHi, 120)}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="category-name-ml">Name (Malayalam)</Label>
+                  <Input
+                    id="category-name-ml"
+                    lang="ml"
+                    value={formNameMl}
+                    onChange={(e) => setFormNameMl(e.target.value)}
+                    placeholder={LANGUAGE_PLACEHOLDER.ml}
+                  />
+                  {localizedFieldError("ml", formNameMl, 120) ? (
+                    <p className="text-[11px] text-destructive">
+                      {localizedFieldError("ml", formNameMl, 120)}
+                    </p>
+                  ) : null}
+                </div>
                 {isSubMode ? null : (
                   <div className="space-y-1.5">
                     <Label htmlFor="category-icon">Icon URL</Label>
@@ -1824,20 +1899,19 @@ export function CategoriesPage() {
                             <Trash2 className="size-3.5" />
                           </Button>
                         </div>
+                        <TranslatedFields
+                          baseId={`${sub.key}-name`}
+                          label="Name"
+                          value={sub}
+                          maxLength={120}
+                          onChange={(language, text) =>
+                            updateSub(sub.key, namePatch(language, text))
+                          }
+                        />
+                        {nameTaError ? (
+                          <p className="text-[11px] text-destructive">{nameTaError}</p>
+                        ) : null}
                         <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label htmlFor={`${sub.key}-name-ta`}>Name (Tamil)</Label>
-                            <Input
-                              id={`${sub.key}-name-ta`}
-                              lang="ta"
-                              value={sub.nameTa}
-                              onChange={(e) => updateSub(sub.key, { nameTa: e.target.value })}
-                              placeholder="தமிழில் மட்டும்"
-                            />
-                            {nameTaError ? (
-                              <p className="text-[11px] text-destructive">{nameTaError}</p>
-                            ) : null}
-                          </div>
                           <div className="space-y-1.5">
                             <Label htmlFor={formApp === "FOOD" ? undefined : `${sub.key}-gst`}>
                               GST rate

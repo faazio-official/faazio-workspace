@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/platform/locale"
+	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -19,6 +20,9 @@ type AttributeGroup struct {
 	Slug          string            `json:"slug"`
 	DisplayName   string            `json:"displayName"`
 	NameTA        string            `json:"nameTa,omitempty"`
+	NameKn        string            `json:"nameKn,omitempty"`
+	NameHi        string            `json:"nameHi,omitempty"`
+	NameMl        string            `json:"nameMl,omitempty"`
 	InputType     string            `json:"inputType"`
 	DisplayOrder  int               `json:"displayOrder"`
 	Options       []AttributeOption `json:"options"`
@@ -32,6 +36,9 @@ type AttributeOption struct {
 	ID              string   `json:"id"`
 	Label           string   `json:"label"`
 	NameTA          string   `json:"nameTa,omitempty"`
+	NameKn          string   `json:"nameKn,omitempty"`
+	NameHi          string   `json:"nameHi,omitempty"`
+	NameMl          string   `json:"nameMl,omitempty"`
 	ParentFilterTab string   `json:"parentFilterTab,omitempty"`
 	IconURL         string   `json:"iconUrl,omitempty"`
 	Keywords        []string `json:"keywords"`
@@ -48,6 +55,9 @@ type AttributeGroupInput struct {
 	Slug         string                 `json:"slug"`
 	DisplayName  string                 `json:"displayName"`
 	NameTA       string                 `json:"nameTa"`
+	NameKn       string                 `json:"nameKn"`
+	NameHi       string                 `json:"nameHi"`
+	NameMl       string                 `json:"nameMl"`
 	InputType    string                 `json:"inputType"`
 	DisplayOrder int                    `json:"displayOrder"`
 	Options      []AttributeOptionInput `json:"options"`
@@ -58,10 +68,52 @@ type AttributeOptionInput struct {
 	ID              string   `json:"id"`
 	Label           string   `json:"label"`
 	NameTA          string   `json:"nameTa"`
+	NameKn          string   `json:"nameKn"`
+	NameHi          string   `json:"nameHi"`
+	NameMl          string   `json:"nameMl"`
 	ParentFilterTab string   `json:"parentFilterTab"`
 	IconURL         string   `json:"iconUrl"`
 	Keywords        []string `json:"keywords"`
 	DisplayOrder    int      `json:"displayOrder"`
+}
+
+// facetLanguages is the four translated languages a facet row carries, in the order of its
+// name_<lang> columns. `catalog.sync_entity_translations` (0214) keeps the translations JSON in the
+// same four keys, so the columns and the JSON cannot disagree.
+var facetLanguages = [...]string{"ta", "kn", "hi", "ml"}
+
+// localizedNames is one group/option's four translated spellings keyed by language: the submitted
+// one when the superadmin typed it, else the English name spelled by the same rule table the seller
+// forms post through — so a facet authored in English alone still ships all five languages.
+func localizedNames(english string, submitted ...string) map[string]string {
+	out := make(map[string]string, len(facetLanguages))
+	for i, lang := range facetLanguages {
+		value := ""
+		if i < len(submitted) {
+			value = strings.TrimSpace(submitted[i])
+		}
+		if value == "" {
+			value = translit.TransliterateLang(lang, english).Text
+		}
+		out[lang] = value
+	}
+	return out
+}
+
+// validLocalizedNames reports whether every translated spelling is written in its own script and
+// fits the column's length budget, so a Tamil spelling posted into name_kn is refused rather than
+// stored and silently shown to a Kannada shopper.
+func validLocalizedNames(names map[string]string, maxRunes int) bool {
+	for _, lang := range facetLanguages {
+		value := names[lang]
+		if value == "" {
+			continue
+		}
+		if !locale.IsValidLocalizedText(lang, value) || len([]rune(value)) > maxRunes {
+			return false
+		}
+	}
+	return true
 }
 
 // ErrInvalidAttribute is returned when an attribute group/option payload is malformed or references a
@@ -102,7 +154,9 @@ func (r *Repo) ListAttributeGroups(ctx context.Context, subcategoryID string) ([
 // other tabs the way a plain display_order read does.
 func queryAttributeGroups(ctx context.Context, q attributeQuerier, subcategoryID string) ([]AttributeGroup, error) {
 	rows, err := q.Query(ctx, `
-		select id, subcategory_id, slug, display_name, coalesce(name_ta, ''), input_type, display_order
+		select id, subcategory_id, slug, display_name,
+		       coalesce(name_ta, ''), coalesce(name_kn, ''), coalesce(name_hi, ''), coalesce(name_ml, ''),
+		       input_type, display_order
 		  from taxonomy.subcategory_attribute_groups
 		 where subcategory_id = $1
 		 order by display_order asc, lower(display_name) asc`, subcategoryID)
@@ -116,7 +170,8 @@ func queryAttributeGroups(ctx context.Context, q attributeQuerier, subcategoryID
 	for rows.Next() {
 		var g AttributeGroup
 		g.Options = []AttributeOption{}
-		if err := rows.Scan(&g.ID, &g.SubcategoryID, &g.Slug, &g.DisplayName, &g.NameTA, &g.InputType, &g.DisplayOrder); err != nil {
+		if err := rows.Scan(&g.ID, &g.SubcategoryID, &g.Slug, &g.DisplayName, &g.NameTA, &g.NameKn,
+			&g.NameHi, &g.NameMl, &g.InputType, &g.DisplayOrder); err != nil {
 			return nil, err
 		}
 		index[g.ID] = len(groups)
@@ -130,7 +185,8 @@ func queryAttributeGroups(ctx context.Context, q attributeQuerier, subcategoryID
 	}
 
 	optRows, err := q.Query(ctx, `
-		select o.id, o.group_id, coalesce(o.parent_filter_tab, ''), o.label, coalesce(o.name_ta, ''),
+		select o.id, o.group_id, coalesce(o.parent_filter_tab, ''), o.label,
+		       coalesce(o.name_ta, ''), coalesce(o.name_kn, ''), coalesce(o.name_hi, ''), coalesce(o.name_ml, ''),
 		       coalesce(o.icon_url, ''), o.keywords, o.display_order
 		  from taxonomy.attribute_options o
 		  join taxonomy.subcategory_attribute_groups g on g.id = o.group_id
@@ -146,7 +202,8 @@ func queryAttributeGroups(ctx context.Context, q attributeQuerier, subcategoryID
 			o       AttributeOption
 			groupID string
 		)
-		if err := optRows.Scan(&o.ID, &groupID, &o.ParentFilterTab, &o.Label, &o.NameTA, &o.IconURL, &o.Keywords, &o.DisplayOrder); err != nil {
+		if err := optRows.Scan(&o.ID, &groupID, &o.ParentFilterTab, &o.Label, &o.NameTA, &o.NameKn,
+			&o.NameHi, &o.NameMl, &o.IconURL, &o.Keywords, &o.DisplayOrder); err != nil {
 			return nil, err
 		}
 		if o.Keywords == nil {
@@ -278,8 +335,10 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 		if display == "" || len(display) > 100 {
 			return nil, ErrInvalidAttribute
 		}
-		nameTA := strings.TrimSpace(g.NameTA)
-		if nameTA != "" && (!locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 100) {
+		// Every language is stored: a blank one is spelled from the English name here rather than left
+		// for the app to fall back on, so all five languages read the same on every surface.
+		names := localizedNames(display, g.NameTA, g.NameKn, g.NameHi, g.NameMl)
+		if !validLocalizedNames(names, 100) {
 			return nil, ErrInvalidAttribute
 		}
 		slug := strings.TrimSpace(g.Slug)
@@ -312,17 +371,21 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 		}
 		if _, err := tx.Exec(ctx, `
 			insert into taxonomy.subcategory_attribute_groups
-			  (id, subcategory_id, slug, display_name, name_ta, input_type, display_order)
-			values ($1, $2, $3, $4, $5, $6, $7)
+			  (id, subcategory_id, slug, display_name, name_ta, name_kn, name_hi, name_ml, input_type, display_order)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			on conflict (id) do update
 			  set subcategory_id = excluded.subcategory_id,
 			      slug = excluded.slug,
 			      display_name = excluded.display_name,
 			      name_ta = excluded.name_ta,
+			      name_kn = excluded.name_kn,
+			      name_hi = excluded.name_hi,
+			      name_ml = excluded.name_ml,
 			      input_type = excluded.input_type,
 			      display_order = excluded.display_order,
 			      updated_at = now()`,
-			id, subcategoryID, slug, display, nameTA, inputType, i); err != nil {
+			id, subcategoryID, slug, display, names["ta"], names["kn"], names["hi"], names["ml"],
+			inputType, i); err != nil {
 			if isUniqueViolation(err) {
 				return nil, ErrDuplicate
 			}
@@ -335,8 +398,10 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 			if label == "" || len(label) > 100 {
 				return nil, ErrInvalidAttribute
 			}
-			nameTA := strings.TrimSpace(o.NameTA)
-			if nameTA != "" && (!locale.IsValidLocalizedText("ta", nameTA) || len([]rune(nameTA)) > 100) {
+			// The option's labels carry the same four languages as its group: an omitted one is
+			// spelled from the English label, so a facet option is never English-only.
+			optionNames := localizedNames(label, o.NameTA, o.NameKn, o.NameHi, o.NameMl)
+			if !validLocalizedNames(optionNames, 100) {
 				return nil, ErrInvalidAttribute
 			}
 			tab := strings.TrimSpace(o.ParentFilterTab)
@@ -362,18 +427,22 @@ func (r *Repo) ReplaceAttributeGroups(ctx context.Context, subcategoryID string,
 			}
 			if _, err := tx.Exec(ctx, `
 				insert into taxonomy.attribute_options
-				  (id, group_id, parent_filter_tab, label, name_ta, icon_url, keywords, display_order)
-				values ($1, $2, nullif($3, ''), $4, $5, nullif($6, ''), $7, $8)
+				  (id, group_id, parent_filter_tab, label, name_ta, name_kn, name_hi, name_ml, icon_url, keywords, display_order)
+				values ($1, $2, nullif($3, ''), $4, $5, $6, $7, $8, nullif($9, ''), $10, $11)
 				on conflict (id) do update
 				  set group_id = excluded.group_id,
 				      parent_filter_tab = excluded.parent_filter_tab,
 				      label = excluded.label,
 				      name_ta = excluded.name_ta,
+				      name_kn = excluded.name_kn,
+				      name_hi = excluded.name_hi,
+				      name_ml = excluded.name_ml,
 				      icon_url = excluded.icon_url,
 				      keywords = excluded.keywords,
 				      display_order = excluded.display_order,
 				      updated_at = now()`,
-				oid, id, tab, label, nameTA, strings.TrimSpace(o.IconURL), normalizeKeywords(o.Keywords), j); err != nil {
+				oid, id, tab, label, optionNames["ta"], optionNames["kn"], optionNames["hi"],
+				optionNames["ml"], strings.TrimSpace(o.IconURL), normalizeKeywords(o.Keywords), j); err != nil {
 				if isUniqueViolation(err) {
 					return nil, ErrDuplicate
 				}

@@ -46,8 +46,9 @@
      moment a sub-category is picked the form fetches that leaf's facet groups
      (`GET /categories/{id}/attribute-groups`) and renders each group as a **visual picker**: its
      `parentFilterTab` values become **horizontal tabs** (`All` + `Chicken` / `Paneer` / `Vegetables` …
-     with counts), then the options are **clickable cards** (icon, English label, Tamil label, tick /
-     radio indicator, `auto` badge), searchable across label + Tamil + `keywords`. A **Selected specs
+     with counts), then the options are **clickable cards** (icon, the name in the console's language
+     with the English label beneath it, tick / radio indicator, `auto` badge), searchable across all
+     five names + `keywords`. A **Selected specs
      (N)** strip above the pickers names every pick and removes it in one tap.
      Burger shows Patty / Patty Type / Cheese Type / Dressing / Bun; Ice Cream shows
      Flavour / Type; Shake shows Flavour / Type / Additive; Rolls shows Ingredient / Sauce / Base /

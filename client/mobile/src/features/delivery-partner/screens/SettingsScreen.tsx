@@ -19,6 +19,7 @@ import { useDeliverySettingsStore } from '@/state/deliverySettingsStore';
 import { vs } from '@/utils/responsive';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { DeliveryHeader } from '../components/DeliveryHeader';
+import { RiderLanguagePicker } from '../components/RiderLanguagePicker';
 import { shutdownCalling } from '../calling/callController';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Settings'>;
@@ -68,6 +69,8 @@ export function SettingsScreen({ navigation }: Props) {
     >
       <DPBackLink onPress={() => navigation.goBack()} />
       <DPPageHeader title="Preferences" />
+
+      <RiderLanguagePicker />
 
       <DPSectionCard style={styles.card} title="Account">
         <DPKeyValueRow label="Name" value={rider?.fullName || '—'} />

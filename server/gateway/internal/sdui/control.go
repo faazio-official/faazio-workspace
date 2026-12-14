@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 )
 
@@ -72,12 +73,27 @@ const HeroAspectRatio = "7:2"
 // HeaderTheme tints the native top area (status bar, header surface, search bar) to match the hero.
 // SearchPlaceholders rotate in the search bar ("Search for milk", "Search for biryani", …); empty
 // means the app shows its built-in hint. SectorTiles are the app-switcher chips under the search bar.
+//
+// SearchPlaceholdersI18n / SectorTilesI18n are the five-language authoring maps (0214): the hints per
+// language and the localized label/subtitle per sector tile id. One published theme therefore serves
+// all five languages — `GET /sdui/layout?locale=` resolves them and falls back to English when a
+// language is blank. The maps are additive: a theme authored before them keeps compiling.
 type HeaderTheme struct {
-	BackgroundHex      string       `json:"background_hex"`
-	SearchBarBgHex     string       `json:"search_bar_bg_hex"`
-	StatusBarStyle     string       `json:"status_bar_style"`
-	SearchPlaceholders []string     `json:"search_placeholders,omitempty"`
-	SectorTiles        []SectorTile `json:"sector_tiles,omitempty"`
+	BackgroundHex          string                        `json:"background_hex"`
+	SearchBarBgHex         string                        `json:"search_bar_bg_hex"`
+	StatusBarStyle         string                        `json:"status_bar_style"`
+	SearchPlaceholders     []string                      `json:"search_placeholders,omitempty"`
+	SectorTiles            []SectorTile                  `json:"sector_tiles,omitempty"`
+	SearchPlaceholdersI18n map[string][]string           `json:"search_placeholders_i18n,omitempty"`
+	SectorTilesI18n        map[string]map[string]TileCopy `json:"sector_tiles_i18n,omitempty"`
+}
+
+// TileCopy is one sector tile's localized chip copy, keyed by tile id inside SectorTilesI18n:
+// {"kn": {"mart_tile": {"label": "ಮಾರ್ಟ್", "subtitle": "20 ನಿಮಿಷ"}}}. The badge is deliberately
+// absent — it is a delivery-time token that reads the same in every language.
+type TileCopy struct {
+	Label    string `json:"label,omitempty"`
+	Subtitle string `json:"subtitle,omitempty"`
 }
 
 // SectorApps are the three sub-apps a sector tile may switch to. A tile names one app, not a route
@@ -240,6 +256,47 @@ func (p *Payload) Validate() *ValidationError {
 	for i, hint := range p.HeaderTheme.SearchPlaceholders {
 		if strings.TrimSpace(hint) == "" || len(hint) > 48 {
 			add(fmt.Sprintf("header_theme.search_placeholders[%d]", i), "must be 1-48 characters")
+		}
+	}
+	// The five-language maps are authored copy, so they carry the same bounds as the English fields
+	// and one entry per shipped language. A hint list must match the English length exactly: the phone
+	// rotates the hints in place, so a shorter list would drop a hint mid-cycle.
+	for lang, hints := range p.HeaderTheme.SearchPlaceholdersI18n {
+		base := fmt.Sprintf("header_theme.search_placeholders_i18n.%s", lang)
+		if !locale.IsTranslated(lang) {
+			add(base, "must be one of ta, kn, hi or ml")
+			continue
+		}
+		if len(hints) != len(p.HeaderTheme.SearchPlaceholders) {
+			add(base, "must carry the same number of hints as search_placeholders")
+		}
+		for i, hint := range hints {
+			if strings.TrimSpace(hint) == "" || len(hint) > 48 {
+				add(fmt.Sprintf("%s[%d]", base, i), "must be 1-48 characters")
+			}
+		}
+	}
+	knownTiles := make(map[string]struct{}, len(p.HeaderTheme.SectorTiles))
+	for _, tile := range p.HeaderTheme.SectorTiles {
+		knownTiles[tile.ID] = struct{}{}
+	}
+	for lang, copies := range p.HeaderTheme.SectorTilesI18n {
+		base := fmt.Sprintf("header_theme.sector_tiles_i18n.%s", lang)
+		if !locale.IsTranslated(lang) {
+			add(base, "must be one of ta, kn, hi or ml")
+			continue
+		}
+		for id, copy := range copies {
+			if _, known := knownTiles[id]; !known {
+				add(base+"."+id, "names no sector tile in this theme")
+				continue
+			}
+			if len([]rune(copy.Label)) > 24 {
+				add(base+"."+id+".label", "at most 24 characters")
+			}
+			if len([]rune(copy.Subtitle)) > 40 {
+				add(base+"."+id+".subtitle", "at most 40 characters")
+			}
 		}
 	}
 	if len(p.HeaderTheme.SectorTiles) > 6 {

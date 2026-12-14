@@ -14,6 +14,7 @@ import {
 } from './features/delivery-partner/calling/callController';
 import { SplashFallback } from './components/SplashFallback';
 import { useAuthStore } from './state/authStore';
+import { useRiderLanguageStore } from './state/riderLanguageStore';
 import { useAppFonts, resolveFontFamily } from './theme/fonts';
 import { useBottomInset } from './utils/responsive';
 import { installGlobalErrorHandlers } from './services/crashReporting';
@@ -62,16 +63,20 @@ export default function DeliveryPartnerApp({ children }: Props) {
   const [ready, setReady] = useState(false);
   const hydrateAuth = useAuthStore((s) => s.hydrate);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  // The rider's own language (`faazio:riderLanguage`), hydrated with auth so the cockpit's first
+  // frame is already in the rider's language instead of flashing English. It is read from its own
+  // AsyncStorage key, so a rider who also shops never shares the shopper's choice.
+  const hydrateRiderLanguage = useRiderLanguageStore((s) => s.hydrate);
 
   useEffect(() => {
     let active = true;
-    void hydrateAuth().finally(() => {
+    void Promise.all([hydrateAuth(), hydrateRiderLanguage()]).finally(() => {
       if (active) setReady(true);
     });
     return () => {
       active = false;
     };
-  }, [hydrateAuth]);
+  }, [hydrateAuth, hydrateRiderLanguage]);
 
   // Warm the Play Services verdict under the layer-2 splash, in parallel with auth hydration.
   // Auto-retrieval is optional; a missing Play Services falls back to manual OTP silently.

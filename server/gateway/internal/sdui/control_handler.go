@@ -179,11 +179,16 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "layout unavailable")
 		return
 	}
+	// One published layout serves all five languages: the header theme's `*_i18n` maps are resolved
+	// here, per request, so the cached compile stays language-neutral and an `en` read is unchanged.
+	lang := httpx.LocaleParam(r)
+	compiled.HeaderTheme = localizedTheme(compiled.HeaderTheme, lang)
 	districtLabel := district
 	if districtLabel == "" {
 		districtLabel = "PAN_INDIA"
 	}
-	etag := fmt.Sprintf(`"sdui-%s-%s-%s-v%d-e%d"`, vertical, screen, districtLabel, compiled.VersionNum, compiled.SduiEpoch)
+	etag := fmt.Sprintf(`"sdui-%s-%s-%s-v%d-e%d%s"`, vertical, screen, districtLabel,
+		compiled.VersionNum, compiled.SduiEpoch, localeTag(lang))
 	w.Header().Set("ETag", etag)
 	if ifNoneMatch(r.Header.Get("If-None-Match"), etag) {
 		edgecache.NotModified(w)
