@@ -1970,7 +1970,14 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		}
 	}
 	// Splits (migration 0221): one seller-visible sub-order per vendor store. Every order gets at
-	// least one split, so a seller never has to fall back to vendor_store_ids[1].
+	// least one split, so a seller never has to fall back to vendor_store_ids[1]. A store with no
+	// seller row cannot own a seller sub-order (seller_id is not null), so its lines keep a null
+	// split_id rather than failing the whole order.
+	splits = resolveSplitSellers(ctx, tx, splits)
+	splitByStore := map[string]string{}
+	for _, sp := range splits {
+		splitByStore[sp.StoreID] = sp.SplitID
+	}
 	for _, sp := range splits {
 		status := sp.Status
 		if status == "" {
@@ -1980,16 +1987,12 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 			insert into checkout.order_splits
 			  (split_id, order_id, store_id, seller_id, subtotal_paisa, product_tax_paisa,
 			   platform_fee_paisa, platform_gst_paisa, seller_payout_paisa, pickup_otp, status)
-			values ($1,$2,$3,nullif($4,''),$5,$6,$7,$8,$9,$10,$11)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 			on conflict (order_id, store_id) do nothing`,
 			sp.SplitID, o.ID, sp.StoreID, sp.SellerID, sp.SubtotalPaisa, sp.ProductTaxPaisa,
 			sp.PlatformFeePaisa, sp.PlatformGSTPaisa, sp.SellerPayoutPaisa, sp.PickupOTP, status); err != nil {
 			return err
 		}
-	}
-	splitByStore := map[string]string{}
-	for _, sp := range splits {
-		splitByStore[sp.StoreID] = sp.SplitID
 	}
 	for _, li := range lines {
 		if _, err := tx.Exec(ctx, `
@@ -2086,6 +2089,42 @@ func newPickupOTP() string {
 		return ""
 	}
 	return fmt.Sprintf("%06d", n.Int64()+100000)
+}
+
+// resolveSplitSellers fills each split's seller from directory.stores when the fee profile did not
+// carry one, and drops splits whose store has no seller at all: checkout.order_splits.seller_id is
+// not null, and a store with no seller has nothing to show in a seller queue.
+func resolveSplitSellers(ctx context.Context, tx pgx.Tx, splits []OrderSplit) []OrderSplit {
+	missing := make([]string, 0, len(splits))
+	for _, sp := range splits {
+		if sp.SellerID == "" {
+			missing = append(missing, sp.StoreID)
+		}
+	}
+	sellers := map[string]string{}
+	if len(missing) > 0 {
+		rows, err := tx.Query(ctx, `select id, coalesce(seller_id, '') from directory.stores where id = any($1)`, missing)
+		if err == nil {
+			for rows.Next() {
+				var storeID, sellerID string
+				if rows.Scan(&storeID, &sellerID) == nil && sellerID != "" {
+					sellers[storeID] = sellerID
+				}
+			}
+			rows.Close()
+		}
+	}
+	out := make([]OrderSplit, 0, len(splits))
+	for _, sp := range splits {
+		if sp.SellerID == "" {
+			sp.SellerID = sellers[sp.StoreID]
+		}
+		if sp.SellerID == "" {
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
 }
 
 // OrderByRxForUser returns the checkout order materialised for a prescription (rx_id), scoped to its
