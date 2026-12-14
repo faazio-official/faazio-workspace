@@ -2231,7 +2231,7 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		venueID, dishID, sellerID, status, all, inStock).
 		Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID, &m.DietaryType,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock)
+			&m.NameTA, &m.DescriptionTA, &m.InStock)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// A refused ACTIVE on the caller's own FOOD shop that is not live is its own answer: the
