@@ -16,7 +16,7 @@ alter table directory.menus
   add column if not exists timing_only_mode     boolean not null default false;
 
 create index if not exists products_admin_locked_idx
-  on catalog.products (seller_id) where admin_locked_disabled;
+  on catalog.products (store_id) where admin_locked_disabled;
 create index if not exists menus_admin_locked_idx
   on directory.menus (venue_id) where admin_locked_disabled;
 
