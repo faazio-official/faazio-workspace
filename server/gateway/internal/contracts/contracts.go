@@ -598,14 +598,22 @@ type MediaReader interface {
 	ByKey(ctx context.Context, key string) (MediaAsset, bool, error)
 }
 
+// ErrPhotoNotClaimable marks a shop-photo id that is neither a claimable draft nor a public image
+// this owner already holds: a guessed id, a private KYC document, or another shop's photo. It is a
+// typed error so the seller handler can answer the merchant's one recovery step (re-upload the
+// photos) instead of a 500 that names no cause.
+var ErrPhotoNotClaimable = errors.New("media: photo is not claimable")
+
 // PhotoClaimer promotes pre-uploaded DRAFT shop photos to ACTIVE and links them to the row that now
 // owns them (implemented by internal/media). A shop-front photo is uploaded before its seller/
 // inquiry row exists (the client only learns the row id after the create call), so the create path
 // claims the drafts inside its own transaction.
 //
-// Every id must be a DRAFT PUBLIC AVIF asset; Claim returns the object keys in the same order as
-// ids and fails when any id is unknown or in the wrong state, so a forged or stale id can never
-// attach someone else's image.
+// An id is claimable when it is a PUBLIC AVIF asset that is still a DRAFT, or one the SAME owner
+// already holds ACTIVE — a merchant resubmitting a rejected application, or a second shop of one
+// account attaching the gallery it already published. Claim returns the object keys in the same
+// order as ids and fails with ErrPhotoNotClaimable when any id is unknown or in the wrong state, so
+// a forged id can never attach another merchant's image.
 type PhotoClaimer interface {
 	Claim(ctx context.Context, q Querier, ids []string, ownerType, ownerID string) (keys []string, err error)
 }

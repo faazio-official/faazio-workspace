@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HiOutlineCheckCircle } from "react-icons/hi2";
 import { StepBusiness } from "./step-business";
 import { StepPayout } from "./step-payout";
 import type { UploadState } from "./document-field";
 import {
+  acquireSubmitLock,
   buildApplication,
   buildWebDraft,
   clearWebDraft,
@@ -12,6 +13,7 @@ import {
   newPayoutDraft,
   newVendorDraft,
   readWebDraft,
+  releaseSubmitLock,
   validateBusiness,
   validatePayout,
   writeWebDraft,
@@ -76,6 +78,10 @@ export function SellerRegistration() {
   const [tierCode, setTierCode] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // `submitting` is render state, so it cannot stop a second submit event dispatched before React
+  // re-renders (Enter plus a click, a double tap, a slow commit). This latch flips synchronously
+  // before any await and clears in the finally, so the second event is a no-op.
+  const submittingRef = useRef(false);
   const [sent, setSent] = useState<SellerApplication | null>(null);
   // Set when the gateway answers 409 application_already_exists: the merchant already holds an
   // application for this number, so the form is replaced by a card that says where to find it.
@@ -254,61 +260,88 @@ export function SellerRegistration() {
   }
 
   async function submit() {
-    if (submitting) return;
-    const businessProblem = validateBusiness(business, vendor);
-    if (businessProblem) {
-      setSubmitError(businessProblem);
-      setStep(1);
-      return;
-    }
-    const payoutProblem = validatePayout(payout, vendor, tierCode);
-    if (payoutProblem) {
-      setSubmitError(payoutProblem);
-      return;
-    }
-    const tier =
-      tiers.tiers.find((row) => row.tierCode === tierCode) ??
-      (defaultTier && defaultTier.tierCode === tierCode ? defaultTier : null);
-    if (!tier) {
-      setSubmitError("Choose a contract tier from the current list.");
-      return;
-    }
-    if (documentsUploading) {
-      setSubmitError("Wait for the document upload to finish before submitting.");
-      return;
-    }
-    if (documentsFailed) {
-      setSubmitError("A document upload failed — retry it below before submitting.");
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError("");
-    try {
-      const application = await submitSellerApplication(
-        buildApplication({
-          business,
-          vendor,
-          payout,
-          tierCode: tier.tierCode,
-          commissionPct: tier.commissionPct,
-        }),
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    // Two tabs restore the same draft and each keeps its own `submitting`, so the latch above cannot
+    // see the other tab; the shared lock can, and answers null while that tab is submitting.
+    const lock = acquireSubmitLock();
+    if (lock === null) {
+      submittingRef.current = false;
+      setSubmitError(
+        "This application is already being sent from another tab. Wait for it to finish, then reload this page.",
       );
-      setSent(application);
-      // The application is on the server now: the local draft has done its job.
-      clearWebDraft();
-      setRestoredDraft(false);
-    } catch (err) {
-      if (err instanceof GatewayError && err.code === "application_already_exists" && err.application) {
-        setExistingApplication(err.application);
+      return;
+    }
+    try {
+      const businessProblem = validateBusiness(business, vendor);
+      if (businessProblem) {
+        setSubmitError(businessProblem);
+        setStep(1);
         return;
       }
-      setSubmitError(
-        err instanceof GatewayError
-          ? err.message
-          : "We could not send your application. Check your connection and try again.",
-      );
+      const payoutProblem = validatePayout(payout, vendor, tierCode);
+      if (payoutProblem) {
+        setSubmitError(payoutProblem);
+        return;
+      }
+      const tier =
+        tiers.tiers.find((row) => row.tierCode === tierCode) ??
+        (defaultTier && defaultTier.tierCode === tierCode ? defaultTier : null);
+      if (!tier) {
+        setSubmitError("Choose a contract tier from the current list.");
+        return;
+      }
+      if (documentsUploading) {
+        setSubmitError("Wait for the document upload to finish before submitting.");
+        return;
+      }
+      if (documentsFailed) {
+        setSubmitError("A document upload failed — retry it below before submitting.");
+        return;
+      }
+      setSubmitting(true);
+      setSubmitError("");
+      try {
+        const application = await submitSellerApplication(
+          buildApplication({
+            business,
+            vendor,
+            payout,
+            tierCode: tier.tierCode,
+            commissionPct: tier.commissionPct,
+          }),
+        );
+        setSent(application);
+        // The application is on the server now: the local draft has done its job.
+        clearWebDraft();
+        setRestoredDraft(false);
+      } catch (err) {
+        // The gateway could not attach the shop photos (their media asset is gone, or no longer one
+        // this merchant may claim). Dropping the references is the one step that makes the retry
+        // work, so the form says so and the photo field comes back empty.
+        if (err instanceof GatewayError && err.code === "shop_photo_unavailable") {
+          setVendor((current) => ({ ...current, photos: [] }));
+          setSubmitError(err.message);
+          return;
+        }
+        if (err instanceof GatewayError && err.application) {
+          setExistingApplication(err.application);
+          // The application exists on the server: this draft, and every asset id in it, is spent.
+          clearWebDraft();
+          setRestoredDraft(false);
+          return;
+        }
+        setSubmitError(
+          err instanceof GatewayError
+            ? err.message
+            : "We could not send your application. Check your connection and try again.",
+        );
+      } finally {
+        setSubmitting(false);
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      releaseSubmitLock(lock);
     }
   }
 
@@ -339,32 +372,42 @@ export function SellerRegistration() {
 
   if (existingApplication) {
     const matched = existingApplication.matchedField;
+    // The rich 409 masks the number it holds; a conflict answered without one (an older gateway)
+    // still has to read as a sentence, so the copy falls back to "that phone number".
+    const signInPhone = existingApplication.maskedPhone || "that phone number";
     return (
       <div className="sell-done" role="status">
         <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
         <h2>Application already submitted</h2>
+        {/* The shop name is absent only when the row could not be read back (a purge between the
+            write and the answer): the card still says what this is and keeps its two actions. */}
         <p>
-          Your application for <strong>{existingApplication.businessName}</strong> is already{" "}
-          {applicationStatusLabel(existingApplication.status)}.
+          {existingApplication.businessName ? (
+            <>
+              Your application for <strong>{existingApplication.businessName}</strong> is already{" "}
+              {applicationStatusLabel(existingApplication.status)}.
+            </>
+          ) : (
+            <>Your application is already {applicationStatusLabel(existingApplication.status)}.</>
+          )}
         </p>
         {matched === "email" ? (
           <p>
             That application already uses{" "}
             <strong>{business.contactEmail || "this email address"}</strong> as its contact email.
-            Sign in to the Faazio app with <strong>{existingApplication.maskedPhone}</strong> to view
-            status or upload any requested documents.
+            Sign in to the Faazio app with <strong>{signInPhone}</strong> to view status or upload any
+            requested documents.
           </p>
         ) : matched === "both" ? (
           <p>
-            That application already has both this phone number (
-            <strong>{existingApplication.maskedPhone}</strong>) and this email address on it. Sign in
-            to the Faazio app with that number to view status or upload any requested documents.
+            That application already has both this phone number (<strong>{signInPhone}</strong>) and
+            this email address on it. Sign in to the Faazio app with that number to view status or
+            upload any requested documents.
           </p>
         ) : (
           <p>
-            That application is already registered with{" "}
-            <strong>{existingApplication.maskedPhone}</strong>. Sign in to the Faazio app with that
-            number to view status or upload any requested documents.
+            That application is already registered with <strong>{signInPhone}</strong>. Sign in to the
+            Faazio app with that number to view status or upload any requested documents.
           </p>
         )}
         <p className="sell-done-ref">

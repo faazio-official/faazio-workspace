@@ -76,7 +76,16 @@
   with, and **which submitted field collided** (`matchedField`: phone / email / both), with a **Sign in
   to Seller Console to manage or add a shop →** link (`https://app.faazio.com/seller/stores`) and a
   **Use a different email** / **Use a different phone number** button that returns to Step 1 with that
-  input cleared and focused — instead of a form or a bare `email_taken`.
+  input cleared and focused. Every duplicate answers with this one body — the guard before the write
+  and the two unique indexes after it — so a conflict the guard could not see (a concurrent submit, a
+  held `PENDING_DELETION` row) still renders the card and names the right field. The draft is cleared
+  on this answer: the application is on the server, so its stored asset IDs must never be resent.
+- **Photos no longer claimable:** `409 shop_photo_unavailable` (the media asset was swept or is no
+  longer one this merchant may claim) empties the photo field and asks for a re-upload; the merchant
+  adds the photos again and resubmits. It is a conflict, not a server fault.
+- **One submit at a time:** the form latches a synchronous in-flight ref and takes a cross-tab lock on
+  the stored draft, so a double click, Enter plus a click, or two restored tabs send one application;
+  the second surface is told it is already being sent.
 - **Error:** field-level checks identify missing or malformed details; gateway failures and failed
   uploads are reported inline, with no fake success state.
 - **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.

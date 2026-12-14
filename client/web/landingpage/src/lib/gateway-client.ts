@@ -2,9 +2,13 @@ import { gatewayUrl } from "./config";
 
 export interface GatewayErrorBody {
   code?: string;
+  /** Added to the duplicate-application 409 so a client that reads only this field still works. */
   message?: string;
-  /** The gateway's standard error envelope; read when the top-level fields are absent. */
-  error?: { code?: string; message?: string };
+  /**
+   * Two shapes reach this field: `httpx.Fail` writes the message as a string
+   * (`{"error":"…","code":"…"}`), and the duplicate-application 409 nests `{code, message}`.
+   */
+  error?: string | { code?: string; message?: string };
   status?: string;
   businessName?: string;
   maskedPhone?: string;
@@ -43,6 +47,18 @@ function readMatchedField(value: string | undefined): MatchedField {
   return value === "phone" || value === "email" || value === "both" ? value : "";
 }
 
+/**
+ * The 409 codes that mean "this merchant already has an application", with the input each one names
+ * when the body does not carry `matchedField`. `application_already_exists` is what the public route
+ * answers; `email_taken` / `phone_taken` are the app's codes, which a build of the landing page can
+ * still meet from an older gateway.
+ */
+const conflictCodes: Record<string, MatchedField> = {
+  application_already_exists: "",
+  email_taken: "email",
+  phone_taken: "phone",
+};
+
 async function readError(res: Response): Promise<GatewayError> {
   let body: GatewayErrorBody = {};
   try {
@@ -50,8 +66,10 @@ async function readError(res: Response): Promise<GatewayError> {
   } catch {
     // Non-JSON error bodies keep the status as the message.
   }
-  const code = body.code ?? body.error?.code ?? `http_${res.status}`;
-  const message = body.message ?? body.error?.message ?? `Request failed (${res.status}).`;
+  const nested = typeof body.error === "object" && body.error !== null ? body.error : undefined;
+  const flat = typeof body.error === "string" ? body.error : undefined;
+  const code = body.code ?? nested?.code ?? `http_${res.status}`;
+  const message = body.message ?? nested?.message ?? flat ?? `Request failed (${res.status}).`;
   const matchedField = readMatchedField(body.matchedField);
   // Every refused public call is recorded with its status and the gateway's code, so a merchant report
   // ("it just says no") can be matched to the gateway's own log line. The verdict only — never a body,
@@ -59,13 +77,14 @@ async function readError(res: Response): Promise<GatewayError> {
   console.error("[sell-with-us]", { status: res.status, code, matchedField });
   // A duplicate submission is not a failure the merchant can retry away: the gateway answers with the
   // application they already hold so the form can say where to look instead of showing an error.
+  const conflict = res.status === 409 ? conflictCodes[code] : undefined;
   const application =
-    code === "application_already_exists" && body.businessName
+    conflict !== undefined
       ? {
           status: body.status ?? "",
-          businessName: body.businessName,
+          businessName: body.businessName ?? "",
           maskedPhone: body.maskedPhone ?? "",
-          matchedField,
+          matchedField: matchedField || conflict,
         }
       : undefined;
   return new GatewayError(res.status, code, message, application);

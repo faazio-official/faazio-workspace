@@ -2,18 +2,19 @@ package media
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/testenv"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // draftAsset registers a fresh DRAFT PUBLIC AVIF row, the state POST /media/avif leaves an upload in,
 // and removes it (and any row over the same bytes) when the test ends.
-func draftAsset(t *testing.T, repo *Repo, hash string) contracts.MediaAsset {
+func draftAsset(t *testing.T, pool *pgxpool.Pool, repo *Repo, hash string) contracts.MediaAsset {
 	t.Helper()
-	pool := testenv.Pool(t)
 	asset, err := repo.Create(context.Background(), contracts.MediaAsset{
 		ID: mintID(), Kind: "PUBLIC", Bucket: "faazio-public",
 		Key: "media/claim/" + mintID() + ".avif", Mime: "image/avif", Bytes: 64,
@@ -39,7 +40,7 @@ func TestRepoClaimReclaimsOwnActivePhoto(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
-	asset := draftAsset(t, repo, strings.Repeat("b", 64))
+	asset := draftAsset(t, pool, repo, strings.Repeat("b", 64))
 
 	keys, err := repo.Claim(ctx, pool, []string{asset.ID}, "SHOP", "sel-claim-owner-a")
 	if err != nil {
@@ -57,9 +58,10 @@ func TestRepoClaimReclaimsOwnActivePhoto(t *testing.T) {
 		t.Fatalf("re-claim keys = %v, want [%s]", keys, asset.Key)
 	}
 
-	// Another seller must never be handed this blob by guessing its asset id.
-	if _, err := repo.Claim(ctx, pool, []string{asset.ID}, "SHOP", "sel-claim-owner-b"); err == nil {
-		t.Fatal("a foreign ACTIVE photo must not be claimable")
+	// Another seller must never be handed this blob by guessing its asset id — and the refusal is the
+	// typed sentinel the seller handler turns into "re-upload the photos", not a 500.
+	if _, err := repo.Claim(ctx, pool, []string{asset.ID}, "SHOP", "sel-claim-owner-b"); !errors.Is(err, contracts.ErrPhotoNotClaimable) {
+		t.Fatalf("a foreign ACTIVE photo claim = %v, want ErrPhotoNotClaimable", err)
 	}
 }
 
@@ -73,7 +75,7 @@ func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 	repo := New(pool)
 	ctx := context.Background()
 	hash := strings.Repeat("d", 64)
-	first := draftAsset(t, repo, hash)
+	first := draftAsset(t, pool, repo, hash)
 
 	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-create-owner-a"); err != nil {
 		t.Fatalf("claim first upload: %v", err)
@@ -87,6 +89,9 @@ func TestRepoCreateMintsDraftCopyForClaimedHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-upload of already-claimed bytes: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where id=$1`, second.ID)
+	})
 	if second.ID == first.ID {
 		t.Fatalf("re-upload returned the ACTIVE row %s, want a DRAFT copy", first.ID)
 	}

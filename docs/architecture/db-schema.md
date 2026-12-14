@@ -4120,6 +4120,16 @@ file the same application twice, or file it once and never find it again after i
   `409 application_already_exists` with `{status, businessName, maskedPhone}` and writes nothing. A
   `REJECTED` row is not blocked — the resubmission promotes it back to `PENDING_REVIEW` in place. The
   email uniqueness check (`contact_email`) is unchanged and runs independently of the phone index.
+  A duplicate the guard does not read (`INQUIRY`, `PENDING_DELETION`) or one created by a concurrent
+  submit reaches the write and collides on `sellers_contact_email_lower_uniq` or
+  `sellers_phone_active_uniq`; the `23505` is classified by `ConstraintName`, looked up across every
+  status and answered with the same 409, so neither index failure becomes a 500 or an
+  email-vs-phone mix-up.
+- **Shop photo claim.** `media.Claim` accepts a PUBLIC `image/avif` asset that is still a `DRAFT`,
+  or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
+  application, or a second shop of one account. `POST /media/avif` reuses the stored `r2_key` for
+  identical bytes but mints a fresh `DRAFT` row when the existing row is already `ACTIVE`, so a
+  deduplicated blob never hands one merchant another's asset and never blocks a claim.
 - **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
   persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
   the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the

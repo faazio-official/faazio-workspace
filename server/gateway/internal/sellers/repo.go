@@ -29,6 +29,11 @@ var ErrNotEditable = errors.New("sellers: application is not editable")
 // (migration 0068 enforces one application per lower-cased contact email).
 var ErrEmailTaken = errors.New("sellers: contact email already registered")
 
+// ErrPhoneTaken is returned when the owner phone already belongs to another application
+// (sellers_phone_active_uniq, 0197, enforces one non-rejected application per trailing ten digits).
+// It is its own sentinel so a phone collision is never reported to the merchant as an email one.
+var ErrPhoneTaken = errors.New("sellers: contact phone already registered")
+
 // ErrShopCategoryExists is returned when an already-approved (or still pending) seller submits a
 // shop for a Mart root category they already hold. Selling in another category means registering
 // another shop under a different root; the same root twice is a duplicate.
@@ -132,6 +137,19 @@ type Seller struct {
 	// It is what tells the credentials board that this seller still has no login to sign in with.
 	LoginState       string `json:"loginState,omitempty"`
 	LoginBlockReason string `json:"loginBlockReason,omitempty"`
+	// UserID is the customer-app account that filed the application (sellers.user_id, 0084). It is
+	// empty on a landing-page submission, which the app later claims by phone (0197), so the review
+	// page can say which of the two routes created the row. No PII beyond the account id.
+	UserID string `json:"userId,omitempty"`
+	// ApprovedAt/ApprovedBy record the ACTIVE transition (0224): when the application was first
+	// approved and the admin whose action did it. Empty for a row that never reached ACTIVE, and never
+	// cleared by a later suspension — the approval happened even if the account then stopped selling.
+	ApprovedAt string `json:"approvedAt,omitempty"`
+	ApprovedBy string `json:"approvedBy,omitempty"`
+	// DeletionRequestedAt/DeletionRequestedBy record the Super Admin drain request (0193) that parked
+	// the account in PENDING_DELETION, so the purge card can say who asked for the removal and when.
+	DeletionRequestedAt string `json:"deletionRequestedAt,omitempty"`
+	DeletionRequestedBy string `json:"deletionRequestedBy,omitempty"`
 }
 
 // ContractTier is one sellers.contract_tiers row: the server-owned commission + settlement terms a
@@ -264,6 +282,17 @@ type Vendor struct {
 	// its Food diet (VEG / NON_VEG / BOTH).
 	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
 	DietaryMode          string   `json:"dietaryMode,omitempty"`
+	// SellerSubCategoryNames are the leaves' names in the shop's own order, resolved on read
+	// (taxonomy.categories). The ids alone cannot be shown to a reviewer, and one name only names the
+	// first leaf — so a shop bound to several sub-categories would read as if it had one.
+	SellerSubCategoryNames []string `json:"sellerSubCategoryNames,omitempty"`
+	// ApprovalStatus is this shop's OWN verdict (0192): a second shop on an approved account waits as
+	// PENDING_REVIEW, so the review page reads the verdict from the shop it belongs to instead of the
+	// account-level rollup, which only ever carries the first shop's state.
+	ApprovalStatus string `json:"approvalStatus,omitempty"`
+	// OpenTime/CloseTime are the shop's IST selling window (0155); Hours is the display copy of it.
+	OpenTime  string `json:"openTime,omitempty"`
+	CloseTime string `json:"closeTime,omitempty"`
 	FSSAINumber            string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey           string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID       string `json:"fssaiCertAssetId,omitempty"`
@@ -474,7 +503,9 @@ const sellerColumns = `seller_id, owner_name, gstin, pan, address,
 	coalesce(source,'app'), coalesce(inquiry_category::text,''), inquiry_platform_fee_pct,
 	coalesce(inquiry_notes,''), shop_photos,
 	coalesce(inquiry_stage,'NEW'), coalesce(inquiry_assigned_to,''), inquiry_assigned_at,
-	login_state, coalesce(login_block_reason,'')`
+	login_state, coalesce(login_block_reason,''),
+	coalesce(user_id,''), approved_at, coalesce(approved_by,''),
+	deletion_requested_at, coalesce(deletion_requested_by,'')`
 
 const sellerSelect = `select ` + sellerColumns + ` from sellers.sellers`
 
@@ -496,7 +527,9 @@ const sellerColumnsOnS = `s.seller_id, s.owner_name, s.gstin, s.pan, s.address,
 	coalesce(s.source,'app'), coalesce(s.inquiry_category::text,''), s.inquiry_platform_fee_pct,
 	coalesce(s.inquiry_notes,''), s.shop_photos,
 	coalesce(s.inquiry_stage,'NEW'), coalesce(s.inquiry_assigned_to,''), s.inquiry_assigned_at,
-	s.login_state, coalesce(s.login_block_reason,'')`
+	s.login_state, coalesce(s.login_block_reason,''),
+	coalesce(s.user_id,''), s.approved_at, coalesce(s.approved_by,''),
+	s.deletion_requested_at, coalesce(s.deletion_requested_by,'')`
 
 // vendorRollup aggregates each account's shops (directory.stores) so a seller read can carry the
 // vendor count and the distinct app brands it operates — one account may own shops in several apps.
@@ -818,6 +851,63 @@ func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string
 	return out, true, nil
 }
 
+// conflictColumns is the projection every conflict lookup scans, in ExistingApplication order. The
+// business name is the account's first shop (the same fallback the duplicate guard reads), so the
+// card can name the shop the merchant recognises.
+const conflictColumns = `seller_id, owner_name, coalesce(phone,''), status::text,
+	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
+	           order by st.created_at limit 1), owner_name)`
+
+// FindConflictByPhone returns the row that owns a normalised owner phone in ANY status, for the 409
+// a unique index raised after FindActiveByPhoneOrEmail answered "no": that guard reads only
+// PENDING_REVIEW / ACTIVE / SUSPENDED, while sellers_phone_active_uniq (0197) also covers INQUIRY.
+// It answers the ExistingApplication shape, so the merchant gets the same duplicate card.
+//
+// It is only ever reached from a 23505 (a rare path), so the trailing-ten-digits match does not use
+// sellers_phone_active_uniq and reads the table instead — that is the price of answering a
+// conflict the guard could not see.
+func (r *Repo) FindConflictByPhone(ctx context.Context, phone string) (ExistingApplication, bool, error) {
+	key := phoneMatchKey(phone)
+	if key == "" {
+		return ExistingApplication{}, false, nil
+	}
+	return r.findConflict(ctx, `right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`, key, "phone")
+}
+
+// FindConflictByEmail returns the row that owns a lower-cased contact email in ANY status, for the
+// same reason as FindConflictByPhone: sellers_contact_email_lower_uniq (0068) is a full index, so it
+// also covers PENDING_DELETION and REJECTED, which the duplicate guard and the two promote
+// matchers never read.
+func (r *Repo) FindConflictByEmail(ctx context.Context, email string) (ExistingApplication, bool, error) {
+	mail := strings.ToLower(strings.TrimSpace(email))
+	if mail == "" {
+		return ExistingApplication{}, false, nil
+	}
+	return r.findConflict(ctx, `lower(contact_email) = $1`, mail, "email")
+}
+
+// findConflict runs one conflict lookup. where is a package-level predicate constant chosen by the
+// two callers above (never caller data, so nothing is interpolated into the statement) and field is
+// the column it matched, which the 409 carries as matchedField.
+func (r *Repo) findConflict(ctx context.Context, where, value, field string) (ExistingApplication, bool, error) {
+	if r.pool == nil {
+		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	var out ExistingApplication
+	err := r.pool.QueryRow(ctx, `select `+conflictColumns+` from sellers.sellers s
+		 where `+where+`
+		 order by updated_at desc nulls last limit 1`, value).
+		Scan(&out.SellerID, &out.OwnerName, &out.Phone, &out.Status, &out.BusinessName)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ExistingApplication{}, false, nil
+		}
+		return ExistingApplication{}, false, err
+	}
+	out.MatchedField = field
+	return out, true, nil
+}
+
 // UserID returns the auth user_id that owns this seller application (the applicant's identity), or
 // "" when unlinked. Used to target an onboarding status notification at the applicant.
 func (r *Repo) UserID(ctx context.Context, sellerID string) (string, error) {
@@ -910,6 +1000,10 @@ func (r *Repo) DetailByID(ctx context.Context, id string) (Detail, bool, error) 
 }
 
 // Vendors returns every vendor (directory.stores row) owned by the account.
+// Vendors returns every vendor (directory.stores row) owned by the account. Each row carries its OWN
+// approval verdict and IST selling window (0192/0155): a second shop added to an approved account
+// waits as PENDING_REVIEW, so the verdict has to be read per shop rather than from the account's
+// first-shop rollup.
 func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("sellers: database not configured")
@@ -925,7 +1019,12 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.address,''), coalesce(st.phone,''), coalesce(st.hours,''),
 		       st.latitude, st.longitude,
 		       coalesce(st.photo_keys,'{}'), coalesce(st.photo_asset_ids,'{}'),
-		       coalesce(st.seller_subcategory_ids,'{}'), coalesce(st.dietary_mode,'BOTH')
+		       coalesce(st.seller_subcategory_ids,'{}'), coalesce(st.dietary_mode,'BOTH'),
+		       coalesce(st.approval_status::text,'PENDING_REVIEW'),
+		       coalesce(st.open_time,''), coalesce(st.close_time,''),
+		       coalesce((select array_agg(c.name order by sid.ord)
+		                   from unnest(st.seller_subcategory_ids) with ordinality as sid(id, ord)
+		                   join taxonomy.categories c on c.id = sid.id), '{}')
 		  from directory.stores st
 		  join sellers.sellers s on s.seller_id = st.seller_id
 		  left join taxonomy.categories c1 on c1.id = st.seller_category_id
@@ -945,7 +1044,9 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 			&v.DrugLicenseNumber, &v.DrugLicenseCertKey, &v.DrugLicenseCertAssetID,
 			&v.StateCode, &v.DistrictCode, &v.Address, &v.Phone, &v.Hours,
 			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs,
-			&v.SellerSubCategoryIDs, &v.DietaryMode); err != nil {
+			&v.SellerSubCategoryIDs, &v.DietaryMode,
+			&v.ApprovalStatus, &v.OpenTime, &v.CloseTime,
+			&v.SellerSubCategoryNames); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -1159,10 +1260,12 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			timeOrNil(s.ValidatedAt), nullIfEmpty(s.ValidatedBy), s.Source))
 	}
 	if err != nil {
-		// The only unique constraint this write can hit is the contact-email index
-		// (seller_id is a random slug); surface it as a typed error so the handler returns 409.
-		if isUniqueViolation(err) {
-			return Seller{}, ErrEmailTaken
+		// Only two unique indexes can refuse this write (seller_id is a random slug): the
+		// contact-email index and the active-phone index. The constraint name is the only thing
+		// that says which field the merchant must change, so a phone collision is never surfaced
+		// as an email one.
+		if conflict := conflictErr(err); conflict != nil {
+			return Seller{}, conflict
 		}
 		return Seller{}, err
 	}
@@ -1427,7 +1530,16 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 		         when $2::seller_status = 'ACTIVE'::seller_status then '[]'::jsonb
 		         when $2::seller_status = 'REJECTED'::seller_status and $3::text <> '' then
 		           rejection_history || jsonb_build_object('reason', $3::text, 'adminId', $4::text, 'createdAt', now())
-		         else rejection_history end
+		         else rejection_history end,
+		       -- 0224: the first ACTIVE transition is the approval, so the moment is stamped once
+		       -- (coalesce keeps it through a suspend → reactivate round trip) and the admin whose
+		       -- action landed it is recorded. Both are read back by the admin seller detail.
+		       approved_at = case
+		         when $2::seller_status = 'ACTIVE'::seller_status then coalesce(approved_at, now())
+		         else approved_at end,
+		       approved_by = case
+		         when $2::seller_status = 'ACTIVE'::seller_status and $4::text <> '' then $4::text
+		         else approved_by end
 		 where seller_id = $1
 		 returning `+sellerColumns, id, status, reason, actorID))
 	if err != nil {
@@ -1840,8 +1952,8 @@ func (r *Repo) EditRequest(ctx context.Context, id string, next Seller, bank *Ba
 		next.BusinessAddress, nullIfEmpty(next.ContactPhone), next.ContactEmail, next.StateCode,
 		nullIfEmpty(next.DistrictCode), next.Latitude, next.Longitude))
 	if err != nil {
-		if isUniqueViolation(err) {
-			return Seller{}, nil, ErrEmailTaken
+		if conflict := conflictErr(err); conflict != nil {
+			return Seller{}, nil, conflict
 		}
 		return Seller{}, nil, err
 	}
@@ -2404,6 +2516,8 @@ type sellerScan struct {
 	fee         *int
 	photos      []byte
 	assignedAt  *time.Time
+	approvedAt  *time.Time
+	deletedAt   *time.Time
 }
 
 // dest returns the scan targets in sellerColumns order. Both seller readers share it so a new
@@ -2422,6 +2536,8 @@ func (sc *sellerScan) dest() []any {
 		&sc.s.Source, &sc.s.InquiryCategory, &sc.fee, &sc.s.InquiryNotes, &sc.photos,
 		&sc.s.InquiryStage, &sc.s.InquiryAssignedTo, &sc.assignedAt,
 		&sc.s.LoginState, &sc.s.LoginBlockReason,
+		&sc.s.UserID, &sc.approvedAt, &sc.s.ApprovedBy,
+		&sc.deletedAt, &sc.s.DeletionRequestedBy,
 	}
 }
 
@@ -2445,6 +2561,12 @@ func (sc *sellerScan) seller() Seller {
 	}
 	if sc.assignedAt != nil {
 		s.InquiryAssignedAt = sc.assignedAt.UTC().Format(time.RFC3339)
+	}
+	if sc.approvedAt != nil {
+		s.ApprovedAt = sc.approvedAt.UTC().Format(time.RFC3339)
+	}
+	if sc.deletedAt != nil {
+		s.DeletionRequestedAt = sc.deletedAt.UTC().Format(time.RFC3339)
 	}
 	if len(sc.history) > 0 {
 		s.RejectionHistory = json.RawMessage(sc.history)
@@ -3528,6 +3650,44 @@ func shortID() string {
 func isUniqueViolation(err error) bool {
 	var pgErr interface{ SQLState() string }
 	return errors.As(err, &pgErr) && pgErr.SQLState() == "23505"
+}
+
+// uniqueViolationConstraint returns the index a 23505 collided on, or "" when err is not a unique
+// violation (a bad connection, a check constraint, a deadline).
+func uniqueViolationConstraint(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return pgErr.ConstraintName
+	}
+	return ""
+}
+
+// conflictErr maps a unique violation on sellers.sellers to the identifier that actually collided:
+// sellers_phone_active_uniq (the trailing-ten-digits index, 0197) is ErrPhoneTaken and
+// sellers_contact_email_lower_uniq (0068) is ErrEmailTaken. An unnamed 23505 stays ErrEmailTaken —
+// the behaviour every caller had before the phone was classified — and a non-unique failure returns
+// nil so the caller keeps its own error.
+func conflictErr(err error) error {
+	switch uniqueViolationConstraint(err) {
+	case "":
+		return nil
+	case "sellers_phone_active_uniq":
+		return ErrPhoneTaken
+	default:
+		return ErrEmailTaken
+	}
+}
+
+// conflictField names the field one of the conflict sentinels is about, so the handler can look that
+// column up and answer with matchedField. ok is false for any other error.
+func conflictField(err error) (field string, ok bool) {
+	switch {
+	case errors.Is(err, ErrPhoneTaken):
+		return "phone", true
+	case errors.Is(err, ErrEmailTaken):
+		return "email", true
+	}
+	return "", false
 }
 
 // isNoRows reports pgx.ErrNoRows (a RETURNING that matched nothing).

@@ -3,9 +3,12 @@ package sellers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -173,5 +176,124 @@ func TestPublicSellerHeldApplicationAnswersConflictCard(t *testing.T) {
 	}
 	if conflict.BusinessName == "" || conflict.MaskedPhone == "" {
 		t.Fatalf("conflict = %+v, want the held application's shop name and masked phone", conflict)
+	}
+}
+
+
+// TestCreateExtendedReportsPhoneTaken pins the classifier: only the trailing ten digits collide, so
+// the refusal must name the phone. Before it, every 23505 became ErrEmailTaken and the merchant was
+// told to change a free field.
+func TestCreateExtendedReportsPhoneTaken(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+	dropMerchant(t, pool, "classify-a@example.com", "9876500300")
+	dropMerchant(t, pool, "classify-b@example.com", "9876500300")
+
+	seed := func(email string) (Seller, error) {
+		return repo.CreateExtended(ctx, "", Seller{
+			OwnerName: "Classifier", PAN: "ABCDE1234F", BusinessAddress: "1 Test Road",
+			ContactPhone: "+91 98765 00300", ContactEmail: email,
+			StateCode: "PY", DistrictCode: "PY1",
+		}, nil, nil, nil, nil, nil)
+	}
+	if _, err := seed("classify-a@example.com"); err != nil {
+		t.Fatalf("seed application: %v", err)
+	}
+	// The same number typed differently, a different email: only sellers_phone_active_uniq can refuse
+	// this write.
+	if _, err := seed("classify-b@example.com"); !errors.Is(err, ErrPhoneTaken) {
+		t.Fatalf("second application on the same phone = %v, want ErrPhoneTaken", err)
+	}
+}
+
+// TestFindConflictCoversNonGuardStatuses pins the lookup a 23505 uses. The duplicate guard reads
+// three statuses; the two unique indexes also cover INQUIRY, PENDING_DELETION and REJECTED, so a
+// conflict the guard could not see still names the row and the field the merchant must change.
+func TestFindConflictCoversNonGuardStatuses(t *testing.T) {
+	const email = "held-lookup@example.com"
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+	dropMerchant(t, pool, email, "9876500500")
+
+	if _, err := repo.CreateExtended(ctx, "", Seller{
+		OwnerName: "Held Lookup", PAN: "ABCDE1234F", BusinessAddress: "3 Test Road",
+		ContactPhone: "+919876500500", ContactEmail: email, StateCode: "PY", DistrictCode: "PY1",
+	}, nil, nil, nil, nil, nil); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`update sellers.sellers set status='PENDING_DELETION'::seller_status
+		  where lower(contact_email)=lower($1)`, email); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+
+	if _, found, err := repo.FindActiveByPhoneOrEmail(ctx, "9876500500", email); err != nil || found {
+		t.Fatalf("guard found=%v err=%v, want the held row invisible to it", found, err)
+	}
+	byEmail, found, err := repo.FindConflictByEmail(ctx, strings.ToUpper(email))
+	if err != nil || !found || byEmail.MatchedField != "email" {
+		t.Fatalf("email conflict lookup = %+v found=%v err=%v", byEmail, found, err)
+	}
+	byPhone, found, err := repo.FindConflictByPhone(ctx, "98765 00500")
+	if err != nil || !found || byPhone.MatchedField != "phone" {
+		t.Fatalf("phone conflict lookup = %+v found=%v err=%v", byPhone, found, err)
+	}
+	if byPhone.SellerID != byEmail.SellerID || byPhone.BusinessName == "" {
+		t.Fatalf("lookups disagreed: phone %+v vs email %+v", byPhone, byEmail)
+	}
+}
+
+// TestPublicSellerConcurrentSubmitAnswersPhoneConflict pins the race behind "a 409 and a 500 on one
+// attempt": two tabs (or a double submit) POST the same owner number with different emails. One
+// wins; the other is answered as the duplicate on the PHONE — whichever check caught the committed
+// row — instead of a 500 or an email collision.
+func TestPublicSellerConcurrentSubmitAnswersPhoneConflict(t *testing.T) {
+	pool := testenv.Pool(t)
+	h := mediaRouter(t, pool)
+	repo := media.New(pool)
+	dropMerchant(t, pool, "race-a@example.com", "9876500400")
+	dropMerchant(t, pool, "race-b@example.com", "9876500400")
+
+	bodies := []string{
+		publicBody("race-a@example.com", "9876500400", freshPhoto(t, pool, repo).ID),
+		publicBody("race-b@example.com", "9876500400", freshPhoto(t, pool, repo).ID),
+	}
+	results := make([]*httptest.ResponseRecorder, len(bodies))
+	var wg sync.WaitGroup
+	for i, body := range bodies {
+		wg.Add(1)
+		go func(i int, body string) {
+			defer wg.Done()
+			results[i] = do(t, h, http.MethodPost, "/public/sellers", body, nil)
+		}(i, body)
+	}
+	wg.Wait()
+
+	var conflict *httptest.ResponseRecorder
+	created := 0
+	for _, rec := range results {
+		switch rec.Code {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+			conflict = rec
+		}
+	}
+	if created != 1 || conflict == nil {
+		t.Fatalf("statuses = %d then %d, want one 201 and one 409",
+			results[0].Code, results[1].Code)
+	}
+	var body struct {
+		Code         string `json:"code"`
+		MatchedField string `json:"matchedField"`
+	}
+	if err := json.Unmarshal(conflict.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "application_already_exists" || body.MatchedField != "phone" {
+		t.Fatalf("conflict = %+v (body=%s), want application_already_exists on the phone",
+			body, conflict.Body.String())
 	}
 }

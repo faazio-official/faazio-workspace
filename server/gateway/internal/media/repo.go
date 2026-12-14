@@ -30,6 +30,10 @@ from media.assets`
 // Create inserts a DRAFT asset. media_assets_hash_uniq makes the blob the identity, so identical bytes
 // are never stored twice: when a row already carries the same hash the existing row is returned
 // untouched (the caller sees a key other than the one it minted and reuses that stored blob).
+//
+// A row that was already claimed (ACTIVE) belongs to the owner who claimed it, so it is not handed
+// back: a second uploader gets its own DRAFT row over the same stored object instead (no second R2
+// upload, and the claim path below stays "an image you uploaded" — never another shop's photo).
 func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error) {
 	if r.pool == nil {
 		return contracts.MediaAsset{}, fmt.Errorf("media: database not configured")
@@ -44,7 +48,18 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 	if asset.ID != "" {
 		return asset, nil
 	}
-	return r.byHash(ctx, a.Hash)
+	stored, err := r.byHash(ctx, a.Hash)
+	if err != nil {
+		return contracts.MediaAsset{}, err
+	}
+	if stored.Status != "ACTIVE" {
+		return stored, nil
+	}
+	return r.insert(ctx, contracts.MediaAsset{
+		ID: a.ID, OwnerType: a.OwnerType, OwnerID: a.OwnerID, Kind: a.Kind,
+		Bucket: stored.Bucket, Key: stored.Key, Mime: stored.Mime, Bytes: stored.Bytes,
+		Width: stored.Width, Height: stored.Height, CreatedBy: a.CreatedBy,
+	}, "")
 }
 
 // insert runs the row write. With `on conflict (hash) do nothing` it returns no row when those bytes are
@@ -121,9 +136,13 @@ func (r *Repo) Confirm(ctx context.Context, id, ownerType, ownerID, actorID stri
 // statement so the caller's transaction can attach shop photos to a row it is creating. It returns
 // the object keys in the same order as ids.
 //
-// Every id must exist, still be a DRAFT, be a PUBLIC asset and carry image/avif — otherwise the whole
-// claim fails and the caller's transaction rolls back. That is what stops a client from attaching an
-// asset it did not upload (or a private KYC document) by guessing an id.
+// An id is claimable when the asset is a PUBLIC AVIF image and is either still a DRAFT, or is
+// ACTIVE and already held by THIS owner (or carries no owner at all, a row claimed before owners
+// were recorded). That second case is what a resubmitted application needs: its shop photo was
+// claimed by the application it is resubmitting, so refusing it rolled the whole submission back
+// with a 500. Anything else — an unknown id, a private KYC document, another merchant's photo — is
+// contracts.ErrPhotoNotClaimable, which is what stops a client from attaching an asset it did not
+// upload by guessing an id.
 func (r *Repo) Claim(ctx context.Context, q contracts.Querier, ids []string, ownerType, ownerID string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -135,8 +154,11 @@ func (r *Repo) Claim(ctx context.Context, q contracts.Querier, ids []string, own
 		with claimed as (
 		  update media.assets
 		     set status = 'ACTIVE', owner_type = $2, owner_id = $3, updated_at = now()
-		   where id = any($1::text[]) and status = 'DRAFT'
+		   where id = any($1::text[])
 		     and kind = 'PUBLIC' and mime = 'image/avif'
+		     and (status = 'DRAFT'
+		          or (status = 'ACTIVE'
+		              and (coalesce(owner_id, '') in ('', coalesce($3, '')))))
 		  returning id, r2_key
 		)
 		select array_agg(r2_key order by array_position($1::text[], id))
@@ -146,7 +168,7 @@ func (r *Repo) Claim(ctx context.Context, q contracts.Querier, ids []string, own
 		return nil, err
 	}
 	if len(keys) != len(ids) {
-		return nil, fmt.Errorf("media: %d of %d photos are not claimable drafts", len(ids)-len(keys), len(ids))
+		return nil, fmt.Errorf("%w: %d of %d photos", contracts.ErrPhotoNotClaimable, len(ids)-len(keys), len(ids))
 	}
 	return keys, nil
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -610,6 +611,52 @@ func duplicateApplicationMessage(matchedField string) string {
 	}
 }
 
+// writeApplicationConflict answers the one 409 for "this merchant already has an application" —
+// the same body whether the duplicate guard read the row before the write or a unique index
+// refused the write after it. The landing page renders its duplicate card from `code` and
+// `businessName` alone, so both paths must carry them, and `matchedField` names the single input
+// the merchant has to change. `via` records which check caught it: "guard" is the ordinary answer,
+// "index" means a concurrent submit or a status the guard does not read.
+func (h *Handler) writeApplicationConflict(w http.ResponseWriter, r *http.Request, app ExistingApplication, source, via string) {
+	message := duplicateApplicationMessage(app.MatchedField)
+	h.log(r, "SELLER_APPLICATION_EXISTS", app.SellerID, nil, map[string]string{
+		"status": app.Status, "source": source, "matchedField": app.MatchedField, "via": via,
+	})
+	httpx.JSON(w, http.StatusConflict, map[string]any{
+		"error":        map[string]string{"code": "application_already_exists", "message": message},
+		"code":         "application_already_exists",
+		"message":      message,
+		"status":       app.Status,
+		"businessName": app.BusinessName,
+		"maskedPhone":  maskPhone(app.Phone),
+		"matchedField": app.MatchedField,
+	})
+}
+
+// indexedConflict resolves the row a unique index collided with, by the column the index named.
+// The row can be gone by the time this reads it (a purge between the INSERT and the read), so the
+// card is answered from what the applicant just sent rather than a second failure for a request
+// they have already lost.
+func (h *Handler) indexedConflict(r *http.Request, req createSellerRequest, field string) ExistingApplication {
+	lookup, value := h.repo.FindConflictByEmail, req.ContactEmail
+	if field == "phone" {
+		lookup, value = h.repo.FindConflictByPhone, req.ContactPhone
+	}
+	app, found, err := lookup(r.Context(), value)
+	if err != nil {
+		logSellerPersistenceError(r, "conflict_lookup", err)
+	}
+	if found {
+		app.MatchedField = field
+		return app
+	}
+	shop := strings.TrimSpace(req.OwnerName)
+	if len(req.Vendors) > 0 && strings.TrimSpace(req.Vendors[0].Name) != "" {
+		shop = strings.TrimSpace(req.Vendors[0].Name)
+	}
+	return ExistingApplication{BusinessName: shop, Phone: req.ContactPhone, MatchedField: field}
+}
+
 // createPublic accepts the landing-page application with no user JWT and no OTP signature. It runs the
 // same field, identifier, compliance, rate-card and clickwrap gates, then persists with a NULL user_id
 // and source 'web'. The row is a normal PENDING_REVIEW application the Super Admin queue reviews.
@@ -993,25 +1040,7 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 			return
 		}
 		if found && (public || existingApp.UserID != accountID) {
-			// Name the field that collided: the landing page can only send the applicant back to the
-			// right input when the answer says "phone" or "email", never "phone number or email".
-			message := duplicateApplicationMessage(existingApp.MatchedField)
-			h.log(r, "SELLER_APPLICATION_EXISTS", existingApp.SellerID, nil, map[string]string{
-				"status":       existingApp.Status,
-				"source":       req.Source,
-				"matchedField": existingApp.MatchedField,
-			})
-			httpx.JSON(w, http.StatusConflict, map[string]any{
-				"error": map[string]string{
-					"code":    "application_already_exists",
-					"message": message,
-				},
-				"code":         "application_already_exists",
-				"status":       existingApp.Status,
-				"businessName": existingApp.BusinessName,
-				"maskedPhone":  maskPhone(existingApp.Phone),
-				"matchedField": existingApp.MatchedField,
-			})
+			h.writeApplicationConflict(w, r, existingApp, req.Source, "guard")
 			return
 		}
 	}
@@ -1123,7 +1152,27 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 	s, err := h.repo.CreateExtended(r.Context(), accountID, seller, bank, docs, vendors, report.Checks, h.photos)
 	if err != nil {
 		logSellerPersistenceError(r, "create", err)
-		if errors.Is(err, ErrEmailTaken) {
+		// A shop photo that can no longer be claimed is not a server fault: the merchant re-uploads
+		// it. It is its own code so the form can drop the dead references and retry, instead of
+		// resubmitting the same ids that will fail again.
+		if errors.Is(err, contracts.ErrPhotoNotClaimable) {
+			httpx.Fail(w, http.StatusConflict, "shop_photo_unavailable",
+				"one or more shop photos could not be attached — re-upload them and submit again")
+			return
+		}
+		// A unique index means this merchant already holds an application the guard could not see
+		// (a concurrent submit, or a status that guard does not read). The app keeps the machine
+		// codes its own screen maps; the public form gets the duplicate card it can act on, naming
+		// the field the index collided on rather than "could not create seller".
+		if field, taken := conflictField(err); taken {
+			if public {
+				h.writeApplicationConflict(w, r, h.indexedConflict(r, req, field), req.Source, "index")
+				return
+			}
+			if field == "phone" {
+				httpx.Fail(w, http.StatusConflict, "phone_taken", "a seller application with this contact phone already exists")
+				return
+			}
 			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			return
 		}
@@ -1889,6 +1938,10 @@ func (h *Handler) edit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, ErrNotEditable) {
 			httpx.Fail(w, http.StatusConflict, "not_editable", "only a rejected application can be edited")
+			return
+		}
+		if errors.Is(err, ErrPhoneTaken) {
+			httpx.Fail(w, http.StatusConflict, "phone_taken", "a seller application with this contact phone already exists")
 			return
 		}
 		if errors.Is(err, ErrEmailTaken) {
@@ -3304,6 +3357,42 @@ func logSellerPersistenceError(r *http.Request, operation string, err error) {
 	slog.ErrorContext(r.Context(), "seller_persistence_failed", fields...)
 }
 
+// persistenceErrorTagPattern matches the static tag a package error starts with ("media: …").
+var persistenceErrorTagPattern = regexp.MustCompile(`^([a-z][a-z0-9_]*): `)
+
+// persistenceErrorTag returns the static tag an error message starts with, or "". Only a bare
+// lowercase word before ": " matches, so a DSN, a host, a credential or an id never reaches the log
+// through it.
+func persistenceErrorTag(err error) string {
+	if match := persistenceErrorTagPattern.FindStringSubmatch(err.Error()); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// persistenceReasonShapes are the two shapes a trigger message could carry PII in.
+var persistenceReasonShapes = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{regexp.MustCompile(`\S+@\S+`), "<email>"},
+	{regexp.MustCompile(`\+?\d{10,}`), "<number>"},
+}
+
+// redactPersistenceReason strips the PII a trigger message could interpolate and bounds its length,
+// so a check_violation can be logged at all (Postgres puts the reason in Message, never in
+// ConstraintName) without writing a merchant's email or number to the log.
+func redactPersistenceReason(message string) string {
+	out := message
+	for _, shape := range persistenceReasonShapes {
+		out = shape.pattern.ReplaceAllString(out, shape.replacement)
+	}
+	if runes := []rune(out); len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return out
+}
+
 func sellerPersistenceErrorFields(err error) []any {
 	var fields []any
 	var staged interface{ PersistenceStage() string }
@@ -3325,6 +3414,11 @@ func sellerPersistenceErrorFields(err error) []any {
 		if pgErr.ConstraintName != "" {
 			fields = append(fields, "constraint", pgErr.ConstraintName)
 		}
+		// A trigger that raises with errcode check_violation names no constraint: its reason lives
+		// in Message, and without it a 23514 is unreadable in the log.
+		if pgErr.ConstraintName == "" && pgErr.Message != "" {
+			fields = append(fields, "reason", redactPersistenceReason(pgErr.Message))
+		}
 		return fields
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -3333,7 +3427,13 @@ func sellerPersistenceErrorFields(err error) []any {
 	if errors.Is(err, context.Canceled) {
 		return append(fields, "error_type", "canceled")
 	}
-	return append(fields, "error_type", fmt.Sprintf("%T", err))
+	// A non-pg failure (the media registry, the pool) has no sqlstate, and its own message can carry
+	// a DSN or a credential: only the static tag it starts with is logged.
+	fields = append(fields, "error_type", fmt.Sprintf("%T", err))
+	if tag := persistenceErrorTag(err); tag != "" {
+		fields = append(fields, "reason", tag)
+	}
+	return fields
 }
 
 // log writes one audit row; never fails the request (best-effort, but recorded).
