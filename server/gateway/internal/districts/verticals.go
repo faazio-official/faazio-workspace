@@ -15,6 +15,14 @@ var verticalColumns = map[string]string{
 	"pharma": "pharma_access",
 }
 
+// districtMasterColumns maps the same verticals to the DISTRICT-level switch added in 0222. Turning
+// Pharma off on the district itself gates it even when the district has zero admins.
+var districtMasterColumns = map[string]string{
+	"mart":   "mart_enabled",
+	"food":   "food_enabled",
+	"pharma": "pharma_enabled",
+}
+
 // NormaliseVertical lower-cases a vertical name and reports whether it is one of mart/food/pharma.
 func NormaliseVertical(v string) (string, bool) {
 	v = strings.ToLower(strings.TrimSpace(v))
@@ -25,9 +33,19 @@ func NormaliseVertical(v string) (string, bool) {
 // districtAvailableExpr is the single definition of "this vertical is live in this district": at
 // least one active district admin holds it, and every vertical is live while the district has no
 // active admin (so a district that never had a roster row is not silently switched off).
+// The district's own switch is ANDed in: the vertical is live only when the district master row
+// leaves it enabled AND the admin roster (when it has one) agrees.
 func districtAvailableExpr(column, districtCodeArg string) string {
-	return fmt.Sprintf(`coalesce((select bool_or(a.%s) from admins.district_admins a
-		where a.district_code = %s and a.active), true)`, column, districtCodeArg)
+	master := "mart_enabled"
+	for v, c := range verticalColumns {
+		if c == column {
+			master = districtMasterColumns[v]
+		}
+	}
+	return fmt.Sprintf(`(coalesce((select d.%s from admins.district_master d
+		where d.district_code = %s and d.deleted_at is null), true)
+		and coalesce((select bool_or(a.%s) from admins.district_admins a
+		where a.district_code = %s and a.active), true))`, master, districtCodeArg, column, districtCodeArg)
 }
 
 // VerticalAvailable reports whether one vertical is live in one district. Unknown verticals return

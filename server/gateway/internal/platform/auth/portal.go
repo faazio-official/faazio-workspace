@@ -146,6 +146,30 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 		if claims.ParentUserID == "" {
 			return jwtClaims{}, errors.New("portal district-sub token missing parent_user_id")
 		}
+	case RoleJillaAdmin:
+		// Cluster scope (0222) lives in admins.portal_users.scope_jillas, read at login for the
+		// capability baseline; the token carries no district/state claim.
+		claims.DistrictCode = ""
+		claims.StateCode = ""
+	case RoleZonalAdmin:
+		// A zone tier sits inside exactly one district: the district claim is mandatory and every
+		// handler that scopes a DISTRICT_ADMIN by district_code scopes a ZONAL_ADMIN the same way.
+		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
+		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
+			return jwtClaims{}, errors.New("portal zonal-admin token missing district_code")
+		}
+		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
+	case RoleJillaSubAdmin, RoleZonalSubAdmin:
+		// Sub admins of the jilla/zone tiers hold one district and a parent link, like a district sub
+		// admin; grant expiry is enforced by the identity resolver, not here.
+		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
+		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
+			return jwtClaims{}, errors.New("portal sub-admin token missing district_code")
+		}
+		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
+		if claims.ParentUserID == "" {
+			return jwtClaims{}, errors.New("portal sub-admin token missing parent_user_id")
+		}
 	default:
 		return jwtClaims{}, errors.New("portal token role not allowed")
 	}

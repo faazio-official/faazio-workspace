@@ -92,7 +92,8 @@ func loadRegistry() {
 			}
 			baselines[role] = set
 		}
-		for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin, RoleSeller} {
+		for _, role := range []string{RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin,
+			RoleDistrictSubAdmin, RoleJillaAdmin, RoleJillaSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin, RoleSeller} {
 			if _, ok := baselines[role]; !ok {
 				registryErr = fmt.Errorf("capability registry: role %s has no baseline", role)
 				return

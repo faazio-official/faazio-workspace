@@ -51,7 +51,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        null::float8 as distance_km, coalesce(p.name_ta, ''), coalesce(p.desc_text_ta, ''),
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
         p.gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
-        coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
+        coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb), coalesce(p.timing_only_mode, false),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -82,7 +82,7 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
        null::float8 as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
        p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
        null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
-       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb), coalesce(p.timing_only_mode, false),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -161,7 +161,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		       )))) as distance_km, coalesce(p.name_ta, ''), ''::text as desc_text_ta,
 		       p.mrp_paisa, coalesce(p.pack_type,''), p.net_qty, coalesce(p.net_unit,''),
 		       null::text[] as gallery_keys, p.is_prescription, coalesce(p.variant_group_id,''), coalesce(p.variant_order, 0),
-       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb),
+       coalesce(d.open_time, ''), coalesce(d.close_time, ''), coalesce(p.availability_slots, '[]'::jsonb), coalesce(p.timing_only_mode, false),
        exists (select 1 from catalog.products v
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
@@ -332,7 +332,7 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		  -- parent leaf of the picked id fills the rail instead of returning 0 rows.
 		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[])
 		       or tc.parent_id = any($4::text[]))
-		  and public.is_item_available_ist(d.open_time, d.close_time, p.availability_slots)
+		  and public.is_item_available_ist(d.open_time, d.close_time, p.availability_slots, coalesce(p.timing_only_mode, false))
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
 	if err != nil {
@@ -689,6 +689,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			// 0213: the shop's pause expiry and its temporary hours override.
 			pausedUntil       *time.Time
 			openOverrideUntil *time.Time
+			timingOnly        bool
 		)
 		if err := rows.Scan(
 			&p.ID, &p.App, &p.Category, &p.Name, &p.SearchTokens,
@@ -697,7 +698,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 			&sAvail, &sInStock, &stockPrice, &sETA, &sRx, &sBatch, &sExpiry,
 			&distance, &p.NameTA, &p.DescTA,
 			&mrpPaisa, &packType, &netQty, &netUnit,
-			&galleryKeys, &productRx, &variantGroupID, &p.VariantOrder, &openTime, &closeTime, &slotsRaw, &hasVariants,
+			&galleryKeys, &productRx, &variantGroupID, &p.VariantOrder, &openTime, &closeTime, &slotsRaw, &timingOnly, &hasVariants,
 			&p.TaxonomyCategoryID, &p.ParentCategoryID,
 			&manualClosed, &rushUntil, &storeLive, &storeApproval,
 			&pausedUntil, &openOverrideUntil,
@@ -730,7 +731,7 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 		p.HasVariants = hasVariants
 		p.OpenTime = openTime
 		p.CloseTime = closeTime
-		applyAvailability(&p, slotsRaw, pausedUntil, openOverrideUntil)
+		applyAvailability(&p, slotsRaw, pausedUntil, openOverrideUntil, timingOnly)
 		p.Gallery = resolveGallery(galleryKeys, cdnBase)
 		p.DistanceKm = distance
 		if len(attrsRaw) > 0 {
@@ -763,12 +764,12 @@ func scanProducts(rows pgx.Rows, cdnBase string) ([]contracts.Product, error) {
 // shop's pause, pause expiry and hours override are passed in so an item with no slots inherits the
 // shop's real answer instead of only its clocks — the `409 item_unavailable` a shopper used to get on
 // an hours-override cart line came from exactly that gap.
-func applyAvailability(p *contracts.Product, raw []byte, pausedUntil, openOverrideUntil *time.Time) {
+func applyAvailability(p *contracts.Product, raw []byte, pausedUntil, openOverrideUntil *time.Time, timingOnly bool) {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &p.AvailabilitySlots)
 	}
-	p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailable(
-		p.ManualClosed, pausedUntil, openOverrideUntil, p.OpenTime, p.CloseTime, p.AvailabilitySlots, time.Now())
+	p.IsAvailableNow, p.NextAvailableAt = storehours.IsItemAvailableTimed(
+		p.ManualClosed, pausedUntil, openOverrideUntil, p.OpenTime, p.CloseTime, p.AvailabilitySlots, timingOnly, time.Now())
 }
 
 // encodeSlots renders selling windows as the JSONB literal the database stores.
@@ -950,6 +951,7 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		         and (s.expiry_date is null or s.expiry_date >= current_date),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(p.availability_slots, '[]'::jsonb),
+		       coalesce(p.timing_only_mode, false),
 		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from catalog.products p
 		  left join inventory.stock s on s.product_id = p.id
@@ -969,12 +971,13 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 			openTime          string
 			closeAt           string
 			slotsRaw          []byte
+			timingOnly        bool
 			manualClosed      bool
 			pausedUntil       *time.Time
 			openOverrideUntil *time.Time
 		)
 		if err := rows.Scan(&v.ID, &v.Label, &price, &mrpPaisa, &v.Unit, &v.Order, &v.Available,
-			&openTime, &closeAt, &slotsRaw,
+			&openTime, &closeAt, &slotsRaw, &timingOnly,
 			&manualClosed, &pausedUntil, &openOverrideUntil); err != nil {
 			return nil, err
 		}
@@ -989,8 +992,8 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		if len(slotsRaw) > 0 {
 			_ = json.Unmarshal(slotsRaw, &slots)
 		}
-		v.IsAvailableNow, v.NextAvailableAt = storehours.IsItemAvailable(
-			manualClosed, pausedUntil, openOverrideUntil, openTime, closeAt, slots, time.Now())
+		v.IsAvailableNow, v.NextAvailableAt = storehours.IsItemAvailableTimed(
+			manualClosed, pausedUntil, openOverrideUntil, openTime, closeAt, slots, timingOnly, time.Now())
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -2771,4 +2774,40 @@ func (r *Repo) ProductApp(ctx context.Context, id string) (string, bool, error) 
 		return "", false, err
 	}
 	return app, true, nil
+}
+
+// ProductAdminLock reports the Super Admin lock state (0224) of a catalog product so a seller's
+// edit/delete/status/stock write can refuse a locked listing instead of silently overwriting it.
+// ok=false when the product is absent.
+func (r *Repo) ProductAdminLock(ctx context.Context, id string) (locked bool, reason string, ok bool, err error) {
+	if r.pool == nil {
+		return false, "", false, fmt.Errorf("catalog: database not configured")
+	}
+	err = r.pool.QueryRow(ctx,
+		`select admin_locked_disabled, coalesce(admin_lock_reason, '') from catalog.products where id = $1`, id).
+		Scan(&locked, &reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", false, nil
+	}
+	if err != nil {
+		return false, "", false, err
+	}
+	return locked, reason, true, nil
+}
+
+// SetAdminOverride applies the Super Admin's listing override (0224): admin_locked_disabled plus an
+// optional reason. found=false when the product is absent. Reason is cleared when disabled=false.
+func (r *Repo) SetAdminOverride(ctx context.Context, id string, disabled bool, reason string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("catalog: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update catalog.products
+		   set admin_locked_disabled = $2,
+		       admin_lock_reason     = case when $2 then nullif($3, '') else null end
+		 where id = $1`, id, disabled, reason)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }

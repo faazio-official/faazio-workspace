@@ -309,7 +309,7 @@ func TestInsertOrderRecordsIdempotency(t *testing.T) {
 
 	order := Order{ID: orderID, OrderNumber: "#T", UserID: "user-1", Status: "Processing", VendorStoreIDs: []string{}}
 	lines := []OrderLineItem{{LineID: orderID + "-l1", ProductID: "fm-m1", Name: "x", Qty: 1, UnitPrice: 100}}
-	if err := repo.InsertOrder(ctx, order, lines, key, nil); err != nil {
+	if err := repo.InsertOrder(ctx, order, lines, key, nil, nil); err != nil {
 		t.Fatalf("InsertOrder: %v", err)
 	}
 
@@ -361,7 +361,7 @@ func TestAdminOrderRowsExposeDistrictNotCity(t *testing.T) {
 		Status: "Processing", VendorStoreIDs: []string{"store-test-dist"},
 	}
 	lines := []OrderLineItem{{LineID: order.ID + "-l1", ProductID: "fm-m1", Name: "x", Qty: 1, UnitPrice: 100}}
-	if err := repo.InsertOrder(ctx, order, lines, "", nil); err != nil {
+	if err := repo.InsertOrder(ctx, order, lines, "", nil, nil); err != nil {
 		t.Fatalf("InsertOrder: %v", err)
 	}
 

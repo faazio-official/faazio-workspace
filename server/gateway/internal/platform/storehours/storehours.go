@@ -183,6 +183,49 @@ func IsItemAvailable(
 	return false, nextLabel(openM, closeM, storeBounded, valid, now)
 }
 
+// IsItemAvailableTimed is IsItemAvailable with the item's timing-only flag (0224/0226). A
+// timing-only item (e.g. a breakfast dish sold 10:00–17:00, or a Mart/Pharma item with scheduled
+// stock) is sold STRICTLY inside its own slots regardless of the store's open–close window: the
+// shop's pause still closes it, but a shop that is open outside the item's window does not make the
+// item orderable, and a shop whose hours would have closed it does not block it inside the window.
+// An item with no (or only malformed) slots inherits the store rule, so a data gap never blocks a
+// sale — the same policy as the database evaluator (0226).
+func IsItemAvailableTimed(
+	manualClosed bool,
+	pausedUntil, openOverrideUntil *time.Time,
+	open, close string,
+	slots []TimeSlot,
+	timingOnly bool,
+	now time.Time,
+) (bool, string) {
+	if !timingOnly {
+		return IsItemAvailable(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, now)
+	}
+	openM, okOpen := clockMinutes(open)
+	closeM, okClose := clockMinutes(close)
+	storeBounded := okOpen && okClose && openM != closeM
+	nowM := minuteOfDay(now)
+	if manualClosed && (pausedUntil == nil || pausedUntil.After(now)) {
+		return false, nextLabel(openM, closeM, storeBounded, slots, now)
+	}
+	valid := make([]TimeSlot, 0, len(slots))
+	for _, s := range slots {
+		startM, okS := clockMinutes(s.Start)
+		endM, okE := clockMinutes(s.End)
+		if !okS || !okE || startM == endM {
+			continue
+		}
+		valid = append(valid, s)
+		if windowContains(startM, endM, nowM) {
+			return true, ""
+		}
+	}
+	if len(valid) == 0 {
+		return IsItemAvailable(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, now)
+	}
+	return false, nextLabel(0, 0, false, valid, now)
+}
+
 // nextLabel finds the earliest instant after now at which the item is sellable: an item slot start
 // that lands inside the store window, or — for an item that inherits the store window — the store's
 // next opening. Slot starts outside the store window are skipped so the label never promises a

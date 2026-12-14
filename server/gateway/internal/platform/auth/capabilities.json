@@ -34,6 +34,7 @@
     { "key": "sellers.read", "label": "View sellers", "description": "View sellers, KYC and ledgers in scope.", "scope": "district", "risk": "normal" },
     { "key": "sellers.review", "label": "Review sellers", "description": "Verify KYC/documents and approve seller fee requests.", "scope": "district", "risk": "normal" },
     { "key": "sellers.manage", "label": "Manage sellers", "description": "Edit seller records, status and platform fees.", "scope": "district", "risk": "normal" },
+    { "key": "items.override", "label": "Override item listings", "description": "Disable or re-enable a seller's listed item platform-wide; sellers cannot undo it.", "scope": "global", "risk": "normal" },
     { "key": "sellers.delete", "label": "Delete sellers", "description": "Delete a seller. Dual control required.", "scope": "district", "risk": "destructive", "dualControl": true },
     { "key": "payouts.read", "label": "View seller payouts", "description": "View seller payout cycles and invoices.", "scope": "district", "risk": "normal" },
     { "key": "payouts.markPaid", "label": "Mark seller payouts paid", "description": "Mark a seller payout paid. Dual control required.", "scope": "district", "risk": "destructive", "dualControl": true },
@@ -126,6 +127,23 @@
       "coverage.read", "blood.manage"
     ],
     "DISTRICT_SUB_ADMIN": [],
+    "JILLA_ADMIN": [
+      "orders.read", "delivery.read", "delivery.dispatch", "riders.read",
+      "sellers.read", "sellers.review",
+      "enquiries.read", "enquiries.manage", "support.read", "support.manage",
+      "catalog.read", "pricing.read", "tax.read", "promo.read", "festival.read",
+      "content.read", "reports.read", "analytics.read", "audit.read",
+      "coverage.read", "coverage.manage", "blood.manage", "geo.read",
+      "districtAdmins.read"
+    ],
+    "JILLA_SUB_ADMIN": [],
+    "ZONAL_ADMIN": [
+      "orders.read", "delivery.read", "riders.read",
+      "sellers.read",
+      "enquiries.read", "support.read",
+      "catalog.read", "pricing.read", "reports.read", "analytics.read"
+    ],
+    "ZONAL_SUB_ADMIN": [],
     "SELLER": []
   }
 }

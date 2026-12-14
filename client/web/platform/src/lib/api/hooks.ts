@@ -1110,6 +1110,56 @@ export function useAnalyticsSeries(
   return items;
 }
 
+/** Executive money board (GET /admin/analytics/financials), refreshed when the geo slice changes. */
+export function useFinancials(f: api.GeoQuery = {}): { data: api.Financials | null; failed: boolean } {
+  const [data, setData] = useState<api.Financials | null>(null);
+  const [failed, setFailed] = useState(false);
+  const key = [f.state, f.jilla, f.district, f.zone, f.sellerId].join("|");
+  useEffect(() => {
+    if (!remoteConfigured()) return;
+    let cancelled = false;
+    api
+      .fetchFinancials(f)
+      .then((rows) => {
+        if (!cancelled) {
+          setData(rows);
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return { data, failed };
+}
+
+/** Vertical velocity (GET /admin/analytics/velocity). */
+export function useVelocity(f: api.GeoQuery = {}): api.VelocityRow[] {
+  const [rows, setRows] = useState<api.VelocityRow[]>([]);
+  const key = [f.state, f.district, f.zone].join("|");
+  useEffect(() => {
+    if (!remoteConfigured()) return;
+    let cancelled = false;
+    api
+      .fetchVelocity(f)
+      .then((r) => {
+        if (!cancelled) setRows(r);
+      })
+      .catch(() => {
+        if (!cancelled) setRows([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return rows;
+}
+
 /** Live seller/state/product totals from GET /analytics/ranks (used by the overview rankings). */
 export function useAnalyticsRanks(days = 30): api.AnalyticsRanks {
   const [ranks, setRanks] = useState<api.AnalyticsRanks>({ sellers: [], states: [], products: [] });

@@ -33,6 +33,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/sellers/{id}/ledger", h.sellerLedger)
 		g.Get("/admin/product-views", h.traffic)
+		g.Get("/admin/analytics/financials", h.financials)
+		g.Get("/admin/analytics/velocity", h.velocity)
+		g.Get("/admin/products/{id}/stats", h.productStats)
 	})
 }
 
@@ -106,4 +109,51 @@ func (h *Handler) ranks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, ranks)
+}
+
+// financials serves GET /admin/analytics/financials — the executive money board.
+func (h *Handler) financials(w http.ResponseWriter, r *http.Request) {
+	out, err := h.repo.Financials(r.Context(), geoFilter(r))
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+// velocity serves GET /admin/analytics/velocity — Mart/Food/Pharma volume and top categories.
+func (h *Handler) velocity(w http.ResponseWriter, r *http.Request) {
+	out, err := h.repo.Velocity(r.Context(), geoFilter(r))
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"verticals": out})
+}
+
+// productStats serves GET /admin/products/{id}/stats?period=day|week|month|year.
+func (h *Handler) productStats(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "product id is required")
+		return
+	}
+	out, err := h.repo.ProductStats(r.Context(), id, strings.ToLower(r.URL.Query().Get("period")), geoFilter(r))
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+// geoFilter reads the State → Jilla → District → Zone drill-down the console sends.
+func geoFilter(r *http.Request) GeoFilter {
+	q := r.URL.Query()
+	return GeoFilter{
+		State:    strings.TrimSpace(q.Get("state")),
+		Jilla:    strings.TrimSpace(q.Get("jilla")),
+		District: strings.TrimSpace(q.Get("district")),
+		Zone:     strings.TrimSpace(q.Get("zone")),
+		SellerID: strings.TrimSpace(q.Get("sellerId")),
+	}
 }

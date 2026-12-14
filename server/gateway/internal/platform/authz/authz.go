@@ -152,6 +152,10 @@ func build() map[string]string {
 		"POST /categories", "PUT /categories/{id}", "PATCH /categories/{id}/toggle",
 		"DELETE /categories/{id}", "POST /categories/{id}/restore")
 	add("catalog.delete", "DELETE /categories/{id}/permanent")
+	add("districtAdmins.read", "GET /admin/district-payout-accounts")
+	add("districtAdmins.manage", "PATCH /admin/district-payout-accounts/{id}")
+	add("items.override", "PATCH /admin/items/product/{id}/override")
+	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
 	add("notifications.manage", "POST /notifications/drain")
@@ -165,7 +169,14 @@ func build() map[string]string {
 	add("reviews.moderate", "PUT /reviews/{id}/moderate")
 	add("reports.read",
 		"GET /rewards/ledger", "GET /rewards/rates", "GET /rewards/achievers")
-	add("rewards.manage", "PUT /rewards/rates")
+	add("promo.manage",
+		"GET /admin/seller-store-offers", "PUT /admin/seller-store-offers/{id}",
+		"DELETE /admin/seller-store-offers/{id}")
+	add("rewards.manage", "PUT /rewards/rates", "GET /admin/referrals")
+	add("orders.read", "GET /admin/users/{id}/360")
+	add("analytics.read",
+		"GET /admin/analytics/financials", "GET /admin/analytics/velocity",
+		"GET /admin/products/{id}/stats")
 
 	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
 	add("enquiries.manage", "GET /seller/fee-change-requests")

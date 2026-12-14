@@ -53,6 +53,7 @@ import (
 	"github.com/faazio/server/gateway/internal/sellers"
 	"github.com/faazio/server/gateway/internal/support"
 	"github.com/faazio/server/gateway/internal/tax"
+	"github.com/faazio/server/gateway/internal/users"
 	"github.com/faazio/server/gateway/internal/translit"
 	"github.com/faazio/server/gateway/internal/weather"
 	"github.com/go-chi/chi/v5"
@@ -325,6 +326,7 @@ func NewRouter(d Deps) http.Handler {
 	}).Register(r)
 	reference.NewHandler(reference.NewRepo(d.Pool)).Register(r)
 	analytics.NewHandler(analytics.NewRepo(d.Pool)).Register(r)
+	users.NewHandler(users.NewRepo(d.Pool)).Register(r)
 	support.NewHandler(supportRepo, adminsRepo).WithNotifier(notificationsRepo).Register(r)
 	deliveryHandler.Register(r)
 	weather.NewHandler(weatherChecker, adminsRepo).Register(r)
@@ -333,6 +335,9 @@ func NewRouter(d Deps) http.Handler {
 	// Public media without a CDN custom domain: a stable /assets/{key} URL that 302-redirects to a
 	// short-lived presigned GET, so cached JSON can hold a non-expiring URL (R2_CDN_BASE unset).
 	r.Get("/assets/*", publicAssetRedirect(d.Signer))
+
+	// ---- Commerce / RBAC / analytics workstreams: keep the newest Wire lines at the end of the
+	// block, one per owning context. Each Wire call must stay a no-op when its repo is nil.
 
 	return r
 }

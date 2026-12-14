@@ -256,3 +256,35 @@ func TestIsItemAvailableIgnoresMalformedSlots(t *testing.T) {
 		t.Fatalf("only malformed slots must fall back to the store window, got (%v,%q)", ok, next)
 	}
 }
+
+// Timing-only items (0224/0226): the item's own window is the whole rule, inside or outside the shop's
+// open–close window — but a paused shop still sells nothing.
+func TestIsItemAvailableTimed(t *testing.T) {
+	var ist = time.FixedZone("IST", 5*3600+1800)
+	at := func(h, m int) time.Time { return time.Date(2026, 3, 2, h, m, 0, 0, ist) }
+	slot := []TimeSlot{{Start: "10:00", End: "17:00"}}
+
+	if ok, _ := IsItemAvailableTimed(false, nil, nil, "07:00", "23:00", slot, true, at(12, 0)); !ok {
+		t.Fatal("12:00 inside a 10:00–17:00 timing-only window must be available even while the shop trades 07:00–23:00 (shop hours do not gate it)")
+	}
+	if ok, next := IsItemAvailableTimed(false, nil, nil, "07:00", "23:00", slot, true, at(18, 0)); ok {
+		t.Fatalf("18:00 is outside 10:00–17:00 and must not be available (next %q)", next)
+	}
+	if ok, _ := IsItemAvailableTimed(false, nil, nil, "19:00", "21:00", slot, true, at(20, 0)); ok {
+		t.Fatal("a shop open only 19:00–21:00 must not sell a timing-only 10:00–17:00 item at 20:00")
+	}
+	if ok, _ := IsItemAvailableTimed(false, nil, nil, "19:00", "21:00", slot, true, at(12, 0)); !ok {
+		t.Fatal("timing-only ignores the shop window: 12:00 inside 10:00–17:00 is orderable")
+	}
+	if ok, _ := IsItemAvailableTimed(true, nil, nil, "07:00", "23:00", slot, true, at(12, 0)); ok {
+		t.Fatal("an indefinite pause closes a timing-only item too")
+	}
+	if ok, _ := IsItemAvailableTimed(false, nil, nil, "19:00", "21:00", nil, true, at(20, 0)); !ok {
+		t.Fatal("timing-only with no slots inherits the store rule (open at 20:00)")
+	}
+	plain, _ := IsItemAvailable(false, nil, nil, "19:00", "21:00", slot, at(20, 0))
+	timed, _ := IsItemAvailableTimed(false, nil, nil, "19:00", "21:00", slot, false, at(20, 0))
+	if plain != timed {
+		t.Fatal("timing_only=false must behave exactly like IsItemAvailable")
+	}
+}
