@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -17,10 +17,12 @@ import {
 import { ThemeSegmentedControl } from "@/components/layout/ThemeToggle";
 import { cn } from "@/lib/utils";
 import {
+  fetchSellerDevices,
   inviteSubUser,
   maskAccountNumber,
   removeSubUser,
   resendSubUserInvite,
+  revokeSellerDevice,
   signIn,
   signOut,
   submitSellerDetailChangeRequest,
@@ -29,6 +31,7 @@ import {
   updatePayoutCycle,
   type InviteSubUserInput,
   type PayoutCycle,
+  type SellerDevices,
 } from "@/lib/api";
 import {
   useBankAccount,
@@ -157,6 +160,77 @@ function ChangeRequests({ requests }: { requests: SellerDetailChangeRequest[] })
           </p>
         </div>
       ))}
+    </Card>
+  );
+}
+
+/** Signed-in devices: one row per session, with remote sign-out. Rendered in the profile tab. */
+function DevicesCard({ sellerId }: { sellerId: string }) {
+  const [data, setData] = useState<SellerDevices | null>(null);
+  const [error, setError] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await fetchSellerDevices(sellerId));
+      setError(false);
+    } catch {
+      setError(true);
+    }
+  }, [sellerId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const signOut = async (sessionId: string) => {
+    setBusyId(sessionId);
+    try {
+      await revokeSellerDevice(sellerId, sessionId);
+      await load();
+    } catch {
+      toast.error("Could not sign that device out. Try again.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <Card>
+      <p className="mb-2 text-sm font-bold">Signed-in devices</p>
+      {error ? (
+        <p className="text-[11px] text-muted-foreground">Could not load devices.</p>
+      ) : !data ? (
+        <p className="text-[11px] text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <p className="mb-2 text-[10px] text-muted-foreground">
+            {data.total} active {data.total === 1 ? "device" : "devices"}. Sign out any device you
+            do not recognise.
+          </p>
+          {data.devices.map((d) => (
+            <div
+              key={d.sessionId}
+              className="flex items-center justify-between gap-2 border-b border-border py-2.5 last:border-0"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{d.device}</p>
+                <p className="text-[10px] text-muted-foreground">
+                  Last seen {new Date(d.lastSeenAt).toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void signOut(d.sessionId)}
+                disabled={busyId === d.sessionId}
+                className="shrink-0 rounded border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                {busyId === d.sessionId ? "…" : "Sign out"}
+              </button>
+            </div>
+          ))}
+        </>
+      )}
     </Card>
   );
 }
@@ -697,6 +771,7 @@ function SellerSettings() {
                 </>
               )}
             </Card>
+            <DevicesCard sellerId={sellerId} />
           </SectionView>
         ) : null}
 
