@@ -4147,13 +4147,16 @@ file the same application twice, or file it once and never find it again after i
   email-vs-phone mix-up.
 - **Shop photo claim.** `media.Claim` accepts a PUBLIC `image/avif` asset that is still a `DRAFT`,
   or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
-  application, or a second shop of one account. `POST /media/avif` still reuses a stored `DRAFT` row
-  for identical bytes; when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row
-  instead, over a key the registry mints for it — `media_assets_r2_key_uniq` makes the key part of the
-  identity and the caller's key is content-addressed, so the copy drops the hash that names the claimed
-  row and derives `media/<hash[:2]>/<hash>-<assetId>.<ext>` (the stored object's extension) — so a
-  shared blob never hands one merchant another's asset, and a retried upload never fails the insert
-  with a `23505`.
+  application, or a second shop of one account. `POST /media/avif` reuses a stored row only for the
+  same non-anonymous uploader's own unclaimed `DRAFT` (`Repo.reusableUpload`); every other collision —
+  a `REJECTED` row, an `ACTIVE` row, another uploader's row, an anonymous upload — gets its own
+  `DRAFT` row over a key the registry mints for it (`media_assets_r2_key_uniq` makes the key part of
+  the identity and the caller's key is content-addressed, so the copy drops the hash that names the
+  stored row and derives `media/<hash[:2]>/<hash>-<assetId>.<ext>`, the stored object's extension).
+  The id the upload answers with is therefore always one the seller application can claim: a shared
+  blob never hands one merchant another's asset, a `REJECTED` row is never handed back, and a
+  retried upload never fails the insert with a `23505`. The response carries that `status`, so a
+  client refuses a photo it could not claim in Step 1 instead of at the submit.
 - **Document requests survive an unclaimed row.** `POST /sellers/{id}/document-requests` always
   persists to `sellers.document_requests`; the response's `documentRequestDelivery` is `pushed` when
   the seller has a `user_id` (in-app `SELLER_DOC_REQUEST` notification) or `queued_unclaimed` when the

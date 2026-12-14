@@ -28,17 +28,23 @@ select id, owner_type, owner_id, kind::text, bucket, r2_key, mime, bytes,
        width, height, hash, status::text, created_by, created_at
 from media.assets`
 
-// Create inserts a DRAFT asset. media_assets_hash_uniq makes the blob the identity, so identical bytes
-// are never stored twice: when a row already carries the same hash the existing row is returned
-// untouched (the caller sees a key other than the one it minted and reuses that stored blob).
+// Create inserts a DRAFT asset. media_assets_hash_uniq makes the blob the dedupe key: a repeated
+// upload that is a row this caller may claim returns that row untouched (the caller sees a key other
+// than the one it minted and reuses that stored blob).
 //
-// A row that was already claimed (ACTIVE) belongs to the owner who claimed it, so it is neither
-// handed back nor repointed: the uploader gets its own DRAFT row for the bytes it just sent, which
-// is what keeps `Claim` "an image you uploaded" and never another shop's photo. media_assets_r2_key_uniq
-// (0025) makes the object key part of the identity too, and the caller's key is content-addressed
-// (mintKey hashes the bytes), so the copy drops the hash that names the claimed row AND mints an
-// asset-scoped key: keeping either would collide with the row that already owns these bytes, and the
-// re-upload the merchant is retrying would fail on the unique index with a 23505 instead.
+// Every other collision mints its own DRAFT row instead (`reusableUpload` says which one is returned):
+// a REJECTED row, a row another uploader created, an anonymous upload, and any row already claimed
+// (ACTIVE) are not handed back or repointed. That is what keeps `Claim` "an image you uploaded" —
+// never another shop's photo — and what makes `POST /media/avif` answer an id the seller application
+// can always claim: a REJECTED row is never claimable, and because the identity is the content hash a
+// re-upload of the same photo resolves to that same row, so handing it back answered
+// `409 shop_photo_unavailable` on every retry the merchant made.
+//
+// media_assets_r2_key_uniq (0025) makes the object key part of the identity too, and the caller's
+// key is content-addressed (mintKey hashes the bytes), so the copy drops the hash that names the
+// stored row AND mints an asset-scoped key: keeping either would collide with the row that already
+// owns these bytes, and the re-upload the merchant is retrying would fail on the unique index with a
+// 23505 instead.
 func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.MediaAsset, error) {
 	if r.pool == nil {
 		return contracts.MediaAsset{}, fmt.Errorf("media: database not configured")
@@ -57,12 +63,12 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 	if err != nil {
 		return contracts.MediaAsset{}, err
 	}
-	if stored.Status != "ACTIVE" {
+	if reusableUpload(a, stored) {
 		return stored, nil
 	}
 	fresh := a
 	fresh.Hash = ""
-	// The copy cannot keep the caller's key: it is content-addressed, so it names the claimed row
+	// The copy cannot keep the caller's key: it is content-addressed, so it names the stored row
 	// too and the insert would violate media_assets_r2_key_uniq. The asset id is unique by
 	// construction, so a key scoped by it is unique as well; the object's own extension is kept so
 	// a JPEG/PNG row (a KYC document) is never stored under an .avif name.
@@ -73,6 +79,28 @@ func (r *Repo) Create(ctx context.Context, a contracts.MediaAsset) (contracts.Me
 		fresh.Key = fmt.Sprintf("media/dup/%s%s", a.ID, ext)
 	}
 	return r.insert(ctx, fresh, "")
+}
+
+// reusableUpload reports whether a hash collision may hand the stored row back instead of minting a
+// fresh DRAFT. Only an identical, non-anonymous repeat upload of the same unclaimed draft is ordinary
+// deduplication: that row is still a DRAFT nobody has claimed, and it was written by this caller
+// (`POST /media/avif` has no session, so its uploader is the actor id — an anonymous uploader is
+// everyone at once and never a match).
+//
+// Everything else is a row the caller cannot prove is theirs and `Claim` may refuse: a REJECTED row
+// (never claimable), an ACTIVE row of another owner, a private KYC document, a row of a different
+// kind/mime/owner type, and any anonymous upload. Each of those gets its own DRAFT row, so the id
+// `POST /media/avif` hands back is always one the seller application can attach.
+func reusableUpload(a, stored contracts.MediaAsset) bool {
+	if a.CreatedBy == "" || a.CreatedBy == "anonymous" {
+		return false
+	}
+	return stored.Status == "DRAFT" &&
+		stored.Kind == a.Kind &&
+		stored.Mime == a.Mime &&
+		stored.OwnerType == a.OwnerType &&
+		stored.OwnerID == "" &&
+		stored.CreatedBy == a.CreatedBy
 }
 
 // insert runs the row write. With `on conflict (hash) do nothing` it returns no row when those bytes are

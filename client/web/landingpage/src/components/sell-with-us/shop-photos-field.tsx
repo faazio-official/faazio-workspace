@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { HiOutlineCamera, HiOutlineTrash } from "react-icons/hi2";
-import { uploadShopPhoto } from "@/lib/gateway-client";
+import { uploadShopPhoto, GatewayError } from "@/lib/gateway-client";
 import type { PhotoRef } from "@/lib/seller-registration";
 
 const MAX_EDGE = 1600;
@@ -69,8 +69,14 @@ export function ShopPhotosField({
         const photo = await uploadShopPhoto(await toJpegFile(file));
         next.push(photo);
         onChange([...next]);
-      } catch {
-        setUploadError("One of those photos could not be uploaded. Try a different one.");
+      } catch (err) {
+        // An upload the registry did not answer as a new draft is refused here, in Step 1, so the
+        // merchant re-picks the photo now instead of reaching the submit with a dead reference.
+        setUploadError(
+          err instanceof GatewayError
+            ? err.message
+            : "One of those photos could not be uploaded. Try a different one.",
+        );
       }
     }
     setBusy(false);

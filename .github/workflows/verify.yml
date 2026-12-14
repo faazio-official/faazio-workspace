@@ -1,10 +1,11 @@
 name: Verify
 
 # One gate for the whole monorepo. Every check is a target of the root `Makefile`: the `types` job
-# runs `make gen-types`, the `backend` job runs `make verify-db` then `make test-backend`, and the
-# `frontend` job runs `make test-frontend` plus `next build`. `make verify` is gen-types ->
-# test-backend -> test-frontend locally, so CI and a dev machine cannot drift and nothing here
-# duplicates a command that lives in `make`.
+# runs `make gen-types`, the `backend` job runs `make verify-db` then `make test-backend`, the
+# `frontend` job runs `make test-frontend` plus `next build`, and the `landing` job runs
+# `make test-landing` (the landing page is a Bun project, so this job installs Bun first).
+# `make verify` is gen-types -> test-backend -> test-frontend -> test-landing locally, so CI and a
+# dev machine cannot drift and nothing here duplicates a command that lives in `make`.
 #
 # This file is a thin wrapper on purpose: never add a second workflow or a helper `.sh` for a check
 # (AGENTS.md -> "CI and file boundaries"). A red job is fixed in code, never by narrowing or dropping
@@ -131,3 +132,18 @@ jobs:
         working-directory: client/web/platform
         env:
           NEXT_PUBLIC_GATEWAY_URL: https://api.faazio.com
+
+  landing:
+    name: landing page (bun typecheck, theme, vitest, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The landing page is the one Bun project in the repo (`client/web/landingpage`, lockfile
+      # `bun.lock`), and its install is what Vercel runs (`bun install`, `bun run build`).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2"
+      # `make test-landing` is typecheck + check:theme + vitest + build — the same checks
+      # `make verify` runs, so this job stays a wrapper with no command of its own.
+      - name: Landing gate (make test-landing)
+        run: make test-landing

@@ -269,11 +269,13 @@ caller) and are event-purged on store live toggle and product edit/status change
   and names the field that actually collided (`POST /sellers` keeps its `email_taken` /
   `phone_taken` codes for the app's own copy). A shop photo that is no longer claimable answers
   `409 shop_photo_unavailable` instead of a 500, and both clients empty the photo field on that code
-  so the retry re-captures the photo. `POST /media/avif` reuses a stored `DRAFT` row for identical
-  bytes, but when the stored row is already `ACTIVE` the uploader gets its own `DRAFT` row over a key
-  the registry mints for it (asset-scoped, since `media_assets_r2_key_uniq` makes the key part of the
-  identity and the caller's key is content-addressed), so the retry the merchant is making never
-  collides on the unique index. `GET /sellers/me`
+  so the retry re-captures the photo. `POST /media/avif` reuses a stored row only for the same
+  non-anonymous uploader's own unclaimed `DRAFT`; every other collision — a `REJECTED` row, an `ACTIVE`
+  row, another uploader's row, an anonymous upload — gets its own `DRAFT` over a key the registry mints
+  for it (asset-scoped, since `media_assets_r2_key_uniq` makes the key part of the identity and the
+  caller's key is content-addressed), so the id it answers with is always one the claim accepts and the
+  retry the merchant is making never collides on the unique index. The response carries that `status`,
+  so a client refuses a photo it could not claim in Step 1. `GET /sellers/me`
   (and the `me` document-request routes) claim an unclaimed row whose normalised phone equals the
   token's verified phone — `Repo.ClaimByPhone`, guarded by `user_id IS NULL`, setting
   `otp_verified = true` and auditing `SELLER_CLAIM` — so the app shows the live status and any queued

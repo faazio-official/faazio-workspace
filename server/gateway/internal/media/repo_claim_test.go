@@ -170,3 +170,108 @@ func TestRepoCreateTwiceOnClaimedHashMintsOwnKey(t *testing.T) {
 		t.Fatalf("claim of another seller's photo = %v, want ErrPhotoNotClaimable", err)
 	}
 }
+
+// TestRepoCreateMintsClaimableDraftAfterRejectedRow is the upload half of the 409 loop: a REJECTED row
+// still owns the bytes, so /media/avif handed its id back — and it is never claimable, while every
+// re-upload of the same photo resolves to the same content hash and therefore to that same row. The
+// merchant re-uploaded and resubmitted forever. Create must mint a fresh DRAFT the claim accepts.
+func TestRepoCreateMintsClaimableDraftAfterRejectedRow(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+	hash := strings.Repeat("f", 64)
+	ids := []string{}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where hash=$1`, hash)
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where id = any($1::text[])`, ids)
+	})
+	// One anonymous upload exactly as POST /media/avif asks for it: a fresh id over the
+	// content-addressed key of those bytes.
+	upload := func() contracts.MediaAsset {
+		t.Helper()
+		id := mintID()
+		ids = append(ids, id)
+		asset, err := repo.Create(ctx, contracts.MediaAsset{
+			ID: id, OwnerType: "SHOP", Kind: "PUBLIC", Bucket: "faazio-public",
+			Key: mintKey(id, hash, "avif"), Mime: "image/avif", Bytes: 64,
+			Hash: hash, CreatedBy: "anonymous",
+		})
+		if err != nil {
+			t.Fatalf("upload: %v", err)
+		}
+		return asset
+	}
+
+	first := upload()
+	if first.Status != "DRAFT" {
+		t.Fatalf("first upload status = %q, want DRAFT", first.Status)
+	}
+	// A Super Admin rejects the photo (PUT /media/{id}/status).
+	if _, err := pool.Exec(ctx,
+		`update media.assets set status='REJECTED'::asset_status where id=$1`, first.ID); err != nil {
+		t.Fatalf("reject the photo: %v", err)
+	}
+
+	second := upload()
+	if second.ID == first.ID {
+		t.Fatalf("re-upload returned the REJECTED row %s, want a DRAFT of its own", first.ID)
+	}
+	if second.Status != "DRAFT" || second.Key == first.Key {
+		t.Fatalf("re-upload = %s/%s, want its own DRAFT over its own key", second.Status, second.Key)
+	}
+	if _, err := repo.Claim(ctx, pool, []string{second.ID}, "SHOP", "sel-rejected-owner"); err != nil {
+		t.Fatalf("claim of the re-uploaded draft: %v", err)
+	}
+	// The rejected row itself is never claimable, which is why it must not be handed back.
+	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-rejected-owner"); !errors.Is(err, contracts.ErrPhotoNotClaimable) {
+		t.Fatalf("claim of a REJECTED photo = %v, want ErrPhotoNotClaimable", err)
+	}
+}
+
+// TestRepoCreateMintsOwnDraftForAnonymousUpload pins the other half: two anonymous uploads of the same
+// bytes are two merchants' photos (the AVIF bytes of one stock shop front are identical), so neither
+// may be handed the other's row — each gets its own DRAFT and claims it as its own shop photo.
+func TestRepoCreateMintsOwnDraftForAnonymousUpload(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+	hash := strings.Repeat("c", 64)
+	ids := []string{}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where hash=$1`, hash)
+		_, _ = pool.Exec(context.Background(), `delete from media.assets where id = any($1::text[])`, ids)
+	})
+	upload := func() contracts.MediaAsset {
+		t.Helper()
+		id := mintID()
+		ids = append(ids, id)
+		asset, err := repo.Create(ctx, contracts.MediaAsset{
+			ID: id, OwnerType: "SHOP", Kind: "PUBLIC", Bucket: "faazio-public",
+			Key: mintKey(id, hash, "avif"), Mime: "image/avif", Bytes: 64,
+			Hash: hash, CreatedBy: "anonymous",
+		})
+		if err != nil {
+			t.Fatalf("upload: %v", err)
+		}
+		return asset
+	}
+
+	first := upload()
+	second := upload()
+	if second.ID == first.ID {
+		t.Fatalf("the second anonymous upload got %s, want its own DRAFT", first.ID)
+	}
+	if first.Status != "DRAFT" || second.Status != "DRAFT" {
+		t.Fatalf("statuses = %q / %q, want DRAFT", first.Status, second.Status)
+	}
+	if second.Key == first.Key {
+		t.Fatalf("both uploads keyed %q, want one key each", second.Key)
+	}
+	// Whoever submits first must not take the other merchant's photo with them.
+	if _, err := repo.Claim(ctx, pool, []string{first.ID}, "SHOP", "sel-anon-owner-a"); err != nil {
+		t.Fatalf("claim of the first anonymous upload: %v", err)
+	}
+	if _, err := repo.Claim(ctx, pool, []string{second.ID}, "SHOP", "sel-anon-owner-b"); err != nil {
+		t.Fatalf("claim of the second anonymous upload: %v", err)
+	}
+}
