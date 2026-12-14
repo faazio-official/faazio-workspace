@@ -781,6 +781,10 @@ export interface MenuAttributeOption {
   label: string;
   /** Tamil display label (0141). Empty → fall back to `label`. */
   nameTa?: string;
+  /** Kannada / Hindi / Malayalam label (0214). Empty → the gateway spells it from `label`. */
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   /** Optional visual tab inside a group (Patty → Chicken | Paneer | Vegetables). */
   parentFilterTab?: string;
   iconUrl?: string;
@@ -806,6 +810,10 @@ export interface MenuAttributeGroup {
   displayName: string;
   /** Tamil display name (0141). Empty → fall back to `displayName`. */
   nameTa?: string;
+  /** Kannada / Hindi / Malayalam name (0214). Empty → the gateway spells it from `displayName`. */
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   inputType: "single_select" | "multi_select";
   displayOrder: number;
   options: MenuAttributeOption[];
@@ -820,12 +828,18 @@ export interface MenuAttributeGroupInput {
   slug?: string;
   displayName: string;
   nameTa?: string;
+  nameKn?: string;
+  nameHi?: string;
+  nameMl?: string;
   inputType: "single_select" | "multi_select";
   displayOrder?: number;
   options: {
     id?: string;
     label: string;
     nameTa?: string;
+    nameKn?: string;
+    nameHi?: string;
+    nameMl?: string;
     parentFilterTab?: string;
     iconUrl?: string;
     keywords?: string[];

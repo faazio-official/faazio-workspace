@@ -128,7 +128,11 @@ target.
      `FOOD_TAXONOMY_DB_EXPORT.xlsx` (dependency-free: a zip read with `DecompressionStream`, a CSV read
      with a small RFC-4180 parser — see `src/lib/import/facetSheet.ts`), matches rows to the open
      sub-category by `Subcategory_ID` / `Sub_Category`, previews `X groups, Y options matched` and
-     merges them into the sheet with existing ids kept. Nothing is written until **Save filter tags**.
+     merges them into the sheet with existing ids kept. The four translated columns (`name_ta`,
+     `name_kn`, `name_hi`, `name_ml`) are optional: a sheet that names only the English label
+     imports too, and every language it leaves out is spelled from that label by the portal's own rule
+     tables (`transliterateTa` / `transliterateIndic`). A matched option keeps the language it already
+     holds. Nothing is written until **Save filter tags**.
    - **Used by N dishes:** every group and option row shows its live `usedDishCount`
      (`directory.menu_item_attributes`), and a delete on a row with dishes using it opens a
      confirmation that names the count and says the tag is stripped from those dishes on save.
@@ -140,10 +144,15 @@ target.
    are the specifications the seller dish form applies and the customer card + dish detail read back as
    resolved labels. Tags are optional on a dish.
 
-   **Tamil facet names (`0141`).** Each group and option has an optional **Tamil name** field in the
-   facet sheet (`nameTa`); the seeded FOOD master is translated for all 12 groups / 164 options.
-   Blank falls back to the English name, and the English label remains the stable key the dish tags
-   reference.
+   **Five-language facet names (`0141` + `0214`).** Each group and option carries four translated
+   fields in the facet sheet — **Group name (Tamil | Kannada | Hindi | Malayalam)** and the same four
+   labels per option (`nameTa`/`nameKn`/`nameHi`/`nameMl`) — laid out as one language row per row, each
+   checked in its own script (`src/lib/translationFields.ts`) so a Tamil spelling cannot land in the
+   Kannada field unnoticed. A blank language is spelled from the English name by the gateway
+   (`translit.TransliterateLang`), so a facet authored in English alone still ships all five
+   languages; the seeded FOOD master is translated for all 12 groups / 164 options. A blank field is
+   "not translated yet" and falls back to the English name, which stays the stable key the dish tags
+   reference. The sheet's search matches every language's name as well as the keywords.
 
    **Seed migrations `0139` + `0140` + `0143`.** The FOOD tree ships pre-seeded so a seller sees
    listable rows on `/seller/menus` before any manual entry: the original five roots (Burger, Dosa,
