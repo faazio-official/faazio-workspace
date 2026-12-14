@@ -134,7 +134,7 @@ jobs:
           NEXT_PUBLIC_GATEWAY_URL: https://api.faazio.com
 
   landing:
-    name: landing page (bun: typecheck + theme + vitest + build)
+    name: landing page (bun typecheck, theme, vitest, build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
