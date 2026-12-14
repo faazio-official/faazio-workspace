@@ -293,6 +293,10 @@ type Vendor struct {
 	// OpenTime/CloseTime are the shop's IST selling window (0155); Hours is the display copy of it.
 	OpenTime  string `json:"openTime,omitempty"`
 	CloseTime string `json:"closeTime,omitempty"`
+	// ShowSellerName/ShowAddress are this shop's own customer-visibility flags (0169). The account
+	// rollup is the AND over its shops, so one hidden shop cannot be read from the account value.
+	ShowSellerName bool `json:"showSellerName"`
+	ShowAddress    bool `json:"showAddress"`
 	FSSAINumber            string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey           string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID       string `json:"fssaiCertAssetId,omitempty"`
@@ -999,7 +1003,6 @@ func (r *Repo) DetailByID(ctx context.Context, id string) (Detail, bool, error) 
 	return d, true, nil
 }
 
-// Vendors returns every vendor (directory.stores row) owned by the account.
 // Vendors returns every vendor (directory.stores row) owned by the account. Each row carries its OWN
 // approval verdict and IST selling window (0192/0155): a second shop added to an approved account
 // waits as PENDING_REVIEW, so the verdict has to be read per shop rather than from the account's
@@ -1022,6 +1025,7 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.seller_subcategory_ids,'{}'), coalesce(st.dietary_mode,'BOTH'),
 		       coalesce(st.approval_status::text,'PENDING_REVIEW'),
 		       coalesce(st.open_time,''), coalesce(st.close_time,''),
+		       coalesce(st.show_seller_name, true), coalesce(st.show_address, true),
 		       coalesce((select array_agg(c.name order by sid.ord)
 		                   from unnest(st.seller_subcategory_ids) with ordinality as sid(id, ord)
 		                   join taxonomy.categories c on c.id = sid.id), '{}')
@@ -1046,6 +1050,7 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs,
 			&v.SellerSubCategoryIDs, &v.DietaryMode,
 			&v.ApprovalStatus, &v.OpenTime, &v.CloseTime,
+			&v.ShowSellerName, &v.ShowAddress,
 			&v.SellerSubCategoryNames); err != nil {
 			return nil, err
 		}
@@ -2510,14 +2515,14 @@ type sellerScan struct {
 	partnerAt   *time.Time
 	ipAt        *time.Time
 	validatedAt *time.Time
-	history     []byte
-	createdAt   time.Time
-	lat, lng    *float64
-	fee         *int
-	photos      []byte
-	assignedAt  *time.Time
-	approvedAt  *time.Time
-	deletedAt   *time.Time
+	history      []byte
+	createdAt    time.Time
+	lat, lng     *float64
+	fee          *int
+	photos       []byte
+	assignedAt   *time.Time
+	approvedAt   *time.Time
+	deletionAt   *time.Time
 }
 
 // dest returns the scan targets in sellerColumns order. Both seller readers share it so a new
@@ -2537,7 +2542,7 @@ func (sc *sellerScan) dest() []any {
 		&sc.s.InquiryStage, &sc.s.InquiryAssignedTo, &sc.assignedAt,
 		&sc.s.LoginState, &sc.s.LoginBlockReason,
 		&sc.s.UserID, &sc.approvedAt, &sc.s.ApprovedBy,
-		&sc.deletedAt, &sc.s.DeletionRequestedBy,
+		&sc.deletionAt, &sc.s.DeletionRequestedBy,
 	}
 }
 
@@ -2565,8 +2570,8 @@ func (sc *sellerScan) seller() Seller {
 	if sc.approvedAt != nil {
 		s.ApprovedAt = sc.approvedAt.UTC().Format(time.RFC3339)
 	}
-	if sc.deletedAt != nil {
-		s.DeletionRequestedAt = sc.deletedAt.UTC().Format(time.RFC3339)
+	if sc.deletionAt != nil {
+		s.DeletionRequestedAt = sc.deletionAt.UTC().Format(time.RFC3339)
 	}
 	if len(sc.history) > 0 {
 		s.RejectionHistory = json.RawMessage(sc.history)

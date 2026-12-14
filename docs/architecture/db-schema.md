@@ -4191,6 +4191,25 @@ approval, so it is exactly the stranded case). Partial index `sellers_login_stat
 `(status, login_state)` covers the three waiting states.
 
 
+### 12.61 Seller approval record (migration `0224`)
+
+**Authority:** `SELLER_WORKFLOWS.md` (onboarding → approval),
+`docs/architecture/sell-with-us-web-vs-app.md`, `internal/sellers/repo.go` (`SetStatus`).
+
+**`0224_seller_approved_at.sql`** — additive columns on `sellers.sellers`:
+
+- `approved_at timestamptz NULL` — when the application first reached `ACTIVE`
+  (`POST /sellers/{id}/verify-kyc`, or `PATCH /sellers/{id}/status` → `ACTIVE`). `NULL` means never
+  approved, or approved before this migration; no backfill runs, because a stamped `now()` on every
+  already-`ACTIVE` row would invent a moment the audit never witnessed.
+- `approved_by text NULL` — `admins.portal_users.user_id` of the admin whose action approved it. Kept
+  through a later suspension: the approval happened, even if the account then stopped selling.
+
+Both are written by the same `UPDATE … RETURNING` in `Repo.SetStatus` that cascades the verdict to
+`directory.stores`, and read back on `GET /sellers/{id}` as `approvedAt`/`approvedBy`. The status
+itself is unchanged — this only records the transition an approval already made.
+
+
 
 ### 0213 — hours override, pause expiry, Food-only kitchen rush
 
