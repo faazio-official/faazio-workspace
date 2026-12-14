@@ -814,6 +814,9 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		Desc               string         `json:"desc"`
 		Description        string         `json:"description"`
 		NameTA             string         `json:"nameTa"`
+		// Translations are the same name/description in Tamil, Kannada, Hindi and Malayalam; the
+		// create form fills all four from the English name by default (0214).
+		Translations map[string]map[string]string `json:"translations"`
 		DescTA             string         `json:"descTa"`
 		DescriptionTA      string         `json:"descriptionTa"`
 		Price              int64          `json:"price"`
@@ -978,7 +981,14 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 			Price: price, Mrp: o.Mrp, InStock: o.InStock,
 		})
 	}
+	translations, translationsOK := locale.CleanTranslations(body.Translations, 200, 4000)
+	if !translationsOK {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request",
+			"translations must name a shipped language and hold that language's own script")
+		return
+	}
 	p, found, err := h.repo.CreateProduct(r.Context(), sellerID, district, ProductCreateInput{
+		Translations: translations,
 		StoreID: storeID, Name: name, Category: category, TaxonomyCategoryID: taxonomyCategoryID, Desc: desc,
 		NameTA: nameTA, DescTA: descTA,
 		Price: body.Price, Mrp: body.Mrp,

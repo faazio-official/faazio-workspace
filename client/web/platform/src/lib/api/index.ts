@@ -1378,6 +1378,11 @@ export interface ProductOptionInput {
 }
 
 export type CreateProductInput = Omit<ProductRecord, "createdAt" | "productId"> & {
+  /**
+   * The listing's name in Tamil, Kannada, Hindi and Malayalam, keyed by language — filled from the
+   * English name by default and stored by the gateway (`0214`).
+   */
+  translations?: MenusTranslations | undefined;
   /** Active taxonomy leaf for the store's app; the gateway validates and derives search tokens. */
   taxonomyCategoryId?: string;
   /** Inline multi-pack rows. Empty keeps the single-item shape (the product-level pack fields). */
@@ -1427,6 +1432,8 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
       // Tamil copy is optional; an untranslated listing sends nothing so the column stays empty.
       ...(dto.nameTa?.trim() ? { nameTa: dto.nameTa.trim() } : {}),
       ...(dto.descriptionTa?.trim() ? { descriptionTa: dto.descriptionTa.trim() } : {}),
+      // The same copy in the four translated languages (0214), validated server-side in one save.
+      ...(dto.translations ? { translations: dto.translations } : {}),
       // Gateway speaks whole rupees; the DB stores paisa.
       price: toRupees(dto.pricePaisa),
       mrp: dto.mrpPaisa !== undefined ? toRupees(dto.mrpPaisa) : undefined,

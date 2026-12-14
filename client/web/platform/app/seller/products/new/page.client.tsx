@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, Search } from "lucide-react";
-import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar, TamilSuggestions } from "@/components/sellers/kit";
+import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar } from "@/components/sellers/kit";
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
+import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
@@ -168,12 +169,11 @@ export function ProductFormView({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [nameTa, setNameTa] = useState("");
-  // Once the seller touches the Tamil box, live transliteration stops overwriting their spelling.
-  const [nameTaEdited, setNameTaEdited] = useState(false);
-  const liveTamil = useLiveTamil(name);
-  useEffect(() => {
-    if (!nameTaEdited && liveTamil.text) setNameTa(liveTamil.text);
-  }, [liveTamil.text, nameTaEdited]);
+  // The same name in Kannada, Hindi and Malayalam (0214): the row fills all four from the English
+  // name by default and every box stays editable.
+  const [nameKn, setNameKn] = useState("");
+  const [nameHi, setNameHi] = useState("");
+  const [nameMl, setNameMl] = useState("");
   const [descriptionTa, setDescriptionTa] = useState("");
   // Same contract as the name: live Tamil stops once the seller writes their own description wording.
   const [descriptionTaEdited, setDescriptionTaEdited] = useState(false);
@@ -181,7 +181,6 @@ export function ProductFormView({
   useEffect(() => {
     if (!descriptionTaEdited && liveDescriptionTamil.text) setDescriptionTa(liveDescriptionTamil.text);
   }, [liveDescriptionTamil.text, descriptionTaEdited]);
-  const nameTaError = tamilFieldError(nameTa, 200);
   const descriptionTaError = tamilFieldError(descriptionTa, 4000);
   const [unit, setUnit] = useState("1 unit");
   const [image, setImage] = useState<string | null>(null);
@@ -392,6 +391,14 @@ export function ProductFormView({
         description: description.trim(),
         nameTa: nameTa.trim(),
         descriptionTa: descriptionTa.trim(),
+        // The listing in all five languages: filled from the English name by default and still
+        // editable, with the gateway checking each script before it stores the map.
+        translations: {
+          ...(nameTa.trim() ? { ta: { name: nameTa.trim() } } : {}),
+          ...(nameKn.trim() ? { kn: { name: nameKn.trim() } } : {}),
+          ...(nameHi.trim() ? { hi: { name: nameHi.trim() } } : {}),
+          ...(nameMl.trim() ? { ml: { name: nameMl.trim() } } : {}),
+        },
         sector,
         category: taxonomyName.trim(),
         taxonomyCategoryId,
@@ -549,26 +556,22 @@ export function ProductFormView({
               />
             </div>
             <div>
-              <TamilSuggestions
-                value={nameTa}
-                candidates={liveTamil.candidates}
-                words={liveTamil.words}
-                onPick={(v) => {
-                  setNameTaEdited(true);
-                  setNameTa(v);
-                }}
+              <AutoTransliterateFields
+                baseId="product-name"
+                label="Product name"
+                english={name}
+                maxLength={200}
+                value={{ nameTa, nameKn, nameHi, nameMl }}
+                onChange={(language, v) =>
+                  language === "ta"
+                    ? setNameTa(v)
+                    : language === "kn"
+                      ? setNameKn(v)
+                      : language === "hi"
+                        ? setNameHi(v)
+                        : setNameMl(v)
+                }
               />
-              <TextField
-                label="Product name (Tamil)"
-                lang="ta"
-                value={nameTa}
-                onChange={(v) => {
-                  setNameTaEdited(true);
-                  setNameTa(v);
-                }}
-                placeholder="Fills in as you type the English name"
-              />
-              {nameTaError ? <p className="text-[11px] text-destructive">{nameTaError}</p> : null}
             </div>
             <TextField
               label="Description"

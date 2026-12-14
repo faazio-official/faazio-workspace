@@ -1312,6 +1312,9 @@ func (r *Repo) SetGroupStock(ctx context.Context, groupID, sellerID, district st
 // ProductCreateInput is the seller create-product payload. Money is whole rupees on the wire (the
 // repo converts to paisa at the insert boundary, matching ProductEdit).
 type ProductCreateInput struct {
+	// Translations is the listing's name/description per language (`ta` / `kn` / `hi` / `ml`), written
+	// after the row is created so one save ships five languages; nil writes none.
+	Translations       map[string]map[string]string
 	StoreID            string
 	Name               string
 	Category           string
@@ -1798,6 +1801,20 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   set variant_group_id = $2
 			 where id = $1 and variant_group_id is null and deleted_at is null`,
 			baseID, groupID); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	if len(e.Translations) > 0 {
+		// The listing's name in the four translated languages, written once per save; the 0214
+		// trigger copies each language that has no name_<lang> column into it.
+		payload, err := json.Marshal(e.Translations)
+		if err != nil {
+			return SellerProduct{}, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set translations = $2::jsonb
+			 where id = $1`, firstID, payload); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
