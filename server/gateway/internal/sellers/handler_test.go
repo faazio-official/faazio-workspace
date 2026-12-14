@@ -607,8 +607,8 @@ func TestDraftDetailsSanitized(t *testing.T) {
 	if got.PAN != "ABCDE1234F" || got.BankIFSC != "HDFC0001234" || got.LicenceNumber != "11223344556677" {
 		t.Fatalf("codes not normalised: pan=%q ifsc=%q licence=%q", got.PAN, got.BankIFSC, got.LicenceNumber)
 	}
-	if got.ShopAddress != "12 MG Road Bengaluru" {
-		t.Fatalf("shop address = %q, want newlines collapsed", got.ShopAddress)
+	if got.ShopAddress != "12 MG Road\nBengaluru" {
+		t.Fatalf("shop address = %q, want typed newlines preserved", got.ShopAddress)
 	}
 	if len(got.BankAccount) != draftAccountMax {
 		t.Fatalf("bank account length = %d, want bounded to %d", len(got.BankAccount), draftAccountMax)

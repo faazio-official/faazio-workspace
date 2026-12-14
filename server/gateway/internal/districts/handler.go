@@ -67,6 +67,15 @@ func (h *Handler) Register(r chi.Router) {
 		g.Delete("/admin/districts/{code}", h.remove)
 		g.Post("/admin/districts/{code}/restore", h.restore)
 		g.Delete("/admin/districts/{code}/permanent", h.permanentRemove)
+		// District payout accounts (0222): the district submits, Super Admin verifies.
+		g.Get("/admin/district-payout-accounts", h.listPayoutAccounts)
+		g.Patch("/admin/district-payout-accounts/{id}", h.reviewPayoutAccount)
+	})
+	// A District Admin submits their own district's settlement account; the district comes from the
+	// token, never from the body, so one district cannot file for another.
+	r.Group(func(g chi.Router) {
+		g.Use(auth.Require)
+		g.Post("/district/payout-accounts", h.submitPayoutAccount)
 	})
 }
 

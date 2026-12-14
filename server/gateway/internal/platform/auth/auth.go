@@ -44,13 +44,23 @@ const (
 	RoleSuperZonalAdmin = "SUPER_ZONAL_ADMIN"
 	// RoleDistrictSubAdmin is a district admin's own sub admin: one district, never further delegates.
 	RoleDistrictSubAdmin = "DISTRICT_SUB_ADMIN"
+	// RoleJillaAdmin is the cluster (Jilla) tier between the super console and the district admin
+	// (0222): a set of districts grouped by jilla_code, no state/district claim.
+	RoleJillaAdmin = "JILLA_ADMIN"
+	// RoleJillaSubAdmin is a jilla admin's own sub admin: one district, never further delegates.
+	RoleJillaSubAdmin = "JILLA_SUB_ADMIN"
+	// RoleZonalAdmin is a district's zone tier (0222): exactly one district plus a zone set.
+	RoleZonalAdmin = "ZONAL_ADMIN"
+	// RoleZonalSubAdmin is a zonal admin's own sub admin: one district, never further delegates.
+	RoleZonalSubAdmin = "ZONAL_SUB_ADMIN"
 )
 
 // IsAdminRole reports whether a role belongs to the portal admin hierarchy (any super variant or any
 // district variant). Seller credentials are not admins.
 func IsAdminRole(role string) bool {
 	switch role {
-	case RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin:
+	case RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictAdmin, RoleDistrictSubAdmin,
+		RoleJillaAdmin, RoleJillaSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
 		return true
 	default:
 		return false

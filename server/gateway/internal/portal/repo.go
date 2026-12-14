@@ -568,12 +568,26 @@ func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash, passwordView s
 	if err := r.ready(); err != nil {
 		return err
 	}
-	_, err := r.pool.Exec(ctx, `
+	// A password change ends every session (0222-era policy, PART 2.2): the device the change was
+	// made on must sign in again too, so a stolen cookie cannot outlive the password it protected.
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
 		update admins.portal_users
 		   set password_hash = $2, password_view = nullif($3, ''), must_change = false,
 		       password_changed_at = now(), updated_at = now()
-		 where user_id = $1`, userID, hash, passwordView)
-	return err
+		 where user_id = $1`, userID, hash, passwordView); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		update admins.portal_sessions set revoked_at = now()
+		 where user_id = $1 and revoked_at is null`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // UpdateEmail stores a new sign-in email for the user. The unique index on lower(email) is the
@@ -901,6 +915,25 @@ func (r *Repo) SellerDevices(ctx context.Context, sellerID string) ([]SellerDevi
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// RevokeDeviceSession signs out one live device of one seller: the session row is matched against
+// the seller's (non-deleted) portal users, so a caller cannot revoke an unrelated user's session by
+// guessing session ids. ok=false when no active row matched.
+func (r *Repo) RevokeDeviceSession(ctx context.Context, sellerID, sessionID string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update admins.portal_sessions s set revoked_at = now()
+		 where s.session_id = $2 and s.revoked_at is null
+		   and exists (select 1 from admins.portal_users u
+		                where u.user_id = s.user_id and u.seller_id = $1 and u.deleted_at is null)`,
+		sellerID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // SessionByTokenHash looks a refresh row up by the SHA-256 hash of the raw token.

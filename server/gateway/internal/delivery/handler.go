@@ -1756,8 +1756,20 @@ func (h *Handler) markPaymentReceived(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	// Body is optional (prepaid orders have nothing to collect): {mode: "CASH"|"UPI_QR",
+	// amountPaisa: n} records how the doorstep COD was paid.
+	var collection struct {
+		Mode        string `json:"mode"`
+		AmountPaisa int64  `json:"amountPaisa"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.Decode(r, &collection); err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+			return
+		}
+	}
 	order, err := h.repo.MarkPaymentReceived(r.Context(), rider.RiderID,
-		chi.URLParam(r, "stopId"), chi.URLParam(r, "orderId"))
+		chi.URLParam(r, "stopId"), chi.URLParam(r, "orderId"), collection.Mode, collection.AmountPaisa)
 	if err != nil {
 		h.writeErr(w, err)
 		return

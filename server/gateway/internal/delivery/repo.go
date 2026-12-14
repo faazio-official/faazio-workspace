@@ -16,11 +16,20 @@ import (
 
 // Repo is the Postgres store for the delivery context.
 type Repo struct {
-	pool *db.Pool
+	pool        *db.Pool
+	onDelivered func(ctx context.Context, tx pgx.Tx, customerOrderID string) error
 }
 
 // New returns a delivery repo.
 func New(pool *db.Pool) *Repo { return &Repo{pool: pool} }
+
+// WithDeliveredHook attaches the referral payout that rides the delivery drop transaction. The
+// rewards context owns that ledger; the composition root wires the two together so delivery never
+// imports a sibling context. Nil is safe (no referral is credited).
+func (r *Repo) WithDeliveredHook(fn func(context.Context, pgx.Tx, string) error) *Repo {
+	r.onDelivered = fn
+	return r
+}
 
 func shortID() string {
 	b := make([]byte, 8)
@@ -614,6 +623,20 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 	o.PaymentMethod = method
 	o.PaymentStatus = payStatus
 	o.PaymentRequired = strings.EqualFold(method, "COD")
+	// Split linkage (migration 0221): a multi-store checkout order is N seller sub-orders, one
+	// delivery job per store. Resolve this store's split (its pickup OTP rides on the split row) and
+	// the customer's tip (0225) so the rider's pocket shows their own money, not a platform charge.
+	var splitID string
+	var tipPaisa int64
+	if err := r.pool.QueryRow(ctx, `
+		select coalesce((select split_id from checkout.order_splits where order_id = $1 and store_id = $2), ''),
+		       coalesce((select tip_paisa from checkout.orders where order_id = $1), 0)`,
+		o.CustomerOrderID, o.StoreID).Scan(&splitID, &tipPaisa); err == nil {
+		o.SplitID = splitID
+		if tipPaisa > 0 {
+			o.TipPaisa = tipPaisa
+		}
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return Order{}, err
@@ -643,14 +666,15 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		   total_distance_meters, estimated_duration_seconds, payout_amount_paisa, require_otp,
 		   district_code, payout_mode, calculated_fare_paisa, manual_distance_km, manual_fare_paisa,
 		   fare_override_reason, assigned_at, accepted_at, expires_at,
-		   payment_method, payment_status, payment_required)
+		   payment_method, payment_status, payment_required, split_id, tip_paisa)
 		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
-		        $12,$13,$14,nullif($15,''),now(),$21,$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19)`,
+		        $12,$13,$14,nullif($15,''),now(),$21,$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19,
+		        nullif($22,''),$23)`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
 		o.DistrictCode, payoutModeOrDefault(o.PayoutMode), o.CalculatedFarePaisa,
 		o.ManualDistanceKm, o.ManualFarePaisa, o.FareOverrideReason, expires,
-		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt)
+		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt, o.SplitID, o.TipPaisa)
 	if err != nil {
 		return Order{}, err
 	}
@@ -961,6 +985,19 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 				if err := syncCheckoutLifecycle(ctx, tx, orderID, "Delivered", "OUT_FOR_DELIVERY", "PACKED", "Shipped"); err != nil {
 					return Order{}, err
 				}
+				// Referral payout rides the same transaction: the referee's first delivered order
+				// unlocks the referrer's 50 coins exactly once (0223).
+				if r.onDelivered != nil {
+					var customerOrderID string
+					if err := tx.QueryRow(ctx, `
+						select customer_order_id from delivery.delivery_orders where order_id = $1`,
+						orderID).Scan(&customerOrderID); err != nil {
+						return Order{}, err
+					}
+					if err := r.onDelivered(ctx, tx, customerOrderID); err != nil {
+						return Order{}, err
+					}
+				}
 			} else if delivered == 0 {
 				// A route whose only drop failed is terminal for the rider but unresolved for the
 				// shopper: close the customer order instead of leaving it "out for delivery".
@@ -1150,7 +1187,8 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		       assigned_at, accepted_at, expires_at, completed_at, created_at,
 		       dispatch_attempts, excluded_rider_ids,
 		       coalesce(payment_method,''), coalesce(payment_status,''), payment_required,
-		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,''), tip_paisa
+		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,''), tip_paisa,
+		       coalesce(split_id,''), coalesce(collected_mode,''), collected_amount_paisa
 		  from delivery.delivery_orders
 		 where order_id=$1 and ($2 = '' or rider_id=$2)`, orderID, riderID).
 		Scan(&o.OrderID, &o.CustomerOrderID, &o.StoreID, &o.RiderID, &o.Status, &o.RouteSequence,
@@ -1160,7 +1198,7 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 			&assigned, &accepted, &expires, &completed, &created,
 			&o.DispatchAttempts, &excluded,
 			&o.PaymentMethod, &o.PaymentStatus, &o.PaymentRequired, &o.PaymentReceived, &payReceived,
-			&rtoAt, &o.RTOReason, &o.TipPaisa)
+			&rtoAt, &o.RTOReason, &o.TipPaisa, &o.SplitID, &o.CollectedMode, &o.CollectedAmountPaisa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrNotFound
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -423,9 +424,27 @@ func (r *Repo) CheckoutPaymentMethod(ctx context.Context, customerOrderID string
 // MarkPaymentReceived records the rider's "Payment received" for a COD DROP stop (cash or the
 // delivery UPI QR). Only the accepted rider may mark it; repeating it is idempotent. Once set, the
 // DROP stop may transition to DELIVERED (enforced in UpdateStop).
-func (r *Repo) MarkPaymentReceived(ctx context.Context, riderID, stopID, orderID string) (Order, error) {
+// MarkPaymentReceived records the rider's "Payment received" for a COD DROP stop. mode is CASH for
+// cash in hand or UPI_QR for the doorstep GPay/UPI QR; the customer order's payment_mode becomes
+// COD_CASH / COD_UPI so the console can tell physical cash from UPI collections. An empty mode keeps
+// the legacy behaviour (collection recorded, payment_mode untouched) for prepaid orders.
+func (r *Repo) MarkPaymentReceived(ctx context.Context, riderID, stopID, orderID, mode string, amountPaisa int64) (Order, error) {
 	if err := r.ready(); err != nil {
 		return Order{}, err
+	}
+	collectedMode := ""
+	switch strings.ToUpper(strings.TrimSpace(mode)) {
+	case "CASH":
+		collectedMode = "CASH"
+	case "UPI_QR", "UPI":
+		collectedMode = "UPI_QR"
+	case "":
+		collectedMode = ""
+	default:
+		return Order{}, fmt.Errorf("%w: collected mode must be CASH or UPI_QR", ErrConflict)
+	}
+	if amountPaisa < 0 {
+		return Order{}, fmt.Errorf("%w: collected amount cannot be negative", ErrConflict)
 	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -455,13 +474,28 @@ func (r *Repo) MarkPaymentReceived(ctx context.Context, riderID, stopID, orderID
 	tag, err := tx.Exec(ctx, `
 		update delivery.delivery_orders
 		   set payment_received=true, payment_received_at=coalesce(payment_received_at, now()),
+		       collected_mode=coalesce(nullif($2, ''), collected_mode),
+		       collected_amount_paisa=case when $3 > 0 then $3 else collected_amount_paisa end,
 		       updated_at=now()
-		 where order_id=$1`, rowOrderID)
+		 where order_id=$1`, rowOrderID, collectedMode, amountPaisa)
 	if err != nil {
 		return Order{}, err
 	}
 	if tag.RowsAffected() == 0 {
 		return Order{}, ErrNotFound
+	}
+	// Keep the customer order's payment_mode truthful for COD: the console's GPay / COD-cash /
+	// COD-GPay split reads checkout.orders, not the delivery row.
+	if collectedMode != "" {
+		if _, err := tx.Exec(ctx, `
+			update checkout.orders o
+			   set payment_mode = case when $2 = 'CASH' then 'COD_CASH' else 'COD_UPI' end,
+			       updated_at = now()
+			  from delivery.delivery_orders d
+			 where d.order_id = $1 and o.order_id = d.customer_order_id
+			   and o.payment_mode::text in ('COD_CASH', 'COD_UPI')`, rowOrderID, collectedMode); err != nil {
+			return Order{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Order{}, err

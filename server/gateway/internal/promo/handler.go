@@ -46,6 +46,11 @@ func (h *Handler) Register(r chi.Router) {
 		// Seller-facing combined promotions surface (campaigns + own opt-ins, one read) and opt-in.
 		g.Get("/seller/promotions", h.sellerPromotions)
 		g.Post("/seller/promotions/optin", h.upsertOptin)
+		// Seller-created store offers (0225): ₹/% off scoped to one of the seller's own stores.
+		g.Get("/seller/store-offers", h.listSellerOffers)
+		g.Post("/seller/store-offers", h.createStoreOffer)
+		g.Put("/seller/store-offers/{id}", h.updateStoreOffer)
+		g.Delete("/seller/store-offers/{id}", h.deleteStoreOffer)
 	})
 	// Admin-only management.
 	r.Group(func(g chi.Router) {
@@ -58,6 +63,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/promo/coupons", h.listCoupons)
 		g.Post("/promo/coupons", h.createCoupon)
 		g.Put("/promo/coupons/{id}/toggle", h.toggleCoupon)
+		// Super Admin board over every seller-created store offer (0225).
+		g.Get("/admin/seller-store-offers", h.adminStoreOffers)
+		g.Put("/admin/seller-store-offers/{id}", h.updateStoreOffer)
+		g.Delete("/admin/seller-store-offers/{id}", h.deleteStoreOffer)
 	})
 }
 

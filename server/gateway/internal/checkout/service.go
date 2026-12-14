@@ -25,6 +25,10 @@ import (
 const coinsPerRupee = 100
 
 // ErrEmptyItems is returned for an order with no line items.
+// maxTipPaisa caps the optional delivery tip at ₹1,000 so a bad client payload cannot inflate what
+// the rider collects at the door.
+const maxTipPaisa int64 = 100000
+
 var ErrEmptyItems = errors.New("order has no items")
 
 // ErrInsufficientStock is returned when an item cannot be reserved.
@@ -128,6 +132,9 @@ type PlaceOrderRequest struct {
 	// percent from rewards.balances, applies it once, and clears the card after the order commits.
 	// Mutually exclusive with CouponCode (the client offers one discount at a time).
 	UseDiscountCard bool `json:"useDiscountCard,omitempty"`
+	// Tip is the optional delivery tip in whole rupees. It is charged to the customer separately
+	// from the invoice (no GST, no rewards) and copied to the delivery job as the rider's money.
+	Tip int64 `json:"tip,omitempty"`
 	// Attribution carries the last-clicked sponsored slot id (closed-loop ads). Best-effort.
 	Attribution struct {
 		SlotID string `json:"slotId,omitempty"`
@@ -691,6 +698,53 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 
 	// Tax + invoice snapshot. Coupons are platform-funded, so they reduce what the customer pays but
 	// never the seller's gross; coins are a payment tender, not a discount on the taxable value.
+
+	// Per-store splits (migration 0221): one seller-visible sub-order per vendor store, each with
+	// its own pickup OTP and settlement figures computed from that store's lines alone. The delivery
+	// fee belongs to the order, not to any single split, so it is excluded from the split math.
+	tipPaisa := req.Tip * 100
+	if tipPaisa < 0 {
+		tipPaisa = 0
+	}
+	if tipPaisa > maxTipPaisa {
+		tipPaisa = maxTipPaisa
+	}
+	order.TipPaisa = tipPaisa
+	order.CouponCode = strings.ToUpper(strings.TrimSpace(req.CouponCode))
+	order.CouponDiscountPaisa = couponDiscountPaisa
+	if strings.EqualFold(req.PaymentMethod, "COD") {
+		order.PaymentMode = "COD_CASH"
+	}
+	splitRates := platformRates
+	splitRates.DeliveryFeePaisa = 0
+	linesByStore := map[string][]taxmath.Line{}
+	for _, p := range priced {
+		linesByStore[p.storeID] = append(linesByStore[p.storeID], taxmath.Line{
+			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: storeFees[p.storeID].PlatformFeePct,
+		})
+	}
+	splits := make([]OrderSplit, 0, len(storeIDs))
+	for _, storeID := range storeIDs {
+		storeLines := linesByStore[storeID]
+		if len(storeLines) == 0 {
+			continue
+		}
+		sb := taxmath.Compute(storeLines, splitRates)
+		splits = append(splits, OrderSplit{
+			SplitID:           newSplitID(),
+			OrderID:           order.ID,
+			StoreID:           storeID,
+			SellerID:          storeFees[storeID].SellerID,
+			SubtotalPaisa:     sb.GrossProductPaisa,
+			ProductTaxPaisa:   sb.ProductTaxPaisa,
+			PlatformFeePaisa:  sb.PlatformFeePaisa,
+			PlatformGSTPaisa:  sb.PlatformGSTPaisa,
+			SellerPayoutPaisa: sb.SellerNetPaisa,
+			PickupOTP:         newPickupOTP(),
+			Status:            "PLACED",
+		})
+	}
+	order.Splits = splits
 	order.TaxableValuePaisa = breakdown.TaxableValuePaisa
 	order.ProductTaxPaisa = breakdown.ProductTaxPaisa
 	order.PlatformFeePaisa = breakdown.PlatformFeePaisa
@@ -776,7 +830,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 				return ErrInsufficientStock
 			}
 		}
-		return s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, []taxmath.Invoice{invoice}, payments...)
+		return s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, []taxmath.Invoice{invoice}, splits, payments...)
 	}); err != nil {
 		return Order{}, err
 	}

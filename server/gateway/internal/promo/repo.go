@@ -581,6 +581,9 @@ type CouponRow struct {
 	FreeDelivery     bool
 	ValidTill        time.Time
 	Active           bool
+	// 0225 usage caps: MaxTotalUses 0/NULL means unlimited; CurrentUses is the running count.
+	MaxTotalUses int
+	CurrentUses  int
 }
 
 // ValidateCoupon is the server-authoritative coupon ruling for a cart: active + unexpired + sector +
@@ -597,10 +600,12 @@ func (r *Repo) ValidateCoupon(ctx context.Context, code, app, stateCode string, 
 	var row CouponRow
 	err := r.pool.QueryRow(ctx, `
 		select code, coalesce(state_code,''), coalesce(sector::text,''), value_percent,
-		       max_discount_paisa, min_order_paisa, free_delivery, valid_till, active
+		       max_discount_paisa, min_order_paisa, free_delivery, valid_till, active,
+		       coalesce(max_total_uses, 0), current_uses
 		  from promo.coupons where code = $1`, code).
 		Scan(&row.Code, &row.StateCode, &row.Sector, &row.ValuePercent, &row.MaxDiscountPaisa,
-			&row.MinOrderPaisa, &row.FreeDelivery, &row.ValidTill, &row.Active)
+			&row.MinOrderPaisa, &row.FreeDelivery, &row.ValidTill, &row.Active,
+			&row.MaxTotalUses, &row.CurrentUses)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return contracts.CouponValidation{Reason: "not_found", Code: code}, nil
@@ -629,6 +634,8 @@ func DecideCoupon(row CouponRow, app, stateCode string, subtotalPaisa int64, now
 		v.Reason = "wrong_sector"
 	case row.StateCode != "" && stateCode != "" && row.StateCode != stateCode:
 		v.Reason = "wrong_state"
+	case row.MaxTotalUses > 0 && row.CurrentUses >= row.MaxTotalUses:
+		v.Reason = "exhausted"
 	case subtotalPaisa < row.MinOrderPaisa:
 		v.Reason = "min_order"
 	default:

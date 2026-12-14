@@ -4877,6 +4877,104 @@ export async function fetchAnalyticsSeries(
   return remote.get<import("@/data/types").DailyPoint[]>(`/analytics/series?${qs.toString()}`);
 }
 
+/** Referral conversions — GET /admin/referrals. */
+export type ReferralRow = {
+  referralId: string;
+  referrerUserId: string;
+  refereeUserId: string;
+  referralCode: string;
+  rewardCoins: number;
+  status: string;
+  qualifyingOrderId?: string;
+  rewardedAt?: string;
+  createdAt: string;
+};
+
+export async function fetchAdminReferrals(status = ""): Promise<{ items: ReferralRow[]; total: number }> {
+  if (!remoteConfigured()) return { items: [], total: 0 };
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return (await remote.get<{ items: ReferralRow[]; total: number }>(`/admin/referrals${qs}`)) ?? { items: [], total: 0 };
+}
+
+/** District payout accounts — GET/PATCH /admin/district-payout-accounts. */
+export type PayoutAccountRow = {
+  accountId: string;
+  districtCode: string;
+  beneficiaryName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId: string;
+  status: string;
+  createdAt: string;
+};
+
+export async function fetchPayoutAccounts(status = ""): Promise<PayoutAccountRow[]> {
+  if (!remoteConfigured()) return [];
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  const out = await remote.get<{ items: PayoutAccountRow[] }>(`/admin/district-payout-accounts${qs}`);
+  return out?.items ?? [];
+}
+
+export async function reviewPayoutAccount(id: string, status: "VERIFIED" | "REJECTED"): Promise<boolean> {
+  if (!remoteConfigured()) return false;
+  await remote.patch<PayoutAccountRow>(`/admin/district-payout-accounts/${id}`, { status });
+  return true;
+}
+
+/** Executive money board — GET /admin/analytics/financials (PART 2.5). */
+export type Financials = {
+  totalSalesPaisa: number;
+  platformRevenuePaisa: number;
+  sellerPayoutPaisa: number;
+  gstPaisa: number;
+  deliveryPayoutPaisa: number;
+  rainSurgePaisa: number;
+  discountPaisa: number;
+  onlinePaisa: number;
+  codCashPaisa: number;
+  codUpiPaisa: number;
+  tipPaisa: number;
+  orders: number;
+  onlineOrders: number;
+  codCashOrders: number;
+  codUpiOrders: number;
+};
+
+export type GeoQuery = {
+  state?: string | undefined;
+  jilla?: string | undefined;
+  district?: string | undefined;
+  zone?: string | undefined;
+  sellerId?: string | undefined;
+};
+
+function geoParams(f: GeoQuery): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
+  const s = qs.toString();
+  return s ? `?${s}` : "";
+}
+
+export async function fetchFinancials(f: GeoQuery = {}): Promise<Financials | null> {
+  if (!remoteConfigured()) return null;
+  return remote.get<Financials>(`/admin/analytics/financials${geoParams(f)}`);
+}
+
+/** What is moving — GET /admin/analytics/velocity. */
+export type VelocityRow = {
+  vertical: string;
+  orders: number;
+  gmvPaisa: number;
+  categories: { name: string; orders: number }[];
+};
+
+export async function fetchVelocity(f: GeoQuery = {}): Promise<VelocityRow[]> {
+  if (!remoteConfigured()) return [];
+  const out = await remote.get<{ verticals: VelocityRow[] }>(`/admin/analytics/velocity${geoParams(f)}`);
+  return out?.verticals ?? [];
+}
+
 /** Live seller/state/product totals from `GET /analytics/ranks` (checkout ledger, not seeded). */
 export async function fetchAnalyticsRanks(days = 30): Promise<AnalyticsRanks> {
   if (!remoteConfigured()) {

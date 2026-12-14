@@ -324,6 +324,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		       coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(m.timing_only_mode, false),
 		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
@@ -353,6 +354,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 			openTime  string
 			closeTime string
 			slotsRaw  []byte
+			timingOnly bool
 			// 0213: the venue's pause and its hours override, so a dish's selling window is judged
 			// against the shop the shopper would actually order from.
 			manualOut         bool
@@ -362,11 +364,11 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
 			&d.SectionID, &d.SubCategoryID, &d.SectionName, &d.SubCategoryName, &d.DietaryType,
-			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw,
+			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw, &timingOnly,
 			&manualOut, &pausedUntil, &openOverrideUntil); err != nil {
 			return nil, err
 		}
-		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil, timingOnly)
 		// The registry key wins when it can be resolved; otherwise the row's stored image text is
 		// used, moved onto the current media base if it is a legacy `/assets/{key}` reference.
 		if imageKey != nil && *imageKey != "" && r.cdnBase != "" {
@@ -461,6 +463,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 		       coalesce(m.cuisine, ''), m.is_veg, m.rating, coalesce(m.in_stock, true),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(m.timing_only_mode, false),
 		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
 		       st.open_override_until, st.paused_until, coalesce(st.rush_prep_buffer_mins, 0),
 		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
@@ -505,15 +508,16 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 			openOverrideUntil *time.Time
 			pausedUntil       *time.Time
 			rushPrepMins      int
+			timingOnly        bool
 		)
 		if err := rows.Scan(&d.DishID, &d.VenueID, &d.Venue, &d.Name, &d.NameTA,
 			&price, &mrp, &imageKey, &imageOld, &d.Cuisine, &isVeg, &rating, &d.InStock, &openTime, &closeTime, &slotsRaw,
-			&manualOut, &rushUntil, &live, &approval,
+			&timingOnly, &manualOut, &rushUntil, &live, &approval,
 			&openOverrideUntil, &pausedUntil, &rushPrepMins,
 			&d.SubCategoryID, &d.SubCategoryName, &d.SectionID, &d.SectionName); err != nil {
 			return nil, err
 		}
-		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
+		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil, timingOnly)
 		// The venue window travels with the card so the SDUI rail can re-evaluate the flag when the
 		// five-minute cached feed is served; the pause flag travels with it for the same reason.
 		d.OpenTime, d.CloseTime = openTime, closeTime
@@ -688,6 +692,7 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		       coalesce(m.image_key, ''), coalesce(m.image, ''),
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(m.timing_only_mode, false),
 		       coalesce(st.manual_closed, false), st.rush_until, st.is_live, st.approval_status::text,
 		       st.open_override_until, st.paused_until, coalesce(st.rush_prep_buffer_mins, 0),
 		       coalesce(m.sub_category_id, ''), coalesce(sub.name, ''),
@@ -746,13 +751,14 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 			openOverrideUntil *time.Time
 			pausedUntil       *time.Time
 			rushPrepMins      int
+			timingOnly        bool
 		)
 		if err := rows.Scan(&p.ID, &p.StoreID, &p.Shop, &p.Name, &p.NameTA,
 			&p.Desc, &p.DescTA,
 			&price, &mrp, &isVeg, &rating, &cuisine,
 			&imageKey, &imageOld,
 			&openTime, &closeTime, &slotsRaw,
-			&manualOut, &rushUntil, &live, &approval,
+			&timingOnly, &manualOut, &rushUntil, &live, &approval,
 			&openOverrideUntil, &pausedUntil, &rushPrepMins,
 			&p.TaxonomyCategoryID, &p.SubCategoryName,
 			&p.ParentCategoryID, &p.SectionName); err != nil {
@@ -784,7 +790,7 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		p.ManualClosed = manualOut
 		p.OpenTime, p.CloseTime = openTime, closeTime
 		p.IsOpen = storeOrderable(live, approval, manualOut, pausedUntil, openOverrideUntil, openTime, closeTime)
-		p.AvailabilitySlots, p.IsAvailableNow, p.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil)
+		p.AvailabilitySlots, p.IsAvailableNow, p.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil, timingOnly)
 		// The card names the dish's own family: the cuisine when the seller wrote one, else the
 		// leaf sub-category, so a search row is never blank under the name.
 		p.Category = strings.TrimSpace(cuisine)
@@ -2311,12 +2317,12 @@ func slotParam(slots []storehours.TimeSlot) []byte {
 // dishAvailability stamps the read-time flags every customer surface renders (0195, 0213). A malformed
 // payload reads as "inherit the venue window"; a paused venue, and a running hours override, are judged
 // by the SAME `storehours.IsItemAvailable` the cart and checkout refuse on.
-func dishAvailability(open, close string, raw []byte, manualClosed bool, pausedUntil, openOverrideUntil *time.Time) ([]storehours.TimeSlot, bool, string) {
+func dishAvailability(open, close string, raw []byte, manualClosed bool, pausedUntil, openOverrideUntil *time.Time, timingOnly bool) ([]storehours.TimeSlot, bool, string) {
 	var slots []storehours.TimeSlot
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &slots)
 	}
-	ok, next := storehours.IsItemAvailable(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, time.Now())
+	ok, next := storehours.IsItemAvailableTimed(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, timingOnly, time.Now())
 	return slots, ok, next
 }
 
@@ -2346,4 +2352,102 @@ func rupeesPtr(paisa *int64) *int64 {
 	}
 	v := *paisa / 100
 	return &v
+}
+
+// MenuAdminLock reports the Super Admin lock state (0224) of a directory.menus row so a seller's
+// upsert/status/delete can refuse a locked dish. found=false when the dish is absent.
+func (r *Repo) MenuAdminLock(ctx context.Context, venueID, dishID string) (locked bool, reason string, found bool, err error) {
+	if r.pool == nil {
+		return false, "", false, fmt.Errorf("directory: database not configured")
+	}
+	err = r.pool.QueryRow(ctx,
+		`select admin_locked_disabled, coalesce(admin_lock_reason, '') from directory.menus where venue_id = $1 and dish_id = $2`,
+		venueID, dishID).Scan(&locked, &reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", false, nil
+	}
+	if err != nil {
+		return false, "", false, err
+	}
+	return locked, reason, true, nil
+}
+
+// SetMenuAdminOverride applies the Super Admin's dish override (0224). found=false when absent;
+// the reason is cleared when the lock is lifted.
+func (r *Repo) SetMenuAdminOverride(ctx context.Context, venueID, dishID string, disabled bool, reason string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("directory: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update directory.menus
+		   set admin_locked_disabled = $3,
+		       admin_lock_reason     = case when $3 then nullif($4, '') else null end
+		 where venue_id = $1 and dish_id = $2`, venueID, dishID, disabled, reason)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// TimingOnlyModes returns the 0226 timing_only_mode flag for every id that is a catalog product or
+// a directory dish. Product keys are the bare product id; dish keys are "venueId/dishId" — the same
+// keying checkout's ItemSlots uses, so the two maps zip together at the call site.
+func (r *Repo) TimingOnlyModes(ctx context.Context, productIDs, venueDishIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if r.pool == nil || (len(productIDs) == 0 && len(venueDishIDs) == 0) {
+		return out, nil
+	}
+	if len(productIDs) > 0 {
+		rows, err := r.pool.Query(ctx,
+			`select id, coalesce(timing_only_mode, false) from catalog.products where id = any($1)`, productIDs)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var on bool
+			if err := rows.Scan(&id, &on); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = on
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	if len(venueDishIDs) > 0 {
+		rows, err := r.pool.Query(ctx,
+			`select venue_id || '/' || dish_id, coalesce(timing_only_mode, false) from directory.menus where venue_id || '/' || dish_id = any($1)`,
+			venueDishIDs)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var key string
+			var on bool
+			if err := rows.Scan(&key, &on); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[key] = on
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// IsItemOrderable is the checkout-side availability check (0226): when timingOnly is set the item
+// is orderable strictly inside its own availability_slots windows — the store's open/close hours
+// and overrides stop mattering (a breakfast dish is not orderable at 3 PM even in an open shop).
+// It is a thin exported wrapper over storehours.IsItemAvailableTimed so every caller (directory
+// listing/detail here, checkout via the parent wiring) enforces the identical rule.
+func IsItemOrderable(manualClosed bool, pausedUntil, openOverrideUntil *time.Time, open, close string, slots []storehours.TimeSlot, timingOnly bool, now time.Time) (bool, string) {
+	return storehours.IsItemAvailableTimed(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, timingOnly, now)
 }

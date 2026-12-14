@@ -258,6 +258,12 @@ type Order struct {
 	// TipPaisa is the customer tip attached at checkout (0204). 100% rider money, shown explicitly
 	// on the offer sheet, active/completed cards and the pocket breakdown.
 	TipPaisa int64 `json:"tipPaisa"`
+	// SplitID links this job to its seller sub-order (checkout.order_splits, migration 0221), so a
+	// multi-store customer order yields one job per store and each seller sees only their share.
+	SplitID string `json:"splitId,omitempty"`
+	// COD collection mode (migration 0221): CASH or UPI_QR recorded by the rider at the door.
+	CollectedMode        string `json:"collectedMode,omitempty"`
+	CollectedAmountPaisa int64  `json:"collectedAmountPaisa,omitempty"`
 	// RTO is the Return-to-Origin marker (0194): set when the order was cancelled after pickup and
 	// the rider still has to hand the goods back at the store.
 	RTOAt     string `json:"rtoAt,omitempty"`

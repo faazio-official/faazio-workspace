@@ -220,6 +220,13 @@ export const CAPABILITIES = [
     "risk": "normal"
   },
   {
+    "key": "items.override",
+    "label": "Override item listings",
+    "description": "Disable or re-enable a seller's listed item platform-wide; sellers cannot undo it.",
+    "scope": "global",
+    "risk": "normal"
+  },
+  {
     "key": "sellers.delete",
     "label": "Delete sellers",
     "description": "Delete a seller. Dual control required.",
@@ -648,6 +655,46 @@ export const ROLE_BASELINE = {
     "blood.manage"
   ],
   "DISTRICT_SUB_ADMIN": [],
+  "JILLA_ADMIN": [
+    "orders.read",
+    "delivery.read",
+    "delivery.dispatch",
+    "riders.read",
+    "sellers.read",
+    "sellers.review",
+    "enquiries.read",
+    "enquiries.manage",
+    "support.read",
+    "support.manage",
+    "catalog.read",
+    "pricing.read",
+    "tax.read",
+    "promo.read",
+    "festival.read",
+    "content.read",
+    "reports.read",
+    "analytics.read",
+    "audit.read",
+    "coverage.read",
+    "coverage.manage",
+    "blood.manage",
+    "geo.read",
+    "districtAdmins.read"
+  ],
+  "JILLA_SUB_ADMIN": [],
+  "ZONAL_ADMIN": [
+    "orders.read",
+    "delivery.read",
+    "riders.read",
+    "sellers.read",
+    "enquiries.read",
+    "support.read",
+    "catalog.read",
+    "pricing.read",
+    "reports.read",
+    "analytics.read"
+  ],
+  "ZONAL_SUB_ADMIN": [],
   "SELLER": []
 } as const;
 

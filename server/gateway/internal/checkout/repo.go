@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -133,6 +134,37 @@ type Order struct {
 	// Food shop's active Kitchen Rush buffer, frozen on the row. A rush that turns on or off later
 	// never rewrites an order that is already in the kitchen.
 	EstimatedPrepMins int `json:"estimatedPrepMins,omitempty"`
+	// TipPaisa is the customer's optional delivery tip (0225). It is separate from the invoice
+	// total: the payment ledger and rewards stay tip-free and the rider collects it at the door.
+	TipPaisa int64 `json:"tipPaisa,omitempty"`
+	// CouponCode is the redeemed code and CouponDiscountPaisa the settled discount (0225). Both ride
+	// the order row so the usage cap and the per-user limit can be enforced inside the order's own
+	// transaction — a coupon is consumed only if the order it paid for actually lands.
+	CouponCode          string `json:"couponCode,omitempty"`
+	CouponDiscountPaisa int64  `json:"couponDiscountPaisa,omitempty"`
+	// PaymentMode mirrors checkout.orders.payment_mode (0221): UPI at placement, flipped to
+	// COD_CASH / COD_UPI when the rider records the COD collection.
+	PaymentMode string `json:"paymentMode,omitempty"`
+	// Splits is one sub-order per vendor store (migration 0221). A multi-store cart is one
+	// customer order but N seller-visible splits, each with its own pickup OTP and settlement
+	// figures. Additive JSON — existing consumers ignore it.
+	Splits []OrderSplit `json:"splits,omitempty"`
+}
+
+// OrderSplit is one store's slice of an order (checkout.order_splits, migration 0221): the
+// seller-scoped sub-order with its own pickup OTP and payout figures.
+type OrderSplit struct {
+	SplitID           string `json:"splitId"`
+	OrderID           string `json:"orderId"`
+	StoreID           string `json:"storeId"`
+	SellerID          string `json:"sellerId,omitempty"`
+	SubtotalPaisa     int64  `json:"subtotalPaisa"`
+	ProductTaxPaisa   int64  `json:"productTaxPaisa"`
+	PlatformFeePaisa  int64  `json:"platformFeePaisa"`
+	PlatformGSTPaisa  int64  `json:"platformGstPaisa"`
+	SellerPayoutPaisa int64  `json:"sellerPayoutPaisa"`
+	PickupOTP         string `json:"pickupOtp,omitempty"`
+	Status            string `json:"status"`
 }
 
 // SellerScope is the caller's order-visibility scope. A seller sees orders touching their own
@@ -1875,18 +1907,18 @@ func (r *Repo) WithTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // InsertOrder writes an order, its line items, an optional payment row, and (when idempotencyKey is
 // set) the replay record in one transaction, so a retry can never observe an order without its
 // idempotency key. The optional payment is passed as a variadic to keep existing callers source-stable.
-func (r *Repo) InsertOrder(ctx context.Context, o Order, lines []OrderLineItem, idempotencyKey string, invoices []taxmath.Invoice, payments ...Payment) error {
+func (r *Repo) InsertOrder(ctx context.Context, o Order, lines []OrderLineItem, idempotencyKey string, invoices []taxmath.Invoice, splits []OrderSplit, payments ...Payment) error {
 	if r.pool == nil {
 		return fmt.Errorf("checkout: database not configured")
 	}
 	return r.WithTx(ctx, func(tx pgx.Tx) error {
-		return r.InsertOrderTx(ctx, tx, o, lines, idempotencyKey, invoices, payments...)
+		return r.InsertOrderTx(ctx, tx, o, lines, idempotencyKey, invoices, splits, payments...)
 	})
 }
 
 // InsertOrderTx writes the order + lines + invoice + payment + idempotency record on a caller-owned
 // transaction (no commit — the caller controls the boundary, e.g. to include stock decrements).
-func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []OrderLineItem, idempotencyKey string, invoices []taxmath.Invoice, payments ...Payment) error {
+func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []OrderLineItem, idempotencyKey string, invoices []taxmath.Invoice, splits []OrderSplit, payments ...Payment) error {
 	var fulfillment any
 	if o.Fulfillment == "PICKUP" || o.Fulfillment == "DELIVERY" {
 		fulfillment = o.Fulfillment
@@ -1897,23 +1929,77 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		   delivery_latitude, delivery_longitude, invoice_id, taxable_value_paisa, product_tax_paisa,
 		   platform_fee_paisa, platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, total_charged_paisa,
 		   delivery_zone_id, delivery_distance_km, delivery_surge_paisa, delivery_surge_reason, delivery_billing_basis,
-		   payment_status, estimated_prep_mins)
+		   payment_status, estimated_prep_mins, tip_paisa, payment_mode, coupon_code)
 		values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9::jsonb, $10::jsonb, $11, $12,
 		        nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21,
-		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'), $28)`,
+		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'), $28, $29,
+		        coalesce(nullif($30,''),'UPI'), coalesce(nullif($31,''),''))`,
 		o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment, totalPaisa(lines), o.VendorStoreIDs,
 		nullIfEmptyJSON(o.Pickup), nullIfEmptyJSON(o.Pickups), o.DeliveryLatitude, o.DeliveryLongitude,
 		o.InvoiceID, o.TaxableValuePaisa, o.ProductTaxPaisa, o.PlatformFeePaisa, o.PlatformGSTPaisa,
 		o.DeliveryFeePaisa, o.TCSPaisa, o.TDSPaisa, o.TotalChargedPaisa,
 		o.DeliveryZoneID, o.DeliveryDistanceKm, o.DeliverySurgePaisa, o.DeliverySurgeReason,
-		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus, o.EstimatedPrepMins); err != nil {
+		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus, o.EstimatedPrepMins, o.TipPaisa, o.PaymentMode,
+		o.CouponCode); err != nil {
 		return err
+	}
+	// Coupon usage cap + per-user limit (0225). The conditional UPDATE is the atomic guard: exactly
+	// one order wins the last remaining use. The redemption row records who spent it.
+	if o.CouponCode != "" && o.CouponDiscountPaisa > 0 {
+		var couponID string
+		err := tx.QueryRow(ctx, `
+			update promo.coupons
+			   set current_uses = current_uses + 1
+			 where code = $1
+			   and (max_total_uses is null or current_uses < max_total_uses)
+			   and (per_user_limit <= 0 or
+			        (select count(*) from promo.coupon_redemptions r
+			          where r.coupon_id = promo.coupons.coupon_id and r.user_id = $2) < per_user_limit)
+			returning coupon_id`, o.CouponCode, o.UserID).Scan(&couponID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidCoupon
+			}
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			insert into promo.coupon_redemptions (coupon_id, user_id, order_id, discount_paisa)
+			values ($1, $2, $3, $4) on conflict (coupon_id, order_id) do nothing`,
+			couponID, o.UserID, o.ID, o.CouponDiscountPaisa); err != nil {
+			return err
+		}
+	}
+	// Splits (migration 0221): one seller-visible sub-order per vendor store. Every order gets at
+	// least one split, so a seller never has to fall back to vendor_store_ids[1]. A store with no
+	// seller row cannot own a seller sub-order (seller_id is not null), so its lines keep a null
+	// split_id rather than failing the whole order.
+	splits = resolveSplitSellers(ctx, tx, splits)
+	splitByStore := map[string]string{}
+	for _, sp := range splits {
+		splitByStore[sp.StoreID] = sp.SplitID
+	}
+	for _, sp := range splits {
+		status := sp.Status
+		if status == "" {
+			status = "PLACED"
+		}
+		if _, err := tx.Exec(ctx, `
+			insert into checkout.order_splits
+			  (split_id, order_id, store_id, seller_id, subtotal_paisa, product_tax_paisa,
+			   platform_fee_paisa, platform_gst_paisa, seller_payout_paisa, pickup_otp, status)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			on conflict (order_id, store_id) do nothing`,
+			sp.SplitID, o.ID, sp.StoreID, sp.SellerID, sp.SubtotalPaisa, sp.ProductTaxPaisa,
+			sp.PlatformFeePaisa, sp.PlatformGSTPaisa, sp.SellerPayoutPaisa, sp.PickupOTP, status); err != nil {
+			return err
+		}
 	}
 	for _, li := range lines {
 		if _, err := tx.Exec(ctx, `
-			insert into checkout.order_items (line_id, order_id, product_id, name, variant, qty, unit_price_paisa, store_id)
-			values ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),null))`,
-			li.LineID, o.ID, nullIfEmpty(li.ProductID), li.Name, nullIfEmpty(li.Variant), li.Qty, li.UnitPrice*100, li.StoreID); err != nil {
+			insert into checkout.order_items (line_id, order_id, product_id, name, variant, qty, unit_price_paisa, store_id, split_id)
+			values ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),null),nullif($9,''))`,
+			li.LineID, o.ID, nullIfEmpty(li.ProductID), li.Name, nullIfEmpty(li.Variant), li.Qty, li.UnitPrice*100, li.StoreID,
+			splitByStore[li.StoreID]); err != nil {
 			return err
 		}
 		for _, a := range li.Addons {
@@ -1926,20 +2012,27 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 			}
 		}
 	}
+	// tax.tax_invoices carries a unique (order_id) constraint (0051), so an N-store order keeps its
+	// single order-level invoice. When the order has exactly one split the invoice is linked to it;
+	// per-store invoices need a migration that drops that constraint and is out of scope here.
+	invoiceSplitID := ""
+	if len(splits) == 1 {
+		invoiceSplitID = splits[0].SplitID
+	}
 	for _, inv := range invoices {
 		if _, err := tx.Exec(ctx, `
 			insert into tax.tax_invoices
 			  (invoice_id, invoice_number, order_id, order_number, customer_id, seller_id, seller_name,
 			   seller_gstin, tax_rate_pct, taxable_value_paisa, product_tax_paisa, platform_fee_paisa,
 			   platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, coupon_discount_paisa,
-			   total_paisa, seller_net_paisa, pdf_key)
-			values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''))
+			   total_paisa, seller_net_paisa, pdf_key, split_id)
+			values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''),nullif($21,''))
 			on conflict (order_id) do nothing`,
 			inv.InvoiceID, inv.InvoiceNumber, inv.OrderID, inv.OrderNumber, inv.CustomerID,
 			inv.SellerID, inv.SellerName, inv.SellerGSTIN, inv.TaxRatePct, inv.TaxableValuePaisa,
 			inv.ProductTaxPaisa, inv.PlatformFeePaisa, inv.PlatformGSTPaisa, inv.DeliveryFeePaisa,
 			inv.TCSPaisa, inv.TDSPaisa, inv.CouponDiscountPaisa, inv.TotalPaisa, inv.SellerNetPaisa,
-			inv.PDFKey); err != nil {
+			inv.PDFKey, invoiceSplitID); err != nil {
 			return err
 		}
 	}
@@ -1979,6 +2072,60 @@ func newOrderAddonID() string {
 	b := make([]byte, 6)
 	_, _ = crand.Read(b)
 	return "OA-" + hex.EncodeToString(b)
+}
+
+// newSplitID generates the primary key of a checkout.order_splits row (migration 0221).
+func newSplitID() string {
+	b := make([]byte, 6)
+	_, _ = crand.Read(b)
+	return "SP-" + hex.EncodeToString(b)
+}
+
+// newPickupOTP generates a 6-digit seller pickup OTP (crypto/rand, so never a clock-derived value).
+func newPickupOTP() string {
+	// checkout.order_splits.pickup_otp requires exactly four digits (0221).
+	n, err := crand.Int(crand.Reader, big.NewInt(9000))
+	if err != nil {
+		// A crypto failure must not yield a guessable OTP: fail the order instead.
+		return ""
+	}
+	return fmt.Sprintf("%04d", n.Int64()+1000)
+}
+
+// resolveSplitSellers fills each split's seller from directory.stores when the fee profile did not
+// carry one, and drops splits whose store has no seller at all: checkout.order_splits.seller_id is
+// not null, and a store with no seller has nothing to show in a seller queue.
+func resolveSplitSellers(ctx context.Context, tx pgx.Tx, splits []OrderSplit) []OrderSplit {
+	missing := make([]string, 0, len(splits))
+	for _, sp := range splits {
+		if sp.SellerID == "" {
+			missing = append(missing, sp.StoreID)
+		}
+	}
+	sellers := map[string]string{}
+	if len(missing) > 0 {
+		rows, err := tx.Query(ctx, `select id, coalesce(seller_id, '') from directory.stores where id = any($1)`, missing)
+		if err == nil {
+			for rows.Next() {
+				var storeID, sellerID string
+				if rows.Scan(&storeID, &sellerID) == nil && sellerID != "" {
+					sellers[storeID] = sellerID
+				}
+			}
+			rows.Close()
+		}
+	}
+	out := make([]OrderSplit, 0, len(splits))
+	for _, sp := range splits {
+		if sp.SellerID == "" {
+			sp.SellerID = sellers[sp.StoreID]
+		}
+		if sp.SellerID == "" {
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
 }
 
 // OrderByRxForUser returns the checkout order materialised for a prescription (rx_id), scoped to its

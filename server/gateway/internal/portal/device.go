@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
 
@@ -37,6 +38,10 @@ func (h *Handler) sellerDevices(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "seller id is required")
 		return
 	}
+	if !auth.CanActForSeller(r.Context(), sellerID, "") && auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "not allowed")
+		return
+	}
 	devices, err := h.repo.SellerDevices(r.Context(), sellerID)
 	if err != nil {
 		failUnavailable(w, "seller_devices", "signed-in devices unavailable", err)
@@ -65,6 +70,32 @@ func (h *Handler) sellerDevices(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	httpx.ConditionalJSON(w, r, http.StatusOK, out)
+}
+
+// sellerDeviceRevoke answers `DELETE /admin/sellers/{id}/devices/{sessionId}` and
+// `DELETE /sellers/{id}/devices/{sessionId}` — remote sign-out of one device. The seller themself
+// and a SUPER_ADMIN may call it; any other caller is 403 without leaking whether the session exists.
+func (h *Handler) sellerDeviceRevoke(w http.ResponseWriter, r *http.Request) {
+	sellerID := strings.TrimSpace(chi.URLParam(r, "id"))
+	sessionID := strings.TrimSpace(chi.URLParam(r, "sessionId"))
+	if sellerID == "" || sessionID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "seller id and session id are required")
+		return
+	}
+	if !auth.CanActForSeller(r.Context(), sellerID, "") && auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "not allowed")
+		return
+	}
+	ok, err := h.repo.RevokeDeviceSession(r.Context(), sellerID, sessionID)
+	if err != nil {
+		failUnavailable(w, "seller_device_revoke", "device sign-out unavailable", err)
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "session_not_found", "no active session for that device")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 const rfc3339 = "2006-01-02T15:04:05Z07:00"

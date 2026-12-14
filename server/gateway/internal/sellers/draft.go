@@ -31,6 +31,9 @@ const (
 	draftPhoneMax   = 20
 	draftEmailMax   = 160
 	draftTextMax    = 240
+	// draftAddressMax bounds a street address. It is counted in runes (see clampText), so a Tamil,
+	// Kannada, Hindi or Malayalam address gets the same room as an English one.
+	draftAddressMax = 600
 	draftAccountMax = 34
 	draftCodeMax    = 32
 	draftStepMax    = 9
@@ -93,12 +96,16 @@ func (d DraftDetails) anyTyped() bool {
 		d.ShopName, d.ShopPhone, d.ShopAddress, d.Category, d.CategoryPath, d.PinAddress,
 		d.LicenceNumber, d.TierCode, d.BankBeneficiary, d.BankName, d.BankAccount, d.BankIFSC,
 		d.Photos.Shop, d.Photos.Licence, d.Photos.Passbook, d.DietaryMode,
+		// A draft the applicant stopped at right after picking their vertical, category or map pin
+		// is still a lead worth keeping (the locator fields alone are a real selection).
+		d.CategoryID, d.CategoryLabel, d.StateCode, d.DistrictCode,
+		d.LicenceLabel, d.PlatformFee,
 	} {
 		if v != "" {
 			return true
 		}
 	}
-	return len(d.SubCategoryIDs) > 0 || len(d.SubCategoryLabels) > 0
+	return len(d.SubCategoryIDs) > 0 || len(d.SubCategoryLabels) > 0 || d.Pinned
 }
 
 // sanitized trims and bounds every mirrored field. The client is our own app, but a draft row is
@@ -111,18 +118,18 @@ func (d DraftDetails) sanitized() DraftDetails {
 		ContactEmail:         clampText(d.ContactEmail, draftEmailMax),
 		PAN:                  clampCode(d.PAN, 10),
 		GSTIN:                clampCode(d.GSTIN, 15),
-		BusinessAddress:      clampText(d.BusinessAddress, draftTextMax),
+		BusinessAddress:      clampAddress(d.BusinessAddress, draftAddressMax),
 		ShopName:             clampText(d.ShopName, draftNameMax),
 		ShopPhone:            clampText(d.ShopPhone, draftPhoneMax),
 		ShopPhoneSameAsOwner: d.ShopPhoneSameAsOwner,
-		ShopAddress:          clampText(d.ShopAddress, draftTextMax),
+		ShopAddress:          clampAddress(d.ShopAddress, draftAddressMax),
 		Category:             clampCode(d.Category, draftCodeMax),
 		CategoryID:           clampCode(d.CategoryID, draftCodeMax),
 		CategoryLabel:        clampText(d.CategoryLabel, draftCodeMax),
 		CategoryPath:         clampText(d.CategoryPath, draftTextMax),
 		StateCode:            clampCode(d.StateCode, draftCodeMax),
 		DistrictCode:         clampCode(d.DistrictCode, draftCodeMax),
-		PinAddress:           clampText(d.PinAddress, draftTextMax),
+		PinAddress:           clampAddress(d.PinAddress, draftAddressMax),
 		LicenceLabel:         clampText(d.LicenceLabel, draftCodeMax),
 		LicenceNumber:        clampCode(d.LicenceNumber, 40),
 		PlatformFee:          clampCode(d.PlatformFee, 10),
@@ -165,10 +172,7 @@ func attachmentStatus(v string) string {
 // clampCode trims and upper-cases a code-ish draft field (PAN, IFSC, category code), no inner spaces.
 func clampCode(v string, max int) string {
 	v = strings.ToUpper(strings.Join(strings.Fields(v), ""))
-	if len(v) > max {
-		v = v[:max]
-	}
-	return v
+	return clampRunes(v, max)
 }
 
 // maxDraftSubCategories caps the leaf set one draft mirrors (0211).
@@ -362,13 +366,43 @@ func (h *Handler) dismissDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 // clampText trims and bounds a free-text draft field (single line, no control noise).
+//
+// The bound is counted in RUNES, never bytes: slicing a UTF-8 string by byte index splits a
+// multi-byte character in half, so a Tamil/Kannada/Hindi/Malayalam name or shop came back with a
+// replacement glyph wherever the cut landed.
 func clampText(v string, max int) string {
 	v = strings.TrimSpace(v)
 	v = strings.Join(strings.Fields(v), " ")
-	if len(v) > max {
-		v = v[:max]
+	return clampRunes(v, max)
+}
+
+// clampAddress bounds a street address, keeping the newlines the applicant typed between lines and
+// clamping the rune count only after collapsing runs of spaces and blank lines.
+func clampAddress(v string, max int) string {
+	lines := strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" || len(out) > 0 && out[len(out)-1] != "" {
+			out = append(out, line)
+		}
 	}
-	return v
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return clampRunes(strings.Join(out, "\n"), max)
+}
+
+// clampRunes cuts s on a rune boundary so a multi-byte script is never split mid-character.
+func clampRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > max {
+		return strings.TrimSpace(string(r[:max]))
+	}
+	return s
 }
 
 // SaveDraft upserts the caller's single in-progress draft row with the full form snapshot.

@@ -76,6 +76,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/auth/portal/preferences", h.setPreferredLanguage)
 		g.Put("/auth/portal/password", h.changePassword)
 		g.Put("/auth/portal/email", h.changeEmail)
+		// A seller may read and end their own devices; a super admin does the same from the board.
+		g.Get("/sellers/{id}/devices", h.sellerDevices)
+		g.Delete("/sellers/{id}/devices/{sessionId}", h.sellerDeviceRevoke)
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(httpx.MaxBytes(maxBodyBytes))
@@ -87,6 +90,7 @@ func (h *Handler) Register(r chi.Router) {
 		// visible on the same board instead of being absent from it.
 		g.Get("/admin/seller-credentials", h.listSellerCredentials)
 		g.Get("/admin/sellers/{id}/devices", h.sellerDevices)
+		g.Delete("/admin/sellers/{id}/devices/{sessionId}", h.sellerDeviceRevoke)
 		g.Post("/admin/portal-users", h.createCredential)
 		g.Put("/admin/portal-users/{id}", h.setCredentialActive)
 		g.Put("/admin/portal-users/{id}/password", h.resetCredentialPassword)

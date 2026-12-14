@@ -82,6 +82,11 @@ func (h *Handler) Register(r chi.Router) {
 		g.Patch("/seller/inventory/group/{groupID}", h.setGroupStock)
 		g.Get("/seller/pricing", h.sellerPricing)
 		g.Put("/seller/pricing/{productId}", h.setSellerPricing)
+		// Super Admin listing lock (0224): /admin/items/product/{id}/override.
+		g.Group(func(a chi.Router) {
+			a.Use(auth.RequireRole(auth.RoleSuperAdmin))
+			a.Patch("/admin/items/product/{id}/override", h.adminProductOverride)
+		})
 		// Add-on catalogue + dish links (DRAFT → PENDING_REVIEW → ACTIVE moderation).
 		g.Get("/seller/addons", h.listAddons)
 		g.Post("/seller/addons", h.createAddon)
@@ -481,6 +486,9 @@ func (h *Handler) deleteProduct(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "delete reason is too long")
 		return
 	}
+	if h.rejectAdminLocked(w, r, id) {
+		return
+	}
 	sellerID, district, scopeOK := managementScope(r)
 	if !scopeOK {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
@@ -586,6 +594,9 @@ func (h *Handler) restoreProduct(w http.ResponseWriter, r *http.Request) {
 // "delete forever" can only ever remove something already in the trash.
 func (h *Handler) permanentDeleteProduct(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if h.rejectAdminLocked(w, r, id) {
+		return
+	}
 	sellerID, district, scopeOK := managementScope(r)
 	if !scopeOK {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
@@ -1272,6 +1283,9 @@ func (h *Handler) applyProductEdit(w http.ResponseWriter, r *http.Request, id st
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
 		return
 	}
+	if h.rejectAdminLocked(w, r, id) {
+		return
+	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, edit)
 	if err != nil {
 		if failDuplicateVariantLabel(w, err) {
@@ -1292,6 +1306,9 @@ func (h *Handler) applyProductEdit(w http.ResponseWriter, r *http.Request, id st
 
 func (h *Handler) setProductStatus(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if h.rejectAdminLocked(w, r, id) {
+		return
+	}
 	var body struct {
 		Status string `json:"status"`
 		Reason string `json:"reason"`
@@ -1561,4 +1578,58 @@ func failCatalogCategory(w http.ResponseWriter, err error) bool {
 // "leave the stored windows alone" on an edit; an empty slice clears them back to store hours.
 func NormalizeSlots(in *[]storehours.TimeSlot) (*[]storehours.TimeSlot, error) {
 	return storehours.NormalizeSlots(in)
+}
+
+// rejectAdminLocked writes the 409 and reports whether the listing carries the Super Admin lock
+// (0224): a seller cannot edit, delete, re-status or restock a locked listing — only the Super
+// Admin override endpoint can lift or reapply the lock.
+func (h *Handler) rejectAdminLocked(w http.ResponseWriter, r *http.Request, id string) bool {
+	locked, reason, found, err := h.repo.ProductAdminLock(r.Context(), id)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return true
+	}
+	if found && locked {
+		detail := "listing is locked by platform admin"
+		if reason != "" {
+			detail = detail + ": " + reason
+		}
+		httpx.Fail(w, http.StatusConflict, "admin_locked", detail)
+		return true
+	}
+	return false
+}
+
+// adminProductOverride handles PATCH /admin/items/product/{id}/override (SUPER_ADMIN, 0224):
+// body {disabled: bool, reason?: string} — sets admin_locked_disabled + admin_lock_reason.
+func (h *Handler) adminProductOverride(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var body struct {
+		Disabled *bool  `json:"disabled"`
+		Reason   string `json:"reason"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.Disabled == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "disabled (boolean) is required")
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if len(reason) > 500 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "reason is too long")
+		return
+	}
+	found, err := h.repo.SetAdminOverride(r.Context(), id, *body.Disabled, reason)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":       id,
+		"disabled": *body.Disabled,
+		"reason":   reason,
+	})
 }
