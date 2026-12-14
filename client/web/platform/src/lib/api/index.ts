@@ -1558,6 +1558,12 @@ export interface SaveProductDetailInput {
   description?: string;
   nameTa?: string;
   descriptionTa?: string;
+  /**
+   * The listing's name/description in Tamil, Kannada, Hindi and Malayalam, keyed by language. The
+   * seller form fills all four from the English name by default and every box stays editable; the
+   * gateway checks each script and stores the map on the product (`0214`).
+   */
+  translations?: MenusTranslations | undefined;
   category?: ProductRecord["category"];
   taxonomyCategoryId?: string;
   isVeg?: boolean;
@@ -1590,6 +1596,8 @@ export async function saveProductDetail(
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.nameTa !== undefined ? { nameTa: input.nameTa } : {}),
     ...(input.descriptionTa !== undefined ? { descriptionTa: input.descriptionTa } : {}),
+    // The same copy in the four translated languages (0214): one map per save, validated server-side.
+    ...(input.translations ? { translations: input.translations } : {}),
     ...(input.category !== undefined ? { category: input.category } : {}),
     ...(input.taxonomyCategoryId !== undefined
       ? { taxonomyCategoryId: input.taxonomyCategoryId }
