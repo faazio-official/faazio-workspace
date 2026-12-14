@@ -11,6 +11,10 @@
 -- promo, checkout), docs/architecture/monolith-breakdown.md §1 (analytics / rewards / catalog /
 -- promo / checkout rows), docs/user-interaction-workflow/seller/web-portal/user-360.md.
 
+-- The analytics schema was only ever created on databases that ran the withdrawn 0223 draft; a
+-- clean database has no such schema, so create it here before the first analytics table.
+create schema if not exists analytics;
+
 -- ================================================================ (a) User 360 search keywords
 -- One row per typed search, normalised (lowercased, trimmed, collapsed whitespace) by the gateway.
 -- `vertical` is what the customer was looking in, so the 360 page shows three separate columns.
