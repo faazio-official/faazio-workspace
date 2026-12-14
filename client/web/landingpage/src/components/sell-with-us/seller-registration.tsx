@@ -320,7 +320,12 @@ export function SellerRegistration() {
         // this merchant may claim). Dropping the references is the one step that makes the retry
         // work, so the form says so and the photo field comes back empty.
         if (err instanceof GatewayError && err.code === "shop_photo_unavailable") {
-          setVendor((current) => ({ ...current, photos: [] }));
+          // The stored draft must drop them too: the autosave is debounced, and a reload before it
+          // runs would restore the dead ids and submit them again.
+          const cleared = { ...vendor, photos: [] };
+          const draft = { step, business, vendor: cleared, payout, tierCode };
+          setVendor(cleared);
+          writeWebDraft(buildWebDraft(draft));
           setSubmitError(err.message);
           return;
         }

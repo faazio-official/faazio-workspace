@@ -42,6 +42,8 @@ export interface PhotoRef {
   assetId: string;
   key: string;
   url: string;
+  /** The registry state `POST /media/avif` answered with; `DRAFT` is the one a claim accepts. */
+  status?: string;
 }
 
 export interface BusinessDraft {
@@ -321,9 +323,10 @@ export function buildApplication(input: {
  * Where the "Sell with us" form keeps its own progress. A merchant who hits Back, reloads or follows
  * a link mid-application comes back to the same answers instead of an empty form. Only what the form
  * holds is stored: an uploaded document keeps its Storage key and asset id (never the File bytes), and
- * the image URIs the shop-photo field already holds are page-local object URLs, so a restored draft
- * lists them and asks for a re-upload when the browser has dropped them (`shopPhotoIds` are sent, the
- * preview is what a reload loses). Nothing here is sent anywhere.
+ * a shop photo keeps the media asset id, key and preview URL the upload answered with (never the
+ * photo). Those ids live only as long as the unclaimed DRAFT they name does, so a draft older than
+ * `WEB_DRAFT_PHOTO_TTL_MS` restores without them and asks for the photo again (`readWebDraft`).
+ * Nothing here is sent anywhere.
  */
 export const WEB_DRAFT_KEY = "faazio:web:sell-with-us:draft:v1";
 
@@ -385,9 +388,29 @@ export function buildWebDraft(input: {
 }
 
 /**
- * Read the stored draft. Corrupt, older-version or half-written data is ignored rather than restored
- * into the form, and the two fields 0211 added are coerced so a draft saved before them still loads.
+ * How long a stored draft may still send its shop photos. `POST /media/avif` leaves a `DRAFT` asset
+ * that the media GC sweeper reclaims 24 h after the upload, so a draft older than half that window
+ * cannot rely on its asset ids: they are dropped, and the merchant is asked for the photo again
+ * instead of resubmitting a reference the gateway can only refuse with
+ * `409 shop_photo_unavailable`.
  */
+export const WEB_DRAFT_PHOTO_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The shop photos a restored draft may still submit: a photo that carries an asset id, inside the
+ * draft-photo window. An older draft or a half-written photo entry restores without it, so Step 1
+ * shows the field empty rather than a preview of an asset the claim may have to refuse.
+ */
+function restorablePhotos(vendor: VendorDraft, updatedAt: number, now: number): PhotoRef[] {
+  if (now - updatedAt > WEB_DRAFT_PHOTO_TTL_MS) return [];
+  const photos = Array.isArray(vendor.photos) ? vendor.photos : [];
+  const keepable = (photo: PhotoRef): boolean =>
+    typeof photo?.assetId === "string" && photo.assetId.trim().length > 0;
+  return photos.filter(keepable);
+}
+
+/** Read the stored draft. Corrupt, older-version or half-written data is ignored rather than restored
+ *  into the form, and the two fields 0211 added are coerced so a draft saved before them still loads. */
 export function readWebDraft(): WebDraft | null {
   if (typeof window === "undefined") return null;
   try {
@@ -397,9 +420,10 @@ export function readWebDraft(): WebDraft | null {
     if (!parsed || parsed.version !== WEB_DRAFT_VERSION) return null;
     if (!parsed.business || !parsed.vendor || !parsed.payout) return null;
     const vendor = parsed.vendor as VendorDraft;
+    const updatedAt = typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now();
     return {
       version: WEB_DRAFT_VERSION,
-      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      updatedAt,
       step: parsed.step === 2 ? 2 : 1,
       business: parsed.business,
       vendor: {
@@ -410,6 +434,9 @@ export function readWebDraft(): WebDraft | null {
         dietaryMode: DIET_OPTIONS.some((option) => option.value === vendor.dietaryMode)
           ? vendor.dietaryMode
           : "BOTH",
+        // A stored asset id outlives the upload that minted it (the DRAFT is swept after 24 h),
+        // so the photos are only restored while the draft can still own them.
+        photos: restorablePhotos(vendor, updatedAt, Date.now()),
       },
       payout: parsed.payout,
       tierCode: typeof parsed.tierCode === "string" ? parsed.tierCode : "",

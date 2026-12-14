@@ -436,7 +436,12 @@ func (h *Handler) serveUploadBytes(w http.ResponseWriter, r *http.Request, reg a
 }
 
 // avifUpload accepts raw image bytes (JPEG/PNG), converts them to AVIF server-side and stores the
-// result as an unclaimed PUBLIC DRAFT SHOP asset. It answers {assetId,key,url,width,height,bytes}.
+// result as an unclaimed PUBLIC DRAFT SHOP asset. It answers {assetId,key,url,status,width,height,bytes}.
+//
+// The id it answers with is always claimable: the registry hands back only this uploader's own
+// unclaimed DRAFT for identical bytes and mints a fresh DRAFT for every other collision (a REJECTED
+// row, another uploader's row, an anonymous upload), and `status` tells the client that it is a DRAFT
+// before the merchant moves on to Step 2.
 //
 // Why a byte-accepting endpoint exists at all (every other upload presigns and streams straight to
 // R2): no client on this platform can produce AVIF — browsers do not encode it and React Native ships
@@ -515,6 +520,10 @@ func (h *Handler) avifUpload(w http.ResponseWriter, r *http.Request) {
 		"width":   width,
 		"height":  height,
 		"bytes":   len(out),
+		// The state the seller application's claim needs: a DRAFT the merchant can attach. Both
+		// clients refuse a photo that is not one, so a registry answer they cannot claim is caught in
+		// Step 1 instead of as a 409 on the final submit.
+		"status": asset.Status,
 	})
 }
 

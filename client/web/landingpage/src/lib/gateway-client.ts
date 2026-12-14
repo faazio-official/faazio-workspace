@@ -154,6 +154,11 @@ export interface ShopPhoto {
   assetId: string;
   key: string;
   url: string;
+  /**
+   * The registry state the upload answered with: a `DRAFT` the seller application can claim. It is
+   * absent only on an older gateway, and any other value means the photo cannot be attached.
+   */
+  status?: string;
 }
 
 export interface SellerApplicationInput {
@@ -245,6 +250,14 @@ export async function uploadKycDocument(file: File): Promise<UploadedDocument> {
   return { key: body.key, assetId: body.assetId };
 }
 
+/**
+ * Upload one shop photo: the bytes are converted to AVIF and registered as an unclaimed `DRAFT` the
+ * seller application claims when it is submitted.
+ *
+ * A photo the registry did not answer as a `DRAFT` can never be attached — the claim only accepts a
+ * `DRAFT` — so the refusal belongs here, on the photo the merchant just picked, and not to the
+ * submission they reach two steps later. A photo that is not a `DRAFT` is retried, not submitted.
+ */
 export async function uploadShopPhoto(file: File): Promise<ShopPhoto> {
   const res = await fetch(`${gatewayUrl()}/media/avif`, {
     method: "POST",
@@ -252,7 +265,16 @@ export async function uploadShopPhoto(file: File): Promise<ShopPhoto> {
     body: file,
   });
   if (!res.ok) throw await readError(res);
-  return (await res.json()) as ShopPhoto;
+  const photo = (await res.json()) as ShopPhoto;
+  if (!photo.assetId || !photo.key) {
+    const message = "The photo upload returned no file reference.";
+    throw new GatewayError(502, "bad_response", message);
+  }
+  if (photo.status && photo.status !== "DRAFT") {
+    const message = "That photo could not be uploaded as a new draft — pick it again.";
+    throw new GatewayError(409, "shop_photo_unavailable", message);
+  }
+  return photo;
 }
 
 export function submitSellerApplication(input: SellerApplicationInput): Promise<SellerApplication> {

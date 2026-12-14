@@ -6,16 +6,18 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := verify
 
 # Detected stack: Go 1.22 (`server/gateway`), Node 22 + npm for the Next.js portal
-# (`client/web/platform`) and the bare React Native app (`client/mobile`).
+# (`client/web/platform`) and the bare React Native app (`client/mobile`), and Node 22 + Bun for the
+# public landing page (`client/web/landingpage`, lockfile `bun.lock`).
 GATEWAY := server/gateway
 WEB     := client/web/platform
 MOBILE  := client/mobile
+LANDING := client/web/landingpage
 
-.PHONY: verify verify-all gen-types test-backend test-frontend \
+.PHONY: verify verify-all gen-types test-backend test-frontend test-landing \
         verify-probe verify-migrations verify-go verify-web verify-mobile verify-db graphify
 
-# The whole gate: generated types in sync -> backend -> frontend.
-verify: gen-types test-backend test-frontend
+# The whole gate: generated types in sync -> backend -> frontend -> landing page.
+verify: gen-types test-backend test-frontend test-landing
 
 # Backwards-compatible alias — `README.md`, `CLAUDE.md`, `docs/` and `.opencode/` still say this name.
 verify-all: verify
@@ -97,6 +99,25 @@ test-frontend:
 	cd $(WEB) && npx tsc --noEmit
 	@echo "== portal: vitest =="
 	cd $(WEB) && npm test
+
+# 4) Landing page: the public seller application (`/sell-with-us`) calls the same gateway endpoints
+# the app does, so its strict typecheck, theme contract, unit tests and production build are part of
+# the gate. Bun is its package manager (the lockfile is `bun.lock`); a machine without Bun skips
+# loudly, like `verify-db` without a database — a skip is never a pass.
+test-landing:
+	@if ! command -v bun >/dev/null 2>&1; then \
+		echo "test-landing SKIPPED: bun not installed — not a pass"; \
+		exit 0; \
+	fi
+	cd $(LANDING) && bun install --frozen-lockfile
+	@echo "== landing: typecheck =="
+	cd $(LANDING) && bun run typecheck
+	@echo "== landing: check:theme =="
+	cd $(LANDING) && bun run check:theme
+	@echo "== landing: vitest =="
+	cd $(LANDING) && bun run test
+	@echo "== landing: build =="
+	cd $(LANDING) && bun run build
 
 # One area at a time, for a quick loop while editing (CI still runs the whole gate).
 verify-web:
