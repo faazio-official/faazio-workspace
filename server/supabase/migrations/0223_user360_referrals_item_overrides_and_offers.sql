@@ -122,45 +122,86 @@ create index if not exists products_admin_locked_idx
 create index if not exists menus_admin_locked_idx
   on directory.menus (admin_locked_disabled) where admin_locked_disabled;
 
--- The timing-only overload: when `timing_only` is true the slot list alone decides availability,
--- regardless of the store's base hours (0195's evaluator keeps its 4-argument signature so no
--- existing caller changes). An item with timing-only mode on and no slots is never available.
+-- Timing-only items join the one evaluator as an extra defaulted argument, never a second overload
+-- (`cmd/dbcheck` asserts `public.is_item_available_ist` is a single function, and every 3-, 4-, 5-,
+-- 6- and 7-argument caller keeps resolving to it unchanged). When `timing_only` is true the item's
+-- own slot list alone decides availability, and an item in that mode with no slots is never
+-- available; a paused store still closes it, and a running hours override still opens it.
+drop function if exists public.is_item_available_ist(text, text, jsonb, timestamptz, boolean, timestamptz, timestamptz);
+
 create or replace function public.is_item_available_ist(
   store_open text,
   store_close text,
   slots jsonb,
-  timing_only boolean,
-  ts timestamptz default now()
+  ts timestamptz default now(),
+  manual_closed boolean default false,
+  paused_until timestamptz default null,
+  open_override_until timestamptz default null,
+  timing_only boolean default false
 ) returns boolean
 language plpgsql stable as $$
 declare
-  now_m   int;
-  slot    jsonb;
-  start_m int;
-  end_m   int;
+  now_m       int;
+  open_m      int;
+  close_m     int;
+  store_ok    boolean;
+  override_on boolean;
+  slot_ok     boolean := false;
+  slot        jsonb;
+  start_m     int;
+  end_m       int;
 begin
+  -- A manual pause outranks everything until it expires; an indefinite pause never expires.
+  if coalesce(manual_closed, false)
+     and (paused_until is null or paused_until > ts) then
+    return false;
+  end if;
+
   now_m := public.ist_clock_minutes(to_char(ts at time zone 'Asia/Kolkata', 'HH24:MI'));
   if now_m is null then
     return true;
   end if;
+
+  -- A timing-only item is sold in its own windows alone: the store's day never opens it.
+  if not coalesce(timing_only, false) then
+    -- A running temporary hours override opens the shop outside its window (MART, FOOD, PHARMA).
+    override_on := open_override_until is not null and open_override_until > ts;
+
+    open_m  := public.ist_clock_minutes(store_open);
+    close_m := public.ist_clock_minutes(store_close);
+    if open_m is null or close_m is null or open_m = close_m then
+      store_ok := true;
+    elsif open_m < close_m then
+      store_ok := now_m >= open_m and now_m < close_m;
+    else
+      store_ok := now_m >= open_m or now_m < close_m;
+    end if;
+    if not store_ok and not override_on then
+      return false;
+    end if;
+  end if;
+
   if slots is null or jsonb_typeof(slots) <> 'array' or jsonb_array_length(slots) = 0 then
+    -- No windows: the store's own hours already decided, and a timing-only item is never open.
     return not coalesce(timing_only, false);
   end if;
-  if not coalesce(timing_only, false) then
-    return public.is_item_available_ist(store_open, store_close, slots, ts);
-  end if;
+
   for slot in select value from jsonb_array_elements(slots) loop
     start_m := public.ist_clock_minutes(slot->>'start');
     end_m   := public.ist_clock_minutes(slot->>'end');
     continue when start_m is null or end_m is null or start_m = end_m;
     if start_m < end_m then
-      if now_m >= start_m and now_m < end_m then return true; end if;
+      slot_ok := slot_ok or (now_m >= start_m and now_m < end_m);
     else
-      if now_m >= start_m or now_m < end_m then return true; end if;
+      slot_ok := slot_ok or (now_m >= start_m or now_m < end_m);
     end if;
   end loop;
-  return false;
+
+  return slot_ok;
 end $$;
+
+comment on function public.is_item_available_ist(text, text, jsonb, timestamptz, boolean, timestamptz, timestamptz, boolean) is
+  'The one selling-window rule: pause, then hours override, then the store window (skipped for a timing-only item), then the item slots.';
 
 -- ================================================================ (c) seller combos
 -- A priced bundle of the seller's own items. `item_ids` is a text[] of catalog.products ids for
