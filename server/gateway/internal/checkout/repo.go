@@ -780,7 +780,16 @@ func (r *Repo) narrowOrdersToSeller(ctx context.Context, orders []Order, sellerI
 				mySplits = append(mySplits, sp)
 			}
 		}
-		if len(mySplits) == 0 && len(mine) == 0 {
+		// The seller owns the order's store even when the seed has no line items yet — never drop
+		// an order whose store is theirs.
+		ownsStore := false
+		for _, sid := range o.VendorStoreIDs {
+			if stores[sid] {
+				ownsStore = true
+				break
+			}
+		}
+		if len(mySplits) == 0 && len(mine) == 0 && !ownsStore {
 			continue
 		}
 		o.LineItems = mine
