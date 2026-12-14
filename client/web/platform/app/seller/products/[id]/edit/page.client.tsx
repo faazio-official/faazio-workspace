@@ -16,6 +16,7 @@ import {
   Toggle,
 } from "@/components/sellers/kit";
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
+import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
@@ -84,6 +85,9 @@ export default function EditProduct() {
 
   const [name, setName] = useState("");
   const [nameTa, setNameTa] = useState("");
+  const [nameKn, setNameKn] = useState("");
+  const [nameHi, setNameHi] = useState("");
+  const [nameMl, setNameMl] = useState("");
   const [description, setDescription] = useState("");
   const [descriptionTa, setDescriptionTa] = useState("");
   const [image, setImage] = useState<string | null>(null);
@@ -208,6 +212,14 @@ export default function EditProduct() {
         nameTa: nameTa.trim(),
         description: description.trim(),
         descriptionTa: descriptionTa.trim(),
+        // The listing in all five languages: the four boxes were filled from the English name by
+        // default and stay editable, and the gateway checks each script before storing the map.
+        translations: {
+          ...(nameTa.trim() ? { ta: { name: nameTa.trim() } } : {}),
+          ...(nameKn.trim() ? { kn: { name: nameKn.trim() } } : {}),
+          ...(nameHi.trim() ? { hi: { name: nameHi.trim() } } : {}),
+          ...(nameMl.trim() ? { ml: { name: nameMl.trim() } } : {}),
+        },
         ...(taxonomyCategoryId ? { taxonomyCategoryId } : {}),
         isVeg,
         isPrescription,
@@ -346,13 +358,21 @@ export default function EditProduct() {
             required
             error={showErrors && name.trim().length < 3 ? "At least 3 characters" : null}
           />
-          <TextField
-            label="Tamil name"
-            value={nameTa}
-            onChange={setNameTa}
-            lang="ta"
-            placeholder="Fills from the English name when saved blank"
-            error={nameTaError}
+          <AutoTransliterateFields
+            baseId="product-name"
+            label="Name"
+            english={name}
+            maxLength={200}
+            value={{ nameTa, nameKn, nameHi, nameMl }}
+            onChange={(language, v) =>
+              language === "ta"
+                ? setNameTa(v)
+                : language === "kn"
+                  ? setNameKn(v)
+                  : language === "hi"
+                    ? setNameHi(v)
+                    : setNameMl(v)
+            }
           />
           <label className="block py-2">
             <span className="mb-1 block text-xs font-medium text-muted-foreground">
