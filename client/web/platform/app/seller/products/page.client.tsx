@@ -11,6 +11,7 @@ import {
   ImageOff,
   Layers,
   Loader2,
+  Lock,
   Package,
   Plus,
   Search,
@@ -473,16 +474,26 @@ function ProductRow({
         </Link>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3 py-2 text-[11px] font-semibold">
-          <div className="flex items-center gap-1.5">
-            <Toggle
-              label={`${primary.name} in stock`}
-              checked={group.inStock}
-              onChange={setStock}
-            />
-            <span className={group.inStock ? "text-success" : "text-brand"}>
-              {group.inStock ? "In stock" : "Out of stock"}
+          {primary.adminLockedDisabled ? (
+            <span
+              className="flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive"
+              title={primary.adminLockReason || undefined}
+            >
+              <Lock className="h-3 w-3" />
+              Disabled by Super Admin
             </span>
-          </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <Toggle
+                label={`${primary.name} in stock`}
+                checked={group.inStock}
+                onChange={setStock}
+              />
+              <span className={group.inStock ? "text-success" : "text-brand"}>
+                {group.inStock ? "In stock" : "Out of stock"}
+              </span>
+            </div>
+          )}
           {!group.multi ? (
             <>
               <button

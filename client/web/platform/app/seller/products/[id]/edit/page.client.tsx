@@ -98,6 +98,8 @@ export default function EditProduct() {
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
   // Selling windows (0195): loaded from the listing; empty = inherit the store's open/close hours.
   const [slots, setSlots] = useState<TimeSlot[]>([]);
+  // Timing-only (0224): when on, only `slots` decide availability — the store window is ignored.
+  const [timingOnly, setTimingOnly] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
 
   // Pack row ids stay aligned with the visible rows so an edit updates the existing sibling instead
@@ -123,6 +125,7 @@ export default function EditProduct() {
         setIsPrescription(Boolean(base.isPrescription));
         setTaxonomyCategoryId(base.taxonomyCategoryId ?? "");
         setSlots(base.availabilitySlots ?? []);
+        setTimingOnly(Boolean(base.timingOnlyMode));
         const rows = rowsFrom(group);
         setPackRows(rows);
         packIds.current = group.map((p) => p.id);
@@ -239,6 +242,7 @@ export default function EditProduct() {
           : {}),
         options,
         availabilitySlots: slots,
+        timingOnlyMode: timingOnly,
         resubmit,
       });
     },
@@ -480,6 +484,18 @@ export default function EditProduct() {
             }
             showErrors={showErrors}
           />
+          <label className="mt-3 flex items-start gap-2.5 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={timingOnly}
+              onChange={(e) => setTimingOnly(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-brand"
+            />
+            <span>
+              <span className="font-semibold text-foreground">Timing-only availability</span> — the
+              item is orderable only inside the windows above, ignoring the store's opening hours.
+            </span>
+          </label>
         </Section>
 
         <Section title="Review">

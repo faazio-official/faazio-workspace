@@ -426,6 +426,11 @@ export interface ProductRecord {
   taxonomyCategoryId?: string;
   /** Item's own IST selling windows (0195); `[]`/absent inherits the store's open/close hours. */
   availabilitySlots?: { start: string; end: string }[];
+  /** True → orderable strictly inside `availabilitySlots`, ignoring store hours (0224). */
+  timingOnlyMode?: boolean;
+  /** Super-admin override lock: item is disabled and the seller cannot re-enable it (0224). */
+  adminLockedDisabled?: boolean;
+  adminLockReason?: string;
   emoji: string;
   /** Primary photo: seeded placeholder, remote URL, or seller-uploaded data URL. */
   imageUrl: string;

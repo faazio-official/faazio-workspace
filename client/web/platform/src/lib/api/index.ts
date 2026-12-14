@@ -670,6 +670,18 @@ export interface SellerDevices {
   devices: SellerDevice[];
 }
 
+/** The signed-in seller's own active devices (`GET /sellers/{id}/devices`), newest first. */
+export async function fetchSellerDevices(sellerId: string): Promise<SellerDevices> {
+  return remote.get<SellerDevices>(`/sellers/${encodeURIComponent(sellerId)}/devices`);
+}
+
+/** Sign one device out remotely (`DELETE /sellers/{id}/devices/{sessionId}`). */
+export async function revokeSellerDevice(sellerId: string, sessionId: string): Promise<void> {
+  await remote.delete(
+    `/sellers/${encodeURIComponent(sellerId)}/devices/${encodeURIComponent(sessionId)}`,
+  );
+}
+
 /** Superadmin-only: one seller's sales, fee, settlement and view-to-order ledger. */
 export async function fetchSellerLedger(sellerId: string, days = 30): Promise<SellerLedger> {
   return remote.get<SellerLedger>(
@@ -1532,6 +1544,11 @@ export interface SellerProductRow {
   isPrescription?: boolean;
   inStock?: boolean;
   available?: boolean;
+  /** Super-admin override: the item is disabled and the seller cannot re-enable it (`0224`). */
+  adminLockedDisabled?: boolean;
+  adminLockReason?: string;
+  /** True → availability is governed only by `availabilitySlots`, not the store's hours (`0224`). */
+  timingOnlyMode?: boolean;
   /** Item's own IST selling windows (0195). Empty/absent → inherits the store's open/close hours. */
   availabilitySlots?: { start: string; end: string }[];
   isAvailableNow?: boolean;
@@ -1586,6 +1603,8 @@ export interface SaveProductDetailInput {
   options?: Array<ProductOptionInput & { id?: string }>;
   /** Item's own IST selling windows (0195); `[]` inherits the store window. Omitted = unchanged. */
   availabilitySlots?: { start: string; end: string }[];
+  /** Timing-only schedule: orderable strictly inside availabilitySlots regardless of store hours. */
+  timingOnlyMode?: boolean;
   /** Ask the gateway to move a returned listing back into PENDING_REVIEW in the same transaction. */
   resubmit?: boolean;
 }
@@ -1621,6 +1640,8 @@ export async function saveProductDetail(
     ...(input.availabilitySlots !== undefined
       ? { availabilitySlots: input.availabilitySlots }
       : {}),
+    // Timing-only mode: item orderable strictly inside availabilitySlots, ignoring store hours (0224).
+    ...(input.timingOnlyMode !== undefined ? { timingOnlyMode: input.timingOnlyMode } : {}),
     ...(input.options !== undefined
       ? {
           options: input.options.map((o) => ({
