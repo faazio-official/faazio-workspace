@@ -29,6 +29,7 @@ import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
 import { SellerDesktopShell } from "@/components/sellers/desktop-shell";
 import { StoreSwitcher } from "@/components/sellers/StoreSwitcher";
+import { SellerLocaleProvider, useSellerT } from "@/lib/i18n/seller";
 import { sectorLabel } from "@/lib/sector";
 import type { Sector } from "@/data/types";
 
@@ -178,6 +179,9 @@ export function SellerBottomNav({
   const pathname = usePathname();
   const tabs = sellerTabs(sector);
   const current = activeSellerTab(pathname, tabs);
+  // The tab labels are chrome the console authors, so they follow the seller's language like every
+  // other label below the shell.
+  const t = useSellerT();
   // The same count the header bell reads (60 s poll + on focus), so the tab and the bell can never
   // disagree about how much is waiting.
   const { unread } = useUnreadNotifications();
@@ -198,7 +202,7 @@ export function SellerBottomNav({
               key={tab.key}
               href={tab.to}
               aria-current={active ? "page" : undefined}
-              aria-label={badge ? `${tab.label}, ${unread} unread` : undefined}
+              aria-label={badge ? `${t(tab.label)}, ${unread} unread` : undefined}
               className={cn(
                 "flex h-full flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 text-[11px] font-semibold leading-none transition-colors",
                 active ? "bg-background/15 text-background" : "text-nav-foreground",
@@ -212,7 +216,7 @@ export function SellerBottomNav({
                   </span>
                 )}
               </span>
-              <span>{tab.label}</span>
+              <span>{t(tab.label)}</span>
             </Link>
           );
         })}
@@ -427,27 +431,31 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
 
   return (
     <RoleGate allow={["SELLER"]}>
-      <SellerPushBridge />
-      <div className="font-seller flex min-h-[100dvh] bg-background">
-        <SellerDesktopShell />
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* SellerPageFrame owns its own bottom clearance — don't stack the shell padding under it. */}
-          <main className="relative mx-auto w-full flex-1 pb-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+1.5rem+env(safe-area-inset-bottom))] md:max-w-[1024px] md:pb-10 has-[[data-seller-frame]]:pb-0! md:has-[[data-seller-frame]]:pb-0!">
-            {session?.subRole === "VIEWER" ? (
-              <div className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
-                Viewer access — you can browse the console but cannot make changes.
-              </div>
-            ) : null}
-            <SellerStatusBanner />
-            <SellerStoresRetryNotice />
-            {scopeSwitching ? (
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 animate-fade bg-info/70" />
-            ) : null}
-            {children}
-          </main>
-          <SellerBottomNav sector={activeStore?.sector} className="md:hidden" />
+      {/* One provider for the whole console: a page below reads the seller's language without a
+          second store, and a switch re-renders this shell (nav labels included) immediately. */}
+      <SellerLocaleProvider>
+        <SellerPushBridge />
+        <div className="font-seller flex min-h-[100dvh] bg-background">
+          <SellerDesktopShell />
+          <div className="flex min-w-0 flex-1 flex-col">
+            {/* SellerPageFrame owns its own bottom clearance — don't stack the shell padding under it. */}
+            <main className="relative mx-auto w-full flex-1 pb-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+1.5rem+env(safe-area-inset-bottom))] md:max-w-[1024px] md:pb-10 has-[[data-seller-frame]]:pb-0! md:has-[[data-seller-frame]]:pb-0!">
+              {session?.subRole === "VIEWER" ? (
+                <div className="mx-4 mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+                  Viewer access — you can browse the console but cannot make changes.
+                </div>
+              ) : null}
+              <SellerStatusBanner />
+              <SellerStoresRetryNotice />
+              {scopeSwitching ? (
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 animate-fade bg-info/70" />
+              ) : null}
+              {children}
+            </main>
+            <SellerBottomNav sector={activeStore?.sector} className="md:hidden" />
+          </div>
         </div>
-      </div>
+      </SellerLocaleProvider>
     </RoleGate>
   );
 }

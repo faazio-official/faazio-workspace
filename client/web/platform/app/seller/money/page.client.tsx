@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, EmptyState, PageHeader, PillTabs, SectionTitle, Sheet } from "@/components/sellers/kit";
+import { SellerLanguageCard } from "@/components/sellers/SellerLanguageCard";
 import { formatDate, formatINR } from "@/lib/format";
 import { getSellerPayoutInvoice, signOut } from "@/lib/api";
 import { useAdSummary, useLedger, usePayouts, usePortalLoading } from "@/lib/api/hooks";
@@ -340,10 +341,13 @@ function SellerMoney() {
           </Link>
         </Card>
 
+        {/* The console's language lives here — on the Money tab, not in the mobile header or the
+            store switcher — so a seller changes it in one tap from the tab they already open. */}
+        <SellerLanguageCard />
+
         <SectionTitle>More</SectionTitle>
         <Card className="p-0">
-          {OPS.map((row) => {
-            const Icon = row.icon;
+          {OPS.map((row) => {            const Icon = row.icon;
             return (
               <Link
                 key={row.to}
