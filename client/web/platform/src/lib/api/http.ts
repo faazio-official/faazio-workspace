@@ -6,6 +6,7 @@ import { remoteConfigured } from "@/lib/config";
 import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
 import { useConnectivityStore } from "@/lib/connectivityStore";
 import { activeAccountSlot } from "@/lib/portal/accountSlots";
+import { logoutPortal } from "@/lib/portal/auth";
 import { noteServerSlotCleared, onAccountScopedCacheReset } from "@/lib/portal/slotEvents";
 import { notifyPortalWrite } from "./freshness";
 
@@ -68,11 +69,73 @@ let lastReconnectingToast = 0;
 /** Deadline for one gateway call. A request that runs past it is aborted and reported as a timeout. */
 const REQUEST_TIMEOUT_MS = 15_000;
 
-function bounceToLogin(): void {
+/** Where the bounce breaker remembers the last dead deep link and how often it died. */
+const BOUNCE_STATE_KEY = "faazio.login_bounce_count";
+/** The same deep link dying again inside this window is a loop, not a one-off expiry. */
+const BOUNCE_WINDOW_MS = 15_000;
+/** The second consecutive death of the same deep link clears the stale cookies instead of looping. */
+const BOUNCE_LOOP_THRESHOLD = 2;
+
+interface BounceState {
+  path: string;
+  count: number;
+  at: number;
+}
+
+function readBounceState(): BounceState | null {
+  try {
+    const raw = window.sessionStorage.getItem(BOUNCE_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<BounceState>;
+    if (typeof parsed.path !== "string" || typeof parsed.count !== "number") return null;
+    return {
+      path: parsed.path,
+      count: parsed.count,
+      at: typeof parsed.at === "number" ? parsed.at : 0,
+    };
+  } catch {
+    // Storage disabled (private mode) or garbled: behave like a first bounce.
+    return null;
+  }
+}
+
+function writeBounceState(state: BounceState | null): void {
+  try {
+    if (state) window.sessionStorage.setItem(BOUNCE_STATE_KEY, JSON.stringify(state));
+    else window.sessionStorage.removeItem(BOUNCE_STATE_KEY);
+  } catch {
+    // Storage disabled: the loop breaker degrades to a plain bounce, never a crash.
+  }
+}
+
+async function bounceToLogin(): Promise<void> {
   // One shot per page load: land the user on /login while preserving the deep link they attempted.
   if (bounced || typeof window === "undefined") return;
   bounced = true;
+  // Already on /login: never bounce the form to itself (an endless reload). Clearing the cookies is
+  // all that is left to try; the login page's own `?session_reset=1` handling does the rest.
+  if (window.location.pathname === "/login") {
+    await logoutPortal({ all: true }).catch(() => null);
+    return;
+  }
   const next = window.location.pathname + window.location.search;
+  const now = Date.now();
+  const previous = readBounceState();
+  const count =
+    previous && previous.path === next && now - previous.at <= BOUNCE_WINDOW_MS
+      ? previous.count + 1
+      : 1;
+  if (count >= BOUNCE_LOOP_THRESHOLD) {
+    // The same deep link keeps dying with a 401: a stale HttpOnly slot cookie is looping
+    // `/seller/orders → 401 → /login?next=… → restore ok → /seller/orders`. JavaScript cannot clear
+    // those cookies, so clear them server-side first, then land on the form WITHOUT the `next` that
+    // just looped (and tell the form why).
+    writeBounceState(null);
+    await logoutPortal({ all: true }).catch(() => null);
+    window.location.assign("/login?session_reset=1");
+    return;
+  }
+  writeBounceState({ path: next, count, at: now });
   window.location.assign(`/login?next=${encodeURIComponent(next)}`);
 }
 
@@ -188,7 +251,7 @@ async function failFromResponse(res: Response): Promise<never> {
   }
   if (res.status === 401 && DEAD_SESSION_CODES.has(code)) {
     // The server cleared the HttpOnly cookies; a live UI would lie. Go sign in again.
-    bounceToLogin();
+    await bounceToLogin();
   }
   throw new ApiError(res.status, code, message, conflictingRole, conflictingId, details);
 }

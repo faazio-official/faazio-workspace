@@ -9,7 +9,8 @@ import { ThemeProvider } from "@/lib/hooks/useTheme";
 import { MotionProvider } from "@/components/motion/MotionProvider";
 import { SeedModeBanner } from "@/components/patterns/SeedModeBanner";
 import { OfflineGuard } from "@/components/layout/OfflineGuard";
-import { restoreSession } from "@/lib/api";
+import { restoreSession, type SessionRestore } from "@/lib/api";
+import { usePortalStore } from "@/lib/api/store";
 import { hydrateFromGateway } from "@/lib/api/sync";
 import { PortalAutoRefresh, revalidatePortal } from "@/lib/api/revalidate";
 import { notifyAuthResolved } from "@/lib/appContext";
@@ -48,7 +49,20 @@ export function Providers({ children }: { children: ReactNode }) {
     let cancelled = false;
     void (async () => {
       for (let attempt = 0; ; attempt += 1) {
-        const result = await restoreSession();
+        // An unexpected throw inside `restoreSession()` (a torn-down SWR cache, a garbled saved card)
+        // must never kill this loop outright and leave `sessionStatus` stuck at "unknown" — report
+        // the same transient verdict a gateway blip gets, so the login form paints and the loop
+        // keeps retrying instead of dying silently.
+        let result: SessionRestore;
+        try {
+          result = await restoreSession();
+        } catch (err) {
+          console.error("[portal-boot] restore failed", err);
+          usePortalStore
+            .getState()
+            .set((s) => ({ session: s.session, sessionStatus: "reconnecting" }));
+          result = { status: "reconnecting", user: null };
+        }
         if (cancelled) return;
         if (result.status === "signed-in") {
           // A signed-in boot must end with data on the boards: keep re-hydrating until the gateway

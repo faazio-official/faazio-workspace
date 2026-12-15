@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { signIn, signOut } from "@/lib/api";
+import { signIn, signOut, signOutAll } from "@/lib/api";
 import { hydrateFromGateway } from "@/lib/api/sync";
 import { fetchPortalStatus, logPortalError, portalErrorMessage, type PortalStatus } from "@/lib/portal/auth";
 import {
@@ -63,6 +63,13 @@ const NEXT_KEY = "faazio.next";
  *  returning seller must never sit on a skeleton with no form and no error. */
 const RESTORE_SKELETON_CAP_MS = 3000;
 
+/** How long the post-sign-in redirect hold may look like it is "about to navigate" before the form
+ *  returns with the live session's banner and a way out (`Continue to dashboard` / sign out). */
+const REDIRECT_SKELETON_CAP_MS = RESTORE_SKELETON_CAP_MS;
+
+/** Cap on the post-sign-in prefetch: a slow gateway sweep must never hold the redirect skeleton. */
+const HYDRATE_TIMEOUT_MS = 5000;
+
 /** The seller app is seller-only. A rejected role sees the same copy as a bad password so the app
  *  never reveals that the credentials were valid-but-admin. */
 const INVALID_CREDENTIALS = "Invalid email or password.";
@@ -87,6 +94,15 @@ function initialNext(): string {
     safeNext(window.sessionStorage.getItem(NEXT_KEY));
 }
 
+/** Post-sign-in prefetch, bounded: the login already succeeded (the HttpOnly cookies are set and the
+ *  session is in the store), so a stalled hydration sweep must never hold the redirect hostage. */
+function hydrateWithTimeout(): Promise<void> {
+  return Promise.race([
+    hydrateFromGateway().then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, HYDRATE_TIMEOUT_MS)),
+  ]);
+}
+
 function LoginPage() {
   const router = useRouter();
   const params = useSearchParams();
@@ -96,6 +112,9 @@ function LoginPage() {
   // `?mode=add` is the account switcher's "add another account": it must not bounce an already
   // signed-in seller away, and it keeps the current shop on screen behind a Back link.
   const addMode = params.get("mode") === "add";
+  // `?session_reset=1` is set by the bounce-loop breaker in `http.ts` once it cleared every stale
+  // HttpOnly slot cookie server-side: drop the deep link that looped and stay signed out.
+  const sessionReset = params.get("session_reset") === "1";
   const slotParam = Number.parseInt(params.get("slot") ?? "", 10);
   const targetSlot =
     Number.isInteger(slotParam) && slotParam >= 0 && slotParam < MAX_ACCOUNTS ? slotParam : null;
@@ -159,7 +178,7 @@ function LoginPage() {
   // Returning users (e.g. the seller app re-opening on /login with a live cookie) skip the form.
   // In `?mode=add` a live session is expected: the form is the point, never a redirect.
   useEffect(() => {
-    if (addMode || !hydrated || submittedRef.current || !session) return;
+    if (sessionReset || addMode || !hydrated || submittedRef.current || !session) return;
     // A stale non-seller cookie inside the seller app (e.g. from before this guard shipped): clear
     // it and stay on the seller sign-in rather than bouncing to a blocked admin route.
     if (isBlockedInNativeSellerApp(session.role)) {
@@ -175,7 +194,7 @@ function LoginPage() {
         ? "/security"
         : initialNext() || homeFor(session.role);
     router.replace(target);
-  }, [addMode, hydrated, session, router]);
+  }, [sessionReset, addMode, hydrated, session, router]);
 
   async function submit(nextEmail: string, nextPassword: string) {
     // A second card for an account already signed in is the duplicate this form refuses to create:
@@ -211,7 +230,7 @@ function LoginPage() {
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem(NEXT_KEY);
         }
-        await hydrateFromGateway();
+        await hydrateWithTimeout();
         toast.success("Already logged in to this account — switched to your active session.");
         // A full navigation, not a route push: every cache and store slice in memory belongs to the
         // account that was showing, so only a fresh boot guarantees none of it survives the switch.
@@ -231,7 +250,7 @@ function LoginPage() {
       if (typeof window !== "undefined") {
         window.sessionStorage.removeItem(NEXT_KEY);
       }
-      await hydrateFromGateway();
+      await hydrateWithTimeout();
       toast.success(`Signed in as ${ROLE_LABEL[user.role]}`);
       // `assign`, not `replace`: the console boots from scratch as the account that just signed in, so
       // no slice of the previous one (its shops, its chosen store) can be left in memory — that stale
@@ -250,24 +269,17 @@ function LoginPage() {
     }
   }
 
-  if (diagnostic?.code === "gateway_unreachable") {
-    return (
-      <OfflineState
-        title="No internet connection"
-        message={diagnostic.message}
-        busy={statusBusy}
-        onRetry={() => void checkStatus()}
-      />
-    );
-  }
-
   // A returning user lands on /login while `restoreSession()` is still talking to the gateway. Until
-  // it resolves ("unknown") — and while the redirect effect below is navigating away — hold a branded
+  // it resolves ("unknown") — and while the redirect effect above is navigating away — hold a branded
   // loading state instead of painting the form, so a signed-in user never sees a login flash. A
   // genuine "signed-out" (or "reconnecting", which the RemoteStatus banner/offline state covers)
-  // shows the form so a truly logged-out user is never stuck behind a skeleton. The hold is capped:
-  // a slow or dead gateway paints the form (with the diagnostic banner) after a few seconds, and the
-  // redirect effect still bounces a signed-in user to their console the moment restore lands.
+  // shows the form so a truly logged-out user is never stuck behind a skeleton. BOTH holds are
+  // capped: a slow or dead gateway paints the form (with the diagnostic banner) after a few seconds,
+  // and the redirect effect still bounces a signed-in user to their console the moment restore lands.
+  //
+  // Every hook runs before the `gateway_unreachable` early return below: registering `useState` /
+  // `useEffect` only on the non-offline render panics React ("Rendered fewer hooks than expected")
+  // exactly when the offline fallback is the thing the user needs.
   const restorePending = !hydrated || (session === null && sessionStatus === "unknown");
   const [restoreTimedOut, setRestoreTimedOut] = useState(false);
   useEffect(() => {
@@ -279,32 +291,106 @@ function LoginPage() {
     return () => clearTimeout(timer);
   }, [restorePending]);
   const restoringSession = restorePending && !restoreTimedOut;
+
   // A live session must never see the form — except in `?mode=add`, where the form is the point.
   // `submit()` sets the session and the redirect effect then navigates away; if that navigation is
-  // ever a no-op (e.g. `next` resolved back to /login) the user would sit on a form they already
-  // submitted — signed in, toast shown, still "logged out" on screen — until a manual reload.
-  const redirecting = session !== null && !addMode;
+  // ever a no-op (e.g. a bounce loop that keeps re-401ing the deep link) the user would sit on a
+  // skeleton they already submitted — signed in, still "logged out" on screen — until a manual
+  // reload. The hold is capped like the restore hold, and after the cap the form returns with a
+  // banner naming the live session plus "Continue to dashboard" / "Sign out all accounts".
+  const redirectPending = session !== null && !addMode && !sessionReset;
+  const [redirectTimedOut, setRedirectTimedOut] = useState(false);
+  useEffect(() => {
+    if (!redirectPending) {
+      setRedirectTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => setRedirectTimedOut(true), REDIRECT_SKELETON_CAP_MS);
+    return () => clearTimeout(timer);
+  }, [redirectPending]);
+
+  // `?session_reset=1` comes from the bounce-loop breaker in `http.ts`: it already cleared the stale
+  // HttpOnly slot cookies server-side, so drop the deep link that looped and make sure no restored
+  // session survives the reset.
+  const [resettingSession, setResettingSession] = useState(false);
+  useEffect(() => {
+    if (!sessionReset) return;
+    if (typeof window !== "undefined") window.sessionStorage.removeItem(NEXT_KEY);
+    if (session === null) return;
+    setResettingSession(true);
+    void signOutAll()
+      .catch(() => undefined)
+      .finally(() => setResettingSession(false));
+  }, [sessionReset, session]);
+
+  /** Server-side "sign out every account", reachable from the skeleton: clears the HttpOnly slot
+   *  cookies JavaScript cannot touch, then lands on a clean form. */
+  function resetSession(): void {
+    void signOutAll()
+      .catch(() => undefined)
+      .finally(() => {
+        window.location.assign("/login");
+      });
+  }
+
+  /** The deep link a signed-in user should land on (mirrors the redirect effect's target). */
+  function continueToDashboard(): void {
+    if (!session) return;
+    const target =
+      session.mustChange && session.role !== "SUPER_ADMIN"
+        ? "/security"
+        : initialNext() || homeFor(session.role);
+    window.location.assign(target);
+  }
+
+  if (diagnostic?.code === "gateway_unreachable") {
+    return (
+      <OfflineState
+        title="No internet connection"
+        message={diagnostic.message}
+        busy={statusBusy}
+        onRetry={() => void checkStatus()}
+      />
+    );
+  }
+
+  // A failure after `signIn()` (the session is in the store, the redirect never landed) also drops
+  // the skeleton: the error belongs on the form, next to a banner naming the live session.
+  const redirecting = redirectPending && !redirectTimedOut && !error;
   if (restoringSession || redirecting) {
     return (
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
-        <div className="relative w-full max-w-[420px]" role="status" aria-live="polite">
-          <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 shadow-lift sm:p-7">
-            <FaazioWordmark className="h-[22px] w-auto text-primary" />
-            <span className="sr-only">Restoring your session...</span>
-            <div className="space-y-1.5" aria-hidden="true">
-              <Skeleton className="h-3 w-24" />
-              <Skeleton className="h-10 w-full" />
+        <div className="relative w-full max-w-[420px]">
+          <div role="status" aria-live="polite">
+            <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 shadow-lift sm:p-7">
+              <FaazioWordmark className="h-[22px] w-auto text-primary" />
+              <span className="sr-only">Restoring your session...</span>
+              <div className="space-y-1.5" aria-hidden="true">
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+              <div className="space-y-1.5" aria-hidden="true">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+              <Skeleton className="h-10 w-full" aria-hidden="true" />
             </div>
-            <div className="space-y-1.5" aria-hidden="true">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-            <Skeleton className="h-10 w-full" aria-hidden="true" />
           </div>
+          <button
+            type="button"
+            onClick={resetSession}
+            className="mt-4 block w-full text-center text-[12px] font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+          >
+            Taking too long? Sign out and reset session
+          </button>
         </div>
       </div>
     );
   }
+
+  // The form is showing while a session exists: only reachable once the redirect hold timed out or
+  // `signIn()` failed after storing the session, so the banner says who is signed in and offers out.
+  const stalledSession = session !== null && !addMode && !sessionReset;
 
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
@@ -420,9 +506,41 @@ function LoginPage() {
               {diagnostic.message}
             </p>
           ) : null}
+          {sessionReset ? (
+            <p
+              role="status"
+              className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning"
+            >
+              Your previous session expired — please sign in again.
+            </p>
+          ) : null}
+          {stalledSession ? (
+            <div
+              role="status"
+              className="space-y-2 rounded-xl border border-border/60 bg-secondary/40 px-3 py-2.5"
+            >
+              <p className="text-[12px] text-muted-foreground">
+                You are already signed in as{" "}
+                <span className="font-semibold text-foreground">{session?.email}</span>.
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" className="flex-1" onClick={continueToDashboard}>
+                  Continue to dashboard
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => void signOutAll().catch(() => undefined)}
+                >
+                  Sign out all accounts
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
           {duplicate ? null : (
-            <Button type="submit" className="w-full" disabled={busy}>
+            <Button type="submit" className="w-full" disabled={busy || resettingSession}>
               {busy ? "Signing in..." : "Sign in"}
               {busy ? null : <ArrowRight className="size-4" />}
             </Button>
