@@ -4122,13 +4122,13 @@ file the same application twice, or file it once and never find it again after i
   same shape — `normalizeIndianPhone` (`server/gateway/internal/sellers/shared.go`) is applied on every
   seller write path (app, landing page, admin edit, shop add), so a value outside that rule cannot be
   stored by the server.
-- **One active application per number.** Partial unique index `sellers_phone_active_uniq` on
-  `right(phone, 10)` where `phone is not null and length(phone) >= 10` and
-  `status not in ('REJECTED', 'PENDING_DELETION')`. It keys on the trailing ten characters rather than
-  a normalising expression because `regexp_replace` is not `IMMUTABLE` and cannot appear in an index
-  (only running this on a real Postgres surfaced that); after the canonicalisation pass every value is
-  either `+91XXXXXXXXXX` or digits-only, so the trailing ten are the number the gateway matches on.
-  A rejected or parked merchant may keep a row; a live one cannot be duplicated.
+- **One shop phone per account, many accounts per owner phone (0233).** `0197`/`0232` keyed the
+  owner phone to one active application (`sellers_phone_active_uniq`). `0233_multi_account_owner_phone.sql`
+  drops that index and replaces it with the plain index `sellers_phone_digits_idx` on the same
+  trailing-ten-digits expression: an owner number may now own many seller accounts, and what
+  identifies one account is its **shop phone** (`directory.stores.phone`,
+  `stores_phone_active_uniq`, 0232 — kept). Each account keeps its own contact email (its portal
+  login) and its own payouts.
 - **Dedupe before the index.** The migration first collapses existing collisions among non-`REJECTED`,
   non-`PENDING_DELETION` rows, keeping the row furthest through review (`ACTIVE` > `SUSPENDED` >
   `PENDING_REVIEW`, then most recently updated) and clearing `phone` on the losers, so the index
@@ -4141,15 +4141,17 @@ file the same application twice, or file it once and never find it again after i
   `user_id`, `otp_verified = true` and `otp_verified_at`, and is audited as `SELLER_CLAIM`. A
   `PENDING_DELETION` row is never claimed.
 - **Duplicate guard.** `POST /sellers` and `POST /public/sellers` both call
-  `Repo.FindActiveByPhoneOrEmail`; a matching `PENDING_REVIEW` / `ACTIVE` / `SUSPENDED` row answers
-  `409 application_already_exists` with `{status, businessName, maskedPhone}` and writes nothing. A
-  `REJECTED` row is not blocked — the resubmission promotes it back to `PENDING_REVIEW` in place. The
-  email uniqueness check (`contact_email`) is unchanged and runs independently of the phone index.
-  A duplicate the guard does not read (`INQUIRY`, `PENDING_DELETION`) or one created by a concurrent
-  submit reaches the write and collides on `sellers_contact_email_lower_uniq` or
-  `sellers_phone_active_uniq`; the `23505` is classified by `ConstraintName`, looked up across every
-  status and answered with the same 409, so neither index failure becomes a 500 or an
-  email-vs-phone mix-up.
+  `Repo.FindActiveConflict(shopPhone, contactEmail)`; a matching `PENDING_REVIEW` / `ACTIVE` /
+  `SUSPENDED` row answers `409 application_already_exists` with
+  `{status, businessName, maskedPhone, matchedField}` (`shop_phone` / `email` / `both`) and writes
+  nothing. The owner phone is not a conflict — a second account under the same owner number with a
+  fresh shop phone and a fresh contact email is created. A `REJECTED` row is not blocked — the
+  resubmission promotes it back to `PENDING_REVIEW` in place. The email uniqueness check
+  (`contact_email`) runs independently of the shop-phone index. A duplicate the guard does not read
+  (`INQUIRY`, `PENDING_DELETION`) or one created by a concurrent submit reaches the write and
+  collides on `sellers_contact_email_lower_uniq` or `stores_phone_active_uniq`; the `23505` is
+  classified by `ConstraintName`, looked up across every status and answered with the same 409, so
+  neither index failure becomes a 500 or an email-vs-shop-phone mix-up.
 - **Shop photo claim.** `media.Claim` accepts a PUBLIC `image/avif` asset that is still a `DRAFT`,
   or one that is `ACTIVE` and already held by the same owner (or by none) — a resubmitted
   application, or a second shop of one account. `POST /media/avif` reuses a stored row only for the

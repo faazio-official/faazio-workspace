@@ -8,47 +8,62 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
-// TestShopPhoneMapsToOneAccount pins the 0232 identity rule: one shop phone belongs to one seller
-// account. A second application that reuses a shop phone another account already holds is refused
-// with ErrShopPhoneTaken, and the duplicate guard names the colliding field as the shop phone.
-func TestShopPhoneMapsToOneAccount(t *testing.T) {
+// TestOwnerPhoneMayOwnManyAccounts pins the 0233 identity rule: one SHOP phone belongs to one seller
+// account, while an OWNER phone may own many accounts — a second application under the same owner
+// number with a fresh shop phone and a fresh contact email is its own account (its own portal login
+// and payouts). Reusing the first account's shop phone is still refused with ErrShopPhoneTaken, and
+// the duplicate guard names the colliding field as the shop phone (or the email), never the owner
+// phone.
+func TestOwnerPhoneMayOwnManyAccounts(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
 
 	const (
-		emailA = "truth-a@example.com"
-		emailB = "truth-b@example.com"
-		ownerA = "9876510001"
-		ownerB = "9876510002"
-		shopNo = "9876510010"
+		emailA  = "truth-a@example.com"
+		emailB  = "truth-b@example.com"
+		emailC  = "truth-c@example.com"
+		ownerNo = "9876510001"
+		shopA   = "9876510010"
+		shopC   = "9876510011"
 	)
-	dropMerchant(t, pool, emailA, ownerA)
-	dropMerchant(t, pool, emailB, ownerB)
+	dropMerchant(t, pool, emailA, ownerNo)
+	dropMerchant(t, pool, emailB, ownerNo)
+	dropMerchant(t, pool, emailC, ownerNo)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from directory.stores where
-			right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`, shopNo)
+			right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) in ($1,$2)`, shopA, shopC)
 	})
 
-	seed := func(email, ownerPhone string) (Seller, error) {
+	seed := func(email, shopPhone string) (Seller, error) {
 		return repo.CreateExtended(ctx, "", Seller{
 			OwnerName: "Owner " + email, PAN: "ABCDE1234F", GSTIN: "33ABCDE1234F1Z5",
-			BusinessAddress: "1 Test Road", ContactPhone: ownerPhone, ContactEmail: email,
+			BusinessAddress: "1 Test Road", ContactPhone: ownerNo, ContactEmail: email,
 			StateCode: "TN", DistrictCode: "TCH",
 		}, nil, nil, []VendorSeed{{
-			Name: "Shop " + email, App: "MART", StateCode: "TN", Address: "1 Test Road", Phone: shopNo,
+			Name: "Shop " + email, App: "MART", StateCode: "TN", Address: "1 Test Road", Phone: shopPhone,
 		}}, nil, nil)
 	}
 
-	if _, err := seed(emailA, ownerA); err != nil {
+	first, err := seed(emailA, shopA)
+	if err != nil {
 		t.Fatalf("seed first account: %v", err)
 	}
-	if _, err := seed(emailB, ownerB); !errors.Is(err, ErrShopPhoneTaken) {
+	// The same shop phone on a different email: one shop phone, one account (0232).
+	if _, err := seed(emailB, shopA); !errors.Is(err, ErrShopPhoneTaken) {
 		t.Fatalf("second account on the same shop phone = %v, want ErrShopPhoneTaken", err)
 	}
+	// The same OWNER phone with a fresh shop phone and email: a second, separate account (0233).
+	second, err := seed(emailC, shopC)
+	if err != nil {
+		t.Fatalf("second account on the same owner phone: %v", err)
+	}
+	if second.SellerID == first.SellerID {
+		t.Fatalf("second application rewrote account %q instead of creating a new one", first.SellerID)
+	}
 
-	// The duplicate guard resolves the shop phone to the account that holds it and says so.
-	app, found, err := repo.FindActiveByPhoneOrEmail(ctx, shopNo, "")
+	// The duplicate guard resolves a reused shop phone to the account that holds it and says so.
+	app, found, err := repo.FindActiveConflict(ctx, shopA, "")
 	if err != nil || !found {
 		t.Fatalf("guard lookup found=%v err=%v, want the shop phone owner", found, err)
 	}
@@ -56,8 +71,12 @@ func TestShopPhoneMapsToOneAccount(t *testing.T) {
 		t.Fatalf("matchedField = %q, want shop_phone", app.MatchedField)
 	}
 	// A submission reusing the contact email is refused on the email as well.
-	if _, found, err := repo.FindActiveByPhoneOrEmail(ctx, "", emailA); err != nil || !found {
+	if _, found, err := repo.FindActiveConflict(ctx, "", emailA); err != nil || !found {
 		t.Fatalf("email guard found=%v err=%v, want the existing account", found, err)
+	}
+	// A fresh shop phone and a fresh email do not collide, even though the owner phone is taken.
+	if _, found, err := repo.FindActiveConflict(ctx, "9876510012", "truth-new@example.com"); err != nil || found {
+		t.Fatalf("fresh shop phone + email guard found=%v err=%v, want no conflict", found, err)
 	}
 }
 

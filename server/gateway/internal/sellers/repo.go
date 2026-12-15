@@ -18,6 +18,7 @@ import (
 
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/platform/db"
+	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -29,19 +30,10 @@ var ErrNotEditable = errors.New("sellers: application is not editable")
 // (migration 0068 enforces one application per lower-cased contact email).
 var ErrEmailTaken = errors.New("sellers: contact email already registered")
 
-// ErrPhoneTaken is returned when the owner phone already belongs to another application
-// (sellers_phone_active_uniq, 0197, enforces one non-rejected application per trailing ten digits).
-// It is its own sentinel so a phone collision is never reported to the merchant as an email one.
-var ErrPhoneTaken = errors.New("sellers: contact phone already registered")
-
-// ErrShopCategoryExists is returned when an already-approved (or still pending) seller submits a
-// shop for a Mart root category they already hold. Selling in another category means registering
-// another shop under a different root; the same root twice is a duplicate.
-var ErrShopCategoryExists = errors.New("sellers: shop already registered for this category")
-
-// ErrShopPhoneTaken is returned when the shop phone already belongs to another account's shop
-// (stores_phone_active_uniq, 0232). One shop phone maps to one seller account, so a second shop —
-// on this account or any other — cannot claim the number.
+// ErrShopPhoneTaken is returned when the shop phone already belongs to another account — as that
+// account's non-rejected shop (stores_phone_active_uniq, 0232) or as a live account's owner number.
+// One shop phone maps to one seller account, so a second shop — on this account or any other —
+// cannot claim the number. Since 0233 an owner phone may own many accounts, each with its own shop.
 var ErrShopPhoneTaken = errors.New("sellers: shop phone already registered")
 
 type sellerPersistenceError struct {
@@ -123,6 +115,10 @@ type Seller struct {
 	StoreID        string `json:"storeId,omitempty"`
 	ShowSellerName bool   `json:"showSellerName"`
 	ShowAddress    bool   `json:"showAddress"`
+	// ShopPhone is the first shop's own phone number (directory.stores.phone, the account's shop
+	// identifier since 0233). The owner phone is ContactPhone: one owner number may own many accounts,
+	// each with its own shop phone.
+	ShopPhone string `json:"shopPhone,omitempty"`
 	// StoreApprovalStatus + StoreIsLive are the first shop's own verdict and listing switch (0201).
 	// An account can be ACTIVE while the shop it just registered still waits as PENDING_REVIEW, and
 	// that mismatch is exactly what read as "Your shop / Not live yet" on the seller console: the
@@ -372,12 +368,29 @@ type RequestHistoryEntry struct {
 	ChangedAt string `json:"changedAt"`
 }
 
-// ListFilter narrows List.
+// ListFilter narrows List / ListPage.
 type ListFilter struct {
 	SellerID     string
 	StateCode    string
 	DistrictCode string
 	Status       string
+	// Query is the free-text search of the Super Admin Sellers board (0233): it matches the owner name,
+	// shop name, contact email, owner phone, shop phone, district code and state code server-side.
+	Query string
+	// Limit bounds one page of the roster, newest first. 0 reads the whole (filtered) roster — the
+	// callers that predate the board's batches (the mobile console, the portal's store hydration).
+	Limit int
+	// Cursor is the opaque keyset position (created_at, seller_id) the page starts after.
+	Cursor string
+}
+
+// SellerPage is one page of the roster with the counters the board's batch UI reads: Total is every
+// row the filters match (X-Total-Count) and NextCursor is where the next batch starts (X-Next-Cursor,
+// empty when this is the last page).
+type SellerPage struct {
+	Items      []Seller `json:"items"`
+	Total      int      `json:"total"`
+	NextCursor string   `json:"nextCursor,omitempty"`
 }
 
 // Repo reads/writes the sellers schema.
@@ -610,8 +623,8 @@ const vendorRollup = `
 
 // vendorRollupColumns are the aggregate columns appended after sellerColumns. Order matters:
 // scanSellerWithVendors decodes them last: count, apps, store id, name flag, address flag, shop name,
-// then the first shop's Mart root + sub-category names (0192), its leaf set + diet (0211) and its
-// restaurant types with their names (0229).
+// then the first shop's Mart root + sub-category names (0192), its leaf set + diet (0211), its
+// restaurant types with their names (0229) and its own shop phone (0233).
 // The trailing shop-name column is the account's display name: the first shop it registered
 // (directory.stores), falling back to the owner's name. Business name was a separate column until 0149.
 const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_apps, '{}'),
@@ -625,7 +638,8 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 	coalesce((select array_agg(c.name order by sid.ord)
 	            from unnest(vst.seller_category_ids) with ordinality as sid(id, ord)
 	            join taxonomy.categories c on c.id = sid.id), '{}'),
-	coalesce(v.vendor_approval_status, ''), coalesce(v.vendor_is_live, false)`
+	coalesce(v.vendor_approval_status, ''), coalesce(v.vendor_is_live, false),
+	coalesce(vst.phone, '')`
 
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
 // and the admin detail so every seller read exposes vendorCount/vendorApps consistently. The base
@@ -634,36 +648,106 @@ const sellerSelectWithVendors = `select ` + sellerColumnsOnS + vendorRollupColum
 
 const bankColumns = `bank_account_id, seller_id, bank_name, account_number_masked, ifsc, beneficiary_name, upi_id`
 
-// List returns sellers, newest first, optionally scoped.
+// List returns the whole (filtered) roster, newest first. The paged read is ListPage; List keeps the
+// callers that predate the board's batches (the mobile console, the portal's store hydration).
 func (r *Repo) List(ctx context.Context, f ListFilter) ([]Seller, error) {
-	if r.pool == nil {
-		return nil, fmt.Errorf("sellers: database not configured")
-	}
-	rows, err := r.pool.Query(ctx, sellerSelectWithVendors+`
-		 where ($1 = '' or s.state_code = $1)
-		   and ($2 = '' or s.status::text = $2)
-		   and ($3 = '' or s.seller_id = $3)
-		   and ($4 = '' or s.district_code = $4)
-		 order by s.created_at desc`, f.StateCode, f.Status, f.SellerID, f.DistrictCode)
+	f.Limit = 0
+	f.Cursor = ""
+	page, err := r.ListPage(ctx, f)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Seller{}
-	for rows.Next() {
-		s, err := scanSellerWithVendors(rows)
-		if err != nil {
-			return nil, err
+	return page.Items, nil
+}
+
+// ListPage returns sellers, newest first, optionally scoped and searched, with the total match count
+// (X-Total-Count) and the keyset cursor of the next batch (X-Next-Cursor). The sort is
+// (created_at desc, seller_id desc), a total order, so two applications that share a timestamp never
+// drop or repeat a row between batches.
+func (r *Repo) ListPage(ctx context.Context, f ListFilter) (SellerPage, error) {
+	if r.pool == nil {
+		return SellerPage{}, fmt.Errorf("sellers: database not configured")
+	}
+	args := []any{f.StateCode, f.Status, f.SellerID, f.DistrictCode}
+	where := `
+		 where ($1 = '' or s.state_code = $1)
+		   and ($2 = '' or s.status::text = $2)
+		   and ($3 = '' or s.seller_id = $3)
+		   and ($4 = '' or s.district_code = $4)`
+	if q := strings.TrimSpace(f.Query); q != "" {
+		// 0233: owner phone and shop phone are compared on their trailing ten digits, so
+		// "+91 98765 43210", "098765-43210", "9876543210" and a partial "98765" all narrow the board.
+		args = append(args, likeContains(q), searchDigits(q), strings.ToLower(q))
+		pat, dig, low := len(args)-2, len(args)-1, len(args)
+		where += fmt.Sprintf(`
+		   and (s.owner_name ilike $%[1]d
+		     or lower(coalesce(s.contact_email,'')) like lower($%[1]d)
+		     or lower(coalesce(s.district_code,'')) = $%[3]d
+		     or lower(s.state_code) = $%[3]d
+		     or exists(select 1 from directory.stores sw
+		                where sw.seller_id = s.seller_id and sw.name ilike $%[1]d)
+		     or ($%[2]d <> '' and right(regexp_replace(coalesce(s.phone,''), '\D', '', 'g'), 10) like '%%' || $%[2]d || '%%')
+		     or ($%[2]d <> '' and exists(select 1 from directory.stores sp
+		                  where sp.seller_id = s.seller_id
+		                    and right(regexp_replace(coalesce(sp.phone,''), '\D', '', 'g'), 10) like '%%' || $%[2]d || '%%')))`,
+			pat, dig, low)
+	}
+	total := 0
+	if f.Limit > 0 {
+		if err := r.pool.QueryRow(ctx, `select count(*)::int from sellers.sellers s`+where, args...).Scan(&total); err != nil {
+			return SellerPage{}, err
 		}
-		out = append(out, s)
+	}
+	query := sellerSelectWithVendors + where
+	if f.Limit > 0 {
+		if parts, ok := httpx.DecodeCursor(f.Cursor, 2); ok {
+			if at, perr := time.Parse(time.RFC3339Nano, parts[0]); perr == nil {
+				args = append(args, at, parts[1])
+				query += fmt.Sprintf(` and (s.created_at, s.seller_id) < ($%d::timestamptz, $%d)`,
+					len(args)-1, len(args))
+			}
+		}
+	}
+	query += `
+		 order by s.created_at desc, s.seller_id desc`
+	if f.Limit > 0 {
+		args = append(args, f.Limit+1)
+		query += fmt.Sprintf(` limit $%d`, len(args))
+	}
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return SellerPage{}, err
+	}
+	defer rows.Close()
+	items := []Seller{}
+	stamps := []time.Time{}
+	for rows.Next() {
+		s, at, err := scanSellerWithVendorsAt(rows)
+		if err != nil {
+			return SellerPage{}, err
+		}
+		items = append(items, s)
+		stamps = append(stamps, at)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return SellerPage{}, err
 	}
-	if err := r.attachActiveOrderCounts(ctx, out); err != nil {
-		return nil, err
+	page := SellerPage{Items: items}
+	if f.Limit > 0 {
+		page.Total = total
+		if len(items) > f.Limit {
+			page.Items = items[:f.Limit]
+			last := f.Limit - 1
+			page.NextCursor = httpx.EncodeCursor(
+				stamps[last].UTC().Format(time.RFC3339Nano), page.Items[last].SellerID)
+		}
+	} else {
+		page.Total = len(items)
 	}
-	return out, nil
+	if err := r.attachActiveOrderCounts(ctx, page.Items); err != nil {
+		return SellerPage{}, err
+	}
+	return page, nil
 }
 
 // attachActiveOrderCounts fills ActiveOrderCount for sellers parked in PENDING_DELETION, so the Super
@@ -849,87 +933,85 @@ type ExistingApplication struct {
 	BusinessName string
 	Phone        string
 	Status       string
-	// MatchedField names the submitted identifier this row matched: "phone", "email" or "both". The
-	// guard matches either column in one query, so only these booleans know which one collided — and
-	// the 409 says it, so the applicant changes the field that is actually taken.
+	// MatchedField names the submitted identifier this row matched: "shop_phone", "email" or "both".
+	// The guard matches both columns in one query, so only these booleans know which one collided —
+	// and the 409 says it, so the applicant changes the field that is actually taken.
 	MatchedField string
 }
 
 // matchedFieldName turns the duplicate guard's match booleans into the field name the 409 carries.
-// shopPhone is the number colliding on a shop row (directory.stores.phone) rather than the owner
-// phone, so the merchant is told which of the two numbers is taken.
-func matchedFieldName(ownerPhone, shopPhone, emailMatch bool) string {
-	phone := ownerPhone || shopPhone
+// The submitted shop phone (directory.stores.phone, or a live account's owner number) and the
+// contact email are the two things a new account may not reuse (0233): an owner phone alone is free.
+func matchedFieldName(shopPhoneMatch, emailMatch bool) string {
 	switch {
-	case phone && emailMatch:
+	case shopPhoneMatch && emailMatch:
 		return "both"
 	case emailMatch:
 		return "email"
-	case shopPhone && !ownerPhone:
+	case shopPhoneMatch:
 		return "shop_phone"
-	case phone:
-		return "phone"
 	default:
 		return ""
 	}
 }
 
-// FindActiveByPhoneOrEmail returns the merchant's live application (PENDING_REVIEW, ACTIVE or
-// SUSPENDED) matching the normalised owner phone, a shop phone of that account, or the contact
-// email. A new submission for the same merchant is a second row on the reviewer's queue, so the
-// handler answers 409 with this record instead of inserting. REJECTED and PENDING_DELETION rows are
-// excluded: those are resubmitted through the normal promote path, not blocked.
+// FindActiveConflict returns the live application (PENDING_REVIEW, ACTIVE or SUSPENDED) a new
+// submission collides with: a submitted SHOP phone already held by a non-rejected shop of that
+// account or equal to a live account's owner number ("shop_phone"), or the contact email already on
+// that account ("email"). A new submission for the same merchant is a second row on the reviewer's
+// queue, so the handler answers 409 with this record instead of inserting. REJECTED and
+// PENDING_DELETION rows are excluded: those are resubmitted through the normal promote path.
 //
-// One phone (owner OR shop) maps to exactly one seller account (0232): the owner phone is checked on
-// sellers.sellers and the shop phone on directory.stores, so a merchant cannot file a second account
-// for a number that is already taken. Every phone comparison is the normalised trailing ten digits,
-// exactly like the two matchers that run inside the write transaction (matchOpenInquiry /
-// matchRejectedApplication) and the two unique indexes, because a row written before 0197 still
-// holds the digits as typed while the submitter sends "+91 …".
+// 0233: one shop phone maps to one seller account, but an OWNER phone may own many accounts — a
+// second submission under the same owner number with a fresh shop phone and a fresh contact email
+// creates a new account (its own portal login and payouts). Only the shop phone and the contact
+// email are conflicts, and both comparisons are the normalised trailing ten digits, exactly like
+// the unique indexes, because a row written before 0197 may still hold the digits as typed while
+// the submitter sends "+91 …".
 //
 // A portal login's email is deliberately NOT matched here: a second application on an address that
 // already owns another account's login is legal and is resolved at approval (the login-collision
 // 409 with the merge rescue, 0209), which is what TestApprovalRefusesLoginEmailCollision pins.
-func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string) (ExistingApplication, bool, error) {
+func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
 	}
-	key := phoneMatchKey(phone)
+	key := phoneMatchKey(shopPhone)
 	mail := strings.ToLower(strings.TrimSpace(email))
 	if key == "" && mail == "" {
 		return ExistingApplication{}, false, nil
 	}
 	var out ExistingApplication
-	var ownerPhoneMatch, shopPhoneMatch, emailMatch bool
+	var shopPhoneMatch, emailMatch bool
 	err := r.pool.QueryRow(ctx, `
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 		                  order by st.created_at limit 1), owner_name),
-		       ($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1),
-		       ($1 <> '' and exists(select 1 from directory.stores st
+		       ($1 <> '' and (exists(select 1 from directory.stores st
 		                             where st.seller_id = s.seller_id
 		                               and st.approval_status <> 'REJECTED'::seller_status
-		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)),
+		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)
+		                  or right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)),
 		       ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
 		  from sellers.sellers s
 		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
-		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
-		     or ($1 <> '' and exists(select 1 from directory.stores st
+		   and (($1 <> '' and (exists(select 1 from directory.stores st
 		                              where st.seller_id = s.seller_id
 		                                and st.approval_status <> 'REJECTED'::seller_status
-		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1))
+		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)
+		                  or right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1))
 		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2))
 		 order by updated_at desc nulls last
 		 limit 1`, key, mail).
 		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
-			&out.BusinessName, &ownerPhoneMatch, &shopPhoneMatch, &emailMatch)
+			&out.BusinessName, &shopPhoneMatch, &emailMatch)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExistingApplication{}, false, nil
 		}
 		return ExistingApplication{}, false, err
 	}
-	out.MatchedField = matchedFieldName(ownerPhoneMatch, shopPhoneMatch, emailMatch)
+	out.MatchedField = matchedFieldName(shopPhoneMatch, emailMatch)
 	return out, true, nil
 }
 
@@ -940,26 +1022,10 @@ const conflictColumns = `seller_id, owner_name, coalesce(phone,''), status::text
 	coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 	           order by st.created_at limit 1), owner_name)`
 
-// FindConflictByPhone returns the row that owns a normalised owner phone in ANY status, for the 409
-// a unique index raised after FindActiveByPhoneOrEmail answered "no": that guard reads only
-// PENDING_REVIEW / ACTIVE / SUSPENDED, while sellers_phone_active_uniq (0197) also covers INQUIRY.
-// It answers the ExistingApplication shape, so the merchant gets the same duplicate card.
-//
-// It is only ever reached from a 23505 (a rare path), so the trailing-ten-digits match does not use
-// sellers_phone_active_uniq and reads the table instead — that is the price of answering a
-// conflict the guard could not see.
-func (r *Repo) FindConflictByPhone(ctx context.Context, phone string) (ExistingApplication, bool, error) {
-	key := phoneMatchKey(phone)
-	if key == "" {
-		return ExistingApplication{}, false, nil
-	}
-	return r.findConflict(ctx, `right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`, key, "phone")
-}
-
 // FindConflictByEmail returns the row that owns a lower-cased contact email in ANY status, for the
-// same reason as FindConflictByPhone: sellers_contact_email_lower_uniq (0068) is a full index, so it
-// also covers PENDING_DELETION and REJECTED, which the duplicate guard and the two promote
-// matchers never read.
+// 409 seller_contact_email_lower_uniq (0068) raises after the duplicate guard answered "no": that
+// index is a full index, so it also covers PENDING_DELETION and REJECTED, which the duplicate guard
+// and the two promote matchers never read.
 func (r *Repo) FindConflictByEmail(ctx context.Context, email string) (ExistingApplication, bool, error) {
 	mail := strings.ToLower(strings.TrimSpace(email))
 	if mail == "" {
@@ -968,8 +1034,20 @@ func (r *Repo) FindConflictByEmail(ctx context.Context, email string) (ExistingA
 	return r.findConflict(ctx, `lower(contact_email) = $1`, mail, "email")
 }
 
-// findConflict runs one conflict lookup. where is a package-level predicate constant chosen by the
-// two callers above (never caller data, so nothing is interpolated into the statement) and field is
+// FindConflictByEmail returns the row that owns a lower-cased contact email in ANY status, for the
+// 409 sellers_contact_email_lower_uniq (0068) raises after the guard answered "no":
+// sellers_contact_email_lower_uniq is a full index, so it also covers PENDING_DELETION and REJECTED,
+// which the duplicate guard and the two promote matchers never read.
+func (r *Repo) FindConflictByEmail(ctx context.Context, email string) (ExistingApplication, bool, error) {
+	mail := strings.ToLower(strings.TrimSpace(email))
+	if mail == "" {
+		return ExistingApplication{}, false, nil
+	}
+	return r.findConflict(ctx, `lower(contact_email) = $1`, mail, "email")
+}
+
+// findConflict runs the conflict lookup below. where is a package-level predicate constant chosen by
+// the caller above (never caller data, so nothing is interpolated into the statement) and field is
 // the column it matched, which the 409 carries as matchedField.
 func (r *Repo) findConflict(ctx context.Context, where, value, field string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
@@ -1226,8 +1304,9 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	stage = "match_inquiry"
 
 	// Is this merchant already an open web enquiry, or an application this account is resubmitting
-	// after a rejection? Match on the owner account first, then the normalised phone / lower-cased
-	// email — the same identity rules the old lead link used, now applied at the row level.
+	// after a rejection? The contact email is matched first (the portal-login identity), with the
+	// owner phone only as a fallback for a legacy row with no email on file (0233): one owner phone
+	// may own many accounts, so a phone alone never folds a new account into an old row.
 	existingID, inheritedPhotos, err := r.matchOpenInquiry(ctx, tx, s.ContactPhone, s.ContactEmail)
 	if err != nil {
 		return Seller{}, err
@@ -1348,10 +1427,12 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			timeOrNil(s.ValidatedAt), nullIfEmpty(s.ValidatedBy), s.Source))
 	}
 	if err != nil {
-		// Only two unique indexes can refuse this write (seller_id is a random slug): the
-		// contact-email index and the active-phone index. The constraint name is the only thing
-		// that says which field the merchant must change, so a phone collision is never surfaced
-		// as an email one.
+		// Only one unique index can refuse this write on sellers.sellers (seller_id is a random
+		// slug): the contact-email index. 0233 dropped the one-active-application-per-owner-phone
+		// index — an owner phone may own many accounts — so the only phone collision left is the
+		// shop phone (stores_phone_active_uniq), checked in the vendor loop below. The constraint
+		// name is the only thing that says which field the merchant must change, so a shop-phone
+		// collision is never surfaced as an email one.
 		if conflict := conflictErr(err); conflict != nil {
 			return Seller{}, conflict
 		}
@@ -1383,10 +1464,10 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	}
 	for _, v := range vendors {
 		stage = "claim_shop_photos"
-		// One shop phone, one account (0232): the number must not already belong to another seller's
-		// shop. Checked before the insert so the merchant gets a 409 naming the field instead of a
-		// database constraint error, and the same statement the stores_phone_active_uniq index
-		// enforces is what the check reads.
+		// One shop phone, one account (0232/0233): the number must not already belong to another
+		// seller's shop or to another live account's owner number. Checked before the insert so the
+		// merchant gets a 409 naming the field instead of a database constraint error, and the same
+		// statement the stores_phone_active_uniq index enforces is what the check reads.
 		stage = "check_shop_phone"
 		if err := ensureShopPhoneFree(ctx, tx, created.SellerID, v.Phone); err != nil {
 			return Seller{}, err
@@ -1471,95 +1552,16 @@ func defaultClock(clock, fallback string) string {
 	return clock
 }
 
-// AddVendor registers one more shop on an existing seller account (0192). The account itself is left
-// untouched — its KYC, bank and agreements were reviewed with the account — and the new
-// directory.stores row is written as approval_status = PENDING_REVIEW, is_live = false, so shops that
-// are already live keep selling while Super Admin reviews this one. A shop for a Mart root the seller
-// already holds (pending or active) is ErrShopCategoryExists: another category means another root.
-func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, photos contracts.PhotoClaimer) (Seller, error) {
-	if r.pool == nil {
-		return Seller{}, fmt.Errorf("sellers: database not configured")
-	}
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return Seller{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if v.SellerCategoryID != "" {
-		var dup bool
-		if err := tx.QueryRow(ctx, `
-			select exists(select 1 from directory.stores
-			               where seller_id = $1 and app::text = $2 and seller_category_id = $3
-			                 and approval_status in ('PENDING_REVIEW','ACTIVE'))`,
-			sellerID, v.App, v.SellerCategoryID).Scan(&dup); err != nil {
-			return Seller{}, err
-		}
-		if dup {
-			return Seller{}, ErrShopCategoryExists
-		}
-	}
-	// One shop phone, one account (0232): a new shop cannot claim a number another seller's shop
-	// already holds.
-	if err := ensureShopPhoneFree(ctx, tx, sellerID, v.Phone); err != nil {
-		return Seller{}, err
-	}
-
-	photoIDs := make([]string, 0, len(v.ShopPhotos))
-	for _, p := range v.ShopPhotos {
-		photoIDs = append(photoIDs, p.AssetID)
-	}
-	photoKeys, err := claimShopPhotos(ctx, tx, photos, photoIDs, sellerID)
-	if err != nil {
-		return Seller{}, err
-	}
-
-	fee := v.PlatformFeePct
-	if fee == 0 {
-		fee = 10
-	}
-	if _, err := tx.Exec(ctx, `
-		insert into directory.stores
-		  (id, app, name, seller_id, state_code, address, phone, hours, open_time, close_time, latitude, longitude,
-		   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
-		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
-		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-		   photo_keys, photo_asset_ids, approval_status, seller_subcategory_ids, dietary_mode, seller_category_ids)
-		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'), coalesce($30, '{}'::text[]))`,
-		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
-		defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
-		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
-		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
-		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-		photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
-		if conflict := conflictErr(err); conflict != nil {
-			return Seller{}, conflict
-		}
-		return Seller{}, err
-	}
-
-	// Same rollup as GET /sellers/me: the response carries every shop, so the app can show the new one
-	// next to the ones already approved. Read inside the tx so the just-inserted store is visible.
-	shop, err := scanSellerWithVendors(tx.QueryRow(ctx, sellerSelectWithVendors+` where s.seller_id = $1`, sellerID))
-	if err != nil {
-		return Seller{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Seller{}, err
-	}
-	return shop, nil
-}
-
-// matchOpenInquiry finds an INQUIRY row this merchant already owns, by contact phone or email. It
-// returns its seller id and any shop photos it carries, so an app application promotes the enquiry
-// instead of duplicating it (0129). No match is the normal case.
+// matchOpenInquiry finds a legacy INQUIRY row this merchant already owns, by contact email, so an
+// app application promotes the enquiry instead of duplicating it (0129). No match is the normal case.
 //
-// The phone is compared by its trailing ten digits, the identity sellers_phone_active_uniq and the
-// duplicate guard use: a row written before 0197 still holds the digits as typed, and the submitter
-// sends "+91 …", so comparing the strings would hand one merchant a second seller row.
+// 0233: the email is matched first because it is the identity a portal login keeps. The owner phone
+// is only a fallback for a legacy row that carries no email at all — one owner phone may own many
+// accounts now, so a matching phone alone must never fold a new account application into an old row.
 func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone, email string) (string, []ShopPhoto, error) {
 	key := phoneMatchKey(phone)
-	if key == "" && email == "" {
+	mail := strings.ToLower(strings.TrimSpace(email))
+	if key == "" && mail == "" {
 		return "", nil, nil
 	}
 	var (
@@ -1569,9 +1571,10 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 	err := q.QueryRow(ctx, `
 		select seller_id, shop_photos from sellers.sellers
 		 where status = 'INQUIRY'
-		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
-		     or ($2 <> '' and lower(contact_email) = lower($2)))
-		 order by created_at desc limit 1`, key, email).Scan(&id, &photos)
+		   and (($1 <> '' and lower(coalesce(contact_email,'')) = $1)
+		     or ($2 <> '' and coalesce(contact_email,'') = ''
+		         and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2))
+		 order by created_at desc limit 1`, mail, key).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil
@@ -1582,16 +1585,17 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 }
 
 // matchRejectedApplication finds a rejected application this account is resubmitting, by owner
-// account (the customer-app user) or by contact phone/email. Resubmitting rewrites that row instead
-// of inserting a second application, which the contact-email unique index and
-// sellers_phone_active_uniq would refuse.
+// account (the customer-app user), by contact email, or — for a legacy rejected row with no email on
+// file — by owner phone. Resubmitting rewrites that row instead of inserting a second application,
+// which the contact-email unique index would refuse.
 //
-// The phone is compared by its trailing ten digits, exactly like the duplicate guard
-// (FindActiveByPhoneOrEmail) and the unique index: a REJECTED row written before 0197 stored the
-// digits as typed, so a "+91 …" resubmission of the same number is the same merchant.
+// 0233: the phone is only a fallback for a row with no contact email, because one owner phone may
+// own many accounts: a new account under the same owner number with a fresh email and shop phone
+// must be a new row, not a rewrite of the earlier attempt.
 func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier, userID, phone, email string) (string, []ShopPhoto, error) {
 	key := phoneMatchKey(phone)
-	if userID == "" && key == "" && email == "" {
+	mail := strings.ToLower(strings.TrimSpace(email))
+	if userID == "" && key == "" && mail == "" {
 		return "", nil, nil
 	}
 	var (
@@ -1602,9 +1606,10 @@ func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier
 		select seller_id, shop_photos from sellers.sellers
 		 where status = 'REJECTED'
 		   and ((nullif($1,'') is not null and user_id = $1)
-		     or ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
-		     or ($3 <> '' and lower(contact_email) = lower($3)))
-		 order by updated_at desc limit 1`, userID, key, email).Scan(&id, &photos)
+		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
+		     or ($3 <> '' and coalesce(contact_email,'') = ''
+		         and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $3))
+		 order by updated_at desc limit 1`, userID, mail, key).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil
@@ -2733,6 +2738,14 @@ func scanSeller(row rowScanner) (Seller, error) {
 // (count, apps, store id, visibility flags, display name — the trailing vendorRollupColumns).
 // Used by every rollup read via sellerSelectWithVendors.
 func scanSellerWithVendors(row rowScanner) (Seller, error) {
+	s, _, err := scanSellerWithVendorsAt(row)
+	return s, err
+}
+
+// scanSellerWithVendorsAt is scanSellerWithVendors plus the row's raw created_at, which the keyset
+// cursor of ListPage needs: Seller.CreatedAt is rounded to the second, so a cursor built from it
+// could skip or repeat rows that share a second.
+func scanSellerWithVendorsAt(row rowScanner) (Seller, time.Time, error) {
 	sc := &sellerScan{}
 	dest := append(sc.dest(), &sc.s.VendorCount)
 	var apps []string
@@ -2740,13 +2753,13 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName,
 		&sc.s.VendorSubCategoryIDs, &sc.s.VendorDietaryMode,
 		&sc.s.VendorCategoryIDs, &sc.s.VendorCategoryNames,
-		&sc.s.StoreApprovalStatus, &sc.s.StoreIsLive)
+		&sc.s.StoreApprovalStatus, &sc.s.StoreIsLive, &sc.s.ShopPhone)
 	if err := row.Scan(dest...); err != nil {
-		return Seller{}, err
+		return Seller{}, time.Time{}, err
 	}
 	s := sc.seller()
 	s.VendorApps = apps
-	return s, nil
+	return s, sc.createdAt, nil
 }
 
 // FeeChangeRequest is one sellers.seller_fee_change_requests row (joined with the seller's name).
@@ -3804,17 +3817,16 @@ func uniqueViolationConstraint(err error) string {
 }
 
 // conflictErr maps a unique violation on sellers.sellers or directory.stores to the identifier that
-// actually collided: sellers_phone_active_uniq (the trailing-ten-digits index, 0197) is
-// ErrPhoneTaken, stores_phone_active_uniq (the shop phone index, 0232) is ErrShopPhoneTaken and
-// sellers_contact_email_lower_uniq (0068) is ErrEmailTaken. An unnamed 23505 stays ErrEmailTaken —
-// the behaviour every caller had before the phone was classified — and a non-unique failure returns
-// nil so the caller keeps its own error.
+// actually collided: stores_phone_active_uniq (the shop phone index, 0232) is ErrShopPhoneTaken and
+// sellers_contact_email_lower_uniq (0068) is ErrEmailTaken. 0233 dropped the one-active-application-
+// per-owner-phone index — an owner phone may own many accounts — so no collision reaches here from
+// sellers.sellers.phone any more. An unnamed 23505 stays ErrEmailTaken — the behaviour every caller
+// had before the phone was classified — and a non-unique failure returns nil so the caller keeps its
+// own error.
 func conflictErr(err error) error {
 	switch uniqueViolationConstraint(err) {
 	case "":
 		return nil
-	case "sellers_phone_active_uniq":
-		return ErrPhoneTaken
 	case "stores_phone_active_uniq":
 		return ErrShopPhoneTaken
 	default:
@@ -3826,8 +3838,6 @@ func conflictErr(err error) error {
 // column up and answer with matchedField. ok is false for any other error.
 func conflictField(err error) (field string, ok bool) {
 	switch {
-	case errors.Is(err, ErrPhoneTaken):
-		return "phone", true
 	case errors.Is(err, ErrShopPhoneTaken):
 		return "shop_phone", true
 	case errors.Is(err, ErrEmailTaken):
@@ -3922,12 +3932,13 @@ func (r *Repo) FindConflictByShopPhone(ctx context.Context, phone string) (Exist
 	return out, true, nil
 }
 
-// ensureShopPhoneFree refuses a shop phone that already belongs to ANOTHER account's non-rejected
-// shop (stores_phone_active_uniq, 0232). One number maps to one shop: a second shop on a different
-// account cannot claim it, which is what keeps duplicate accounts from being created for the same
-// shop. The seller's own shops are excluded so a resubmission keeps the number it already registered
-// (a same-account duplicate still hits the index and answers 409 phone_taken). A blank or
-// unparseable value is left to the nullable column.
+// ensureShopPhoneFree refuses a shop phone that already belongs to ANOTHER account: a non-rejected
+// shop of another seller (stores_phone_active_uniq, 0232) or the owner number of another live account
+// (0233 — numbers never overlap across accounts on either side). One shop phone maps to one shop and
+// to one account: a second shop — on this account or any other — cannot claim it, which is what keeps
+// duplicate accounts from being created for the same shop. The seller's own account is excluded so a
+// resubmission keeps the number it already registered (a same-account duplicate still hits the index
+// and answers 409 phone_taken). A blank or unparseable value is left to the nullable column.
 func ensureShopPhoneFree(ctx context.Context, q execQuerier, sellerID, phone string) error {
 	key := phoneMatchKey(phone)
 	if key == "" {
@@ -3938,6 +3949,10 @@ func ensureShopPhoneFree(ctx context.Context, q execQuerier, sellerID, phone str
 		select exists(select 1 from directory.stores
 		               where seller_id <> $1
 		                 and approval_status <> 'REJECTED'::seller_status
+		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
+		    or exists(select 1 from sellers.sellers
+		               where seller_id <> $1
+		                 and status not in ('REJECTED'::seller_status, 'PENDING_DELETION'::seller_status)
 		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)`,
 		sellerID, key).Scan(&taken); err != nil {
 		return err

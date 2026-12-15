@@ -8,6 +8,7 @@ import {
   ApiError,
   clearConditionalBodies,
   getConditional,
+  getWithHeaders,
   remote,
   toCamel,
   writeAwaited,
@@ -2442,61 +2443,118 @@ export function getSeller(sellerId: string) {
   return state().sellers.find((s) => s.sellerId === sellerId);
 }
 
-/** Live seller roster from `GET /sellers` — the DB is the authority, the store is a cache.
- *  Same shape mapping as hydrateFromGateway; the caller keeps the hydrated/seed slice on error. */
-export async function fetchSellers(): Promise<SellerRecord[]> {
-  if (!remoteConfigured()) return [];
-  const rows = await remote.get<
-    {
-      sellerId: string;
-      shopName: string;
-      ownerName: string;
-      gstin: string;
-      pan: string;
-      businessAddress: string;
-      contactPhone?: string;
-      stateCode: string;
-      districtCode?: string;
-      status: string;
-      rating: number;
-      createdAt: string;
-      contactEmail?: string;
-      otpVerified?: boolean | null;
-      otpVerifiedAt?: string;
-      rejectionReason?: string;
-      source?: "web" | "app";
-      inquiryCategory?: SellerRecord["inquiryCategory"];
-      inquiryPlatformFeePct?: number;
-      inquiryNotes?: string;
-      shopPhotos?: ShopPhoto[];
-      inquiryStage?: InquiryStage;
-      inquiryAssignedTo?: string;
-      inquiryAssignedAt?: string;
-      storeId?: string;
-      showSellerName?: boolean;
-      showAddress?: boolean;
-      /** The first shop's own verdict + listing switch (0201/0213), joined for the row's badges. */
-      storeApprovalStatus?: string;
-      storeIsLive?: boolean;
-      /** The portal-login provisioning verdict (0209), so a row can say "no login yet". */
-      loginState?: SellerRecord["loginState"];
-      loginBlockReason?: string;
-    }[]
-  >("/sellers");
+/** The raw row `GET /sellers` answers with (the camelCase gateway shape). */
+type RawSellerRow = {
+  sellerId: string;
+  shopName: string;
+  ownerName: string;
+  gstin: string;
+  pan: string;
+  businessAddress: string;
+  contactPhone?: string;
+  stateCode: string;
+  districtCode?: string;
+  status: string;
+  rating: number;
+  createdAt: string;
+  contactEmail?: string;
+  otpVerified?: boolean | null;
+  otpVerifiedAt?: string;
+  rejectionReason?: string;
+  source?: "web" | "app";
+  inquiryCategory?: SellerRecord["inquiryCategory"];
+  inquiryPlatformFeePct?: number;
+  inquiryNotes?: string;
+  shopPhotos?: ShopPhoto[];
+  inquiryStage?: InquiryStage;
+  inquiryAssignedTo?: string;
+  inquiryAssignedAt?: string;
+  storeId?: string;
+  /** The first shop's own phone number (0233): the account's shop identifier. */
+  shopPhone?: string;
+  showSellerName?: boolean;
+  showAddress?: boolean;
+  /** The first shop's own verdict + listing switch (0201/0213), joined for the row's badges. */
+  storeApprovalStatus?: string;
+  storeIsLive?: boolean;
+  /** The portal-login provisioning verdict (0209), so a row can say "no login yet". */
+  loginState?: SellerRecord["loginState"];
+  loginBlockReason?: string;
+};
+
+/** One gateway seller row as the portal's `SellerRecord`. */
+function toSellerRecord(s: RawSellerRow): SellerRecord {
   // The two shop-state fields are destructured OUT of the spread before they are re-added, because
   // `...s` types them as plain `string`/`boolean` and a later optional spread only unions with that
   // (never narrows it) — which made the row unassignable to `SellerRecord`.
-  return rows.map((s): SellerRecord => {
-    const { storeApprovalStatus, storeIsLive, ...rest } = s;
-    return {
-      ...rest,
-      status: s.status as SellerStatus,
-      contactPhone: s.contactPhone ?? "",
-      ...(storeApprovalStatus ? { storeApprovalStatus: storeApprovalStatus as SellerStatus } : {}),
-      ...(typeof storeIsLive === "boolean" ? { storeIsLive } : {}),
-    };
-  });
+  const { storeApprovalStatus, storeIsLive, ...rest } = s;
+  return {
+    ...rest,
+    status: s.status as SellerStatus,
+    contactPhone: s.contactPhone ?? "",
+    ...(storeApprovalStatus ? { storeApprovalStatus: storeApprovalStatus as SellerStatus } : {}),
+    ...(typeof storeIsLive === "boolean" ? { storeIsLive } : {}),
+  };
 }
+
+/** Live seller roster from `GET /sellers` — the DB is the authority, the store is a cache.
+ *  Same shape mapping as hydrateFromGateway; the caller keeps the hydrated/seed slice on error.
+ *  This is the whole-roster read (no limit, no cursor) the store hydration and every board that
+ *  needs every seller use; the Super Admin Sellers board pages through `fetchSellerPage`. */
+export async function fetchSellers(): Promise<SellerRecord[]> {
+  if (!remoteConfigured()) return [];
+  const rows = await remote.get<RawSellerRow[]>("/sellers");
+  return rows.map(toSellerRecord);
+}
+
+/** One batch of the Super Admin Sellers board (0233). */
+export interface SellerListPage {
+  rows: SellerRecord[];
+  /** Every row the filters match (X-Total-Count), not just this batch. */
+  total: number;
+  /** Where the next batch starts (X-Next-Cursor); null on the last page. */
+  nextCursor: string | null;
+}
+
+/**
+ * Live, server-searched, paged seller roster (`GET /sellers?q=&cursor=&limit=`).
+ *
+ * The match runs on the gateway over owner name, shop name, contact email, owner phone, shop phone,
+ * district and state — so a search finds sellers that are not in the first batch — and the batch
+ * counters come back on `X-Total-Count` / `X-Next-Cursor` while the body stays the plain array.
+ */
+export async function fetchSellerPage(
+  filter: {
+    q?: string | undefined;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+    status?: SellerStatus | "ALL" | undefined;
+    stateCode?: string | undefined;
+    districtCode?: string | undefined;
+  } = {},
+): Promise<SellerListPage> {
+  if (!remoteConfigured()) return { rows: [], total: 0, nextCursor: null };
+  const { data, headers } = await getWithHeaders<RawSellerRow[]>("/sellers", {
+    query: {
+      q: filter.q?.trim() || undefined,
+      cursor: filter.cursor || undefined,
+      limit: filter.limit ?? SELLERS_PAGE_SIZE,
+      status: filter.status && filter.status !== "ALL" ? filter.status : undefined,
+      state: filter.stateCode,
+      district: filter.districtCode,
+    },
+  });
+  const rows = data.map(toSellerRecord);
+  const totalHeader = Number(headers.get("x-total-count") ?? "");
+  return {
+    rows,
+    total: Number.isFinite(totalHeader) && totalHeader >= 0 ? totalHeader : rows.length,
+    nextCursor: headers.get("x-next-cursor") || null,
+  };
+}
+
+/** One batch of the Sellers board; matches the gateway's default page (0233). */
+export const SELLERS_PAGE_SIZE = 50;
 
 export function listKyc(sellerId: string) {
   return state().kyc.filter((k) => k.sellerId === sellerId);

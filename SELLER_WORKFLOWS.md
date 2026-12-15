@@ -23,7 +23,7 @@ portal row are the same code path; only the entry point differs.
 
 | # | Workflow | Entry | Writes | Doc |
 |---|---|---|---|---|
-| 1 | Apply to sell | Customer app → My Account → Sell with us | `POST /sellers` → `PENDING_REVIEW` | [onboarding/index.md](docs/user-interaction-workflow/seller/onboarding/index.md) |
+| 1 | Apply to sell | Customer app → My Account → Sell with us (or web `/sell-with-us`) | `POST /sellers` → `PENDING_REVIEW` (one shop phone = one account; the same owner number may own many accounts — 0233) | [onboarding/index.md](docs/user-interaction-workflow/seller/onboarding/index.md) |
 | 2 | Admin reviews the application | Admin → seller requests | `POST /seller/requests/{id}/verify`, `…/reject` | [onboarding/index.md](docs/user-interaction-workflow/seller/onboarding/index.md) |
 | 3 | Create a shop / vendor | Portal → Stores → `Add shop` (`/seller/onboarding`) | `POST /seller/stores` | [store-setup.md](docs/user-interaction-workflow/seller/onboarding/store-setup.md) |
 | 4 | Take a shop live | Portal → Stores card → `Live` switch | `PUT /seller/stores/{id}/live` | [store-setup.md](docs/user-interaction-workflow/seller/onboarding/store-setup.md) |

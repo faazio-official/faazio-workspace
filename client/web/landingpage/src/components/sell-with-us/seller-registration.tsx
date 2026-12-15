@@ -352,25 +352,23 @@ export function SellerRegistration() {
 
   /**
    * Back to Step 1 with the collided field cleared and focused. The gateway names the input that is
-   * already taken, so the merchant changes that one instead of guessing — and a resubmit of the same
-   * pair would only meet the same 409 again.
+   * already taken — the shop number or the contact email (0233: an owner number may own many
+   * accounts, so it is never the conflict) — and the merchant changes that one instead of guessing.
    */
-  function changeCollidedField(field: "email" | "phone") {
+  function changeCollidedField(field: "email" | "shop_phone") {
     setExistingApplication(null);
     setSubmitError("");
     setStep(1);
     if (field === "email") {
       setBusiness((current) => ({ ...current, contactEmail: "" }));
     } else {
-      setBusiness((current) => ({ ...current, contactPhone: "" }));
-      // The shop number mirrors the owner number while the tick is on, so it is cleared with it.
-      setVendor((current) => (current.sameAsOwnerPhone ? { ...current, phone: "" } : current));
+      setVendor((current) => ({ ...current, sameAsOwnerPhone: false, phone: "" }));
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
     // Step 1's inputs are mounted after this render: focus the one the fix belongs in.
     window.setTimeout(() => {
       document
-        .getElementById(field === "email" ? "sell-owner-email" : "sell-owner-phone")
+        .getElementById(field === "email" ? "sell-owner-email" : "sell-shop-phone")
         ?.focus();
     }, 0);
   }
@@ -380,6 +378,7 @@ export function SellerRegistration() {
     // The rich 409 masks the number it holds; a conflict answered without one (an older gateway)
     // still has to read as a sentence, so the copy falls back to "that phone number".
     const signInPhone = existingApplication.maskedPhone || "that phone number";
+    const collided = matched === "email" ? "email" : "shop_phone";
     return (
       <div className="sell-done" role="status">
         <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
@@ -405,35 +404,36 @@ export function SellerRegistration() {
           </p>
         ) : matched === "both" ? (
           <p>
-            That application already has both this phone number (<strong>{signInPhone}</strong>) and
-            this email address on it. Sign in to the Faazio app with that number to view status or
-            upload any requested documents.
+            That application already has both this shop number and this email address on it. Sign in to
+            the Faazio app with <strong>{signInPhone}</strong> to view status or upload any requested
+            documents.
           </p>
         ) : (
           <p>
-            That application is already registered with <strong>{signInPhone}</strong>. Sign in to the
-            Faazio app with that number to view status or upload any requested documents.
+            That application is already registered with the shop number{" "}
+            <strong>{vendor.phone || "you entered"}</strong>. Sign in to the Faazio app with{" "}
+            <strong>{signInPhone}</strong> to view status or upload any requested documents.
           </p>
         )}
         <p className="sell-done-ref">
           Every document Super Admin asks for from here appears in the app under Sell with us.
         </p>
         <p>
-          One login runs every outlet: an existing seller can add a second Mart, Food or Pharma shop
-          under the same account and switch between them, so there is no second application to file.
+          One owner number can run many shops on Faazio: each shop is its own account with its own
+          login and payouts. To open another shop under the same owner number, apply again with a shop
+          number no other shop uses and a contact email that is not already on an application.
         </p>
         <div className="field-retry-row">
-          {/* The merchant already has an account: this page cannot add a shop to it, so the console —
-              where "Set up your shop" lives on the same seller — is the one path forward. */}
+          {/* The merchant already has an account: the console is where its shops and login live. */}
           <a className="btn btn-primary" href={SELLER_CONSOLE_STORES_URL}>
-            Sign in to Seller Console to manage or add a shop →
+            Sign in to Seller Console →
           </a>
           <button
             type="button"
             className="field-retry"
-            onClick={() => changeCollidedField(matched === "email" ? "email" : "phone")}
+            onClick={() => changeCollidedField(collided)}
           >
-            {matched === "email" ? "Use a different email" : "Use a different phone number"}
+            {collided === "email" ? "Use a different email" : "Use a different shop number"}
           </button>
         </div>
       </div>

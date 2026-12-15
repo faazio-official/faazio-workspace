@@ -434,3 +434,28 @@ Proved by the code:
 
 Not provable statically, hence §3: which of those two states this specific merchant is in, whether the
 "newer store" was ever written, and which `seller_id` their login actually points at.
+
+---
+
+## 5. Update — migration 0233 (many accounts per owner phone)
+
+This trace was written when one owner phone mapped to one seller account (`0197`/`0232`). Since
+`0233` the rule is **one shop phone = one account; an owner phone may own many accounts**:
+
+- `sellers_phone_active_uniq` is dropped and replaced by the plain index `sellers_phone_digits_idx`;
+  `stores_phone_active_uniq` (one shop phone across all shops) is kept and is what now identifies an
+  account. The §4 point 2 ("409s for any existing live application") applies only to the **shop
+  phone** and the **contact email** — a second application under the same owner number with a fresh
+  shop phone and a fresh contact email creates a second account, with its own portal login (minted
+  from its own contact email on approval) and its own payouts.
+- The duplicate guard is `Repo.FindActiveConflict` (`matchedField` = `shop_phone` / `email` /
+  `both`); `FindConflictByPhone`, `sellers_phone_active_uniq` and the 0192 add-shop branch
+  (`Repo.AddVendor`, `ErrShopCategoryExists`) are gone. `POST /sellers` always runs a full account
+  application (bank + passbook required), bound to the caller's `user_id` when signed in.
+- The resubmit matchers (`matchOpenInquiry` / `matchRejectedApplication`) match the contact email
+  first and fall back to the owner phone only for a legacy row with no email on file.
+- The Super Admin Sellers board reads `GET /sellers?q=&cursor=&limit=` — server-side search over
+  owner name, shop name, contact email, owner phone, shop phone, district and state, keyset-paged on
+  `(created_at, seller_id)` with `X-Total-Count` / `X-Next-Cursor` headers — and shows **Owner
+  phone** and **Shop phone** as separate columns with a "Same owner · N accounts" badge.
+

@@ -101,12 +101,12 @@ describe("submitSellerApplication error envelope", () => {
 
   it("reads the nested duplicate envelope and its card fields", async () => {
     failWith(409, {
-      error: { code: "application_already_exists", message: "A seller application with this phone number already exists." },
+      error: { code: "application_already_exists", message: "A seller application for this shop phone number already exists." },
       code: "application_already_exists",
       status: "PENDING_REVIEW",
       businessName: "Owner Mart",
       maskedPhone: "+91 98****3210",
-      matchedField: "phone",
+      matchedField: "shop_phone",
     });
     const err = await rejection();
     expect(err.code).toBe("application_already_exists");
@@ -114,7 +114,7 @@ describe("submitSellerApplication error envelope", () => {
       status: "PENDING_REVIEW",
       businessName: "Owner Mart",
       maskedPhone: "+91 98****3210",
-      matchedField: "phone",
+      matchedField: "shop_phone",
     });
   });
 

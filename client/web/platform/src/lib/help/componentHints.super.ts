@@ -615,10 +615,10 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
   // ── Sellers ────────────────────────────────────────────────────────────────
   ...pageHints("/admin/super/sellers", {
     "seller-search": {
-      what: "Filters sellers by business name, contact phone, email, district or state.",
-      workflow: "Global seller oversight — find a seller from a support call or an email.",
-      changes: "Filters the table; nothing is changed.",
-      example: "Type a phone number or an email address to pull up that seller.",
+      what: "Searches sellers on the server by owner phone, shop phone, business name, contact email, district or state, in batches.",
+      workflow: "Global seller oversight — find a seller from a support call, a shop number or an email.",
+      changes: "Reads a fresh first batch from the gateway; nothing is changed.",
+      example: "Type an owner number or a shop number to pull up that seller and any account sharing the owner number.",
       app: ["portal"],
     },
     "status-filter": {

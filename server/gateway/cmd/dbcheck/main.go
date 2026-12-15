@@ -63,8 +63,10 @@ func main() {
 		{"0199 vendor_reviews_vendor_created_idx", `select (count(*)=1)::text from pg_indexes where schemaname='reviews' and indexname='vendor_reviews_vendor_created_idx'`, "true"},
 		{"0196 products_variant_group_label_uidx", `select (count(*)=1)::text from pg_indexes where indexname='products_variant_group_label_uidx'`, "true"},
 		{"0196 live rows carry variant_group_id", `select (count(*)=0)::text from catalog.products where variant_group_id is null and deleted_at is null`, "true"},
-		{"0197 sellers_phone_active_uniq", `select (count(*)=1)::text from pg_indexes where indexname='sellers_phone_active_uniq'`, "true"},
-		{"0197 one active seller per phone", `select (count(*)=0)::text from (select right(phone,10) from sellers.sellers where phone is not null and length(phone)>=10 and status not in ('REJECTED','PENDING_DELETION') group by 1 having count(*)>1) d`, "true"},
+		// 0233: an owner phone may own many seller accounts (one account per shop phone), so the
+		// one-active-application-per-owner-phone index is gone and a plain search index replaced it.
+		{"0233 sellers_phone_active_uniq dropped", `select (count(*)=0)::text from pg_indexes where indexname='sellers_phone_active_uniq'`, "true"},
+		{"0233 sellers_phone_digits_idx", `select (count(*)=1 and bool_and(not i.indisunique))::text from pg_index i where i.indexrelid = to_regclass('sellers.sellers_phone_digits_idx')`, "true"},
 		{"0198 kyc_doc_type DRUG_LICENSE", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='kyc_doc_type' and e.enumlabel='DRUG_LICENSE'`, "true"},
 		{"0198 stores drug licence cert cols", `select (count(*)=2)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name in ('drug_license_cert_key','drug_license_cert_asset_id')`, "true"},
 		{"0201 stores_live_requires_active_approval", `select (count(*)=1)::text from pg_constraint where conname='stores_live_requires_active_approval' and conrelid='directory.stores'::regclass`, "true"},

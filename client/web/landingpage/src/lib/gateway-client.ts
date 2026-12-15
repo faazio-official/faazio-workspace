@@ -18,12 +18,12 @@ export type GatewayErrorBody = Omit<Partial<GatewayErrorEnvelope>, "error"> & {
   status?: string;
   businessName?: string;
   maskedPhone?: string;
-  /** The input a duplicate application collided on: "phone", "email" or "both". */
-  matchedField?: "phone" | "email" | "both";
+  /** The input a duplicate application collided on: "shop_phone", "email" or "both". */
+  matchedField?: "shop_phone" | "email" | "both" | "phone";
 };
 
 /** Which submitted field the gateway says is already taken, or "" when it did not say. */
-export type MatchedField = "phone" | "email" | "both" | "";
+export type MatchedField = "shop_phone" | "email" | "both" | "phone" | "";
 
 /** The application a merchant already holds, returned by a 409 application_already_exists. */
 export interface ExistingApplication {
@@ -48,21 +48,21 @@ export class GatewayError extends Error {
   }
 }
 
-/** Keep only the three field names the gateway may answer with; anything else means "not said". */
+/** Keep only the field names the gateway may answer with; anything else means "not said". */
 function readMatchedField(value: string | undefined): MatchedField {
-  return value === "phone" || value === "email" || value === "both" ? value : "";
+  return value === "shop_phone" || value === "email" || value === "both" || value === "phone" ? value : "";
 }
 
 /**
  * The 409 codes that mean "this merchant already has an application", with the input each one names
  * when the body does not carry `matchedField`. `application_already_exists` is what the public route
  * answers; `email_taken` / `phone_taken` are the app's codes, which a build of the landing page can
- * still meet from an older gateway.
+ * still meet from an older gateway — `phone_taken` is the shop number (0233).
  */
 const conflictCodes: Record<string, MatchedField> = {
   application_already_exists: "",
   email_taken: "email",
-  phone_taken: "phone",
+  phone_taken: "shop_phone",
 };
 
 async function readError(res: Response): Promise<GatewayError> {

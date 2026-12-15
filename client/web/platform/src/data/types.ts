@@ -140,6 +140,9 @@ export interface SellerRecord {
   vendorSubCategoryName?: string | undefined;
   /** The account's (single) shop id + customer-visibility flags (0169), for the superadmin toggle. */
   storeId?: string | undefined;
+  /** The first shop's own phone number (directory.stores.phone, 0233). The owner phone is
+   *  `contactPhone`: one owner number may own many accounts, each with its own shop phone. */
+  shopPhone?: string | undefined;
   /**
    * The account's first shop's own verdict and listing switch (0201/0213). An account can be ACTIVE
    * while the shop it registered still waits as PENDING_REVIEW, and the Super Admin list has to say

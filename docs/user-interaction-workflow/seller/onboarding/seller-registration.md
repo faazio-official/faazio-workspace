@@ -26,14 +26,14 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
     until the required choices are made. Changing the app or root category clears the sub-category pick;
     a restored draft keeps its saved choices.
    That pair is the shop's **Mart binding** (`0192`): one active root category and one of its leaves,
-   enforced by a database trigger and re-checked on every seller product write. An account keeps
-   **one shop per category**: an `ACTIVE` or `PENDING_REVIEW` seller who submits again gets a new
-   shop parked at `PENDING_REVIEW` (not a second account), the form skips owner, KYC and bank
-   because they are already on file, and the under-review / approved card shows the shops in two
-   labeled sections — **Active shops** (Live, with **Request change** per shop) and **Under review**
-   (`category › sub-category`) — above the **Register another shop** button. A new
-   shop never un-publishes the live ones; Super Admin approves it from the seller ledger
-   (`PATCH /sellers/{id}/stores/{storeId}`).
+   enforced by a database trigger and re-checked on every seller product write. Since **`0233` one
+   shop phone maps to one account, while an owner number may own many accounts**: the same owner
+   number may be reused for another shop, but the **shop number** must be one no other shop uses and
+   the **contact email** must be new (it becomes that account's portal login). Each accepted
+   submission is therefore a full application — its own KYC, bank and passbook — and the
+   under-review / approved card still lists the shops the account already holds in two labeled
+   sections — **Active shops** (Live, with **Request change** per shop) and **Under review**
+   (`category › sub-category`) — above the **Register another shop** button.
    The pinned shop location is stored as the **full reverse-geocoded address** the pin resolves to,
    which is what the merchant's application, the under-review card and the admin review page show —
    no map lookup is repeated on the admin side.
@@ -140,13 +140,15 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
     **Phone**, **Submitted** date, then **Application ID**, **Contract** and **Compliance**.
     The licence row reads the vendor's `fssaiNumber`/`fssaiCertKey` or, for Pharma,
     `drugLicenseNumber`/`drugLicenseCertKey` from `GET /sellers/me`.
-    The card opens with the **Seller workspace** eyebrow. **Register another shop** opens the same
-    form on the same account (the `addingShop` branch always wins over the status card, so an
-    under-review or approved seller can reach the form) with a cancel bar back to this card. Each
-    account's shops render in two labeled sections — **Active shops** (each row: name, category ›
-    sub-category, **Live**) and **Under review** (name, category, **Under review**). Submitting the
-    second form returns here with the new shop under **Under review** while
-    the live ones stay in **Active shops**.
+    The card opens with the **Seller workspace** eyebrow. **Register another shop** reopens the full
+    form as a **new application** for the same owner number (the `addingShop` branch always wins
+    over the status card, so an under-review or approved seller can reach the form) with a cancel
+    bar back to this card: the owner details are carried over, the contact email is cleared (the
+    first account's email is taken), the shop number starts empty with **Same as owner number**
+    unticked (one shop phone, one account), and step 2 asks for the bank and passbook again because
+    the new account has its own payouts. Each account's shops render in two labeled sections —
+    **Active shops** (each row: name, category › sub-category, **Live**) and **Under review** (name,
+    category, **Under review**).
 12. **Rejected card** shows the moderator's `rejectionReason` and, when `complianceStatus` is
     `FAILED`, the compliance note. Below it, **What to fix** names each submitted field that is
     actually blank — licence number, licence document, shop address, shop photo, owner PAN — with the
@@ -200,21 +202,24 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
     `POST /sellers/{id}/edit`. Since `0197` the handler answers `application_already_exists` first, so
     this is the database-level backstop (a race between two submits) — and the `23505` is classified
     by its constraint name, so it is only this code when the email is what collided.
-  - `409 phone_taken` — the same backstop on the owner phone (`sellers_phone_active_uniq`): the
-    trailing ten digits already belong to another application that the guard did not read (a
-    concurrent submit, or an `INQUIRY` row it does not match). It used to answer `email_taken`, so
-    the merchant was told to change a field that was still free.
+  - `409 phone_taken` — the shop phone is already used by another account's shop
+    (`stores_phone_active_uniq`, 0232) or equals another live account's owner number: the trailing
+    ten digits already belong to an application the guard did not read (a concurrent submit) — and
+    the `23505` is classified by its constraint name, so it is only this code when the shop phone is
+    what collided. (0233 dropped the old `sellers_phone_active_uniq`; an owner phone alone is never
+    a conflict any more.)
   - `409 shop_photo_unavailable` — an attached shop photo is no longer a claimable `PUBLIC` `image/avif`
     asset (swept, or owned by someone else). The landing page drops the photo references and asks for
     a re-upload; the app empties the shop's photo picks on that code and shows the gateway's message,
     so the retry re-captures the photo instead of resending the same files.
-  - `409 application_already_exists` — the same merchant already holds a `PENDING_REVIEW`, `ACTIVE` or
-    `SUSPENDED` application, matched on the normalised owner phone (trailing 10 digits) or the contact
-    email (`0197`). The body carries `{ status, businessName, maskedPhone, matchedField }` and no row is
-    written; `matchedField` (`phone` / `email` / `both`) says which input collided, and
+  - `409 application_already_exists` — the submitted **shop phone** already belongs to a
+    `PENDING_REVIEW`, `ACTIVE` or `SUSPENDED` account (a non-rejected shop of it, or its owner
+    number), or the **contact email** is already on such an account (0233; the owner phone may be
+    reused). The body carries `{ status, businessName, maskedPhone, matchedField }` and no row is
+    written; `matchedField` (`shop_phone` / `email` / `both`) says which input collided, and
     `error.message` names it too. The screen replaces the form with the "Application already submitted"
     card that names the shop and the number to sign in with — and, when the collision is the email, the
-    email address — plus a **Use a different email** / **Use a different phone number** button that
+    email address — plus a **Use a different email** / **Use a different shop number** button that
     returns to Step 1 with that field cleared and focused. A `REJECTED` row is promoted back to
     `PENDING_REVIEW` instead.
   - `409 compliance_failed` — an admin tried to activate an application whose format/checksum
@@ -238,9 +243,9 @@ no OTP); it is a full KYC application, not an enquiry row (see [`seller-web-inta
 - Compliance `PENDING` does not block activation; only `FAILED` does. The district admin's manual KYC
   review is still the verification authority until a provider is linked.
 - A rejected application resubmits in place: `POST /sellers` matches the caller's own `REJECTED` row
-  (`Repo.matchRejectedApplication`: `user_id`, then the owner phone by its trailing 10 digits — the same
-  identity the 409 guard and `0197` use, so a row written before `0197` in the operator's own format is
-  still this merchant — then contact email), rewrites it with the
+  (`Repo.matchRejectedApplication`: `user_id`, then contact email, and — for a legacy row with no
+  email on file — the owner phone by its trailing 10 digits; 0233 made the email the primary match
+  because one owner phone may own many accounts), rewrites it with the
   corrected fields, sets `PENDING_REVIEW`, clears `rejection_reason`, keeps `rejection_history`, and
   replaces the old pending shops / `sellers.kyc_documents` rows (the shop gallery is inherited when
   the resubmission sends none; a shop that already went live keeps its row). `POST /sellers/{id}/edit`

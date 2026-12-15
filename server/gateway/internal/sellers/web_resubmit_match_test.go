@@ -9,14 +9,16 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
-// TestWebResubmitMatchesLegacyPhoneFormat is the phone identity of 0197 applied to the two matchers
-// that run inside the write transaction. A row written before that migration stores the bare 10 digits
-// an operator typed; today's form submits the same number as "+91 …". They are one merchant, so a
-// resubmission promotes that row back to PENDING_REVIEW instead of inserting a second sellers.sellers
-// row the login can never reach — and instead of colliding with sellers_phone_active_uniq.
-func TestWebResubmitMatchesLegacyPhoneFormat(t *testing.T) {
+// TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows pins the 0233 matcher rules applied
+// to the two matchers that run inside the write transaction (matchOpenInquiry / matchRejectedApplication).
+// A row the merchant already holds is resubmitted in place when its CONTACT EMAIL matches — the
+// portal-login identity — while the owner phone is only a fallback for a legacy row that carries no
+// email at all (the pre-0197 shape, where the phone may still be stored as the bare digits typed).
+// Since one owner phone may own many accounts, a phone that matches a row WITH another email never
+// folds a new application into that row: the submission becomes its own account.
+func TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows(t *testing.T) {
 	for _, status := range []string{"REJECTED", "INQUIRY"} {
-		t.Run(status, func(t *testing.T) {
+		t.Run(status+"/phone fallback on a legacy row with no email", func(t *testing.T) {
 			pool := testenv.Pool(t)
 			h := handlerRouter(t, pool)
 			ctx := context.Background()
@@ -24,9 +26,13 @@ func TestWebResubmitMatchesLegacyPhoneFormat(t *testing.T) {
 			email := "legacy-phone-" + status + "@example.com"
 			resubmitEmail := "legacy-phone-" + status + "-new@example.com"
 			cleanupMerchants(t, email, resubmitEmail)
+			t.Cleanup(func() {
+				_, _ = pool.Exec(ctx, `delete from directory.stores where
+					right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`, phoneKey)
+			})
 
 			// The row the merchant already holds, in the one shape 0197 rewrote on existing data: the
-			// phone as it was typed (no +91), in a status the duplicate guard does not block.
+			// phone as it was typed (no +91), no contact email, in a status the guard does not block.
 			held, err := New(pool).Create(ctx, "", Seller{
 				OwnerName: "Legacy Owner", GSTIN: "33ABCDE1234F1Z5", PAN: "ABCDE1234F",
 				BusinessAddress: "12 Market Road", ContactPhone: "+91" + phoneKey,
@@ -36,12 +42,12 @@ func TestWebResubmitMatchesLegacyPhoneFormat(t *testing.T) {
 				t.Fatalf("seed application: %v", err)
 			}
 			if _, err := pool.Exec(ctx, `
-				update sellers.sellers set phone = $2, status = $3::seller_status where seller_id = $1`,
-				held.SellerID, phoneKey, status); err != nil {
+				update sellers.sellers set phone = $2, contact_email = '', status = $3::seller_status
+				 where seller_id = $1`, held.SellerID, phoneKey, status); err != nil {
 				t.Fatalf("seed %s application: %v", status, err)
 			}
 
-			// The merchant resubmits from the landing page: same owner number, corrected address.
+			// The merchant resubmits from the landing page: same owner number, a fresh email.
 			sent := do(t, h, http.MethodPost, "/public/sellers",
 				publicBodyFor("+91 98765 00200", resubmitEmail, "Legacy Store"), nil)
 			if sent.Code != http.StatusCreated {
@@ -71,4 +77,50 @@ func TestWebResubmitMatchesLegacyPhoneFormat(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("REJECTED row with another email becomes a second account", func(t *testing.T) {
+		pool := testenv.Pool(t)
+		h := handlerRouter(t, pool)
+		ctx := context.Background()
+		const (
+			ownerKey = "9876500210"
+			shopKey  = "9876500211"
+			email    = "legacy-other-email@example.com"
+			newEmail = "legacy-other-email-new@example.com"
+		)
+		cleanupMerchants(t, email, newEmail)
+		t.Cleanup(func() {
+			_, _ = pool.Exec(ctx, `delete from directory.stores where
+				right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`, shopKey)
+		})
+
+		held, err := New(pool).Create(ctx, "", Seller{
+			OwnerName: "Legacy Owner", GSTIN: "33ABCDE1234F1Z5", PAN: "ABCDE1234F",
+			BusinessAddress: "12 Market Road", ContactPhone: "+91" + ownerKey,
+			ContactEmail: email, StateCode: "PY", DistrictCode: "PY1", Source: "web",
+		})
+		if err != nil {
+			t.Fatalf("seed application: %v", err)
+		}
+		if _, err := pool.Exec(ctx,
+			`update sellers.sellers set status = 'REJECTED'::seller_status where seller_id = $1`,
+			held.SellerID); err != nil {
+			t.Fatalf("reject: %v", err)
+		}
+
+		// Same owner number, its own shop phone and its own login email: a second account (0233),
+		// not a rewrite of the earlier attempt's row.
+		sent := do(t, h, http.MethodPost, "/public/sellers",
+			publicBodyForShop("+91 98765 00210", shopKey, newEmail, "Second Store"), nil)
+		if sent.Code != http.StatusCreated {
+			t.Fatalf("second account status = %d body=%s", sent.Code, sent.Body.String())
+		}
+		var created Seller
+		if err := json.Unmarshal(sent.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		if created.SellerID == held.SellerID {
+			t.Fatalf("submit rewrote the rejected row %q, want a second account", held.SellerID)
+		}
+	})
 }
