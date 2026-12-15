@@ -36,7 +36,9 @@ Security; owner-only tabs are hidden and enforced server-side. See `accept-invit
    ledger reads the same value. Team viewers (`isViewer`) cannot change it. See
    [seller-insights.md](./seller-insights.md).
 4. **Notifications** — `useNotificationPreferences()` reads the local preference map; each `Toggle`
-   writes through `updateNotificationPreferences({ [kind]: v })`.
+   writes through `updateNotificationPreferences({ [kind]: v })`. The toggles are **Low stock
+   alerts**, **SLA breach warnings** and **Festival campaign news**; the old **New order alerts**
+   toggle is gone from Settings (the server preference and its producer are unchanged).
 5. **Appearance** — `ThemeSegmentedControl` persists the browser theme via
    `src/lib/theme.ts` + `localStorage["faazio.theme"]` (unchanged; DB-independent).
 6. **Sub-users (owner only)** — `useSubUsers(sellerId)` lists the staff roster hydrated from
@@ -141,10 +143,12 @@ Security; owner-only tabs are hidden and enforced server-side. See `accept-invit
 ## Update 0212 — Bank & shop tab files change requests
 
 The **Bank** tab is now **Bank & shop** and holds, in order: the seller's own change requests, the
-**currently applied** bank account, the **cash on delivery** switch, the **shop details** card and the
-payout cycle.
+**currently applied** bank account, the **shop details** card and the payout cycle. The **Cash on
+delivery** card (with its "Accept cash on delivery" switch) was removed from Settings; an already
+filed `COD_SETTINGS` request still renders in the change-request list and the admin approval flow
+is unchanged.
 
-Bank, COD and shop-detail edits are **requests**, not writes: each submit answers
+Bank and shop-detail edits are **requests**, not writes: each submit answers
 *"Change request submitted for Super Admin approval."* and the live value is unchanged until a Super
 Admin approves it on `/admin/super/seller-change-requests`. One `PENDING` request per field group is
 allowed (`409 request_pending` on a second). End-to-end flow:
@@ -153,10 +157,16 @@ allowed (`409 request_pending` on a second). End-to-end flow:
 ## Signed-in devices
 
 The profile tab renders a **Signed-in devices** card (`DevicesCard` in the settings page). It reads
-`GET /sellers/{id}/devices` (the owner's own id; `CanActForSeller` authorises it) and prints the active
-session count plus one row per session: the coarse device label from the sign-in User-Agent
+`GET /sellers/{id}/devices` (the owner's own id; `CanActForSeller` authorises it) and prints the
+active session count plus one row per session: the coarse device label from the sign-in User-Agent
 (`Chrome · Windows`), the last-seen time and a **Sign out** button that calls
-`DELETE /sellers/{id}/devices/{sessionId}` and re-reads the list. The same routes exist under
-`/admin/sellers/{id}/devices` for a Super Admin. Sessions expire on their own (`expiresAt`) and are all
-revoked at once when the account's password changes or is reset.
+`DELETE /sellers/{id}/devices/{sessionId}` and re-reads the list. The gateway's `DeviceLabel` also
+names iOS in-app browsers (`CriOS` → Chrome, `FxiOS` → Firefox, `EdgiOS` → Edge) and Android WebView
+(`WebView · Android`), and any recognisable browser falls back to at least the OS name. A session with
+a blank label reads **Device not recorded**. The raw User-Agent is never stored (only a one-way hash),
+so a session labelled before the broader parser cannot be relabelled retroactively — each token
+refresh writes the fresh label, so a device picks up its proper name on its next portal refresh (a
+page visit). The same routes exist under `/admin/sellers/{id}/devices` for a Super Admin. Sessions
+expire on their own (`expiresAt`) and are all revoked at once when the account's password changes or
+is reset.
 

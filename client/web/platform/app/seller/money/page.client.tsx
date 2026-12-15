@@ -83,7 +83,8 @@ function SellerMoney() {
   const commission = ledger.reduce((t, l) => t + l.commissionPaisa, 0);
   const tcs = ledger.reduce((t, l) => t + l.tcsPaisa, 0);
   const tds = ledger.reduce((t, l) => t + l.tdsPaisa, 0);
-  const net = ledger.reduce((t, l) => t + l.netPayoutPaisa, 0);
+  // What the items earned once the platform's cut is taken off the order value.
+  const afterCommission = gross - commission;
 
   const cycles = Array.from(new Set(ledger.map((l) => l.cycle))).sort().reverse();
   const active = cycle ?? cycles[0] ?? null;
@@ -111,17 +112,9 @@ function SellerMoney() {
           <p className="text-[11px] text-muted-foreground">
             All-time settlement · {cycles.length} cycles
           </p>
-          <p className="mt-1 text-2xl font-bold">{formatINR(net)}</p>
-          <p className="text-[11px] text-muted-foreground">Net payout after commission &amp; taxes</p>
+          <p className="mt-1 text-2xl font-bold">{formatINR(afterCommission)}</p>
+          <p className="text-[11px] text-muted-foreground">Total item sales after commission</p>
           <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
-            <div>
-              <p className="text-muted-foreground">Total item sales</p>
-              <b>{formatINR(gross)}</b>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Platform commission</p>
-              <b className="text-brand">−{formatINR(commission)}</b>
-            </div>
             <div>
               <p className="text-muted-foreground">TCS {config.tcsPercent}%</p>
               <b className="text-brand">−{formatINR(tcs)}</b>
@@ -386,11 +379,9 @@ function SellerMoney() {
         {detail && (
           <div className="pb-4">
             {[
-              { label: "Order value", value: formatINR(detail.orderValuePaisa) },
               {
-                label: "Platform commission",
-                value: `−${formatINR(detail.commissionPaisa)}`,
-                negative: true,
+                label: "Item sales after commission",
+                value: formatINR(detail.orderValuePaisa - detail.commissionPaisa),
               },
               { label: "TCS", value: `−${formatINR(detail.tcsPaisa)}`, negative: true },
               { label: "TDS", value: `−${formatINR(detail.tdsPaisa)}`, negative: true },

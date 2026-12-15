@@ -37,6 +37,26 @@ func TestDeviceLabel(t *testing.T) {
 			want: "Faazio app · iOS",
 		},
 		{
+			name: "chrome in-app browser on iphone",
+			ua:   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.54 Mobile/15E148 Safari/604.1",
+			want: "Chrome · iOS",
+		},
+		{
+			name: "firefox on iphone",
+			ua:   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/126.0 Mobile/15E148 Safari/605.1.15",
+			want: "Firefox · iOS",
+		},
+		{
+			name: "edge on iphone",
+			ua:   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/126.0.2592.56 Mobile/15E148 Safari/605.1.15",
+			want: "Edge · iOS",
+		},
+		{
+			name: "android webview",
+			ua:   "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36",
+			want: "WebView · Android",
+		},
+		{
 			name: "blank stays blank so the console can label it",
 			ua:   "",
 			want: "",

@@ -55,7 +55,7 @@ func (h *Handler) sellerDevices(w http.ResponseWriter, r *http.Request) {
 	for _, d := range devices {
 		label := d.DeviceLabel
 		if label == "" {
-			label = "Unknown device"
+			label = "Device not recorded"
 		}
 		out.Devices = append(out.Devices, sellerDeviceDTO{
 			SessionID:  d.SessionID,
@@ -150,15 +150,18 @@ func DeviceLabel(ua string) string {
 		}
 	} else {
 		switch {
-		case strings.Contains(ua, "Edg/"):
+		case strings.Contains(ua, "Edg/") || strings.Contains(ua, "EdgiOS/"):
 			client = "Edge"
 		case strings.Contains(ua, "OPR/") || strings.Contains(ua, "Opera"):
 			client = "Opera"
 		case strings.Contains(ua, "SamsungBrowser"):
 			client = "Samsung Internet"
-		case strings.Contains(ua, "Firefox/"):
+		case strings.Contains(ua, "Firefox/") || strings.Contains(ua, "FxiOS/"):
 			client = "Firefox"
-		case strings.Contains(ua, "Chrome/") || strings.Contains(ua, "Chromium"):
+		case strings.Contains(lower, "; wv"):
+			// An Android WebView (in-app browser) carries the "; wv" token beside Chrome's UA.
+			client = "WebView"
+		case strings.Contains(ua, "Chrome/") || strings.Contains(ua, "Chromium") || strings.Contains(ua, "CriOS/"):
 			client = "Chrome"
 		case strings.Contains(ua, "Safari/"):
 			client = "Safari"

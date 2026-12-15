@@ -57,7 +57,6 @@ import type {
 type Tab = "profile" | "bank" | "notifications" | "appearance" | "users" | "security";
 
 const NOTIFICATIONS: { kind: NotificationKind; label: string; sub: string }[] = [
-  { kind: "newOrder", label: "New order alerts", sub: "A new order lands in your queue" },
   { kind: "lowStock", label: "Low stock alerts", sub: "An item is running out" },
   { kind: "slaBreach", label: "SLA breach warnings", sub: "A pickup or delivery is at risk" },
   { kind: "campaigns", label: "Festival campaign news", sub: "Promotions you can join" },
@@ -319,7 +318,6 @@ function SellerSettings() {
   const [inviteBusy, setInviteBusy] = useState(false);
 
   const storeId = activeStore?.storeId ?? "";
-  const canRequest = Boolean(storeId) && Boolean(sellerId) && !isViewer;
 
   // Security — email edit runs in a sheet (re-auth popup); password edit is an inline form.
   const [emailOpen, setEmailOpen] = useState(false);
@@ -451,26 +449,6 @@ function SellerSettings() {
       });
     } finally {
       setBankBusy(false);
-    }
-  };
-
-  /** The COD switch is a request too: the shop keeps taking cash until an admin approves. */
-  const requestCod = async (acceptsCod: boolean) => {
-    if (!canRequest) return;
-    setChangeBusy(true);
-    try {
-      await submitSellerDetailChangeRequest(sellerId, {
-        requestType: "COD_SETTINGS",
-        storeId,
-        acceptsCod,
-      });
-      filed();
-    } catch (err) {
-      toast.error("Could not file the change request", {
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setChangeBusy(false);
     }
   };
 
@@ -859,28 +837,6 @@ function SellerSettings() {
                   </PrimaryButton>
                 </>
               )}
-            </Card>
-
-            <Card>
-              <p className="mb-2 text-sm font-bold">Cash on delivery</p>
-              <p className="mb-2 text-[10px] text-muted-foreground">
-                Let customers pay the rider in cash at the door. The switch sends a request; the shop
-                keeps its current setting until a Faazio admin approves it.
-              </p>
-              <div className="flex items-center justify-between gap-3 py-1">
-                <span className="text-sm">Accept cash on delivery</span>
-                <Toggle
-                  label="Accept cash on delivery"
-                  checked={activeStore?.acceptsCod !== false}
-                  disabled={!canRequest || changeBusy}
-                  onChange={(v) => void requestCod(v)}
-                />
-              </div>
-              {!storeId ? (
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  Pick a shop in the header to change its cash-on-delivery setting.
-                </p>
-              ) : null}
             </Card>
 
             <Card>

@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.175 |
-| Date | 9 December 2026 |
+| Version | 1.195 |
+| Date | 15 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
 | Verified against | Source code — navigation graphs, screen components, sidebar nav and landing-page forms — not only older docs |
@@ -1189,7 +1189,7 @@ flowchart TD
 | Operations | **Payments** | Payouts / settlements |
 | Growth | **Ads** | 3-step prepaid CPC wizard (placements → products → budget) + campaign board; views free, pay per click (banners are not sold to sellers) |
 | Account | **Reviews** | Customer reviews / replies |
-| Account | **Settings** | Profile, bank (incl. weekly/monthly **payout cycle**), notifications, sub-users, security |
+| Account | **Settings** | Profile (incl. signed-in devices), bank & shop (incl. weekly/monthly **payout cycle**), notifications (low stock, SLA breach, campaigns), sub-users, security |
 | Account | **Support** | Help centre |
 
 ### Additional seller routes (reached from the pages above)
@@ -1629,7 +1629,7 @@ flowchart LR
 | Payments | View payouts |
 | Ads | 3-step CPC wizard (placements → products → budget/top-up) + **Launch**; campaign board Views (free) / Clicks / CTR / Revenue; Pause / Resume / End |
 | Reviews | Reply to review |
-| Settings | Profile, bank, notifications, sub-users, security |
+| Settings | Profile (incl. signed-in devices), bank & shop (incl. payout cycle), notifications (low stock, SLA breach, campaigns), sub-users, security |
 | Support | Help centre |
 
 > Analytics, Inventory, Promotions and Stores have no sidebar or hamburger entry;
@@ -1723,6 +1723,7 @@ Use this map if a flow changes and the diagram needs to be updated.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.195 | 15 Dec 2026 | **Seller settings drops Cash on delivery and New order alerts, the Money card hides commission, and signed-in devices get real names.** On `/seller/settings` the **Cash on delivery** card (and its **Accept cash on delivery** switch) is gone from the Bank & shop tab, and the **New order alerts** toggle is gone from Notifications (low stock, SLA breach and campaign toggles stay; the server preference and producer are unchanged, and already filed `COD_SETTINGS` requests still render and can still be approved by a Super Admin). On `/seller/money` the all-time card's big number is now **Total item sales after commission** (`gross − commission`: a ₹200 item shows ₹190 at 5%), with **TCS 1%** and **TDS 0.1%** tiles below it — the **Platform commission** tile and **Net payout after commission & taxes** caption are removed — and the cycle detail sheet swaps **Order value** / **Platform commission** for a single **Item sales after commission** row (per-cycle **Net payout** cards and the payout schedule keep their real payout figures). The portal's `DeviceLabel` now names iOS in-app browsers (Chrome `CriOS`, Firefox `FxiOS`, Edge `EdgiOS`) and Android WebView, falls back to at least the OS name for any recognised browser, and a blank label reads **Device not recorded**; because the raw User-Agent is never stored, older sessions pick up their proper name on their next token refresh (a page visit). No route was added or removed. |
 | 1.194 | 15 Dec 2026 | **The Mart nearby rail is titled "Nearby Shops" in every app language, with no radius number in the headline.** `FaMartScreen` drops the `(25 km)` suffix from the rail title (the 25 km filter itself is unchanged) and the key is translated in all five languages: Tamil அருகிலுள்ள கடைகள், Kannada ಹತ್ತಿರದ ಅಂಗಡಿಗಳು, Hindi आसपास की दुकानें, Malayalam സമീപത്തുള്ള കടകൾ — the three Indic dictionaries (`lib/i18n.indic.ts`) now carry the key instead of falling back to English. No route, control or data change. |
 | 1.193 | 15 Dec 2026 | **Mart home ends with a permanent Nearby Shops (25 km) rail.** `FaMartScreen` renders a `LocalVendorRail` titled **Nearby Shops (25 km)** as its feed `FlatList` footer, so it sits below every published SDUI section (and under the empty-document and failed-feed states) and the Studio cannot remove it. A new `useNearbyMartStores` hook reads `GET /stores/nearby?app=MART&radius=25&limit=10` for the shopper's live origin, and `nearbyMartRows` recomputes each shop's straight-line distance device-side, drops rows past 25 km and sorts nearest-first, so the distance badge moves as the shopper walks without refetching; `formatDistanceKm` gains an optional `maxKm` so 20–25 km labels survive (the default 20 km cap on every other surface is unchanged). The rail hides itself with no location fix, a failed read, or no Mart shop in range — no fixture rows — and every row is a real store id whose tap opens the real vendor profile. Tamil copy added (`அருகிலுள்ள கடைகள் (25 கிமீ)`). No server, DB, gateway or SDUI-document change. |
 | 1.192 | 15 Dec 2026 | **Every shop's licence is editable and uploadable, and Adjust category shows the sub-categories again.** Two fixes on the Super Admin seller page (`/admin/super/sellers/[id]`). (1) **Licence:** the shop licence row was editable for a FOOD FSSAI alone, so a Mart shop's registration certificate and a Pharma drug licence could only be previewed or requested from the seller. `PATCH /sellers/{id}/stores/{storeId}` now also takes `drugLicenseNumber`/`drugLicenseFileKey`/`drugLicenseAssetId` beside the `fssai*` trio (`StoreApplicationUpdate` writes `drug_license_*`), the 14-digit rule applies to a FOOD shop only — a Mart certificate keeps its number in the `fssai_*` pair (`0068`) and carries the state's own shape — and a write that supplies no number keeps the stored one, so a certificate-only correction replaces an unreadable file without retyping a number nothing is wrong with. The row gains **Edit licence** (number + **Upload certificate** + **Save licence**) for every brand and a direct **Upload certificate** that applies at once beside the existing **Preview**, **Verify** and **Request re-upload**. (2) **Adjust category:** the dialog fed its sub-category picker from `GET /categories?app=&top_level=true`, which returns root rows alone, so `subs` was filtered out of a roots-only list and the dialog claimed the category had no sub-categories; it now reads the full active tree (`GET /categories?app=`) and lists that root's children. No route was added or removed. |

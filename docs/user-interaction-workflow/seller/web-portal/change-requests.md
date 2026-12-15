@@ -19,15 +19,15 @@ filed, so the reviewer always sees a real before/after.
    - the seller's own change requests (newest first) — `PENDING` reads "Waiting for review",
      `REJECTED` carries the reviewer's reason, `APPROVED` is done;
    - **Currently applied bank account** — beneficiary, masked account, IFSC, bank, UPI;
-   - **Cash on delivery** — the live switch (`directory.stores.accepts_cod`);
    - **Shop details** — name, address, phone, hours, owner and contact email.
+   The **Cash on delivery** switch was removed from Settings (the seller can no longer flip
+   `directory.stores.accepts_cod` here); a `COD_SETTINGS` request already filed still renders in
+   the request list above and the Super Admin approval flow below is unchanged.
 2. **Bank** → `Request a change` → fill beneficiary/account/IFSC (bank name and UPI optional) →
    `Send request`. The full account number is masked on the device; only the tail is sent.
-3. **Cash on delivery** → flip the switch. The toggle is a request, not a write: the shop keeps its
-   current setting until it is approved.
-4. **Shop details** → `Request a change` → edit any of the fields → `Send request`. Only the fields
+3. **Shop details** → `Request a change` → edit any of the fields → `Send request`. Only the fields
    that changed travel, so an untouched field is never cleared on approval.
-5. Every submit answers with the exact toast **"Change request submitted for Super Admin approval."**
+4. Every submit answers with the exact toast **"Change request submitted for Super Admin approval."**
    and the new row appears at the top of the request list.
 
 At most one `PENDING` request per field group is allowed (per field, per account). A second attempt
