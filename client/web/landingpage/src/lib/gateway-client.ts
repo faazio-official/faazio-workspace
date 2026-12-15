@@ -1,20 +1,26 @@
 import { gatewayUrl } from "./config";
+import type {
+  GatewayErrorEnvelope,
+  MediaUploadResponse,
+  SellerApplicationInput as ContractSellerApplicationInput,
+} from "@contracts/gateway-contracts";
 
-export interface GatewayErrorBody {
-  code?: string;
-  /** Added to the duplicate-application 409 so a client that reads only this field still works. */
-  message?: string;
-  /**
-   * Two shapes reach this field: `httpx.Fail` writes the message as a string
-   * (`{"error":"…","code":"…"}`), and the duplicate-application 409 nests `{code, message}`.
-   */
+/**
+ * The gateway's error envelope as this client reads it: the generated contract
+ * (`@contracts/gateway-contracts.ts`, generated from the Go `httpx.Error`) is the wire truth; this
+ * view keeps the two shapes a legacy gateway may still answer with — the flat `httpx.Fail` form and
+ * the duplicate-application 409 that nests `{code, message}` inside `error`.
+ */
+export type GatewayErrorBody = Omit<Partial<GatewayErrorEnvelope>, "error"> & {
+  /** Two shapes reach this field: `httpx.Fail` writes the message as a string
+   *  (`{"error":"…","message":"…","code":"…"}`), and the duplicate 409 nests `{code, message}`. */
   error?: string | { code?: string; message?: string };
   status?: string;
   businessName?: string;
   maskedPhone?: string;
   /** The input a duplicate application collided on: "phone", "email" or "both". */
-  matchedField?: string;
-}
+  matchedField?: "phone" | "email" | "both";
+};
 
 /** Which submitted field the gateway says is already taken, or "" when it did not say. */
 export type MatchedField = "phone" | "email" | "both" | "";
@@ -150,64 +156,16 @@ export interface UploadedDocument {
   assetId: string;
 }
 
-export interface ShopPhoto {
-  assetId: string;
-  key: string;
-  url: string;
-  /**
-   * The registry state the upload answered with: a `DRAFT` the seller application can claim. It is
-   * absent only on an older gateway, and any other value means the photo cannot be attached.
-   */
-  status?: string;
-}
+/** The shop-photo upload response: the wire truth is the generated contract's `MediaUploadResponse`
+ *  (Go `contracts.MediaAsset` via `media/handler.go respondAsset`); the AVIF route always answers a
+ *  URL, so it is required here — `PhotoRef` (seller-registration.ts) keeps its own declaration. */
+export type ShopPhoto = MediaUploadResponse & { url: string };
 
-export interface SellerApplicationInput {
-  ownerName: string;
-  gstin: string;
-  pan: string;
-  businessAddress: string;
-  contactPhone: string;
-  contactEmail: string;
-  stateCode: string;
-  districtCode: string;
-  latitude?: number;
-  longitude?: number;
-  otpVerified: boolean;
+/** Re-declared from the generated contract: the landing page narrows `source` to the one value the
+ *  public route accepts, so the form cannot send an app the gateway would refuse. */
+export type SellerApplicationInput = Omit<ContractSellerApplicationInput, "source"> & {
   source: "web";
-  vendors: {
-    name: string;
-    app: string;
-    categoryId?: string;
-    subCategoryId?: string;
-    /** 0211: every leaf the merchant picked under `categoryId`; the gateway keeps the first as the
-     *  single `subCategoryId`, so both fields travel together. */
-    subCategoryIds?: string[];
-    /** 0211: a FOOD shop's diet (VEG / NON_VEG / BOTH); other verticals stay BOTH. */
-    dietaryMode?: string;
-    platformFeePct: number;
-    address: string;
-    phone: string;
-    latitude: number;
-    longitude: number;
-    fssaiNumber?: string;
-    fssaiFileKey?: string;
-    fssaiAssetId?: string;
-    drugLicenseNumber?: string;
-    drugLicenseFileKey?: string;
-    drugLicenseAssetId?: string;
-    shopPhotoIds: string[];
-  }[];
-  bankName: string;
-  bankAccountNumber: string;
-  bankIfsc: string;
-  bankBeneficiary: string;
-  passbookFileKey: string;
-  passbookAssetId?: string;
-  contractTier: string;
-  termsAccepted: boolean;
-  partnerAgreementAccepted: boolean;
-  ipLicenseGranted: boolean;
-}
+};
 
 export function fetchStates(): Promise<StateRow[]> {
   return request<StateRow[]>("/public/geo/states");

@@ -77,7 +77,7 @@ func TestJSONAndFailEnvelope(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	got := strings.TrimSpace(rec.Body.String())
-	if got != `{"error":"nope","code":"bad_request"}` {
+	if got != `{"error":"nope","message":"nope","code":"bad_request"}` {
 		t.Fatalf("body = %s", got)
 	}
 }

@@ -59,7 +59,9 @@ make verify-all           # repo root: go build/vet/test + schema probes + ts:ch
 ```
 
 `make verify-all` is the single gate before "done": migration-prefix uniqueness, Go
-build/vet/test/importlint, web `tsc --noEmit`, and mobile `ts:check` + `check:boundaries`. Run the
+build/vet/test/importlint, web `tsc --noEmit`, mobile `ts:check` + `check:boundaries`, and Playwright
+E2E under `e2e/` (`make verify-e2e`; the gateway-backed envelope probe needs `E2E_GATEWAY_URL` and
+skips loudly without it). Run the
 schema probes separately with `make verify-db` (needs `DATABASE_URL`). It is the same gate CI runs
 (`.github/workflows/verify.yml`, which also runs `next build` for the web platform), and that workflow
 runs on **every branch push**, every pull request and on manual dispatch. A harness without a shell or

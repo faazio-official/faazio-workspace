@@ -32,18 +32,18 @@ export function KpiCard({ label, value, deltaPercent, compare, hint, info }: Kpi
       </div>
       <p className="num mt-3 text-[28px] font-medium leading-none text-foreground">{value}</p>
       {hasDelta || hint ? (
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px]">
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[12px]">
           {hasDelta ? (
             <span
               className={cn(
-                "num inline-flex items-center gap-0.5 font-medium",
+                "num inline-flex items-center gap-1 font-medium",
                 positive ? "text-success" : "text-destructive",
               )}
             >
               {positive ? (
-                <ArrowUpRight className="size-3.5" />
+                <ArrowUpRight className="size-4" />
               ) : (
-                <ArrowDownRight className="size-3.5" />
+                <ArrowDownRight className="size-4" />
               )}
               {Math.abs(deltaPercent ?? 0).toFixed(1)}%
             </span>

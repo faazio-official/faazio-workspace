@@ -37,3 +37,8 @@ __pycache__/
 
 # Graphify code graph (local-only; rebuild with scripts/graphify-refresh.sh)
 graphify-out/
+
+# Playwright artifacts
+e2e/test-results/
+e2e/playwright-report/
+e2e/node_modules/

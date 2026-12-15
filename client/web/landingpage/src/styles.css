@@ -44,6 +44,13 @@
 
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  /* The single "get the app" call to action. Faazio Blue is the only accent on
+   * the page, so the CTA and the primary action are the same colour family and
+   * are capped at 10% of any viewport. */
+  --color-cta: var(--cta);
+  --color-cta-foreground: var(--cta-foreground);
+  --color-cta-hover: var(--cta-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -78,6 +85,21 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
+
+  /* 4pt spacing scale. Every gap and padding reads from these steps; an
+   * off-grid literal (6, 7, 10, 14, 28) in a layout shell is a bug. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
 }
 
 /* ── Light ───────────────────────────────────────────────────────────────── */
@@ -91,10 +113,13 @@
   /* Page canvas: a cool near-white; the surfaces below keep the warm paper ramp. */
   --background: #fafcff;
   --foreground: oklch(0.235 0.014 60);
-  --surface: oklch(0.968 0.006 82);
+  /* L1 — recessed, nested and inline fills. Strictly below `--card`. */
+  --surface: oklch(0.985 0.004 82);
   --surface-sunken: oklch(0.952 0.008 80);
+  /* L1/L2 — the default raised content surface. */
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.235 0.014 60);
+  /* L3 — floating modal/dropdown, carried by `--shadow-depth-3`. */
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.235 0.014 60);
 
@@ -106,6 +131,10 @@
 
   --primary: var(--brand-blue);
   --primary-foreground: oklch(0.99 0.002 85);
+  --primary-hover: oklch(0.42 0.19 266);
+  --cta: var(--brand-blue);
+  --cta-foreground: oklch(0.99 0.002 85);
+  --cta-hover: oklch(0.42 0.19 266);
   --secondary: oklch(0.958 0.008 82);
   --secondary-foreground: oklch(0.235 0.014 60);
   --muted: oklch(0.962 0.006 82);
@@ -128,19 +157,38 @@
   --mart: var(--brand-blue);
   --food: oklch(0.47 0.12 150);
   --pharma: oklch(0.52 0.13 40);
+
+  /* Three-layer depth: ambient dispersion + crisp contact + top edge highlight.
+   * Never a single blurred drop shadow — a card has a ground, a body and a lit
+   * top edge, in that order. */
+  --edge-highlight: oklch(1 0 0 / 0.7);
+  --shadow-depth-1:
+    0 1px 2px oklch(0.235 0.014 60 / 0.06),
+    0 4px 12px oklch(0.235 0.014 60 / 0.05),
+    inset 0 1px 0 var(--edge-highlight);
+  --shadow-depth-2:
+    0 2px 4px oklch(0.235 0.014 60 / 0.07),
+    0 10px 24px oklch(0.235 0.014 60 / 0.07),
+    inset 0 1px 0 var(--edge-highlight);
+  --shadow-depth-3:
+    0 2px 6px oklch(0.235 0.014 60 / 0.08),
+    0 18px 48px oklch(0.235 0.014 60 / 0.14),
+    inset 0 1px 0 var(--edge-highlight);
 }
 
 /* ── Dark ────────────────────────────────────────────────────────────────── */
 .dark {
   color-scheme: dark;
 
-  --background: oklch(0.198 0.009 70);
+  /* L0 canvas → strictly rising L1 → L2 → L3. Recessed sunken sells below the
+   * canvas; every floating layer is lighter than the one under it. */
+  --surface-sunken: oklch(0.165 0.008 70);
+  --background: oklch(0.195 0.009 70);
   --foreground: oklch(0.95 0.006 82);
-  --surface: oklch(0.238 0.01 70);
-  --surface-sunken: oklch(0.172 0.008 70);
-  --card: oklch(0.248 0.011 70);
+  --card: oklch(0.235 0.011 70);
   --card-foreground: oklch(0.95 0.006 82);
-  --popover: oklch(0.272 0.012 70);
+  --surface: oklch(0.262 0.011 70);
+  --popover: oklch(0.295 0.012 70);
   --popover-foreground: oklch(0.95 0.006 82);
 
   --brand: oklch(0.72 0.16 266);
@@ -150,6 +198,10 @@
 
   --primary: oklch(0.72 0.16 266);
   --primary-foreground: oklch(0.18 0.012 70);
+  --primary-hover: oklch(0.78 0.14 266);
+  --cta: oklch(0.72 0.16 266);
+  --cta-foreground: oklch(0.18 0.012 70);
+  --cta-hover: oklch(0.78 0.14 266);
   --secondary: oklch(0.282 0.012 70);
   --secondary-foreground: oklch(0.95 0.006 82);
   --muted: oklch(0.268 0.011 70);
@@ -172,6 +224,22 @@
   --mart: oklch(0.72 0.16 266);
   --food: oklch(0.73 0.12 152);
   --pharma: oklch(0.74 0.11 45);
+
+  /* Same three layers, with a much quieter edge: in dark, a bright inset reads
+   * as a second border, so the highlight drops to 8%. */
+  --edge-highlight: oklch(1 0 0 / 0.08);
+  --shadow-depth-1:
+    0 1px 2px oklch(0 0 0 / 0.5),
+    0 6px 16px oklch(0 0 0 / 0.35),
+    inset 0 1px 0 var(--edge-highlight);
+  --shadow-depth-2:
+    0 2px 4px oklch(0 0 0 / 0.5),
+    0 12px 28px oklch(0 0 0 / 0.45),
+    inset 0 1px 0 var(--edge-highlight);
+  --shadow-depth-3:
+    0 4px 10px oklch(0 0 0 / 0.55),
+    0 24px 60px oklch(0 0 0 / 0.55),
+    inset 0 1px 0 var(--edge-highlight);
 }
 
 /* Photographs in dark mode.
@@ -357,18 +425,20 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .open-dot {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-food) 55%, transparent);
-    animation: open-pulse 2.8s ease-out infinite;
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-food) 30%, transparent);
+    /* A live indicator breathes; it does not throb. Small spread, low opacity
+     * and a long rest so the accent stays under 10% of any viewport. */
+    animation: open-pulse 3.6s ease-out infinite;
   }
 }
 
 @keyframes open-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-food) 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-food) 30%, transparent);
   }
-  70%,
+  45%,
   100% {
-    box-shadow: 0 0 0 6px color-mix(in oklab, var(--color-food) 0%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--color-food) 0%, transparent);
   }
 }
 
@@ -408,7 +478,7 @@
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: var(--space-7);
   font-size: 0.875rem;
 }
 
@@ -430,16 +500,16 @@
 
 .nav-actions .download-button {
   height: 38px;
-  padding: 0 14px 0 6px;
-  gap: 8px;
+  padding: 0 var(--space-3) 0 var(--space-1);
+  gap: var(--space-2);
   font-size: 0.875rem;
-  border-radius: 9px;
+  border-radius: var(--space-3);
 }
 
 .nav-actions .download-button-icon {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--space-2);
 }
 
 .nav-actions .download-button-icon svg {
@@ -474,18 +544,18 @@
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--color-border);
-  border-radius: 9px;
+  border-radius: var(--space-3);
   background: var(--color-surface-sunken);
 }
 
 .theme-toggle-option {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   height: 30px;
-  padding-inline: 8px;
+  padding-inline: var(--space-2);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--space-2);
   background: transparent;
   color: var(--color-muted-foreground);
   font-family: var(--font-sans);
@@ -511,7 +581,7 @@
 .theme-toggle-option[data-active] {
   background: var(--color-card);
   color: var(--color-foreground);
-  box-shadow: 0 1px 2px oklch(0.235 0.014 60 / 0.08);
+  box-shadow: var(--shadow-depth-1);
 }
 
 .theme-toggle-option:focus-visible {
@@ -527,7 +597,7 @@
   }
 
   .theme-toggle-option {
-    padding-inline: 7px;
+    padding-inline: var(--space-2);
   }
 }
 
@@ -716,16 +786,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: var(--space-6);
   min-height: 64px;
   flex-wrap: wrap;
-  padding-block: 14px;
+  padding-block: var(--space-4);
 }
 
 .strip-lead {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   font-size: 0.875rem;
   color: var(--color-foreground);
 }
@@ -733,7 +803,7 @@
 .strip-items {
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: var(--space-7);
   flex-wrap: wrap;
 }
 
@@ -799,13 +869,16 @@
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background: var(--color-card);
+  box-shadow: var(--shadow-depth-1);
   transition:
     border-color var(--motion-menu) var(--ease-entrance),
+    box-shadow var(--motion-menu) var(--ease-entrance),
     transform var(--motion-menu) var(--ease-entrance);
 }
 
 .sector:hover {
   border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-depth-2);
 }
 
 .sector-media {
@@ -1464,23 +1537,25 @@
 .download-button {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   height: 48px;
-  padding: 0 18px 0 10px;
-  border-radius: 10px;
+  padding: 0 var(--space-4) 0 var(--space-2);
+  /* 12px outer − 4px breathing room = 8px concentric icon mark. */
+  border-radius: 12px;
   border: 1px solid transparent;
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
+  background: var(--color-cta);
+  color: var(--color-cta-foreground);
   font-size: 0.9375rem;
   font-weight: 500;
   cursor: pointer;
+  box-shadow: var(--shadow-depth-2);
   transition:
     background-color var(--motion-press) var(--ease-entrance),
     transform var(--motion-press) var(--ease-entrance);
 }
 
 .download-button:hover {
-  background: color-mix(in oklab, var(--color-primary) 88%, black);
+  background: var(--color-cta-hover);
 }
 
 .download-button-icon {
@@ -1488,9 +1563,9 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 7px;
-  background: color-mix(in oklab, var(--color-primary-foreground) 16%, transparent);
-  color: var(--color-primary-foreground);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--color-cta-foreground) 16%, transparent);
+  color: var(--color-cta-foreground);
 }
 
 .download-button-icon svg {
@@ -1511,10 +1586,15 @@
 
 /* ── Dialog ──────────────────────────────────────────────────────────────── */
 .dialog-panel {
-  border-radius: 16px;
+  /* L3 floating shell: 24px outer radius with 16px padding leaves a concentric
+   * 8px inner radius for anything nested (the mark, buttons, inputs). */
+  --outer-radius: 24px;
+  --shell-padding: 16px;
+  border-radius: var(--outer-radius);
   border: 1px solid var(--color-border);
   background: var(--color-popover);
-  padding: 28px;
+  padding: var(--shell-padding);
+  box-shadow: var(--shadow-depth-3);
   max-width: min(32rem, calc(100vw - 32px));
 }
 
@@ -1523,7 +1603,7 @@
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: max(0px, calc(var(--outer-radius) - var(--shell-padding)));
   background: var(--color-brand-soft);
   color: var(--color-brand-ink);
   margin-bottom: 16px;
@@ -7853,13 +7933,14 @@
 }
 
 .sell-upload {
+  /* 16px outer − 8px padding = 8px concentric inner button. */
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px dashed var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 16px;
 }
 
 .sell-upload-state {
@@ -7879,7 +7960,8 @@
 .sell-upload-button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
+  border-radius: 8px;
 }
 
 .sell-upload-remove {

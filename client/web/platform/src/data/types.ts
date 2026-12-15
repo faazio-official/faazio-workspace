@@ -1,6 +1,21 @@
 // Provenance: mirrors Faazio DB schema. TS camelCase <-> DB snake_case.
 // money = integer paisa, ids = stable slugs, enums UPPERCASE, timestamps ISO.
 
+// The gateway's error envelope and upload response are generated from the Go wire structs
+// (server/gateway/cmd/contractgen) and re-exported here so portal code types against the real
+// contract, not a hand copy.
+export type {
+  GatewayErrorEnvelope,
+  MediaUploadResponse,
+  SellerApplicationInput,
+  VendorApplicationInput,
+  SellerDetailResponse,
+  VendorDetail,
+  SellerAccount,
+  SellerShopPhoto,
+  DuplicateApplicationConflict,
+} from "@contracts/gateway-contracts";
+
 export type Sector = "MART" | "FOOD" | "PHARMA";
 /**
  * Portal roles. SUPER_SUB_ADMIN / SUPER_ZONAL_ADMIN / DISTRICT_SUB_ADMIN are the delegated hierarchy

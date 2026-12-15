@@ -186,7 +186,7 @@ export function AdminShell({
             >
               <Menu className="size-4" />
             </Button>
-            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-secondary px-2 py-1 text-[11px] font-medium text-foreground/70">
+            <span className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-border bg-secondary px-2 py-1 text-[11px] font-medium text-foreground/70">
               <span className="truncate">
                 {scope === "DISTRICT"
                   ? session?.districtCode
@@ -200,10 +200,10 @@ export function AdminShell({
             {scope === "DISTRICT" && session?.role === "SUPER_ADMIN" ? (
               <Link
                 href="/admin/super"
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                className="flex shrink-0 items-center gap-2 rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
                 aria-label="Return to super admin console"
               >
-                <ArrowLeft className="size-3.5 shrink-0" />
+                <ArrowLeft className="size-4 shrink-0" />
                 <span className="hidden sm:inline">Return to super admin</span>
               </Link>
             ) : null}
@@ -217,7 +217,7 @@ export function AdminShell({
               >
                 <CommandIcon className="size-4" />
                 <span className="hidden sm:inline">Search</span>
-                <kbd className="num ml-1 hidden rounded border border-border px-1 text-[11px] sm:inline">
+                <kbd className="num ml-1 hidden rounded-md border border-border px-1 text-[11px] sm:inline">
                   ⌘K
                 </kbd>
               </Button>

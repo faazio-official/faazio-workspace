@@ -187,15 +187,15 @@ func (h *Handler) uploadURL(w http.ResponseWriter, r *http.Request) {
 		httpx.FailServer(w, r, "media_unavailable", "could not sign upload url", err)
 		return
 	}
-	resp := map[string]any{
-		"assetId":   asset.ID,
-		"key":       asset.Key,
-		"bucket":    asset.Bucket,
-		"uploadUrl": uploadURL,
-		"expiresIn": 300,
+	resp := contracts.MediaUploadResponse{
+		AssetID:   asset.ID,
+		Key:       asset.Key,
+		Bucket:    asset.Bucket,
+		UploadURL: uploadURL,
+		ExpiresIn: 300,
 	}
 	if !private {
-		resp["publicUrl"] = h.signer.PublicURL(asset.Key)
+		resp.PublicURL = h.signer.PublicURL(asset.Key)
 	}
 	httpx.JSON(w, http.StatusOK, resp)
 }
@@ -425,12 +425,12 @@ func (h *Handler) serveUploadBytes(w http.ResponseWriter, r *http.Request, reg a
 	if asset.Kind == "PUBLIC" {
 		url = obj.PublicURL(asset.Key)
 	}
-	httpx.JSON(w, http.StatusCreated, map[string]any{
-		"assetId": asset.ID,
-		"key":     asset.Key,
-		"url":     url,
-		"bytes":   asset.Bytes,
-		"status":  asset.Status,
+	httpx.JSON(w, http.StatusCreated, contracts.MediaUploadResponse{
+		AssetID: asset.ID,
+		Key:     asset.Key,
+		URL:     url,
+		Bytes:   int(asset.Bytes),
+		Status:  asset.Status,
 	})
 	return asset, true
 }
@@ -513,17 +513,17 @@ func (h *Handler) avifUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.log(r, "MEDIA_AVIF_UPLOAD", asset)
-	httpx.JSON(w, http.StatusCreated, map[string]any{
-		"assetId": asset.ID,
-		"key":     asset.Key,
-		"url":     h.signer.PublicURL(asset.Key),
-		"width":   width,
-		"height":  height,
-		"bytes":   len(out),
+	httpx.JSON(w, http.StatusCreated, contracts.MediaUploadResponse{
+		AssetID: asset.ID,
+		Key:     asset.Key,
+		URL:     h.signer.PublicURL(asset.Key),
+		Width:   width,
+		Height:  height,
+		Bytes:   len(out),
 		// The state the seller application's claim needs: a DRAFT the merchant can attach. Both
 		// clients refuse a photo that is not one, so a registry answer they cannot claim is caught in
 		// Step 1 instead of as a 409 on the final submit.
-		"status": asset.Status,
+		Status: asset.Status,
 	})
 }
 

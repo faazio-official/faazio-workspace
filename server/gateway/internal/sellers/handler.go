@@ -495,35 +495,35 @@ type vendorApplication struct {
 	CategoryID string `json:"categoryId"`
 	// SubCategoryID is the finer taxonomy row picked in the app under CategoryID; optional, but when
 	// present it must be an active child of CategoryID in the same app pool.
-	SubCategoryID  string `json:"subCategoryId"`
+	SubCategoryID string `json:"subCategoryId,omitempty"`
 	// 0211: the shop may sell under several leaves of the same root. Each id must be an active child
 	// of CategoryID; the first one also becomes seller_subcategory_id, so a client that sends only the
 	// single field keeps working.
-	SubCategoryIDs []string `json:"subCategoryIds"`
+	SubCategoryIDs []string `json:"subCategoryIds,omitempty"`
 	// DietaryMode is a FOOD shop's diet (VEG / NON_VEG / BOTH). Empty means BOTH; every other
 	// vertical stores BOTH.
-	DietaryMode    string `json:"dietaryMode"`
+	DietaryMode    string `json:"dietaryMode,omitempty"`
 	PlatformFeePct int    `json:"platformFeePct"`
-	FSSAINumber    string `json:"fssaiNumber"`
-	FSSAIFileKey   string `json:"fssaiFileKey"`
-	FSSAIAssetID   string `json:"fssaiAssetId"`
+	FSSAINumber    string `json:"fssaiNumber,omitempty"`
+	FSSAIFileKey   string `json:"fssaiFileKey,omitempty"`
+	FSSAIAssetID   string `json:"fssaiAssetId,omitempty"`
 	// PHARMA shops carry a drug-selling licence (number + certificate), optional like FSSAI.
-	DrugLicenseNumber  string `json:"drugLicenseNumber"`
-	DrugLicenseFileKey string `json:"drugLicenseFileKey"`
-	DrugLicenseAssetID string `json:"drugLicenseAssetId"`
+	DrugLicenseNumber  string `json:"drugLicenseNumber,omitempty"`
+	DrugLicenseFileKey string `json:"drugLicenseFileKey,omitempty"`
+	DrugLicenseAssetID string `json:"drugLicenseAssetId,omitempty"`
 	// Per-shop payout override; falls back to the account bank when omitted. The full account number
 	// is accepted transiently and masked before it is stored.
-	BankName          string `json:"bankName"`
-	BankAccountNumber string `json:"bankAccountNumber"`
-	BankIFSC          string `json:"bankIfsc"`
-	BankBeneficiary   string `json:"bankBeneficiary"`
+	BankName          string `json:"bankName,omitempty"`
+	BankAccountNumber string `json:"bankAccountNumber,omitempty"`
+	BankIFSC          string `json:"bankIfsc,omitempty"`
+	BankBeneficiary   string `json:"bankBeneficiary,omitempty"`
 	Address           string `json:"address"`
 	Phone             string `json:"phone"`
-	Hours             string `json:"hours"`
+	Hours             string `json:"hours,omitempty"`
 	// OpenTime / CloseTime are the shop's IST selling window (migration 0155), collected at
 	// registration. Omitted clocks fall back to the 09:00–21:00 defaults.
-	OpenTime  string   `json:"openTime"`
-	CloseTime string   `json:"closeTime"`
+	OpenTime  string   `json:"openTime,omitempty"`
+	CloseTime string   `json:"closeTime,omitempty"`
 	Latitude  *float64 `json:"latitude"`
 	Longitude *float64 `json:"longitude"`
 	// ShopPhotoIDs are the media ids returned by POST /media/avif. At least one is required: a shop
@@ -549,9 +549,10 @@ type createSellerRequest struct {
 	BankAccountNumber string `json:"bankAccountNumber"`
 	BankIFSC          string `json:"bankIfsc"`
 	BankBeneficiary   string `json:"bankBeneficiary"`
-	// KYC uploads (private R2). Passbook is mandatory for the account.
+	// KYC uploads (private R2). Passbook is mandatory for the account; the asset id is optional
+	// (the file key alone satisfies the upload requirement).
 	PassbookFileKey string `json:"passbookFileKey"`
-	PassbookAssetID string `json:"passbookAssetId"`
+	PassbookAssetID string `json:"passbookAssetId,omitempty"`
 	// OTPVerified is the digital-signature gate. The mobile client only sets it after a successful
 	// Firebase OTP round-trip on the authenticated phone.
 	OTPVerified bool `json:"otpVerified"`
@@ -566,7 +567,7 @@ type createSellerRequest struct {
 	// Source is where the application came from: 'app' (the customer-app Sell with us screen, the
 	// default when omitted) or 'web' (the landing page's port of that screen). Anything else is a
 	// client bug and is rejected rather than silently recorded.
-	Source string `json:"source"`
+	Source string `json:"source,omitempty"`
 }
 
 const (

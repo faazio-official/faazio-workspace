@@ -27,8 +27,12 @@ The GitHub Actions workflows that build, verify and release — plus one Codemag
   tests run; they skip cleanly when the services are absent). Triggers on `server/**` changes.
 - [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml) — **the one gate**, the same
   targets `make verify-all` runs: migration-prefix check, Go `build`/`vet`/`test`/`importlint` +
-  `cmd/dbcheck` + seed against throwaway Postgres/Valkey, web `npx tsc --noEmit` + `next build`, and
-  mobile `npm run ts:check` + `check:boundaries`. Runs on **every branch push**, every pull request
+  `cmd/dbcheck` + seed against throwaway Postgres/Valkey, web `npx tsc --noEmit` + `next build`,
+  mobile `npm run ts:check` + `check:boundaries`, and Playwright E2E (`make verify-e2e`: the
+  landing-page seller application spec always runs; the gateway-backed duplicate-envelope probe
+  posts to the public sellers endpoint with a per-run unique email and asserts the 201/409 contract;
+  `E2E_GATEWAY_URL` is absent → the probe skips loudly and is reported as a skip, never a pass).
+  Runs on **every branch push**, every pull request
   and on manual dispatch, so a shell-less agent (no terminal) pushes a `feat/*` or `fix/*` branch and
   reads the run instead of running it — see root `AGENTS.md` → "Shell-Less / Mobile Agent Protocol".
 - [`codemagic.yaml`](../../codemagic.yaml) (repo root) — signed release `.ipa` for the **customer

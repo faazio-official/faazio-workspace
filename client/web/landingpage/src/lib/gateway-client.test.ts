@@ -28,6 +28,7 @@ const input: SellerApplicationInput = {
     {
       name: "Owner Mart",
       app: "FOOD",
+      categoryId: "food_restaurants",
       platformFeePct: 10,
       address: "1 Market Road",
       phone: "+919876543210",

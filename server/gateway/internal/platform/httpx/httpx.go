@@ -16,9 +16,12 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/locale"
 )
 
-// Error is the JSON error envelope.
+// Error is the JSON error envelope. Message mirrors Error: clients read either
+// (`message` is the name the generated contract shared/generated/gateway-contracts.ts declares;
+// `error` predates it and every existing consumer reads that), so neither may be dropped.
 type Error struct {
 	Error           string `json:"error"`
+	Message         string `json:"message"`
 	Code            string `json:"code"`
 	ConflictingRole string `json:"conflictingRole,omitempty"`
 	ConflictingID   string `json:"conflictingId,omitempty"`
@@ -84,7 +87,7 @@ func etagMatches(header, etag string) bool {
 
 // Fail writes a JSON error with a safe message.
 func Fail(w http.ResponseWriter, status int, code, message string) {
-	JSON(w, status, Error{Error: message, Code: code})
+	JSON(w, status, Error{Error: message, Message: message, Code: code})
 }
 
 // FailServer logs the underlying error (never to the client) and writes a safe 500. Use it wherever a
@@ -92,14 +95,14 @@ func Fail(w http.ResponseWriter, status int, code, message string) {
 func FailServer(w http.ResponseWriter, r *http.Request, code, message string, err error) {
 	slog.ErrorContext(r.Context(), "http 500",
 		"code", code, "method", r.Method, "path", r.URL.Path, "err", err)
-	JSON(w, http.StatusInternalServerError, Error{Error: message, Code: code})
+	JSON(w, http.StatusInternalServerError, Error{Error: message, Message: message, Code: code})
 }
 
 // FailConflict writes a 409 with a machine code and the offending identity (a role + id, never a
 // secret or a password hash). The frontend maps the code to a field-level message and keeps the form.
 func FailConflict(w http.ResponseWriter, code, message, conflictingRole, conflictingID string) {
 	JSON(w, http.StatusConflict, Error{
-		Error: message, Code: code, ConflictingRole: conflictingRole, ConflictingID: conflictingID,
+		Error: message, Message: message, Code: code, ConflictingRole: conflictingRole, ConflictingID: conflictingID,
 	})
 }
 
@@ -107,7 +110,7 @@ func FailConflict(w http.ResponseWriter, code, message, conflictingRole, conflic
 // client can use for localised copy (which item, when it reopens). The message alone must still read
 // correctly, because Details is additive.
 func FailDetails(w http.ResponseWriter, status int, code, message string, details map[string]string) {
-	JSON(w, status, Error{Error: message, Code: code, Details: details})
+	JSON(w, status, Error{Error: message, Message: message, Code: code, Details: details})
 }
 
 // Decode reads a JSON request body into dst (bounded by the server's MaxBytesReader).

@@ -590,6 +590,22 @@ type MediaAsset struct {
 	CreatedAt string `json:"createdAt,omitempty"`
 }
 
+// MediaUploadResponse is the body every upload route answers ({assetId,key,url,...}): the map
+// literals in media/handler.go and contractgen's MediaUploadResponse TS interface must stay in step.
+type MediaUploadResponse struct {
+	AssetID   string `json:"assetId"`
+	Key       string `json:"key"`
+	Bucket    string `json:"bucket,omitempty"`
+	URL       string `json:"url,omitempty"`
+	UploadURL string `json:"uploadUrl,omitempty"`
+	PublicURL string `json:"publicUrl,omitempty"`
+	ExpiresIn int    `json:"expiresIn,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Bytes     int    `json:"bytes,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
 // MediaReader resolves a media asset id (or its object key) to its registry row (implemented by
 // internal/media). Owning contexts (catalog/directory) use it to link an uploaded asset into their
 // `*_key`/`*_asset_id` columns without importing the media package (boundary rule §2).

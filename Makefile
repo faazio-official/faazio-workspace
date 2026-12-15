@@ -13,11 +13,11 @@ WEB     := client/web/platform
 MOBILE  := client/mobile
 LANDING := client/web/landingpage
 
-.PHONY: verify verify-all gen-types test-backend test-frontend test-landing \
-        verify-probe verify-migrations verify-go verify-web verify-mobile verify-db graphify
+.PHONY: verify verify-all gen-types contracts test-backend test-frontend test-landing \
+        verify-probe verify-migrations verify-go verify-web verify-mobile verify-db verify-e2e graphify
 
-# The whole gate: generated types in sync -> backend -> frontend -> landing page.
-verify: gen-types test-backend test-frontend test-landing
+# The whole gate: generated types + contracts in sync -> backend -> frontend -> landing page -> e2e.
+verify: gen-types contracts test-backend test-frontend test-landing verify-e2e
 
 # Backwards-compatible alias — `README.md`, `CLAUDE.md`, `docs/` and `.opencode/` still say this name.
 verify-all: verify
@@ -47,6 +47,13 @@ gen-types:
 		exit 1; \
 	fi
 	@echo "gen-types OK"
+
+# The gateway wire contract (shared/generated/gateway-contracts.ts) is generated from the Go wire
+# structs by cmd/contractgen — the second generated seam. A drift (struct changed, TS not
+# regenerated, or a hand edit) fails here, exactly like gen-types above.
+contracts:
+	@cd $(GATEWAY) && go run ./cmd/contractgen --check
+	@echo "contracts OK"
 
 # 2) Backend: migration-prefix uniqueness, then the Go build, vet, tests and boundary lint. The
 # schema gate is the separate `verify-db` target on purpose: `cmd/dbcheck` asserts the
@@ -125,6 +132,11 @@ verify-web:
 
 verify-mobile:
 	cd $(MOBILE) && npm run ts:check && npm run check:boundaries
+
+# E2E (Playwright, e2e/): the landing-page seller application always runs; the gateway-backed
+# envelope probe runs when E2E_GATEWAY_URL is set and skips loudly otherwise (never a pass).
+verify-e2e:
+	./scripts/verify-e2e.sh
 
 graphify:
 	graphify update .

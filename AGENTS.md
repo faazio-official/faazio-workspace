@@ -431,3 +431,33 @@ Rules:
 4. **Verify before citing:** the graph is a static AST snapshot. After a rename/refactor, run `graphify update .`, and have `@explore` confirm every `file:line` with `Read` before returning it.
 5. **Cover static-AST blind spots** with a quick literal search: string events (`emit('x')`), API route strings, dynamic keys/reflection, and cross-language boundaries (`fetch('/api/...')` → Go route) are not graph edges.
 6. **Scope to active source:** `.graphifyignore` excludes archives, binaries, docs, and the read-only reference apps; do not widen it without a reason.
+
+## Verification Constitution
+
+Non-negotiable rules every agent harness and human must obey on any task that touches server code,
+the web apps, or a user-facing flow.
+
+1. **Zero mocks for core persistence and media seams.** Never use `fakePhotos`, in-memory map stubs,
+   or mocked SQL rows to test `sellers`, `media`, `checkout`, `orders`, `payouts`, or `auth`.
+   Repository and handler integration tests execute against real PostgreSQL with every migration in
+   `server/supabase/migrations/` applied (the `testenv` harness skips — never fakes — when
+   `TEST_DATABASE_URL` is unset). A fake that "passes" proves nothing.
+2. **Mandatory state-transition and retry coverage.** Every mutation endpoint test covers all four
+   scenarios: (a) first-time clean happy path (`200`/`201`); (b) concurrent double-submit race (two
+   identical requests firing simultaneously); (c) retry after failure / re-upload of byte-identical
+   files (SHA-256 hash and `r2_key` collision after `DRAFT`, `ACTIVE` and `REJECTED` states); (d)
+   stale client state replay (expired/claimed asset ids, superseded drafts). The sellers reference
+   implementation lives in `server/gateway/internal/sellers/public_flow_integration_test.go` and
+   `public_conflict_test.go`.
+3. **Strict API contract and error-envelope parity.** Every `httpx.JSON`/`httpx.Fail` response shape
+   must match `shared/generated/gateway-contracts.ts`, which is generated from the Go structs by
+   `server/gateway/cmd/contractgen` — never hand-edited. `make contracts` regenerates and fails on
+   drift inside `make verify`, exactly like `gen-types`. A new response field without a regenerated
+   contract is a red gate, not a follow-up.
+4. **UI contract parity.** Client error parsers and detail renderers must consume the generated
+   contract types (`@contracts/*`), not hand-written duplicates. A `matchedField`, error `code`, or
+   detail payload the UI reads must exist in the generated file or the web `tsc` gate fails.
+5. **E2E flows run against the real stack.** `make verify-e2e` (Playwright under `e2e/`) exercises
+   the landing-page seller application and the portal seller-review flows. Specs that need the
+   gateway are skipped with a loud message when the stack env (`E2E_GATEWAY_URL`) is absent — a skip
+   is never reported as a pass, and CI runs the gateway-backed paths in the `e2e` job.
