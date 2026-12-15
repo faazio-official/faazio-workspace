@@ -2764,9 +2764,11 @@ func (h *Handler) rejectDetailChangeRequest(w http.ResponseWriter, r *http.Reque
 }
 
 // storeApplicationRequest is the Super Admin adjustment of one shop's review (0192) and of its licence
-// (0207): the Mart category binding, the per-shop verdict, and the FOOD FSSAI number + certificate.
+// (0207): the Mart category binding, the per-shop verdict, and the shop's licence — the FOOD FSSAI
+// pair, the MART registration certificate (kept in the same pair, 0068) or the PHARMA drug licence.
 // The licence fields are optional pointers, so an adjustment that only sets a verdict leaves them as
-// they are; the number and its certificate key travel together.
+// they are; a supplied number needs the certificate key it belongs to, and a certificate-only
+// correction keeps the stored number.
 type storeApplicationRequest struct {
 	SellerCategoryID    *string `json:"sellerCategoryId"`
 	SellerSubCategoryID *string `json:"sellerSubCategoryId"`
@@ -2774,10 +2776,13 @@ type storeApplicationRequest struct {
 	FSSAINumber         *string `json:"fssaiNumber"`
 	FSSAIFileKey        *string `json:"fssaiFileKey"`
 	FSSAIAssetID        *string `json:"fssaiAssetId"`
+	DrugLicenseNumber   *string `json:"drugLicenseNumber"`
+	DrugLicenseFileKey  *string `json:"drugLicenseFileKey"`
+	DrugLicenseAssetID  *string `json:"drugLicenseAssetId"`
 }
 
-// updateStoreApplication fixes a pending shop's Mart category binding and/or approves it. Approving
-// one shop publishes that shop; the account's other shops keep their own verdict.
+// updateStoreApplication fixes a pending shop's Mart category binding, corrects its licence and/or
+// approves it. Approving one shop publishes that shop; the account's other shops keep their own verdict.
 func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	storeID := chi.URLParam(r, "storeId")
@@ -2815,31 +2820,57 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid approval status")
 		return
 	}
-	// 0207: the admin may correct a shop's FSSAI licence like any other field. The number and its
-	// certificate are one pair (the seller's own form pairs them too), and a Food shop cannot be left
-	// live on an invalid number — the database check refuses that at the write.
+	// 0207: the admin may correct a shop's licence like any other field — a FOOD FSSAI in the fssai_*
+	// pair, a MART shop's registration certificate in that same pair (0068) or a PHARMA drug licence in
+	// the drug_license_* pair. A supplied number needs the certificate key it belongs to, while a
+	// correction that carries only the certificate keeps the stored number — that is what lets this page
+	// replace an unreadable file without retyping its number. Only a FOOD shop's number carries the
+	// 14-digit shape, which is the one the database check enforces when the shop goes live.
 	if req.FSSAINumber != nil || req.FSSAIFileKey != nil || req.FSSAIAssetID != nil {
-		number := ""
+		number, fileKey, assetID := "", "", ""
 		if req.FSSAINumber != nil {
 			number = strings.TrimSpace(*req.FSSAINumber)
 		}
-		if !fssaiPattern.MatchString(number) {
+		if app == "FOOD" && number != "" && !fssaiPattern.MatchString(number) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the FSSAI number is 14 digits")
 			return
 		}
-		fileKey := ""
 		if req.FSSAIFileKey != nil {
 			fileKey = strings.TrimSpace(*req.FSSAIFileKey)
 		}
-		if !isStorageKey(fileKey) {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the FSSAI certificate is required with its number")
+		if fileKey != "" && !isStorageKey(fileKey) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the licence certificate must be an uploaded file")
 			return
 		}
-		assetID := ""
+		if number != "" && fileKey == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the licence certificate is required with its number")
+			return
+		}
 		if req.FSSAIAssetID != nil {
 			assetID = strings.TrimSpace(*req.FSSAIAssetID)
 		}
 		upd.FSSAINumber, upd.FSSAIFileKey, upd.FSSAIAssetID = number, fileKey, assetID
+	}
+	if req.DrugLicenseNumber != nil || req.DrugLicenseFileKey != nil || req.DrugLicenseAssetID != nil {
+		number, fileKey, assetID := "", "", ""
+		if req.DrugLicenseNumber != nil {
+			number = strings.TrimSpace(*req.DrugLicenseNumber)
+		}
+		if req.DrugLicenseFileKey != nil {
+			fileKey = strings.TrimSpace(*req.DrugLicenseFileKey)
+		}
+		if fileKey != "" && !isStorageKey(fileKey) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the drug licence certificate must be an uploaded file")
+			return
+		}
+		if number != "" && fileKey == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the drug licence certificate is required with its number")
+			return
+		}
+		if req.DrugLicenseAssetID != nil {
+			assetID = strings.TrimSpace(*req.DrugLicenseAssetID)
+		}
+		upd.DrugLicenseNumber, upd.DrugLicenseFileKey, upd.DrugLicenseAssetID = number, fileKey, assetID
 	}
 	if req.SellerCategoryID != nil {
 		categoryID := strings.TrimSpace(*req.SellerCategoryID)

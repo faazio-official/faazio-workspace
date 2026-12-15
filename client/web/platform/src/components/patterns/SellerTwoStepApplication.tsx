@@ -513,24 +513,42 @@ export function SellerTwoStepApplication({
   );
 
   const saveLicence = useCallback(
-    async (storeId: string, number: string, fileKey: string, assetId: string) => {
+    async (
+      vendor: SellerVendorRecord,
+      number: string,
+      fileKey: string,
+      assetId: string,
+    ) => {
+      const licence = shopLicence(vendor);
       const value = number.trim();
-      if (!FSSAI_RE.test(value)) {
+      // Only a FOOD shop's FSSAI is 14 digits: a Mart shop's registration certificate and a drug
+      // licence carry the state's own shape, so every brand is corrected from this one row.
+      if (!value) {
+        toast.error(`Enter the ${licence.label.toLowerCase()} number`);
+        return;
+      }
+      if (licence.docType === "FSSAI" && !FSSAI_RE.test(value)) {
         toast.error("The FSSAI number is 14 digits");
         return;
       }
       if (!fileKey || !assetId) {
-        toast.error("Upload the FSSAI certificate with the number");
+        toast.error(`Upload the ${licence.label.toLowerCase()} with the number`);
         return;
       }
-      setBusy(`licence:${storeId}`);
+      setBusy(`licence:${vendor.storeId}`);
       try {
-        await updateSellerStoreApplication(detail.sellerId, storeId, {
-          fssaiNumber: value,
-          fssaiFileKey: fileKey,
-          fssaiAssetId: assetId,
-        });
-        toast.success("FSSAI licence saved");
+        await updateSellerStoreApplication(
+          detail.sellerId,
+          vendor.storeId,
+          licence.docType === "DRUG_LICENSE"
+            ? {
+                drugLicenseNumber: value,
+                drugLicenseFileKey: fileKey,
+                drugLicenseAssetId: assetId,
+              }
+            : { fssaiNumber: value, fssaiFileKey: fileKey, fssaiAssetId: assetId },
+        );
+        toast.success(`${licence.label} saved`);
         await onChanged();
       } catch (err) {
         toast.error("Could not save the licence", { description: refusal(err, "") });
@@ -986,7 +1004,7 @@ export function SellerTwoStepApplication({
                   onRequest={() => requestDoc(shopLicence(vendor).docType, vendor.storeId)}
                   onVerify={(doc) => void verifyDoc(doc)}
                   onSave={(number, fileKey, assetId) =>
-                    saveLicence(vendor.storeId, number, fileKey, assetId)
+                    saveLicence(vendor, number, fileKey, assetId)
                   }
                 />
               ))}
@@ -1457,27 +1475,38 @@ function LicenceRow({
   onSave: (number: string, fileKey: string, assetId: string) => Promise<void>;
 }) {
   const licence = shopLicence(vendor);
+  const drug = licence.docType === "DRUG_LICENSE";
+  // Each brand's licence lives in its own pair on the shop row: a MART shop's registration
+  // certificate shares the FOOD pair (0068), a PHARMA drug licence has its own (0069).
+  const storedKey = (drug ? vendor.drugLicenseCertKey : vendor.fssaiCertKey) ?? "";
+  const storedAsset = (drug ? vendor.drugLicenseCertAssetId : vendor.fssaiCertAssetId) ?? "";
+
   const [editing, setEditing] = useState(false);
   const [number, setNumber] = useState(licence.number);
-  // The gateway stores the FSSAI number and its certificate as one pair: a corrected number needs
+  // The gateway stores the licence number and its certificate as one pair: a corrected number needs
   // a certificate key + asset id in the same write (0207), so a replacement is uploaded here and
   // sent with the number rather than typed over a licence that would lose its file.
-  const [cert, setCert] = useState({
-    key: vendor.fssaiCertKey ?? "",
-    assetId: vendor.fssaiCertAssetId ?? "",
-  });
+  const [cert, setCert] = useState({ key: storedKey, assetId: storedAsset });
   const [uploading, setUploading] = useState(false);
   useEffect(() => {
     setNumber(licence.number);
-    setCert({ key: vendor.fssaiCertKey ?? "", assetId: vendor.fssaiCertAssetId ?? "" });
+    setCert({ key: storedKey, assetId: storedAsset });
     setEditing(false);
-  }, [vendor.storeId, licence.number, vendor.fssaiCertKey, vendor.fssaiCertAssetId]);
+  }, [vendor.storeId, licence.number, storedKey, storedAsset]);
+
+  // A FOOD shop's FSSAI number is 14 digits; a Mart shop's registration certificate and a drug
+  // licence carry the state's own shape, so only an empty number is refused for those.
+  const numberOk =
+    number.trim().length > 0 && (licence.docType !== "FSSAI" || FSSAI_RE.test(number.trim()));
+  const certOnFile = Boolean(cert.key && cert.assetId);
+  const canSave = numberOk && certOnFile;
 
   const uploadCert = async (file: File) => {
     setUploading(true);
     try {
       const uploaded = await uploadPrivateDocument(file);
       setCert({ key: uploaded.key, assetId: uploaded.assetId });
+      setEditing(true);
       toast.success("Certificate uploaded — Save the licence to apply it");
     } catch (err) {
       toast.error("Could not upload the certificate", { description: refusal(err, "") });
@@ -1486,10 +1515,31 @@ function LicenceRow({
     }
   };
 
-  // Only a FOOD shop's FSSAI number has a gateway write (PATCH /sellers/{id}/stores/{storeId}).
-  // A drug licence and a Mart registration number are corrected by the seller in their own console,
-  // so an admin can preview the file and ask for a re-upload, never type over it.
-  const editable = canWrite && licence.docType === "FSSAI";
+  // A direct re-upload from the row: the certificate is applied at once with the number already on
+  // file, so an unreadable file is replaced without retyping a licence number nothing is wrong with.
+  // A shop that has no number yet opens the editor instead, where the number is typed with it.
+  const uploadAndSave = async (file: File) => {
+    const value = licence.number.trim();
+    if (value === "") {
+      await uploadCert(file);
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await uploadPrivateDocument(file);
+      setCert({ key: uploaded.key, assetId: uploaded.assetId });
+      await onSave(value, uploaded.key, uploaded.assetId);
+    } catch (err) {
+      toast.error("Could not upload the certificate", { description: refusal(err, "") });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // A shop's licence is corrected here for every brand: FOOD's FSSAI, a MART shop's registration
+  // certificate (which the gateway keeps in the FSSAI pair) and a PHARMA drug licence all write
+  // through the same per-shop review endpoint, so no brand needs the merchant's own console.
+  const editable = canWrite;
   const kycDoc = kycDocs.find((doc) => doc.docType === licence.docType);
   const busyRow = busy === `licence:${vendor.storeId}`;
 
@@ -1534,9 +1584,27 @@ function LicenceRow({
             </Button>
           ) : null}
           {editable ? (
-            <Button size="sm" variant="outline" onClick={() => setEditing((v) => !v)}>
-              {editing ? "Cancel" : "Edit number"}
-            </Button>
+            <>
+              <Button asChild size="sm" variant="outline">
+                <label>
+                  {uploading ? "Uploading…" : "Upload certificate"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={uploading || busyRow}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadAndSave(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setEditing((v) => !v)}>
+                {editing ? "Cancel" : "Edit licence"}
+              </Button>
+            </>
           ) : null}
         </div>
       </div>
@@ -1546,12 +1614,18 @@ function LicenceRow({
           <div className="flex flex-wrap items-center gap-2">
             <Input
               className="num h-9 w-44"
-              inputMode="numeric"
-              maxLength={14}
-              placeholder="14-digit FSSAI number"
-              aria-label={`FSSAI number for ${vendor.name}`}
+              inputMode={licence.docType === "FSSAI" ? "numeric" : "text"}
+              maxLength={licence.docType === "FSSAI" ? 14 : 40}
+              placeholder={`${licence.label} number`}
+              aria-label={`${licence.label} number for ${vendor.name}`}
               value={number}
-              onChange={(e) => setNumber(e.target.value.replace(/\D/g, "").slice(0, 14))}
+              onChange={(e) =>
+                setNumber(
+                  licence.docType === "FSSAI"
+                    ? e.target.value.replace(/\D/g, "").slice(0, 14)
+                    : e.target.value.toUpperCase(),
+                )
+              }
             />
             <label className="cursor-pointer text-[12px] font-medium text-primary hover:underline">
               {cert.key ? "Replace certificate" : "Upload certificate"}
@@ -1569,7 +1643,7 @@ function LicenceRow({
             </label>
             <Button
               size="sm"
-              disabled={busyRow || uploading}
+              disabled={!canSave || busyRow || uploading}
               onClick={() =>
                 void onSave(number, cert.key, cert.assetId).then(() => setEditing(false))
               }
@@ -1578,8 +1652,9 @@ function LicenceRow({
             </Button>
           </div>
           <p className="text-[12px] text-muted-foreground">
-            The gateway saves the number and its certificate as one pair, and a Food shop cannot be
-            live without both — so a corrected number needs the certificate it belongs to.
+            The gateway saves the number and its certificate as one pair, so a corrected number needs
+            the certificate it belongs to. A FOOD shop cannot be live without a 14-digit FSSAI number;
+            a Mart registration certificate and a drug licence carry the state&apos;s own shape.
           </p>
         </div>
       ) : null}

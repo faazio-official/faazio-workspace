@@ -585,3 +585,78 @@ func TestFoodStoreActivationRequiresFssai(t *testing.T) {
 		t.Fatalf("the food shop was not published: live=%v err=%v", live, err)
 	}
 }
+
+// TestStoreApplicationLicenceOtherBrands guards the Super Admin's licence correction on a shop that is
+// not FOOD (0207): a MART shop keeps its registration certificate in the fssai_* pair, so its own
+// number shape is a valid write there, a PHARMA shop's licence lands in the drug_license_* pair, and a
+// certificate-only correction leaves the number that is already stored in place.
+func TestStoreApplicationLicenceOtherBrands(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	s, err := repo.Create(ctx, "user-licence-brands-1", Seller{
+		OwnerName: "L. Brands",
+		GSTIN:     "33ABCDE1234F1Z5", PAN: "ABCDE1234F", BusinessAddress: "2 Brands St",
+		ContactPhone: "+91 9000000011", ContactEmail: "licence-brands@example.com", StateCode: "TN",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	storeIDs := map[string]string{"MART": "store-licence-brands-mart", "PHARMA": "store-licence-brands-pharma"}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from directory.stores where seller_id = $1`, s.SellerID)
+		_, _ = pool.Exec(ctx, `delete from sellers.sellers where seller_id = $1`, s.SellerID)
+	})
+	for app, storeID := range storeIDs {
+		if _, err := pool.Exec(ctx, `
+			insert into directory.stores (id, app, name, seller_id, platform_fee_pct, approval_status, is_live)
+			values ($1, $2::app_brand, $3, $4, 8, 'PENDING_REVIEW', false)`,
+			storeID, app, app+" Shop", s.SellerID); err != nil {
+			t.Fatalf("insert %s store: %v", app, err)
+		}
+	}
+
+	// A Mart shop's registration certificate carries the state's own shape, not an FSSAI's 14 digits.
+	if _, ok, err := repo.UpdateStoreApplication(ctx, s.SellerID, storeIDs["MART"], StoreApplicationUpdate{
+		FSSAINumber: "TN/12/3456/2024", FSSAIFileKey: "kyc/mart.pdf", FSSAIAssetID: "asset-mart",
+	}); err != nil || !ok {
+		t.Fatalf("mart licence write: ok=%v err=%v", ok, err)
+	}
+	// The admin replaces an unreadable drug licence with the number it keeps: a certificate-only
+	// correction must leave the stored number in place rather than clear it.
+	if _, ok, err := repo.UpdateStoreApplication(ctx, s.SellerID, storeIDs["PHARMA"], StoreApplicationUpdate{
+		DrugLicenseNumber: "TN-PH-12345", DrugLicenseFileKey: "kyc/drug.pdf", DrugLicenseAssetID: "asset-drug",
+	}); err != nil || !ok {
+		t.Fatalf("drug licence write: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := repo.UpdateStoreApplication(ctx, s.SellerID, storeIDs["PHARMA"], StoreApplicationUpdate{
+		DrugLicenseFileKey: "kyc/drug-2.pdf", DrugLicenseAssetID: "asset-drug-2",
+	}); err != nil || !ok {
+		t.Fatalf("drug certificate-only write: ok=%v err=%v", ok, err)
+	}
+
+	var martNumber, martKey, drugNumber, drugKey, drugAsset string
+	if err := pool.QueryRow(ctx, `
+		select fssai_number, coalesce(fssai_cert_key,''),
+		       drug_license_number, coalesce(drug_license_cert_key,''), coalesce(drug_license_cert_asset_id,'')
+		  from directory.stores where id = $1`, storeIDs["PHARMA"]).
+		Scan(&martNumber, &martKey, &drugNumber, &drugKey, &drugAsset); err != nil {
+		t.Fatalf("read pharma store: %v", err)
+	}
+	if drugNumber != "TN-PH-12345" || drugKey != "kyc/drug-2.pdf" || drugAsset != "asset-drug-2" {
+		t.Fatalf("the drug licence was not corrected: number=%q key=%q asset=%q", drugNumber, drugKey, drugAsset)
+	}
+	if martNumber != "" || martKey != "" {
+		t.Fatalf("the pharma write reached the fssai pair: number=%q key=%q", martNumber, martKey)
+	}
+
+	if err := pool.QueryRow(ctx, `
+		select fssai_number, coalesce(fssai_cert_key,'') from directory.stores where id = $1`,
+		storeIDs["MART"]).Scan(&martNumber, &martKey); err != nil {
+		t.Fatalf("read mart store: %v", err)
+	}
+	if martNumber != "TN/12/3456/2024" || martKey != "kyc/mart.pdf" {
+		t.Fatalf("the mart licence was not stored: number=%q key=%q", martNumber, martKey)
+	}
+}

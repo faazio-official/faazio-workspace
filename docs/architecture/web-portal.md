@@ -133,10 +133,12 @@ number and its certificate, and since `0207` the database refuses to publish one
 them — a Food shop can be filed and reviewed without a licence only if it was filed before that
 constraint, and the Stores console is where it is attached. The onboarding form uploads documents to
 the seller's private Storage; `POST /seller/stores` persists the trio and `PUT /seller/stores/{id}` /
-the Stores console let the seller edit it after creation. An admin can also correct it: the shop card on
-the district review page and the Super Admin seller page carries the FOOD number as an editable field
-with its certificate, written through `PATCH /sellers/{id}/stores/{storeId}` (the gateway pairs the two and
-`0207` still refuses a write that would leave a live Food shop on an invalid number).
+the Stores console let the seller edit it after creation. An admin corrects **any** of the three licences
+from the shop card on the district review page and the Super Admin seller page: the FOOD FSSAI pair, a
+Mart shop's registration certificate (which the gateway keeps in the same `fssai_*` pair, `0068`) and a
+PHARMA drug licence in its own pair, written through `PATCH /sellers/{id}/stores/{storeId}` — the
+gateway pairs a number with its certificate and accepts a certificate-only correction that keeps the
+stored number, and `0207` still refuses a write that would leave a live Food shop on an invalid number.
 
 **Sector-aware console chrome.** The seller UI is sector-aware rather than Zomato-flavoured. A shared
 vocabulary (`src/lib/sector.ts` — `sectorLabel` / `sectorIcon` / `sectorChip` / `orderStatusLabel`) plus

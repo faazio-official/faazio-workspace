@@ -30,7 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/http";
-import { useCategories } from "@/lib/api/hooks";
+import { useCategoryTree } from "@/lib/api/hooks";
 import { updateSellerStoreApplication, type SellerLedgerStore } from "@/lib/api";
 import type { Sector, SellerStatus } from "@/data/types";
 
@@ -226,7 +226,10 @@ function AdjustCategoryDialog({
   onSaved: () => void;
 }) {
   const app = (store.app || "MART") as Sector;
-  const categories = useCategories(app);
+  // The whole active tree, not the top-level list: `GET /categories?app=&top_level=true` returns the
+  // roots alone, so filtering those for a parent left every sub-category picker empty and the dialog
+  // claimed a root had no children even when it had them.
+  const categories = useCategoryTree(app);
   const roots = useMemo(() => categories.filter((c) => !c.parentId && c.isActive), [categories]);
   const [rootId, setRootId] = useState(store.sellerCategoryId ?? "");
   const [subId, setSubId] = useState(store.sellerSubCategoryId ?? "");

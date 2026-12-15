@@ -2977,10 +2977,12 @@ export async function cancelSellerDeletion(sellerId: string): Promise<string> {
 }
 
 /**
- * Admin: correct a shop's Mart category binding, its FOOD FSSAI licence and/or set its approval
- * verdict (0192/0207). The gateway re-checks that the category is an active root of the store's app
- * and that the sub-category is one of its children, and pairs the licence number with its
- * certificate; approving publishes that one shop and leaves the account's other shops alone.
+ * Admin: correct a shop's Mart category binding, its licence and/or set its approval verdict
+ * (0192/0207). The gateway re-checks that the category is an active root of the store's app and that
+ * the sub-category is one of its children, and pairs a licence number with its certificate;
+ * approving publishes that one shop and leaves the account's other shops alone. A shop's licence is
+ * sent in the pair its brand keeps it in: a FOOD FSSAI or a MART shop registration certificate in
+ * `fssai*` (0068), a PHARMA drug licence in `drugLicense*`.
  */
 export async function updateSellerStoreApplication(
   sellerId: string,
@@ -2993,6 +2995,10 @@ export async function updateSellerStoreApplication(
     fssaiNumber?: string;
     fssaiFileKey?: string;
     fssaiAssetId?: string;
+    /** A PHARMA drug licence: the number, sent with its certificate key and media asset id. */
+    drugLicenseNumber?: string;
+    drugLicenseFileKey?: string;
+    drugLicenseAssetId?: string;
   },
 ): Promise<void> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");

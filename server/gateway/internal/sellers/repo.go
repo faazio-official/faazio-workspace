@@ -1783,8 +1783,10 @@ func (r *Repo) MergeSellerInto(ctx context.Context, sourceID, targetID string) (
 }
 
 // StoreApplicationUpdate is the Super Admin adjustment of one shop's review (0192): the Mart category
-// binding it was submitted with, and/or the per-shop verdict. The FOOD licence (0207) is corrected on
-// the same write — an empty field keeps the stored value, so a verdict-only adjustment never clears it.
+// binding it was submitted with, and/or the per-shop verdict. The shop's licence (0207) is corrected
+// on the same write — an empty field keeps the stored value, so a verdict-only adjustment never
+// clears it. MART's registration certificate lives in the FSSAI pair (0068), a PHARMA drug licence in
+// the drug pair, so both use the same keep-what-was-not-sent rule.
 type StoreApplicationUpdate struct {
 	SellerCategoryID    *string
 	SellerSubCategoryID *string
@@ -1792,6 +1794,9 @@ type StoreApplicationUpdate struct {
 	FSSAINumber         string
 	FSSAIFileKey        string
 	FSSAIAssetID        string
+	DrugLicenseNumber   string
+	DrugLicenseFileKey  string
+	DrugLicenseAssetID  string
 }
 
 // StoreApp returns the app brand of one shop owned by sellerID, so an admin review validates the
@@ -1814,7 +1819,8 @@ func (r *Repo) StoreApp(ctx context.Context, sellerID, storeID string) (string, 
 
 // UpdateStoreApplication lets Super Admin fix or approve one shop of a seller account without touching
 // the account or its other shops. Approving sets is_live so the shop sells immediately; a pending or
-// rejected verdict unpublishes it. Returns ok=false when the shop does not belong to the seller.
+// rejected verdict unpublishes it. The store's licence is corrected on the same write, whichever pair
+// its brand keeps it in. Returns ok=false when the shop does not belong to the seller.
 func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID string, in StoreApplicationUpdate) (Seller, bool, error) {
 	if r.pool == nil {
 		return Seller{}, false, fmt.Errorf("sellers: database not configured")
@@ -1839,9 +1845,13 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 		       fssai_number = coalesce(nullif($6,''), fssai_number),
 		       fssai_cert_key = coalesce(nullif($7,''), fssai_cert_key),
 		       fssai_cert_asset_id = coalesce(nullif($8,''), fssai_cert_asset_id),
+		       drug_license_number = coalesce(nullif($9,''), drug_license_number),
+		       drug_license_cert_key = coalesce(nullif($10,''), drug_license_cert_key),
+		       drug_license_cert_asset_id = coalesce(nullif($11,''), drug_license_cert_asset_id),
 		       updated_at = now()
 		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID,
-		in.ApprovalStatus, in.FSSAINumber, in.FSSAIFileKey, in.FSSAIAssetID)
+		in.ApprovalStatus, in.FSSAINumber, in.FSSAIFileKey, in.FSSAIAssetID,
+		in.DrugLicenseNumber, in.DrugLicenseFileKey, in.DrugLicenseAssetID)
 	if err != nil {
 		return Seller{}, false, err
 	}
