@@ -11,6 +11,7 @@ import type { AppBrand, Product, StoreProfile } from '@data/types';
 import type { SduiCampaign } from '@data/home/sdui';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import AppText from '@/components/AppText';
+import type { SeeAllHandlers, SeeAllSection } from '@/lib/sduiSeeAll';
 
 /** Home grids are a compact 3-up layout: square images, 1-line names. */
 export const HOME_GRID_COLUMNS = PRODUCT_CARD_COLUMNS;
@@ -22,6 +23,12 @@ export interface SectionProps {
   onStoreClick?: (store: StoreProfile) => void;
   /** Open the Deals landing page for a campaign or vendor discounts. */
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+  /** Open the Food category drill-in (vertical list of one category / sub-category). */
+  onOpenFoodCategory?: (categoryId: string, title: string) => void;
+  /** Open the Mart / Pharma category drill-in (vertical list of one category / sub-category). */
+  onOpenCategoryDrillIn?: (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void;
+  /** Open the full row list of a metric-only section. */
+  onOpenSectionList?: (list: import('@/lib/sduiSeeAll').SeeAllSectionList) => void;
   /** A promo hero that carries a coupon hands its code to the cart (the only surface that settles one). */
   onCoupon?: (code: string) => void;
   /** Server-owned campaign definitions for this section (Home "Deals of the day"); fixture fallback. */
@@ -38,6 +45,8 @@ export interface SectionProps {
   districtIds?: string[];
   seeAllLabel?: string;
   seeAllRoute?: string;
+  /** The whole SDUI row the CTA belongs to, so its destination auto-resolves from the section. */
+  seeAllSection?: SeeAllSection;
   /** Cart line quantity for a product (0 = not added). */
   quantityOf?: (productId: string) => number;
   /** Add a product to the cart from a 3-up grid card. */
@@ -49,6 +58,17 @@ export interface SectionProps {
 // Maps the data-layer AppBrand to the navigable SubAppId.
 export function subAppIdFor(app: AppBrand): SubAppId {
   return app === 'MART' ? 'FA_MART' : app;
+}
+
+/** The CTA navigators a Home section forwards to the shared see-all resolver. */
+export function sectionSeeAllHandlers(props: SectionProps): SeeAllHandlers {
+  return {
+    onLaunchSubApp: props.onLaunchSubApp,
+    onOpenDeals: props.onOpenDeals,
+    onOpenFoodCategory: props.onOpenFoodCategory,
+    onOpenCategoryDrillIn: props.onOpenCategoryDrillIn,
+    onOpenSectionList: props.onOpenSectionList,
+  };
 }
 
 /**

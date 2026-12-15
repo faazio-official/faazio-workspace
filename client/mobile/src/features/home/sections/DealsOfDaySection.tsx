@@ -6,9 +6,9 @@ import { useRailCardWidth } from '@/theme/cards';
 import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { useInlineAdTracking } from '@/hooks/useInlineAdTracking';
-import { SectionHeader, limitRows } from './common';
+import { SectionHeader, limitRows, sectionSeeAllHandlers } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface DealsOfDaySectionProps extends SectionProps {
   /** Server-joined SDUI `dealsOfDay` rows — the only source. Empty renders nothing. */
@@ -28,8 +28,12 @@ function DealsOfDaySection({
   limit,
   seeAllLabel,
   seeAllRoute,
+  seeAllSection,
   onLaunchSubApp,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -84,7 +88,17 @@ function DealsOfDaySection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(
+          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          'FA_MART',
+          sectionSeeAllHandlers({
+            onLaunchSubApp,
+            onOpenDeals,
+            onOpenFoodCategory,
+            onOpenCategoryDrillIn,
+            onOpenSectionList,
+          }),
+        )}
       />
       <FlatList
         horizontal

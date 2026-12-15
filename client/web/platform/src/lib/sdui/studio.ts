@@ -276,6 +276,58 @@ export function isImageOnly(section: Pick<SduiSection, "id" | "kind">): boolean 
   return kind === "heroCarousel" || kind === "promoPair";
 }
 
+/**
+ * The vertical a section's "View all" deep link drills into. A vertical surface names itself; Main
+ * Home derives it from the widget kind, because a dish or store rail still lists Food rows there.
+ */
+function seeAllVerticalFor(vertical: StudioScreen, section: SduiSection): "mart" | "food" | "pharma" {
+  if (vertical === "mart" || vertical === "food" || vertical === "pharma") return vertical;
+  const kind = kindOf(section);
+  if (kind === "dishRail" || kind === "storeRail") return "food";
+  if (section.id.startsWith("pharma")) return "pharma";
+  return "mart";
+}
+
+/**
+ * The `seeAllRoute` a section's "View all" CTA should carry, derived from what the admin already
+ * authored — never typed by hand:
+ *  - a picked category or sub-category drills into that category's vertical list
+ *    (`faazio://<vertical>/category/<id>`);
+ *  - a store rail without a category opens its vertical's venue list (`faazio://food` on Food,
+ *    `faazio://mart/stores` elsewhere);
+ *  - a metric-only rail (discount / newest / top rated) opens the full list for its own section id
+ *    (`faazio://deals/section/<sectionId>`).
+ * Mirrors the Go `autoSeeAllRoute` the gateway applies when hydrating a section, so a document
+ * published before auto-wiring keeps working.
+ */
+export function deriveAutoSeeAllRoute(vertical: StudioScreen, section: SduiSection): string {
+  const target = seeAllVerticalFor(vertical, section);
+  const categoryId = section.taxonomyCategoryIds?.[0]?.trim();
+  if (categoryId) return `faazio://${target}/category/${categoryId}`;
+  if (kindOf(section) === "storeRail") {
+    return target === "food" ? "faazio://food" : `faazio://${target}/stores`;
+  }
+  return `faazio://deals/section/${section.id}`;
+}
+
+/** Human wording for the auto-linked destination pill in the Inspector. */
+export function describeAutoSeeAllRoute(
+  vertical: StudioScreen,
+  section: SduiSection,
+  categoryLabel?: string,
+): string {
+  const categoryId = section.taxonomyCategoryIds?.[0]?.trim();
+  if (categoryId) {
+    return `Opens vertical list for: ${categoryLabel?.trim() || categoryId}`;
+  }
+  const sortLabel =
+    SORT_MODES.find((mode) => mode.key === (section.sort ?? "newest"))?.label ?? "Newest";
+  if (kindOf(section) === "storeRail") {
+    return `Opens the venue list for: ${sortLabel}`;
+  }
+  return `Opens full list for: ${sortLabel}`;
+}
+
 /** The authored grid width: the canvas and the inspector both draw this many columns. */
 export function gridColumns(section: SduiSection): 2 | 3 {
   return numberPreset(section, "columns", 3) === 2 ? 2 : 3;

@@ -7,3 +7,9 @@ export {
   selectHeroWidget,
   type SduiHeroTarget,
 } from './heroResolver';
+export {
+  headerBackdropGradient,
+  headerInk,
+  headerSearchPlaceholder,
+  isLightHex,
+} from './headerTheme';

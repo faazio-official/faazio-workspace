@@ -3,9 +3,9 @@ import { View, StyleSheet } from 'react-native';
 import { PRODUCT_CARD_COLUMNS, useGridMetrics } from '@/theme/cards';
 import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
-import { SectionHeader, limitRows, presetColumns, usePricedProducts } from './common';
+import { SectionHeader, limitRows, presetColumns, sectionSeeAllHandlers, usePricedProducts } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface HairSkinCareSectionProps extends SectionProps {
   /** SDUI feed rows — the only source; an empty grid is hidden by the screen. */
@@ -23,8 +23,12 @@ function HairSkinCareSection({
   limit,
   seeAllLabel,
   seeAllRoute,
+  seeAllSection,
   onLaunchSubApp,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -38,7 +42,17 @@ function HairSkinCareSection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(
+          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          'FA_MART',
+          sectionSeeAllHandlers({
+            onLaunchSubApp,
+            onOpenDeals,
+            onOpenFoodCategory,
+            onOpenCategoryDrillIn,
+            onOpenSectionList,
+          }),
+        )}
       />
       <View style={[styles.grid, { columnGap: grid.gap, paddingHorizontal: grid.gutter }]}>
         {priced.map((product) => {

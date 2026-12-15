@@ -249,6 +249,26 @@ export const DEFAULT_HEADER_THEME: SduiHeaderTheme = {
   status_bar_style: "light",
 };
 
+/**
+ * The built-in header each surface actually paints with no document published, so a first publish
+ * starts from what the customer app already shows: the blue hub on Home, and the Mart / Pharma
+ * brand band (with its white search pill) on those sub-apps. Publishing a Mart banner therefore
+ * leaves the Mart header looking as it did instead of repainting it with Home's blue.
+ * Food publishes its own document today, so its default stays the Home one.
+ */
+export const SURFACE_DEFAULT_HEADER_THEMES: Record<SduiVertical, SduiHeaderTheme> = {
+  home: DEFAULT_HEADER_THEME,
+  mart: { background_hex: "#FFC107", search_bar_bg_hex: "#FFFFFF", status_bar_style: "dark" },
+  food: DEFAULT_HEADER_THEME,
+  pharma: { background_hex: "#14B8A6", search_bar_bg_hex: "#FFFFFF", status_bar_style: "dark" },
+};
+
+/** The pre-publish header theme for a surface (an unknown vertical gets the Home hub default). */
+export function defaultHeaderThemeFor(vertical: string): SduiHeaderTheme {
+  const theme = SURFACE_DEFAULT_HEADER_THEMES[vertical as SduiVertical];
+  return { ...(theme ?? DEFAULT_HEADER_THEME) };
+}
+
 export interface LayoutIssue {
   path: string;
   message: string;
@@ -279,7 +299,17 @@ export const SDUI_ROUTE_PRESETS = [
   { value: "faazio://deals", label: "Deals" },
 ] as const;
 
-const SDUI_ROUTE_RE = /^faazio:\/\/[a-z0-9][a-z0-9\-/]*(?:\?[^\s]*)?$/i;
+/**
+ * The deep-link shapes the CTA may carry:
+ *  - `faazio://<vertical>` — the vertical's own screen;
+ *  - `faazio://<vertical>/category/<id>` — a category or sub-category vertical list;
+ *  - `faazio://<vertical>/stores` — the vertical's venue list;
+ *  - `faazio://deals/section/<sectionId>` — the full list of a metric-only rail.
+ * Any other `faazio://<app>/<path>` route an older document already carries stays valid so it
+ * round-trips through publish instead of being rejected.
+ */
+const SDUI_ROUTE_RE =
+  /^faazio:\/\/[a-z0-9][a-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:\?[^\s]*)?$/i;
 
 /** True for a route the mobile resolver understands (`faazio://<app>[/<path>]`). */
 export function isValidSduiRoute(route: string): boolean {
@@ -338,8 +368,10 @@ export const sduiSectionSchema = z.object({
   maxDistanceKm: z.number().min(0).max(100).optional(),
   // Inline sponsored ads inside this rail (0208). Absent = ON; the engine owns the count.
   inlineAds: z.boolean().optional(),
-  // Explicit "View all >" label and its deep link. The category a CTA drills into is the section's
-  // own taxonomyCategoryIds, so the CTA never names a second, unread category id.
+  // Explicit "View all >" label and its deep link. The destination is auto-derived from the
+  // section's own taxonomyCategoryIds / kind / sort (see `deriveAutoSeeAllRoute` in
+  // lib/sdui/studio.ts); the route stays stored so an older document and a manual override
+  // round-trip unchanged.
   seeAllLabel: z.string().max(40).optional(),
   seeAllRoute: z
     .string()

@@ -8,7 +8,7 @@ import { SPACE } from '@/theme/spacing';
 import { useGridMetrics, MART_GRID_COLUMNS } from '@/theme/cards';
 import AppText from '@/components/AppText';
 import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
-import type { Product } from '@data/types';
+import type { Product, SpecialDish } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
 import { adCampaigns, getCampaignProducts, getCampaignStore } from '@data/home/campaigns';
 import { getStoreById } from '@data/directory/stores';
@@ -23,6 +23,8 @@ import {
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { RootStackParamList } from '@/navigation/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
+import { FoodRailDishList } from '@/components/sdui/FoodRailDishList';
+import { dishToProduct } from '@data/food/specials';
 import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
@@ -33,16 +35,20 @@ type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
  *   day" carousel "View all").
  * - `discounts`: a vendor's discounted products (from the Mart vendor profile
  *   "View All").
- * - `martDeals` / `martEssentials`: a Mart rail's full product list (from the rail
- *   "View All"), catalog-resolved from the passed `productIds`.
+ * - `martDeals` / `martEssentials`: a rail's full row list (from the rail "View
+ *   All"), catalog-resolved from the passed `productIds` — and, for a Food rail
+ *   (`vertical: 'FOOD'`), the section's dishes drawn as the vertical menu rows.
  */
 export function DealsLandingScreen({ navigation, route }: Props) {
-  const { mode, campaignId, storeId, productIds, title: routeTitle } = route.params;
+  const { mode, campaignId, storeId, productIds, dishIds, sectionId, title: routeTitle, vertical } =
+    route.params;
   const insets = useSafeAreaInsets();
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const isListMode = mode === 'martDeals' || mode === 'martEssentials';
+  // A Food rail's "View all" opens the section's dishes as the vertical menu list.
+  const isFoodDishList = isListMode && (vertical === 'FOOD' || (dishIds?.length ?? 0) > 0);
   // Both modes share the Mart 3-up grid: square images, 2-line names. Daily Essentials keeps no
   // rating badge and no add control.
   const isEssentialsGrid = mode === 'martEssentials';
@@ -298,6 +304,37 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     },
     [qtyOf, handleProductPress, addToCart, updateQuantity, isEssentialsGrid, gridCardW],
   );
+
+  const openDish = useCallback(
+    (dish: SpecialDish) => navigation.navigate('ProductDetail', { product: dishToProduct(dish) }),
+    [navigation],
+  );
+
+  // A Food rail's full list: the section's dishes in the same vertical MenuItemRow layout the
+  // restaurant menu and the Food category drill-in use. Rendered by the shared SDUI component so
+  // the ecommerce entry screen never imports the Food feature directly.
+  if (isFoodDishList) {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
+          <TouchableOpacity
+            onPress={handleBack}
+            style={styles.backBtn}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <ArrowLeft size={ms(20)} color="#1E2022" strokeWidth={2.6} />
+          </TouchableOpacity>
+          <AppText style={styles.topBarTitle} numberOfLines={1}>
+            {routeTitle || 'Dishes'}
+          </AppText>
+        </View>
+        <FoodRailDishList sectionId={sectionId} dishIds={dishIds} onDishPress={openDish} />
+      </View>
+    );
+  }
 
   const notFound =
     (mode === 'campaign' && !campaign && !campaignView && !campaignLoading) ||

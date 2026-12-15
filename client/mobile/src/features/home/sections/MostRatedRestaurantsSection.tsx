@@ -8,9 +8,9 @@ import NearbyRestaurantRow from '@/features/food/components/NearbyRestaurantRow'
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
 import type { LatLng } from '@/utils/distance';
 import { haversineKm } from '@/utils/distance';
-import { SectionHeader, limitRows, subAppIdFor } from './common';
+import { SectionHeader, limitRows, sectionSeeAllHandlers, subAppIdFor } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface MostRatedRestaurantsSectionProps extends SectionProps {
   /** SDUI-joined stores (directory.stores); absent → the section has no rows (no bundled fallback). */
@@ -67,8 +67,12 @@ function MostRatedRestaurantsSection({
   limit,
   seeAllLabel,
   seeAllRoute,
+  seeAllSection,
   onLaunchSubApp,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
 }: MostRatedRestaurantsSectionProps) {
   const origin = useLiveOrigin();
   const source: RestaurantStore[] = stores ?? [];
@@ -82,7 +86,17 @@ function MostRatedRestaurantsSection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FOOD', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(
+          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          'FOOD',
+          sectionSeeAllHandlers({
+            onLaunchSubApp,
+            onOpenDeals,
+            onOpenFoodCategory,
+            onOpenCategoryDrillIn,
+            onOpenSectionList,
+          }),
+        )}
       />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {limitRows(topRated, limit).map((store) => (

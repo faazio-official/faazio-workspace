@@ -60,8 +60,8 @@ import {
   type SduiPreviewSection,
 } from "@/lib/api/sduiLayouts";
 import {
-  DEFAULT_HEADER_THEME,
   SDUI_SCHEMA_VERSION,
+  defaultHeaderThemeFor,
   type SduiHeaderTheme,
   type SduiLayoutPayload,
   validateLayout,
@@ -217,7 +217,7 @@ export default function SuperSduiStudio() {
       if (!live.published) {
         // The app is painting its shipped header, so the editor starts there and Publish writes this
         // scope's first document. Say so instead of failing, and never pretend it is live.
-        setTheme({ ...DEFAULT_HEADER_THEME });
+        setTheme(defaultHeaderThemeFor(scopeScreen));
         setThemeNotice(
           `Nothing is published for ${scopeScreen} yet — this is the default header; Publish makes it live.`,
         );
@@ -584,7 +584,7 @@ export default function SuperSduiStudio() {
         schema_version: SDUI_SCHEMA_VERSION,
         // This scope's first publish has no live document to carry a theme from: ship the default the
         // editor is showing, so the publish is a valid document instead of an abort.
-        header_theme: theme ?? live.headerTheme ?? DEFAULT_HEADER_THEME,
+        header_theme: theme ?? live.headerTheme ?? defaultHeaderThemeFor(screen),
         widgets,
       };
       const check = validateLayout(payload);
@@ -894,6 +894,7 @@ export default function SuperSduiStudio() {
             leaves={leaves}
             productOptions={productOptions}
             storeOptions={storeOptions}
+            vertical={screen}
             onPatch={(patch) => {
               if (!selected) return;
               patchSection(selected.id, patch);

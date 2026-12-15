@@ -119,11 +119,16 @@ func (s *Service) layoutSections(ctx context.Context, vertical, district string)
 	return s.layouts.Home(ctx, vertical)
 }
 
-// foodSectionIDs is the Food feed's allowlist: the house hero banners, the curated "Today's
+// foodSectionIDs are the shipped Food layout's ids: the house hero banners, the curated "Today's
 // Special" dish order, and the "Top Rated Restaurants" store rail (`mostRatedVenues`, ranked from
 // `directory.stores` with `app = 'FOOD'` — the single restaurant source since 0206, distinct from
 // Home's cross-app `mostRatedDining`), served on their own endpoint (`GET /sdui/food`) so Food gets
 // independent curation and an independent payload/ETag from Home and Mart.
+//
+// A published Food document is authoritative: every section it carries (any Studio-authored id,
+// in its Studio order) is compiled for the vertical, and this set only decides ownership for a
+// document that predates the section-level `vertical` field — plus the shipped fallback layout when
+// nothing is published for the surface.
 var foodSectionIDs = map[string]struct{}{
 	"foodHero":        {},
 	"foodSpecials":    {},
@@ -180,8 +185,81 @@ type railFill struct {
 // published for it (kind, taxonomy leaves, fill mode, sort, limit), never from its literal id.
 
 // railFillLimit is how many cards an auto-filled rail carries when the section does not set a limit
-// (the admin editor can override it per rail).
+// (the admin editor can override it per rail). It is also the horizontal-rail cap the phone draws.
 const railFillLimit = 12
+
+// railLimitFor is the row cap a rail honours. The `dishRail` and `productRail` widgets are the
+// 10–12 card horizontal rails the customer app draws: an unset limit defaults to railFillLimit (12)
+// and a larger authored limit is capped at it, so a Studio-authored rail never ships a 30-card
+// horizontal strip. Every other widget keeps its own authored limit.
+func railLimitFor(section contracts.SduiSection) int {
+	limit := section.Limit
+	if section.Kind == "dishRail" || section.Kind == "productRail" {
+		if limit <= 0 || limit > railFillLimit {
+			return railFillLimit
+		}
+	}
+	if limit <= 0 {
+		return railFillLimit
+	}
+	return limit
+}
+
+// dishDiscountPercent is a dish card's markdown percentage, derived only from an authored MRP above
+// the price. Mirrors discountPercent for products.
+func dishDiscountPercent(d contracts.DishCard) int64 {
+	if d.Original == nil || *d.Original <= d.Price || *d.Original == 0 {
+		return 0
+	}
+	return (*d.Original - d.Price) * 100 / *d.Original
+}
+
+// ratingValue unwraps an optional rating so a row without one keeps the zero value.
+func ratingValue(r *float64) float64 {
+	if r == nil {
+		return 0
+	}
+	return *r
+}
+
+// sortDishes orders a rail's dishes by the section's metric: "discount" leads with the biggest
+// markdown, "top_rated" with the highest rating and "price_asc" with the cheapest dish; every other
+// mode ("newest", "most_bought", the zero value) keeps the feeder's newest-approval order. A copy is
+// sorted so the cached per-scope pool is never mutated.
+func sortDishes(rows []contracts.DishCard, order string) []contracts.DishCard {
+	if len(rows) < 2 || order == "" || order == "newest" || order == "most_bought" {
+		return rows
+	}
+	sorted := append([]contracts.DishCard(nil), rows...)
+	switch order {
+	case "discount":
+		sort.SliceStable(sorted, func(i, j int) bool {
+			di, dj := dishDiscountPercent(sorted[i]), dishDiscountPercent(sorted[j])
+			if di != dj {
+				return di > dj
+			}
+			return sorted[i].DishID < sorted[j].DishID
+		})
+	case "top_rated":
+		sort.SliceStable(sorted, func(i, j int) bool {
+			ri, rj := ratingValue(sorted[i].Rating), ratingValue(sorted[j].Rating)
+			if ri != rj {
+				return ri > rj
+			}
+			return sorted[i].DishID < sorted[j].DishID
+		})
+	case "price_asc":
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].Price != sorted[j].Price {
+				return sorted[i].Price < sorted[j].Price
+			}
+			return sorted[i].DishID < sorted[j].DishID
+		})
+	default:
+		return rows
+	}
+	return sorted
+}
 
 // retiredKinds are the widget presets this plane no longer serves: `adShelves` and `adRail` were the
 // standalone paid shelves, replaced by inline sponsored cards inside the organic rails (0208). The kinds
@@ -236,6 +314,44 @@ func sectionApp(section contracts.SduiSection) contracts.App {
 	default:
 		return verticalApp(surfaceOf(section))
 	}
+}
+
+// seeAllVerticalFor names the surface a section's "View all" CTA drills into. A vertical compile
+// names its own surface; a Main Home compile derives it from the widget kind, because a dish or store
+// rail still lists Food rows there. Mirrors the Studio's `deriveAutoSeeAllRoute`.
+func seeAllVerticalFor(vertical string, section contracts.SduiSection) string {
+	switch vertical {
+	case verticalMart, verticalFood, verticalPharma:
+		return vertical
+	}
+	switch section.Kind {
+	case "dishRail", "storeRail":
+		return verticalFood
+	}
+	if sectionApp(section) == contracts.AppPharma {
+		return verticalPharma
+	}
+	return verticalMart
+}
+
+// autoSeeAllRoute derives the trailing CTA destination for a section published with a label but no
+// route (every document written before auto-wiring). A picked category or sub-category drills into
+// that vertical's category list, a store rail opens its venue list (`faazio://food` on Food), and a
+// metric-only rail (discount / newest / top rated) opens the deals list for its own section id.
+func autoSeeAllRoute(vertical string, section contracts.SduiSection) string {
+	target := seeAllVerticalFor(vertical, section)
+	if len(section.TaxonomyCategoryIDs) > 0 {
+		if id := strings.TrimSpace(section.TaxonomyCategoryIDs[0]); id != "" {
+			return "faazio://" + target + "/category/" + id
+		}
+	}
+	if section.Kind == "storeRail" {
+		if target == verticalFood {
+			return "faazio://food"
+		}
+		return "faazio://" + target + "/stores"
+	}
+	return "faazio://deals/section/" + section.ID
 }
 
 // sectionFill resolves the fill recipe of a published section from what the Studio authored for it
@@ -294,20 +410,23 @@ var verticalSectionIDs = func() map[string]struct{} {
 
 
 // verticalOwned reports whether a section belongs to a vertical feed rather than Main Home. A
-// Studio-created section inherits its vertical from the id prefix, exactly as sectionApp decides the
-// app it fills from.
-func verticalOwned(id string) bool {
-	if _, ok := verticalSectionIDs[id]; ok {
+// Studio-created section names its surface explicitly (`vertical`), so that wins; a document that
+// predates the field keeps the id-prefix ownership the feeds were built around.
+func verticalOwned(section contracts.SduiSection) bool {
+	if v := strings.ToLower(strings.TrimSpace(section.Vertical)); v != "" {
+		return v != verticalHome
+	}
+	if _, ok := verticalSectionIDs[section.ID]; ok {
 		return true
 	}
-	return strings.HasPrefix(id, "mart") || strings.HasPrefix(id, "food") || strings.HasPrefix(id, "pharma")
+	return strings.HasPrefix(section.ID, "mart") || strings.HasPrefix(section.ID, "food") || strings.HasPrefix(section.ID, "pharma")
 }
 
 // homeFeed is the compiled layout minus every vertical-owned section.
 func homeFeed(sections []contracts.HomeSection) []contracts.HomeSection {
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
-		if verticalOwned(section.ID) {
+		if verticalOwned(section.SduiSection) {
 			continue
 		}
 		out = append(out, section)
@@ -987,14 +1106,23 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 			}
 		}
 		rendered := contracts.HomeSection{SduiSection: section}
-		limit := section.Limit
-		if limit <= 0 {
-			limit = railFillLimit
+		// A CTA published before auto-wiring carries a label with no route: derive it here from the
+		// same category / kind / metric rule the Studio uses, so an older document still opens its
+		// full list instead of a dead control.
+		if rendered.SeeAllLabel != "" && rendered.SeeAllRoute == "" {
+			rendered.SeeAllRoute = autoSeeAllRoute(vertical, section)
 		}
+		limit := railLimitFor(section)
 		if filled && !pinnedOnly {
 			products = append(products, fills.top(rule, section.ID, section.Sort, limit)...)
 			if rule.dishes {
-				rendered.Dishes = fills.dishes(section.ID)
+				// The Food rail is the same 10–12 card horizontal strip as a product rail: order the
+				// dishes by the section's metric, then apply the row cap the section authored.
+				dishes := sortDishes(fills.dishes(section.ID), section.Sort)
+				if len(dishes) > limit {
+					dishes = dishes[:limit]
+				}
+				rendered.Dishes = dishes
 				rendered.Cuisines = fills.cuisines(section.ID)
 			}
 			if len(section.Chips) > 0 {

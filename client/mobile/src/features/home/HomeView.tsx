@@ -36,6 +36,7 @@ import FilterFeedSection from '@/features/home/sections/FilterFeedSection';
 import { brandRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
+import type { SeeAllSection, SeeAllSectionList } from '@/lib/sduiSeeAll';
 import { ms, vs, hs } from '@/utils/responsive';
 import { neutral } from '@/theme/brandTokens';
 
@@ -46,6 +47,12 @@ interface HomeViewProps {
   /** After an Add increments to 1, open the product's vendor/restaurant/medical store page. */
   onAddOpenStore?: (product: QuickAddInput) => void;
   onOpenDeals?: (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => void;
+  /** A category-bound rail CTA opens the Food vertical list for that category / sub-category. */
+  onOpenFoodCategory?: (categoryId: string, title: string) => void;
+  /** A Mart / Pharma category-bound rail CTA opens the root category vertical list. */
+  onOpenCategoryDrillIn?: (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void;
+  /** A metric-only rail's CTA opens its full row list. */
+  onOpenSectionList?: (list: SeeAllSectionList) => void;
   /** Coins promo cards above the shopping rails open the "You" streak page. */
   onOpenYou?: () => void;
   /** A promo hero that carries a coupon hands its code to the cart. */
@@ -77,6 +84,8 @@ interface HomeRow {
   /** Trailing CTA from the SDUI document; absent means the section draws no CTA. */
   seeAllLabel?: string;
   seeAllRoute?: string;
+  /** Taxonomy leaves the rail is scoped to; its CTA drills into the first one. */
+  taxonomyCategoryIds?: string[];
   /** Locked native geometry published with the kind (`columns`, `radiusKm`, `placement`, `liveGeo`…). */
   preset?: Record<string, unknown>;
   /** Studio metadata published alongside the preset (display hints only). */
@@ -177,6 +186,9 @@ function HomeView({
   onStoreClick,
   onAddOpenStore,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
   onCoupon,
   onOpenYou,
   scrollY,
@@ -224,13 +236,29 @@ function HomeView({
       onProductClick,
       onStoreClick,
       onOpenDeals,
+      onOpenFoodCategory,
+      onOpenCategoryDrillIn,
+      onOpenSectionList,
       onCoupon,
       quantityOf,
       onAddToCart,
       onUpdateQuantity,
       onAddOpenStore,
     }),
-    [onLaunchSubApp, onProductClick, onStoreClick, onOpenDeals, onCoupon, quantityOf, onAddToCart, onUpdateQuantity, onAddOpenStore],
+    [
+      onLaunchSubApp,
+      onProductClick,
+      onStoreClick,
+      onOpenDeals,
+      onOpenFoodCategory,
+      onOpenCategoryDrillIn,
+      onOpenSectionList,
+      onCoupon,
+      quantityOf,
+      onAddToCart,
+      onUpdateQuantity,
+      onAddOpenStore,
+    ],
   );
 
   // Server-driven SDUI: section order, kind and joined rows all come from the gateway document.
@@ -266,6 +294,7 @@ function HomeView({
       accent: s.accent,
       seeAllLabel: s.seeAllLabel,
       seeAllRoute: s.seeAllRoute,
+      taxonomyCategoryIds: s.taxonomyCategoryIds,
       preset: s.preset,
       layout: s.layout,
       fillMode: s.fillMode,
@@ -355,6 +384,16 @@ function HomeView({
       const emptyRail = rows.length === 0;
       // Every authored field (title, subtitle, accent, CTA, preset, limit, sort …) travels with the
       // row; the renderer never substitutes copy the document did not publish.
+      const seeAllSection: SeeAllSection = {
+        id,
+        kind: widget,
+        title: row.title,
+        seeAllLabel: row.seeAllLabel,
+        seeAllRoute: row.seeAllRoute,
+        taxonomyCategoryIds: row.taxonomyCategoryIds,
+        products: rows.map((product) => ({ id: product.id })),
+        dishes: row.dishes,
+      };
       const authored = {
         title: row.title,
         subtitle: row.subtitle,
@@ -367,6 +406,7 @@ function HomeView({
         districtIds: row.districtIds,
         seeAllLabel: row.seeAllLabel,
         seeAllRoute: row.seeAllRoute,
+        seeAllSection,
       };
 
       switch (widget) {

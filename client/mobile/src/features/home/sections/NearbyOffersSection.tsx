@@ -9,9 +9,9 @@ import type { Coordinates } from '@/services/location';
 import { formatDistanceKm } from '@/utils/distance';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import type { Product } from '@data/types';
-import { SectionHeader, limitRows, presetNumber, usePricedProducts } from './common';
+import { SectionHeader, limitRows, presetNumber, sectionSeeAllHandlers, usePricedProducts } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface NearbyOffersSectionProps extends SectionProps {
   /** SDUI `nearbyOffers` rows — the curated pins the document published. */
@@ -41,8 +41,12 @@ function NearbyOffersSection({
   limit,
   seeAllLabel,
   seeAllRoute,
+  seeAllSection,
   onLaunchSubApp,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -99,7 +103,17 @@ function NearbyOffersSection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FA_MART', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(
+          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          'FA_MART',
+          sectionSeeAllHandlers({
+            onLaunchSubApp,
+            onOpenDeals,
+            onOpenFoodCategory,
+            onOpenCategoryDrillIn,
+            onOpenSectionList,
+          }),
+        )}
       />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {priced.map((product) => {

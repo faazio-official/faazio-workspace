@@ -157,8 +157,9 @@ export type RootStackParamList = {
    * Deals landing page — one page, four entry modes:
    * - `campaign`: a brand campaign's products (from the Home "Deals of the day" carousel).
    * - `discounts`: a vendor's discounted products (from the Mart vendor profile "View All").
-   * - `martDeals` / `martEssentials`: a Mart rail's full product list (from the rail "View All"),
-   *   supplied as `productIds` resolved through the catalog (no Home-owned fixture).
+   * - `martDeals` / `martEssentials`: a rail's full row list (from the rail "View All"), supplied as
+   *   `productIds` resolved through the catalog — and, for a Food rail, `dishIds` resolved from the
+   *   Food SDUI section (`sectionId`) and drawn as the vertical menu rows.
    */
   DealsLanding: {
     mode: 'campaign' | 'discounts' | 'martDeals' | 'martEssentials';
@@ -166,6 +167,12 @@ export type RootStackParamList = {
     storeId?: string;
     /** Explicit catalog id list for the `martDeals` / `martEssentials` modes. */
     productIds?: string[];
+    /** Explicit `directory.menus` dish id list for a Food rail's full list. */
+    dishIds?: string[];
+    /** The SDUI section the list came from (Food dish list resolution). */
+    sectionId?: string;
+    /** The vertical the rail belongs to; `FOOD` draws the vertical dish rows. */
+    vertical?: 'MART' | 'FOOD' | 'PHARMA';
     /** Optional display title for a product-list mode (defaults to the rail label). */
     title?: string;
   };

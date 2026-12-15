@@ -14,6 +14,8 @@ import { availabilityFields } from '@/lib/availability';
 
 export interface RestaurantFeed {
   specials: SpecialDish[];
+  /** Every section of the published Food layout, in the Studio's order (rails + hero). */
+  sections: FoodFeedSection[];
   restaurants: FoodRestaurant[];
   /** Cuisine / category pills derived from the district's real ACTIVE dishes (`foodSpecials.cuisines`). */
   cuisines: CuisinePill[];
@@ -39,9 +41,9 @@ export interface RestaurantFeed {
 }
 
 /** One compiled Food SDUI section (ID-only leaf + joined rows). */
-type FoodFeedSection = SduiSection & {
+export type FoodFeedSection = SduiSection & {
   products: ProductView[];
-  stores?: { id: string }[];
+  stores?: StoreRecord[];
   /** Newest approved ACTIVE dishes of the shopper's district. */
   dishes?: DishCard[];
   /** Cuisine / category pills of the district. */
@@ -49,7 +51,7 @@ type FoodFeedSection = SduiSection & {
 };
 
 /** Map a server catalog row to the Food specials rail model (server money/image wins). */
-function productToDish(p: ProductView): SpecialDish {
+export function productToDish(p: ProductView): SpecialDish {
   const dietary = String(p.attributes?.dietary ?? '');
   return {
     id: p.id,
@@ -127,7 +129,7 @@ export function storeToRestaurant(s: StoreRecord): FoodRestaurant {
  * district) onto the rail's `SpecialDish`. Menu rows carry no rating/cuisine of their own, so only
  * the fields the server actually owns are set.
  */
-function dishCardToDish(d: DishCard): SpecialDish {
+export function dishCardToDish(d: DishCard): SpecialDish {
   return {
     id: d.id,
     dishName: d.name,
@@ -150,6 +152,20 @@ function dishCardToDish(d: DishCard): SpecialDish {
     inStock: d.inStock !== false,
     ...availabilityFields(d),
   };
+}
+
+/**
+ * One Food SDUI section's dish rows: the server-joined `products` (legacy Food rails) first, then the
+ * compiled `dishes` the catalog join did not already carry, de-duplicated by id so a product rail and
+ * a dish rail never draw two cards for one dish.
+ */
+export function sectionDishes(section: FoodFeedSection): SpecialDish[] {
+  const joined = (section.products ?? []).map(productToDish);
+  const seen = new Set(joined.map((dish) => dish.id));
+  const newest = (section.dishes ?? [])
+    .filter((dish) => !seen.has(dish.id))
+    .map(dishCardToDish);
+  return [...joined, ...newest];
 }
 
 /**
@@ -206,6 +222,7 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
   if (offline) {
     return {
       specials: [],
+      sections: [],
       restaurants: [],
       topFoods: [],
       cuisines: [],
@@ -261,6 +278,7 @@ export async function fetchRestaurantFeed(): Promise<RestaurantFeed> {
 
   return {
     specials: specialDishes,
+    sections: feedAuthoritative ? foodFeed : [],
     restaurants: vendors,
     cuisines: feedAuthoritative ? (specials?.cuisines ?? []) : [],
     // "What's on your mind?" is the district's real ACTIVE dish cards grouped by cuisine — no

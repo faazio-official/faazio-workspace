@@ -34,6 +34,8 @@ export interface MartFeedSection {
   /** Trailing CTA label and the deep link it opens; empty means the rail has no "View all". */
   seeAllLabel: string;
   seeAllRoute: string;
+  /** Taxonomy leaves the rail was scoped to; its CTA drills into the first one. */
+  taxonomyCategoryIds: string[];
   /** Row cap the compile pass applied; 0 means the rail's own default. */
   limit: number;
   /** Collapse to 0px when this scope resolved no rows for the section. */
@@ -139,6 +141,7 @@ export async function fetchMartFeed(): Promise<MartFeed> {
     accent: section.accent ?? '',
     seeAllLabel: section.seeAllLabel ?? '',
     seeAllRoute: section.seeAllRoute ?? '',
+    taxonomyCategoryIds: section.taxonomyCategoryIds ?? [],
     limit: section.limit ?? 0,
     hideWhenEmpty: section.hideWhenEmpty ?? false,
     preset: section.preset ?? {},
