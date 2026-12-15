@@ -150,6 +150,7 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   { label: "District admins", to: "/admin/super/district-admins", icon: UserCog, group: "Governance", capability: "districtAdmins.read" },
   { label: "Credentials", to: "/admin/super/credentials", icon: KeyRound, group: "Governance", capability: "portalUsers.read" },
   { label: "App config", to: "/admin/super/app-config", icon: SlidersHorizontal, group: "Governance", capability: "appConfig.read" },
+  { label: "Legal & policies", to: "/admin/super/legal", icon: FileText, group: "Governance", capability: "appConfig.read" },
   { label: "Users", to: "/admin/super/users", icon: Users, group: "Governance", capability: "portalUsers.read" },
   { label: "District coverage", to: "/admin/super/districts", icon: Grid2x2, group: "Governance", capability: "districts.read" },
   { label: "Sellers", to: "/admin/super/sellers", icon: Users, group: "Supply", capability: "sellers.read" },

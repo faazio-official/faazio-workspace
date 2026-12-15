@@ -9,15 +9,103 @@
 //   Hours  → open early / stay open late, MART · FOOD · PHARMA.
 //   Rush   → extra prep time during a peak, FOOD only, and only while the shop is open.
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, Clock, FileText, RotateCcw, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
 import { shopStatus, shopStatusLabel, NOT_LIVE_PENDING_COPY } from "@/components/sellers/shells";
 import { setStoreAvailability } from "@/lib/api";
-import { useSellerScope } from "@/lib/api/hooks";
+import { useSellerMe, useSellerScope } from "@/lib/api/hooks";
 import { usePortalStore } from "@/lib/api/store";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { cn } from "@/lib/utils";
+import type { SellerReadiness } from "@/data/types";
+
+/**
+ * "Set up your shop" prompt (0232). The seller's readiness is computed by the gateway on every read,
+ * so this card names exactly what is still missing — a field, a document, the phone OTP or an
+ * unsigned agreement — instead of a generic warning.
+ */
+export function ShopSetupCard({ readiness }: { readiness?: SellerReadiness | undefined }) {
+  const fields = readiness?.missingFields.length ?? 0;
+  const docs = readiness?.missingDocuments.length ?? 0;
+  const phoneOk = readiness?.phoneVerified ?? false;
+  const agreementsOk = readiness?.agreementsSigned ?? false;
+  const pending = readiness?.pendingAgreementSlugs.length ?? 0;
+  const badges: string[] = [];
+  if (fields > 0) badges.push(`Missing details (${fields})`);
+  if (docs > 0) badges.push(`Missing documents (${docs})`);
+  if (!phoneOk) badges.push("Verify phone OTP");
+  if (!agreementsOk) badges.push(pending > 0 ? `Sign legal agreements (${pending})` : "Sign legal agreements");
+  return (
+    <div className="rounded-2xl border border-warning/40 bg-warning-soft p-4">
+      <p className="text-sm font-bold text-warning">Complete your shop setup</p>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+        Finish the remaining steps below to unlock adding products and dishes to your shop.
+      </p>
+      {badges.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {badges.map((b) => (
+            <span
+              key={b}
+              className="rounded-full border border-warning/40 bg-card px-2 py-0.5 text-[11px] font-semibold text-warning"
+            >
+              {b}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <Link
+        href="/seller/setup"
+        className="mt-3 inline-flex min-h-10 items-center gap-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background"
+      >
+        Set up your shop <ChevronRight className="h-4 w-4" />
+      </Link>
+    </div>
+  );
+}
+
+/** The blocker a product/dish creation screen shows while the shop is not set up (0232). */
+export function ShopSetupBlocked({ readiness, kind }: { readiness: SellerReadiness; kind: "product" | "dish" }) {
+  const what = kind === "dish" ? "dishes" : "products";
+  return (
+    <div className="px-4 pt-4">
+      <div className="rounded-2xl border border-warning/40 bg-warning-soft p-4">
+        <p className="text-sm font-bold text-warning">Set up your shop before adding {what}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Your shop is not fully set up yet, so new {what} cannot be submitted. Complete the steps below
+          and come back.
+        </p>
+        <ul className="mt-2 space-y-1 text-[11px] font-semibold text-warning">
+          {readiness.missingFields.length > 0 ? <li>Missing fields: {readiness.missingFields.join(", ")}</li> : null}
+          {readiness.missingDocuments.length > 0 ? (
+            <li>Missing docs: {readiness.missingDocuments.join(", ")}</li>
+          ) : null}
+          {!readiness.phoneVerified ? <li>Phone OTP not verified</li> : null}
+          {!readiness.agreementsSigned ? <li>Legal agreements not signed</li> : null}
+        </ul>
+        <Link
+          href="/seller/setup"
+          className="mt-3 inline-flex min-h-10 items-center gap-1 rounded-xl bg-foreground px-4 text-sm font-semibold text-background"
+        >
+          Go to Set up your shop <ChevronRight className="h-4 w-4" />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Wraps a creation screen: renders the page as usual once the shop is set up (or when readiness
+ * could not be read, so a gateway blip never locks the screen), and the blocker while it is not.
+ */
+export function ShopSetupGate({ children, kind }: { children: ReactNode; kind: "product" | "dish" }) {
+  const { me } = useSellerMe();
+  const readiness = me?.readiness;
+  if (readiness && !readiness.setupComplete) {
+    return <ShopSetupBlocked readiness={readiness} kind={kind} />;
+  }
+  return <>{children}</>;
+}
 
 export const FOOD_CLOSE_REASONS = [
   "Kitchen is full",
@@ -129,6 +217,11 @@ export function ShopStatusStrip() {
   // The scope hook, not a bare active store: it is the only read that knows whether the list is
   // still loading or failed, which is what stops an empty row becoming a false status.
   const { activeStore, loading, sellerStoresError, reloadStores } = useSellerScope();
+  // The gateway's readiness verdict (0232): an approved shop that is not set up yet is prompted here,
+  // on the page the seller lands on every morning.
+  const { me } = useSellerMe();
+  const readiness = me?.readiness;
+  const setupPending = !activeStore || Boolean(readiness && !readiness.setupComplete);
   // The gateway row is the origin; each switch flips on the shared store slice the moment it is
   // tapped, and rolls back to the previous snapshot if the write is refused.
   const patchSellerStore = usePortalStore((s) => s.patchSellerStore);
@@ -236,12 +329,16 @@ export function ShopStatusStrip() {
 
   if (!activeStore) {
     return (
-      <ShopScopeState loading={loading} error={sellerStoresError} onRetry={reloadStores} />
+      <div className="space-y-2">
+        {setupPending ? <ShopSetupCard readiness={readiness} /> : null}
+        <ShopScopeState loading={loading} error={sellerStoresError} onRetry={reloadStores} />
+      </div>
     );
   }
 
   return (
     <>
+      {setupPending ? <ShopSetupCard readiness={readiness} /> : null}
       <div className="no-scrollbar flex items-center gap-3 overflow-x-auto rounded-xl border border-border bg-card px-3 py-2">
         <div className="flex shrink-0 items-center gap-2">
           <Toggle

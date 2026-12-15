@@ -1192,3 +1192,47 @@ type Festival struct {
 type FestivalLookup interface {
 	ActiveFestival(ctx context.Context, day time.Time) (Festival, bool, error)
 }
+
+
+// SellerReadiness is the computed "Set up your shop" state of one seller account (0232). It is
+// derived on every read from the seller row, its payout account, KYC documents, shops and the
+// active legal document versions — never stored as a flag — so a missing GSTIN, an unverified phone
+// or a stale agreement is reported the moment it becomes true. SetupComplete is the single gate
+// the product and menu writes read.
+type SellerReadiness struct {
+	SetupComplete bool `json:"setupComplete"`
+	// MissingFields names each business or shop field still to be filled in (`gstin`, `pan`,
+	// `fssai_number`, `shop_pin`, …), in the order the setup screen renders them.
+	MissingFields []string `json:"missingFields"`
+	// MissingDocuments names each document still to be uploaded (`PASSBOOK`, `FSSAI`,
+	// `DRUG_LICENSE`, `SHOP_PHOTO`).
+	MissingDocuments []string `json:"missingDocuments"`
+	// PhoneVerified is true only when sellers.sellers.otp_verified is true.
+	PhoneVerified bool `json:"phoneVerified"`
+	// TargetPhone is the canonical +91 number the Firebase phone OTP must verify.
+	TargetPhone string `json:"targetPhone"`
+	// AgreementsSigned is true only when every active SELLER/ALL legal document has been accepted
+	// at its current version.
+	AgreementsSigned bool `json:"agreementsSigned"`
+	// PendingAgreementSlugs are the active documents whose current version is not yet accepted.
+	PendingAgreementSlugs []string `json:"pendingAgreementSlugs"`
+}
+
+// SellerReadinessReader computes a seller's setup readiness (implemented by internal/sellers).
+// The catalog and directory contexts use it to refuse a product or dish write while the shop is
+// not set up, without importing the sellers package.
+type SellerReadinessReader interface {
+	Readiness(ctx context.Context, sellerID string) (SellerReadiness, error)
+}
+
+// LegalDocumentVersion is the slug → active version pair a seller's acceptance is checked against.
+type LegalDocumentVersion struct {
+	Slug    string
+	Version int
+}
+
+// LegalCatalogue lists the active legal document versions one audience must accept (implemented by
+// internal/legal). audience is SELLER (SELLER + ALL rows) or CUSTOMER (CUSTOMER + ALL rows).
+type LegalCatalogue interface {
+	ActiveVersions(ctx context.Context, audience string) ([]LegalDocumentVersion, error)
+}

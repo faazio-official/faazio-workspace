@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Check, Search } from "lucide-react";
 import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, FixedActionBar } from "@/components/sellers/kit";
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
+import { ShopSetupGate } from "@/components/sellers/ShopStatusStrip";
 import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
 import { useLiveTamil } from "@/lib/transliterateLive";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
@@ -920,4 +921,14 @@ function DeductionsCard({
   );
 }
 
-export default NewProduct;
+// 0232: a shop that has not finished "Set up your shop" cannot create a product — the gateway
+// refuses the write with 403 setup_incomplete, and this gate says why before the form is filled in.
+function NewProductGated() {
+  return (
+    <ShopSetupGate kind="product">
+      <NewProduct />
+    </ShopSetupGate>
+  );
+}
+
+export default NewProductGated;

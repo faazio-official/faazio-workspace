@@ -58,6 +58,13 @@ type Handler struct {
 	// admins resolves the Super Admin audience for a shop awaiting review (a second "Sell with us"
 	// shop on an existing account). nil disables the nudge; the shop itself is already committed.
 	admins AdminAudience
+	// legal lists the active legal document versions the seller signs (0232). nil leaves
+	// POST /sellers/me/sign-agreements refused with 503 rather than accepting an unverifiable set.
+	legal contracts.LegalCatalogue
+	// firebase verifies the phone OTP ID token POST /sellers/me/verify-phone proves the seller's
+	// number with. nil (no FIREBASE_PROJECT_ID) refuses the route with 503 instead of trusting a
+	// client-asserted flag.
+	firebase *auth.FirebaseVerifier
 }
 
 // AdminAudience lists the user ids that review seller onboarding.
@@ -109,6 +116,34 @@ func (h *Handler) WithNotifier(n contracts.Notifier) *Handler {
 func (h *Handler) WithAdminAudience(a AdminAudience) *Handler {
 	h.admins = a
 	return h
+}
+
+// WithLegal wires the legal document catalogue the seller's signature is checked against.
+func (h *Handler) WithLegal(l contracts.LegalCatalogue) *Handler {
+	h.legal = l
+	return h
+}
+
+// WithFirebaseVerifier wires the Firebase ID-token verifier the seller's phone OTP proof uses. nil
+// keeps the route answering 503 rather than accepting an unverified phone.
+func (h *Handler) WithFirebaseVerifier(v *auth.FirebaseVerifier) *Handler {
+	h.firebase = v
+	return h
+}
+
+// withReadiness fills the computed "Set up your shop" state on a seller read. A failure leaves the
+// seller without readiness rather than failing the read: the page then shows no gate, and the write
+// gates still compute it fresh inside the request that matters.
+func (h *Handler) withReadiness(ctx context.Context, s Seller) Seller {
+	if s.SellerID == "" {
+		return s
+	}
+	r, err := h.repo.Readiness(ctx, s.SellerID)
+	if err != nil {
+		return s
+	}
+	s.Readiness = &r
+	return s
 }
 
 // withPhotoURLs fills ShopPhoto.URL on one seller's gallery. Called on every read that can return an
@@ -174,6 +209,12 @@ func (h *Handler) Register(r chi.Router) {
 	// once they pick a file. auth.Require for the same reason as /sellers/me (no SELLER role yet).
 	r.With(auth.Require).Get("/sellers/me/document-requests", h.myDocumentRequests)
 	r.With(auth.Require).Post("/sellers/me/document-requests/{requestId}/fulfill", h.fulfillDocumentRequest)
+	// "Set up your shop" (0232): the seller proves their registered phone with a Firebase ID token
+	// and signs the active legal documents. auth.Require for the same reason as /sellers/me — the
+	// caller may be a portal SELLER login or a customer-app applicant.
+	r.With(auth.Require).Post("/sellers/me/verify-phone", h.verifyPhoneOTP)
+	r.With(auth.Require).Post("/sellers/me/sign-agreements", h.signAgreements)
+	r.With(auth.Require).Post("/sellers/me/kyc", h.uploadMyDocument)
 	// Server-owned contract tiers/rate cards. Read by the applicant before accepting the agreement;
 	// never hardcoded on the client. Public alias for the anonymous landing form.
 	r.With(auth.Require).Get("/sellers/contract-tiers", h.listContractTiers)
@@ -404,6 +445,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	for i := range d.Vendors {
 		d.Vendors[i] = h.withVendorPhotoURLs(d.Vendors[i])
 	}
+	// GET /sellers/{id} carries the same computed readiness as GET /sellers/me (0232), so the review
+	// console can say what the seller still has to complete.
+	d.Seller = h.withReadiness(r.Context(), d.Seller)
 	httpx.JSON(w, http.StatusOK, d)
 }
 
@@ -475,6 +519,11 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			// The readiness verdict is computed inside the cached loader (0232): it is part of the
+			// row the seller console reads, and every seller write purges this key.
+			if ok {
+				s = h.withReadiness(ctx, s)
+			}
 			return meEntry{Found: ok, Seller: s}, nil
 		}, &entry); err != nil {
 		httpx.FailServer(w, r, "sellers_unavailable", "sellers unavailable", err)
@@ -485,6 +534,186 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.ConditionalJSON(w, r, http.StatusOK, h.withPhotoURLs(entry.Seller))
+}
+
+// verifyPhoneOTP proves the seller's registered phone with a Firebase phone-OTP ID token
+// (POST /sellers/me/verify-phone). The token is verified with the gateway's own Firebase verifier —
+// the same authority the auth middleware trusts — so a client-asserted flag can never set
+// otp_verified. The verified number must be the account's own registered number (owner phone, or
+// the shop's phone), which is what makes one phone map to one account.
+func (h *Handler) verifyPhoneOTP(w http.ResponseWriter, r *http.Request) {
+	if h.firebase == nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "phone_otp_unavailable",
+			"phone verification is not configured on this gateway")
+		return
+	}
+	var req struct {
+		FirebaseIDToken string `json:"firebaseIdToken"`
+	}
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	token := strings.TrimSpace(req.FirebaseIDToken)
+	if token == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "firebaseIdToken is required")
+		return
+	}
+	s, ok, err := h.callerSeller(r)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no seller application")
+		return
+	}
+	claims, err := h.firebase.Verify(r.Context(), token)
+	if err != nil {
+		httpx.Fail(w, http.StatusUnauthorized, "invalid_otp_token", "the phone verification token is invalid or expired")
+		return
+	}
+	verifiedPhone := strings.TrimSpace(claims.Phone)
+	if verifiedPhone == "" {
+		httpx.Fail(w, http.StatusBadRequest, "phone_missing", "the verification token carries no phone number")
+		return
+	}
+	expected, err := h.repo.SellerPhone(r.Context(), s.SellerID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !samePhone(verifiedPhone, expected) {
+		httpx.Fail(w, http.StatusBadRequest, "phone_mismatch",
+			"the verified number does not match the phone registered on this account")
+		return
+	}
+	updated, found, err := h.repo.MarkPhoneVerified(r.Context(), s.SellerID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "seller_update_failed", "could not record the phone verification")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+		return
+	}
+	h.log(r, "SELLER_PHONE_VERIFIED", s.SellerID, nil, map[string]string{"phone": maskPhone(verifiedPhone)})
+	httpx.JSON(w, http.StatusOK, h.withReadiness(r.Context(), h.withPhotoURLs(updated)))
+}
+
+type signAgreementsRequest struct {
+	AcceptedSlugs []string `json:"acceptedSlugs"`
+}
+
+// signAgreements records the seller's acceptance of the active legal documents
+// (POST /sellers/me/sign-agreements). The phone OTP proof is required first — an unverified number
+// cannot sign — and every active SELLER/ALL document's slug must be accepted, so the acceptance the
+// server records is the whole set the seller was shown.
+func (h *Handler) signAgreements(w http.ResponseWriter, r *http.Request) {
+	if h.legal == nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "legal_unavailable",
+			"legal documents are not configured on this gateway")
+		return
+	}
+	var req signAgreementsRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	s, ok, err := h.callerSeller(r)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no seller application")
+		return
+	}
+	if s.OTPVerified == nil || !*s.OTPVerified {
+		httpx.Fail(w, http.StatusForbidden, "phone_otp_required",
+			"verify your registered phone with the OTP before signing the agreements")
+		return
+	}
+	active, err := h.legal.ActiveVersions(r.Context(), "SELLER")
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "legal_unavailable", "legal documents unavailable")
+		return
+	}
+	accepted := map[string]bool{}
+	for _, slug := range req.AcceptedSlugs {
+		accepted[strings.ToUpper(strings.TrimSpace(slug))] = true
+	}
+	versions := map[string]int{}
+	missing := []string{}
+	for _, doc := range active {
+		if !accepted[strings.ToUpper(doc.Slug)] {
+			missing = append(missing, doc.Slug)
+			continue
+		}
+		versions[doc.Slug] = doc.Version
+	}
+	if len(missing) > 0 {
+		httpx.JSON(w, http.StatusBadRequest, map[string]any{
+			"error":   map[string]string{"code": "agreements_missing", "message": "every active agreement must be accepted"},
+			"code":    "agreements_missing",
+			"message": "every active agreement must be accepted",
+			"missing": missing,
+		})
+		return
+	}
+	slugs := make([]string, 0, len(versions))
+	for slug := range versions {
+		slugs = append(slugs, slug)
+	}
+	updated, found, err := h.repo.SignAgreements(r.Context(), s.SellerID, versions, slugs)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "seller_update_failed", "could not record the agreement acceptance")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
+		return
+	}
+	h.log(r, "SELLER_AGREEMENTS_SIGNED", s.SellerID, nil, map[string]any{"slugs": slugs, "versions": versions})
+	httpx.JSON(w, http.StatusOK, h.withReadiness(r.Context(), h.withPhotoURLs(updated)))
+}
+
+// uploadMyDocument records a document the seller uploads from "Set up your shop"
+// (POST /sellers/me/kyc): a missing passbook, licence certificate or shop photo. The seller may
+// only upload to their own account, which the caller identity proves — there is no seller id in
+// the body.
+func (h *Handler) uploadMyDocument(w http.ResponseWriter, r *http.Request) {
+	var req kycRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	req.DocType = strings.ToUpper(strings.TrimSpace(req.DocType))
+	if !validDocType(req.DocType) || !isStorageKey(strings.TrimSpace(req.FileKey)) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "docType or fileKey is invalid")
+		return
+	}
+	s, ok, err := h.callerSeller(r)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no seller application")
+		return
+	}
+	doc, err := h.repo.UploadSellerDocument(r.Context(), s.SellerID, req.DocType,
+		strings.TrimSpace(req.FileKey), strings.TrimSpace(req.AssetID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "no shop to attach this document to")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "kyc_create_failed", "could not record the document")
+		return
+	}
+	h.log(r, "KYC_UPLOAD_"+req.DocType, s.SellerID, nil, map[string]string{"docType": doc.DocType})
+	httpx.JSON(w, http.StatusCreated, doc)
 }
 
 // vendorApplication is one VENDOR (shop) created with the account. The account itself is
@@ -612,6 +841,8 @@ func duplicateApplicationMessage(matchedField string) string {
 		return "A seller application with this email address already exists."
 	case "both":
 		return "A seller application with this phone number and email already exists."
+	case "shop_phone":
+		return "A seller application for this shop phone number already exists."
 	default:
 		return "A seller application with this phone number already exists."
 	}
@@ -645,8 +876,17 @@ func (h *Handler) writeApplicationConflict(w http.ResponseWriter, r *http.Reques
 // they have already lost.
 func (h *Handler) indexedConflict(r *http.Request, req createSellerRequest, field string) ExistingApplication {
 	lookup, value := h.repo.FindConflictByEmail, req.ContactEmail
-	if field == "phone" {
+	switch field {
+	case "phone":
 		lookup, value = h.repo.FindConflictByPhone, req.ContactPhone
+	case "shop_phone":
+		// A shop phone collision names the shop's number, not the owner's: the first vendor carries
+		// the number the index collided on.
+		shopPhone := req.ContactPhone
+		if len(req.Vendors) > 0 && strings.TrimSpace(req.Vendors[0].Phone) != "" {
+			shopPhone = req.Vendors[0].Phone
+		}
+		lookup, value = h.repo.FindConflictByShopPhone, shopPhone
 	}
 	app, found, err := lookup(r.Context(), value)
 	if err != nil {
@@ -1152,6 +1392,12 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 					"you already have a shop registered for this Mart category — pick another Mart category")
 				return
 			}
+			// One shop phone, one account (0232): the number already belongs to a non-rejected shop.
+			if errors.Is(aerr, ErrShopPhoneTaken) {
+				httpx.Fail(w, http.StatusConflict, "phone_taken",
+					"another shop already uses this phone number — use the number registered to this shop")
+				return
+			}
 			logSellerPersistenceError(r, "add_shop", aerr)
 			httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not add the shop")
 			return
@@ -1212,11 +1458,14 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 				h.writeApplicationConflict(w, r, h.indexedConflict(r, req, field), req.Source, "index")
 				return
 			}
-			if field == "phone" {
+			switch field {
+			case "phone":
 				httpx.Fail(w, http.StatusConflict, "phone_taken", "a seller application with this contact phone already exists")
-				return
+			case "shop_phone":
+				httpx.Fail(w, http.StatusConflict, "phone_taken", "another shop already uses this phone number")
+			default:
+				httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			}
-			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			return
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not create seller")
@@ -2821,6 +3070,11 @@ type storeApplicationRequest struct {
 	DrugLicenseNumber   *string `json:"drugLicenseNumber"`
 	DrugLicenseFileKey  *string `json:"drugLicenseFileKey"`
 	DrugLicenseAssetID  *string `json:"drugLicenseAssetId"`
+	// Address/Latitude/Longitude let "Set up your shop" fill in a shop address or map pin the
+	// registration left empty (0232). Absent leaves the stored value alone.
+	Address   *string  `json:"address"`
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
 }
 
 // updateStoreApplication fixes a pending shop's Mart category binding, corrects its licence and/or
@@ -2837,6 +3091,11 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 		if !ok {
 			httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
 		}
+		return
+	}
+	// A seller may only adjust a shop of their own account; the path id is never a grant.
+	if auth.Role(r.Context()) == auth.RoleSeller && auth.SellerID(r.Context()) != id {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "only the seller can edit their own shop")
 		return
 	}
 	var req storeApplicationRequest
@@ -2856,6 +3115,18 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	upd := StoreApplicationUpdate{ApprovalStatus: strings.ToUpper(strings.TrimSpace(req.ApprovalStatus))}
+	// 0232: the shop address and map pin "Set up your shop" fills in. A pin must be a real
+	// coordinate pair; the handler never invents one.
+	if req.Address != nil {
+		upd.Address = strings.TrimSpace(*req.Address)
+	}
+	if req.Latitude != nil || req.Longitude != nil {
+		if !validLatLng(req.Latitude, req.Longitude) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "shop location is invalid")
+			return
+		}
+		upd.Latitude, upd.Longitude = req.Latitude, req.Longitude
+	}
 	switch upd.ApprovalStatus {
 	case "", "PENDING_REVIEW", "ACTIVE", "REJECTED":
 	default:
@@ -2885,8 +3156,18 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if number != "" && fileKey == "" {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the licence certificate is required with its number")
-			return
+			// 0232: the setup screen fills in a licence number for a certificate it uploaded earlier,
+			// so a number-only correction is allowed when the shop already holds its certificate. A
+			// shop with neither is still refused — a number nobody can check is not a licence.
+			hasCert, cerr := h.repo.StoreHasLicenceCert(r.Context(), id, storeID, false)
+			if cerr != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !hasCert {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "the licence certificate is required with its number")
+				return
+			}
 		}
 		if req.FSSAIAssetID != nil {
 			assetID = strings.TrimSpace(*req.FSSAIAssetID)
@@ -2906,8 +3187,15 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if number != "" && fileKey == "" {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "the drug licence certificate is required with its number")
-			return
+			hasCert, cerr := h.repo.StoreHasLicenceCert(r.Context(), id, storeID, true)
+			if cerr != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !hasCert {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "the drug licence certificate is required with its number")
+				return
+			}
 		}
 		if req.DrugLicenseAssetID != nil {
 			assetID = strings.TrimSpace(*req.DrugLicenseAssetID)
@@ -3379,7 +3667,30 @@ func (h *Handler) putBank(w http.ResponseWriter, r *http.Request) {
 	// PENDING change request and only a SUPER_ADMIN approval applies it. The reviewer roles keep the
 	// direct write — they are the ones deciding, so queueing their own correction would be a
 	// self-review loop — and a seller's path returns 202, never 200.
+	//
+	// 0232: the one exception is a FIRST payout account. A seller who has no bank account yet (a
+	// registration that never captured one) is not moving an existing destination, so they capture it
+	// directly — otherwise "Set up your shop" could never clear its missing bank fields. Any later
+	// edit still takes the review path.
 	if auth.Role(r.Context()) == auth.RoleSeller {
+		if _, hasBank, berr := h.repo.BankAccount(r.Context(), s.SellerID); berr == nil && !hasBank {
+			b, uerr := h.repo.UpsertBankAccount(r.Context(), BankAccount{
+				SellerID: s.SellerID, BankName: strings.TrimSpace(req.BankName),
+				AccountNumberMasked: req.AccountNumberMasked, IFSC: req.IFSC,
+				BeneficiaryName: req.BeneficiaryName, UPIID: req.UPIID,
+			})
+			if uerr != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "bank_update_failed", "could not update bank account")
+				return
+			}
+			h.log(r, "BANK_ACCOUNT_ADD", s.SellerID, nil, map[string]string{"ifsc": b.IFSC})
+			if _, err := h.revalidateCompliance(r.Context(), s); err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "bank_update_failed", "could not revalidate bank account")
+				return
+			}
+			httpx.JSON(w, http.StatusOK, b)
+			return
+		}
 		payload := map[string]any{
 			"bankName": strings.TrimSpace(req.BankName), "accountNumberMasked": req.AccountNumberMasked,
 			"ifsc": req.IFSC, "beneficiaryName": req.BeneficiaryName, "upiId": req.UPIID,

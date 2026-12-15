@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PolicyList, type PolicySection, legalLinkClass } from "@/components/legal";
+import { LiveLegalSections, PolicyList, type PolicySection, legalLinkClass } from "@/components/legal";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -380,6 +380,7 @@ function SellerTerms() {
           <div className="page-width">
             <div className="content-block">
               <h2 className="sr-only">Seller and partner terms details</h2>
+              <LiveLegalSections slug="SELLER_TERMS">
               <Accordion
                 type="multiple"
                 defaultValue={sellerTermsSections.map((section) => section.id)}
@@ -398,6 +399,7 @@ function SellerTerms() {
                   </AccordionItem>
                 ))}
               </Accordion>
+              </LiveLegalSections>
             </div>
           </div>
         </section>

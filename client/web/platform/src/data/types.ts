@@ -176,6 +176,38 @@ export interface SellerRecord {
   /** The Super Admin drain request that parked the account in PENDING_DELETION (0193). */
   deletionRequestedAt?: string | undefined;
   deletionRequestedBy?: string | undefined;
+  /** 0232: the slug → version map of legal documents the seller last signed. */
+  legalVersionsAccepted?: Record<string, number> | undefined;
+  /** 0232: when "Set up your shop" first held in full. */
+  setupCompletedAt?: string | undefined;
+  /** 0232: computed "Set up your shop" state (GET /sellers/me and GET /sellers/{id}). */
+  readiness?: SellerReadiness | undefined;
+}
+
+/** The computed "Set up your shop" state of one seller account (0232). */
+export interface SellerReadiness {
+  setupComplete: boolean;
+  /** Missing business/shop fields, e.g. `gstin`, `pan`, `fssai_number`, `shop_pin`. */
+  missingFields: string[];
+  /** Missing documents, e.g. `PASSBOOK`, `FSSAI`, `DRUG_LICENSE`, `SHOP_PHOTO`. */
+  missingDocuments: string[];
+  phoneVerified: boolean;
+  /** Canonical +91 number the Firebase phone OTP must verify. */
+  targetPhone: string;
+  agreementsSigned: boolean;
+  pendingAgreementSlugs: string[];
+}
+
+/** admins.legal_documents — one versioned legal text (0232). */
+export interface LegalDocument {
+  slug: string;
+  audience: "SELLER" | "CUSTOMER" | "ALL";
+  title: string;
+  summary: string;
+  bodyMd: string;
+  version: number;
+  updatedBy?: string | undefined;
+  updatedAt: string;
 }
 
 /** sellers.sellers.login_state (0209) — whether this account has a portal login to sign in with. */

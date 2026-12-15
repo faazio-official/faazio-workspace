@@ -363,6 +363,13 @@ func SellerMe(identity string) string { return "faazio:v1:sellers:me:" + identit
 func SellerDrafts() string            { return "faazio:v1:sellers:drafts" }
 func SellerActivity(key string) string { return "faazio:v1:sellers:activity:" + key }
 
+// LegalDocuments is the public legal document list of one audience (0232). The whole subtree is one
+// prefix so a Super Admin update at PUT /admin/legal/{slug} drops every audience's copy at once.
+func LegalDocuments(key string) string { return "faazio:v1:legal:documents:" + key }
+
+// LegalPrefix is the purge root for every cached legal read.
+const LegalPrefix = "faazio:v1:legal:"
+
 // SellersPrefix is the single purge root for every cached seller-console read (list, me, drafts,
 // activity). One approval, rejection, profile edit, credential provisioning or draft save moves more
 // than one of them, so dropping the subtree is cheaper than tracking which of the four reads moved.
@@ -555,6 +562,9 @@ const (
 	TTLSellerMenus    = 60 * time.Second
 	TTLPortalUsers    = 60 * time.Second
 	TTLTaxonomyList   = 300 * time.Second
+	// TTLLegal caches the public legal documents for a minute; an update purges the subtree, so the
+	// new version is on the very next read (and the seller setup screen never signs a stale text).
+	TTLLegal = 60 * time.Second
 
 	// TTLPurgeCooldown is the "at most one sweep per window" lock for a GET that reclaims
 	// expired rows (portal credential trash, category trash).

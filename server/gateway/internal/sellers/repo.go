@@ -39,6 +39,11 @@ var ErrPhoneTaken = errors.New("sellers: contact phone already registered")
 // another shop under a different root; the same root twice is a duplicate.
 var ErrShopCategoryExists = errors.New("sellers: shop already registered for this category")
 
+// ErrShopPhoneTaken is returned when the shop phone already belongs to another account's shop
+// (stores_phone_active_uniq, 0232). One shop phone maps to one seller account, so a second shop —
+// on this account or any other — cannot claim the number.
+var ErrShopPhoneTaken = errors.New("sellers: shop phone already registered")
+
 type sellerPersistenceError struct {
 	stage string
 	err   error
@@ -155,7 +160,21 @@ type Seller struct {
 	// the account in PENDING_DELETION, so the purge card can say who asked for the removal and when.
 	DeletionRequestedAt string `json:"deletionRequestedAt,omitempty"`
 	DeletionRequestedBy string `json:"deletionRequestedBy,omitempty"`
+	// LegalVersionsAccepted is the slug → version map the seller last signed (0232). A version that
+	// lags the active admins.legal_documents row re-opens signing.
+	LegalVersionsAccepted map[string]int `json:"legalVersionsAccepted,omitempty"`
+	// SetupCompletedAt is when "Set up your shop" first held in full (0232). Readiness itself is
+	// recomputed on every read; this records the moment it happened.
+	SetupCompletedAt string `json:"setupCompletedAt,omitempty"`
+	// Readiness is the computed "Set up your shop" state, filled on the reads that answer a seller
+	// (GET /sellers/me, GET /sellers/{id}). nil on list/write rows that do not compute it.
+	Readiness *SellerReadiness `json:"readiness,omitempty"`
 }
+
+// SellerReadiness is the computed setup state one seller account answers with. The type lives in
+// contracts so the catalogue and directory contexts can read it without importing this package; the
+// alias keeps the sellers-facing name the HTTP DTO uses.
+type SellerReadiness = contracts.SellerReadiness
 
 // ContractTier is one sellers.contract_tiers row: the server-owned commission + settlement terms a
 // seller accepts at registration. The client reads this catalogue; it is never hardcoded.
@@ -542,7 +561,8 @@ const sellerColumns = `seller_id, owner_name, gstin, pan, address,
 	coalesce(inquiry_stage,'NEW'), coalesce(inquiry_assigned_to,''), inquiry_assigned_at,
 	login_state, coalesce(login_block_reason,''),
 	coalesce(user_id,''), approved_at, coalesce(approved_by,''),
-	deletion_requested_at, coalesce(deletion_requested_by,'')`
+	deletion_requested_at, coalesce(deletion_requested_by,''),
+	coalesce(legal_versions_accepted,'{}'::jsonb)::text, setup_completed_at`
 
 const sellerSelect = `select ` + sellerColumns + ` from sellers.sellers`
 
@@ -566,7 +586,8 @@ const sellerColumnsOnS = `s.seller_id, s.owner_name, s.gstin, s.pan, s.address,
 	coalesce(s.inquiry_stage,'NEW'), coalesce(s.inquiry_assigned_to,''), s.inquiry_assigned_at,
 	s.login_state, coalesce(s.login_block_reason,''),
 	coalesce(s.user_id,''), s.approved_at, coalesce(s.approved_by,''),
-	s.deletion_requested_at, coalesce(s.deletion_requested_by,'')`
+	s.deletion_requested_at, coalesce(s.deletion_requested_by,''),
+	coalesce(s.legal_versions_accepted,'{}'::jsonb)::text, s.setup_completed_at`
 
 // vendorRollup aggregates each account's shops (directory.stores) so a seller read can carry the
 // vendor count and the distinct app brands it operates — one account may own shops in several apps.
@@ -834,30 +855,39 @@ type ExistingApplication struct {
 	MatchedField string
 }
 
-// matchedFieldName turns the duplicate guard's two match booleans into the field name the 409 carries.
-func matchedFieldName(phoneMatch, emailMatch bool) string {
+// matchedFieldName turns the duplicate guard's match booleans into the field name the 409 carries.
+// shopPhone is the number colliding on a shop row (directory.stores.phone) rather than the owner
+// phone, so the merchant is told which of the two numbers is taken.
+func matchedFieldName(ownerPhone, shopPhone, emailMatch bool) string {
+	phone := ownerPhone || shopPhone
 	switch {
-	case phoneMatch && emailMatch:
+	case phone && emailMatch:
 		return "both"
 	case emailMatch:
 		return "email"
-	case phoneMatch:
+	case shopPhone && !ownerPhone:
+		return "shop_phone"
+	case phone:
 		return "phone"
 	default:
 		return ""
 	}
 }
 
-// FindActiveByPhoneOrEmail returns the merchant's live application (PENDING_REVIEW, ACTIVE or
-// SUSPENDED) matching the normalised owner phone or the contact email. A new submission for the same
+// FindActiveByPhoneOrEmail returns the merchant's live application (INQUIRY, PENDING_REVIEW, ACTIVE
+// or SUSPENDED) matching the normalised owner phone, a shop phone of that account, or the contact
+// email — including an email that already owns a portal login. A new submission for the same
 // merchant is a second row on the reviewer's queue, so the handler answers 409 with this record
 // instead of inserting. REJECTED and PENDING_DELETION rows are excluded: those are resubmitted
 // through the normal promote path, not blocked.
 //
-// The phone is compared by its normalised trailing ten digits on the database side too, exactly like the
-// two matchers that run inside the write transaction (matchOpenInquiry / matchRejectedApplication) and
-// the sellers_phone_active_uniq index: a row written before 0197 still holds the digits as typed, and
-// the submitter sends "+91 …", so comparing the strings would let one merchant through twice.
+// One phone (owner OR shop) and one email map to exactly one seller account (0232): the owner phone
+// is checked on sellers.sellers, the shop phone on directory.stores, and the email on both
+// sellers.sellers.contact_email and admins.portal_users.email, so a merchant cannot file a second
+// account for a number or address that is already taken. Every phone comparison is the normalised
+// trailing ten digits, exactly like the two matchers that run inside the write transaction
+// (matchOpenInquiry / matchRejectedApplication) and the two unique indexes, because a row written
+// before 0197 still holds the digits as typed while the submitter sends "+91 …".
 func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
@@ -868,28 +898,44 @@ func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string
 		return ExistingApplication{}, false, nil
 	}
 	var out ExistingApplication
-	var phoneMatch, emailMatch bool
+	var ownerPhoneMatch, shopPhoneMatch, emailMatch bool
 	err := r.pool.QueryRow(ctx, `
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 		                  order by st.created_at limit 1), owner_name),
 		       ($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1),
-		       ($2 <> '' and lower(contact_email) = $2)
+		       ($1 <> '' and exists(select 1 from directory.stores st
+		                             where st.seller_id = s.seller_id
+		                               and st.approval_status <> 'REJECTED'::seller_status
+		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)),
+		       ($2 <> '' and (lower(coalesce(contact_email,'')) = $2
+		                      or exists(select 1 from admins.portal_users pu
+		                                 where pu.seller_id = s.seller_id
+		                                   and pu.deleted_at is null
+		                                   and lower(pu.email) = $2)))
 		  from sellers.sellers s
-		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
+		 where status::text in ('INQUIRY', 'PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
 		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
-		     or ($2 <> '' and lower(contact_email) = $2))
+		     or ($1 <> '' and exists(select 1 from directory.stores st
+		                              where st.seller_id = s.seller_id
+		                                and st.approval_status <> 'REJECTED'::seller_status
+		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1))
+		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
+		     or ($2 <> '' and exists(select 1 from admins.portal_users pu
+		                              where pu.seller_id = s.seller_id
+		                                and pu.deleted_at is null
+		                                and lower(pu.email) = $2)))
 		 order by updated_at desc nulls last
 		 limit 1`, key, mail).
 		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
-			&out.BusinessName, &phoneMatch, &emailMatch)
+			&out.BusinessName, &ownerPhoneMatch, &shopPhoneMatch, &emailMatch)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExistingApplication{}, false, nil
 		}
 		return ExistingApplication{}, false, err
 	}
-	out.MatchedField = matchedFieldName(phoneMatch, emailMatch)
+	out.MatchedField = matchedFieldName(ownerPhoneMatch, shopPhoneMatch, emailMatch)
 	return out, true, nil
 }
 
@@ -1343,6 +1389,15 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	}
 	for _, v := range vendors {
 		stage = "claim_shop_photos"
+		// One shop phone, one account (0232): the number must not already belong to another seller's
+		// shop. Checked before the insert so the merchant gets a 409 naming the field instead of a
+		// database constraint error, and the same statement the stores_phone_active_uniq index
+		// enforces is what the check reads.
+		stage = "check_shop_phone"
+		if err := ensureShopPhoneFree(ctx, tx, created.SellerID, v.Phone); err != nil {
+			return Seller{}, err
+		}
+		stage = "claim_shop_photos"
 		fee := v.PlatformFeePct
 		if fee == 0 {
 			fee = 10
@@ -1384,6 +1439,9 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
 			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
+			if conflict := conflictErr(err); conflict != nil {
+				return Seller{}, conflict
+			}
 			return Seller{}, err
 		}
 	}
@@ -1447,6 +1505,11 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 			return Seller{}, ErrShopCategoryExists
 		}
 	}
+	// One shop phone, one account (0232): a new shop cannot claim a number another seller's shop
+	// already holds.
+	if err := ensureShopPhoneFree(ctx, tx, sellerID, v.Phone); err != nil {
+		return Seller{}, err
+	}
 
 	photoIDs := make([]string, 0, len(v.ShopPhotos))
 	for _, p := range v.ShopPhotos {
@@ -1475,6 +1538,9 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
 		photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
+		if conflict := conflictErr(err); conflict != nil {
+			return Seller{}, conflict
+		}
 		return Seller{}, err
 	}
 
@@ -1841,6 +1907,11 @@ type StoreApplicationUpdate struct {
 	DrugLicenseNumber   string
 	DrugLicenseFileKey  string
 	DrugLicenseAssetID  string
+	// Address/Latitude/Longitude are what a seller fills in on "Set up your shop" when the shop row
+	// carries no address or map pin yet (0232). Empty/nil leaves the stored value alone.
+	Address   string
+	Latitude  *float64
+	Longitude *float64
 }
 
 // StoreApp returns the app brand of one shop owned by sellerID, so an admin review validates the
@@ -1892,10 +1963,14 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 		       drug_license_number = coalesce(nullif($9,''), drug_license_number),
 		       drug_license_cert_key = coalesce(nullif($10,''), drug_license_cert_key),
 		       drug_license_cert_asset_id = coalesce(nullif($11,''), drug_license_cert_asset_id),
+		       address = coalesce(nullif($12,''), address),
+		       latitude = coalesce($13, latitude),
+		       longitude = coalesce($14, longitude),
 		       updated_at = now()
 		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID,
 		in.ApprovalStatus, in.FSSAINumber, in.FSSAIFileKey, in.FSSAIAssetID,
-		in.DrugLicenseNumber, in.DrugLicenseFileKey, in.DrugLicenseAssetID)
+		in.DrugLicenseNumber, in.DrugLicenseFileKey, in.DrugLicenseAssetID,
+		in.Address, in.Latitude, in.Longitude)
 	if err != nil {
 		return Seller{}, false, err
 	}
@@ -2577,6 +2652,8 @@ type sellerScan struct {
 	assignedAt   *time.Time
 	approvedAt   *time.Time
 	deletionAt   *time.Time
+	legalRaw     []byte
+	setupAt      *time.Time
 }
 
 // dest returns the scan targets in sellerColumns order. Both seller readers share it so a new
@@ -2597,6 +2674,7 @@ func (sc *sellerScan) dest() []any {
 		&sc.s.LoginState, &sc.s.LoginBlockReason,
 		&sc.s.UserID, &sc.approvedAt, &sc.s.ApprovedBy,
 		&sc.deletionAt, &sc.s.DeletionRequestedBy,
+		&sc.legalRaw, &sc.setupAt,
 	}
 }
 
@@ -2626,6 +2704,15 @@ func (sc *sellerScan) seller() Seller {
 	}
 	if sc.deletionAt != nil {
 		s.DeletionRequestedAt = sc.deletionAt.UTC().Format(time.RFC3339)
+	}
+	if sc.setupAt != nil {
+		s.SetupCompletedAt = sc.setupAt.UTC().Format(time.RFC3339)
+	}
+	if len(sc.legalRaw) > 0 {
+		versions := map[string]int{}
+		if json.Unmarshal(sc.legalRaw, &versions) == nil && len(versions) > 0 {
+			s.LegalVersionsAccepted = versions
+		}
 	}
 	if len(sc.history) > 0 {
 		s.RejectionHistory = json.RawMessage(sc.history)
@@ -3722,8 +3809,9 @@ func uniqueViolationConstraint(err error) string {
 	return ""
 }
 
-// conflictErr maps a unique violation on sellers.sellers to the identifier that actually collided:
-// sellers_phone_active_uniq (the trailing-ten-digits index, 0197) is ErrPhoneTaken and
+// conflictErr maps a unique violation on sellers.sellers or directory.stores to the identifier that
+// actually collided: sellers_phone_active_uniq (the trailing-ten-digits index, 0197) is
+// ErrPhoneTaken, stores_phone_active_uniq (the shop phone index, 0232) is ErrShopPhoneTaken and
 // sellers_contact_email_lower_uniq (0068) is ErrEmailTaken. An unnamed 23505 stays ErrEmailTaken —
 // the behaviour every caller had before the phone was classified — and a non-unique failure returns
 // nil so the caller keeps its own error.
@@ -3733,6 +3821,8 @@ func conflictErr(err error) error {
 		return nil
 	case "sellers_phone_active_uniq":
 		return ErrPhoneTaken
+	case "stores_phone_active_uniq":
+		return ErrShopPhoneTaken
 	default:
 		return ErrEmailTaken
 	}
@@ -3744,6 +3834,8 @@ func conflictField(err error) (field string, ok bool) {
 	switch {
 	case errors.Is(err, ErrPhoneTaken):
 		return "phone", true
+	case errors.Is(err, ErrShopPhoneTaken):
+		return "shop_phone", true
 	case errors.Is(err, ErrEmailTaken):
 		return "email", true
 	}
@@ -3802,4 +3894,516 @@ func (r *Repo) SellerApps(ctx context.Context, sellerID string) ([]string, error
 		out = append(out, app)
 	}
 	return out, rows.Err()
+}
+
+
+/* ------------------- seller truth: readiness, phone proof, agreements (0232) ------------------ */
+
+// FindConflictByShopPhone returns the account that owns a normalised shop phone (directory.stores)
+// in ANY status, for the 409 a stores_phone_active_uniq collision answers with after the duplicate
+// guard found nothing. It answers the ExistingApplication shape so the merchant gets the same card.
+func (r *Repo) FindConflictByShopPhone(ctx context.Context, phone string) (ExistingApplication, bool, error) {
+	key := phoneMatchKey(phone)
+	if key == "" {
+		return ExistingApplication{}, false, nil
+	}
+	if r.pool == nil {
+		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	var out ExistingApplication
+	err := r.pool.QueryRow(ctx, `select `+conflictColumns+` from sellers.sellers s
+		 where exists (select 1 from directory.stores st
+		                where st.seller_id = s.seller_id
+		                  and st.approval_status <> 'REJECTED'::seller_status
+		                  and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)
+		 order by s.updated_at desc nulls last limit 1`, key).
+		Scan(&out.SellerID, &out.OwnerName, &out.Phone, &out.Status, &out.BusinessName)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ExistingApplication{}, false, nil
+		}
+		return ExistingApplication{}, false, err
+	}
+	out.MatchedField = "shop_phone"
+	return out, true, nil
+}
+
+// ensureShopPhoneFree refuses a shop phone that already belongs to a non-rejected shop
+// (stores_phone_active_uniq, 0232). One number maps to one shop: a second shop — on this account or
+// another — cannot claim it, which is what keeps duplicate accounts from being created for the same
+// shop. A blank or unparseable value is left to the nullable column.
+func ensureShopPhoneFree(ctx context.Context, q execQuerier, _ string, phone string) error {
+	key := phoneMatchKey(phone)
+	if key == "" {
+		return nil
+	}
+	var taken bool
+	if err := q.QueryRow(ctx, `
+		select exists(select 1 from directory.stores
+		               where approval_status <> 'REJECTED'::seller_status
+		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)`,
+		key).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return ErrShopPhoneTaken
+	}
+	return nil
+}
+
+// readinessShop is one directory.stores row projected for the readiness calculation.
+type readinessShop struct {
+	app                string
+	address            string
+	phone              string
+	latitude           *float64
+	longitude          *float64
+	fssaiNumber        string
+	fssaiCertKey       string
+	drugLicenseNumber  string
+	drugLicenseCertKey string
+	photoKeys          []string
+}
+
+// fssaiNumberPattern is the 14-digit FSSAI licence shape the FOOD shop constraint enforces (0207).
+var fssaiNumberPattern = fssaiPattern
+
+// Readiness computes the account's "Set up your shop" state from the rows that carry it: the seller
+// row (fields, OTP verdict, accepted legal versions), the payout account, the KYC documents, the
+// shops (address, pin, licences, photos) and the active legal document versions. It is never a
+// stored flag — every read recomputes it, so a correction made a second ago is on the next read.
+//
+// SetupComplete holds if and only if no field or document is missing, the phone is verified and
+// every active SELLER/ALL agreement is signed at its current version. That verdict is the single
+// gate POST /seller/products and POST /seller/menus read.
+func (r *Repo) Readiness(ctx context.Context, sellerID string) (contracts.SellerReadiness, error) {
+	out := contracts.SellerReadiness{
+		MissingFields:         []string{},
+		MissingDocuments:      []string{},
+		PendingAgreementSlugs: []string{},
+	}
+	if r.pool == nil {
+		return out, fmt.Errorf("sellers: database not configured")
+	}
+	sellerID = strings.TrimSpace(sellerID)
+	if sellerID == "" {
+		return out, pgx.ErrNoRows
+	}
+
+	var (
+		ownerName, gstin, pan, businessAddress, phone string
+		otpVerified                                   *bool
+		legalRaw                                      []byte
+	)
+	if err := r.pool.QueryRow(ctx, `
+		select coalesce(owner_name,''), coalesce(gstin,''), coalesce(pan,''), coalesce(address,''),
+		       coalesce(phone,''), otp_verified, coalesce(legal_versions_accepted,'{}'::jsonb)::text
+		  from sellers.sellers where seller_id = $1`, sellerID).
+		Scan(&ownerName, &gstin, &pan, &businessAddress, &phone, &otpVerified, &legalRaw); err != nil {
+		return out, err
+	}
+
+	var bankName, bankAccount, bankIfsc, bankBeneficiary string
+	if err := r.pool.QueryRow(ctx, `
+		select coalesce(bank_name,''), coalesce(account_number_masked,''), coalesce(ifsc,''),
+		       coalesce(beneficiary_name,'')
+		  from sellers.bank_accounts where seller_id = $1`, sellerID).
+		Scan(&bankName, &bankAccount, &bankIfsc, &bankBeneficiary); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return out, err
+	}
+
+	kycTypes := map[string]bool{}
+	docRows, err := r.pool.Query(ctx,
+		`select distinct doc_type::text from sellers.kyc_documents where seller_id = $1`, sellerID)
+	if err != nil {
+		return out, err
+	}
+	for docRows.Next() {
+		var docType string
+		if err := docRows.Scan(&docType); err != nil {
+			docRows.Close()
+			return out, err
+		}
+		kycTypes[docType] = true
+	}
+	docRows.Close()
+	if err := docRows.Err(); err != nil {
+		return out, err
+	}
+
+	shops := []readinessShop{}
+	shopRows, err := r.pool.Query(ctx, `
+		select app::text, coalesce(address,''), coalesce(phone,''), latitude, longitude,
+		       coalesce(fssai_number,''), coalesce(fssai_cert_key,''),
+		       coalesce(drug_license_number,''), coalesce(drug_license_cert_key,''),
+		       coalesce(photo_keys,'{}')
+		  from directory.stores where seller_id = $1 order by created_at`, sellerID)
+	if err != nil {
+		return out, err
+	}
+	for shopRows.Next() {
+		var s readinessShop
+		if err := shopRows.Scan(&s.app, &s.address, &s.phone, &s.latitude, &s.longitude,
+			&s.fssaiNumber, &s.fssaiCertKey, &s.drugLicenseNumber, &s.drugLicenseCertKey,
+			&s.photoKeys); err != nil {
+			shopRows.Close()
+			return out, err
+		}
+		shops = append(shops, s)
+	}
+	shopRows.Close()
+	if err := shopRows.Err(); err != nil {
+		return out, err
+	}
+
+	// ------------------------------------------------ required business + shop fields
+	if strings.TrimSpace(ownerName) == "" {
+		out.MissingFields = append(out.MissingFields, "ownerName")
+	}
+	if strings.TrimSpace(gstin) == "" {
+		out.MissingFields = append(out.MissingFields, "gstin")
+	}
+	if strings.TrimSpace(pan) == "" {
+		out.MissingFields = append(out.MissingFields, "pan")
+	}
+	if strings.TrimSpace(businessAddress) == "" {
+		out.MissingFields = append(out.MissingFields, "businessAddress")
+	}
+	if strings.TrimSpace(bankName) == "" {
+		out.MissingFields = append(out.MissingFields, "bank_name")
+	}
+	if strings.TrimSpace(bankAccount) == "" {
+		out.MissingFields = append(out.MissingFields, "bank_account")
+	}
+	if strings.TrimSpace(bankIfsc) == "" {
+		out.MissingFields = append(out.MissingFields, "bank_ifsc")
+	}
+	if strings.TrimSpace(bankBeneficiary) == "" {
+		out.MissingFields = append(out.MissingFields, "bank_beneficiary")
+	}
+
+	hasShopAddress := false
+	hasShopPin := false
+	hasFood := false
+	hasPharma := false
+	fssaiOK := true
+	drugNumberOK := true
+	fssaiCertOnShop := false
+	drugCertOnShop := false
+	hasShopPhoto := false
+	shopPhone := ""
+	for _, s := range shops {
+		if strings.TrimSpace(s.address) != "" {
+			hasShopAddress = true
+		}
+		if s.latitude != nil && s.longitude != nil &&
+			*s.latitude != 0 && *s.longitude != 0 &&
+			*s.latitude >= -90 && *s.latitude <= 90 && *s.longitude >= -180 && *s.longitude <= 180 {
+			hasShopPin = true
+		}
+		if strings.TrimSpace(s.phone) != "" && shopPhone == "" {
+			shopPhone = s.phone
+		}
+		for _, key := range s.photoKeys {
+			if strings.TrimSpace(key) != "" {
+				hasShopPhoto = true
+			}
+		}
+		switch strings.ToUpper(strings.TrimSpace(s.app)) {
+		case "FOOD":
+			hasFood = true
+			if !fssaiNumberPattern.MatchString(strings.TrimSpace(s.fssaiNumber)) {
+				fssaiOK = false
+			}
+			if strings.TrimSpace(s.fssaiCertKey) != "" {
+				fssaiCertOnShop = true
+			}
+		case "PHARMA":
+			hasPharma = true
+			if strings.TrimSpace(s.drugLicenseNumber) == "" {
+				drugNumberOK = false
+			}
+			if strings.TrimSpace(s.drugLicenseCertKey) != "" {
+				drugCertOnShop = true
+			}
+		}
+	}
+	if !hasShopAddress {
+		out.MissingFields = append(out.MissingFields, "shop_address")
+	}
+	if !hasShopPin {
+		out.MissingFields = append(out.MissingFields, "shop_pin")
+	}
+	if hasFood && !fssaiOK {
+		out.MissingFields = append(out.MissingFields, "fssai_number")
+	}
+	if hasPharma && !drugNumberOK {
+		out.MissingFields = append(out.MissingFields, "drug_license_number")
+	}
+
+	// ------------------------------------------------ required documents
+	if !kycTypes["PASSBOOK"] {
+		out.MissingDocuments = append(out.MissingDocuments, "PASSBOOK")
+	}
+	if hasFood && !kycTypes["FSSAI"] && !fssaiCertOnShop {
+		out.MissingDocuments = append(out.MissingDocuments, "FSSAI")
+	}
+	if hasPharma && !kycTypes["DRUG_LICENSE"] && !drugCertOnShop {
+		out.MissingDocuments = append(out.MissingDocuments, "DRUG_LICENSE")
+	}
+	if !kycTypes["SHOP_PHOTO"] && !hasShopPhoto {
+		out.MissingDocuments = append(out.MissingDocuments, "SHOP_PHOTO")
+	}
+
+	// ------------------------------------------------ phone OTP proof
+	out.PhoneVerified = otpVerified != nil && *otpVerified
+	targetPhone := strings.TrimSpace(phone)
+	if targetPhone == "" {
+		targetPhone = strings.TrimSpace(shopPhone)
+	}
+	if canonical := normalizeIndianPhone(targetPhone); canonical != "" {
+		targetPhone = canonical
+	}
+	out.TargetPhone = targetPhone
+
+	// ------------------------------------------------ agreements at their current version
+	accepted := map[string]int{}
+	if len(legalRaw) > 0 {
+		_ = json.Unmarshal(legalRaw, &accepted)
+	}
+	legalRows, err := r.pool.Query(ctx, `
+		select slug, version from admins.legal_documents
+		 where audience in ('SELLER', 'ALL') order by slug`)
+	if err != nil {
+		return out, err
+	}
+	for legalRows.Next() {
+		var (
+			slug    string
+			version int
+		)
+		if err := legalRows.Scan(&slug, &version); err != nil {
+			legalRows.Close()
+			return out, err
+		}
+		if accepted[slug] < version {
+			out.PendingAgreementSlugs = append(out.PendingAgreementSlugs, slug)
+		}
+	}
+	legalRows.Close()
+	if err := legalRows.Err(); err != nil {
+		return out, err
+	}
+	out.AgreementsSigned = len(out.PendingAgreementSlugs) == 0
+
+	out.SetupComplete = len(out.MissingFields) == 0 && len(out.MissingDocuments) == 0 &&
+		out.PhoneVerified && out.AgreementsSigned
+	return out, nil
+}
+
+// SellerPhone returns the canonical owner phone (sellers.sellers.phone, falling back to the first
+// shop's phone), which is the number the Firebase phone OTP must prove.
+func (r *Repo) SellerPhone(ctx context.Context, sellerID string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("sellers: database not configured")
+	}
+	var phone, shopPhone string
+	if err := r.pool.QueryRow(ctx, `
+		select coalesce(s.phone,''),
+		       coalesce((select st.phone from directory.stores st where st.seller_id = s.seller_id
+		                  and coalesce(st.phone,'') <> '' order by st.created_at limit 1), '')
+		  from sellers.sellers s where s.seller_id = $1`, sellerID).Scan(&phone, &shopPhone); err != nil {
+		return "", err
+	}
+	raw := strings.TrimSpace(phone)
+	if raw == "" {
+		raw = strings.TrimSpace(shopPhone)
+	}
+	if canonical := normalizeIndianPhone(raw); canonical != "" {
+		return canonical, nil
+	}
+	return raw, nil
+}
+
+// MarkPhoneVerified records the Firebase phone OTP proof on the account: otp_verified true with the
+// moment it was proven. It is the gate POST /sellers/me/sign-agreements and the readiness verdict
+// read, so an unproven number can never sign an agreement or create a listing.
+func (r *Repo) MarkPhoneVerified(ctx context.Context, sellerID string) (Seller, bool, error) {
+	if r.pool == nil {
+		return Seller{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update sellers.sellers
+		   set otp_verified = true,
+		       otp_verified_at = coalesce(otp_verified_at, now()),
+		       updated_at = now()
+		 where seller_id = $1`, sellerID)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Seller{}, false, nil
+	}
+	return r.ByID(ctx, sellerID)
+}
+
+// SignAgreements records the seller's acceptance of the active legal document versions. Each
+// agreement's own timestamp is stamped (coalesce keeps the first acceptance), legal_versions_accepted
+// stores the slug → version map signed now, and setup_completed_at is stamped the moment every
+// requirement holds. ok=false when the seller row is absent.
+func (r *Repo) SignAgreements(ctx context.Context, sellerID string, versions map[string]int, acceptedSlugs []string) (Seller, bool, error) {
+	if r.pool == nil {
+		return Seller{}, false, fmt.Errorf("sellers: database not configured")
+	}
+	encoded, err := json.Marshal(versions)
+	if err != nil {
+		return Seller{}, false, err
+	}
+	accepted := func(slug string) bool {
+		for _, s := range acceptedSlugs {
+			if strings.EqualFold(strings.TrimSpace(s), slug) {
+				return true
+			}
+		}
+		return false
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update sellers.sellers
+		   set legal_versions_accepted = $2::jsonb,
+		       terms_accepted_at = case when $3 then coalesce(terms_accepted_at, now()) else terms_accepted_at end,
+		       partner_agreement_accepted_at = case when $4 then coalesce(partner_agreement_accepted_at, now()) else partner_agreement_accepted_at end,
+		       ip_license_granted_at = case when $5 then coalesce(ip_license_granted_at, now()) else ip_license_granted_at end,
+		       updated_at = now()
+		 where seller_id = $1`,
+		sellerID, string(encoded), accepted("SELLER_TERMS"), accepted("PARTNER_AGREEMENT"), accepted("IP_LICENSE"))
+	if err != nil {
+		return Seller{}, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Seller{}, false, nil
+	}
+	// The completed moment is only meaningful once everything else holds, so it is stamped after the
+	// signature lands and never cleared: an admin who later updates a policy re-opens signing without
+	// un-recording that setup was finished once.
+	if readiness, rerr := r.Readiness(ctx, sellerID); rerr == nil && readiness.SetupComplete {
+		if _, err := r.pool.Exec(ctx, `
+			update sellers.sellers set setup_completed_at = coalesce(setup_completed_at, now())
+			 where seller_id = $1`, sellerID); err != nil {
+			return Seller{}, false, err
+		}
+	}
+	return r.ByID(ctx, sellerID)
+}
+
+// UploadSellerDocument records the seller's own document upload from "Set up your shop" (0232) and
+// mirrors it where the readiness check and the review card read it: a licence certificate is written
+// onto the shop row it belongs to (fssai_* for FOOD and MART, drug_license_* for PHARMA) and a shop
+// photo joins the first shop's public gallery. One row per document type, so a re-upload replaces.
+func (r *Repo) UploadSellerDocument(ctx context.Context, sellerID, docType, fileKey, assetID string) (KycDocument, error) {
+	if r.pool == nil {
+		return KycDocument{}, fmt.Errorf("sellers: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return KycDocument{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if docType == "SHOP_PHOTO" {
+		tag, err := tx.Exec(ctx, `
+			update directory.stores st
+			   set photo_keys = array_append(coalesce(photo_keys, '{}'::text[]), $2),
+			       photo_asset_ids = array_append(coalesce(photo_asset_ids, '{}'::text[]), $3),
+			       updated_at = now()
+			 where st.id = (select id from directory.stores where seller_id = $1
+			                 order by created_at limit 1)`,
+			sellerID, fileKey, assetID)
+		if err != nil {
+			return KycDocument{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return KycDocument{}, pgx.ErrNoRows
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			delete from sellers.kyc_documents where seller_id = $1 and doc_type = $2::kyc_doc_type`,
+			sellerID, docType); err != nil {
+			return KycDocument{}, err
+		}
+		if _, err := insertKYC(ctx, tx, KycDocument{
+			SellerID: sellerID, DocType: docType, FileKey: fileKey, AssetID: assetID,
+		}); err != nil {
+			return KycDocument{}, err
+		}
+		// A licence lives on the shop row too; a brand with no shop keeps the KYC row alone rather
+		// than failing the upload (the reviewer still sees the document).
+		if app := licenceDocApp(docType); app != "" {
+			var storeID string
+			if err := tx.QueryRow(ctx, `
+				select id from directory.stores where seller_id = $1 and app = $2
+				 order by created_at limit 1`, sellerID, app).Scan(&storeID); err == nil {
+				if err := syncLicenceStore(ctx, tx, sellerID, storeID, docType, fileKey, assetID); err != nil {
+					return KycDocument{}, err
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return KycDocument{}, err
+			}
+		}
+	}
+	docs, err := kycByType(ctx, tx, sellerID, docType)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return KycDocument{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return KycDocument{}, err
+	}
+	if docs.KycID == "" {
+		// A shop photo writes the gallery only; answer the document the caller just attached.
+		docs = KycDocument{SellerID: sellerID, DocType: docType, FileKey: fileKey, AssetID: assetID,
+			UploadedAt: time.Now().UTC().Format(time.RFC3339)}
+	}
+	return docs, nil
+}
+
+// kycByType reads the seller's current row of one document type (latest upload).
+func kycByType(ctx context.Context, q execQuerier, sellerID, docType string) (KycDocument, error) {
+	var (
+		d          KycDocument
+		uploadedAt time.Time
+	)
+	err := q.QueryRow(ctx, `
+		select kyc_id, seller_id, doc_type::text, file_key, coalesce(asset_id,''), verified, uploaded_at
+		  from sellers.kyc_documents where seller_id = $1 and doc_type = $2::kyc_doc_type
+		 order by uploaded_at desc limit 1`, sellerID, docType).
+		Scan(&d.KycID, &d.SellerID, &d.DocType, &d.FileKey, &d.AssetID, &d.Verified, &uploadedAt)
+	if err != nil {
+		return KycDocument{}, err
+	}
+	d.UploadedAt = uploadedAt.UTC().Format(time.RFC3339)
+	return d, nil
+}
+
+
+// StoreHasLicenceCert reports whether one shop already carries its licence certificate file (the
+// fssai_* pair for FOOD and MART, the drug_license_* pair for PHARMA). The setup screen fills in a
+// licence NUMBER for a certificate it uploaded earlier, so a number-only correction is allowed
+// when the certificate is already on file (0232).
+func (r *Repo) StoreHasLicenceCert(ctx context.Context, sellerID, storeID string, drug bool) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	column := "coalesce(fssai_cert_key,'') <> ''"
+	if drug {
+		column = "coalesce(drug_license_cert_key,'') <> ''"
+	}
+	var ok bool
+	err := r.pool.QueryRow(ctx, `select `+column+`
+		  from directory.stores where id = $1 and seller_id = $2`, storeID, sellerID).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
 }

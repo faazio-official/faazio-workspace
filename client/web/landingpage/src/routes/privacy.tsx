@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PolicyList, type PolicySection } from "@/components/legal";
+import { LiveLegalSections, PolicyList, type PolicySection } from "@/components/legal";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import {
@@ -450,6 +450,7 @@ function PrivacyPolicy() {
           <div className="page-width">
             <div className="content-block">
               <h2 className="sr-only">Privacy policy details</h2>
+              <LiveLegalSections slug="PRIVACY_POLICY">
               <Accordion
                 type="multiple"
                 defaultValue={privacySections.map((section) => section.id)}
@@ -468,6 +469,7 @@ function PrivacyPolicy() {
                   </AccordionItem>
                 ))}
               </Accordion>
+              </LiveLegalSections>
             </div>
           </div>
         </section>

@@ -55,12 +55,46 @@ type Handler struct {
 	cache *cache.Cache
 	audit contracts.AuditWriter
 	media contracts.MediaReader
+	// readiness computes the seller's "Set up your shop" state (0232). When set, a seller whose shop
+	// is not set up cannot create or edit a dish.
+	readiness contracts.SellerReadinessReader
 }
 
 // NewHandler builds the directory handler. media (optional) resolves a linked image asset id to its
 // registry row so store/menu edits can store the object key without importing the media context.
 func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, media contracts.MediaReader) *Handler {
 	return &Handler{repo: repo, cache: c, audit: audit, media: media}
+}
+
+// WithReadiness wires the seller setup-readiness reader the menu write gate consults.
+func (h *Handler) WithReadiness(r contracts.SellerReadinessReader) *Handler {
+	h.readiness = r
+	return h
+}
+
+// requireSetupComplete refuses a seller's dish write while "Set up your shop" is incomplete (0232),
+// answering 403 setup_incomplete with the readiness payload. Admins moderating a seller's menu are
+// never gated. It returns false when the handler must stop.
+func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, sellerID string) bool {
+	if h.readiness == nil || sellerID == "" || auth.Role(r.Context()) != auth.RoleSeller {
+		return true
+	}
+	readiness, err := h.readiness.Readiness(r.Context(), sellerID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return false
+	}
+	if readiness.SetupComplete {
+		return true
+	}
+	const message = "complete your shop setup before adding dishes"
+	httpx.JSON(w, http.StatusForbidden, map[string]any{
+		"error":     map[string]string{"code": "setup_incomplete", "message": message},
+		"code":      "setup_incomplete",
+		"message":   message,
+		"readiness": readiness,
+	})
+	return false
 }
 
 // Register mounts directory endpoints onto the shared router.
@@ -1452,6 +1486,10 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	// 0232: hard gate — a shop that has not finished "Set up your shop" cannot add or edit a dish.
+	if !h.requireSetupComplete(w, r, sellerID) {
 		return
 	}
 	imageKey, imageAssetID := "", ""
