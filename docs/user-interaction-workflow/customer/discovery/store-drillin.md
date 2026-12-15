@@ -9,7 +9,9 @@
 
 1. Home launches `SubApp` (`FA_MART`/`PHARMA`) or `FoodApp` (`FoodStack`).
 2. The surface loads its feed:
-   - Mart: `getMartFeed` (`GET /sdui/mart`) + `getStores('MART')` + `getStoresNearby`.
+   - Mart: `getMartFeed` (`GET /sdui/mart`) for the published sections, plus the permanent
+     **Nearby Shops (25 km)** footer rail from `useNearbyMartStores` →
+     `getStoresNearby(origin, {app:'MART', radiusKm:25, limit:10})`.
    - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` — the
      restaurant grid is the district's FOOD stores (the `/venues` leg went with
      `directory.dining_venues`, `0206`). The `FOOD_HERO` ad
@@ -24,6 +26,17 @@
    bar under the "Restaurants" title. Food chips open `FoodCategoryDrillIn`, not the
    Mart/Pharma `CategoryDrillIn` (see [`food-categories.md`](./food-categories.md)).
    - Pharma: `fetchPharmaSections` (`GET /sdui/pharma`) + `fetchStores('PHARMA')`.
+2a. Mart home's permanent **Nearby Shops (25 km)** rail (2026-12-15): below every published SDUI
+   section — in the empty-document and failed-feed states too, since it is the feed
+   `FlatList`'s footer — the screen lists the live Mart shops nearest-first within 25 km
+   straight-line of the shopper's live origin (`useNearbyMartStores`). One read per fix
+   (`GET /stores/nearby?app=MART&radius=25&limit=10`); `nearbyMartRows` then recomputes each
+   shop's distance from the current fix device-side, drops rows past 25 km and re-sorts, so the
+   distance badge moves as the shopper walks without refetching. A tap is the same
+   `handleVendorPress` a published vendor rail uses: the real store id opens the vendor profile
+   and its real products. The rail stays hidden with no location fix, a failed read, or no Mart
+   store inside 25 km — no fixture substitute.
+
 3. Mart/Pharma category tap → `CategoryDrillIn`; the hook `useCategoryVendors` groups server search
    results by `storeId` (`GET /search?q=&app=` + `GET /stores?app=`). Both reads carry the shopper's
    district when known (`?district=`, 0188), so a drill-in never lists another district's stores. Food category chips use the
@@ -104,7 +117,9 @@
 
 - `gateway.fetchCategories(app?, parentId?)` → `GET /categories` → `taxonomy.categories`.
 - `gateway.getStores(app?)` / `getStoresNearby(origin)` → `GET /stores`, `/stores/nearby` →
-  `directory.stores`.
+  `directory.stores`. The Mart nearby rail reads `/stores/nearby` with `app=MART&radius=25`
+  (Valkey tile key, 120 s fresh + 300 s stale-while-revalidate) and shows the device-recomputed
+  distance, not the cached `distanceKm`.
 - `gateway.searchProducts(query, app?)` → `GET /search` → `catalog.products` FTS. Only `status =
   'ACTIVE'` (and non-deleted) rows surface, so a seller listing still in `PENDING_REVIEW` never
   reaches the drill-in before an admin approves it.

@@ -2278,12 +2278,20 @@ the poll lands without refetching. Explicit search sorts (price/popularity) stay
 stale-while-revalidate (a lapsed TTL serves the previous list and refreshes in the background, so the
 grid never blanks; a store's online/offline toggle purges the geo tiles around its pin immediately).
 
-Two Home/Mart rails consume those server nearby reads: `NearbyOffersSection` calls the no-fallback
-`fetchProductsNearby({app:'MART', radiusKm:25, limit:6})` and `martService.fetchMartFeed` calls
-`getStoresNearby({app:'MART', radiusKm:25})` for the "Local Vendors" rail. Both use the gateway's
-`distanceKm` (shown via `formatDistanceKm`) and fall back to the fixture only when there is no live
-fix / the gateway is unreachable — an authoritative empty response renders empty, never fixture data.
-Without a fix, the Mart rail uses the full `getStores('MART')` directory.
+Two Mart rails consume those server nearby reads. `NearbyOffersSection` (Home) calls the
+no-fallback `fetchProductsNearby({app:'MART', radiusKm:25, limit:6})` when its section is authored
+`liveGeo`. Mart home's own rails are the published SDUI document (`GET /sdui/mart`, joined to its
+products and Mart stores server-side), and its one client-owned piece is the permanent
+**Nearby Shops (25 km)** footer rail: `useNearbyMartStores`
+(`features/ecommerce/hooks/useNearbyMartStores.ts`) reads `getStoresNearby({app:'MART', radiusKm:25,
+limit:10})` from the shopper's live origin (`useLiveOrigin`), then `nearbyMartRows`
+(`features/ecommerce/services/nearbyMart.ts`) recomputes each shop's straight-line distance
+device-side from the current fix, drops anything past 25 km and sorts nearest-first, so the label
+moves as the shopper walks without another read (`formatDistanceKm(km, 25)` keeps the 20–25 km
+labels the default 20 km cap would blank). The rail renders as the screen's `ListFooterComponent`
+below every published section (including the empty-document and failed-feed states) and hides
+itself when there is no live fix, the read failed, or no Mart shop is within 25 km — no fixture
+substitute, and every row is a real store id whose tap opens the real vendor profile.
 
 Seller onboarding adds a foreground `SellerLocationPicker` (native `react-native-maps` modal) per
 shop; each shop's precise `latitude`/`longitude` is stored on its `directory.stores` vendor row and
