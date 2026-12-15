@@ -222,14 +222,18 @@
 - **Rail empty:** zero curated rows means the header rail is simply not rendered on Home; a
   superadmin deactivating every rail category leaves no blank band, because the slot is not reserved
   at all.
-- **Empty:** a section with no rows is omitted or shows an honest empty note.
+- **Empty:** a section with no rows is omitted or shows an honest empty note. An **auto-filled rail
+  is not dayparted by the selling shops' hours**: it serves the rows it would show once the shops
+  open, so a saved rail never empties at 21:00 and reappear at 09:00 — outside the window its cards
+  carry the closed state below instead.
 - **Closed shop (0155):** the gateway's store/venue rows carry `openTime`/`closeTime` (IST window),
   and every product row now mirrors its selling store's window too. The API client registers both in
   `state/storeHoursStore`; when a shop is outside its window its vendor card and every item card
-  greys (`filter: [{grayscale: 1}]`), shows a **Closed** chip and a `Closed · 09:00 – 21:00` note, and
-  every **Add** renders as a black, disabled pill (never hidden). Applies to Home, Mart, Food, Pharma,
-  search, favourites and the product-detail footer. `CreateOrder` still enforces the window
-  server-side (`409 store_closed`).
+  greys (`filter: [{grayscale: 1}]`), shows a **Closed** chip naming the window
+  (`Closed · 09:00 – 21:00`), and every **Add** renders as a black, disabled pill — never hidden,
+  including the Home/Mart rail and grid cards. Applies to Home, Mart, Food, Pharma, search,
+  favourites and the product-detail footer. `CreateOrder` still enforces the window server-side
+  (`409 store_closed`).
 - **Item selling windows (0195):** a listing with its own IST windows carries
   `availabilitySlots`/`isAvailableNow`/`nextAvailableAt` from the gateway (dishes inherit the shop's
   window when the list is empty). When `isAvailableNow` is `false` the product-detail footer reads

@@ -14,7 +14,8 @@ import type { CardVariant } from '@data/schema';
 import AppText from '@/components/AppText';
 import { localizedDesc, localizedName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
-import { useStoreClosed } from '@/state/storeHoursStore';
+import { useStoreClosed, useStoreHours } from '@/state/storeHoursStore';
+import { storeHoursLabel } from '@/utils/storeHours';
 import { reportInlineAdClick } from '@/services/adsInline';
 
 interface ProductCardBaseProps {
@@ -70,8 +71,12 @@ const ProductCardBase = memo(function ProductCardBase({
   const language = useLanguageStore((s) => s.language);
   // Closed shop (0155): grey the item image and render the Add as a black, disabled pill; the
   // windows come from the store reads and from the hours mirrored on each product row
-  // (storeHoursStore).
+  // (storeHoursStore). The rail is never dayparted server-side, so a saved rail keeps these rows
+  // while the shops are shut — the chip names the window ("Closed · 09:00 – 21:00") so the shopper
+  // knows when to come back instead of reading a bare "Closed".
   const closed = useStoreClosed(product.storeId);
+  const closedWindow = useStoreHours(product.storeId);
+  const closedWindowLabel = closed ? storeHoursLabel(closedWindow ?? {}) : '';
   // A photo that fails to load (a media host that is temporarily unreachable, a purged object) falls
   // back to the same package tile an item with no photo gets, instead of leaving a blank frame. A new
   // source is a new chance to load, so the failure never sticks to the next product.
@@ -162,7 +167,9 @@ const ProductCardBase = memo(function ProductCardBase({
         )}
         {closed && (
           <View style={styles.closedBadge}>
-            <AppText style={styles.closedBadgeText}>Closed</AppText>
+            <AppText style={styles.closedBadgeText} numberOfLines={1}>
+              {closedWindowLabel ? `Closed · ${closedWindowLabel}` : 'Closed'}
+            </AppText>
           </View>
         )}
         {!closed && outsideWindow && (
@@ -208,7 +215,7 @@ const ProductCardBase = memo(function ProductCardBase({
             <AppText style={styles.imageUnitText} numberOfLines={1}>{unitText}</AppText>
           </View>
         ) : null}
-        {usesUnderImageBody && showAddButton && !closed ? (
+        {usesUnderImageBody && showAddButton ? (
           <View style={styles.imageAdd}>
             <AddToCartControl
               quantity={quantity}
@@ -221,6 +228,7 @@ const ProductCardBase = memo(function ProductCardBase({
               addedAccent={parentRamp.base}
               compact
               elevated
+              closed={closed}
               unavailable={outsideWindow}
               unavailableAt={product.nextAvailableAt}
               hasOptions={Boolean(product.variants?.length || product.hasVariants)}
@@ -346,6 +354,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: vs(6),
     right: hs(6),
+    /** A closed chip carries the shop's window too, so it may grow; it never covers the whole image. */
+    maxWidth: '86%',
     backgroundColor: 'rgba(0,0,0,0.72)',
     borderRadius: ms(6),
     paddingHorizontal: hs(6),

@@ -69,6 +69,11 @@ read.
    - **Limit** caps the rail (1–30, default 12). The cap is the section's row count whatever the
      fill mode: the gateway trims pinned rows too, and the app applies the same bound when it draws
      them, so the Studio and the shopper see one number.
+   - An auto-filled rail is **not filtered by the selling shops' open hours**: it serves the rows it
+     would show once the shops open, so a saved rail never empties at 21:00 and reappear at 09:00
+     while the canvas still draws it. Outside its window a shut shop's card greys, names the window
+     (`Closed · 09:00 – 21:00`) and keeps its **Add** as a black, disabled pill — the shopper sees
+     the rail and when to come back, and checkout still refuses (`409 store_closed`).
    - The raw section JSON lives under a collapsed **Advanced / Developer JSON** disclosure at the
      bottom of the inspector, and district targeting collapses to a pill summary with an
      **Edit districts** disclosure.
