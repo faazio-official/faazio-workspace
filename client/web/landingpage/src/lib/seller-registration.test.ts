@@ -121,8 +121,8 @@ describe("buildApplication", () => {
       tierCode: "STANDARD",
       commissionPct: 10,
     });
-    expect(application.vendors[0].categoryId).toBe("food-biryani");
-    expect(application.vendors[0].categoryIds).toEqual(["food-biryani", "food-bakery"]);
+    expect(application.vendors[0]!.categoryId).toBe("food-biryani");
+    expect(application.vendors[0]!.categoryIds).toEqual(["food-biryani", "food-bakery"]);
     expect(shopLeaves(vendor)).toEqual([]);
   });
 
@@ -134,9 +134,9 @@ describe("buildApplication", () => {
       tierCode: "STANDARD",
       commissionPct: 10,
     });
-    expect(application.vendors[0].categoryId).toBe("mart-groceries");
-    expect(application.vendors[0].categoryIds).toBeUndefined();
-    expect(application.vendors[0].subCategoryIds).toEqual(["mart-groceries-rice"]);
+    expect(application.vendors[0]!.categoryId).toBe("mart-groceries");
+    expect(application.vendors[0]!.categoryIds).toBeUndefined();
+    expect(application.vendors[0]!.subCategoryIds).toEqual(["mart-groceries-rice"]);
   });
 });
 

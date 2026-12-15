@@ -157,6 +157,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The playwright webServer starts the landing page (`npm --prefix client/web/landingpage run
+      # dev`, which runs the project's own `vite`), so its Bun lockfile is installed here exactly as
+      # `make test-landing` does — without it the server exits 127 with "vite: not found" and the
+      # landing-page spec never runs.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2"
+      - name: Install (landing page)
+        run: bun install --frozen-lockfile
+        working-directory: client/web/landingpage
       # The landing-page spec runs unconditionally; the gateway-backed envelope probe runs against
       # the production gateway via E2E_GATEWAY_URL (read-only posts to the public seller endpoint,
       # unique per-run emails, so it creates no data a human would see). Skips are reported as skips.

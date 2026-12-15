@@ -44,12 +44,12 @@ export function MultiPickerField({
   searchPlaceholder: string;
   allLabel: string;
   /** Shown inside the menu when no row is published at all (not when a search matched nothing). */
-  emptyHint?: string;
+  emptyHint?: string | undefined;
   /** The line under the menu that tells the merchant what several picks mean. */
   hint: string;
-  disabled?: boolean;
-  loading?: boolean;
-  error?: string;
+  disabled?: boolean | undefined;
+  loading?: boolean | undefined;
+  error?: string | undefined;
   chipsLabel: string;
   onToggle: (id: string, on: boolean) => void;
   onToggleAll: (on: boolean) => void;
