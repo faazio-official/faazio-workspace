@@ -485,9 +485,9 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 		        or coalesce(m.section_id, sub.parent_id) = any($2::text[]))
 		   -- Deliberately NOT dayparted by the venue's IST hours: the rail keeps the dishes it
 		   -- would show once the kitchen opens, and the phone greys a shut kitchen's card (and keeps
-		   -- its Add as a black, disabled pill) from the `open_time`/`close_time` mirrored on the
+		   -- its Add as a black, disabled pill) from the open_time / close_time mirrored on the
 		   -- row. Filtering here emptied every auto dish rail outside 09:00–21:00, and a rail
-		   -- authored `hideWhenEmpty` then dropped out of the saved feed.
+		   -- authored hideWhenEmpty then dropped out of the saved feed.
 		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.dish_id asc
 		 limit $3`, district, taxonomyCategoryIDs, limit)
 	if err != nil {

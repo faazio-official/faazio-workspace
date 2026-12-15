@@ -336,8 +336,8 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		       or tc.parent_id = any($4::text[]))
 		  -- Deliberately NOT dayparted by the shop's IST hours: the rail keeps the rows it would
 		  -- show once the shop opens, and the phone greys a shut shop's card (and keeps its Add as a
-		  -- black, disabled pill) from the `open_time`/`close_time` mirrored on the row. Filtering
-		  -- here emptied every auto rail outside 09:00–21:00, and a rail authored `hideWhenEmpty`
+		  -- black, disabled pill) from the open_time / close_time mirrored on the row. Filtering
+		  -- here emptied every auto rail outside 09:00–21:00, and a rail authored hideWhenEmpty
 		  -- then dropped out of the saved Home feed.
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
