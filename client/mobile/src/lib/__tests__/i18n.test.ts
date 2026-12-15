@@ -24,4 +24,12 @@ describe('i18n', () => {
   it('does not carry seller-driven strings as dictionary keys', () => {
     expect(Object.keys(TAMIL_UI).some((key) => key.includes('nameTa'))).toBe(false);
   });
+
+  it('translates the Mart nearby rail title in all five app languages', () => {
+    expect(translateUi('Nearby Shops', 'en')).toBe('Nearby Shops');
+    expect(translateUi('Nearby Shops', 'ta')).toBe('அருகிலுள்ள கடைகள்');
+    expect(translateUi('Nearby Shops', 'kn')).toBe('ಹತ್ತಿರದ ಅಂಗಡಿಗಳು');
+    expect(translateUi('Nearby Shops', 'hi')).toBe('आसपास की दुकानें');
+    expect(translateUi('Nearby Shops', 'ml')).toBe('സമീപത്തുള്ള കടകൾ');
+  });
 });

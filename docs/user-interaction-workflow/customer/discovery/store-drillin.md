@@ -10,7 +10,7 @@
 1. Home launches `SubApp` (`FA_MART`/`PHARMA`) or `FoodApp` (`FoodStack`).
 2. The surface loads its feed:
    - Mart: `getMartFeed` (`GET /sdui/mart`) for the published sections, plus the permanent
-     **Nearby Shops (25 km)** footer rail from `useNearbyMartStores` →
+     **Nearby Shops** footer rail from `useNearbyMartStores` →
      `getStoresNearby(origin, {app:'MART', radiusKm:25, limit:10})`.
    - Food: `getFoodFeed` (`GET /sdui/food`) + `fetchStores('FOOD')` — the
      restaurant grid is the district's FOOD stores (the `/venues` leg went with
@@ -26,10 +26,12 @@
    bar under the "Restaurants" title. Food chips open `FoodCategoryDrillIn`, not the
    Mart/Pharma `CategoryDrillIn` (see [`food-categories.md`](./food-categories.md)).
    - Pharma: `fetchPharmaSections` (`GET /sdui/pharma`) + `fetchStores('PHARMA')`.
-2a. Mart home's permanent **Nearby Shops (25 km)** rail (2026-12-15): below every published SDUI
+2a. Mart home's permanent **Nearby Shops** rail (2026-12-15): below every published SDUI
    section — in the empty-document and failed-feed states too, since it is the feed
    `FlatList`'s footer — the screen lists the live Mart shops nearest-first within 25 km
-   straight-line of the shopper's live origin (`useNearbyMartStores`). One read per fix
+   straight-line of the shopper's live origin (`useNearbyMartStores`). The headline carries no
+   radius number and is translated in all five app languages (English "Nearby Shops", Tamil,
+   Kannada, Hindi, Malayalam in `lib/i18n`). One read per fix
    (`GET /stores/nearby?app=MART&radius=25&limit=10`); `nearbyMartRows` then recomputes each
    shop's distance from the current fix device-side, drops rows past 25 km and re-sorts, so the
    distance badge moves as the shopper walks without refetching. A tap is the same

@@ -61,7 +61,7 @@ All three sub-app headers (and the Home hub) end their search row with the share
   sub-categories are excluded from the rail (`0119` rule) and are reached only through the parent's
   drill-in.
 - Stores: `getStores`, `getStoresNearby`, `getStore` → `directory.stores`. Mart home ends with a
-  permanent **Nearby Shops (25 km)** footer rail (`useNearbyMartStores` → `getStoresNearby` with
+  permanent **Nearby Shops** footer rail (`useNearbyMartStores` → `getStoresNearby` with
   `app=MART&radius=25`, distances recomputed device-side, nearest first); it renders below every
   published SDUI section and hides itself with no fix, a failed read or no shop in range. Details:
   [store-drillin.md](./store-drillin.md) step 2a.

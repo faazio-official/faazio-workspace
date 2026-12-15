@@ -26,7 +26,6 @@ import { dealToProduct } from '@data/mart/deals';
 import type { MartDeal } from './types';
 import { useMartFeed } from './hooks/useMartFeed';
 import { useNearbyMartStores } from './hooks/useNearbyMartStores';
-import { NEARBY_MART_RADIUS_KM } from './services/nearbyMart';
 import { withRefreshToing } from '@/services/refreshToing';
 import { priceDeals, type MartFeedSection } from './services/martService';
 import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
@@ -61,8 +60,8 @@ interface FaMartScreenProps {
 /** Ids already reported by `warnUnrenderedSection`, so a re-render never re-logs the same miss. */
 const warnedSections = new Set<string>();
 
-/** Headline of the permanent nearby rail; names the radius the hook actually reads. */
-const NEARBY_RAIL_TITLE = `Nearby Shops (${NEARBY_MART_RADIUS_KM} km)`;
+/** Headline of the permanent nearby rail; translated in every app language (lib/i18n). */
+const NEARBY_RAIL_TITLE = 'Nearby Shops';
 
 /** One dev-only warning per unrenderable section kind (no logging in a release build). */
 function warnUnrenderedSection(id: string, kind: string | undefined) {

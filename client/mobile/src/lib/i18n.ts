@@ -187,7 +187,7 @@ export const TAMIL_UI: Record<string, string> = {
   'Discounted Products': 'தள்ளுபடி பொருட்கள்',
   'View all discounted products': 'அனைத்து தள்ளுபடி பொருட்களையும் பார்',
   'Local Vendors Near You': 'உங்கள் அருகில் உள்ள உள்ளூர் விற்பனையாளர்கள்',
-  'Nearby Shops (25 km)': 'அருகிலுள்ள கடைகள் (25 கிமீ)',
+  'Nearby Shops': 'அருகிலுள்ள கடைகள்',
   'Local Medicals Near You': 'உங்கள் அருகில் உள்ள உள்ளூர் மருத்துவமனைகள்',
   'Medicines & Essentials': 'மருந்துகள் & அத்தியாவசியங்கள்',
   'Health Essentials': 'சுகாதார அத்தியாவசியங்கள்',

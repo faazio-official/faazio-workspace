@@ -2282,7 +2282,7 @@ Two Mart rails consume those server nearby reads. `NearbyOffersSection` (Home) c
 no-fallback `fetchProductsNearby({app:'MART', radiusKm:25, limit:6})` when its section is authored
 `liveGeo`. Mart home's own rails are the published SDUI document (`GET /sdui/mart`, joined to its
 products and Mart stores server-side), and its one client-owned piece is the permanent
-**Nearby Shops (25 km)** footer rail: `useNearbyMartStores`
+**Nearby Shops** footer rail: `useNearbyMartStores`
 (`features/ecommerce/hooks/useNearbyMartStores.ts`) reads `getStoresNearby({app:'MART', radiusKm:25,
 limit:10})` from the shopper's live origin (`useLiveOrigin`), then `nearbyMartRows`
 (`features/ecommerce/services/nearbyMart.ts`) recomputes each shop's straight-line distance
