@@ -8,7 +8,7 @@ import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { useInlineAdTracking } from '@/hooks/useInlineAdTracking';
 import { SectionHeader, limitRows, sectionSeeAllHandlers } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface DealsOfDaySectionProps extends SectionProps {
   /** Server-joined SDUI `dealsOfDay` rows — the only source. Empty renders nothing. */

@@ -41,7 +41,7 @@ import {
   expandedHeaderH,
 } from '@/features/home/hubHeader';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
-import type { SeeAllSectionList } from '@/features/home/sections/seeAll';
+import type { SeeAllSectionList } from '@/lib/sduiSeeAll';
 import type { SubAppId } from '@/state/uiStore';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';

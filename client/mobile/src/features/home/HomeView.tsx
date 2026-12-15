@@ -36,7 +36,7 @@ import FilterFeedSection from '@/features/home/sections/FilterFeedSection';
 import { brandRamp } from '@/theme/brandTokens';
 import AppText from '@/components/AppText';
 import AppRefreshControl from '@/components/shared/AppRefreshControl';
-import type { SeeAllSection, SeeAllSectionList } from './sections/seeAll';
+import type { SeeAllSection, SeeAllSectionList } from '@/lib/sduiSeeAll';
 import { ms, vs, hs } from '@/utils/responsive';
 import { neutral } from '@/theme/brandTokens';
 

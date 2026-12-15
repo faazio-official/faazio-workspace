@@ -5,7 +5,7 @@ import type { Product } from '@data/types';
 import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import { SectionHeader, limitRows, presetColumns, sectionSeeAllHandlers, usePricedProducts } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface HairSkinCareSectionProps extends SectionProps {
   /** SDUI feed rows — the only source; an empty grid is hidden by the screen. */

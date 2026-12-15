@@ -10,7 +10,7 @@ import type { LatLng } from '@/utils/distance';
 import { haversineKm } from '@/utils/distance';
 import { SectionHeader, limitRows, sectionSeeAllHandlers, subAppIdFor } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface MostRatedRestaurantsSectionProps extends SectionProps {
   /** SDUI-joined stores (directory.stores); absent → the section has no rows (no bundled fallback). */

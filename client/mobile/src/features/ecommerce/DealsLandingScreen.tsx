@@ -23,11 +23,8 @@ import {
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { RootStackParamList } from '@/navigation/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
-import MenuItemRow from '@/features/food/components/MenuItemRow';
-import { sectionDishes } from '@/features/food/services/restaurantFeedService';
+import { FoodRailDishList } from '@/components/sdui/FoodRailDishList';
 import { dishToProduct } from '@data/food/specials';
-import { localizedDishName } from '@/lib/localizedText';
-import { useLanguageStore } from '@/state/languageStore';
 import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
@@ -48,7 +45,6 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
-  const language = useLanguageStore((s) => s.language);
 
   const isListMode = mode === 'martDeals' || mode === 'martEssentials';
   // A Food rail's "View all" opens the section's dishes as the vertical menu list.
@@ -148,8 +144,6 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   // inside `GatewayClient`. `campaign` mode stays on the Home-owned `@data` campaigns.
   const [storeProducts, setStoreProducts] = useState<Product[]>([]);
   const [listProducts, setListProducts] = useState<Product[]>([]);
-  const [foodDishes, setFoodDishes] = useState<SpecialDish[]>([]);
-  const [foodSettled, setFoodSettled] = useState(!isFoodDishList);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -215,52 +209,6 @@ export function DealsLandingScreen({ navigation, route }: Props) {
       active = false;
     };
   }, [isListMode, productIds, retry]);
-
-  // Food rail drill-in: resolve the section's dishes from the Food SDUI document and keep the rail's
-  // own id order, so the full list matches what the shopper just tapped through.
-  useEffect(() => {
-    if (!isFoodDishList) {
-      setFoodDishes([]);
-      setFoodSettled(true);
-      return;
-    }
-    let active = true;
-    setFoodSettled(false);
-    setLoading(true);
-    setFailed(false);
-    gateway
-      .getFoodFeed()
-      .then((sections) => {
-        if (!active) return;
-        const wanted = dishIds ?? [];
-        const section =
-          (sectionId ? sections.find((row) => row.id === sectionId) : undefined) ??
-          sections.find((row) => (row.dishes ?? []).some((dish) => wanted.includes(dish.id)));
-        const rows = section ? sectionDishes(section) : [];
-        const ordered =
-          wanted.length > 0
-            ? wanted
-                .map((id) => rows.find((dish) => dish.id === id))
-                .filter((dish): dish is SpecialDish => Boolean(dish))
-            : rows;
-        setFoodDishes(ordered);
-      })
-      .catch(() => {
-        if (active) {
-          setFoodDishes([]);
-          setFailed(true);
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-          setFoodSettled(true);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [isFoodDishList, dishIds, sectionId, retry]);
 
   // Route gate: "ready" means this route's first read has an answer (or there was nothing to
   // read), so a genuinely empty deals list still reveals its honest empty state.
@@ -362,89 +310,29 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     [navigation],
   );
 
-  const addDish = useCallback(
-    (dish: SpecialDish) => {
-      void requestQuickAdd({
-        id: dish.id,
-        name: localizedDishName(dish, language),
-        price: dish.price,
-        emoji: 'dining',
-        app: 'FOOD',
-        restaurantId: dish.restaurantId,
-      });
-    },
-    [language],
-  );
-
-  const renderFoodDish = useCallback(
-    ({ item }: ListRenderItemInfo<SpecialDish>) => (
-      <MenuItemRow
-        dish={item}
-        quantity={qtyOf(item.id)}
-        onPress={() => openDish(item)}
-        onAdd={() => addDish(item)}
-        onIncrement={() => updateQuantity(item.id, 1)}
-        onDecrement={() => updateQuantity(item.id, -1)}
-      />
-    ),
-    [qtyOf, openDish, addDish, updateQuantity],
-  );
-
   // A Food rail's full list: the section's dishes in the same vertical MenuItemRow layout the
-  // restaurant menu and the Food category drill-in use.
+  // restaurant menu and the Food category drill-in use. Rendered by the shared SDUI component so
+  // the ecommerce entry screen never imports the Food feature directly.
   if (isFoodDishList) {
     return (
-      <RouteTransitionGate isReady={foodSettled} variant="food">
-        <View style={styles.container}>
-          <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
-            <TouchableOpacity
-              onPress={handleBack}
-              style={styles.backBtn}
-              activeOpacity={0.7}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-            >
-              <ArrowLeft size={ms(20)} color="#1E2022" strokeWidth={2.6} />
-            </TouchableOpacity>
-            <AppText style={styles.topBarTitle} numberOfLines={1}>
-              {routeTitle || 'Dishes'}
-            </AppText>
-          </View>
-          {loading ? (
-            <View style={styles.emptyWrap}>
-              <ActivityIndicator color={parentRamp.base} />
-            </View>
-          ) : failed ? (
-            <View style={styles.emptyWrap}>
-              <AppText style={styles.emptyTitle}>Couldn’t load dishes</AppText>
-              <AppText style={styles.emptySub}>Please check your connection and try again.</AppText>
-              <TouchableOpacity
-                style={styles.retryBtn}
-                onPress={() => setRetry((n) => n + 1)}
-                accessibilityRole="button"
-                accessibilityLabel="Retry loading dishes"
-              >
-                <AppText style={styles.retryText}>Try again</AppText>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <FlatList
-              data={foodDishes}
-              keyExtractor={(dish) => dish.id}
-              renderItem={renderFoodDish}
-              contentContainerStyle={styles.foodListContent}
-              showsVerticalScrollIndicator={false}
-              ListEmptyComponent={
-                <View style={styles.emptyWrap}>
-                  <AppText style={styles.emptyTitle}>No dishes right now</AppText>
-                  <AppText style={styles.emptySub}>Check back soon for new dishes.</AppText>
-                </View>
-              }
-            />
-          )}
+      <View style={styles.container}>
+        <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
+          <TouchableOpacity
+            onPress={handleBack}
+            style={styles.backBtn}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <ArrowLeft size={ms(20)} color="#1E2022" strokeWidth={2.6} />
+          </TouchableOpacity>
+          <AppText style={styles.topBarTitle} numberOfLines={1}>
+            {routeTitle || 'Dishes'}
+          </AppText>
         </View>
-      </RouteTransitionGate>
+        <FoodRailDishList sectionId={sectionId} dishIds={dishIds} onDishPress={openDish} />
+      </View>
     );
   }
 
@@ -590,11 +478,6 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: hs(16),
-    paddingBottom: SPACE.LIST_BOTTOM,
-  },
-  foodListContent: {
-    paddingHorizontal: hs(12),
-    paddingTop: vs(12),
     paddingBottom: SPACE.LIST_BOTTOM,
   },
   productRow: {

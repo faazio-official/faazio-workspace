@@ -3,10 +3,13 @@ import type { SduiSection } from '@data/home/sdui';
 import type { DishCard } from '@/services/api/GatewayClient';
 
 /**
- * Where a section's trailing "View all ›" CTA goes. The SDUI document owns the destination as a
- * `faazio://` deep link; the resolver reads both the host (which vertical) and the pathname (which
- * list), and falls back to the section's own taxonomy category / section id so a CTA authored
- * before auto-wiring still opens its full list instead of a dead control.
+ * The one "View all ›" resolver every surface shares (Home, Mart, Food). It lives under `lib/`
+ * because the sub-apps may not import each other, and the CTA rule is identical on all of them.
+ *
+ * The SDUI document owns the destination as a `faazio://` deep link; the resolver reads both the
+ * host (which vertical) and the pathname (which list), and falls back to the section's own taxonomy
+ * category / section id so a CTA authored before auto-wiring still opens its full list instead of a
+ * dead control.
  */
 export type SeeAllTarget = { kind: 'subApp'; app: SubAppId } | { kind: 'deals' };
 

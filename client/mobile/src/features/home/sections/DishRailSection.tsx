@@ -10,7 +10,7 @@ import { availabilityFields } from '@/lib/availability';
 import FoodProductCard from '@/features/food/cards/FoodProductCard';
 import { SectionHeader, limitRows, sectionSeeAllHandlers } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface DishRailSectionProps extends SectionProps {
   /** ACTIVE `directory.menus` dishes the compile pass resolved (`foodSpecials.dishes`). */

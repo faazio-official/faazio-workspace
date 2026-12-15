@@ -59,7 +59,7 @@ import {
   seeAllLabelFor,
   shouldShowSeeAll,
   type SeeAllHandlers,
-} from '@/features/home/sections/seeAll';
+} from '@/lib/sduiSeeAll';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
 

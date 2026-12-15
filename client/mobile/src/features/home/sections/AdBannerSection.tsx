@@ -11,7 +11,7 @@ import { SECTOR_ART_H } from '@/features/home/hubHeader';
 import { isRenderableBanner } from '@/features/home/bannerGate';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import type { SectionProps } from './common';
-import { resolveSeeAllRoute } from './seeAll';
+import { resolveSeeAllRoute } from '@/lib/sduiSeeAll';
 
 interface AdBannerSectionProps extends SectionProps {
   /**

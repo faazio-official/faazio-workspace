@@ -39,7 +39,7 @@ import {
   resolveSeeAllDestination,
   type SeeAllHandlers,
   type SeeAllSection,
-} from '@/features/home/sections/seeAll';
+} from '@/lib/sduiSeeAll';
 
 interface FaMartScreenProps {
   searchQuery?: string;

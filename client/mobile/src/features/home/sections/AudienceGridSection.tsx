@@ -4,7 +4,7 @@ import { PRODUCT_CARD_COLUMNS, useGridMetrics } from '@/theme/cards';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { SectionHeader, limitRows, presetColumns, sectionSeeAllHandlers, usePricedProducts } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 import type { Product } from '@data/types';
 
 interface AudienceGridSectionProps extends SectionProps {

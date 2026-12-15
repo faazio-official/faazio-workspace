@@ -11,7 +11,7 @@ import UniversalFeedCard from '@/features/home/cards/UniversalFeedCard';
 import type { Product } from '@data/types';
 import { SectionHeader, limitRows, presetNumber, sectionSeeAllHandlers, usePricedProducts } from './common';
 import type { SectionProps } from './common';
-import { seeAllHeaderProps } from './seeAll';
+import { seeAllHeaderProps } from '@/lib/sduiSeeAll';
 
 interface NearbyOffersSectionProps extends SectionProps {
   /** SDUI `nearbyOffers` rows — the curated pins the document published. */

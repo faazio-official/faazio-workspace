@@ -11,7 +11,7 @@ import type { AppBrand, Product, StoreProfile } from '@data/types';
 import type { SduiCampaign } from '@data/home/sdui';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import AppText from '@/components/AppText';
-import type { SeeAllHandlers, SeeAllSection } from './seeAll';
+import type { SeeAllHandlers, SeeAllSection } from '@/lib/sduiSeeAll';
 
 /** Home grids are a compact 3-up layout: square images, 1-line names. */
 export const HOME_GRID_COLUMNS = PRODUCT_CARD_COLUMNS;
@@ -28,7 +28,7 @@ export interface SectionProps {
   /** Open the Mart / Pharma category drill-in (vertical list of one category / sub-category). */
   onOpenCategoryDrillIn?: (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void;
   /** Open the full row list of a metric-only section. */
-  onOpenSectionList?: (list: import('./seeAll').SeeAllSectionList) => void;
+  onOpenSectionList?: (list: import('@/lib/sduiSeeAll').SeeAllSectionList) => void;
   /** A promo hero that carries a coupon hands its code to the cart (the only surface that settles one). */
   onCoupon?: (code: string) => void;
   /** Server-owned campaign definitions for this section (Home "Deals of the day"); fixture fallback. */
