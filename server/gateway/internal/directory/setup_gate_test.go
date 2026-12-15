@@ -49,9 +49,10 @@ func TestUpsertMenuRefusedWhileSetupIncomplete(t *testing.T) {
 		t.Fatalf("seed seller: %v", err)
 	}
 	venueID := "store-" + manageID("")
+	// A live FOOD shop must carry a valid 14-digit FSSAI number (0207), so the seed includes one.
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status)
-		values ($1,'FOOD','Gate Kitchen',$2,'TN',true,'ACTIVE')`, venueID, sellerID); err != nil {
+		insert into directory.stores (id, app, name, seller_id, state_code, is_live, approval_status, fssai_number)
+		values ($1,'FOOD','Gate Kitchen',$2,'TN',true,'ACTIVE','12345678901234')`, venueID, sellerID); err != nil {
 		t.Fatalf("seed store: %v", err)
 	}
 	t.Cleanup(func() {

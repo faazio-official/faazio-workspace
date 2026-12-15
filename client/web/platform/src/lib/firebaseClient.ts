@@ -12,10 +12,10 @@ const RECAPTCHA_SCRIPT = "https://www.google.com/recaptcha/enterprise.js";
 
 function config() {
   return {
-    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "",
-    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "",
-    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "",
-    recaptchaSiteKey: process.env.NEXT_PUBLIC_FIREBASE_RECAPTCHA_SITE_KEY ?? "",
+    apiKey: process.env["NEXT_PUBLIC_FIREBASE_API_KEY"] ?? "",
+    projectId: process.env["NEXT_PUBLIC_FIREBASE_PROJECT_ID"] ?? "",
+    appId: process.env["NEXT_PUBLIC_FIREBASE_APP_ID"] ?? "",
+    recaptchaSiteKey: process.env["NEXT_PUBLIC_FIREBASE_RECAPTCHA_SITE_KEY"] ?? "",
   };
 }
 
@@ -43,7 +43,7 @@ function loadRecaptcha(siteKey: string): Promise<void> {
     const script = document.createElement("script");
     script.src = `${RECAPTCHA_SCRIPT}?render=${encodeURIComponent(siteKey)}`;
     script.async = true;
-    script.dataset.faazioRecaptcha = "1";
+    script.dataset["faazioRecaptcha"] = "1";
     script.onload = () => resolve();
     script.onerror = () => reject(new Error("Could not load Google reCAPTCHA"));
     document.head.appendChild(script);

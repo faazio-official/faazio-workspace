@@ -18,11 +18,12 @@ import {
   signSellerAgreements,
   updateSeller,
   updateSellerStore,
-  uploadPrivateDocument,
   uploadSellerDocument,
   upsertBankAccount,
   verifySellerPhone,
+  type SellerProfilePatch,
 } from "@/lib/api";
+import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { useSellerScope } from "@/lib/api/hooks";
 import { confirmPhoneOtp, firebaseConfigured, sendPhoneOtp } from "@/lib/firebaseClient";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,14 @@ const DOC_LABELS: Record<string, string> = {
 const PROFILE_FIELDS = ["ownerName", "gstin", "pan", "businessAddress"] as const;
 const BANK_FIELDS = ["bank_name", "bank_account", "bank_ifsc", "bank_beneficiary"] as const;
 
+/** The business-profile fields the setup screen can fill in (PATCH /sellers/{id}). */
+interface ProfileForm {
+  ownerName: string;
+  gstin: string;
+  pan: string;
+  businessAddress: string;
+}
+
 function needsReady(me: SellerRecord | null): boolean {
   return Boolean(me?.readiness);
 }
@@ -66,7 +75,12 @@ export default function SellerSetupPage() {
   const [docs, setDocs] = useState<LegalDocument[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<Record<string, string>>({});
+  const [profile, setProfile] = useState<ProfileForm>({
+    ownerName: "",
+    gstin: "",
+    pan: "",
+    businessAddress: "",
+  });
   const [bank, setBank] = useState({
     bankName: "",
     accountNumber: "",
@@ -153,10 +167,11 @@ export default function SellerSetupPage() {
 
   async function saveProfile() {
     if (!me) return;
-    const patch: Record<string, string> = {};
-    for (const f of PROFILE_FIELDS) {
-      if (has(f)) patch[f] = (profile[f] ?? "").trim();
-    }
+    const patch: SellerProfilePatch = {};
+    if (has("ownerName")) patch.ownerName = profile.ownerName.trim();
+    if (has("gstin")) patch.gstin = profile.gstin.trim();
+    if (has("pan")) patch.pan = profile.pan.trim();
+    if (has("businessAddress")) patch.businessAddress = profile.businessAddress.trim();
     if (patch.gstin !== undefined && patch.gstin !== "" && patch.gstin.length !== 15) {
       toast.error("GSTIN must be 15 characters");
       return;
@@ -383,28 +398,28 @@ export default function SellerSetupPage() {
               {has("ownerName") ? (
                 <TextField
                   label="Owner name"
-                  value={profile.ownerName ?? ""}
+                  value={profile.ownerName}
                   onChange={(v) => setProfile((p) => ({ ...p, ownerName: v }))}
                 />
               ) : null}
               {has("gstin") ? (
                 <TextField
                   label="GSTIN (15 characters)"
-                  value={profile.gstin ?? ""}
+                  value={profile.gstin}
                   onChange={(v) => setProfile((p) => ({ ...p, gstin: v.toUpperCase() }))}
                 />
               ) : null}
               {has("pan") ? (
                 <TextField
                   label="PAN (e.g. ABCDE1234F)"
-                  value={profile.pan ?? ""}
+                  value={profile.pan}
                   onChange={(v) => setProfile((p) => ({ ...p, pan: v.toUpperCase() }))}
                 />
               ) : null}
               {has("businessAddress") ? (
                 <TextField
                   label="Registered business address"
-                  value={profile.businessAddress ?? ""}
+                  value={profile.businessAddress}
                   onChange={(v) => setProfile((p) => ({ ...p, businessAddress: v }))}
                 />
               ) : null}
