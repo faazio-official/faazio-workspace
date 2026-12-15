@@ -19,6 +19,7 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/authtest"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/go-chi/chi/v5"
@@ -636,6 +637,7 @@ func TestDecodePayloadRejectsMalformedLayouts(t *testing.T) {
 type fakeControlStore struct {
 	live      LiveLayout
 	epoch     int64
+	missing   bool
 	published []PublishInput
 	rollback  string
 	versions  []VersionRow
@@ -650,6 +652,9 @@ func (f *fakeControlStore) Resolve(context.Context, string, string, string) (Liv
 }
 
 func (f *fakeControlStore) Epoch(context.Context, string, string, string) (int64, error) {
+	if f.missing {
+		return 0, ErrVersionNotFound
+	}
 	return f.epoch, nil
 }
 
@@ -952,6 +957,10 @@ func (p *recordingPurger) purged() []string {
 
 // Regression: the edge key includes district_id, and a district-less read falls back to PAN_INDIA, so
 // a publish has to drop both — otherwise the other districts keep the old poster until their TTL.
+//
+// It drops only the surface that was edited: each surface compiles from its own document, so a Food
+// publish cannot change what Home, Mart or Pharma render, and purging them bought nothing but a
+// recompile of every district of every surface.
 func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
 	store := &fakeControlStore{districts: []District{{Code: "CHN"}, {Code: "HYD"}, {Code: "TRICHY"}}}
 	purger := &recordingPurger{done: make(chan struct{}, 1)}
@@ -981,12 +990,10 @@ func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
 	for _, want := range []string{
 		"https://gateway.faazio.com/sdui/layout?vertical=food&screen=home",
 		"https://gateway.faazio.com/sdui/layout?vertical=food&screen=home&district_id=CHN",
-		"https://gateway.faazio.com/sdui/home",
-		"https://gateway.faazio.com/sdui/home?district=CHN",
-		"https://gateway.faazio.com/sdui/home?district=TRICHY",
-		"https://gateway.faazio.com/sdui/mart",
+		"https://gateway.faazio.com/sdui/layout?vertical=food&screen=home&district_id=TRICHY",
+		"https://gateway.faazio.com/sdui/food",
+		"https://gateway.faazio.com/sdui/food?district=CHN",
 		"https://gateway.faazio.com/sdui/food?district=HYD",
-		"https://gateway.faazio.com/sdui/pharma?district=HYD",
 	} {
 		found := false
 		for _, actual := range got {
@@ -998,6 +1005,149 @@ func TestControlPublishPurgesEveryEdgeVariant(t *testing.T) {
 		if !found {
 			t.Errorf("missing edge purge URL %q in %v", want, got)
 		}
+	}
+	for _, unwanted := range []string{
+		"https://gateway.faazio.com/sdui/home",
+		"https://gateway.faazio.com/sdui/mart",
+		"https://gateway.faazio.com/sdui/pharma",
+	} {
+		for _, actual := range got {
+			if actual == unwanted || strings.HasPrefix(actual, unwanted+"?") {
+				t.Errorf("purged another surface's feed %q: %v", actual, got)
+			}
+		}
+	}
+}
+
+// TestFlushPrefixesAreScopedToTheEditedSurface pins the scoped write-around: a Mart publish drops
+// Mart's compiled layouts and feeds in every language and nothing else — each surface compiles from
+// its own document, so recompiling Home/Food/Pharma (and the Home campaign plane) bought nothing and
+// cost every district of every surface its cached feed.
+func TestFlushPrefixesAreScopedToTheEditedSurface(t *testing.T) {
+	mart := flushPrefixes("mart", "home")
+	if len(mart) != 1+len(locale.Languages) {
+		t.Fatalf("mart prefixes = %v, want the layout subtree and one feed prefix per language", mart)
+	}
+	for _, prefix := range mart {
+		if !strings.Contains(prefix, "mart") {
+			t.Errorf("a Mart publish would drop %q", prefix)
+		}
+	}
+	for _, lang := range locale.Languages {
+		want := "faazio:v1:gateway:sdui:" + lang + "/mart:"
+		found := false
+		for _, prefix := range mart {
+			if prefix == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing the %s Mart feed prefix in %v", lang, mart)
+		}
+	}
+	if !containsString(mart, "sdui:screen:mart:home:") {
+		t.Errorf("missing the Mart layout subtree in %v", mart)
+	}
+
+	// A Home publish also drops the campaign projection the Home document supplies; no other
+	// surface does, because campaigns come from the Home document only.
+	home := flushPrefixes("home", "home")
+	if !containsString(home, cache.HomeCampaignsPrefix()) {
+		t.Errorf("a Home publish left the campaign projection in %v", home)
+	}
+	if !containsString(home, "faazio:v1:gateway:sdui:en/home:") {
+		t.Errorf("missing the Home feed prefix in %v", home)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, value := range list {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestControlConflictRefusesAStalePublish pins the lost-update guard: the Studio publishes the whole
+// section plane, so a document loaded before another admin's publish must be refused with the live
+// version instead of silently erasing that publish.
+func TestControlConflictRefusesAStalePublish(t *testing.T) {
+	store := &conflictingControlStore{}
+	stale := `{"vertical":"mart","screen":"home","district_id":"CHN","base_version_num":3,"payload":` +
+		seedLayoutJSON + `}`
+	rec := doPublish(t, store, stale)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale publish status = %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Code    string            `json:"code"`
+		Details map[string]string `json:"details"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Code != "sdui_version_conflict" || out.Details["current_version_num"] != "5" {
+		t.Fatalf("conflict body = %+v, want the live version 5", out)
+	}
+	if len(store.published) != 0 {
+		t.Fatal("a stale publish reached the store")
+	}
+
+	// The same document at the live version publishes, so the guard never blocks a correct save.
+	fresh := `{"vertical":"mart","screen":"home","district_id":"CHN","base_version_num":5,"payload":` +
+		seedLayoutJSON + `}`
+	rec = doPublish(t, store, fresh)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("current-base publish status = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if len(store.published) != 1 || store.published[0].BaseVersionNum == nil || *store.published[0].BaseVersionNum != 5 {
+		t.Fatalf("publish did not reach the store with its base: %+v", store.published)
+	}
+}
+
+// conflictingControlStore is a store whose live version is 5 and which refuses any other base.
+type conflictingControlStore struct {
+	fakeControlStore
+}
+
+func (c *conflictingControlStore) Publish(_ context.Context, in PublishInput) (VersionRow, error) {
+	if in.BaseVersionNum == nil || *in.BaseVersionNum != 5 {
+		return VersionRow{}, &VersionConflict{Current: 5}
+	}
+	return c.fakeControlStore.Publish(context.Background(), in)
+}
+
+// TestControlDuplicatePublishAnswersTheRow pins a replayed click's answer: it carries the version
+// the first click wrote, so the Studio reports "already published" with a real version instead of an
+// empty acknowledgement it read as "vundefined".
+func TestControlDuplicatePublishAnswersTheRow(t *testing.T) {
+	store := &fakeControlStore{versions: []VersionRow{{
+		ID: "v-4", Vertical: "mart", Screen: "home", VersionNum: 4,
+		SchemaVersion: SchemaVersion, IsLive: true,
+	}}}
+	h := &ControlHandler{store: store}
+	rec := httptest.NewRecorder()
+	h.writeDuplicatePublish(rec,
+		httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", nil), "mart", "home", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("duplicate status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var out duplicatePublish
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Duplicate || out.ID != "v-4" || out.VersionNum != 4 {
+		t.Fatalf("duplicate answer = %+v, want the live row v-4 with duplicate: true", out)
+	}
+
+	// A pointer that cannot be read still acknowledges the click; only the row is missing.
+	rec = httptest.NewRecorder()
+	(&ControlHandler{store: &fakeControlStore{}}).writeDuplicatePublish(rec,
+		httptest.NewRequest(http.MethodPost, "/admin/sdui/layouts/publish", nil), "mart", "home", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"duplicate":true`) {
+		t.Fatalf("unreadable pointer answer = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1037,11 +1187,13 @@ func doPublish(t *testing.T, store ControlStore, body string) *httptest.Response
 	return rec
 }
 
-// doReadLayout reloads one scope's stored document (what the Studio does on browser reload).
+// doReadLayout reloads one scope's stored document (what the Studio does on browser reload). The
+// section plane is the authoring document, so it is an admin read: GET /admin/sdui/layout.
 func doReadLayout(t *testing.T, store ControlStore, query string) LayoutResponse {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/sdui/layout?include=sections&"+query, nil)
+	req := httptest.NewRequest(http.MethodGet, "/admin/sdui/layout?"+query, nil)
+	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
 	newControlRouter(store).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("read status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
@@ -1252,18 +1404,137 @@ func TestResetRestoresShippedSections(t *testing.T) {
 // edge or browser cache: a just-published document must be the one it reads.
 func TestStudioReadIsNoStore(t *testing.T) {
 	h := newControlRouter(&fakeControlStore{})
-	for _, target := range []string{
-		"/sdui/layout?vertical=home&screen=home",
-		"/sdui/layout?include=sections&vertical=home&screen=home&district_id=TRICHY",
-	} {
+	targets := []struct {
+		url, role string
+	}{
+		{"/sdui/layout?vertical=home&screen=home", ""},
+		{"/admin/sdui/layout?vertical=home&screen=home&district_id=TRICHY", auth.RoleSuperAdmin},
+	}
+	for _, target := range targets {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		req := httptest.NewRequest(http.MethodGet, target.url, nil)
+		if target.role != "" {
+			req.Header.Set("X-Dev-Role", target.role)
+		}
+		h.ServeHTTP(rec, req)
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-			t.Errorf("%s Cache-Control = %q, want no-store", target, got)
+			t.Errorf("%s Cache-Control = %q, want no-store", target.url, got)
 		}
 		if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
-			t.Errorf("%s Cloudflare-CDN-Cache-Control = %q, want no-store", target, got)
+			t.Errorf("%s Cloudflare-CDN-Cache-Control = %q, want no-store", target.url, got)
 		}
+	}
+}
+
+// TestSectionPlaneReadIsSuperAdminOnly pins the section plane's gate: the stored document names
+// hidden rails, district targeting and dayparting the public feed withholds, so the public route
+// refuses to hand it out and the admin route is what the Studio reads.
+func TestSectionPlaneReadIsSuperAdminOnly(t *testing.T) {
+	store := &fakeControlStore{live: LiveLayout{
+		VersionID: "v-1", VersionNum: 3, Epoch: 2, Payload: json.RawMessage(seedLayoutJSON),
+	}}
+	h := newControlRouter(store)
+
+	// The public read with `include=sections` asks for the authoring document: refused, and never
+	// edge-cacheable, so no shared cache can replay it either.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food&include=sections", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous section read status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "no-store" {
+		t.Fatalf("forbidden read edge directive = %q, want no-store", got)
+	}
+
+	// A signed-in seller is still not a super admin.
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/admin/sdui/layout?vertical=food", nil)
+	req.Header.Set("X-Dev-Role", auth.RoleSeller)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("seller admin read status = %d, want 403", rec.Code)
+	}
+
+	// The public compiled read stays open to every caller (it is what the apps fetch before login).
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/layout?vertical=food", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public compiled read status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestSectionsReadNamesInheritedDocument pins the flag that stops a nationwide document reading as
+// a district's own: a district with no override answers PAN_INDIA's sections and says so.
+func TestSectionsReadNamesInheritedDocument(t *testing.T) {
+	store := &fakeControlStore{live: LiveLayout{
+		VersionID: "v-1", VersionNum: 3, Epoch: 2, DistrictID: "", DistrictSet: false,
+		Payload: json.RawMessage(seedLayoutJSON),
+	}}
+	inherited := doReadLayout(t, store, "vertical=mart&screen=home&district_id=CHN")
+	if !inherited.SectionsInherited {
+		t.Fatal("a district read of the nationwide document did not say it was inherited")
+	}
+	if inherited.TTLSeconds != LayoutTTLSeconds {
+		t.Fatalf("ttl_seconds = %d, want %d (the read never carries 0)", inherited.TTLSeconds, LayoutTTLSeconds)
+	}
+
+	// The same document read by the scope that owns it is its own, not an inheritance.
+	own := doReadLayout(t, store, "vertical=mart&screen=home")
+	if own.SectionsInherited {
+		t.Fatal("the nationwide read claimed to inherit itself")
+	}
+
+	// A district that does own a document is never inherited either.
+	owned := &fakeControlStore{live: LiveLayout{
+		VersionID: "v-9", VersionNum: 1, Epoch: 1, DistrictID: "CHN", DistrictSet: true,
+		Payload: json.RawMessage(seedLayoutJSON),
+	}}
+	if got := doReadLayout(t, owned, "vertical=mart&screen=home&district_id=CHN"); got.SectionsInherited {
+		t.Fatal("a district's own document was reported as inherited")
+	}
+}
+
+// TestEpochProbeAnswersTheKillSwitch pins GET /sdui/epoch: the cheap per-scope probe a client uses
+// to learn a layout moved without downloading it, and the honest answer for a scope that has never
+// been published.
+func TestEpochProbeAnswersTheKillSwitch(t *testing.T) {
+	h := newControlRouter(&fakeControlStore{epoch: 7})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/epoch?vertical=mart&screen=home", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("epoch status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("epoch Cache-Control = %q, want no-store", got)
+	}
+	var probe epochResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &probe); err != nil {
+		t.Fatal(err)
+	}
+	if probe.Epoch != 7 || !probe.Published || probe.Vertical != "mart" || probe.Screen != "home" {
+		t.Fatalf("epoch probe = %+v, want mart/home epoch 7 published", probe)
+	}
+
+	// Nothing published: epoch 0 and published=false, not a 404 a poller must special-case.
+	unpublished := &fakeControlStore{epoch: 0, missing: true}
+	rec = httptest.NewRecorder()
+	newControlRouter(unpublished).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/sdui/epoch?vertical=pharma&screen=home", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unpublished epoch status = %d, want 200", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &probe); err != nil {
+		t.Fatal(err)
+	}
+	if probe.Published || probe.Epoch != 0 {
+		t.Fatalf("unpublished probe = %+v, want epoch 0 published=false", probe)
+	}
+
+	// A bad scope is still a bad request, so a typo is never read as "nothing published".
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/epoch?vertical=grocery", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid scope epoch status = %d, want 400", rec.Code)
 	}
 }
 
@@ -1379,16 +1650,68 @@ func TestAdminPreviewCompilesDraftAgainstLiveCatalog(t *testing.T) {
 	}
 }
 
-// TestAdminPreviewRejectsInvalidSections keeps the preview on the same section bounds as publish, so a
-// draft that cannot publish cannot be previewed either.
+// TestAdminPreviewRejectsInvalidSections keeps the preview on the publish plane's own rules, so a
+// draft that cannot publish cannot be previewed either — and it says which field is wrong.
 func TestAdminPreviewRejectsInvalidSections(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		path string
+	}{
+		{"no id", `{"sections":[{"title":"no id","productIds":[]}]}`, "sections[0].id"},
+		// The publish path refuses duplicate section ids; the preview used to accept the draft and
+		// only fail at publish time, after the admin had arranged the whole screen.
+		{"duplicate id", `{"sections":[
+			{"id":"hero","title":"Hero","accent":"#111827","productIds":[]},
+			{"id":"hero","title":"Again","accent":"#111827","productIds":[]}]}`, "sections[1].id"},
+		{"unknown vertical", `{"sections":[
+			{"id":"rail1","title":"Rail","accent":"#111827","vertical":"grocery","productIds":[]}]}`,
+			"sections[0].vertical"},
+		{"title too long", `{"sections":[{"id":"rail1","title":"` + strings.Repeat("x", 121) +
+			`","accent":"#111827","productIds":[]}]}`, "sections[0].title"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/admin/sdui/preview", strings.NewReader(tc.body))
+			req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
+			newAdminRouter(t, &fakeLayouts{version: 1}).ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 (body %s)", rec.Code, rec.Body.String())
+			}
+			var out struct {
+				Errors []FieldError `json:"errors"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			for _, fe := range out.Errors {
+				if fe.Path == tc.path {
+					return
+				}
+			}
+			t.Fatalf("want an error at %s, got %+v", tc.path, out.Errors)
+		})
+	}
+}
+
+// TestAdminPreviewAcceptsAnEmptyDraft pins the empty draft: every rail can be deleted, and
+// `sections: []` is a document the publish plane accepts, so the canvas compiles nothing instead of
+// answering a 400 that made the Studio post an empty draft it could do nothing with.
+func TestAdminPreviewAcceptsAnEmptyDraft(t *testing.T) {
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/preview",
-		strings.NewReader(`{"sections":[{"title":"no id","productIds":[]}]}`))
+	req := httptest.NewRequest(http.MethodPost, "/admin/sdui/preview", strings.NewReader(`{"sections":[]}`))
 	req.Header.Set("X-Dev-Role", auth.RoleSuperAdmin)
 	newAdminRouter(t, &fakeLayouts{version: 1}).ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty draft status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var out previewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sections) != 0 {
+		t.Fatalf("empty draft compiled %d sections, want 0", len(out.Sections))
 	}
 }
 

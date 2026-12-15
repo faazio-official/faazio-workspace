@@ -31,6 +31,7 @@ func TestKeyBuildersFreeze(t *testing.T) {
 		{SduiHome("en", "TCH"), "faazio:v1:gateway:sdui:en/home:TCH"},
 		{SduiMart("en", ""), "faazio:v1:gateway:sdui:en/mart:all"},
 		{SduiFood("en", ""), "faazio:v1:gateway:sdui:en/food:all"},
+		{SduiSurfacePrefix("en", "mart"), "faazio:v1:gateway:sdui:en/mart:"},
 		{Idempotency("ORD-1"), "faazio:v1:checkout:idem:ORD-1"},
 		{PromoCampaign("cmp-1"), "faazio:v1:promo:campaign:cmp-1"},
 		{PromoActiveDiscount("md-1"), "faazio:v1:promo:active:md-1"},

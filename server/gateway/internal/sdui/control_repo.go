@@ -17,6 +17,22 @@ var ErrControlUnavailable = errors.New("sdui: database not configured")
 // ErrVersionNotFound is returned when a rollback target does not belong to the scope.
 var ErrVersionNotFound = errors.New("sdui: version not found")
 
+// VersionConflict is returned when a publish's base version is no longer the live one: another admin
+// published this scope after the editor loaded it, so the incoming document was written against a
+// copy that no longer describes the server. The handler answers 409 with the live version, and the
+// Studio reloads instead of erasing the other admin's publish.
+type VersionConflict struct{ Current int }
+
+func (c *VersionConflict) Error() string {
+	return fmt.Sprintf("sdui: version conflict (the live version is %d)", c.Current)
+}
+
+// versionRetention bounds how many versions one scope keeps. A publish appends an immutable row, so
+// a scope edited daily would otherwise grow without limit; the prune keeps the newest rows (a deep
+// history, far past the 50 the Studio lists) and drops the rest inside the same transaction, so a
+// rollback to any version the history shows still resolves.
+const versionRetention = 200
+
 // LiveLayout is the resolved layout for one screen + district request.
 type LiveLayout struct {
 	VersionID   string          `json:"versionId"`
@@ -71,6 +87,10 @@ type PublishInput struct {
 	Payload    *Payload
 	Note       string
 	Actor      string
+	// BaseVersionNum is the version the caller's document was loaded from. Nil asks for no
+	// precondition; any value (0 included — "nothing was published yet") must still be the scope's
+	// live version, or the publish is refused with VersionConflict.
+	BaseVersionNum *int
 }
 
 // Store reads/writes the versioned SDUI tables. Only the gateway (service role) writes.
@@ -232,12 +252,20 @@ func (s *Store) Publish(ctx context.Context, in PublishInput) (VersionRow, error
 		return VersionRow{}, fmt.Errorf("sdui: publish lock: %w", err)
 	}
 	var next int
+	// The lock is held, so this read is the version every other publish sees too: it is both the
+	// next version number and the precondition the caller declared it was editing from.
 	if err := tx.QueryRow(ctx, `
-		select coalesce(max(version_num), 0) + 1 from admins.sdui_layout_versions
+		select coalesce(max(version_num), 0) from admins.sdui_layout_versions
 		 where vertical = $1 and screen = $2 and district_id is not distinct from $3`,
 		in.Vertical, in.Screen, districtArg(in.DistrictID)).Scan(&next); err != nil {
 		return VersionRow{}, fmt.Errorf("sdui: next version: %w", err)
 	}
+	// The Studio sends the whole section plane, so a document written against a stale copy would
+	// erase whatever the other admin published in between. Refuse it and say which version is live.
+	if in.BaseVersionNum != nil && *in.BaseVersionNum != next {
+		return VersionRow{}, &VersionConflict{Current: next}
+	}
+	next++
 	var out VersionRow
 	if err := tx.QueryRow(ctx, `
 		insert into admins.sdui_layout_versions
@@ -258,6 +286,19 @@ func (s *Store) Publish(ctx context.Context, in PublishInput) (VersionRow, error
 		              updated_at = now()`,
 		in.Vertical, in.Screen, districtArg(in.DistrictID), out.ID, in.Actor); err != nil {
 		return VersionRow{}, fmt.Errorf("sdui: upsert pointer: %w", err)
+	}
+	// Retention: keep the newest versions of this scope and drop the rest. History is append-only,
+	// so without this a scope edited every day grows a row per day forever; the prune runs in the
+	// publish transaction, so a reader never sees a scope with no history to list.
+	if _, err := tx.Exec(ctx, `
+		delete from admins.sdui_layout_versions
+		 where id in (
+			select id from admins.sdui_layout_versions
+			 where vertical = $1 and screen = $2 and district_id is not distinct from $3
+			 order by version_num desc offset $4
+		 )`,
+		in.Vertical, in.Screen, districtArg(in.DistrictID), versionRetention); err != nil {
+		return VersionRow{}, fmt.Errorf("sdui: prune versions: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return VersionRow{}, fmt.Errorf("sdui: publish commit: %w", err)

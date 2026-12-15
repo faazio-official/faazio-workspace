@@ -149,10 +149,14 @@ legacy fixtures (never hand-copied), so the two surfaces can't drift:
 
 The SDUI doc is **web-editable** end to end and has **one store**: the sections of a screen live in
 that screen's own Postgres document beside its header theme and widgets. `client/web/platform`'s
-*App layout* page (`app/admin/super/sdui`) reads them from `GET /sdui/layout?include=sections`
-(`no-store`, with `sections_published:false` when the scope has no document and the shipped layout is
-being served) and publishes edits via `POST /admin/sdui/layouts/publish` (super-admin,
-`internal/sdui`: one transaction over the document, then the compiled-feed cache purge);
+*App layout* page (`app/admin/super/sdui`) reads them from `GET /admin/sdui/layout`
+(SUPER_ADMIN, `no-store`, with `sections_published:false` when the scope has no document and the
+shipped layout is being served, and `sections_inherited:true` when a district read answers the
+nationwide document because that district has none) and publishes edits via
+`POST /admin/sdui/layouts/publish` (super-admin, `internal/sdui`: one transaction over the document,
+the loaded version as its precondition, then that surface's cache purge); the section plane is never
+served by the public `GET /sdui/layout`, because it names hidden rails, district targeting and
+dayparting windows the feed withholds.
 `POST /admin/sdui/layouts/reset` republishes the shipped document for that scope. The Mongo
 `sdui_layouts` collection and the `GET/PUT /admin/sdui/home` pair are gone. A read-only
 `POST /admin/sdui/preview` runs the same

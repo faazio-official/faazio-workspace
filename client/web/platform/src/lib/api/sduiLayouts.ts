@@ -26,6 +26,8 @@ export interface SduiLayoutVersion {
   publishedBy?: string;
   publishedAt: string;
   isLive: boolean;
+  /** True when this answer replayed a click that already published: the row is that write's. */
+  duplicate?: boolean;
   /** The stored document: header theme, widgets and the screen's sections. */
   payload?: SduiLayoutPayload & { sections?: SduiSection[] };
 }
@@ -98,6 +100,13 @@ export async function publishSduiLayout(input: {
   note: string;
   /** Same value the section save carries: one click must not append two versions. */
   idempotencyKey?: string | undefined;
+  /**
+   * The version this edit was loaded from. The gateway refuses the publish (409) when the live
+   * version moved, so one admin's save can never overwrite another's. 0 is a real base — "nothing
+   * was published when I loaded this scope" — so a first publish that loses a race is refused too;
+   * omit it only where no precondition is wanted.
+   */
+  baseVersionNum?: number | undefined;
 }): Promise<SduiLayoutVersion> {
   // Sections live in the same row as the theme and the widgets: a hero or theme publish that sent a
   // payload without them would blank the screen's rails. Carry the stored sections unless the caller
@@ -113,6 +122,7 @@ export async function publishSduiLayout(input: {
       district_id: canonicalDistrict(input.districtId),
       note: input.note,
       payload: { ...input.payload, sections },
+      ...(input.baseVersionNum !== undefined ? { base_version_num: input.baseVersionNum } : {}),
     },
     { idempotencyKey: input.idempotencyKey },
   );
@@ -345,6 +355,8 @@ interface StoredScreenLayout {
   district_id: string;
   sections?: SduiFeedSection[] | undefined;
   sections_published?: boolean | undefined;
+  /** True when a district read answered the nationwide document (this district has none). */
+  sections_inherited?: boolean | undefined;
 }
 
 function screenQuery(vertical: string, screen: string, district?: string | undefined) {
@@ -355,15 +367,19 @@ function screenQuery(vertical: string, screen: string, district?: string | undef
  * Sections of one screen document. There is one store: the sections live in the same
  * `admins.sdui_layout_versions` row as the header theme and the widgets, so this read is the same
  * version the app gets. `sectionsPublished: false` means the scope has no document yet and the
- * gateway is serving the shipped layout — the Studio says so instead of implying it is an admin doc.
+ * gateway is serving the shipped layout; `sectionsInherited` means a district read answered the
+ * nationwide (PAN_INDIA) document because that district has none of its own.
+ *
+ * It is `GET /admin/sdui/layout`, not the public read: the section plane names hidden rails,
+ * district targeting and dayparting windows, so the gateway serves it to a SUPER_ADMIN session only.
  */
 export async function fetchSduiHomeSections(
   vertical: string,
   screen: string,
   district?: string | undefined,
-): Promise<SduiHomeSections & { sectionsPublished: boolean }> {
-  const res = await remote.get<StoredScreenLayout>("/sdui/layout", {
-    query: { ...screenQuery(vertical, screen, district), include: "sections" },
+): Promise<SduiHomeSections & { sectionsPublished: boolean; sectionsInherited: boolean }> {
+  const res = await remote.get<StoredScreenLayout>("/admin/sdui/layout", {
+    query: screenQuery(vertical, screen, district),
     cache: "no-store",
   });
   return {
@@ -373,6 +389,7 @@ export async function fetchSduiHomeSections(
     version: res.version_num,
     sections: res.sections ?? [],
     sectionsPublished: res.sections_published === true,
+    sectionsInherited: res.sections_inherited === true,
   };
 }
 
@@ -381,7 +398,7 @@ export async function resetSduiHomeSections(
   vertical: string,
   screen: string,
   district?: string | undefined,
-): Promise<SduiHomeSections & { sectionsPublished: boolean }> {
+): Promise<SduiHomeSections & { sectionsPublished: boolean; sectionsInherited: boolean }> {
   await remote.post<SduiLayoutVersion>("/admin/sdui/layouts/reset", {
     vertical,
     screen,

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	cache "github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
+	"github.com/faazio/server/gateway/internal/platform/locale"
 	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/sync/singleflight"
@@ -72,11 +74,18 @@ func NewControlHandler(store ControlStore, c *cache.Cache, signer *r2.Signer, au
 
 // Register mounts the SDUI control-plane routes.
 func (h *ControlHandler) Register(r chi.Router) {
-	// Public: the apps fetch a compiled layout before/without login (same as app-config).
+	// Public: the apps fetch a compiled layout before/without login (same as app-config). The epoch is
+	// the kill-switch probe beside it: a client that already holds a layout asks only for the number.
 	r.Get("/sdui/layout", h.publicLayout)
+	r.Get("/sdui/epoch", h.publicEpoch)
 	r.Group(func(g chi.Router) {
 		g.Use(noStoreAdmin)
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
+		// The Studio's read-back is the authoring document itself (header theme, widgets and every
+		// section, hidden ones included), so it sits behind the super-admin gate like the writes it
+		// verifies. It is deliberately not the public read: the section plane names district
+		// targeting, dayparting and hidden rails, which the public feed withholds.
+		g.Get("/admin/sdui/layout", h.adminSections)
 		g.Get("/admin/sdui/layouts", h.pointers)
 		g.Get("/admin/sdui/versions", h.versions)
 		g.Get("/admin/sdui/districts", h.districts)
@@ -104,12 +113,16 @@ type LayoutResponse struct {
 	ServerTimestampUTC string `json:"server_timestamp_utc"`
 	TTLSeconds         int    `json:"ttl_seconds"`
 	// Sections is the stored feed plane of this exact version, served only to the admin read
-	// (`?include=sections`). It is ID-only (the compile pass hydrates products and stores), so the
-	// Studio compares what it published with what the gateway holds without a second endpoint.
+	// (GET /admin/sdui/layout). It is ID-only (the compile pass hydrates products and stores), so
+	// the Studio compares what it published with what the gateway holds without a second endpoint.
 	Sections []contracts.SduiSection `json:"sections,omitempty"`
 	// SectionsPublished is false when no layout is published for the scope and the shipped sections
 	// are being served. The Studio says so instead of implying the read is an admin document.
 	SectionsPublished bool `json:"sections_published"`
+	// SectionsInherited is true when a district read answered the nationwide document because that
+	// district has no layout of its own: the sections belong to another scope, and publishing here
+	// is what gives the district one.
+	SectionsInherited bool `json:"sections_inherited"`
 }
 
 // controlLayoutAllPrefix is the whole compiled-layout namespace (every vertical, screen and
@@ -160,8 +173,13 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
 		return
 	}
+	// The section plane is the authoring document, not the compiled feed: it carries hidden rails,
+	// district targeting and the dayparting windows the phone must never see. It is read through
+	// GET /admin/sdui/layout, behind the super-admin gate; a public caller asking for it here is
+	// refused rather than quietly answered with something else.
 	if r.URL.Query().Get("include") == "sections" {
-		h.publicSections(w, r, vertical, screen, district)
+		edgecache.NoStore(w)
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "the section plane is a super-admin read")
 		return
 	}
 	compiled, err := h.compiledLayout(r.Context(), vertical, screen, district)
@@ -204,14 +222,22 @@ func (h *ControlHandler) publicLayout(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// publicSections answers the Studio's read-back: the whole stored screen — header theme, widgets and
+// adminSections answers the Studio's read-back: the whole stored screen — header theme, widgets and
 // the section plane — for one scope, straight from Postgres. It never touches the Valkey compile
 // cache or the edge, so a publish followed by this read can never show a pre-publish document.
 //
 // A scope with no published version answers the shipped sections with sections_published=false and
 // version 0: the Studio edits exactly what the app is being served and publishes over it, instead of
-// the read failing and the page inventing a blank canvas.
-func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, vertical, screen, district string) {
+// the read failing and the page inventing a blank canvas. A district with no document of its own
+// answers the nationwide one and says so (sections_inherited), so the Studio never presents a global
+// document as if the operator had authored it for that district.
+func (h *ControlHandler) adminSections(w http.ResponseWriter, r *http.Request) {
+	vertical, screen, district, ok := adminScope(r)
+	if !ok {
+		edgecache.NoStore(w)
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
+		return
+	}
 	edgecache.NoStore(w)
 	live, err := h.store.Resolve(r.Context(), vertical, screen, district)
 	if errors.Is(err, ErrVersionNotFound) {
@@ -222,6 +248,7 @@ func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, 
 				VersionNum:    0,
 			},
 			ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
+			TTLSeconds:         LayoutTTLSeconds,
 			Sections:           shippedSectionsOrEmpty(vertical),
 			SectionsPublished:  false,
 		})
@@ -254,8 +281,12 @@ func (h *ControlHandler) publicSections(w http.ResponseWriter, r *http.Request, 
 			DistrictID:    live.DistrictID,
 		},
 		ServerTimestampUTC: time.Now().UTC().Format(time.RFC3339),
+		TTLSeconds:         LayoutTTLSeconds,
 		Sections:           sections,
 		SectionsPublished:  published,
+		// A district read that landed on the nationwide document is not this scope's own layout:
+		// saying so is what stops a global document reading as a district's.
+		SectionsInherited: district != "" && !live.DistrictSet,
 	})
 }
 
@@ -354,9 +385,46 @@ func layoutCacheTTL() time.Duration {
 	return base + rand.N(base/4)
 }
 
-// publicEpoch is the cheap kill-switch probe: clients compare it with the epoch they hold and
-// refetch when it moves (mid-session flash drop / takedown).
+// epochResponse is the kill-switch probe's answer: the published epoch of one scope, or 0 with
+// published=false when nothing is published for it yet.
+type epochResponse struct {
+	Vertical   string `json:"vertical"`
+	Screen     string `json:"screen"`
+	DistrictID string `json:"district_id"`
+	Epoch      int64  `json:"epoch"`
+	Published  bool   `json:"published"`
+}
 
+// publicEpoch is the cheap kill-switch probe: a client that already holds a layout compares the
+// epoch it was given with this one and refetches GET /sdui/layout only when it moved (a mid-session
+// banner drop or takedown). It is one pointer lookup — no payload decode, no compile — and it is
+// never cached, because being current is the whole point of a probe.
+//
+// A scope with no published document answers epoch 0 / published=false rather than a 404: "not
+// published yet" is a state a poller must be able to read without treating it as a failure.
+func (h *ControlHandler) publicEpoch(w http.ResponseWriter, r *http.Request) {
+	vertical, screen, district, ok := scopeParams(r)
+	if !ok {
+		edgecache.NoStore(w)
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "vertical, screen or district_id is invalid")
+		return
+	}
+	edgecache.NoStore(w)
+	epoch, err := h.store.Epoch(r.Context(), vertical, screen, district)
+	if errors.Is(err, ErrVersionNotFound) {
+		httpx.JSON(w, http.StatusOK, epochResponse{
+			Vertical: vertical, Screen: screen, DistrictID: district, Epoch: 0, Published: false,
+		})
+		return
+	}
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "epoch unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, epochResponse{
+		Vertical: vertical, Screen: screen, DistrictID: district, Epoch: epoch, Published: true,
+	})
+}
 
 // adminScope is the query shape of the admin read endpoints.
 func adminScope(r *http.Request) (vertical, screen, district string, ok bool) {
@@ -417,6 +485,11 @@ type publishRequest struct {
 	DistrictID string          `json:"district_id"`
 	Payload    json.RawMessage `json:"payload"`
 	Note       string          `json:"note"`
+	// BaseVersionNum is the version the editor loaded this document from. A publish replaces the whole
+	// section plane, so two admins on one scope would otherwise silently overwrite each other; the
+	// store refuses the write when the live version moved (409). 0 is a real base ("nothing was
+	// published when I loaded it"), so the field is a pointer: absent asks for no precondition.
+	BaseVersionNum *int `json:"base_version_num,omitempty"`
 }
 
 // publish validates then appends a version and moves the live pointer. Cache is flushed before the
@@ -455,17 +528,32 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 	idem := strings.TrimSpace(r.Header.Get(IdempotencyHeader))
 	scope := "publish:" + vertical + ":" + screen + ":" + district
 	if !claimIdempotency(r.Context(), h.cache, scope, idem) {
-		httpx.JSON(w, http.StatusOK, map[string]any{
-			"duplicate": true, "vertical": vertical, "screen": screen, "districtId": district,
-		})
+		// Answer the row the first write created, not a bare acknowledgement: the Studio shows the
+		// version it replayed, and an answer with no row made it report "vundefined".
+		h.writeDuplicatePublish(w, r, vertical, screen, district)
 		return
 	}
 	row, err := h.store.Publish(r.Context(), PublishInput{
 		Vertical: vertical, Screen: screen, DistrictID: district,
 		Payload: payload, Note: note, Actor: auth.UserID(r.Context()),
+		BaseVersionNum: req.BaseVersionNum,
 	})
 	if err != nil {
 		releaseIdempotency(r.Context(), h.cache, scope, idem)
+		var conflict *VersionConflict
+		if errors.As(err, &conflict) {
+			// Someone published this scope after the editor loaded it. Refuse the overwrite and name
+			// the live version: the page shows the reason and the operator reloads deliberately,
+			// which is the only thing that may discard their own unsaved edit.
+			message := fmt.Sprintf(
+				"Another publish landed first (version %d), so this edit was not written. Reload the layout to see what is live.",
+				conflict.Current)
+			httpx.JSON(w, http.StatusConflict, httpx.Error{
+				Error: message, Message: message, Code: "sdui_version_conflict",
+				Details: map[string]string{"current_version_num": strconv.Itoa(conflict.Current)},
+			})
+			return
+		}
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_publish_failed", "could not publish the layout")
 		return
 	}
@@ -473,6 +561,27 @@ func (h *ControlHandler) publish(w http.ResponseWriter, r *http.Request) {
 	h.auditEvent(r.Context(), "SDUI_LAYOUT_PUBLISH", vertical+"/"+screen+"/"+scopeLabel(district),
 		map[string]any{"versionNum": row.VersionNum, "schemaVersion": row.SchemaVersion})
 	httpx.JSON(w, http.StatusCreated, row)
+}
+
+// duplicatePublish is the answer to a replayed click: the version the first click wrote, marked so
+// the Studio can say "already published" instead of announcing a new version that never existed.
+type duplicatePublish struct {
+	VersionRow
+	Duplicate bool `json:"duplicate"`
+}
+
+// writeDuplicatePublish answers a replayed publish with the scope's live version. When the pointer
+// cannot be read the caller still gets the plain acknowledgement, because the click was accepted —
+// only the row it carries is missing.
+func (h *ControlHandler) writeDuplicatePublish(w http.ResponseWriter, r *http.Request, vertical, screen, district string) {
+	rows, err := h.store.Versions(r.Context(), vertical, screen, district, 1)
+	if err == nil && len(rows) > 0 {
+		httpx.JSON(w, http.StatusOK, duplicatePublish{VersionRow: rows[0], Duplicate: true})
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"duplicate": true, "vertical": vertical, "screen": screen, "districtId": district,
+	})
 }
 
 type resetRequest struct {
@@ -576,24 +685,48 @@ func (h *ControlHandler) rollback(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, ptr)
 }
 
-// flush deletes every compiled layout in the SDUI namespace so the next request recompiles from
-// Postgres, then drops the Cloudflare copies built from those layouts. It is deliberately not scoped
-// to the edited (vertical, screen, district): a district read falls back to PAN_INDIA, the compiled
-// feed keys are per screen + district, and the Home feed is compiled from the Home section list — so
-// publishing one scope leaves every other scope's projection stale until TTL.
+// controlSurfacePrefix is the compiled-layout subtree of one surface, every district included: a
+// district read of it falls back to PAN_INDIA, which lives under the same prefix.
+func controlSurfacePrefix(vertical, screen string) string {
+	return controlLayoutAllPrefix + vertical + ":" + screen + ":"
+}
+
+// flushPrefixes are the cache subtrees one publish drops: the edited surface's compiled layouts
+// (every district of it), that surface's compiled feed in every shipped language, and — for a Home
+// publish — the campaign projection the Home document supplies. Named as one list so the scoping is
+// testable and so a future surface cannot silently widen it.
+func flushPrefixes(vertical, screen string) []string {
+	prefixes := []string{controlSurfacePrefix(vertical, screen)}
+	for _, lang := range locale.Languages {
+		prefixes = append(prefixes, cache.SduiSurfacePrefix(lang, vertical))
+	}
+	if vertical == "home" && screen == "home" {
+		prefixes = append(prefixes, cache.HomeCampaignsPrefix())
+	}
+	return prefixes
+}
+
+// flush recompiles exactly what one publish can move.
+//
+// The compiled layout is per (vertical, screen, district) and the compiled feed is per
+// (locale, surface, district), and each surface compiles from its own document — a Mart publish can
+// never change what Home, Food or Pharma render. Dropping the whole namespace therefore only made
+// every surface recompile for nothing: one Mart rail edit cost every district of every surface its
+// cached feed. What is dropped here is what flushPrefixes names, and the edge copies of the same
+// URLs go with them.
 func (h *ControlHandler) flush(ctx context.Context, vertical, screen, district string) {
 	if h.cache != nil {
-		h.cache.DelPrefix(ctx, controlLayoutAllPrefix)
-		h.cache.DelPrefix(ctx, cache.SduiPrefix)
-		h.cache.DelPrefix(ctx, cache.HomeCampaignsPrefix())
+		for _, prefix := range flushPrefixes(vertical, screen) {
+			h.cache.DelPrefix(ctx, prefix)
+		}
 	}
 	h.purgeEdge(ctx, vertical, screen, district)
 }
 
-// purgeEdge drops the edge copies one publish invalidates: the PAN_INDIA layout (the fallback every
-// district read can land on) plus every active district, because the edge key includes district_id.
-// Purging only the published scope would leave the remaining districts on the old poster until
-// their TTL lapsed.
+// purgeEdge drops the edge copies one publish invalidates: that surface's layout (the PAN_INDIA
+// fallback every district read can land on, plus every active district, because the edge key
+// includes district_id) and that surface's feed. Other surfaces are not purged, for the same reason
+// their Valkey copies are not: they compile from their own documents.
 //
 // It runs detached with its own deadline: the publish contract is a <50 ms Valkey flush, so the
 // Cloudflare API round trip must not hold the admin response. A missed purge still converges within
@@ -614,8 +747,10 @@ func (h *ControlHandler) purgeEdge(ctx context.Context, vertical, screen, distri
 	}()
 }
 
-// edgeLayoutURLs is the exact set of URLs a publish must purge. The query order matches what the
-// client requests (vertical, screen, district_id) so the purge hits the cached entry.
+// edgeLayoutURLs is the exact set of URLs a publish must purge: the layout of the edited surface
+// and that surface's feed, for PAN_INDIA (the fallback every district read can land on) and for
+// every active district. The layout query order matches what the client requests (vertical, screen,
+// district_id) so the purge hits the cached entry.
 func (h *ControlHandler) edgeLayoutURLs(ctx context.Context, vertical, screen, district string) []string {
 	codes := []string{""}
 	if district != "" && district != "PAN_INDIA" {
@@ -628,8 +763,8 @@ func (h *ControlHandler) edgeLayoutURLs(ctx context.Context, vertical, screen, d
 	} else {
 		slog.WarnContext(ctx, "sdui: edge purge district list unavailable", "vertical", vertical, "screen", screen, "err", err)
 	}
-	seen := make(map[string]struct{}, len(codes)*5)
-	urls := make([]string, 0, len(codes)*5)
+	seen := make(map[string]struct{}, len(codes)*2)
+	urls := make([]string, 0, len(codes)*2)
 	add := func(u string) {
 		if _, dup := seen[u]; dup {
 			return
@@ -637,15 +772,14 @@ func (h *ControlHandler) edgeLayoutURLs(ctx context.Context, vertical, screen, d
 		seen[u] = struct{}{}
 		urls = append(urls, u)
 	}
+	feed := fmt.Sprintf("%s/sdui/%s", strings.TrimSuffix(h.opts.PublicBaseURL, "/"), vertical)
 	for _, code := range codes {
 		add(h.edgeLayoutURL(vertical, screen, code))
-		for _, surface := range []string{"home", "mart", "food", "pharma"} {
-			u := fmt.Sprintf("%s/sdui/%s", strings.TrimSuffix(h.opts.PublicBaseURL, "/"), surface)
-			if code != "" {
-				u += "?district=" + url.QueryEscape(code)
-			}
-			add(u)
+		if code == "" {
+			add(feed)
+			continue
 		}
+		add(feed + "?district=" + url.QueryEscape(code))
 	}
 	return urls
 }

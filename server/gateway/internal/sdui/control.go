@@ -527,6 +527,25 @@ func validatePayloadSections(sections []contracts.SduiSection) []FieldError {
 	return errs
 }
 
+// validatePreviewSections validates an unsaved section draft exactly as the publish path bounds a
+// stored document, so a draft that cannot publish cannot be previewed either: a duplicate id, an
+// unknown vertical or a field past its budget is a 422 here, not a document that only fails at
+// publish time.
+//
+// An empty draft is valid. Every rail can be deleted, and `sections: []` is a document the publish
+// plane accepts (a screen that ships its header theme and widgets only), so the canvas compiles it to
+// nothing instead of answering a 400 the Studio can do nothing with.
+func validatePreviewSections(sections []contracts.SduiSection) *ValidationError {
+	errs := validatePayloadSections(sections)
+	if len(errs) == 0 && len(sections) > 0 && !validSections(sections) {
+		errs = append(errs, FieldError{Path: "sections", Message: "one or more sections exceed the documented bounds"})
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Errors: errs}
+	}
+	return nil
+}
+
 // AsValidationError reports whether err is a payload validation failure.
 func AsValidationError(err error) (*ValidationError, bool) {
 	var ve *ValidationError

@@ -6,7 +6,7 @@
 // pins and the ordered section stack. Right: the locked-preset inspector for the selected section.
 // Publishing is one atomic write — POST /admin/sdui/layouts/publish carries the section plane plus
 // this screen's hero carousel and header theme into the one Postgres document the app's Home feed is
-// compiled from, and the read-back is GET /sdui/layout?include=sections (no edge, no compile cache).
+// compiled from, and the read-back is GET /admin/sdui/layout (super-admin, no edge, no compile cache).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -178,6 +178,13 @@ export default function SuperSduiStudio() {
   const [publishErrorMsg, setPublishErrorMsg] = useState<string | null>(null);
   /** False while the loaded scope has no published document (the gateway is serving the shipped one). */
   const [sectionsPublished, setSectionsPublished] = useState(true);
+  /** True while a district read is answering the nationwide document (this district has none). */
+  const [sectionsInherited, setSectionsInherited] = useState(false);
+  /**
+   * The version this canvas was loaded from. Every publish sends it as its base, so a save written
+   * against a document another admin has since replaced is refused (409) instead of erasing it.
+   */
+  const [loadedVersion, setLoadedVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -188,7 +195,8 @@ export default function SuperSduiStudio() {
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
-  const themeScope = useRef("");
+  /** The `${screen}|${district}` document on the canvas; null until the first read completes. */
+  const loadedScope = useRef<string | null>(null);
   const publishing = useRef(false);
 
   /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
@@ -230,14 +238,19 @@ export default function SuperSduiStudio() {
     async (scopeDistrict: string | undefined) => {
       setLoading(true);
       try {
-        themeScope.current = `${screen}|${scopeDistrict ?? ""}`;
+        // Marked before the first await, so a screen or district switch that already started this
+        // read does not fetch the same document a second time.
+        loadedScope.current = `${screen}|${scopeDistrict ?? ""}`;
         const [res] = await Promise.all([
           fetchSduiHomeSections(screen, "home", scopeDistrict || undefined),
           loadTheme(screen, scopeDistrict || ""),
         ]);
         // A scope with no published document answers the shipped layout: say so, never present those
-        // rails as if the operator had published them.
+        // rails as if the operator had published them. A district with no document of its own answers
+        // the nationwide one, and says that too — publishing here is what gives it one.
         setSectionsPublished(res.sectionsPublished);
+        setSectionsInherited(res.sectionsInherited);
+        setLoadedVersion(res.version);
         setSections(res.sections as SduiSection[]);
         recordSduiLayoutHome({
           layoutId: res.layoutId,
@@ -254,6 +267,9 @@ export default function SuperSduiStudio() {
         setDirty(false);
         setPublishErrorMsg(null);
       } catch (cause) {
+        // The scope was not actually loaded: forget the marker so the next render (or a district
+        // switch back) retries it instead of treating the failed read as done.
+        loadedScope.current = null;
         toast.error(cause instanceof Error ? cause.message : "Could not load the layout");
       } finally {
         setLoading(false);
@@ -262,16 +278,22 @@ export default function SuperSduiStudio() {
     [loadTheme, screen],
   );
 
-  // Every page load/reload reads the section plane and the live widget plane, so a publish can never
-  // be undone by a stale portal-store snapshot. The store only supplies the first frame meanwhile.
-  // The mount reads the scope the operator is on, not always the global one: a publish into the
-  // selected district must come back as that district's document, not the global fallback.
+  // One effect owns the whole scope (`${screen}|${district}`): every page load, every screen switch
+  // and every district switch reads that surface's document from the gateway. The gateway serves one
+  // document per (vertical, screen, district), so a mount-only read fetched Main Home's and never
+  // Mart's or Food's: their published layouts looked unretrieved and the canvas stayed empty, whose
+  // debounced preview then posted `sections: []` and got a 400 back. The scope read also covers the
+  // header theme, because load() carries that scope's document, widgets included.
   useEffect(() => {
-    if (hydrated.current) return;
-    hydrated.current = true;
-    if (storedSections.length > 0) setSections(storedSections);
+    const key = `${screen}|${district}`;
+    if (loadedScope.current === key) return;
+    // The portal store only supplies the very first frame; every later scope is read from the server.
+    if (!hydrated.current) {
+      hydrated.current = true;
+      if (storedSections.length > 0) setSections(storedSections);
+    }
     void load(district);
-  }, [district, load, storedSections]);
+  }, [district, load, screen, storedSections]);
 
   const changeDistrict = useCallback(
     (value: string) => {
@@ -282,14 +304,6 @@ export default function SuperSduiStudio() {
     [load],
   );
 
-  // A screen or district switch reads that scope's widget plane; load() already covers the scope it
-  // fetched, so the duplicate is skipped instead of paying for two identical gateway reads.
-  useEffect(() => {
-    const key = `${screen}|${district}`;
-    if (themeScope.current === key) return;
-    themeScope.current = key;
-    void loadTheme(screen, district);
-  }, [district, loadTheme, screen]);
   const screenSections = useMemo(
     () => sections.filter((section) => screenOf(section) === screen),
     [sections, screen],
@@ -326,19 +340,26 @@ export default function SuperSduiStudio() {
    */
   const [compiled, setCompiled] = useState<SduiPreviewSection[]>([]);
   useEffect(() => {
+    // An empty draft has nothing to compile: the gateway refuses one (`len(sections) == 0` →
+    // "invalid layout sections"), so every empty re-render answered a 400 and dropped the rows.
+    // Ask nothing, and draw the pinned rows the canvas already falls back to.
+    const authored = screenSections.length > 0;
+    if (!authored) setCompiled((current) => (current.length === 0 ? current : []));
     let cancelled = false;
-    const handle = setTimeout(() => {
-      previewSduiSections(screenSections, { district: district || undefined })
-        .then((res) => {
-          if (!cancelled) setCompiled(res.sections);
-        })
-        .catch(() => {
-          if (!cancelled) setCompiled([]);
-        });
-    }, 600);
+    const handle = authored
+      ? setTimeout(() => {
+          previewSduiSections(screenSections, { district: district || undefined })
+            .then((res) => {
+              if (!cancelled) setCompiled(res.sections);
+            })
+            .catch(() => {
+              if (!cancelled) setCompiled([]);
+            });
+        }, 600)
+      : undefined;
     return () => {
       cancelled = true;
-      clearTimeout(handle);
+      if (handle !== undefined) clearTimeout(handle);
     };
   }, [screenSections, district]);
 
@@ -577,9 +598,12 @@ export default function SuperSduiStudio() {
         payload: { ...check.data, sections: publishable },
         note: kept.length > 0 ? "SDUI Studio: hero + header + sections" : "SDUI Studio: header theme + sections",
         idempotencyKey,
+        // The version this canvas was built from: the gateway refuses a document written against a
+        // copy another admin has since replaced, so a save never erases their publish.
+        baseVersionNum: loadedVersion,
       });
     },
-    [screen, theme],
+    [loadedVersion, screen, theme],
   );
 
   /** Publishes the header theme back onto the same widget document the hero lives in. */
@@ -609,6 +633,9 @@ export default function SuperSduiStudio() {
           districtId: district,
           payload: check.data,
           note: "SDUI Studio: header theme",
+          // The header theme rides the same document the canvas loaded, so the same precondition
+          // applies: a theme save cannot overwrite a rails publish that landed after the load.
+          baseVersionNum: loadedVersion,
         });
         setTheme(next);
         setThemeOpen(false);
@@ -619,7 +646,7 @@ export default function SuperSduiStudio() {
         setThemeBusy(false);
       }
     },
-    [district, screen],
+    [district, loadedVersion, screen],
   );
 
   const publish = useCallback(async () => {
@@ -672,6 +699,9 @@ export default function SuperSduiStudio() {
         const message = publishError("Publish failed", cause);
         setPublishErrorMsg(message);
         toast.error(message);
+        // A 409 means another admin published this scope after this canvas was loaded. Never reload
+        // here: that would throw away the edit the operator is looking at. The banner says what is
+        // live, and Reload (an explicit click) is what shows it.
         return;
       }
       setDirty(false);
@@ -679,6 +709,14 @@ export default function SuperSduiStudio() {
       // Re-read the scope we just wrote: the canvas must show the document the gateway now serves,
       // not the request we sent. This is the check that a publish actually stuck.
       await load(district);
+      // A replayed click answers the version the first click wrote: saying "Published v…" again
+      // would announce a version that was never created.
+      if (published.duplicate) {
+        toast.info(
+          `Already published as v${published.versionNum}${district ? ` · ${district}` : ""} — nothing was written twice.`,
+        );
+        return;
+      }
       toast.success(
         `Published ${publishable.length} sections · v${published.versionNum}${district ? ` · ${district}` : ""}`,
       );
@@ -695,6 +733,8 @@ export default function SuperSduiStudio() {
       const restored = res.sections as SduiSection[];
       setSections(restored);
       setSectionsPublished(res.sectionsPublished);
+      setSectionsInherited(res.sectionsInherited);
+      setLoadedVersion(res.version);
       recordSduiLayoutHome({
         layoutId: res.layoutId,
         locale: res.locale,
@@ -806,6 +846,13 @@ export default function SuperSduiStudio() {
           make this document the live one.
         </p>
       )}
+
+      {sectionsPublished && sectionsInherited ? (
+        <p className="rounded-md border border-dashed bg-muted/40 p-2 text-xs text-muted-foreground">
+          {district} has no layout of its own, so this is the nationwide document. Publishing here
+          gives that district its own.
+        </p>
+      ) : null}
 
       {/* 3 panes */}
       <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_340px]">

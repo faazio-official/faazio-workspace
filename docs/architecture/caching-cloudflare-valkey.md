@@ -285,12 +285,15 @@ seed generator. A rail with no LIVE fill collapses the shelf to `null` (never a 
   Python service / `user_events` flush).
 - **SDUI layout publish (super-admin, implemented):** `POST /admin/sdui/layouts/publish`
   (`internal/sdui`) writes the whole screen document — header theme, widgets and `sections` — to
-  `admins.sdui_layout_versions` in one transaction, moves the pointer and purges every
-  `faazio:v1:gateway:sdui:*` key plus the campaign namespace, so the next `GET /sdui/<surface>`
-  recompiles and the ETag changes (`{screen}-v{version}` → the app's `If-None-Match` no longer 304s).
-  `POST /admin/sdui/layouts/reset` republishes the shipped document for a scope the same way. The
-  Studio's own read (`GET /sdui/layout?include=sections`) is `no-store`. A `pg_notify`/Pub/Sub
-  automation is scaling-stage; the reply-level TTL (300 s) still bounds staleness if a purge is missed.
+  `admins.sdui_layout_versions` in one transaction, moves the pointer and purges the edited
+  surface's own keys — `sdui:screen:<vertical>:<screen>:*`, `faazio:v1:gateway:sdui:<lang>/home:*`
+  for each shipped language, and (for Home) the campaign namespace — so the next
+  `GET /sdui/<surface>` recompiles and the ETag changes (`{screen}-v{version}` → the app's
+  `If-None-Match` no longer 304s). Each surface compiles from its own document, so publishing one
+  never invalidates another's compiled feed. `POST /admin/sdui/layouts/reset` republishes the
+  shipped document for a scope the same way. The Studio's own read (`GET /admin/sdui/layout`,
+  SUPER_ADMIN) is `no-store`. A `pg_notify`/Pub/Sub automation is scaling-stage; the reply-level TTL
+  (300 s) still bounds staleness if a purge is missed.
 - **Geo reads are stale-while-revalidate (SWR), not empty-on-TTL:** `GET /stores/nearby` /
   `GET /products/nearby` read via `cache.ReadStale` (`internal/platform/cache`). Each value is stored
   for `fresh + stale` minutes alongside a `{key}:fresh` marker expiring at `fresh`. On a fresh hit the
