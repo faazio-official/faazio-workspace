@@ -123,7 +123,7 @@ phone number.
 2. `/login` calls `signIn` → `POST /api/auth/portal/login` → gateway `POST /auth/portal/login`.
 3. The gateway verifies against `admins.portal_users`, then mints an HS256 access JWT
    (`iss=faazio-portal`, `aud=portal`, 15 min) and a rotating opaque refresh family (30 d idle,
-   180 d absolute).
+   365 d absolute).
 4. `setAuthCookies` stores `faazio_pat` and `faazio_prt` as HttpOnly cookies (tokens never exposed
    to JS).
 5. `providers.tsx` restores the session on mount; proactive/visibility refresh plus

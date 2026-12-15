@@ -2253,7 +2253,7 @@ product trash, 0089); after that `admins.purge_deleted_portal_users()` — run h
 
 Session lifecycle (`0038` adds the GCP-style lifetimes): access = HS256 JWT (`iss=faazio-portal`, `aud=portal`,
 `app_role`, optional `seller_id`/`state_code`, `must_change`, 15 min, `jti`); refresh = opaque `faazio_pr_*`
-(32 random bytes, SHA-256 at rest, **30-day sliding idle**, **180-day absolute cap** set at login and never
+(32 random bytes, SHA-256 at rest, **30-day sliding idle**, **365-day absolute cap** set at login and never
 extended, **30-second reuse grace**). The verifier requires `seller_id` for a seller token and a 2-letter
 `district_code` (or legacy `state_code`) for a district-admin token, and rejects any other role. Each rotation consumes the presented row
 atomically (`used_at`, `reuse_grace_until=now()+30s`, `rotated_to_hash=<child>` in one `UPDATE ... WHERE
