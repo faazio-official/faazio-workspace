@@ -297,7 +297,9 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 // subtree: the product row carries the leaf, so a picked root category matches every child leaf of it
 // exactly as BrowseByCategory already does. An empty app means every active sub-app, which is how a
 // rail authored on Main Home merchandises across MART/FOOD/PHARMA. Empty district (or PAN_INDIA) is
-// the nationwide newest set.
+// the nationwide newest set. The shop's IST hours do NOT filter the pool: a rail keeps the rows it
+// would show once the shop opens (the row carries `open_time`/`close_time`, so the phone greys a shut
+// shop's card and disables its Add) instead of emptying outside 09:00–21:00.
 func (r *Repo) NewestApproved(ctx context.Context, app, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.Product, error) {
 	return r.newestActive(ctx, app, district, taxonomyCategoryIDs, limit, false)
 }
@@ -332,7 +334,11 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 		  -- parent leaf of the picked id fills the rail instead of returning 0 rows.
 		  and ($4::text[] is null or p.taxonomy_category_id = any($4::text[])
 		       or tc.parent_id = any($4::text[]))
-		  and public.is_item_available_ist_timed(d.open_time, d.close_time, p.availability_slots, coalesce(p.timing_only_mode, false))
+		  -- Deliberately NOT dayparted by the shop's IST hours: the rail keeps the rows it would
+		  -- show once the shop opens, and the phone greys a shut shop's card (and keeps its Add as a
+		  -- black, disabled pill) from the open_time / close_time mirrored on the row. Filtering
+		  -- here emptied every auto rail outside 09:00–21:00, and a rail authored hideWhenEmpty
+		  -- then dropped out of the saved Home feed.
 		order by coalesce(p.in_stock, true) desc, p.approved_at desc nulls last, p.created_at desc, p.id asc
 		limit $5`, app, district, discountedOnly, taxonomyCategoryIDs, limit)
 	if err != nil {

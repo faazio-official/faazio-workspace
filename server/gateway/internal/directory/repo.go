@@ -446,7 +446,9 @@ func (r *Repo) attachMenuAttributes(ctx context.Context, venueID string, dishes 
 // "Biryani" section or a single sub-category. A dish only surfaces while its venue is a live,
 // approved FOOD shop in the shopper's district; an empty district falls back to the nationwide newest
 // set rather than an empty rail. Only in-stock dishes are returned, because a sold-out dish cannot be
-// added from a rail card.
+// added from a rail card. The venue's IST hours do NOT filter the pool: a rail keeps the dishes it
+// would show once the kitchen opens (the row carries `open_time`/`close_time`, so the phone greys a
+// shut kitchen's card and disables its Add) instead of emptying outside 09:00–21:00.
 func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCategoryIDs []string, limit int) ([]contracts.DishCard, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("directory: database not configured")
@@ -481,7 +483,11 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 		   and ($2::text[] is null
 		        or m.sub_category_id = any($2::text[])
 		        or coalesce(m.section_id, sub.parent_id) = any($2::text[]))
-		   and public.is_item_available_ist(st.open_time, st.close_time, m.availability_slots)
+		   -- Deliberately NOT dayparted by the venue's IST hours: the rail keeps the dishes it
+		   -- would show once the kitchen opens, and the phone greys a shut kitchen's card (and keeps
+		   -- its Add as a black, disabled pill) from the open_time / close_time mirrored on the
+		   -- row. Filtering here emptied every auto dish rail outside 09:00–21:00, and a rail
+		   -- authored hideWhenEmpty then dropped out of the saved feed.
 		 order by coalesce(m.in_stock, true) desc, m.approved_at desc nulls last, m.dish_id asc
 		 limit $3`, district, taxonomyCategoryIDs, limit)
 	if err != nil {
