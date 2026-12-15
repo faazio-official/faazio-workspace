@@ -26,6 +26,9 @@ export interface VendorDraft {
   subCategoryId: string | null;
   /** 0211: every leaf picked under `categoryId`; `subCategoryId` mirrors the first one. */
   subCategoryIds: string[];
+  /** 0229: every restaurant type a FOOD shop sells under; `categoryId` mirrors the first one and a
+   *  Mart/Pharma shop keeps this empty with its one category. */
+  categoryIds: string[];
   /** 0211: a FOOD shop's diet; every other vertical keeps BOTH. */
   dietaryMode: ShopDiet;
   /** The app's whole category tree (top-level rows plus their children), from one gateway read. */
@@ -62,6 +65,7 @@ export function newVendorDraft(app: AppBrand = 'MART'): VendorDraft {
     categoryId: null,
     subCategoryId: null,
     subCategoryIds: [],
+    categoryIds: [],
     dietaryMode: 'BOTH',
     categories: [],
     categoriesLoading: false,

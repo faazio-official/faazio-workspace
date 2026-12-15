@@ -140,3 +140,27 @@ func TestMaskAccount(t *testing.T) {
 		t.Fatal("too-long account must be rejected")
 	}
 }
+
+
+// TestNormalizeCategoryIDs covers the restaurant-type set a FOOD shop sends (0229): it is trimmed,
+// blank-free, de-duplicated, capped and kept in the order the picker showed — the same rule the leaf
+// set follows (0211), so the array written is exactly what the merchant picked.
+func TestNormalizeCategoryIDs(t *testing.T) {
+	if got := normalizeCategoryIDs(nil); got != nil {
+		t.Fatalf("normalizeCategoryIDs(nil) = %v, want nil", got)
+	}
+	if got := normalizeSubCategoryIDs([]string{"  ", ""}); got != nil {
+		t.Fatalf("normalizeSubCategoryIDs(blanks) = %v, want nil", got)
+	}
+	got := normalizeCategoryIDs([]string{" food_b", "food_a ", "", "food_b", "food_a"})
+	if len(got) != 2 || got[0] != "food_b" || got[1] != "food_a" {
+		t.Fatalf("normalizeCategoryIDs = %v, want [food_b food_a]", got)
+	}
+	many := make([]string, 0, maxShopSubCategories+5)
+	for i := 0; i <= maxShopSubCategories+4; i++ {
+		many = append(many, fmt.Sprintf("food_%d", i))
+	}
+	if got := normalizeCategoryIDs(many); len(got) != maxShopSubCategories {
+		t.Fatalf("normalizeCategoryIDs cap = %d, want %d", len(got), maxShopSubCategories)
+	}
+}

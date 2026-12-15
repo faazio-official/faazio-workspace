@@ -19,6 +19,7 @@ export interface VendorApplicationInput {
   categoryId: string;
   subCategoryId?: string;
   subCategoryIds?: string[];
+  categoryIds?: string[];
   dietaryMode?: string;
   platformFeePct: number;
   fssaiNumber?: string;
@@ -133,6 +134,8 @@ export interface SellerAccount {
   vendorSubCategoryName?: string;
   vendorSubCategoryIds?: string[];
   vendorDietaryMode?: string;
+  vendorCategoryIds?: string[];
+  vendorCategoryNames?: string[];
   loginState?: string;
   loginBlockReason?: string;
   userId?: string;
@@ -188,6 +191,8 @@ export interface Vendor {
   sellerSubCategoryIds?: string[];
   dietaryMode?: string;
   sellerSubCategoryNames?: string[];
+  sellerCategoryIds?: string[];
+  sellerCategoryNames?: string[];
   approvalStatus?: string;
   openTime?: string;
   closeTime?: string;
@@ -282,6 +287,8 @@ export interface SellerDetailResponse {
   vendorSubCategoryName?: string;
   vendorSubCategoryIds?: string[];
   vendorDietaryMode?: string;
+  vendorCategoryIds?: string[];
+  vendorCategoryNames?: string[];
   loginState?: string;
   loginBlockReason?: string;
   userId?: string;
@@ -310,6 +317,8 @@ export interface VendorDetail {
   sellerSubCategoryIds?: string[];
   dietaryMode?: string;
   sellerSubCategoryNames?: string[];
+  sellerCategoryIds?: string[];
+  sellerCategoryNames?: string[];
   approvalStatus?: string;
   openTime?: string;
   closeTime?: string;

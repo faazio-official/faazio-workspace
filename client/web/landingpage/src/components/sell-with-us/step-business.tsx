@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
-import { HiOutlineArrowPath, HiOutlineChevronDown, HiOutlineXMark } from "react-icons/hi2";
+import { useEffect, useState } from "react";
+import { HiOutlineArrowPath } from "react-icons/hi2";
 import { MapLocationPicker, type PickedLocation } from "./map-location-picker";
+import { MultiPickerField } from "./multi-picker-field";
 import { ShopPhotosField } from "./shop-photos-field";
 import { fetchCategories, type Category } from "@/lib/gateway-client";
 import {
   DIET_OPTIONS,
+  shopCategories,
   shopLeaves,
   validateBusiness,
+  withShopCategories,
   withShopLeaves,
   type BusinessDraft,
   type ShopApp,
@@ -119,18 +122,15 @@ export function StepBusiness({
     onNext();
   }
 
-  // 0211: a shop may sell under several leaves of the one root it registered for. The picker keeps
-  // its own open/query state; the picked ids live on the draft (`subCategoryIds`), with
-  // `subCategoryId` mirroring the first one so the gateway's single-field read still holds.
-  const [leafOpen, setLeafOpen] = useState(false);
-  const [leafQuery, setLeafQuery] = useState("");
+  // 0211: a shop may sell under several leaves of the one root it registered for. The picked ids
+  // live on the draft (`subCategoryIds`), with `subCategoryId` mirroring the first one so the
+  // gateway's single-field read still holds.
+  //
+  // 0229: a FOOD shop picks several RESTAURANT TYPES (root categories) instead and no leaf at all,
+  // so the same picker is pointed at the root list for Food and at the leaves for Mart/Pharma.
+  const isFood = vendor.app === "FOOD";
   const pickedLeaves = shopLeaves(vendor);
-  const leafRows = useMemo(() => {
-    const query = leafQuery.trim().toLowerCase();
-    const rows = subCategories.rows;
-    return query ? rows.filter((row) => row.name.toLowerCase().includes(query)) : rows;
-  }, [subCategories.rows, leafQuery]);
-  const allPicked = subCategories.rows.length > 0 && pickedLeaves.length === subCategories.rows.length;
+  const pickedCategories = shopCategories(vendor);
   const rootName = categories.rows.find((row) => row.id === vendor.categoryId)?.name ?? "category";
 
   function toggleLeaf(id: string, on: boolean) {
@@ -141,8 +141,21 @@ export function StepBusiness({
     setError("");
   }
 
-  function toggleAll(on: boolean) {
+  function toggleAllLeaves(on: boolean) {
     onVendorChange(withShopLeaves({ subCategoryIds: on ? subCategories.rows.map((row) => row.id) : [] }));
+    setError("");
+  }
+
+  function toggleCategory(id: string, on: boolean) {
+    const next = on
+      ? [...pickedCategories, id]
+      : pickedCategories.filter((pick) => pick !== id);
+    onVendorChange(withShopCategories({ categoryIds: next }));
+    setError("");
+  }
+
+  function toggleAllCategories(on: boolean) {
+    onVendorChange(withShopCategories({ categoryIds: on ? categories.rows.map((row) => row.id) : [] }));
     setError("");
   }
 
@@ -162,6 +175,7 @@ export function StepBusiness({
     onVendorChange({
       app,
       categoryId: "",
+      categoryIds: [],
       subCategoryId: "",
       subCategoryIds: [],
       licenceNumber: "",
@@ -184,8 +198,15 @@ export function StepBusiness({
   const districtOptions = geo.districts.filter(
     (row) => !areaCodes.stateCode || row.stateCode === areaCodes.stateCode,
   );
-  const categoryPlaceholder =
-    categories.status === "error"
+  const categoryPlaceholder = isFood
+    ? categories.status === "error"
+      ? "Restaurant type list unavailable"
+      : categories.status === "loading"
+        ? "Loading restaurant types…"
+        : categories.rows.length === 0
+          ? "No restaurant types published yet"
+          : "Choose restaurant types"
+    : categories.status === "error"
       ? "Category list unavailable"
       : categories.status === "loading"
         ? "Loading categories…"
@@ -200,8 +221,14 @@ export function StepBusiness({
         : subCategories.status === "loading"
           ? "Loading sub-categories…"
           : subCategories.rows.length === 0
-            ? `No sub-categories under this ${vendor.app === "FOOD" ? "restaurant type" : "category"}`
+            ? "No sub-categories under this category"
             : "Choose a sub-category";
+  const categoryEmptyHint =
+    categories.status === "ready" && categories.rows.length === 0
+      ? isFood
+        ? "Faazio has not published any restaurant types for Food yet."
+        : "Faazio has not published any categories for this vertical yet."
+      : undefined;
 
   return (
     <form
@@ -418,152 +445,93 @@ export function StepBusiness({
         </div>
 
         <div className="sell-form-grid">
-          <div className="field">
-            <label htmlFor="sell-shop-category">
-              {vendor.app === "FOOD" ? "Restaurant type" : "Shop category"}
-            </label>
-            <select
-              id="sell-shop-category"
-              value={vendor.categoryId}
-              disabled={categories.rows.length === 0}
-              onChange={(event) => {
-                onVendorChange({
-                  categoryId: event.target.value,
-                  subCategoryId: "",
-                  subCategoryIds: [],
-                });
-                setError("");
-              }}
-            >
-              <option value="">{categoryPlaceholder}</option>
-              {categories.rows.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-            {categories.status === "error" ? (
-              <div className="field-retry-row">
-                <span className="field-error" role="alert">
-                  {categories.error}
-                </span>
-                <button
-                  type="button"
-                  className="field-retry"
-                  onClick={() => setCategoryReload((n) => n + 1)}
+          {isFood ? (
+            // 0229: a kitchen is several restaurants at once, so a Food shop picks every restaurant
+            // type it sells — and no leaf. The sub-category picker is a Mart/Pharma idea and stays
+            // theirs.
+            <div className="field">
+              <MultiPickerField
+                id="sell-shop-category"
+                label="Restaurant types"
+                picked={pickedCategories}
+                options={categories.rows}
+                placeholder={categoryPlaceholder}
+                searchPlaceholder="Search restaurant types"
+                allLabel="All restaurant types"
+                emptyHint={categoryEmptyHint}
+                hint="Pick every restaurant type this shop sells — a kitchen that is both a bakery and a cafe picks two. Customers see the first one on the Food home."
+                loading={categories.status === "loading"}
+                error={categories.status === "error" ? categories.error : undefined}
+                chipsLabel="Selected restaurant types"
+                onToggle={toggleCategory}
+                onToggleAll={toggleAllCategories}
+                onRetry={() => setCategoryReload((n) => n + 1)}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="field">
+                <label htmlFor="sell-shop-category">Shop category</label>
+                <select
+                  id="sell-shop-category"
+                  value={vendor.categoryId}
+                  disabled={categories.rows.length === 0}
+                  onChange={(event) => {
+                    onVendorChange({
+                      categoryId: event.target.value,
+                      categoryIds: [],
+                      subCategoryId: "",
+                      subCategoryIds: [],
+                    });
+                    setError("");
+                  }}
                 >
-                  <HiOutlineArrowPath aria-hidden="true" />
-                  Retry
-                </button>
-              </div>
-            ) : null}
-            {categories.status === "ready" && categories.rows.length === 0 ? (
-              <span className="field-hint">Faazio has not published any categories for this vertical yet.</span>
-            ) : null}
-          </div>
-
-          <div className="field">
-            <span className="sell-location-label" id="sell-shop-subcategory-label">
-              Sub-category
-            </span>
-            <button
-              type="button"
-              id="sell-shop-subcategory"
-              className="sell-leaf-trigger"
-              aria-labelledby="sell-shop-subcategory-label"
-              aria-expanded={leafOpen}
-              disabled={!vendor.categoryId || subCategories.rows.length === 0}
-              onClick={() => {
-                setLeafOpen((open) => !open);
-                setError("");
-              }}
-            >
-              <span className={pickedLeaves.length === 0 ? "sell-leaf-placeholder" : undefined}>
-                {pickedLeaves.length === 0
-                  ? subCategoryPlaceholder
-                  : `${pickedLeaves.length} selected`}
-              </span>
-              <HiOutlineChevronDown aria-hidden="true" />
-            </button>
-
-            {pickedLeaves.length > 0 ? (
-              <ul className="sell-leaf-chips" aria-label="Selected sub-categories">
-                {pickedLeaves.map((id) => {
-                  const label = subCategories.rows.find((row) => row.id === id)?.name ?? id;
-                  return (
-                    <li key={id}>
-                      <span className="sell-leaf-chip">
-                        {label}
-                        <button
-                          type="button"
-                          aria-label={`Remove ${label}`}
-                          onClick={() => toggleLeaf(id, false)}
-                        >
-                          <HiOutlineXMark aria-hidden="true" />
-                        </button>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-
-            {leafOpen ? (
-              <div className="sell-leaf-menu">
-                <input
-                  type="search"
-                  className="sell-leaf-search"
-                  placeholder={`Search ${rootName} sub-categories`}
-                  value={leafQuery}
-                  onChange={(event) => setLeafQuery(event.target.value)}
-                />
-                <label className="sell-check sell-leaf-all">
-                  <input
-                    type="checkbox"
-                    checked={allPicked}
-                    onChange={(event) => toggleAll(event.target.checked)}
-                  />
-                  <span>All {rootName}</span>
-                </label>
-                <ul className="sell-leaf-list">
-                  {leafRows.map((row) => (
-                    <li key={row.id}>
-                      <label className="sell-check">
-                        <input
-                          type="checkbox"
-                          checked={pickedLeaves.includes(row.id)}
-                          onChange={(event) => toggleLeaf(row.id, event.target.checked)}
-                        />
-                        <span>{row.name}</span>
-                      </label>
-                    </li>
+                  <option value="">{categoryPlaceholder}</option>
+                  {categories.rows.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
                   ))}
-                </ul>
-                {leafRows.length === 0 ? (
-                  <p className="field-hint">No sub-category matches “{leafQuery.trim()}”.</p>
+                </select>
+                {categories.status === "error" ? (
+                  <div className="field-retry-row">
+                    <span className="field-error" role="alert">
+                      {categories.error}
+                    </span>
+                    <button
+                      type="button"
+                      className="field-retry"
+                      onClick={() => setCategoryReload((n) => n + 1)}
+                    >
+                      <HiOutlineArrowPath aria-hidden="true" />
+                      Retry
+                    </button>
+                  </div>
                 ) : null}
-                <p className="field-hint">
-                  Pick every sub-category this shop sells — or “All {rootName}” to cover the whole
-                  category.
-                </p>
+                {categoryEmptyHint ? <span className="field-hint">{categoryEmptyHint}</span> : null}
               </div>
-            ) : null}
-            {subCategories.status === "error" ? (
-              <div className="field-retry-row">
-                <span className="field-error" role="alert">
-                  {subCategories.error}
-                </span>
-                <button
-                  type="button"
-                  className="field-retry"
-                  onClick={() => setSubCategoryReload((n) => n + 1)}
-                >
-                  <HiOutlineArrowPath aria-hidden="true" />
-                  Retry
-                </button>
+
+              <div className="field">
+                <MultiPickerField
+                  id="sell-shop-subcategory"
+                  label="Sub-category"
+                  picked={pickedLeaves}
+                  options={subCategories.rows}
+                  placeholder={subCategoryPlaceholder}
+                  searchPlaceholder={`Search ${rootName} sub-categories`}
+                  allLabel={`All ${rootName}`}
+                  hint={`Pick every sub-category this shop sells — or “All ${rootName}” to cover the whole category.`}
+                  disabled={!vendor.categoryId}
+                  loading={subCategories.status === "loading"}
+                  error={subCategories.status === "error" ? subCategories.error : undefined}
+                  chipsLabel="Selected sub-categories"
+                  onToggle={toggleLeaf}
+                  onToggleAll={toggleAllLeaves}
+                  onRetry={() => setSubCategoryReload((n) => n + 1)}
+                />
               </div>
-            ) : null}
-          </div>
+            </>
+          )}
         </div>
 
         {vendor.app === "FOOD" ? (

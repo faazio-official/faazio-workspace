@@ -500,6 +500,11 @@ type vendorApplication struct {
 	// of CategoryID; the first one also becomes seller_subcategory_id, so a client that sends only the
 	// single field keeps working.
 	SubCategoryIDs []string `json:"subCategoryIds,omitempty"`
+	// 0229: a FOOD shop sells under several restaurant types (ROOT categories) and picks no leaf —
+	// the leaf picker is a Mart/Pharma idea. Every id must be an active FOOD root; the first one also
+	// becomes seller_category_id, so the Food feed and every older read still see one category. Mart
+	// and Pharma keep CategoryID alone, and the array is dropped for them.
+	CategoryIDs []string `json:"categoryIds,omitempty"`
 	// DietaryMode is a FOOD shop's diet (VEG / NON_VEG / BOTH). Empty means BOTH; every other
 	// vertical stores BOTH.
 	DietaryMode    string `json:"dietaryMode,omitempty"`
@@ -704,6 +709,11 @@ func normalizeSubCategoryIDs(ids []string) []string {
 	return out
 }
 
+// normalizeCategoryIDs trims, drops blanks, de-duplicates and caps the restaurant-type set a FOOD shop
+// picked (0229). It is the leaf helper below: the same shape, the same order, the same cap — so the
+// array written is exactly what the picker showed, whichever of the two sets it holds.
+func normalizeCategoryIDs(ids []string) []string { return normalizeSubCategoryIDs(ids) }
+
 // validDietaryMode keeps the Food diet to the three stored values; "" means "not sent", which
 // stores BOTH.
 func validDietaryMode(mode string) bool {
@@ -880,6 +890,37 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 				httpx.Fail(w, http.StatusBadRequest, "bad_request", "category is not an active category of this app")
 				return
 			}
+		}
+		// 0229: a FOOD shop picks several restaurant types (roots) and no leaf. Every id must be an
+		// active FOOD root, the first one becomes seller_category_id — the single binding the Food
+		// feed and every older read still use — and the leaf fields an older Food client sends are
+		// dropped rather than stored, because a Food shop sells under roots now.
+		if v.App == "FOOD" {
+			ids := normalizeCategoryIDs(v.CategoryIDs)
+			if len(ids) == 0 && v.CategoryID != "" {
+				ids = []string{v.CategoryID}
+			}
+			if len(ids) == 0 {
+				httpx.Fail(w, http.StatusBadRequest, "category_required", "pick at least one restaurant type this shop sells")
+				return
+			}
+			ok, err := h.repo.ValidCategoryIDs(r.Context(), v.App, ids)
+			if err != nil {
+				httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+				return
+			}
+			if !ok {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "each restaurant type must be an active Food category")
+				return
+			}
+			v.CategoryIDs = ids
+			v.CategoryID = ids[0]
+			v.SubCategoryID = ""
+			v.SubCategoryIDs = nil
+		} else {
+			// The restaurant-type set belongs to a Food shop alone; a Mart/Pharma shop sells under
+			// its one root and stays exactly as it registered.
+			v.CategoryIDs = nil
 		}
 		// A sub-category needs its parent: reject a lone sub-category, then verify it is an active
 		// child of the submitted category in the same app pool.
@@ -1080,6 +1121,7 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 			Hours: v.Hours, OpenTime: v.OpenTime, CloseTime: v.CloseTime,
 			Latitude: v.Latitude, Longitude: v.Longitude, PlatformFeePct: v.PlatformFeePct,
 			SellerCategoryID: v.CategoryID, SellerSubCategoryID: v.SubCategoryID, FSSAINumber: v.FSSAINumber,
+			SellerCategoryIDs:    v.CategoryIDs,
 			SellerSubCategoryIDs: v.SubCategoryIDs,
 			DietaryMode:          strings.ToUpper(strings.TrimSpace(v.DietaryMode)),
 			FSSAICertKey: strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),

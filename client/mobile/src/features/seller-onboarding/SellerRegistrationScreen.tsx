@@ -245,6 +245,14 @@ export function mirrorDraftDetails(input: {
       : vendor?.subCategoryId
         ? [vendor.subCategoryId]
         : [];
+  // 0229: a FOOD draft mirrors the restaurant types it picked, the same way the leaves are mirrored
+  // for Mart/Pharma, so support reads back the names the merchant saw.
+  const rootIds =
+    vendor && vendor.categoryIds.length > 0
+      ? vendor.categoryIds
+      : vendor?.categoryId
+        ? [vendor.categoryId]
+        : [];
   const path: string[] = [];
   if (vendor?.categoryId) {
     const top = vendor.categories.find((c) => c.id === vendor.categoryId);
@@ -277,6 +285,13 @@ export function mirrorDraftDetails(input: {
     subCategoryLabels: leaves.map(
       (id) => vendor?.categories.find((c) => c.id === id)?.name ?? '',
     ),
+    // 0229: the restaurant types a FOOD shop picked, with the labels it saw on screen. A Mart/Pharma
+    // draft keeps the one CategoryLabel above and sends nothing here.
+    categoryIds: vendor?.app === 'FOOD' ? rootIds : [],
+    categoryLabels:
+      vendor?.app === 'FOOD'
+        ? rootIds.map((id) => vendor?.categories.find((c) => c.id === id)?.name ?? '')
+        : [],
     dietaryMode: vendor?.dietaryMode ?? 'BOTH',
     stateCode: form.stateCode,
     districtCode: form.districtCode,
@@ -329,6 +344,14 @@ function restoreServerDraft(row: SellerDraftRecord): {
     categoryId: d.categoryId && d.categoryId !== '' ? d.categoryId : null,
     subCategoryId: leaves[0] ?? null,
     subCategoryIds: leaves,
+    // 0229: the restaurant types a stored FOOD draft carried; an older draft keeps an empty set and
+    // its one category, which is what the picker then reads.
+    categoryIds:
+      d.categoryIds && d.categoryIds.length > 0
+        ? d.categoryIds
+        : d.categoryId && d.categoryId !== ''
+          ? [d.categoryId]
+          : [],
     dietaryMode: shopDiet(d.dietaryMode),
     latitude: d.pinned && typeof d.latitude === 'number' ? d.latitude : undefined,
     longitude: d.pinned && typeof d.longitude === 'number' ? d.longitude : undefined,
@@ -533,6 +556,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     updateVendor(key, {
       app,
       categoryId: null,
+      categoryIds: [],
       subCategoryId: null,
       subCategoryIds: [],
       fssaiNumber: '',
@@ -905,6 +929,41 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     updateVendor(target.key, { subCategoryIds: ids, subCategoryId: ids[0] ?? null });
   };
 
+  // 0229: a FOOD shop sells under several RESTAURANT TYPES (roots) instead and picks no leaf. The
+  // same picker pattern (open menu, search, "All") reads the root list for Food; the leaf picker
+  // above stays a Mart/Pharma picker and is hidden for Food.
+  const [rootMenuFor, setRootMenuFor] = useState<string | null>(null);
+  const [rootQuery, setRootQuery] = useState('');
+  const pickedCategories =
+    shop.categoryIds.length > 0
+      ? shop.categoryIds
+      : shop.categoryId
+        ? [shop.categoryId]
+        : [];
+  const allCategoriesPicked =
+    categoryOptions.length > 0 && pickedCategories.length === categoryOptions.length;
+  const rootHint = categoriesLoading
+    ? 'Loading restaurant types…'
+    : categoryOptions.length === 0
+      ? `No restaurant types published for ${shop.app}`
+      : 'Pick every restaurant type this shop sells — or “All” to cover them all';
+  const toggleCategory = (target: VendorDraft, id: string, on: boolean) => {
+    const current =
+      target.categoryIds.length > 0
+        ? target.categoryIds
+        : target.categoryId
+          ? [target.categoryId]
+          : [];
+    const next = (on ? [...current, id] : current.filter((pick) => pick !== id)).filter(
+      (pick, index, all) => all.indexOf(pick) === index,
+    );
+    updateVendor(target.key, { categoryIds: next, categoryId: next[0] ?? null });
+  };
+  const toggleAllCategories = (target: VendorDraft, on: boolean) => {
+    const ids = on ? categoryOptions.map((option) => option.value) : [];
+    updateVendor(target.key, { categoryIds: ids, categoryId: ids[0] ?? null });
+  };
+
   // Step 1 — who they are and the one shop. Stops the wizard at the business-account sheet.
   const validateBusiness = (): string | null => {
     const required: [string, string][] = [
@@ -918,9 +977,16 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
     if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
     if (!categoryChosen) return 'Choose where to sell — Mart, Food or Pharma.';
-    if (!shop.categoryId) return 'Pick the shop’s category.';
-    if (!shop.subCategoryId && shop.subCategoryIds.length === 0) {
-      return 'Pick the shop’s sub-category (one or more).';
+    // 0229: a FOOD shop picks several restaurant types and no leaf; the leaf rule is Mart/Pharma's.
+    if (shop.app === 'FOOD') {
+      if (pickedCategories.length === 0) {
+        return 'Pick at least one restaurant type this shop sells.';
+      }
+    } else {
+      if (!shop.categoryId) return 'Pick the shop’s category.';
+      if (!shop.subCategoryId && shop.subCategoryIds.length === 0) {
+        return 'Pick the shop’s sub-category (one or more).';
+      }
     }
     if (!phoneValid) return 'Enter a valid owner number for the selected country.';
     if (!isValidPhone(shop.shopPhone, DEFAULT_COUNTRY)) {
@@ -1030,6 +1096,16 @@ export function SellerRegistrationScreen({ navigation }: Props) {
               : v.subCategoryId
                 ? [v.subCategoryId]
                 : undefined,
+          // 0229: a FOOD shop sends every restaurant type it picked, with the single field mirroring
+          // the first one. Mart/Pharma keep the one category with its leaves and send no set.
+          categoryIds:
+            v.app === 'FOOD'
+              ? v.categoryIds.length > 0
+                ? v.categoryIds
+                : v.categoryId
+                  ? [v.categoryId]
+                  : undefined
+              : undefined,
           dietaryMode: v.dietaryMode,
           platformFeePct: selectedTier?.commissionPct ?? Number(v.platformFee),
           // The pin's reverse-geocoded address is the complete one (house → pin code); a typed
@@ -1630,26 +1706,134 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 </View>
               </View>
 
-              <SelectDropdown
-                label={shop.app === 'FOOD' ? 'Restaurant type' : 'Shop category'}
-                required
-                searchable
-                options={categoryOptions}
-                value={shop.categoryId}
-                onChange={(categoryId) => {
-                  setCategoryChosen(true);
-                  // A sub-category belongs to one root: changing the root clears every stale pick.
-                  updateVendor(shop.key, { categoryId, subCategoryId: null, subCategoryIds: [] });
-                }}
-                placeholder={
-                  categoriesLoading
-                    ? 'Loading categories…'
-                    : categoryOptions.length === 0
-                      ? `Categories unavailable for ${shop.app}`
-                      : 'Search and select a category'
-                }
-                disabled={categoriesLoading || categoryOptions.length === 0}
-              />
+              {/* 0229: a kitchen is several restaurants at once, so a Food shop picks every
+                  restaurant type it sells — and no leaf. Mart and Pharma keep the one category and its
+                  sub-categories exactly as they were. */}
+              {shop.app === 'FOOD' ? (
+                <View style={styles.paperBlock}>
+                  <AppText style={styles.paperBlockLabel}>
+                    Restaurant types<AppText style={styles.paperRequired}> *</AppText>
+                  </AppText>
+                  <AppText style={styles.leafHint}>{rootHint}</AppText>
+                  {categoryOptions.length === 0 ? null : (
+                    <TouchableOpacity
+                      style={styles.leafTrigger}
+                      onPress={() => setRootMenuFor(rootMenuFor === shop.key ? null : shop.key)}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: rootMenuFor === shop.key }}
+                      accessibilityLabel={
+                        pickedCategories.length === 0
+                          ? 'Pick the restaurant types this shop sells'
+                          : `${pickedCategories.length} restaurant types picked, tap to change`
+                      }
+                    >
+                      <AppText style={styles.leafTriggerText}>
+                        {pickedCategories.length === 0
+                          ? 'Pick one or more restaurant types'
+                          : `${pickedCategories.length} selected`}
+                      </AppText>
+                      <ChevronDown size={ms(16)} color={parentRamp.base} strokeWidth={2.2} />
+                    </TouchableOpacity>
+                  )}
+
+                  {pickedCategories.length > 0 ? (
+                    <View style={styles.leafChips}>
+                      {pickedCategories.map((id) => {
+                        const label = categoryOptions.find((o) => o.value === id)?.label ?? id;
+                        return (
+                          <View key={id} style={styles.leafChip}>
+                            <AppText style={styles.leafChipText}>{label}</AppText>
+                            <TouchableOpacity
+                              onPress={() => toggleCategory(shop, id, false)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Remove ${label}`}
+                              hitSlop={8}
+                            >
+                              <X size={ms(12)} color={parentRamp.base} strokeWidth={2.6} />
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+
+                  {rootMenuFor === shop.key ? (
+                    <View style={styles.leafMenu}>
+                      <TextInputField
+                        label="Search restaurant types"
+                        value={rootQuery}
+                        onChangeText={setRootQuery}
+                        placeholder="Search"
+                        autoCapitalize="none"
+                      />
+                      <TouchableOpacity
+                        style={styles.leafRow}
+                        onPress={() => toggleAllCategories(shop, !allCategoriesPicked)}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: allCategoriesPicked }}
+                      >
+                        <Checkbox
+                          checked={allCategoriesPicked}
+                          onToggle={() => toggleAllCategories(shop, !allCategoriesPicked)}
+                        />
+                        <AppText style={styles.leafRowText}>All restaurant types</AppText>
+                      </TouchableOpacity>
+                      <View style={styles.leafDivider} />
+                      {categoryOptions
+                        .filter((option) =>
+                          rootQuery.trim()
+                            ? option.label.toLowerCase().includes(rootQuery.trim().toLowerCase())
+                            : true,
+                        )
+                        .map((option) => {
+                          const on = pickedCategories.includes(option.value);
+                          return (
+                            <TouchableOpacity
+                              key={option.value}
+                              style={styles.leafRow}
+                              onPress={() => toggleCategory(shop, option.value, !on)}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: on }}
+                            >
+                              <Checkbox
+                                checked={on}
+                                onToggle={() => toggleCategory(shop, option.value, !on)}
+                              />
+                              <AppText style={styles.leafRowText}>{option.label}</AppText>
+                            </TouchableOpacity>
+                          );
+                        })}
+                    </View>
+                  ) : null}
+                </View>
+              ) : (
+                <SelectDropdown
+                  label="Shop category"
+                  required
+                  searchable
+                  options={categoryOptions}
+                  value={shop.categoryId}
+                  onChange={(categoryId) => {
+                    setCategoryChosen(true);
+                    // A sub-category belongs to one root: changing the root clears every stale pick.
+                    updateVendor(shop.key, {
+                      categoryId,
+                      categoryIds: [],
+                      subCategoryId: null,
+                      subCategoryIds: [],
+                    });
+                  }}
+                  placeholder={
+                    categoriesLoading
+                      ? 'Loading categories…'
+                      : categoryOptions.length === 0
+                        ? `Categories unavailable for ${shop.app}`
+                        : 'Search and select a category'
+                  }
+                  disabled={categoriesLoading || categoryOptions.length === 0}
+                />
+              )}
 
               {serverRestored ? (
                 <View style={styles.restoredNote}>
@@ -1660,6 +1844,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 </View>
               ) : null}
 
+              {shop.app === 'FOOD' ? null : (
               <View style={styles.paperBlock}>
                 <AppText style={styles.paperBlockLabel}>
                   Sub-category<AppText style={styles.paperRequired}> *</AppText>
@@ -1756,6 +1941,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                   </View>
                 ) : null}
               </View>
+              )}
 
               {shop.app === 'FOOD' ? (
                 <View style={styles.paperBlock}>
