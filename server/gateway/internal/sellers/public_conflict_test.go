@@ -52,10 +52,9 @@ func freshPhoto(t *testing.T, pool *pgxpool.Pool, repo *media.Repo) contracts.Me
 	return asset
 }
 
-// publicBody is publicApplicationBody() for one merchant: the contact email, the owner phone, the
-// shop phone and the shop photo are what these tests vary. The shop phone follows the owner's, so
-// two merchants in one test never collide on the one-shop-phone identity (stores_phone_active_uniq,
-// 0232) unless the test means them to.
+// publicBody is publicApplicationBody() for one merchant: the contact email, the phone (used as
+// owner AND shop number) and the shop photo are what these tests vary. Sharing the shop phone across
+// two merchants is what collides on the one-shop-phone identity (stores_phone_active_uniq, 0232).
 func publicBody(email, phone, assetID string) string {
 	body := strings.Replace(publicApplicationBody(),
 		`"contactPhone":"9876500200"`, fmt.Sprintf(`"contactPhone":%q`, phone), 1)
@@ -184,36 +183,55 @@ func TestPublicSellerHeldApplicationAnswersConflictCard(t *testing.T) {
 }
 
 
-// TestCreateExtendedReportsPhoneTaken pins the classifier: only the trailing ten digits collide, so
-// the refusal must name the phone. Before it, every 23505 became ErrEmailTaken and the merchant was
-// told to change a free field.
-func TestCreateExtendedReportsPhoneTaken(t *testing.T) {
+// TestCreateExtendedClassifiesShopPhoneConflict pins the classifier after 0233: the one-active-
+// application-per-owner-phone index is gone, so a second account on the same owner number with a
+// fresh email is a new application — while a second account reusing the first account's shop phone
+// is still refused, and the refusal must name the shop phone (ErrShopPhoneTaken). Before the phone
+// was classified every 23505 became ErrEmailTaken and the merchant was told to change a free field.
+func TestCreateExtendedClassifiesShopPhoneConflict(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
 	dropMerchant(t, pool, "classify-a@example.com", "9876500300")
 	dropMerchant(t, pool, "classify-b@example.com", "9876500300")
+	dropMerchant(t, pool, "classify-c@example.com", "9876500300")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `delete from directory.stores where
+			right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) in ('9876500300','9876500310')`)
+	})
 
-	seed := func(email string) (Seller, error) {
+	seed := func(email, shopPhone string) (Seller, error) {
 		return repo.CreateExtended(ctx, "", Seller{
 			OwnerName: "Classifier", PAN: "ABCDE1234F", BusinessAddress: "1 Test Road",
 			ContactPhone: "+91 98765 00300", ContactEmail: email,
 			StateCode: "PY", DistrictCode: "PY1",
-		}, nil, nil, nil, nil, nil)
+		}, nil, nil, []VendorSeed{{
+			Name: "Shop " + email, App: "MART", StateCode: "PY", Address: "1 Test Road", Phone: shopPhone,
+		}}, nil, nil)
 	}
-	if _, err := seed("classify-a@example.com"); err != nil {
+	first, err := seed("classify-a@example.com", "9876500300")
+	if err != nil {
 		t.Fatalf("seed application: %v", err)
 	}
-	// The same number typed differently, a different email: only sellers_phone_active_uniq can refuse
-	// this write.
-	if _, err := seed("classify-b@example.com"); !errors.Is(err, ErrPhoneTaken) {
-		t.Fatalf("second application on the same phone = %v, want ErrPhoneTaken", err)
+	// The same owner number typed differently, a different email and a fresh shop phone: a second
+	// account, not a conflict (0233).
+	second, err := seed("classify-b@example.com", "9876500310")
+	if err != nil {
+		t.Fatalf("second application on the same owner phone = %v, want a new account", err)
+	}
+	if second.SellerID == first.SellerID {
+		t.Fatalf("second application reused %q, want a new account", first.SellerID)
+	}
+	// The first account's shop phone, a fresh email and the same owner number: only the shop phone
+	// index can refuse this write, and the refusal has to name the shop phone.
+	if _, err := seed("classify-c@example.com", "9876500300"); !errors.Is(err, ErrShopPhoneTaken) {
+		t.Fatalf("second application on the same shop phone = %v, want ErrShopPhoneTaken", err)
 	}
 }
 
 // TestFindConflictCoversNonGuardStatuses pins the lookup a 23505 uses. The duplicate guard reads
-// three statuses; the two unique indexes also cover INQUIRY, PENDING_DELETION and REJECTED, so a
-// conflict the guard could not see still names the row and the field the merchant must change.
+// three statuses; the contact-email index also covers PENDING_DELETION and REJECTED, so a conflict
+// the guard could not see still names the row and the field the merchant must change.
 func TestFindConflictCoversNonGuardStatuses(t *testing.T) {
 	const email = "held-lookup@example.com"
 	pool := testenv.Pool(t)
@@ -233,32 +251,32 @@ func TestFindConflictCoversNonGuardStatuses(t *testing.T) {
 		t.Fatalf("hold: %v", err)
 	}
 
-	if _, found, err := repo.FindActiveByPhoneOrEmail(ctx, "9876500500", email); err != nil || found {
+	if _, found, err := repo.FindActiveConflict(ctx, "9876500500", email); err != nil || found {
 		t.Fatalf("guard found=%v err=%v, want the held row invisible to it", found, err)
 	}
 	byEmail, found, err := repo.FindConflictByEmail(ctx, strings.ToUpper(email))
 	if err != nil || !found || byEmail.MatchedField != "email" {
 		t.Fatalf("email conflict lookup = %+v found=%v err=%v", byEmail, found, err)
 	}
-	byPhone, found, err := repo.FindConflictByPhone(ctx, "98765 00500")
-	if err != nil || !found || byPhone.MatchedField != "phone" {
-		t.Fatalf("phone conflict lookup = %+v found=%v err=%v", byPhone, found, err)
-	}
-	if byPhone.SellerID != byEmail.SellerID || byPhone.BusinessName == "" {
-		t.Fatalf("lookups disagreed: phone %+v vs email %+v", byPhone, byEmail)
+	if byEmail.BusinessName == "" {
+		t.Fatalf("conflict lookup lost the business name: %+v", byEmail)
 	}
 }
 
-// TestPublicSellerConcurrentSubmitAnswersPhoneConflict pins the race behind "a 409 and a 500 on one
-// attempt": two tabs (or a double submit) POST the same owner number with different emails. One
-// wins; the other is answered as the duplicate on the PHONE — whichever check caught the committed
-// row — instead of a 500 or an email collision.
-func TestPublicSellerConcurrentSubmitAnswersPhoneConflict(t *testing.T) {
+// TestPublicSellerConcurrentSubmitAnswersShopPhoneConflict pins the race behind "a 409 and a 500 on
+// one attempt": two tabs (or a double submit) POST the same shop number with different emails. One
+// wins; the other is answered as the duplicate on the SHOP PHONE — whichever check caught the
+// committed row — instead of a 500 or an email collision.
+func TestPublicSellerConcurrentSubmitAnswersShopPhoneConflict(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := mediaRouter(t, pool)
 	repo := media.New(pool)
 	dropMerchant(t, pool, "race-a@example.com", "9876500400")
 	dropMerchant(t, pool, "race-b@example.com", "9876500400")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from directory.stores where
+			right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = '9876500400'`)
+	})
 
 	bodies := []string{
 		publicBody("race-a@example.com", "9876500400", freshPhoto(t, pool, repo).ID),
@@ -296,8 +314,8 @@ func TestPublicSellerConcurrentSubmitAnswersPhoneConflict(t *testing.T) {
 	if err := json.Unmarshal(conflict.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Code != "application_already_exists" || body.MatchedField != "phone" {
-		t.Fatalf("conflict = %+v (body=%s), want application_already_exists on the phone",
+	if body.Code != "application_already_exists" || body.MatchedField != "shop_phone" {
+		t.Fatalf("conflict = %+v (body=%s), want application_already_exists on the shop phone",
 			body, conflict.Body.String())
 	}
 }

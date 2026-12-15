@@ -271,6 +271,9 @@ export function StepBusiness({
                 setError("");
               }}
             />
+            <span className="field-hint">
+              Already sell with us? Use the same owner number — each shop is its own account.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="sell-shop-name">Shop name</label>
@@ -315,6 +318,9 @@ export function StepBusiness({
               />
               <span>Same as owner number</span>
             </label>
+            <span className="field-hint">
+              This shop&apos;s own number — no other shop on Faazio can use it.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="sell-owner-email">Contact email</label>
@@ -328,6 +334,9 @@ export function StepBusiness({
                 setError("");
               }}
             />
+            <span className="field-hint">
+              Becomes this shop&apos;s seller portal login — use an email no other application has.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="sell-shop-address">Shop address</label>

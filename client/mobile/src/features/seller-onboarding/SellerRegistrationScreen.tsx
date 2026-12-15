@@ -105,13 +105,13 @@ function describeSubmitError(err: unknown): string {
       case 'email_taken':
         return 'This email is already linked to a seller application. Use a different email, or open the app with the account that applied.';
       case 'phone_taken':
-        return 'This phone number is already linked to a seller application. Use a different number, or open the app with the account that applied.';
+        return 'This shop phone number is already linked to a seller account. Use a different shop number, or sign in to that account with the app.';
       case 'application_already_exists':
-        // The application already exists for this phone or email but belongs to another account (or a
-        // status this account cannot see): the gateway names the field, so say which one collided.
+        // The shop phone or the contact email already belongs to a live account (0233: the owner
+        // number may be reused, the shop phone and email may not): the gateway names the field.
         return (
           err.message ||
-          'A seller application already exists for these details. Open the app with the account that applied to see its status.'
+          'A seller application already exists for this shop number or email. Change that field and submit again.'
         );
       case 'shop_photo_unavailable':
         // A shop photo the gateway can no longer attach (the upload was swept, or it is no longer
@@ -1002,8 +1002,9 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     return null;
   };
 
-  // Step 2 — licence, payout bank and passbook. An added shop rides on the account that was already
-  // reviewed, so the bank and passbook block belongs to a first application only (0192).
+  // Step 2 — licence, payout bank and passbook. 0233: another shop under the same owner number is
+  // its own seller account with its own payouts, so EVERY application carries the account bank and
+  // passbook (the 0192 "added shop rides on the reviewed account" shortcut is gone).
   const validatePayout = (): string | null => {
     if (!form.pan.trim()) return 'Enter the owner PAN number.';
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(form.pan.trim().toUpperCase())) {
@@ -1016,22 +1017,20 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     if (!licence.number.trim() && licence.uri && licence.required) {
       return `Enter the ${licence.name} number.`;
     }
-    if (!addingShop) {
-      const required: [string, string][] = [
-        [form.bankBeneficiary, 'beneficiary name'],
-        [form.bankName, 'bank name'],
-        [form.bankAccountNumber, 'bank account number'],
-        [form.bankIfsc, 'IFSC code'],
-      ];
-      const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
-      if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
-      const accountDigits = form.bankAccountNumber.replace(/\D/g, '');
-      if (accountDigits.length < 6 || accountDigits.length > 20) {
-        return 'Bank account number must be 6–20 digits (digits only).';
-      }
-      if (form.bankIfsc.trim().length !== 11) return 'IFSC must be 11 characters.';
-      if (!passbookUri) return 'Capture your bank passbook photo.';
+    const required: [string, string][] = [
+      [form.bankBeneficiary, 'beneficiary name'],
+      [form.bankName, 'bank name'],
+      [form.bankAccountNumber, 'bank account number'],
+      [form.bankIfsc, 'IFSC code'],
+    ];
+    const missing = required.filter(([, value]) => !value.trim()).map(([label]) => label);
+    if (missing.length > 0) return `Please fill in: ${missing.join(', ')}.`;
+    const accountDigits = form.bankAccountNumber.replace(/\D/g, '');
+    if (accountDigits.length < 6 || accountDigits.length > 20) {
+      return 'Bank account number must be 6–20 digits (digits only).';
     }
+    if (form.bankIfsc.trim().length !== 11) return 'IFSC must be 11 characters.';
+    if (!passbookUri) return 'Capture your bank passbook photo.';
     if (!tierCode || !selectedTier) {
       return 'Could not load the rate card. Reconnect and try again.';
     }
@@ -1064,9 +1063,7 @@ export function SellerRegistrationScreen({ navigation }: Props) {
     setSubmitting(true);
     const ownerId = user?.id ? `seller-${user.id}` : 'seller-pending';
     try {
-      const passbook = addingShop
-        ? undefined
-        : await gateway.uploadSellerDocument(passbookUri!, ownerId);
+      const passbook = await gateway.uploadSellerDocument(passbookUri!, ownerId);
       const v = shop;
       const licence = licenceFor(v);
       // The licence slot is per category: FSSAI and the Mart registration certificate share the
@@ -1137,10 +1134,10 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         latitude: accountGeo?.latitude,
         longitude: accountGeo?.longitude,
         vendors: vendorPayload,
-        bankName: addingShop ? '' : form.bankName.trim(),
-        bankAccountNumber: addingShop ? '' : form.bankAccountNumber.replace(/\D/g, ''),
-        bankIfsc: addingShop ? '' : form.bankIfsc.trim().toUpperCase(),
-        bankBeneficiary: addingShop ? '' : form.bankBeneficiary.trim(),
+        bankName: form.bankName.trim(),
+        bankAccountNumber: form.bankAccountNumber.replace(/\D/g, ''),
+        bankIfsc: form.bankIfsc.trim().toUpperCase(),
+        bankBeneficiary: form.bankBeneficiary.trim(),
         passbookFileKey: passbook?.key ?? '',
         passbookAssetId: passbook?.assetId,
         // The gateway requires a signature/consent record on every application. The app no longer
@@ -1208,12 +1205,12 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   // request today, a waiting shop needs the outcome first. Keep them in separate labeled sections.
   const liveShops = useMemo(() => myShops.filter((shop) => shop.live), [myShops]);
   const waitingShops = useMemo(() => myShops.filter((shop) => !shop.live), [myShops]);
-  // Reopen the form for another shop on the same account: owner/KYC/bank are already reviewed, so
-  // they are carried over from the server copy and only the new shop is asked for.
+  // 0233: another shop under the same owner number is a full, separate seller account — its own
+  // shop phone, its own contact email (the portal login), its own bank and passbook. The form
+  // reopens with the owner details carried over and the account-specific answers cleared.
   const startAnotherShop = () => {
     const r = result;
     if (!r) return;
-    const accountPhone = (r.contactPhone ?? form.contactPhone).replace(/\D/g, '').slice(-10);
     setForm((prev) => ({
       ...prev,
       ownerName: r.ownerName || prev.ownerName,
@@ -1221,7 +1218,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       pan: r.pan || prev.pan,
       businessAddress: r.businessAddress || prev.businessAddress,
       contactPhone: r.contactPhone || prev.contactPhone,
-      contactEmail: r.contactEmail || prev.contactEmail,
+      // A second account needs its own login email: the first account's email is taken.
+      contactEmail: '',
       stateCode: r.stateCode || prev.stateCode,
       districtCode: r.districtCode || prev.districtCode,
     }));
@@ -1233,8 +1231,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
           ...fresh,
           key: prev[0]?.key ?? fresh.key,
           app,
-          sameAsOwnerPhone: true,
-          shopPhone: accountPhone,
+          // The shop phone must be one no other shop uses, so the owner number cannot be copied in.
+          sameAsOwnerPhone: false,
         },
       ];
     });
@@ -1311,13 +1309,13 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         onPress={startAnotherShop}
         activeOpacity={0.9}
         accessibilityRole="button"
-        accessibilityLabel="Register another category or shop"
+        accessibilityLabel="Register another shop"
       >
         <AppText style={styles.addShopText}>Register another shop</AppText>
       </TouchableOpacity>
       <AppText style={styles.addShopNote}>
-        Each shop sells in one Mart category. Registering another keeps your live shops running
-        while the new one is reviewed.
+        Each shop is its own seller account with its own shop number, contact email, login and
+        payouts. Registering another keeps your live shops running while the new one is reviewed.
       </AppText>
     </View>
   );

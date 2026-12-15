@@ -36,20 +36,22 @@
    public route, runs the same field/identifier/compliance/tier/clickwrap gates as the app, and writes
    `sellers.sellers.user_id = NULL`. The owner mobile is stored canonical (`+91XXXXXXXXXX`, migration
    `0197`), so the same number entered as `+91 98765 43210` or `9876543210` is one merchant.
-4. **One merchant, one live application.** Before inserting, the gateway looks the merchant up by
-   normalised phone and by contact email. If an application is already `PENDING_REVIEW`, `ACTIVE` or
-   `SUSPENDED` the submit answers `409 application_already_exists` with
-   `{ status, businessName, maskedPhone, matchedField }` (`matchedField` = `phone` / `email` /
+4. **One shop phone, one account (0233).** An owner number may own **many** seller accounts — each
+   with its own shop phone, its own contact email (its portal login) and its own payouts. Before
+   inserting, the gateway looks the submission up by **shop phone** (any non-rejected shop of a live
+   account, or a live account's owner number) and by **contact email**. If either is already
+   `PENDING_REVIEW`, `ACTIVE` or `SUSPENDED` the submit answers `409 application_already_exists` with
+   `{ status, businessName, maskedPhone, matchedField }` (`matchedField` = `shop_phone` / `email` /
    `both`) and no row is written; the form replaces itself with a status card naming the shop, the
-   masked number and the field that is already taken, with three actions: **Sign in to Seller Console
-   to manage or add a shop →** (`https://app.faazio.com/seller/stores` — the only surface that can
-   add a shop to an existing account), and a **Use a different email** / **Use a different phone
-   number** button that returns to Step 1 with that input cleared and focused, telling the owner to
-   sign in to the app to see status or upload anything Super Admin asked for. A `REJECTED`
-   application for the same merchant is **not** blocked — the resubmission promotes that row back to
-   `PENDING_REVIEW` in place with the newly uploaded KYC and shop media, matched by the owner
-   account, then the owner phone's trailing 10 digits (so a row recorded before `0197` in another
-   format still matches), then the contact email.
+   masked number and the field that is already taken, with **Sign in to Seller Console →**
+   (`https://app.faazio.com/seller/stores`) and a **Use a different email** / **Use a different shop
+   number** button that returns to Step 1 with that input cleared and focused. The owner number is
+   **not** a conflict: the same owner number with a fresh shop phone and a fresh contact email
+   creates a second, separate account. A `REJECTED` application is **not** blocked — the
+   resubmission promotes that row back to `PENDING_REVIEW` in place with the newly uploaded KYC and
+   shop media, matched by the owner account, then the contact email (so a row recorded before
+   `0197` in another format still matches), then the owner phone's trailing 10 digits as a fallback
+   for a legacy row with no email on file.
 
 ### Uploads
 
@@ -73,13 +75,14 @@
   the **Landing Page** source badge.
 - **Already applied:** `409 application_already_exists` renders "Application already submitted" —
   the shop name, the status in words (under review / active / on hold), the masked number to sign in
-  with, and **which submitted field collided** (`matchedField`: phone / email / both), with a **Sign in
-  to Seller Console to manage or add a shop →** link (`https://app.faazio.com/seller/stores`) and a
-  **Use a different email** / **Use a different phone number** button that returns to Step 1 with that
-  input cleared and focused. Every duplicate answers with this one body — the guard before the write
-  and the two unique indexes after it — so a conflict the guard could not see (a concurrent submit, a
-  held `PENDING_DELETION` row) still renders the card and names the right field. The draft is cleared
-  on this answer: the application is on the server, so its stored asset IDs must never be resent.
+  with, and **which submitted field collided** (`matchedField`: `shop_phone` / `email` / `both`), with
+  a **Sign in to Seller Console →** link (`https://app.faazio.com/seller/stores`) and a **Use a
+  different email** / **Use a different shop number** button that returns to Step 1 with that input
+  cleared and focused. Every duplicate answers with this one body — the guard before the write and
+  the shop-phone / email unique indexes after it — so a conflict the guard could not see (a
+  concurrent submit, a held `PENDING_DELETION` row) still renders the card and names the right field.
+  The draft is cleared on this answer: the application is on the server, so its stored asset IDs must
+  never be resent.
 - **Photos no longer claimable:** `409 shop_photo_unavailable` (the media asset was swept or is no
   longer one this merchant may claim) empties the photo field and asks for a re-upload; the merchant
   adds the photos again and resubmits. It is a conflict, not a server fault.
@@ -90,12 +93,14 @@
   uploads are reported inline, with no fake success state.
 - **Empty:** unavailable category/tier/geo data or a map that cannot load blocks submission honestly.
 
-## After submit — the phone is the link
+## After submit — the owner phone is the link
 
 The application has no account (`user_id` NULL), so the owner phone is the only handle on it. When the
-merchant installs the customer app and signs in with that number, `GET /sellers/me` claims the row
-(`user_id` + `otp_verified = true`, audited as `SELLER_CLAIM`) and the app shows the live status and any
-document Super Admin requested. See `seller-registration.md` and `kyc-documents.md`.
+merchant installs the customer app and signs in with that number, `GET /sellers/me` claims one of the
+rows filed under that number (`user_id` + `otp_verified = true`, audited as `SELLER_CLAIM`) and the app
+shows the live status and any document Super Admin requested. Since `0233` one owner number may hold
+several applications (one per shop phone), and each approved one mints its own portal login from its
+own contact email. See `seller-registration.md` and `kyc-documents.md`.
 
 ## Verify
 

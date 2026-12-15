@@ -360,12 +360,30 @@ func (h *Handler) sellerActivity(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+// defaultSellerPageLimit and maxSellerPageLimit bound one batch of the Super Admin Sellers board
+// (0233). A caller that sends none of limit / cursor / q keeps reading the whole roster.
+const (
+	defaultSellerPageLimit = 50
+	maxSellerPageLimit     = 200
+)
+
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	limitParam := strings.TrimSpace(r.URL.Query().Get("limit"))
 	f := ListFilter{
 		SellerID:     strings.TrimSpace(r.URL.Query().Get("sellerId")),
 		StateCode:    strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state"))),
 		DistrictCode: geo.Normalise(r.URL.Query().Get("district")),
 		Status:       strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status"))),
+		Query:        q,
+		Cursor:       cursor,
+	}
+	// 0233: the Super Admin board reads batches (q + cursor + limit, default 50) and loads more on
+	// demand. The callers that predate it — the mobile console's seller queue and the portal's store
+	// hydration — send none of the three and keep receiving the whole roster.
+	if limitParam != "" || cursor != "" || q != "" {
+		f.Limit = httpx.LimitParam(r, defaultSellerPageLimit, maxSellerPageLimit)
 	}
 	// Role scoping: a seller sees only themself; a district admin only their district (falling back
 	// to the parent state for legacy admins without a district claim).
@@ -390,22 +408,24 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	// every shop) and the console re-reads it on open and after every landed write, so it is cached
 	// per filter shape and revalidated by ETag. The key carries the filter hashed, never a raw id.
 	// The vertical scope below is claims-derived, so it stays per request and is not cached.
-	var items []Seller
-	key := cache.SellerList(cache.QueryKey(f.SellerID, f.StateCode, f.DistrictCode, f.Status))
+	var page SellerPage
+	key := cache.SellerList(cache.QueryKey(f.SellerID, f.StateCode, f.DistrictCode, f.Status,
+		f.Query, f.Cursor, strconv.Itoa(f.Limit)))
 	if err := httpx.CachedValue(r.Context(), h.cache, key, cache.TTLSellerList,
 		func(ctx context.Context) (any, error) {
-			rows, err := h.repo.List(ctx, f)
+			p, err := h.repo.ListPage(ctx, f)
 			if err != nil {
 				return nil, err
 			}
-			if rows == nil {
-				rows = []Seller{}
+			if p.Items == nil {
+				p.Items = []Seller{}
 			}
-			return rows, nil
-		}, &items); err != nil {
+			return p, nil
+		}, &page); err != nil {
 		httpx.FailServer(w, r, "sellers_unavailable", "sellers unavailable", err)
 		return
 	}
+	items := page.Items
 	if items == nil {
 		items = []Seller{}
 	}
@@ -418,6 +438,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		items = filtered
 	}
+	// The board's batch counters ride response headers so the array body shape every existing caller
+	// reads stays exactly the same (httpx.SetNextCursor's rule for every paged list).
+	w.Header().Set("X-Total-Count", strconv.Itoa(page.Total))
+	httpx.SetNextCursor(w, page.NextCursor)
 	httpx.ConditionalJSON(w, r, http.StatusOK, h.withPhotoURLsList(items))
 }
 
@@ -834,17 +858,16 @@ func validPublicPhone(value string) bool {
 }
 
 // duplicateApplicationMessage is the 409 copy for the field that actually collided, so the applicant is
-// never told to change a field that is still free (the guard matches phone or email in one query).
+// never told to change a field that is still free (the guard matches shop phone or email in one
+// query). 0233: an owner phone is never a conflict — one owner number may own many accounts.
 func duplicateApplicationMessage(matchedField string) string {
 	switch matchedField {
 	case "email":
 		return "A seller application with this email address already exists."
 	case "both":
-		return "A seller application with this phone number and email already exists."
-	case "shop_phone":
-		return "A seller application for this shop phone number already exists."
+		return "A seller application with this shop phone number and email already exists."
 	default:
-		return "A seller application with this phone number already exists."
+		return "A seller application for this shop phone number already exists."
 	}
 }
 
@@ -876,10 +899,7 @@ func (h *Handler) writeApplicationConflict(w http.ResponseWriter, r *http.Reques
 // they have already lost.
 func (h *Handler) indexedConflict(r *http.Request, req createSellerRequest, field string) ExistingApplication {
 	lookup, value := h.repo.FindConflictByEmail, req.ContactEmail
-	switch field {
-	case "phone":
-		lookup, value = h.repo.FindConflictByPhone, req.ContactPhone
-	case "shop_phone":
+	if field == "shop_phone" {
 		// A shop phone collision names the shop's number, not the owner's: the first vendor carries
 		// the number the index collided on.
 		shopPhone := req.ContactPhone
@@ -970,23 +990,14 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
-	// An account that already exists and is ACTIVE or PENDING_REVIEW is not filing a new account: it is
-	// adding a shop for another Mart category (0192). Its KYC and bank were reviewed with the account,
-	// so the account-level re-submission fields below are not required again — only the shop is written.
-	// A public application has no account identity to match, so it always creates a fresh account.
+	// 0233: every accepted submission is a full account application — a second account under the same
+	// owner number, with its own shop phone, contact email (the portal login), KYC, bank and payouts.
+	// The 0192 "add a shop to the existing account" branch is gone: the same owner phone may now own
+	// many accounts, so a signed-in resubmission with a fresh shop phone and email runs the full
+	// account create bound to the same user_id. A public application has no account identity to match.
 	accountID := ""
-	existing := Seller{}
-	hasAccount := false
-	addShopOnly := false
 	if !public {
 		accountID = auth.UserID(r.Context())
-		var acctErr error
-		existing, hasAccount, acctErr = h.repo.GetByUserID(r.Context(), accountID)
-		if acctErr != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
-			return
-		}
-		addShopOnly = hasAccount && (existing.Status == "ACTIVE" || existing.Status == "PENDING_REVIEW")
 	}
 	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
 	req.DistrictCode = geo.Normalise(req.DistrictCode)
@@ -1310,37 +1321,39 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 		httpx.Fail(w, http.StatusBadRequest, "invalid_contract_tier", "select a valid contract tier")
 		return
 	}
-	// One merchant, one live application (0197). A second submission for a number or email that is
-	// already PENDING_REVIEW / ACTIVE / SUSPENDED is the same merchant, not a new one: answer with the
-	// application they already hold so the owner is told where to look (the app, with their phone) and
-	// the reviewer never sees the same merchant twice. A REJECTED row is not blocked — CreateExtended
-	// promotes it back to PENDING_REVIEW in place, with the newly claimed KYC and shop media.
-	if !addShopOnly {
-		existingApp, found, ferr := h.repo.FindActiveByPhoneOrEmail(r.Context(), req.ContactPhone, req.ContactEmail)
-		if ferr != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
-			return
-		}
-		if found && (public || existingApp.UserID != accountID) {
-			h.writeApplicationConflict(w, r, existingApp, req.Source, "guard")
-			return
-		}
+	// One shop phone, one account (0233): a second submission for a SHOP phone that is already
+	// PENDING_REVIEW / ACTIVE / SUSPENDED — or for a contact email already on such an account — is the
+	// same account, not a new one: answer with the application they already hold so the owner is told
+	// where to look (the app, with their phone) and the reviewer never sees the same shop twice. The
+	// OWNER phone is deliberately not a conflict: one owner number may own many accounts, each with
+	// its own shop phone, contact email (portal login) and payouts. A REJECTED row is not blocked —
+	// CreateExtended promotes it back to PENDING_REVIEW in place, with the newly claimed KYC and shop
+	// media.
+	shopPhone := req.ContactPhone
+	if len(req.Vendors) > 0 && strings.TrimSpace(req.Vendors[0].Phone) != "" {
+		shopPhone = req.Vendors[0].Phone
 	}
-	// Account-level bank + passbook are re-submitted only with a first application; an added shop rides
-	// on the reviewed account (it is written before these values are ever used).
-	var masked string
-	if !addShopOnly {
-		var ok bool
-		masked, ok = maskAccount(req.BankAccountNumber)
-		if !ok || strings.TrimSpace(req.BankName) == "" ||
-			!isIFSC(req.BankIFSC) || strings.TrimSpace(req.BankBeneficiary) == "" {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "bank name, account number, a valid ifsc (e.g. HDFC0001234) and beneficiary are required")
-			return
-		}
-		if !isStorageKey(req.PassbookFileKey) {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "passbook document is required")
-			return
-		}
+	existingApp, found, ferr := h.repo.FindActiveConflict(r.Context(), shopPhone, req.ContactEmail)
+	if ferr != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
+		return
+	}
+	if found && (public || existingApp.UserID != accountID) {
+		h.writeApplicationConflict(w, r, existingApp, req.Source, "guard")
+		return
+	}
+	// Every application carries the account-level bank + passbook: a second account under the same
+	// owner number is its own account with its own payouts, so it cannot ride on another account's
+	// reviewed bank.
+	masked, ok := maskAccount(req.BankAccountNumber)
+	if !ok || strings.TrimSpace(req.BankName) == "" ||
+		!isIFSC(req.BankIFSC) || strings.TrimSpace(req.BankBeneficiary) == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "bank name, account number, a valid ifsc (e.g. HDFC0001234) and beneficiary are required")
+		return
+	}
+	if !isStorageKey(req.PassbookFileKey) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "passbook document is required")
+		return
 	}
 	bank := &BankAccount{
 		BankName: strings.TrimSpace(req.BankName), AccountNumberMasked: masked,
@@ -1374,41 +1387,6 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	ipHash := shortHash(clientIP(r))
-
-	// One account, many shops (0192): a seller who already holds an ACTIVE or still-pending account
-	// registers a shop for ANOTHER Mart category instead of filing a second account (which the contact
-	// email would reject with 409). The account row — KYC, bank, agreements — is already reviewed, so
-	// only the new shop is written, as PENDING_REVIEW with is_live=false: the shops that are already
-	// live keep selling while Super Admin reviews this one.
-	if addShopOnly {
-		if len(vendors) != 1 {
-			httpx.Fail(w, http.StatusBadRequest, "bad_request", "one shop per registration is required")
-			return
-		}
-		shop, aerr := h.repo.AddVendor(r.Context(), existing.SellerID, vendors[0], h.photos)
-		if aerr != nil {
-			if errors.Is(aerr, ErrShopCategoryExists) {
-				httpx.Fail(w, http.StatusConflict, "category_exists",
-					"you already have a shop registered for this Mart category — pick another Mart category")
-				return
-			}
-			// One shop phone, one account (0232): the number already belongs to a non-rejected shop.
-			if errors.Is(aerr, ErrShopPhoneTaken) {
-				httpx.Fail(w, http.StatusConflict, "phone_taken",
-					"another shop already uses this phone number — use the number registered to this shop")
-				return
-			}
-			logSellerPersistenceError(r, "add_shop", aerr)
-			httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not add the shop")
-			return
-		}
-		h.log(r, "SELLER_SHOP_ADD", shop.SellerID, nil, map[string]string{
-			"categoryId": vendors[0].SellerCategoryID, "subCategoryId": vendors[0].SellerSubCategoryID,
-		})
-		h.notifyNewShop(r.Context(), shop.SellerID, vendors[0])
-		httpx.JSON(w, http.StatusCreated, shop)
-		return
-	}
 
 	seller := Seller{
 		OwnerName: req.OwnerName,
@@ -1458,14 +1436,11 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 				h.writeApplicationConflict(w, r, h.indexedConflict(r, req, field), req.Source, "index")
 				return
 			}
-			switch field {
-			case "phone":
-				httpx.Fail(w, http.StatusConflict, "phone_taken", "a seller application with this contact phone already exists")
-			case "shop_phone":
+			if field == "shop_phone" {
 				httpx.Fail(w, http.StatusConflict, "phone_taken", "another shop already uses this phone number")
-			default:
-				httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
+				return
 			}
+			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
 			return
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "seller_create_failed", "could not create seller")
@@ -2118,23 +2093,6 @@ func (h *Handler) notifyStatus(ctx context.Context, sellerID, status, reason str
 	}
 }
 
-// notifyNewShop tells the Super Admin bench that an already-approved seller added a shop for another
-// Mart category. Best effort: the shop is already committed, so a notification failure never fails
-// the submission.
-func (h *Handler) notifyNewShop(ctx context.Context, sellerID string, v VendorSeed) {
-	if h.admins == nil || h.notifier == nil {
-		return
-	}
-	ids, err := h.admins.ActiveSuperAdminIDs(ctx)
-	if err != nil || len(ids) == 0 {
-		return
-	}
-	_ = h.notifier.EnqueueMany(ctx, ids, "SELLER_SHOP_PENDING", "New Mart shop awaiting review",
-		v.Name+" was added to an existing seller account and needs approval.", map[string]any{
-			"sellerId": sellerID, "storeName": v.Name, "categoryId": v.SellerCategoryID,
-		})
-}
-
 type editSellerRequest struct {
 	OwnerName         string   `json:"ownerName"`
 	GSTIN             string   `json:"gstin"`
@@ -2230,10 +2188,6 @@ func (h *Handler) edit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, ErrNotEditable) {
 			httpx.Fail(w, http.StatusConflict, "not_editable", "only a rejected application can be edited")
-			return
-		}
-		if errors.Is(err, ErrPhoneTaken) {
-			httpx.Fail(w, http.StatusConflict, "phone_taken", "a seller application with this contact phone already exists")
 			return
 		}
 		if errors.Is(err, ErrEmailTaken) {

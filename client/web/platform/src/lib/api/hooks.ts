@@ -266,28 +266,48 @@ export function useSellers(
 /** How often a focus/visibility change may re-read the roster (a tab switch is not a new read). */
 const SELLERS_BOARD_FOCUS_MS = 5_000;
 
+/** What the Super Admin Sellers board renders: the loaded batches plus the batch read's counters. */
 export interface SellersBoardState {
+  /** The rows loaded so far, in the server's order (newest first). */
+  rows: SellerRecord[];
   loading: boolean;
+  loadingMore: boolean;
   error: string | null;
+  /** Every row the server's filters match (X-Total-Count), not just the loaded batches. */
+  total: number;
+  /** True while the server has another batch after the loaded rows. */
+  hasMore: boolean;
   refresh: () => void;
+  loadMore: () => void;
 }
 
 /**
- * The live superadmin seller roster (`GET /sellers`).
+ * The live superadmin seller roster (`GET /sellers?q=&cursor=&limit=`), searched and batched
+ * server-side (0233).
  *
- * The roster is a server read, not a snapshot taken at sign-in: it is fetched on mount, whenever the
- * tab regains focus/visibility, and on an explicit `refresh` (the board's Refresh button, and the
- * re-read after a provisioning verdict). A failure is *reported* — the board keeps the rows it has,
- * says they may be out of date and offers a retry — instead of presenting a stale roster as current.
- * The rows land in the shared `sellers` slice, so `useSellers` keeps rendering them and an injected
- * `refresh` is the only way a read starts.
+ * A search term or status change starts a fresh first batch, so the match runs on the gateway across
+ * every seller (owner name, shop name, contact email, owner phone, shop phone, district, state) —
+ * not only the rows already loaded. "Load more" appends the next batch from the cursor the server
+ * answered with, and `total` drives the board's "N of M shown" counter. The rows live here rather
+ * than in the shared store slice: the store keeps the whole-roster hydration every other board reads,
+ * and a filtered batch must never shrink it. A failed read is reported (the board keeps its rows,
+ * says so, and offers a retry) instead of presenting a stale roster as current.
  */
-export function useSellersBoard(): SellersBoardState {
+export function useSellersBoard(
+  filter: { q?: string | undefined; status?: SellerStatus | "ALL" | undefined } = {},
+): SellersBoardState {
+  const q = filter.q?.trim() ?? "";
+  const status = filter.status ?? "ALL";
+  const [rows, setRows] = useState<SellerRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const lastRun = useRef(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const cursorRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!remoteConfigured()) return;
@@ -296,10 +316,13 @@ export function useSellersBoard(): SellersBoardState {
       lastRun.current = Date.now();
       setLoading(true);
       api
-        .fetchSellers()
-        .then((rows) => {
+        .fetchSellerPage({ q, status, limit: api.SELLERS_PAGE_SIZE })
+        .then((page) => {
           if (cancelled) return;
-          usePortalStore.getState().set(() => ({ sellers: rows }));
+          cursorRef.current = page.nextCursor;
+          setRows(page.rows);
+          setTotal(page.total);
+          setNextCursor(page.nextCursor);
           setError(null);
         })
         .catch((err: unknown) => {
@@ -323,9 +346,40 @@ export function useSellersBoard(): SellersBoardState {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [version]);
+  }, [q, status, version]);
 
-  return { loading, error, refresh };
+  const loadMore = useCallback(() => {
+    const cursor = cursorRef.current;
+    if (!remoteConfigured() || !cursor || loading || loadingMore) return;
+    setLoadingMore(true);
+    api
+      .fetchSellerPage({ q, status, cursor, limit: api.SELLERS_PAGE_SIZE })
+      .then((page) => {
+        cursorRef.current = page.nextCursor;
+        setNextCursor(page.nextCursor);
+        setTotal(page.total);
+        setRows((prev) => {
+          const seen = new Set(prev.map((seller) => seller.sellerId));
+          return [...prev, ...page.rows.filter((seller) => !seen.has(seller.sellerId))];
+        });
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Could not load the next batch of sellers");
+      })
+      .finally(() => setLoadingMore(false));
+  }, [q, status, loading, loadingMore]);
+
+  return {
+    rows,
+    loading,
+    loadingMore,
+    error,
+    total,
+    hasMore: nextCursor !== null,
+    refresh,
+    loadMore,
+  };
 }
 
 export function useStores(filter: { sellerId?: string | undefined; stateCode?: string | undefined } = {}) {

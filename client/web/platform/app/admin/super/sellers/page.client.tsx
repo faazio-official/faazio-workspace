@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
@@ -58,7 +58,7 @@ import {
   updateStoreCustomerVisibility,
 } from "@/lib/api";
 import type { LoginEmailCollision } from "@/lib/api";
-import { usePortalLoading, useSellers, useSellersBoard } from "@/lib/api/hooks";
+import { usePortalLoading, useSellersBoard } from "@/lib/api/hooks";
 import type { SellerLoginCredential, SellerRecord, SellerStatus } from "@/data/types";
 
 
@@ -70,6 +70,31 @@ const STATUSES: (SellerStatus | "ALL")[] = [
   "REJECTED",
   "PENDING_DELETION",
 ];
+
+/** How long the search box settles before the board reads the gateway (0233). */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/** The trailing ten digits of a phone number: one owner number may own many accounts (0233). */
+function ownerKey(phone: string | undefined): string {
+  return (phone ?? "").replace(/\D/g, "").slice(-10);
+}
+
+/**
+ * Client-side fallback match used only when the server read failed: it narrows the rows already
+ * loaded instead of present them as the whole answer. The live search runs on the gateway.
+ */
+function matchesNeedle(seller: SellerRecord, needle: string, digits: string): boolean {
+  if (!needle) return true;
+  if (seller.shopName.toLowerCase().includes(needle)) return true;
+  if (seller.contactEmail?.toLowerCase().includes(needle)) return true;
+  if (seller.contactPhone?.toLowerCase().includes(needle)) return true;
+  if (seller.shopPhone?.toLowerCase().includes(needle)) return true;
+  if (digits.length >= 3) {
+    if ((seller.contactPhone ?? "").replace(/\D/g, "").includes(digits)) return true;
+    if ((seller.shopPhone ?? "").replace(/\D/g, "").includes(digits)) return true;
+  }
+  return seller.districtCode?.toLowerCase() === needle || seller.stateCode.toLowerCase() === needle;
+}
 
 function SuperSellers() {
   const loading = usePortalLoading();
@@ -104,25 +129,46 @@ function SuperSellers() {
     collision: LoginEmailCollision;
     mode: LoginCollisionMode;
   } | null>(null);
-  const sellers = useSellers({ status });
-  // The roster is a live server read, not the snapshot hydration left behind: it is fetched on
-  // mount, whenever this tab regains focus, and on Refresh — and a failed read says so with a retry
-  // instead of presenting stale rows as current.
-  const { loading: boardLoading, error: boardError, refresh: refreshSellers } = useSellersBoard();
+  // 0233: the search runs on the gateway (owner name, shop name, contact email, owner phone, shop
+  // phone, district, state) across every seller, and the board reads it in batches. The term settles
+  // for a moment so typing does not fire one read per keystroke.
+  const [serverQuery, setServerQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setServerQuery(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  // The batches are a live server read: fetched on mount, whenever the search or status changes,
+  // when the tab regains focus, and on Refresh — and a failed read says so with a retry instead of
+  // presenting stale rows as current.
+  const {
+    rows: loadedRows,
+    loading: boardLoading,
+    loadingMore,
+    error: boardError,
+    total,
+    hasMore,
+    refresh: refreshSellers,
+    loadMore,
+  } = useSellersBoard({ q: serverQuery, status });
   const needle = query.trim().toLowerCase();
   // Phone numbers reach the admin in every shape (+91 98765 43210, 098765-43210, bare digits), so a
   // digit-only comparison runs alongside the literal one.
   const needleDigits = needle.replace(/\D/g, "");
-  const rows = sellers.filter((s) => {
-    if (!needle) return true;
-    if (s.shopName.toLowerCase().includes(needle)) return true;
-    if (s.contactEmail?.toLowerCase().includes(needle)) return true;
-    if (s.contactPhone?.toLowerCase().includes(needle)) return true;
-    if (needleDigits.length >= 3 && s.contactPhone?.replace(/\D/g, "").includes(needleDigits)) {
-      return true;
+  // The server already applied the search for the live rows. Only when that read failed does the
+  // board fall back to matching the rows it happens to hold, and the banner says so.
+  const rows = boardError
+    ? loadedRows.filter((s) => matchesNeedle(s, needle, needleDigits))
+    : loadedRows;
+  // One owner number may own many accounts (0233): count them across the loaded rows so a shared
+  // owner number is visible at a glance on the board.
+  const ownerAccountCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const seller of rows) {
+      const key = ownerKey(seller.contactPhone);
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    return s.districtCode?.toLowerCase() === needle || s.stateCode.toLowerCase() === needle;
-  });
+    return counts;
+  }, [rows]);
 
   const activate = async (seller: SellerRecord) => {
     setBusy(seller.sellerId);
@@ -289,10 +335,10 @@ function SuperSellers() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, phone, email, district or state"
+              placeholder="Search owner or shop phone, name, email, district or state"
               type="search"
-              aria-label="Search sellers by name, phone, email, district or state"
-              className="h-9 w-72"
+              aria-label="Search sellers by owner phone, shop phone, name, email, district or state"
+              className="h-9 w-80"
             />
             <ComponentHelp id="seller-search" label="About searching sellers" />
           </div>
@@ -339,6 +385,8 @@ function SuperSellers() {
             <TableHeader>
               <TableRow>
                 <TableHead>Business</TableHead>
+                <TableHead>Owner phone</TableHead>
+                <TableHead>Shop phone</TableHead>
                 <TableHead>District</TableHead>
                 <TableHead>Vendors</TableHead>
                 <TableHead>Category</TableHead>
@@ -365,15 +413,26 @@ function SuperSellers() {
                     >
                       {seller.shopName}
                     </Link>
-                    {seller.contactPhone || seller.contactEmail ? (
+                    {seller.contactEmail ? (
                       <span className="block text-[11px] font-normal text-muted-foreground">
-                        {[seller.contactPhone, seller.contactEmail].filter(Boolean).join(" · ")}
+                        {seller.contactEmail}
                       </span>
                     ) : null}
                     <span className="mt-1 block">
                       <SellerSourceBadge source={seller.source} />
                     </span>
                   </TableCell>
+                  {/* 0233: an owner number may own many accounts, each with its own shop phone —
+                      the two numbers are separate columns, and a shared owner number is flagged. */}
+                  <TableCell className="num text-[13px]">
+                    <span className="block">{seller.contactPhone || "—"}</span>
+                    {(ownerAccountCounts.get(ownerKey(seller.contactPhone)) ?? 0) > 1 ? (
+                      <span className="mt-1 inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        Same owner · {ownerAccountCounts.get(ownerKey(seller.contactPhone))} accounts
+                      </span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="num text-[13px]">{seller.shopPhone || "—"}</TableCell>
                   <TableCell className="num text-[13px] font-medium">
                     {seller.districtCode ?? seller.stateCode}
                   </TableCell>
@@ -569,6 +628,29 @@ function SuperSellers() {
             </TableBody>
           </Table>
         </DataShell>
+        {/* 0233: the batches are the server's answer — the counter names how many of the matching
+            sellers are on screen, and "Load more" pulls the next batch from the cursor. */}
+        {rows.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-[12px] text-muted-foreground">
+            <span>
+              Showing {rows.length} of {total} seller{total === 1 ? "" : "s"}
+              {serverQuery ? ` matching “${serverQuery}”` : ""}
+              {boardError ? " — loaded rows only, the live search could not reach the gateway" : ""}
+            </span>
+            {hasMore ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loadingMore || boardLoading}
+                onClick={loadMore}
+              >
+                {loadingMore
+                  ? "Loading…"
+                  : `Load more (${Math.max(total - rows.length, 0)} left)`}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </SectionCard>
 
       <Sheet open={Boolean(removing)} onOpenChange={(next) => !next && setRemoving(null)}>

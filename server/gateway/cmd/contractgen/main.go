@@ -406,8 +406,8 @@ export interface DuplicateApplicationConflict {
   status: string;
   businessName: string;
   maskedPhone: string;
-  /** The input a duplicate application collided on: "phone", "email" or "both". */
-  matchedField: "phone" | "email" | "both";
+  /** The input a duplicate application collided on: "shop_phone", "email" or "both". */
+  matchedField: "shop_phone" | "email" | "both";
 }
 `)
 }

@@ -81,6 +81,7 @@ interface RawSeller {
   inquiryAssignedTo?: string;
   inquiryAssignedAt?: string;
   storeId?: string;
+  shopPhone?: string;
   showSellerName?: boolean;
   showAddress?: boolean;
 }

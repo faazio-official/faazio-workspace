@@ -311,11 +311,12 @@ func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 	}
 }
 
-// TestDuplicateGuardMatchesLegacyPhoneFormat pins the registration half of the guard: a live
-// application whose owner phone is stored in a shape written before 0197 ("+91 98765 00303") is the
-// SAME merchant as a submission of the bare digits, so the second submission is a 409 that names the
-// phone — never a second seller row, and never a unique-index failure surfacing as a 500.
-func TestDuplicateGuardMatchesLegacyPhoneFormat(t *testing.T) {
+// TestDuplicateGuardMatchesLegacyShopPhoneFormat pins the registration half of the guard: a live
+// application whose SHOP phone is stored in a shape written before 0197 ("+91 98765 00303") is the
+// same shop as a submission of the bare digits, so the second submission is a 409 that names the
+// shop phone — never a second seller row, and never a unique-index failure surfacing as a 500. (0233:
+// the shop phone is the account identifier; the owner phone may be reused across accounts.)
+func TestDuplicateGuardMatchesLegacyShopPhoneFormat(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := provisionRouter(t, pool)
 	ctx := context.Background()
@@ -328,15 +329,15 @@ func TestDuplicateGuardMatchesLegacyPhoneFormat(t *testing.T) {
 
 	held := createTestSellerBody(t, h, "user-enterprise-legacy-phone", phoneKey,
 		merchantBody("+91"+phoneKey, legacyEmail, "Legacy Phone"))
-	if _, err := pool.Exec(ctx, `update sellers.sellers set phone = $2 where seller_id = $1`,
+	if _, err := pool.Exec(ctx, `update directory.stores set phone = $2 where seller_id = $1`,
 		held.SellerID, "+91 98765 00303"); err != nil {
-		t.Fatalf("seed legacy phone: %v", err)
+		t.Fatalf("seed legacy shop phone: %v", err)
 	}
 
 	rec := do(t, h, http.MethodPost, "/public/sellers",
 		merchantBody(phoneKey, retryEmail, "Legacy Phone Retry"), nil)
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("legacy phone resubmission = %d body=%s, want 409", rec.Code, rec.Body.String())
+		t.Fatalf("legacy shop phone resubmission = %d body=%s, want 409", rec.Code, rec.Body.String())
 	}
 	var conflict struct {
 		Code         string `json:"code"`
@@ -345,8 +346,8 @@ func TestDuplicateGuardMatchesLegacyPhoneFormat(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &conflict); err != nil {
 		t.Fatalf("decode conflict %s: %v", rec.Body.String(), err)
 	}
-	if conflict.Code != "application_already_exists" || conflict.MatchedField != "phone" {
-		t.Fatalf("conflict = %+v, want the phone field named", conflict)
+	if conflict.Code != "application_already_exists" || conflict.MatchedField != "shop_phone" {
+		t.Fatalf("conflict = %+v, want the shop phone field named", conflict)
 	}
 	var rows int
 	if err := pool.QueryRow(ctx, `
@@ -356,6 +357,6 @@ func TestDuplicateGuardMatchesLegacyPhoneFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rows != 1 {
-		t.Fatalf("applications for one owner phone = %d, want 1", rows)
+		t.Fatalf("applications for one shop phone = %d, want 1", rows)
 	}
 }

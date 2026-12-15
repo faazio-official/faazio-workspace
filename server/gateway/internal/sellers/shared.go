@@ -77,8 +77,9 @@ func normalizeIndianPhone(raw string) string {
 }
 
 // phoneMatchKey is the trailing-10-digit identity the database lookups compare: the same expression as
-// the sellers_phone_active_uniq index (right(regexp_replace(phone, '\D', '', 'g'), 10)), so a lookup by
-// key can use that index. It returns "" when the value holds fewer than 10 digits.
+// the stores_phone_active_uniq index (right(regexp_replace(phone, '\D', '', 'g'), 10)) and the plain
+// sellers_phone_digits_idx on the owner phone (0233), so a lookup by key can use either index. It
+// returns "" when the value holds fewer than 10 digits.
 func phoneMatchKey(raw string) string {
 	digits := phoneDigits(raw)
 	if len(digits) < 10 {
@@ -113,8 +114,32 @@ func phoneDigits(raw string) string {
 	return b.String()
 }
 
+// searchDigits normalises the digit run of a free-text search for the phone columns of the roster
+// (0233): "+91 98765 43210" and "098765-43210" become "9876543210" (the trailing ten digits), and a
+// partial number like "98765" stays as typed so it still narrows the board. Fewer than three digits
+// is "" — a one or two digit fragment would match nearly every number and turn the search into a
+// full scan of the table.
+func searchDigits(raw string) string {
+	digits := phoneDigits(raw)
+	if len(digits) < 3 {
+		return ""
+	}
+	if len(digits) > 10 {
+		return digits[len(digits)-10:]
+	}
+	return digits
+}
+
+// likeContains wraps a search term into a case-insensitive "contains" pattern for ILIKE, escaping
+// LIKE's own wildcards so a query of "%" or "_" matches those literal characters instead of every
+// row.
+func likeContains(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
+}
+
 // claimShopPhotos promotes the submitted drafts to ACTIVE and records them on the seller row. It is
-// shared by the registration and add-shop paths so both attach photos the same way.
+// the registration path's photo claim, for the shops an account application carries.
 func claimShopPhotos(ctx context.Context, q contracts.Querier, claimer contracts.PhotoClaimer, ids []string, sellerID string) ([]string, error) {
 	if len(ids) == 0 || claimer == nil {
 		return nil, nil

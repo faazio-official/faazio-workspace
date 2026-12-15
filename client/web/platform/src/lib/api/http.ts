@@ -357,6 +357,31 @@ export async function getConditional<T>(
 }
 
 /**
+ * GET a gateway path and keep the response headers, for reads whose counters ride them: the Super
+ * Admin Sellers board's batches carry `X-Next-Cursor` and `X-Total-Count` while the body stays the
+ * plain array every existing caller reads. Everything else matches `remote.get` (same error
+ * envelope, same single 503 retry, same media-URL normalisation).
+ */
+export async function getWithHeaders<T>(
+  path: string,
+  opts?: Omit<RequestOptions, "method" | "body">,
+): Promise<{ data: T; headers: Headers }> {
+  if (!remoteConfigured()) {
+    throw new ApiError(0, "offline", "Gateway is not configured");
+  }
+  let res = await attempt(path, { ...opts, method: "GET" });
+  if (res.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    res = await attempt(path, { ...opts, method: "GET" });
+    if (res.status === 503) reconnectingToast();
+  }
+  if (!res.ok) await failFromResponse(res);
+  if (res.status === 204) return { data: undefined as T, headers: res.headers };
+  const data = normalizeMediaUrls((await res.json()) as T);
+  return { data, headers: res.headers };
+}
+
+/**
  * Awaited write to the gateway. The returned promise rejects on failure, so a caller can roll back
  * its optimistic state and surface the error. No-op (resolved) in seed mode.
  */
