@@ -69,11 +69,6 @@ export interface SduiWidget {
   schedule?: SduiWidgetSchedule;
   action?: SduiWidgetAction;
   copy?: SduiWidgetCopy;
-  /**
-   * Client-side render hint set by the host surface, never persisted: `heroCarousel` marks a Home
-   * feed banner, which is strictly image-only (no copy column, countdown or ended scrim over art).
-   */
-  seat?: 'heroCarousel';
 }
 
 export interface SduiScreenLayout {

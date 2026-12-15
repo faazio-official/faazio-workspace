@@ -8,16 +8,19 @@ draft against the live catalog (`POST /admin/sdui/preview`, debounced 600 ms) so
 their real resolved rows, with reorder ↑↓, hide, duplicate, delete, select, and the inspector (right:
 English + Tamil titles, see-all CTA, sort, IST dayparting, district scope, products & fill mode,
 taxonomy-category auto-fill, rail limit, typed preset knobs — grid **Columns** 2/3 and nearby
-**Radius (km)** —, 7:2 poster + per-slide route/coupon/window, Discover chips, searchable store pins
-with reordering, `hideWhenEmpty`, and a collapsed **Advanced / Developer JSON** block). Hero and
-promo-pair sections paint image-only posters, so their inspector hides title, subtitle, accent and
-the see-all CTA. The district picker collapses to a summary pill bar (`All districts` or the picked
+**Radius (km)** —, Discover chips, searchable store pins
+with reordering, `hideWhenEmpty`, and a collapsed **Advanced / Developer JSON** block). Promo-pair
+sections paint image-only posters, so their inspector hides title, subtitle, accent and the see-all
+CTA. The district picker collapses to a summary pill bar (`All districts` or the picked
 names + **Edit districts**) so it never dominates the pane. A district selector scopes the
-document. **Header & tiles** opens the
-widget-plane header editor (surface + search-bar colour, status-bar style, rotating search hints, the
-Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
-Live** is one atomic write (`POST /admin/sdui/layouts/publish`) of the whole screen document — its
-sections plus every hero slide and the header theme — keyed by `(vertical, screen, district)` and
+document. **Hero banner** opens the dedicated hero editor for the active surface (upload or paste
+one 7:2 poster, optional `faazio://` tap route and optional UTC start/end window) and publishes the
+surface's canonical `hero_home` / `hero_mart` / `hero_food` / `hero_pharma` widget. **Header & tiles**
+opens the widget-plane header editor (surface + search-bar colour, status-bar style, rotating search
+hints, the Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history.
+**Publish Live** is one atomic write (`POST /admin/sdui/layouts/publish`) of the whole screen
+document — its sections plus the live hero widget and the header theme — keyed by
+`(vertical, screen, district)` and
 guarded by an idempotency key against double clicks and by the loaded version against a lost update
 (a save written against a document another admin has published since is refused `409` and nothing is
 written: the banner names the live version, and **Reload** is the explicit way to see it, so an
@@ -51,14 +54,14 @@ read.
 2. **Copy & CTA** per section: **Title (English)** / **Title (Tamil)** (`titleTa`, preferred by a
    `ta` shopper), a **See all** label + `faazio://` route (empty renders no CTA) and a **Sort**
    (`Newest` / `Highest discount` / `Top rated` / `Price low–high`) that reorders the resolved rows
-   before the rail limit. Image-only widgets (`heroCarousel`, `promoPair`) hide this copy block and
-   the see-all CTA entirely, because their headers carry no text. An `audienceGrid` gets a
+   before the rail limit. Image-only widgets (`promoPair`) hide this copy block and the see-all CTA
+   entirely, because their headers carry no text. An `audienceGrid` gets a
    **Columns** toggle (2 / 3, written to `preset.columns`) and a `geoRail` a **Radius (km)** input
    (1–100, default 25, written to `preset.radiusKm` with `preset.liveGeo: true`); the canvas draws
    the same column count and item count the app will.
 3. **Schedule & scope**: a section **Active from / to** IST dayparting window (outside it the section
-   is omitted) and **District scope** (empty = every district). Hero slides get their own headline,
-   poster, tap route, coupon code and window; a slide outside its window is dropped.
+   is omitted) and **District scope** (empty = every district). The hero editor's optional start/end
+   dates write a UTC schedule on the hero widget; an out-of-window hero is not live.
 4. **Products & fill** per section:
    - **Pick products…** opens a searchable popover over the ACTIVE catalog (name + sector). Chosen
      rows appear as removable chips; ids already on the section stay visible as chips even when they
@@ -91,45 +94,32 @@ read.
    (id/label/subtitle/badge/accent/app/optional `image_url` art/`faazio://` route/enabled). A tile
    with `image_url` draws that artwork on the app header and in the canvas; without it the app falls
    back to its own sector art for the tile's app.
-7. **Poster upload** → the cropper's WebP/JPEG/PNG blob goes to `POST /admin/sdui/media` through the
-   same-origin `/api/gateway` proxy, which forwards the raw bytes and `Content-Type` unchanged; the
-   gateway writes them to R2 and returns `{url, key}`. The poster lands on the selected hero slide
-   (`banners[i].imageUrl`). The slide index is clamped to the
-   live array, so a slide removed while the cropper was open can never leave a hole. Any failure —
-   unreadable picture, unsupported type, 4xx/5xx, non-JSON host error — logs the cause and shows the
-   exact reason in a toast; nothing fails silently.
+7. **Hero banner** → the surface's dedicated editor uploads one 7:2 poster: the cropper's
+   WebP/JPEG/PNG blob goes to `POST /admin/sdui/media` through the same-origin `/api/gateway` proxy,
+   which forwards the raw bytes and `Content-Type` unchanged; the gateway writes them to R2 and
+   returns `{url, key}`. A poster can also be pasted as an https URL. Optional `faazio://` tap route
+   and optional UTC start/end dates (both or neither) validate inline. **Publish hero** / **Update
+   hero** writes the surface's single canonical `hero_<vertical>` widget (evicting any other
+   `HERO_PROMO_BANNER`); **Clear hero** removes it. Any failure — unreadable picture, unsupported
+   type, 4xx/5xx, non-JSON host error — logs the cause and shows the exact reason in a toast; nothing
+   fails silently.
 8. **Publish Live** → one awaited `POST /admin/sdui/layouts/publish` carrying the whole document for
    `(vertical=<surface>, screen=home, district_id=<code>)`: sections, widgets and `header_theme` in a
-   single Postgres transaction, so the new rails can never sit beside the old carousel. An empty
-   district is the pan-India document; a district code is canonicalised (the gateway upper-cases
-   whatever the studio sends), so a lower-cased picker value can never fork a second document.
-   The hero carousel is canonicalised **before** that call — every slide goes through
-   `resolveImage`, which moves a legacy `api.faazio.com/assets/…` (or `img.faazio.in`) poster onto
-   `https://img.faazio.com/…`, `mock://`/`data:` rows are dropped, and a slide whose URL only
-   resolves against the app's own media base (`r2:` key or relative asset) is kept as authored, not
-   dropped — dropping those erased the admin's poster from the saved document, which is what made an
-   edit vanish on reload and sent `widgets: 0` to the widget plane. The hero is identified by
-   `kindOf()` (the same rule the canvas and the app use), so a legacy `adBanner` hero is
-   canonicalised too.
-   Every poster of this screen's `heroCarousel` section is resolved (`r2:` keys via `resolveImage`,
-   accepted only as an `https://` URL) and mapped to one `HERO_PROMO_BANNER` widget each — slide 1
-   keeps the surface's fixed widget id, later slides get `<id>_2`…, capped at the schema's six
-   widgets — shipped alongside the studio's `header_theme` (which carries `sector_tiles`). A hero
-   the admin emptied (zero authored slides) is not an error and never wipes the live plane: the
-   publish keeps the live `HERO_PROMO_BANNER` widgets and logs
-   `[sdui] hero has no authored slides — keeping the live carousel`, so a hero absent from the
-   fed-out document can never publish `widgets: 0` over a running carousel. Clearing the carousel
-   for real is the banner rail's job. Publish Live never aborts before reaching the backend. No
-   poster guard exists on the client. The
-   gateway validates kinds/presets/ids/CTA/sort/windows/scope, `$inc`s the layout version, purges
-   every `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The
-    exact response is logged (`[sdui] POST /admin/sdui/layouts/publish`), the scope is re-read
-    (`GET /sdui/layout`) so the canvas shows the document the gateway now serves, and only that
-    completion clears `dirty`. A single-flight guard
-    blocks duplicate clicks. Any 4xx/5xx preserves `dirty` and surfaces the status/body in both a
-    persistent error banner and toast, so a failed publish never looks saved.
-   `POST /admin/sdui/layouts/reset` republishes the shipped layout for the scope (Tamil headlines,
-   see-all copy and per-section sort included) as a normal version.
+   single Postgres transaction, so the new rails can never sit beside an old hero. An empty district
+   is the pan-India document; a district code is canonicalised (the gateway upper-cases whatever the
+   studio sends), so a lower-cased picker value can never fork a second document. Legacy
+   `heroCarousel` sections from older stored documents are dropped from the canvas and never
+   republished (the publish endpoint refuses them with `422`). The hero save and header-theme save
+   preserve the stored sections, and Publish Live preserves the live hero widget. Publish Live never
+   aborts before reaching the backend. The gateway validates kinds/presets/ids/CTA/sort/windows/scope
+   and refuses retired hero sections and `banners` fields, `$inc`s the layout version, purges every
+   `sdui:` cache key and the campaign namespace, and writes a `SDUI_PUBLISH` audit row. The exact
+   response is logged (`[sdui] POST /admin/sdui/layouts/publish`), the scope is re-read
+   (`GET /sdui/layout`) so the canvas shows the document the gateway now serves, and only that
+   completion clears `dirty`. A single-flight guard blocks duplicate clicks. Any 4xx/5xx preserves
+   `dirty` and surfaces the status/body in both a persistent error banner and toast, so a failed
+   publish never looks saved. `POST /admin/sdui/layouts/reset` republishes the shipped layout for the
+   scope (Tamil headlines, see-all copy and per-section sort included) as a normal version.
 9. **Version drawer** lists the versions of the plane being edited (`<screen>` · `home`) so a
    rollback only touches that plane.
 
@@ -142,10 +132,10 @@ read.
   stand-in for a published theme.
 - **Section copy is exactly what was published.** Title, subtitle, the see-all label and its route,
   the row limit, the sort and the district scope all come from the document: a section with no
-  authored title draws none, and a section with no authored see-all label draws no "View all". An
-  emptied hero carousel publishes no banner at all, and every banner is an image-only poster — no
-  title, subtitle or countdown over the artwork, in the app and in the Studio canvas alike.
-- **Sections** respect their district scope and IST window (out-of-window rows and slides are absent,
+  authored title draws none, and a section with no authored see-all label draws no "View all". A
+  surface with no published hero widget shows no hero band at all, and every hero is an image-only
+  poster — no title, subtitle or countdown over the artwork.
+- **Sections** respect their district scope and IST window (out-of-window rows are absent,
   not blank), rows order by the authored sort, and the Tamil title is preferred on a `ta` locale.
 - **Main Home / Mart Home:** each rail renders the mode above, ACTIVE + non-deleted + in the
   shopper's district only. A former pin outside the district disappears rather than leaking across

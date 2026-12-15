@@ -25,10 +25,10 @@ function mmss(remainingMs: number): string {
 }
 
 /**
- * The hero frame: one shape for every banner surface. Super-admin **Banners** crops and uploads every
- * poster into this exact frame (the portal's `POSTER_ASPECT`), so the app draws 7:2 whatever a stored
- * payload still declares — a layout published before the 7:2 crop cannot give one surface a
- * different band height from another.
+ * The hero frame: one shape for every banner surface. The Super Admin App layout hero editor crops
+ * and uploads every poster into this exact frame (the portal's `POSTER_ASPECT`), so the app draws
+ * 7:2 whatever a stored payload still declares — a layout published before the 7:2 crop cannot give
+ * one surface a different band height from another.
  */
 export const HERO_FRAME_RATIO = 7 / 2;
 
@@ -48,16 +48,16 @@ const SduiHeroCard = memo(function SduiHeroCard({ widget, now, onPress, flushTop
   const expired = heroExpired(widget, now);
   const endMs = widget.schedule ? Date.parse(widget.schedule.expires_at_utc) : NaN;
   /**
-   * Art-only poster: artwork carries the copy, so no scrim, copy column or CTA.
-   *
-   * A `heroCarousel` banner is strictly image-only by contract: its poster is never overlaid with a
-   * headline, subtitle, countdown ("Ends in") or an "Offer ended" scrim, whatever a stored seat
-   * still declares — the same rule the Super Admin preview renders under.
+   * Art-only poster: artwork carries the copy, so no scrim, copy column or CTA. A hero authored on
+   * the widget plane carries only a poster (and optionally a tap route), so it always takes this
+   * path; legacy code heroes with copy still render their copy over a scrim.
    */
   const artOnly =
     Boolean(widget.media?.url) &&
-    (widget.seat === 'heroCarousel' ||
-      (!copy.eyebrow && !copy.headline && !copy.body && !copy.code));
+    !copy.eyebrow &&
+    !copy.headline &&
+    !copy.body &&
+    !copy.code;
   const showTimer = !artOnly && !Number.isNaN(endMs) && !expired;
   /** One frame for every surface — the poster is cropped to it upstream, never the frame to the poster. */
   const frameRatio = HERO_FRAME_RATIO;

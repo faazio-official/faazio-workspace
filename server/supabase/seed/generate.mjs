@@ -702,17 +702,6 @@ function assertLeanContract() {
       }
     }
   }
-  // Hero house banners (Home + Mart + Food + Pharma) must satisfy the `internal/sdui` publish bounds
-  // (≤8 banners, image URL ≤512) or a seeded/published doc would be rejected at PUT time and the
-  // house hero silently vanish.
-  for (const section of d.homeSdui) {
-    if (!['adBanner', 'martHero', 'foodHero', 'pharmaHero'].includes(section.id)) continue;
-    const banners = section.banners ?? [];
-    if (banners.length > 8) violations.push(`${section.id} banners exceed the 8-banner bound`);
-    for (const b of banners) {
-      if (b.imageUrl && b.imageUrl.length > 512) violations.push(`${section.id} banner ${b.id}: imageUrl >512 chars`);
-    }
-  }
   const restaurantIds = new Set((d.restaurantVenues ?? []).map((v) => v.id));
   // `mostRatedDining` is Home's *store* rail (joined against `directory.stores`); `mostRatedVenues`
   // is Food's demo restaurant catalogue. Since 0206 both resolve `directory.stores` (the demo

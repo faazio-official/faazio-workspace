@@ -77,7 +77,6 @@ function parseRoute(route?: string): ParsedRoute | null {
 
 /** The app a section belongs to when its route names none (or names something unknown). */
 export const SEE_ALL_FALLBACK_APP: Partial<Record<string, SubAppId>> = {
-  heroCarousel: 'FA_MART',
   productRail: 'FA_MART',
   // A dish rail belongs to the Food sub-app, so an authored CTA with no route lands there.
   dishRail: 'FOOD',

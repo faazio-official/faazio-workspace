@@ -10,7 +10,7 @@
 import Image from "next/image";
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Trash2 } from "lucide-react";
 import type { SduiSection } from "@/data/types";
-import { isAdPlane, isHero, kindOf, KIND_LABELS } from "@/lib/sdui/studio";
+import { isAdPlane, kindOf, KIND_LABELS } from "@/lib/sdui/studio";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -53,13 +53,8 @@ interface Props {
 
 /**
  * Sections that carry no title row in the app, so the canvas must not draw one either.
- *
- * A `heroCarousel` is an image-only poster: the app paints no title above it (its section copy is
- * never rendered), so the canvas draws no header there either — an "Offers" label would be an
- * invention the shopper never sees.
  */
 function hasHeader(section: SduiSection): boolean {
-  if (isHero(section)) return false;
   const kind = kindOf(section);
   return isAdPlane(section) ? true : kind !== "promoPair" && kind !== "adRail";
 }
@@ -169,7 +164,6 @@ export function PhoneCanvas({
             const selected = selectedId === section.id;
             const kind = kindOf(section);
             const data = sectionData[section.id] ?? EMPTY_SECTION;
-            const fullBleed = isHero(section);
 
             return (
               <div
@@ -182,7 +176,6 @@ export function PhoneCanvas({
                 }}
                 className={cn(
                   "group relative rounded-lg py-1 transition",
-                  fullBleed ? "-mx-3 px-3" : "",
                   selected
                     ? "ring-2 ring-primary/40"
                     : "ring-1 ring-transparent hover:ring-muted-foreground/25",

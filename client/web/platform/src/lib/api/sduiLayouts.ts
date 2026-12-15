@@ -320,16 +320,6 @@ export interface SduiFeedSection {
     accent: string;
     productIds: string[];
   }[] | undefined;
-  banners?: {
-    id: string;
-    title: string;
-    subtitle?: string | undefined;
-    accent?: string | undefined;
-    imageUrl?: string | undefined;
-    route?: string | undefined;
-    activeFrom?: string | undefined;
-    activeTo?: string | undefined;
-  }[] | undefined;
   campaigns?: {
     id: string;
     storeId: string;
@@ -373,6 +363,15 @@ function screenQuery(vertical: string, screen: string, district?: string | undef
  * It is `GET /admin/sdui/layout`, not the public read: the section plane names hidden rails,
  * district targeting and dayparting windows, so the gateway serves it to a SUPER_ADMIN session only.
  */
+/**
+ * A stored legacy hero section still present in an old document. The hero banner is a widget on the
+ * widget plane now; carrying this section into a publish would be refused by the gateway.
+ */
+const LEGACY_HERO_IDS = new Set(["adBanner", "martHero", "foodHero", "pharmaHero"]);
+function isRetiredHeroSection(section: SduiFeedSection): boolean {
+  return section.kind === "heroCarousel" || LEGACY_HERO_IDS.has(section.id);
+}
+
 export async function fetchSduiHomeSections(
   vertical: string,
   screen: string,
@@ -387,7 +386,7 @@ export async function fetchSduiHomeSections(
     locale: "en",
     districtId: res.district_id,
     version: res.version_num,
-    sections: res.sections ?? [],
+    sections: (res.sections ?? []).filter((section) => !isRetiredHeroSection(section)),
     sectionsPublished: res.sections_published === true,
     sectionsInherited: res.sections_inherited === true,
   };

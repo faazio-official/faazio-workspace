@@ -1,7 +1,7 @@
 # Customer — SDUI banner hero (all four surfaces)
 
-**App / route(s):** customer · Home tab (`AdBannerSection`), Mart tab + Pharma tab (`SubAppWrapper`
-passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `FoodHome`
+**App / route(s):** customer · Home tab (`HomeHero` inside `HomeView`), Mart tab + Pharma tab
+(`SubAppWrapper` renders it above the feed), FoodStack `FoodHome`
 (`components/sdui/SduiHeroBand.tsx`,
 `SduiHeroCard.tsx`, `heroResolver.ts`, `useSduiScreenLayout.ts`)
 **Status:** Shipped — one renderer, four surfaces, one pipeline.
@@ -9,7 +9,7 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
 
 ## Placement
 
-- **Home** — the first feed row, flush under the blue header (the poster's top gap is removed).
+- **Home** — the list header, flush under the blue header (the poster's top gap is removed).
 - **Mart** — the first scroll row of the Mart feed (below the pinned search bar + category rail).
   It scrolls up behind the pinned header as the feed moves and returns when the feed reaches the
   top, mirroring Home. It is not mounted in the fixed header.
@@ -47,7 +47,7 @@ sub-app header with Home's blue.
    hero with `SWAP_TO_FALLBACK` follows the pre-delivered `fallback_widget_id` chain (no extra
    network call); `LOCK_OVERLAY` keeps it so the banner dims with "Offer ended" and the tap is
    disabled; a not-yet-started hero never blocks a live one. A layout is expected to carry exactly
-   one `HERO_PROMO_BANNER` (migration `0159` enforces this in stored data and `withBanner` enforces it
+   one `HERO_PROMO_BANNER` (migration `0159` enforces this in stored data and `withHero` enforces it
    on publish); if a payload ever holds more, `priority` (lowest number first) decides, never array
    order.
 4. `SduiHeroCard` draws the poster (`media.url`). A new-style banner is image-only, so it takes the
@@ -56,12 +56,13 @@ sub-app header with Home's blue.
    widgets that still carry copy (eyebrow, headline, body, coupon) render that copy over a scrim and
    one action. A countdown shows only while the window is open, computed against the server clock —
    a changed device clock cannot keep an ended offer up.
-5. Tap (legacy action only): `resolveHeroTarget` maps `faazio://food/offers/<CODE>` → root `Cart` with
+5. Tap: `resolveHeroTarget` maps `faazio://food/offers/<CODE>` → root `Cart` with
    `couponCode`, `faazio://product/<id>` → the PDP (resolved through the gateway first),
    `faazio://store|venue/<id>` → the vendor / medical-shop / restaurant page. Any other route or
-   `NONE` renders the copy with **no CTA** — never a dead button. Image-only banners are non-tappable.
-6. No renderable hero → the band collapses (the `HouseHero` editorial leaf was removed); there is
-   never a blank 16:9 box.
+   `NONE` renders the copy with **no CTA** — never a dead button. A poster with no authored route is
+   inert.
+6. No renderable hero → the band collapses (there is no house-banner leaf); there is never a blank
+   16:9 box.
 
 ## State
 
@@ -74,7 +75,10 @@ sub-app header with Home's blue.
 
 - `GET /sdui/layout` → `admins.sdui_layout_pointers` → `admins.sdui_layout_versions` (`0148`),
   served through Valkey `sdui:screen:{vertical}:{screen}:{district}` (60 s).
-- Publishing from `/admin/super/banners` bumps the pointer + epoch and flushes that key.
+- Publishing from the Super Admin **App layout** page (`/admin/super/sdui` → **Hero banner**) bumps
+  the pointer + epoch and flushes that key. The hero editor publishes one canonical
+  `hero_<vertical>` widget per surface (`hero_home`, `hero_mart`, `hero_food`, `hero_pharma`); the
+  old `heroCarousel` section pipeline was retired by migration `0231`.
 - **No ad-server fill.** Migration `0153` removed `GET /ads/hero` and every `/ads/campaigns*` route,
   so this widget is the only banner source. Product rails still use `GET /ads/live`.
 
@@ -93,9 +97,10 @@ sub-app header with Home's blue.
   there is no dedicated food-offers screen yet.
 - The route table is fixed; a new target type needs a `resolveHeroTarget` entry plus a host handler.
 - Banners publish only to the Postgres control plane (`admins.sdui_layout_versions`) — there is no
-  Mongo layout mirror, so an unpublished surface shows the shipped hero. Image-only banners have no tap target by design.
-- **District overrides shadow PAN_INDIA.** The Banners page always publishes to All India
-  (`district_id = ''`); a district row in `admins.sdui_layout_pointers` wins for shoppers in that
+  Mongo layout mirror, so an unpublished surface shows no hero. A poster with no authored tap route is
+  inert by design.
+- **District overrides shadow PAN_INDIA.** The hero editor publishes to the selected scope (All
+  districts by default); a district row in `admins.sdui_layout_pointers` wins for shoppers in that
   district. `0159` removed the only stale override; `/admin/super/layouts` lists any new one, and a
   district override should publish the same canonical `hero_<vertical>` widget id or it will not be
   rendered as that surface's hero.

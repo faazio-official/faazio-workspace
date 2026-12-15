@@ -2504,7 +2504,7 @@ export class GatewayClient {
   }
 
   /**
-   * Resolve only the Mart SDUI sections (`martHero`/`martDeals`/`martEssentials`) with joined data
+   * Resolve only the Mart SDUI sections (`martDeals`/`martEssentials`) with joined data
    * (`GET /sdui/mart`). The Mart feed stays decoupled from the full Home payload/ETag.
    */
   async getMartFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
@@ -2517,7 +2517,7 @@ export class GatewayClient {
   }
 
   /**
-   * Resolve only the Food SDUI sections (`foodHero`/`foodSpecials`/`mostRatedVenues`) with joined
+   * Resolve only the Food SDUI sections (`foodSpecials`/`mostRatedVenues`) with joined
    * data (`GET /sdui/food`). The Food feed stays decoupled from the full Home payload/ETag.
    */
   async getFoodFeed(): Promise<HomeFeedSection[]> {
@@ -2527,7 +2527,7 @@ export class GatewayClient {
   }
 
   /**
-   * Resolve only the Pharma SDUI sections (`pharmaHero`/`pharmaPopular`/`pharmaEssentials`) with
+   * Resolve only the Pharma SDUI sections (`pharmaPopular`/`pharmaEssentials`) with
    * joined data (`GET /sdui/pharma`). Pharma stays decoupled from the full Home payload/ETag.
    * Rx-gated products are never referenced by these sections.
    */

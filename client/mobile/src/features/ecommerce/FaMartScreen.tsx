@@ -352,10 +352,6 @@ export function FaMartScreen({
       ? () => handleSectionViewAll(section)
       : undefined;
     switch (section.kind) {
-      // The hero is the published `hero_mart` widget, painted as the first scroll row by the
-      // wrapper's SDUI band; drawing the section again here would repeat the same poster.
-      case 'heroCarousel':
-        return null;
       case 'productRail':
         return (
           <DealsOfDayRail

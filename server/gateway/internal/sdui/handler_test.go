@@ -193,8 +193,9 @@ func TestPublishValidatesSections(t *testing.T) {
 		{"missing id", `{"sections":[{"title":"x","productIds":[]}]}`, http.StatusUnprocessableEntity},
 		{"overlong product id", `{"sections":[{"id":"deals","title":"Deals","accent":"#111","productIds":["` + longRef + `"]}]}`, http.StatusUnprocessableEntity},
 		{"valid publishes", `{"sections":[{"id":"deals","title":"Deals","accent":"#111827","productIds":["md-1"]}]}`, http.StatusCreated},
-		{"valid banners publish", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","subtitle":"UP TO 50% OFF","accent":"#FFF8D6","imageUrl":"https://img.example/hb1.jpg"}]}]}`, http.StatusCreated},
-		{"overlong banner image url", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","title":"Big Savings","imageUrl":"` + strings.Repeat("x", 513) + `"}]}]}`, http.StatusUnprocessableEntity},
+		{"hero carousel section retired", `{"sections":[{"id":"mainHero","title":"Highlights","accent":"#F25C3D","kind":"heroCarousel","productIds":[]}]}`, http.StatusUnprocessableEntity},
+		{"legacy hero id retired", `{"sections":[{"id":"martHero","title":"Highlights","accent":"#F25C3D","productIds":[]}]}`, http.StatusUnprocessableEntity},
+		{"banners field retired", `{"sections":[{"id":"deals","title":"Deals","accent":"#F25C3D","productIds":[],"banners":[{"id":"hb-1","imageUrl":"https://img.example/hb1.jpg"}]}]}`, http.StatusUnprocessableEntity},
 		{"valid campaigns publish", `{"sections":[{"id":"hotBrandDeals","title":"Deals of the day","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusCreated},
 		{"campaign bad carousel", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","storeId":"store-m1","productIds":["fm-m1"],"carousel":3}]}]}`, http.StatusUnprocessableEntity},
 		{"campaign missing store", `{"sections":[{"id":"hotBrandDeals","title":"Deals","accent":"#1162D3","productIds":[],"campaigns":[{"id":"camp-a","productIds":["fm-m1"],"carousel":1}]}]}`, http.StatusUnprocessableEntity},
@@ -267,8 +268,8 @@ func TestMartServesOnlyMartSections(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 2 || out[0].ID != "martHero" || out[1].ID != "martDeals" {
-		t.Fatalf("sections = %+v, want the Mart document only", out)
+	if len(out) != 1 || out[0].ID != "martDeals" {
+		t.Fatalf("sections = %+v, want the Mart rail only (hero section retired)", out)
 	}
 }
 
@@ -297,15 +298,15 @@ func TestFoodServesOnlyFoodSections(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 3 || out[0].ID != "foodHero" || out[1].ID != "foodSpecials" || out[2].ID != "mostRatedVenues" {
-		t.Fatalf("sections = %+v, want the Food document only", out)
+	if len(out) != 2 || out[0].ID != "foodSpecials" || out[1].ID != "mostRatedVenues" {
+		t.Fatalf("sections = %+v, want the Food rails only (hero section retired)", out)
 	}
 }
 
 func TestPharmaServesOnlyPharmaSections(t *testing.T) {
 	layouts := &fakeLayouts{version: 7, byVertical: map[string][]contracts.SduiSection{
 		verticalPharma: {
-			{ID: "pharmaHero", Title: "Highlights", Banners: []contracts.SduiBanner{{ID: "phb-1", Title: "Health Essentials"}}},
+			{ID: "pharmaHero", Title: "Highlights"},
 			{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1"}},
 			{ID: "pharmaEssentials", Title: "Health Essentials", ProductIDs: []string{"ph-om1"}},
 		},
@@ -327,8 +328,8 @@ func TestPharmaServesOnlyPharmaSections(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 3 || out[0].ID != "pharmaHero" || out[1].ID != "pharmaPopular" || out[2].ID != "pharmaEssentials" {
-		t.Fatalf("sections = %+v, want the Pharma document only", out)
+	if len(out) != 2 || out[0].ID != "pharmaPopular" || out[1].ID != "pharmaEssentials" {
+		t.Fatalf("sections = %+v, want the Pharma rails only (hero section retired)", out)
 	}
 }
 
@@ -349,8 +350,8 @@ func TestHomeFeedWithholdsVerticalOwnedSections(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 2 || out[0].ID != "adBanner" || out[1].ID != "studioRail" {
-		t.Fatalf("sections = %+v, want [adBanner studioRail]", out)
+	if len(out) != 1 || out[0].ID != "studioRail" {
+		t.Fatalf("sections = %+v, want [studioRail]", out)
 	}
 }
 
@@ -463,44 +464,6 @@ func TestFeedEdgeCacheBoundedToOriginTTL(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), `"hasVariants":true`) {
 			t.Fatalf("%s body lost hasVariants: %s", path, rec.Body.String())
 		}
-	}
-}
-
-func TestFeedRewritesLegacyBannerAssetsOnRead(t *testing.T) {
-	signer := r2.New(r2.Config{
-		AccountID:     "acct123",
-		AccessKeyID:   "AKIAEXAMPLE",
-		SecretKey:     "secret",
-		PublicBucket:  "faazio-public",
-		PrivateBucket: "faazio-private",
-		CDNBase:       "https://img.faazio.com/",
-	})
-	sections := []contracts.HomeSection{{
-		SduiSection: contracts.SduiSection{ID: "heroCarousel", Banners: []contracts.SduiBanner{
-			{ID: "legacy", ImageURL: "https://api.faazio.com/assets/sdui/image/a-poster.webp"},
-			{ID: "canonical", ImageURL: "https://img.faazio.com/sdui/image/b-poster.webp"},
-			{ID: "external", ImageURL: "https://images.example.com/c.webp"},
-		}},
-	},
-	}
-
-	got := (&Handler{signer: signer}).cdnSections(sections)
-	if got[0].Banners[0].ImageURL != "https://img.faazio.com/sdui/image/a-poster.webp" {
-		t.Fatalf("legacy banner not rewritten: %q", got[0].Banners[0].ImageURL)
-	}
-	if got[0].Banners[1].ImageURL != "https://img.faazio.com/sdui/image/b-poster.webp" {
-		t.Fatalf("canonical banner changed: %q", got[0].Banners[1].ImageURL)
-	}
-	if got[0].Banners[2].ImageURL != "https://images.example.com/c.webp" {
-		t.Fatalf("external banner changed: %q", got[0].Banners[2].ImageURL)
-	}
-
-	// A gateway running without R2 credentials keeps the stored value untouched.
-	raw := []contracts.HomeSection{{SduiSection: contracts.SduiSection{
-		Banners: []contracts.SduiBanner{{ImageURL: "/assets/sdui/image/a-poster.webp"}},
-	}}}
-	if got := (&Handler{}).cdnSections(raw); got[0].Banners[0].ImageURL != "/assets/sdui/image/a-poster.webp" {
-		t.Fatalf("nil signer rewrote the stored value: %q", got[0].Banners[0].ImageURL)
 	}
 }
 
@@ -1220,7 +1183,6 @@ func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 		Vertical: verticalMart, Screen: "home",
 		TaxonomyCategoryIDs: []string{"sub_v3_fresh"}, ProductIDs: []string{"p1"}, StoreIDs: []string{"s1"},
 		Chips:         []contracts.SduiChip{{ID: "chip-a", Label: "Fruit", Accent: "#1162D3", ProductIDs: []string{"p1"}}},
-		Banners:       []contracts.SduiBanner{{ID: "banner-a", Title: "Banner", ImageURL: "https://img.example/a.webp"}},
 		Preset:        map[string]any{"columns": float64(3)},
 		ActiveWindows: []storehours.TimeSlot{{Start: "07:00", End: "10:00"}},
 		DistrictIDs:   []string{"TRICHY"},
@@ -1275,14 +1237,14 @@ func TestStudioPublishReadBackRoundTrip(t *testing.T) {
 		t.Errorf("nested content changed: %+v", section)
 	}
 
-	// A second publish replaces the document; the reload must never answer the previous poster.
+	// A second publish replaces the document; the reload must never answer the previous copy.
 	replaced := strings.Replace(body, `"Fresh picks"`, `"New headline"`, 1)
-	replaced = strings.Replace(replaced, "https://img.example/a.webp", "https://img.example/new.webp", 1)
+	replaced = strings.Replace(replaced, "Persisted subtitle", "Updated subtitle", 1)
 	if rec := doPublish(t, store, replaced); rec.Code != http.StatusCreated {
 		t.Fatalf("replace publish status = %d (body %s)", rec.Code, rec.Body.String())
 	}
 	second := doReadLayout(t, store, "vertical=mart&screen=home&district_id=CHN")
-	if second.Sections[0].Title != "New headline" || second.Sections[0].Banners[0].ImageURL != "https://img.example/new.webp" {
+	if second.Sections[0].Title != "New headline" || second.Sections[0].Subtitle != "Updated subtitle" {
 		t.Fatalf("reload served the old document: %+v", second.Sections[0])
 	}
 	if second.VersionNum <= first.VersionNum {
@@ -1324,11 +1286,6 @@ func TestFeedCompilesFromPublishedDocument(t *testing.T) {
 	keepVisible := false
 	sections := []contracts.SduiSection{
 		{
-			ID: "mainHero", Title: "Highlights", Kind: "heroCarousel", Accent: "#111827",
-			ProductIDs: []string{},
-			Banners:    []contracts.SduiBanner{{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", Accent: "#FFF8D6", ImageURL: "https://img.example/hb1.jpg"}},
-		},
-		{
 			ID: "studioRail", Title: "Fresh picks", Kind: "productRail", Accent: "#1162D3",
 			Preset:              map[string]any{"columns": 3, "imageAspect": "1:1"},
 			TaxonomyCategoryIDs: []string{"sub_v3_fresh"},
@@ -1360,20 +1317,17 @@ func TestFeedCompilesFromPublishedDocument(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sdui/home", nil))
 	feed := decodeFeed(t, rec)
-	if len(feed) != 2 {
-		t.Fatalf("feed sections = %d, want the two published sections", len(feed))
+	if len(feed) != 1 {
+		t.Fatalf("feed sections = %d, want the one published rail", len(feed))
 	}
-	if feed[0].ID != "mainHero" || len(feed[0].Banners) != 1 {
-		t.Errorf("hero section = %+v, want mainHero with one banner", feed[0].SduiSection)
+	if feed[0].Kind != "productRail" || feed[0].Preset["imageAspect"] != "1:1" {
+		t.Errorf("compiled rail lost its kind/preset: %+v", feed[0].SduiSection)
 	}
-	if feed[1].Kind != "productRail" || feed[1].Preset["imageAspect"] != "1:1" {
-		t.Errorf("compiled rail lost its kind/preset: %+v", feed[1].SduiSection)
+	if feed[0].HideWhenEmpty == nil || *feed[0].HideWhenEmpty {
+		t.Errorf("compiled hideWhenEmpty = %v, want explicit false", feed[0].HideWhenEmpty)
 	}
-	if feed[1].HideWhenEmpty == nil || *feed[1].HideWhenEmpty {
-		t.Errorf("compiled hideWhenEmpty = %v, want explicit false", feed[1].HideWhenEmpty)
-	}
-	if len(feed[1].TaxonomyCategoryIDs) != 1 {
-		t.Errorf("compiled taxonomyCategoryIds = %v, want one leaf", feed[1].TaxonomyCategoryIDs)
+	if len(feed[0].TaxonomyCategoryIDs) != 1 {
+		t.Errorf("compiled taxonomyCategoryIds = %v, want one leaf", feed[0].TaxonomyCategoryIDs)
 	}
 }
 

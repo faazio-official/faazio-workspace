@@ -11,10 +11,11 @@ import (
 )
 
 // LegacySectionKinds maps a pre-`kind` layout document's section id to the canonical widget kind it
-// renders as. Mongo still holds documents written before the Studio added `kind`; the compile pass
-// normalizes them here so `/sdui/home` always ships an explicit kind and the portal/phone never have
-// to guess. Keep this table identical to LEGACY_SECTION_KIND in client/web/platform/src/lib/sdui/
-// studio.ts and LEGACY_KIND in client/mobile/src/features/home/HomeView.tsx.
+// renders as. Older documents may still name a hero section (adBanner/martHero/foodHero/pharmaHero):
+// those map to the retired `heroCarousel` kind so the compile pass drops them — the hero banner is
+// the widget plane's `HERO_PROMO_BANNER` only. Keep this table identical to LEGACY_SECTION_KIND in
+// client/web/platform/src/lib/sdui/studio.ts and LEGACY_KIND in
+// client/mobile/src/features/home/HomeView.tsx.
 var LegacySectionKinds = map[string]string{
 	"adBanner":             "heroCarousel",
 	"diningSpecials":       "productRail",
@@ -185,20 +186,6 @@ func haversineKm(lat1, lng1, lat2, lng2 float64) float64 {
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(rad(lat1))*math.Cos(rad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
 	return 2 * earthRadiusKm * math.Asin(math.Sqrt(a))
-}
-
-// liveBanners drops the slides outside their IST window, preserving the authored order.
-func liveBanners(banners []contracts.SduiBanner, now time.Time) []contracts.SduiBanner {
-	if len(banners) == 0 {
-		return banners
-	}
-	out := make([]contracts.SduiBanner, 0, len(banners))
-	for _, banner := range banners {
-		if LiveInWindow(banner.ActiveFrom, banner.ActiveTo, now) {
-			out = append(out, banner)
-		}
-	}
-	return out
 }
 
 // SortModes are the accepted row orders for a section. "most_bought" ranks by recent paid-order unit

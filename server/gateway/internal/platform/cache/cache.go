@@ -208,17 +208,17 @@ func sduiKey(locale, screen, district string) string {
 
 func SduiHome(locale, district string) string { return sduiKey(locale, "home", district) }
 
-// SduiMart caches the compiled Mart-only SDUI projection (martHero/martDeals/martEssentials) so the
+// SduiMart caches the compiled Mart-only SDUI projection (martDeals/martEssentials) so the
 // Mart screen never downloads or couples to the full Home feed. Same TTL as the Home feed; purged
 // on layout publish (write-around), keyed per district like the Home feed.
 func SduiMart(locale, district string) string { return sduiKey(locale, "mart", district) }
 
-// SduiFood caches the compiled Food-only SDUI projection (foodHero/foodSpecials/mostRatedVenues)
+// SduiFood caches the compiled Food-only SDUI projection (foodSpecials/mostRatedVenues)
 // so the Food screen never downloads or couples to the full Home feed. Same TTL as the Home feed;
 // purged on layout publish (write-around), keyed per district like the Home feed.
 func SduiFood(locale, district string) string { return sduiKey(locale, "food", district) }
 
-// SduiPharma caches the compiled Pharma-only SDUI projection (pharmaHero/pharmaPopular/
+// SduiPharma caches the compiled Pharma-only SDUI projection (pharmaPopular/pharmaEssentials,
 // pharmaEssentials) so the Pharma screen never downloads or couples to the full Home feed. Same TTL
 // as the other feeds; purged on layout publish (write-around).
 func SduiPharma(locale, district string) string { return sduiKey(locale, "pharma", district) }

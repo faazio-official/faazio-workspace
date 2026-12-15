@@ -10,7 +10,7 @@
 1. The section requests live product-rail ads for its placement (`getLiveAds`).
 2. `getSponsoredProducts` performs `GET /ads/live` then `POST /products/batch` to resolve products.
 3. The rail renders labelled sponsored cards; hero surfaces render the campaign creative.
-   The Home hub hero (`AdBannerSection`) renders only the published SDUI `hero_home` promo widget
+   The Home hub hero (`HomeHero`) renders only the published SDUI `hero_home` promo widget
    (`SduiHeroBand`); with none, the band collapses — there is no house-banner fallback.
 4. Impression/click calls `recordAdEvent` (`POST /ads/events`). `gateway.reportHeroAd`
    (`POST /ads/campaigns/{placementId}/report`) exists but has no UI caller today.
@@ -60,13 +60,14 @@
 
 - Ad availability depends on an ACTIVE prepaid campaign with wallet + budget headroom and a live,
   in-stock product. A rail with no servable fill is omitted (no fixture, no empty shelf).
-- **(2026-11-29) The split is done.** The three **product rails** above (`HOME_TOP`,
-  `SPONSORED_SHOWCASE`, `SECTOR_RAIL`) are the seller's only purchasable surface. The four **hero
-  banners** are super-admin SDUI (`/admin/super/banners` → `HERO_PROMO_BANNER` → `GET /sdui/layout`);
+- **(2026-11-29, authoring consolidated in `0231`) The split is done.** The three **product rails** above
+  (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL`) are the seller's only purchasable surface. The four
+  **hero banners** are super-admin SDUI (`/admin/super/sdui` → **Hero banner** → `HERO_PROMO_BANNER` →
+  `GET /sdui/layout`);
   `0153` removed `GET /ads/hero` and every `/ads/campaigns*` route, so no seller creative can fill a
   hero. With no promo the band collapses — the top hero is never a house stand-in or a fabricated ad. `CATEGORY_TOP` and `STORE_TOP` were deleted the same day (`0152`), so
   category and shop pages carry no banner at all. See
-  [`../../seller/web-portal/banners.md`](../../seller/web-portal/banners.md) and
+  [`../../seller/web-portal/super-admin-home-layout.md`](../../seller/web-portal/super-admin-home-layout.md) and
   [`../discovery/food-sdui-hero.md`](../discovery/food-sdui-hero.md).
 
 ## Linked docs

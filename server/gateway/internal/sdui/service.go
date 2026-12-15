@@ -119,28 +119,27 @@ func (s *Service) layoutSections(ctx context.Context, vertical, district string)
 	return s.layouts.Home(ctx, vertical)
 }
 
-// foodSectionIDs are the shipped Food layout's ids: the house hero banners, the curated "Today's
-// Special" dish order, and the "Top Rated Restaurants" store rail (`mostRatedVenues`, ranked from
-// `directory.stores` with `app = 'FOOD'` — the single restaurant source since 0206, distinct from
-// Home's cross-app `mostRatedDining`), served on their own endpoint (`GET /sdui/food`) so Food gets
-// independent curation and an independent payload/ETag from Home and Mart.
+// foodSectionIDs are the shipped Food layout's ids: the curated "Today's Special" dish order and the
+// "Top Rated Restaurants" store rail (`mostRatedVenues`, ranked from `directory.stores` with
+// `app = 'FOOD'` — the single restaurant source since 0206, distinct from Home's cross-app
+// `mostRatedDining`), served on their own endpoint (`GET /sdui/food`) so Food gets independent
+// curation and an independent payload/ETag from Home and Mart. The hero banner is the `hero_food`
+// widget on the widget plane, never a section.
 //
 // A published Food document is authoritative: every section it carries (any Studio-authored id,
 // in its Studio order) is compiled for the vertical, and this set only decides ownership for a
 // document that predates the section-level `vertical` field — plus the shipped fallback layout when
 // nothing is published for the surface.
 var foodSectionIDs = map[string]struct{}{
-	"foodHero":        {},
 	"foodSpecials":    {},
 	"mostRatedVenues": {},
 }
 
-// pharmaSectionIDs is the Pharma feed's allowlist: the house hero banners, the curated OTC
-// "Popular Medicines" order, and the "Health Essentials" product rail, served on their own endpoint
-// (`GET /sdui/pharma`) so Pharma gets independent curation and an independent payload/ETag from Home.
-// Rx-gated categories are never referenced here.
+// pharmaSectionIDs is the Pharma feed's allowlist: the curated OTC "Popular Medicines" order, and
+// the "Health Essentials" product rail, served on their own endpoint (`GET /sdui/pharma`) so Pharma
+// gets independent curation and an independent payload/ETag from Home. The hero is the `hero_pharma`
+// widget on the widget plane. Rx-gated categories are never referenced here.
 var pharmaSectionIDs = map[string]struct{}{
-	"pharmaHero":       {},
 	"pharmaPopular":    {},
 	"pharmaEssentials": {},
 }
@@ -262,11 +261,14 @@ func sortDishes(rows []contracts.DishCard, order string) []contracts.DishCard {
 }
 
 // retiredKinds are the widget presets this plane no longer serves: `adShelves` and `adRail` were the
-// standalone paid shelves, replaced by inline sponsored cards inside the organic rails (0208). The kinds
-// stay valid on the write plane so an old document still validates, but they never compile.
+// standalone paid shelves, replaced by inline sponsored cards inside the organic rails (0208).
+// `heroCarousel` was the old section-plane hero; banners are served only by the widget plane's
+// `HERO_PROMO_BANNER` now, so any stored hero section is dropped instead of reaching a feed.
+// The kinds stay valid on legacy documents so one old publish still compiles its rails.
 var retiredKinds = map[string]bool{
-	"adShelves": true,
-	"adRail":    true,
+	"adShelves":    true,
+	"adRail":       true,
+	"heroCarousel": true,
 }
 
 // fillableKinds are the locked widget presets that resolve their own rows from the catalog. A section
@@ -422,11 +424,11 @@ func verticalOwned(section contracts.SduiSection) bool {
 	return strings.HasPrefix(section.ID, "mart") || strings.HasPrefix(section.ID, "food") || strings.HasPrefix(section.ID, "pharma")
 }
 
-// homeFeed is the compiled layout minus every vertical-owned section.
+// homeFeed is the compiled layout minus every vertical-owned section and any retired hero section.
 func homeFeed(sections []contracts.HomeSection) []contracts.HomeSection {
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
-		if verticalOwned(section.SduiSection) {
+		if verticalOwned(section.SduiSection) || retiredKinds[KindOf(section.SduiSection)] {
 			continue
 		}
 		out = append(out, section)
@@ -675,16 +677,14 @@ func (s *Service) compileWith(ctx context.Context, vertical, locale, district, c
 	return out, version, nil
 }
 
-// revalidateCached re-applies IST liveness to a cached feed. It filters sections and their banner
-// slides only: the join is already done, so this is an in-memory pass.
+// revalidateCached re-applies IST liveness to a cached feed. The join is already done, so this is an
+// in-memory pass; retired sections (including the old hero carousel) are dropped so a pre-deploy
+// cached body can never leak one after the upgrade.
 func revalidateCached(sections []contracts.HomeSection, district string, now time.Time) []contracts.HomeSection {
 	out := make([]contracts.HomeSection, 0, len(sections))
 	for _, section := range sections {
-		if !SectionLive(section.SduiSection, district, now) {
+		if retiredKinds[KindOf(section.SduiSection)] || !SectionLive(section.SduiSection, district, now) {
 			continue
-		}
-		if len(section.Banners) > 0 {
-			section.Banners = liveBanners(section.Banners, now)
 		}
 		out = append(out, section)
 	}
@@ -1057,7 +1057,6 @@ func (s *Service) compileDraftWith(ctx context.Context, sections []contracts.Sdu
 		if !SectionLive(section, district, now) {
 			continue
 		}
-		section.Banners = liveBanners(section.Banners, now)
 		live = append(live, section)
 	}
 	sections = live

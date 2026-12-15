@@ -5,11 +5,12 @@
 // Left: the locked native widget palette. Centre: the 375px phone canvas with the header the app
 // pins and the ordered section stack. Right: the locked-preset inspector for the selected section.
 // Publishing is one atomic write — POST /admin/sdui/layouts/publish carries the section plane plus
-// this screen's hero carousel and header theme into the one Postgres document the app's Home feed is
+// this screen's hero widget and header theme into the one Postgres document the app's Home feed is
 // compiled from, and the read-back is GET /admin/sdui/layout (super-admin, no edge, no compile cache).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ImagePlus,
   Loader2,
   Palette,
   RefreshCw,
@@ -28,6 +29,7 @@ import {
   type CanvasSectionData,
 } from "@/components/sdui/studio/CanvasSections";
 import { HeaderThemeEditor } from "@/components/sdui/studio/HeaderThemeEditor";
+import { HeroBannerEditor } from "@/components/sdui/studio/HeroBannerEditor";
 import { SectionInspector } from "@/components/sdui/studio/SectionInspector";
 import { WidgetPalette } from "@/components/sdui/studio/WidgetPalette";
 import { VersionDrawer } from "@/components/sdui/studio/VersionDrawer";
@@ -64,13 +66,18 @@ import {
   defaultHeaderThemeFor,
   type SduiHeaderTheme,
   type SduiLayoutPayload,
+  type SduiWidget,
   validateLayout,
 } from "@/lib/sdui/layoutSchema";
 import {
-  BANNER_SURFACES,
-  bannerWidgets,
-  type BannerDraft,
-} from "@/lib/sdui/banners";
+  EMPTY_HERO_DRAFT,
+  heroDraftFromWidget,
+  heroSurfaceFor,
+  liveHeroWidget,
+  withHero,
+  withoutHero,
+  type HeroDraft,
+} from "@/lib/sdui/hero";
 import { resolveImage } from "@/lib/media/productImages";
 import { ApiError } from "@/lib/api/http";
 import {
@@ -79,7 +86,6 @@ import {
   type StudioScreen,
   appendForScreen,
   cloneSection,
-  kindOf,
   makeSection,
   moveWithinScreen,
   screenOf,
@@ -87,61 +93,16 @@ import {
 import { cn } from "@/lib/utils";
 import type { SduiSection } from "@/data/types";
 
-const SURFACE_BY_SCREEN: Record<StudioScreen, (typeof BANNER_SURFACES)[number]["key"]> = {
-  home: "HOME",
-  mart: "MART",
-  food: "FOOD",
-  pharma: "PHARMA",
-};
-
-/** The layout schema allows six widgets per document; the hero owns however many of them fit. */
-const HERO_WIDGET_LIMIT = 6;
-
 /** A toast line that keeps the gateway's HTTP status and error body instead of a bare "failed". */
 function publishError(prefix: string, cause: unknown): string {
   if (cause instanceof ApiError) return `${prefix} (HTTP ${cause.status}) — ${cause.message}`;
   return `${prefix} — ${cause instanceof Error ? cause.message : "unknown error"}`;
 }
 
-/** Seed artwork from the design prototype; it must never reach the published section plane. */
-const UNSPLASH_MEDIA = /images\.unsplash\.com/i;
-
-/**
- * Canonicalises the hero carousel before publish: every slide resolves to an https CDN URL (a legacy
- * `api.faazio.com/assets` row moves to img.faazio.com, see resolveImage) and proto/seed Unsplash
- * slides are dropped. A slide whose URL only resolves against the app's own media base (an `r2:` key
- * or a relative asset) is kept as authored — dropping it here deleted the admin's poster from the
- * saved document, which is what made an edit disappear on reload and sent `widgets: 0` to the widget
- * plane. The hero is identified by kindOf(), the same rule the canvas and the app use, so a legacy
- * `adBanner` hero is canonicalised too.
- */
-function canonicalHeroSections(sections: SduiSection[]): { sections: SduiSection[]; errors: string[] } {
-  const errors: string[] = [];
-  const out = sections.map((section) => {
-    if (kindOf(section) !== "heroCarousel" || !section.banners?.length) return section;
-    const banners = section.banners.flatMap((slide) => {
-      const authored = slide.imageUrl?.trim() ?? "";
-      if (!authored) return [{ ...slide }];
-      if (authored.startsWith("mock://") || authored.startsWith("data:")) {
-        // Never drop a slide silently: the admin gets the exact slide and URL to fix.
-        errors.push(
-          `Hero "${section.title || section.id}" slide ${slide.id}: "${authored}" is a placeholder, not a real image. Replace it with an uploaded poster.`,
-        );
-        return [];
-      }
-      const resolved = resolveImage(authored);
-      if (!resolved) return [{ ...slide, imageUrl: authored }];
-      if (!resolved.startsWith("https://") || UNSPLASH_MEDIA.test(resolved)) {
-        errors.push(
-          `Hero "${section.title || section.id}" slide ${slide.id}: "${authored}" does not resolve to an https poster. Upload the image and publish again.`,
-        );
-        return [];
-      }
-      return [{ ...slide, imageUrl: resolved }];
-    });
-    return { ...section, banners };
-  });
-  return { sections: out, errors };
+/** A stored legacy hero section still loaded from an old document: never shown or republished. */
+const LEGACY_HERO_IDS = new Set(["adBanner", "martHero", "foodHero", "pharmaHero"]);
+function isLegacyHeroSection(section: SduiSection): boolean {
+  return section.kind === "heroCarousel" || LEGACY_HERO_IDS.has(section.id);
 }
 
 export default function SuperSduiStudio() {
@@ -194,15 +155,27 @@ export default function SuperSduiStudio() {
   const [themeNotice, setThemeNotice] = useState<string | null>(null);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
+  const [heroWidget, setHeroWidget] = useState<SduiWidget | null>(null);
+  const [heroDraft, setHeroDraft] = useState<HeroDraft>(EMPTY_HERO_DRAFT);
+  const [heroOpen, setHeroOpen] = useState(false);
+  const [heroBusy, setHeroBusy] = useState(false);
   const hydrated = useRef(false);
   /** The `${screen}|${district}` document on the canvas; null until the first read completes. */
   const loadedScope = useRef<string | null>(null);
   const publishing = useRef(false);
+  const heroSurface = useMemo(() => heroSurfaceFor(screen), [screen]);
+  const heroDirty = useMemo(() => {
+    const live = heroDraftFromWidget(heroWidget) ?? EMPTY_HERO_DRAFT;
+    return JSON.stringify(live) !== JSON.stringify(heroDraft);
+  }, [heroDraft, heroWidget]);
 
-  /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
+  /** Reads the widget plane for the scope: the header theme the app paints and the hero widget. */
   const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
     setThemeError(null);
     setThemeNotice(null);
+    // Never show or republish the previous surface's hero while this scope is loading.
+    setHeroWidget(null);
+    setHeroDraft(EMPTY_HERO_DRAFT);
     try {
       const live = await fetchSduiLiveLayout(
         { vertical: scopeScreen, screen: "home", districtId: scopeDistrict },
@@ -210,6 +183,10 @@ export default function SuperSduiStudio() {
         // the answer this read needs, not a 404 that would block the first publish.
         { fresh: true, allowMissing: true },
       );
+      const surface = heroSurfaceFor(scopeScreen);
+      const liveHero = liveHeroWidget(live.widgets ?? [], surface);
+      setHeroWidget(liveHero);
+      setHeroDraft(heroDraftFromWidget(liveHero) ?? EMPTY_HERO_DRAFT);
       if (live.headerTheme) {
         setTheme(live.headerTheme);
         return;
@@ -245,24 +222,27 @@ export default function SuperSduiStudio() {
           fetchSduiHomeSections(screen, "home", scopeDistrict || undefined),
           loadTheme(screen, scopeDistrict || ""),
         ]);
+        // The hero banner is a widget now: drop any legacy hero section still stored in an old
+        // document so the canvas can never show (or republish) a second hero.
+        const loaded = (res.sections as SduiSection[]).filter((section) => !isLegacyHeroSection(section));
         // A scope with no published document answers the shipped layout: say so, never present those
         // rails as if the operator had published them. A district with no document of its own answers
         // the nationwide one, and says that too — publishing here is what gives it one.
         setSectionsPublished(res.sectionsPublished);
         setSectionsInherited(res.sectionsInherited);
         setLoadedVersion(res.version);
-        setSections(res.sections as SduiSection[]);
+        setSections(loaded);
         recordSduiLayoutHome({
           layoutId: res.layoutId,
           locale: res.locale,
           districtId: res.districtId,
           version: res.version,
-          sections: res.sections as SduiSection[],
+          sections: loaded,
         });
         // Visibility comes back from the document itself (each section carries `hidden`), not from a
         // session-only set: a reload after publish keeps every hide the admin made.
         setHiddenIds(
-          new Set((res.sections as SduiSection[]).filter((section) => section.hidden).map((section) => section.id)),
+          new Set(loaded.filter((section) => section.hidden).map((section) => section.id)),
         );
         setDirty(false);
         setPublishErrorMsg(null);
@@ -277,6 +257,10 @@ export default function SuperSduiStudio() {
     },
     [loadTheme, screen],
   );
+
+  useEffect(() => {
+    setHeroOpen(false);
+  }, [screen]);
 
   // One effect owns the whole scope (`${screen}|${district}`): every page load, every screen switch
   // and every district switch reads that surface's document from the gateway. The gateway serves one
@@ -514,97 +498,140 @@ export default function SuperSduiStudio() {
   );
 
   /**
-   * Publishes the widget plane for this screen: every poster of the hero carousel becomes a
-   * `HERO_PROMO_BANNER` widget, shipped with the studio's header theme (which carries the sector
-   * tiles).
-   *
-   * A hero the admin emptied publishes an emptied carousel. Keeping the live widgets instead would
-   * show the shopper a banner the admin already deleted, and the Studio would then preview a carousel
-   * the app does not draw — the two surfaces must agree on what is published. A hero that is absent
-   * from the fed-out document is not an instruction to empty anything: publishing `widgets: 0` there
-   * wiped the live slides for a section the admin never touched, so the live widgets are kept.
+   * Publishes this screen's sections: the stored header theme and the live hero widget ride the
+   * same document, so one POST writes one version and a reload can never pair new rails with an old
+   * hero. The hero itself is authored through the dedicated Hero banner editor.
    */
   const publishLayout = useCallback(
     async (publishable: SduiSection[], scopeDistrict: string | undefined, idempotencyKey: string) => {
-      const surface = BANNER_SURFACES.find((row) => row.key === SURFACE_BY_SCREEN[screen]);
-      if (!surface) throw new Error("This screen has no hero banner surface.");
+      // Carry the live widgets and header theme when the editor has not loaded them (a transient
+      // read failure must not wipe a live hero or repaint the header with a default).
       const live = await fetchSduiLiveLayout(
         { vertical: screen, screen: "home", districtId: scopeDistrict ?? "" },
-        // The first publish of a scope has no live document to carry; it must still publish.
         { fresh: true, allowMissing: true },
       );
-      // kindOf() resolves the legacy ids (`adBanner`, `martHero`, …) the renderer still honours;
-      // matching the raw `kind` field missed them and published zero widgets over a live carousel.
-      const hero = publishable.find(
-        (section) => screenOf(section) === screen && kindOf(section) === "heroCarousel",
-      );
-      if (hero && (hero.banners ?? []).length === 0) {
-        throw new Error(
-          `Hero "${hero.title || hero.id}" has no slides. Add at least one poster, or remove the hero section before publishing.`,
-        );
-      }
-      const drafts = (hero?.banners ?? []).flatMap((slide): BannerDraft[] => {
-        const authored = slide.imageUrl?.trim();
-        if (!authored) {
-          throw new Error(
-            `Hero "${hero?.title || hero?.id || screen}" slide ${slide.id} has no image. Upload a poster or remove the slide.`,
-          );
-        }
-        const resolved = resolveImage(authored);
-        // `media.url` has to be an https CDN URL; an `r2:` key with no CDN base cannot publish.
-        if (!resolved || !resolved.startsWith("https://")) {
-          throw new Error(
-            `Hero "${hero?.title || hero?.id || screen}" slide ${slide.id}: "${authored}" does not resolve to an https poster. Upload the image and publish again.`,
-          );
-        }
-        return [{ imageUrl: resolved, startsAt: "", endsAt: "" }];
-      });
-      // The layout schema caps a document at six widgets. Refuse the publish rather than dropping the
-      // extra slides off the live carousel without telling anyone.
-      if (drafts.length > HERO_WIDGET_LIMIT) {
-        throw new Error(
-          `Hero "${hero?.title || hero?.id || screen}" has ${drafts.length} slides; the app carousel renders at most ${HERO_WIDGET_LIMIT}. Remove ${drafts.length - HERO_WIDGET_LIMIT}.`,
-        );
-      }
-      const kept = drafts;
-      // The hero document is the source of truth only when it carries slides. With none authored (a
-      // legacy hero, or a section saved before any poster was uploaded) publishing an empty carousel
-      // overwrote the live slides the app is serving — the reported `widgets: 0` publish. Keep the live
-      // widgets; clearing the hero for real is the banner rail's job.
-      const liveHeroWidgets = live.widgets.filter((widget) => widget.type === "HERO_PROMO_BANNER");
-      const keepLive = kept.length === 0 && liveHeroWidgets.length > 0;
-      const widgets = keepLive ? live.widgets : bannerWidgets(surface, kept);
-      if (keepLive) {
-        // Not a silent skip: the admin is told the live carousel was left untouched and why.
-        toast.info(
-          `No hero slides authored for ${screen} — the live carousel (${liveHeroWidgets.length}) was kept.`,
-        );
-      }
+      const hero = heroWidget ?? liveHeroWidget(live.widgets ?? [], heroSurface);
+      const otherWidgets = (live.widgets ?? []).filter((w) => w.type !== "HERO_PROMO_BANNER");
       const payload: SduiLayoutPayload = {
         schema_version: SDUI_SCHEMA_VERSION,
         // This scope's first publish has no live document to carry a theme from: ship the default the
         // editor is showing, so the publish is a valid document instead of an abort.
         header_theme: theme ?? live.headerTheme ?? defaultHeaderThemeFor(screen),
-        widgets,
+        widgets: [...(hero ? [hero] : []), ...otherWidgets],
       };
       const check = validateLayout(payload);
       if (!check.data) throw new Error(check.issues[0]?.message ?? "Layout is invalid");
-      // The sections ride the same document as the hero and the header: one POST, one version, so a
-      // reload can never pair the new rails with the old carousel.
+      // The sections ride the same document as the hero and the header: one POST, one version.
       return publishSduiLayout({
         vertical: screen,
         screen: "home",
         districtId: scopeDistrict ?? "",
         payload: { ...check.data, sections: publishable },
-        note: kept.length > 0 ? "SDUI Studio: hero + header + sections" : "SDUI Studio: header theme + sections",
+        note: "SDUI Studio: header theme + sections",
         idempotencyKey,
         // The version this canvas was built from: the gateway refuses a document written against a
         // copy another admin has since replaced, so a save never erases their publish.
         baseVersionNum: loadedVersion,
       });
     },
-    [loadedVersion, screen, theme],
+    [heroSurface, heroWidget, loadedVersion, screen, theme],
   );
+
+  /** Publishes the Hero banner editor's poster as the surface's canonical widget. */
+  const saveHero = useCallback(async () => {
+    const surface = heroSurface;
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setHeroBusy(true);
+    try {
+      // Preserve the live header theme and any non-hero widgets; the hero save edits one widget.
+      const live = await fetchSduiLiveLayout(
+        { vertical: screen, screen: "home", districtId: district },
+        { fresh: true, allowMissing: true },
+      );
+      const base: SduiLayoutPayload = {
+        schema_version: SDUI_SCHEMA_VERSION,
+        header_theme: theme ?? live.headerTheme ?? defaultHeaderThemeFor(screen),
+        widgets: (live.widgets ?? []).filter((w) => w.type !== "HERO_PROMO_BANNER"),
+      };
+      const next = withHero(base, surface, heroDraft);
+      const check = validateLayout(next);
+      if (!check.data) {
+        toast.error(check.issues[0]?.message ?? "Hero is invalid");
+        return;
+      }
+      const published = await publishSduiLayout({
+        vertical: screen,
+        screen: "home",
+        districtId: district,
+        payload: check.data,
+        note: `${surface.label} hero banner`,
+        idempotencyKey,
+        baseVersionNum: loadedVersion,
+      });
+      const widget = check.data.widgets.find((w) => w.type === "HERO_PROMO_BANNER") ?? null;
+      setHeroWidget(widget);
+      setHeroDraft(heroDraftFromWidget(widget) ?? EMPTY_HERO_DRAFT);
+      setLoadedVersion(published.versionNum);
+      setSectionsPublished(true);
+      setSectionsInherited(false);
+      setHeroOpen(false);
+      toast.success(`Hero published · v${published.versionNum}`);
+    } catch (cause) {
+      toast.error(publishError("Hero publish failed", cause));
+    } finally {
+      setHeroBusy(false);
+    }
+  }, [district, heroDraft, heroSurface, loadedVersion, screen, theme]);
+
+  /** Removes the surface's hero widget (header theme and sections stay untouched). */
+  const clearHero = useCallback(async () => {
+    if (!heroWidget) return;
+    const idempotencyKey =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setHeroBusy(true);
+    try {
+      const live = await fetchSduiLiveLayout(
+        { vertical: screen, screen: "home", districtId: district },
+        { fresh: true, allowMissing: true },
+      );
+      const base: SduiLayoutPayload = {
+        schema_version: SDUI_SCHEMA_VERSION,
+        header_theme: theme ?? live.headerTheme ?? defaultHeaderThemeFor(screen),
+        widgets: live.widgets ?? [],
+      };
+      const next = withoutHero(base, heroSurface);
+      const check = validateLayout(next);
+      if (!check.data) {
+        toast.error(check.issues[0]?.message ?? "Could not clear the hero");
+        return;
+      }
+      const published = await publishSduiLayout({
+        vertical: screen,
+        screen: "home",
+        districtId: district,
+        payload: check.data,
+        note: `${heroSurface.label} hero removed`,
+        idempotencyKey,
+        baseVersionNum: loadedVersion,
+      });
+      setHeroWidget(null);
+      setHeroDraft(EMPTY_HERO_DRAFT);
+      setLoadedVersion(published.versionNum);
+      setSectionsPublished(true);
+      setSectionsInherited(false);
+      setHeroOpen(false);
+      toast.success(`Hero removed · v${published.versionNum}`);
+    } catch (cause) {
+      toast.error(publishError("Hero removal failed", cause));
+    } finally {
+      setHeroBusy(false);
+    }
+  }, [district, heroSurface, heroWidget, loadedVersion, screen, theme]);
 
   /** Publishes the header theme back onto the same widget document the hero lives in. */
   const saveTheme = useCallback(
@@ -665,22 +692,15 @@ export default function SuperSduiStudio() {
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
-      // Canonical URLs and no seed artwork: both planes (sections + widgets) must agree on the slides.
       // Hidden sections ship with `hidden: true` instead of being dropped, so the visibility toggle
-      // survives the reload that follows a publish.
+      // survives the reload that follows a publish. Legacy hero sections are never republished:
+      // the hero banner is a widget.
       //
       // Only this surface's sections are published into this surface's document: a Mart publish must
       // never rewrite the Main Home section list (and vice versa), so each screen owns its own plane.
-      const canonical = canonicalHeroSections(
-        sections
-          .filter((section) => screenOf(section) === screen)
-          .map((section) => ({ ...section, hidden: hiddenIds.has(section.id) })),
-      );
-      if (canonical.errors.length > 0) {
-        // An invalid slide blocks the publish instead of disappearing from the live layout.
-        throw new Error(canonical.errors.join(" "));
-      }
-      const publishable = canonical.sections;
+      const publishable = sections
+        .filter((section) => screenOf(section) === screen && !isLegacyHeroSection(section))
+        .map((section) => ({ ...section, hidden: hiddenIds.has(section.id) }));
       // One write: sections, header theme and widgets are one Postgres document, so this POST is the
       // publish. Two writes could leave the new sections beside the old slides.
       let published: Awaited<ReturnType<typeof publishLayout>>;
@@ -744,7 +764,7 @@ export default function SuperSduiStudio() {
       });
       setHiddenIds(new Set());
       setDirty(false);
-      toast.success("Restored the shipped Main Home layout");
+      toast.success("Restored the shipped layout");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Reset failed");
     } finally {
@@ -757,7 +777,7 @@ export default function SuperSduiStudio() {
     <div className="space-y-4">
       <PageHeader
         title="App layout"
-        description="Server-driven studio: order the native widgets, edit their locked presets, publish once."
+        description="Server-driven studio: order the native widgets, author the hero banner, publish once."
       />
 
       {/* Toolbar */}
@@ -797,6 +817,10 @@ export default function SuperSduiStudio() {
         <Button type="button" variant="outline" size="sm" onClick={() => setThemeOpen(true)}>
           <Palette className="mr-2 h-4 w-4" />
           Header &amp; tiles
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setHeroOpen(true)}>
+          <ImagePlus className="mr-2 h-4 w-4" />
+          Hero banner{heroWidget ? "" : " · unset"}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={() => setDrawerOpen(true)}>
           Version history
@@ -916,6 +940,19 @@ export default function SuperSduiStudio() {
           />
         </SectionCard>
       </div>
+
+      <HeroBannerEditor
+        open={heroOpen}
+        onOpenChange={setHeroOpen}
+        surface={heroSurface}
+        draft={heroDraft}
+        liveWidget={heroWidget}
+        saving={heroBusy}
+        dirty={heroDirty}
+        onChange={(patch) => setHeroDraft((current) => ({ ...current, ...patch }))}
+        onPublish={() => void saveHero()}
+        onClear={() => void clearHero()}
+      />
 
       <HeaderThemeEditor
         open={themeOpen}

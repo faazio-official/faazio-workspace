@@ -409,7 +409,7 @@ the `GROCERY` member was dropped from `AppBrand` / `CartCategory` / `SubAppId` /
 | `homeSections` | `HomeSectionDescriptor[]` | `HomeView` (section registry) | `@static` |
 | `HomeSectionKind` | type union | `HomeView`, `HomeView` sections | `@static` |
 | `portalSectors` | `PortalSector[]` | home `ExploreSectorsSection` | `@mock` |
-| `topAdSlides` | `AdSlide[]` | **`@unused`** — retired (W42); `AdBannerSection` renders only the published SDUI `hero_home` promo (house-banner fallback removed) | `@mock` + `@unused` |
+| `topAdSlides` | `AdSlide[]` | **`@unused`** — retired (W42); `HomeHero` renders only the published SDUI `hero_home` promo (house-banner fallback removed) | `@mock` + `@unused` |
 | `hotBrandDeals` | `Product[]` | home `BrandCampaignsSection` (ex-`HotBrandDealsSection`); its `hbd-*` rows remain in the catalog index + search | `@mock` |
 | `adCampaigns` / `getCampaignProducts` / `getCampaignStore` / `carouselOneCampaigns` / `carouselTwoCampaigns` | `AdCampaign[]` + resolvers + carousel slices | home `BrandCampaignsSection` (via `BrandCampaignCard`) → `DealsLandingScreen` (`campaign` mode). Each campaign references a **real Mart vendor by `storeId`** (resolved via `getStoreById`) plus products **by id only**, resolved via `getProductById` (kept to the vendor's `storeId`) | `@static-editorial` → SDUI layout doc |
 | `recentlyViewedMart/Food/Pharma` | `Product[]` | `HomeView` (Recently Viewed rail) | `@mock` |
@@ -441,17 +441,13 @@ the `GROCERY` member was dropped from `AppBrand` / `CartCategory` / `SubAppId` /
 > `docs/architecture/caching-cloudflare-valkey.md` §5a for the surface map. Seed carries one demo
 > LIVE slot per placement.
 >
-> **Paid hero campaigns (W41/W42/W45):** `ads.campaigns` (one row per campaign+placement) feeds the
-> shared `components/shared/CampaignHero` via `GatewayClient.getHeroAds` (`GET /ads/hero`) at
-> `MART_HERO` (Mart home) and `FOOD_HERO` (Food home) are the remaining seeded hero placements.
-> `PHARMA_HERO` has no seed row (it renders the `pharmaHero` house banner). `HOME_HERO` is seeded
-> separately by migration `0095`. **`CATEGORY_TOP` and `STORE_TOP` were removed in `0152`** — they are
-> no longer placements at all, so nothing seeds them.
-> Like the rail it has **no** `@data` fixture — no LIVE fill collapses to the host fallback / `null`.
-> The Food/Mart house fallback is the `foodHero`/`martHero` SDUI `banners` leaf. The creative is a
-> resolved `image_url` (mirrors the SDUI banner leaf); the deep-link target is resolved server-side
-> (`services/adsTarget.ts`). Same `POST /ads/events` impression/click pipeline. The removed
-> store-derived `SPONSORED` ad slides (`getAdsForQuery`) were the only fake ad source. The seed now
+> **Paid hero campaigns (W41/W42/W45) — retired.** Migration `0231` retired the section-plane hero
+> (`adBanner`/`martHero`/`foodHero`/`pharmaHero` `banners` leaves and the `heroCarousel` kind). Heroes
+> are now super-admin `HERO_PROMO_BANNER` widgets (`hero_home`, `hero_mart`, `hero_food`,
+> `hero_pharma`) authored on the App layout page (`/admin/super/sdui` → **Hero banner**) and served
+> by `GET /sdui/layout`; `ads.campaigns`/`ads.placements` banner rows remain dead audit data.
+> `CATEGORY_TOP` and `STORE_TOP` were removed in `0152`. No `@data` hero fixture is used: no live
+> widget → no band.
 > carries demo LIVE rows for `MART_HERO` **and two `FOOD_HERO` creatives** so those placements are
 > locally testable.
 

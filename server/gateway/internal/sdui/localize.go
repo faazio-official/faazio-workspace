@@ -8,7 +8,7 @@ import (
 )
 
 // One published layout serves all five languages. The Studio authors the localized copy as
-// `*_i18n` maps on the section, its chips and its banners (0214); this file resolves them into the
+// `*_i18n` maps on the section and its chips (0214); this file resolves them into the
 // plain `title` / `subtitle` / `seeAllLabel` / `label` fields the phone already renders, for the
 // language the request asked for. English is the source, so an `en` request is answered as-is and a
 // blank translation falls back instead of leaving a blank label on the screen. The layout document
@@ -55,15 +55,6 @@ func localizedSections(sections []contracts.SduiSection, lang string) []contract
 				chips[j].Label = pickLocalized(chips[j].LabelI18n, lang, "", chips[j].Label)
 			}
 			section.Chips = chips
-		}
-		if len(section.Banners) > 0 {
-			banners := make([]contracts.SduiBanner, len(section.Banners))
-			copy(banners, section.Banners)
-			for j := range banners {
-				banners[j].Title = pickLocalized(banners[j].TitleI18n, lang, "", banners[j].Title)
-				banners[j].Subtitle = pickLocalized(banners[j].SubtitleI18n, lang, "", banners[j].Subtitle)
-			}
-			section.Banners = banners
 		}
 		out[i] = section
 	}

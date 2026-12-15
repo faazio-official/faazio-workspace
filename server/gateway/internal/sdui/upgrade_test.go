@@ -38,11 +38,11 @@ func TestLegacySectionsNormalizeKindAndCarryCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A retired paid shelf (0208) is dropped, not compiled: `hotBrandDeals` still normalizes to
-	// `adShelves`, but the standalone shelf is gone — paid items are interleaved into the organic
-	// rails instead — so the document serves three sections, never an empty shelf.
+	// A retired paid shelf (0208) and the retired hero section are dropped, not compiled:
+	// `hotBrandDeals` still normalizes to `adShelves` and `adBanner` to `heroCarousel`, but neither
+	// reaches the feed — paid items are interleaved into the organic rails and the hero is a widget —
+	// so the document serves two sections, never an empty shelf or hero.
 	want := map[string]string{
-		"adBanner":   "heroCarousel",
 		"dealsOfDay": "productRail",
 		"filterFeed": "chipGrid",
 	}
@@ -55,7 +55,7 @@ func TestLegacySectionsNormalizeKindAndCarryCopy(t *testing.T) {
 		}
 	}
 	// The authored copy must survive compiling: title, Tamil title and the see-all CTA.
-	deals := sections[1]
+	deals := sections[0]
 	if deals.TitleTa != "இன்றைய டீல்கள்" || deals.SeeAllLabel != "See all" || deals.SeeAllRoute != "faazio://mart/deals" {
 		t.Fatalf("see-all copy lost: %+v", deals.SduiSection)
 	}
@@ -191,33 +191,24 @@ func TestSectionDistrictScoping(t *testing.T) {
 	}
 }
 
-func TestBannerSchedulesAndTapTargets(t *testing.T) {
+func TestLegacyHeroSectionsNeverCompile(t *testing.T) {
 	svc := NewService(
 		&fakeLayouts{sections: []contracts.SduiSection{
-			{ID: "heroHome", Title: "Highlights", Banners: []contracts.SduiBanner{
-				{ID: "hb-live", Title: "Live", ImageURL: "https://img.example/live.jpg", Route: "faazio://mart/category/dairy", CouponCode: "MILK40"},
-				{ID: "hb-night", Title: "Night", ImageURL: "https://img.example/night.jpg", ActiveFrom: "22:00", ActiveTo: "02:00"},
-				{ID: "hb-morning", Title: "Morning", ImageURL: "https://img.example/morning.jpg", ActiveFrom: "09:00", ActiveTo: "11:00"},
-			}},
+			{ID: "adBanner", Title: "Offers"},
+			{ID: "mainHero", Kind: "heroCarousel", Title: "Highlights", Accent: "#111827"},
+			{ID: "deals", Title: "Deals", ProductIDs: []string{}},
 		}},
 		fakeProducts{},
 		fakeStores{},
 		newTestCache(t),
-	).WithClock(func() time.Time { return time.Date(2026, 12, 6, 10, 0, 0, 0, istZone) })
+	)
 
 	out, _, err := svc.Home(context.Background(), "en", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	slides := out[0].Banners
-	if len(slides) != 2 {
-		t.Fatalf("live slides = %d, want 2 (23:00 slide is outside its window)", len(slides))
-	}
-	if slides[0].ID != "hb-live" || slides[1].ID != "hb-morning" {
-		t.Fatalf("slide order = %+v", slides)
-	}
-	if slides[0].Route != "faazio://mart/category/dairy" || slides[0].CouponCode != "MILK40" {
-		t.Fatalf("tap target lost: %+v", slides[0])
+	if len(out) != 1 || out[0].ID != "deals" {
+		t.Fatalf("out = %+v, want only the deals rail (hero sections retired)", out)
 	}
 }
 

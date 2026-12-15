@@ -263,7 +263,7 @@ aliases for global (`""`, `global`, `all`, `PAN_INDIA`) normalize to one scope, 
 no document of its own reads the nationwide one with `sections_inherited:true`. Section data includes all
 inspector fields (`activeWindows`, distance/sponsored settings, and see-all category); a section save
 purges that surface's Valkey and Cloudflare feed/layout URLs. Admin SDUI reads are no-store. The doc is ID-only except
-for optional editorial `banners[]` (`adBanner`, `martHero`, `foodHero`, `pharmaHero`) and `campaigns[]`
+for optional editorial `campaigns[]`
 (the `hotBrandDeals` vendor campaigns) on a section; the editor adds no new endpoint/table/cache key. The schema-1.2 control plane (`GET /sdui/layout`, `POST
 /admin/sdui/layouts/publish`, `POST /admin/sdui/layouts/rollback`) serves district-scoped compiled
 layouts through a three-tier path — Valkey (60 s + 25 % expiry jitter, cold-miss reads collapsed by
@@ -276,11 +276,11 @@ publish rejects any other `media.aspect_ratio` and the compiled read rewrites it
 Mart, Food and Pharma bands cannot end up different heights. The public `GET /sdui/mart` read
 (`internal/sdui`, cache
 `faazio:v1:gateway:sdui:{locale}:/mart`) serves the Mart-only section subset, `GET /sdui/food`
-(cache `faazio:v1:gateway:sdui:{locale}:/food`) the Food-only subset (`foodHero` fields the house
-hero, `foodSpecials` the "Today's Special" dish order, `mostRatedVenues` the venue-id catalogue —
+(cache `faazio:v1:gateway:sdui:{locale}:/food`) the Food-only subset (`foodSpecials` the "Today's
+Special" dish order, `mostRatedVenues` the venue-id catalogue —
 distinct from Home's store-based `mostRatedDining`; retained, not rendered by the mobile Food home) and
 `GET /sdui/pharma` (cache `faazio:v1:gateway:sdui:{locale}:/pharma`) the Pharma-only subset
-(`pharmaHero` house banners, `pharmaPopular`/`pharmaEssentials` OTC product rails; Rx-gated products
+(`pharmaPopular`/`pharmaEssentials` OTC product rails; Rx-gated products
 excluded). The anon `GET /home/campaigns(/{id})` (`internal/sdui`, cache
 `faazio:v1:home:campaigns:{locale}` 600 s) compiles the `hotBrandDeals.campaigns[]` defs into a
 display-only campaign projection joined to store + products (unrelated to the retired
@@ -301,12 +301,13 @@ via `DelPrefix` so the next read serves the new pointer; a `home` write also flu
 `faazio:v1:gateway:sdui:*` + the campaigns namespace, and a Home **section** publish
 (one document now carries theme, widgets and sections, so there is no second plane to reconcile). A sector tile may carry
 `image_url` (validated as an https URL or media key) for authored header art. A layout holds exactly one
-`HERO_PROMO_BANNER` per screen (the client renders the first live hero by `priority`); `withBanner`
+`HERO_PROMO_BANNER` per screen (the client renders the first live hero by `priority`); `withHero`
 evicts any other hero on publish and `0159` normalised stored data, so a published poster always wins
-the slot. Portal authoring: `/admin/super/banners`
-(one poster per surface, replaces that surface's hero); `/admin/super/layouts` is the
-version history + district pointers + restore, and `/admin/super/sdui` (**App layout**) edits the
-customer app's section rails (titles + `productIds` + campaigns; posters live on `/admin/super/banners`).
+the slot. Migration `0231` retired the old `heroCarousel` section and moved stored posters to the
+canonical widget. Portal authoring: `/admin/super/sdui` (**App layout** → **Hero banner**) — one
+poster per surface that replaces that surface's hero; `/admin/super/layouts` is the
+version history + district pointers + restore. The same App layout page edits the customer app's
+section rails (titles + `productIds` + campaigns).
 Mobile consumer: `GatewayClient.getSduiLayout` (conditional read — sends the held `ETag` and treats a
 `304` as "keep current layout") → `components/sdui/` (`useSduiScreenLayout`, server-clock offset +
 monotonic countdown, a ~30 s poll only while the screen is focused and the app is foregrounded, plus

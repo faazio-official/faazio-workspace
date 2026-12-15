@@ -28,7 +28,7 @@ export interface MartFeedSection {
   id: string;
   title: string;
   subtitle: string;
-  /** Server widget kind (`heroCarousel`, `productRail`, `storeRail`, `geoRail`, …). */
+  /** Server widget kind (`productRail`, `storeRail`, `geoRail`, …). */
   kind: string;
   accent: string;
   /** Trailing CTA label and the deep link it opens; empty means the rail has no "View all". */

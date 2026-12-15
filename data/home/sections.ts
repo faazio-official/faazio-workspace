@@ -7,15 +7,11 @@
 // Re-ordering the Home feed is a data change here — no component edits needed.
 
 export type HomeSectionKind =
-  | 'adBanner'
   | 'hotBrandDeals'
   | 'dealsOfDay'
-  | 'martHero'
   | 'martDeals'
   | 'martEssentials'
-  | 'foodHero'
   | 'foodSpecials'
-  | 'pharmaHero'
   | 'pharmaPopular'
   | 'pharmaEssentials'
   | 'sponsoredRail'
@@ -36,7 +32,6 @@ export interface HomeSectionDescriptor {
 }
 
 export const homeSections: HomeSectionDescriptor[] = [
-  { id: 'adBanner' },
   { id: 'hotBrandDeals' },
   { id: 'dealsOfDay' },
   { id: 'sponsoredRail' },

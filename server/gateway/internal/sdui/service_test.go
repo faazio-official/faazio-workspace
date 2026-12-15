@@ -102,10 +102,8 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 			{ID: "deals", Title: "Deals", ProductIDs: []string{"md-1", "md-2"}},
 			{ID: "empty", Title: "Empty", ProductIDs: []string{}},
 			{ID: "mostRatedDining", Kind: "storeRail", Title: "Dining", StoreIDs: []string{"store-f1", "store-f2"}},
-			// A home-owned hero id: `martHero` belongs to /sdui/mart, not to the Main Home feed.
-			{ID: "heroHome", Title: "Highlights", Banners: []contracts.SduiBanner{
-				{ID: "hb-1", Title: "Big Savings", Subtitle: "UP TO 50% OFF", ImageURL: "https://img.example/hb1.jpg"},
-			}},
+			// A section-plane hero id from an old document: the hero is a widget now, so it never compiles.
+			{ID: "mainHero", Kind: "heroCarousel", Title: "Highlights"},
 		}},
 		fakeProducts{byID: map[string]contracts.Product{
 			"md-1": {ID: "md-1", Name: "Milk", Price: 60},
@@ -125,8 +123,8 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sections) != 4 {
-		t.Fatalf("sections = %d, want 4", len(sections))
+	if len(sections) != 3 {
+		t.Fatalf("sections = %d, want 3 (the retired hero section dropped)", len(sections))
 	}
 	if len(sections[0].Products) != 2 || sections[0].Products[0].ID != "md-1" {
 		t.Fatalf("deals products = %+v", sections[0].Products)
@@ -139,8 +137,10 @@ func TestHomeCompilesSectionsWithProducts(t *testing.T) {
 	if len(sections[2].Stores) != 2 || sections[2].Stores[0].ID != "store-f2" {
 		t.Fatalf("dining stores = %+v", sections[2].Stores)
 	}
-	if len(sections[3].Banners) != 1 || sections[3].Banners[0].ID != "hb-1" {
-		t.Fatalf("heroHome banners = %+v", sections[3].Banners)
+	for _, section := range sections {
+		if section.ID == "mainHero" || section.Kind == "heroCarousel" {
+			t.Fatalf("retired hero section leaked into the feed: %+v", section)
+		}
 	}
 }
 
@@ -159,7 +159,7 @@ func TestHomeFeedWithholdsVerticalSections(t *testing.T) {
 		{SduiSection: contracts.SduiSection{ID: "dealsOfDay"}},
 		{SduiSection: contracts.SduiSection{ID: "diningSpecials"}},
 	})
-	want := []string{"adBanner", "dealsOfDay", "diningSpecials"}
+	want := []string{"dealsOfDay", "diningSpecials"}
 	if len(got) != len(want) {
 		t.Fatalf("home feed = %d sections (%+v), want %d", len(got), got, len(want))
 	}
@@ -206,12 +206,15 @@ func TestMartCompilesOnlyMartSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sections) != 3 {
-		t.Fatalf("sections = %d, want 3 (only Mart rails)", len(sections))
+	if len(sections) != 2 {
+		t.Fatalf("sections = %d, want 2 (only Mart rails; the hero section is retired)", len(sections))
 	}
 	byID := map[string]contracts.HomeSection{}
 	for _, s := range sections {
 		byID[s.ID] = s
+	}
+	if _, ok := byID["martHero"]; ok {
+		t.Fatalf("martHero leaked into the Mart feed")
 	}
 	if _, ok := byID["adBanner"]; ok {
 		t.Fatalf("adBanner leaked into the Mart feed")
@@ -246,7 +249,7 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 	}
 	svc := NewService(
 		&fakeLayouts{sections: []contracts.SduiSection{
-			{ID: "foodHero", Title: "Highlights", Banners: []contracts.SduiBanner{{ID: "fb-1", Title: "Dining Deals"}}},
+			{ID: "foodHero", Title: "Highlights"},
 			{ID: "adBanner", Title: "Offers"},
 			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
 			{ID: "foodSpecials", Title: "Specials", ProductIDs: []string{"sp-1", "sp-2"}},
@@ -272,12 +275,15 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sections) != 3 {
-		t.Fatalf("sections = %d, want 3 (only Food rails)", len(sections))
+	if len(sections) != 2 {
+		t.Fatalf("sections = %d, want 2 (only Food rails; the hero section is retired)", len(sections))
 	}
 	byID := map[string]contracts.HomeSection{}
 	for _, s := range sections {
 		byID[s.ID] = s
+	}
+	if _, ok := byID["foodHero"]; ok {
+		t.Fatalf("foodHero leaked into the Food feed")
 	}
 	if _, ok := byID["adBanner"]; ok {
 		t.Fatalf("adBanner leaked into the Food feed")
@@ -289,9 +295,6 @@ func TestFoodCompilesOnlyFoodSections(t *testing.T) {
 	// pins; the rail ranks the district's live restaurants from the store feeder.
 	if got := byID["mostRatedVenues"].Stores; len(got) != 2 || got[0].ID != "store-f2" {
 		t.Fatalf("mostRatedVenues stores = %+v", got)
-	}
-	if len(byID["foodHero"].Banners) != 1 || byID["foodHero"].Banners[0].ID != "fb-1" {
-		t.Fatalf("foodHero banners = %+v", byID["foodHero"].Banners)
 	}
 	if len(byID["foodSpecials"].Products) != 2 || byID["foodSpecials"].Products[0].ID != "sp-1" {
 		t.Fatalf("foodSpecials products = %+v", byID["foodSpecials"].Products)
@@ -306,7 +309,7 @@ func TestPharmaCompilesOnlyPharmaSections(t *testing.T) {
 	}
 	svc := NewService(
 		&fakeLayouts{sections: []contracts.SduiSection{
-			{ID: "pharmaHero", Title: "Highlights", Banners: []contracts.SduiBanner{{ID: "phb-1", Title: "Health Essentials"}}},
+			{ID: "pharmaHero", Title: "Highlights"},
 			{ID: "adBanner", Title: "Offers"},
 			{ID: "martDeals", Title: "Deals", ProductIDs: []string{"md-1"}},
 			{ID: "pharmaPopular", Title: "Popular Medicines", ProductIDs: []string{"ph-t1", "ph-c1"}},
@@ -326,21 +329,21 @@ func TestPharmaCompilesOnlyPharmaSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sections) != 3 {
-		t.Fatalf("sections = %d, want 3 (only Pharma rails)", len(sections))
+	if len(sections) != 2 {
+		t.Fatalf("sections = %d, want 2 (only Pharma rails; the hero section is retired)", len(sections))
 	}
 	byID := map[string]contracts.HomeSection{}
 	for _, s := range sections {
 		byID[s.ID] = s
+	}
+	if _, ok := byID["pharmaHero"]; ok {
+		t.Fatalf("pharmaHero leaked into the Pharma feed")
 	}
 	if _, ok := byID["adBanner"]; ok {
 		t.Fatalf("adBanner leaked into the Pharma feed")
 	}
 	if _, ok := byID["martDeals"]; ok {
 		t.Fatalf("martDeals leaked into the Pharma feed")
-	}
-	if len(byID["pharmaHero"].Banners) != 1 || byID["pharmaHero"].Banners[0].ID != "phb-1" {
-		t.Fatalf("pharmaHero banners = %+v", byID["pharmaHero"].Banners)
 	}
 	if len(byID["pharmaPopular"].Products) != 2 || byID["pharmaPopular"].Products[0].ID != "ph-t1" {
 		t.Fatalf("pharmaPopular products = %+v", byID["pharmaPopular"].Products)

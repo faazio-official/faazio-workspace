@@ -96,11 +96,14 @@ node server/supabase/seed/generate.mjs               # 0001_seed.sql now emits m
 **Decision (2026-11-29):** every **banner-style** slot is authored by the super admin through SDUI;
 every **product-rail** slot is the only ad a seller can buy from the portal. A surface is never both.
 
-**Done in `0153`:** the split is enforced, not just documented. Banners have exactly one pipeline
+**Done in `0153` (authoring consolidated in `0231`):** the split is enforced, not just documented.
+Banners have exactly one pipeline
 (the SDUI control plane, `HERO_PROMO_BANNER` widget, `GET /sdui/layout`) and one author
-(`/admin/super/banners`). `GET /ads/hero`, every `/ads/campaigns*` route, the `faazio:v1:ads:hero:*`
+(in the Super Admin **App layout** page `/admin/super/sdui` → **Hero banner**). `GET /ads/hero`,
+every `/ads/campaigns*` route, the `faazio:v1:ads:hero:*`
 cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` rows are retained as
-`REJECTED` audit rows with its columns marked dead (`db-schema.md` §12.14a).
+`REJECTED` audit rows with its columns marked dead (`db-schema.md` §12.14a). Migration `0231` removed
+the old `heroCarousel` section plane and migrated stored posters to the canonical hero widgets.
 
 | Placement | Form | Owner | Renderer |
 |---|---|---|---|
@@ -123,8 +126,8 @@ cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` ro
 2. **Rails cannot be bought.** `ads.placements` still seeds only hero rows (`0073`), so
    `eligiblePlacementsFor` filters `HOME_TOP`/`SPONSORED_SHOWCASE`/`SECTOR_RAIL` out and
    `requestAdSlot()` has no caller. The seller Ads page is now a read-only rail board. **Open.**
-3. ~~The super-admin console creates no creatives.~~ Closed: `/admin/super/banners` authors the poster
-   and `/admin/super/ads` is the rail approval board.
+3. ~~The super-admin console creates no creatives.~~ Closed: the App layout **Hero banner** editor
+   authors the poster and `/admin/super/ads` is the rail approval board.
 4. ~~`CampaignHero` is shared.~~ Closed: `0153` deleted it with the ad-server pipeline, after all four
    surfaces moved to `SduiHeroBand`.
 
@@ -133,7 +136,7 @@ cache namespace and the whole seller hero wizard are deleted; `ads.campaigns` ro
 | # | Slice | Status |
 |---|---|---|
 | 0 | Record this split + mark the partial surfaces | 🟢 this entry |
-| 1 | **Simplified super-admin banner authoring** — one page: pick surface → upload any poster (auto-cropped to 16:10) → optional schedule → publish; writes the SDUI hero widget. Image-only, no CTA/coupon, no JSON, no slot map, no version/epoch controls | 🟢 `/admin/super/banners` (`src/lib/sdui/banners.ts` + unit tests) |
+| 1 | **Simplified super-admin hero authoring** — one dialog on the App layout page: pick surface → upload any poster (auto-cropped to 7:2) → optional route/schedule → publish; writes the SDUI hero widget. Image-only, no CTA/coupon, no JSON, no slot map, no version/epoch controls | 🟢 `/admin/super/sdui` **Hero banner** (`src/lib/sdui/hero.ts` + unit tests) |
 | 2 | Show the **live SDUI banner** (current widget + schedule) on that same page so the admin sees what ships | 🟢 "Live now" card reads the `isLive` version |
 | 2a | Retire the seller **Shop-page ads** playlist (`StorefrontPlaylist` + `saveShopAd`/`updateShopAd`/`deleteShopAd`/`reorderShopAds`) | 🟢 deleted; `shop-page-ads.md` marked Removed |
 | 2b | **Delete `CATEGORY_TOP` + `STORE_TOP`** end-to-end: customer app (5 hosts), seller wizard, gateway allow-list, `POST /ads/campaigns/reorder` + its repo methods, `ads.placements` rows deactivated. DB columns kept as dead columns | 🟢 `0152`; `db-schema.md` §12.14a |

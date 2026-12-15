@@ -59,11 +59,11 @@
 | H12 | FA Mart Curated Finds | 1138–1188 | "Discover" CTA cards |
 | H13 | Restaurant Specials | 1190–1255 | "Order Now" CTA cards |
 
-> **RN app note (W42, revised `0153`):** the Home top hero (H2, Vite reference above) is the SDUI
-> `hero_home` banner (`components/sdui/SduiHeroBand` in `features/home/sections/AdBannerSection.tsx`),
-> authored at `/admin/super/banners`; the static `topAdSlides` fixture and the organic Mart
-> `MartHeroCarousel` are retired — with no promo the editorial house banner shows, and with neither the
-> band collapses to `null`.
+> **RN app note (W42, revised `0231`):** the Home top hero (H2, Vite reference above) is the SDUI
+> `hero_home` banner (`components/sdui/SduiHeroBand` inside `features/home/sections/HomeHero.tsx`),
+> authored in the Super Admin **App layout** page (`/admin/super/sdui` → **Hero banner**); the static
+> `topAdSlides` fixture, the old `heroCarousel` section and the organic Mart
+> `MartHeroCarousel` are retired — with no published widget the band collapses to `null`.
 
 #### Categories Tab (D3) sub-sections:
 
@@ -338,7 +338,7 @@ The feed's paid/organic order is codified in
 | F4 | `RestaurantOffers` | **RestaurantOffersScreen** | `src/features/food/screens/RestaurantOffersScreen.tsx` |
 | F5 | `RestaurantMenu` | **RestaurantMenuScreen** | `src/features/food/screens/RestaurantMenuScreen.tsx` |
 
-`FoodHome` = `FoodHeader` (diet toggle) + `FOOD_HERO` ad banner (paid, SDUI `foodHero` house
+`FoodHome` = `FoodHeader` (diet toggle) + SDUI `hero_food` widget (super-admin authored; no house
 fallback) + Today's Special + "What's on your mind?" + Snacks & Beverages order rails + Restaurants
 grid. Food cart is restaurant-scoped (one common cart, isolated by ownership) + Food `RateVendor`.
 
@@ -375,7 +375,7 @@ carries a paid placement — Pharma has no `SponsoredRail`/`SECTOR_RAIL`/`SPONSO
 | --- | --- | --- | --- | --- |
 | PH1 | `SduiHeroBand` | **SDUI banner** | `hero_pharma` widget from `GET /sdui/layout` + optional coupon | — |
 
-> **PH1 honesty:** no published `hero_pharma` → no band. The editorial `pharmaHero.banners` house
+> **PH1 honesty:** no published `hero_pharma` → no band; the retired `pharmaHero.banners` house
 > fallback and its `feed.heroCouponCode` pill are removed, so the banner never advertises a code the
 > rail below doesn't show or checkout can't settle.
 | PH3 | Quick Reorder | ORGANIC (catalog) | real `ph-*` ids | `getProductsByIds` (+ discounts) |
@@ -411,7 +411,7 @@ new sections, so promoting them to server-owned layouts is deferred (see PENDING
 
 Pharma's home rails are **server-backed (W50)** (`src/features/pharma/services/pharmaService.ts`):
 stores use `getStores('PHARMA')` and the "Popular Medicines"/"Health Essentials" rails + house hero
-read the Pharma-only `GET /sdui/pharma` projection (allowlist `pharmaHero`/`pharmaPopular`/
+read the Pharma-only `GET /sdui/pharma` projection (allowlist `pharmaPopular`/`pharmaEssentials`,
 `pharmaEssentials`, joined to the catalog), with the `@data`/feature fixtures as the offline
 fallback. The section ids reference real, non-Rx `ph-*` catalog rows — see
 `docs/architecture/mobile-app.md` and `PENDING_WORK.md` W50.~~ The paid banner hosts on shared routes

@@ -630,11 +630,14 @@ published is refused `409` instead of overwriting it (nothing is reloaded, so th
 edit is never discarded behind their back). A publish purges that surface's
 compiled Valkey keys and Cloudflare feed/layout URLs. The UI single-flights publish and leaves edits dirty with an explicit
 error banner/toast on any failed write. The page edits section titles and `productIds` (id-only refs to
-`catalog.products`) and the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. It deliberately holds
-**no** poster editor: every customer hero banner is authored on `admin/super/banners`
-(`HERO_PROMO_BANNER` on the SDUI control plane), so a poster has one owner and one pipeline. The
-portal's `SduiSection`/`SduiBanner`/`SduiLayout` types mirror the gateway `contracts` doc so a
-published layout round-trips without remapping.
+`catalog.products`) and the vendor-campaign rows; `storeIds`/`chips` are shown as a read-only count. Its
+**Hero banner** dialog is the single poster editor for the active surface: upload (7:2 cropper →
+`POST /admin/sdui/media`) or paste an https poster, optional `faazio://` tap route and optional UTC
+schedule, then publish the canonical `hero_home` / `hero_mart` / `hero_food` / `hero_pharma`
+`HERO_PROMO_BANNER` widget (or clear it). There is no separate `/admin/super/banners` route; the
+section-plane `heroCarousel` section was retired and is refused on publish. The portal's
+`SduiSection`/`SduiLayout` types mirror the gateway `contracts` doc so a published layout round-trips
+without remapping.
 
 ### Seller hero campaigns (`seller/ads`, `admin/super/ads`)
 
@@ -650,7 +653,7 @@ rolled-up KPIs; the five-step hero wizard (`CampaignWizard`) was deleted togethe
 banner on Home, Mart, Food and Pharma is published by Faazio from the super-admin console.
 `admin/super/ads` is a **rail live monitor** — placement, seller, product, impressions, CTR, status,
 with Approve/Reject (`setAdStatus` → `PUT /ads/slots/{id}`). Banner moderation no longer exists here;
-the authoring/monitoring surface is `/admin/super/banners`.
+the hero authoring surface is the App layout page (`/admin/super/sdui` → **Hero banner**).
 
 ### Pharma quote → READY reveal (`seller/prescriptions`)
 

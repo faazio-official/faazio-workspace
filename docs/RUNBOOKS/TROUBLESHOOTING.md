@@ -1038,7 +1038,7 @@ runtime, not build time.
   portal build predates `POST /media/upload` — rebuild/redeploy the portal (and the gateway).
 - **Banner poster upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`)** —
   a browser `PUT` to the R2 S3 endpoint (`https://<account>.r2.cloudflarestorage.com/...`) needs a
-  bucket CORS rule allowing the portal origin. The super-admin Banners page no longer uploads
+  bucket CORS rule allowing the portal origin. The Super Admin App layout hero editor no longer uploads
   browser→R2: it POSTs the cropped WebP to `POST /admin/sdui/media`, and the gateway writes the
   object server-side (`PutObject`) and returns the public URL. If you still see this error, the
   portal is serving a stale build that calls `/admin/sdui/media/upload-url` directly — rebuild/
