@@ -328,11 +328,14 @@ export async function hydrateFromGateway(): Promise<boolean> {
           : Promise.resolve<Raw[]>([]),
       ),
       safe(() => remote.get<Raw[]>("/blood-requests").then(toCamel)),
+      // The authoring document (sections, hidden rails, district targeting) is a super-admin read:
+      // the public `GET /sdui/layout` refuses `include=sections` outright (docs/architecture/data-layer-sdui.md),
+      // so hydration asks the admin route the Studio itself reads.
       safe(() =>
         role === "SUPER_ADMIN"
           ? remote
-              .get<Raw>("/sdui/layout", {
-                query: { vertical: "home", screen: "home", include: "sections" },
+              .get<Raw>("/admin/sdui/layout", {
+                query: { vertical: "home", screen: "home" },
                 cache: "no-store",
               })
               .then(toCamel)
