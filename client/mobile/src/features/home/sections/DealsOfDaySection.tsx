@@ -34,6 +34,7 @@ function DealsOfDaySection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -97,6 +98,7 @@ function DealsOfDaySection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

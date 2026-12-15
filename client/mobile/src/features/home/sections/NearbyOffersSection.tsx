@@ -47,6 +47,7 @@ function NearbyOffersSection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -112,6 +113,7 @@ function NearbyOffersSection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

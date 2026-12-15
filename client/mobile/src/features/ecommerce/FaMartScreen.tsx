@@ -291,6 +291,13 @@ export function FaMartScreen({
         }
         navigation.navigate('DealsLanding', params);
       },
+      onOpenStoreList: (list) =>
+        navigation.navigate('DealsLanding', {
+          mode: 'storeList',
+          storeIds: list.storeIds,
+          title: list.title,
+          vertical: list.vertical,
+        }),
     }),
     [navigation],
   );
@@ -305,6 +312,10 @@ export function FaMartScreen({
         seeAllRoute: section.seeAllRoute,
         taxonomyCategoryIds: section.taxonomyCategoryIds,
         products: section.deals.map((deal) => ({ id: deal.id })),
+        // The rail hides shops beyond the 25 km service radius; its "View all" lists the same set.
+        stores: section.stores
+          .filter((store) => storeDistances.isWithinRadius(store.id))
+          .map((store) => ({ id: store.id })),
       };
       const destination = resolveSeeAllDestination(seeAllSection, 'MART');
       if (destination) {
@@ -321,7 +332,7 @@ export function FaMartScreen({
       warmDeals(params);
       navigation.navigate('DealsLanding', params);
     },
-    [navigation, seeAllHandlers],
+    [navigation, seeAllHandlers, storeDistances],
   );
 
   const handleAddProduct = useCallback(

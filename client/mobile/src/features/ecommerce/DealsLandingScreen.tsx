@@ -11,8 +11,7 @@ import { RouteTransitionGate } from '@/components/shared/WhitePageLoader';
 import type { Product, SpecialDish } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
 import { adCampaigns, getCampaignProducts, getCampaignStore } from '@data/home/campaigns';
-import { getStoreById } from '@data/directory/stores';
-import type { StoreRecord } from '@data/directory/stores';
+import { getStoreById, type StoreRecord } from '@data/directory/stores';
 import { isDiscounted } from '@/services/categoryVendors';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { useCartStore } from '@/state/cartStore';
@@ -222,19 +221,25 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   const [storeRows, setStoreRows] = useState<StoreRecord[]>([]);
   const [storesLoading, setStoresLoading] = useState(false);
   const [storesFailed, setStoresFailed] = useState(false);
+  // The first store read has answered (even with an empty set), so the route gate can reveal the
+  // honest empty state instead of holding the loader on an all-delisted list.
+  const [storesSettled, setStoresSettled] = useState(false);
   useEffect(() => {
     if (!isStoreList || !storeIds?.length) {
       setStoreRows([]);
       setStoresLoading(false);
       setStoresFailed(false);
+      setStoresSettled(!isStoreList);
       return;
     }
     let active = true;
     setStoresLoading(true);
     setStoresFailed(false);
-    const app = vertical === 'FOOD' ? 'FOOD' : vertical === 'PHARMA' ? 'PHARMA' : 'MART';
+    setStoresSettled(false);
+    // One directory read for the whole store table (a Home store rail can mix verticals; the row's
+    // own `app` decides where a tap goes), filtered to the rail's ids — a delisted id drops out.
     gateway
-      .getStores(app)
+      .getStores()
       .then((rows) => {
         if (!active) return;
         const byId = new Map(rows.map((row) => [row.id, row]));
@@ -251,12 +256,15 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         }
       })
       .finally(() => {
-        if (active) setStoresLoading(false);
+        if (active) {
+          setStoresLoading(false);
+          setStoresSettled(true);
+        }
       });
     return () => {
       active = false;
     };
-  }, [isStoreList, storeIds, vertical, retry]);
+  }, [isStoreList, storeIds, retry]);
 
   // Route gate: "ready" means this route's first read has an answer (or there was nothing to
   // read), so a genuinely empty deals list still reveals its honest empty state.
@@ -269,7 +277,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         : mode === 'discounts'
           ? Boolean(store) && !storeResolving && !loading
           : isStoreList
-            ? !storesLoading && (storeRows.length > 0 || storesFailed || !storeIds?.length)
+            ? storesSettled && !storesLoading
             : !loading && (listProducts.length > 0 || failed || !productIds?.length);
     if (settled) setInitialReadDone(true);
   }, [
@@ -286,9 +294,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     productIds,
     isStoreList,
     storesLoading,
-    storeRows.length,
-    storesFailed,
-    storeIds,
+    storesSettled,
   ]);
 
   const baseProducts = useMemo<Product[]>(() => {
@@ -336,7 +342,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
             isAdded={qty > 0}
             compactPrice
             onPress={() => handleProductPress(item)}
-            onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: 'MART', storeId: item.storeId, hasVariants: item.hasVariants })}
+            onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: item.app, storeId: item.storeId, hasVariants: item.hasVariants })}
             onIncrement={() => updateQuantity(item.id, 1)}
             onDecrement={() => updateQuantity(item.id, -1)}
           />
@@ -351,7 +357,7 @@ export function DealsLandingScreen({ navigation, route }: Props) {
           quantity={qty}
           isAdded={qty > 0}
           onPress={() => handleProductPress(item)}
-          onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: 'MART', storeId: item.storeId, hasVariants: item.hasVariants })}
+          onAdd={() => requestQuickAdd({ id: item.id, name: item.name, price: item.price, emoji: item.emoji, app: item.app, storeId: item.storeId, hasVariants: item.hasVariants })}
           onIncrement={() => updateQuantity(item.id, 1)}
           onDecrement={() => updateQuantity(item.id, -1)}
         />
@@ -368,17 +374,17 @@ export function DealsLandingScreen({ navigation, route }: Props) {
   /** A store-list row opens that shop's own page (restaurant / medical shop / Mart vendor). */
   const openStore = useCallback(
     (row: StoreRecord) => {
-      if (vertical === 'FOOD' || row.app === 'FOOD') {
+      if (row.app === 'FOOD') {
         openFoodStore(navigation, row);
         return;
       }
-      if (vertical === 'PHARMA' || row.app === 'PHARMA') {
+      if (row.app === 'PHARMA') {
         navigation.navigate('MedicalShopDetails', { storeId: row.id });
         return;
       }
       navigation.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: row.id });
     },
-    [navigation, vertical],
+    [navigation],
   );
 
   // A store rail's full list: every shop of the rail as a vertical store list (routes to the shop's

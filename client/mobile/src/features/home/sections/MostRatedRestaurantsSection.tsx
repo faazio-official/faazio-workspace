@@ -6,6 +6,7 @@ import type { StoreProfile } from '@data/types';
 import type { StoreRecord } from '@data/directory/stores';
 import NearbyRestaurantRow from '@/features/food/components/NearbyRestaurantRow';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import type { LatLng } from '@/utils/distance';
 import { haversineKm } from '@/utils/distance';
 import { SectionHeader, limitRows, sectionSeeAllHandlers, subAppIdFor } from './common';
@@ -73,9 +74,16 @@ function MostRatedRestaurantsSection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
 }: MostRatedRestaurantsSectionProps) {
   const origin = useLiveOrigin();
-  const source: RestaurantStore[] = stores ?? [];
+  // 25 km service radius: a Home venue rail never lists a shop beyond it (an unknown store id or
+  // an unanswered directory read stays visible — the radius never blanks the rail).
+  const storeDistances = useStoreDistanceMap();
+  const allRows: RestaurantStore[] = stores ?? [];
+  const source: RestaurantStore[] = allRows.filter((store) =>
+    storeDistances.isWithinRadius(store.id),
+  );
   const topRated = [...source].sort((a, b) => b.rating - a.rating);
   // No stores → no section. An empty "Most Rated" header with a blank rail is
   // worse than not rendering it.
@@ -87,7 +95,11 @@ function MostRatedRestaurantsSection({
         subtitle={subtitle}
         accent={accent}
         {...seeAllHeaderProps(
-          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          // The CTA's store list is the same in-radius set the rail draws.
+          {
+            ...(seeAllSection ?? { kind: 'storeRail', title, seeAllLabel, seeAllRoute }),
+            stores: source,
+          },
           'FOOD',
           sectionSeeAllHandlers({
             onLaunchSubApp,
@@ -95,6 +107,7 @@ function MostRatedRestaurantsSection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

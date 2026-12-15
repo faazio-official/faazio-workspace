@@ -270,72 +270,75 @@ function EmptyRows({ source }: { source: CanvasSectionData["source"] }) {
 }
 
 /**
- * One dish row exactly as `MenuItemRow` draws it on the Food screens: veg mark + name + restaurant +
- * price on the left, a square photo with the Add pill on the right. A sold-out dish keeps its row and
- * shows "Sold out" instead of Add, because that is what the customer sees.
+ * One dish rail card exactly as `FoodSduiDishRail` draws it on the Food screens: a square photo with
+ * the veg mark, the sold-out badge and the Add pill over it, then price / MRP / discount, the dish
+ * name and its restaurant. Sold out keeps the card (the app still shows it, with the Add disabled).
  */
-function DishRow({ dish }: { dish: CanvasDish }) {
+function DishCard({ dish }: { dish: CanvasDish }) {
+  const mrp = dish.mrpPaisa && dish.mrpPaisa > dish.pricePaisa ? dish.mrpPaisa : null;
+  const discount = mrp ? Math.round(((mrp - dish.pricePaisa) * 100) / mrp) : 0;
+  const soldOut = !dish.inStock;
   return (
-    <div className="flex items-start justify-between gap-2 border-b border-muted pb-2">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1">
-          <span
-            className={cn(
-              "inline-block h-2 w-2 shrink-0 rounded-sm border",
-              dish.isVeg === false ? "border-red-600" : "border-emerald-600",
-            )}
-            aria-hidden
+    <div className="min-w-0 overflow-hidden rounded-xl">
+      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-muted">
+        {dish.imageUrl ? (
+          <Image
+            src={dish.imageUrl}
+            alt={dish.name}
+            width={224}
+            height={224}
+            unoptimized
+            className="h-full w-full object-cover"
           />
-          <p className="truncate text-[11px] font-semibold">{dish.name}</p>
-        </div>
-        {dish.restaurant ? (
-          <p className="truncate text-[9px] text-muted-foreground">{dish.restaurant}</p>
         ) : null}
-        <p className="truncate text-[9px] text-muted-foreground">
-          {[dish.sectionName, dish.subCategoryName].filter(Boolean).join(" › ") || "No section"}
-        </p>
-        <div className="mt-0.5 leading-none">
-          {dish.mrpPaisa && dish.mrpPaisa > dish.pricePaisa ? (
-            <p className="text-[9px] text-muted-foreground line-through">
-              {formatPaisa(dish.mrpPaisa)}
-            </p>
+        <span
+          className={cn(
+            "absolute left-1.5 top-1.5 inline-block h-2.5 w-2.5 rounded-sm border bg-background",
+            dish.isVeg === false ? "border-red-600" : "border-emerald-600",
+          )}
+          aria-hidden
+        />
+        {soldOut ? (
+          <span className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[8px] font-bold text-white">
+            Sold out
+          </span>
+        ) : null}
+        <span className="absolute -bottom-1.5 right-1.5 flex h-5 items-center justify-center rounded border border-primary/50 bg-background px-2 text-[9px] font-semibold uppercase tracking-wide text-primary">
+          Add
+        </span>
+      </div>
+      <div className="px-1 pb-1 pt-2">
+        <div className="flex items-center gap-1 leading-none">
+          {mrp ? (
+            <p className="text-[9px] text-muted-foreground line-through">{formatPaisa(mrp)}</p>
           ) : null}
           <p className="text-[11px] font-semibold">{formatPaisa(dish.pricePaisa)}</p>
-        </div>
-      </div>
-      <div className="shrink-0">
-        <div className="h-[56px] w-[56px] overflow-hidden rounded-lg bg-muted">
-          {dish.imageUrl ? (
-            <Image
-              src={dish.imageUrl}
-              alt=""
-              width={110}
-              height={110}
-              unoptimized
-              className="h-full w-full object-cover"
-            />
+          {discount > 0 ? (
+            <span className="rounded bg-primary/10 px-1 py-0.5 text-[8px] font-extrabold text-primary">
+              {discount}% OFF
+            </span>
           ) : null}
         </div>
-        {dish.inStock ? (
-          <div className="mt-1 flex h-4 items-center justify-center rounded border border-primary/50 px-1 text-[8px] font-semibold uppercase tracking-wide text-primary">
-            Add
-          </div>
-        ) : (
-          <div className="mt-1 flex h-4 items-center justify-center rounded bg-muted px-1 text-[8px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Sold out
-          </div>
-        )}
+        <p className="mt-0.5 line-clamp-2 text-[10px] font-semibold leading-tight">{dish.name}</p>
+        {dish.restaurant ? (
+          <p className="mt-0.5 truncate text-[9px] text-muted-foreground">{dish.restaurant}</p>
+        ) : null}
       </div>
     </div>
   );
 }
 
-/** A dish rail renders the wide dish rows a Food screen shows, capped by the rail's own limit. */
+/**
+ * A dish rail scrolls horizontally with the same 3.15-card peek `ProductRail` and the app's
+ * `FoodSduiDishRail` use, capped by the rail's own limit — never stacked vertical rows.
+ */
 function DishRail({ dishes, limit }: { dishes: CanvasDish[]; limit: number }) {
   return (
-    <div className="space-y-1">
+    <div className="flex gap-2 overflow-x-auto pb-1">
       {dishes.slice(0, limit).map((dish) => (
-        <DishRow key={dish.id} dish={dish} />
+        <div key={dish.id} className="shrink-0" style={{ width: CARD_W }}>
+          <DishCard dish={dish} />
+        </div>
       ))}
     </div>
   );
@@ -363,8 +366,8 @@ export function SectionPreview({
     return <PromoPair />;
   }
 
-  // A dish rail draws directory.menus rows (the wide Food dish card), never catalog products, so
-  // the canvas shows what the Food screen would actually list for the picked section.
+  // A dish rail draws directory.menus rows (the horizontal Food dish card rail), never catalog
+  // products, so the canvas shows what the Food screen would actually list for the picked section.
   if (kind === "dishRail") {
     const cap = section.limit && section.limit > 0 ? section.limit : 4;
     return data.dishes.length > 0 ? (

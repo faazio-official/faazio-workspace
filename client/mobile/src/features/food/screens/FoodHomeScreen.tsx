@@ -29,7 +29,6 @@ import { dishMatchesQuery } from '../utils/foodSearch';
 import FoodHeader from '../components/FoodHeader';
 import FoodDietBar from '../components/FoodDietBar';
 import FoodCategoryRail from '../components/FoodCategoryRail';
-import CuisinePillRail from '../components/CuisinePillRail';
 import FoodSduiDishRail from '../components/FoodSduiDishRail';
 import FoodSduiStoreRail from '../components/FoodSduiStoreRail';
 import FoodSectionHeader from '../components/FoodSectionHeader';
@@ -52,6 +51,7 @@ import Button from '@/components/Button';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useVerticalGate } from '@/hooks/useVerticalGate';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import { VerticalUnavailablePage } from '@/components/shared/VerticalUnavailablePage';
 import {
   openSeeAll,
@@ -81,6 +81,8 @@ export function FoodHomeScreen({ navigation }: Props) {
   const scrollY = useSharedValue(0);
   const dietFilter = useFoodFilterStore((s) => s.dietFilter);
   const districtCode = useServiceabilityStore((s) => s.districtCode);
+  // 25 km service radius: venue rails and the restaurant grid never list a shop beyond it.
+  const storeDistances = useStoreDistanceMap('FOOD');
   // Published SDUI layout for this district (PAN_INDIA when null). Null payload = no layout,
   // and the home keeps its own paid hero + untinted header.
   const sdui = useSduiScreenLayout('food', 'home', districtCode ?? undefined);
@@ -258,6 +260,13 @@ export function FoodHomeScreen({ navigation }: Props) {
           title: list.title,
           vertical: list.vertical,
         }),
+      onOpenStoreList: (list) =>
+        rootNavigation?.navigate('DealsLanding', {
+          mode: 'storeList',
+          storeIds: list.storeIds,
+          title: list.title,
+          vertical: list.vertical,
+        }),
     }),
     [navigation, rootNavigation],
   );
@@ -268,12 +277,14 @@ export function FoodHomeScreen({ navigation }: Props) {
     (section: FoodFeedSection): ReactNode => {
       const kind = section.kind ?? '';
       if (kind === 'storeRail') {
-        const stores = (section.stores ?? []).filter((store) =>
-          venueMatches(dietFilter, storeToRestaurant(store)),
+        const stores = (section.stores ?? []).filter(
+          (store) =>
+            venueMatches(dietFilter, storeToRestaurant(store)) &&
+            storeDistances.isWithinRadius(store.id),
         );
         if (stores.length === 0) return null;
         const onSeeAll = shouldShowSeeAll(section, stores.length)
-          ? () => openSeeAll(resolveSeeAllDestination(section, 'FOOD'), seeAllHandlers)
+          ? () => openSeeAll(resolveSeeAllDestination({ ...section, stores }, 'FOOD'), seeAllHandlers)
           : undefined;
         return (
           <FoodSduiStoreRail
@@ -317,6 +328,7 @@ export function FoodHomeScreen({ navigation }: Props) {
       searchQuery,
       searching,
       seeAllHandlers,
+      storeDistances,
       openRestaurant,
       openDishProduct,
       addDishAndOpen,
@@ -377,8 +389,6 @@ export function FoodHomeScreen({ navigation }: Props) {
         </Animated.View>
         {/* All / Veg / Non-Veg filter under the hero banner (moved out of the header). */}
         <FoodDietBar />
-        {/* Cuisine pills: only the cuisines with ACTIVE dishes in this district (server-derived). */}
-        <CuisinePillRail cuisines={feed.cuisines} onPress={openSearch} />
         {/* Plain (non-animated) block: a layout entry inside the FlashList header starts the rail
             offset under the hero at opacity 0 and leaves it invisible if that entry is interrupted. */}
         <View style={styles.categoryRailWrap}>
@@ -484,7 +494,9 @@ export function FoodHomeScreen({ navigation }: Props) {
     );
   }
 
-  const restaurants = feed.restaurants.filter((r) => venueMatches(dietFilter, r));
+  const restaurants = feed.restaurants.filter(
+    (r) => venueMatches(dietFilter, r) && storeDistances.isWithinRadius(r.id),
+  );
 
   // Honest empty state: the server authoritatively lists no vendors (all delisted / state-filtered)
   // and no filter is hiding anything — don't fall back to stale fixture restaurants.

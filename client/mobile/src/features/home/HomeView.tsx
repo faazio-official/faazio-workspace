@@ -54,6 +54,8 @@ interface HomeViewProps {
   onOpenCategoryDrillIn?: (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void;
   /** A metric-only rail's CTA opens its full row list. */
   onOpenSectionList?: (list: SeeAllSectionList) => void;
+  /** A store rail's CTA opens its own venue list. */
+  onOpenStoreList?: (list: import('@/lib/sduiSeeAll').SeeAllStoreList) => void;
   /** Coins promo cards above the shopping rails open the "You" streak page. */
   onOpenYou?: () => void;
   /** A promo hero that carries a coupon hands its code to the cart. */
@@ -183,6 +185,7 @@ function HomeView({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onCoupon,
   onOpenYou,
   scrollY,
@@ -235,6 +238,7 @@ function HomeView({
       onOpenFoodCategory,
       onOpenCategoryDrillIn,
       onOpenSectionList,
+      onOpenStoreList,
       onCoupon,
       quantityOf,
       onAddToCart,
@@ -249,6 +253,7 @@ function HomeView({
       onOpenFoodCategory,
       onOpenCategoryDrillIn,
       onOpenSectionList,
+      onOpenStoreList,
       onCoupon,
       quantityOf,
       onAddToCart,
@@ -392,6 +397,7 @@ function HomeView({
         taxonomyCategoryIds: row.taxonomyCategoryIds,
         products: rows.map((product) => ({ id: product.id })),
         dishes: row.dishes,
+        stores: row.stores,
       };
       const authored = {
         title: row.title,
