@@ -4,6 +4,7 @@ import AddToCartControl from '../AddToCartControl';
 import ProductCardBase from '../ProductCardBase';
 import AppImage from '../AppImage';
 import { brandRamp, semantic } from '@/theme/brandTokens';
+import { registerStoreHours, useStoreHoursStore } from '@/state/storeHoursStore';
 import type { Product } from '@data/types';
 
 /** Simulates the real parent: Add creates the line, the stepper mutates its quantity. */
@@ -99,6 +100,32 @@ describe('ProductCardBase add flow', () => {
     expect(screen.getByText('1')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Add one more Coffee'));
     expect(screen.getByText('2')).toBeTruthy();
+  });
+});
+
+describe('ProductCardBase closed shop', () => {
+  afterEach(() => useStoreHoursStore.getState().reset());
+
+  // A saved rail keeps its rows while the shops are shut (the auto-fill is not dayparted), so the one
+  // thing that must hold is that a rail card still draws its Add — black and disabled, never hidden —
+  // and names the shop's window on the chip.
+  it('keeps the Add on a rail card for a shut shop, black, disabled and naming the window', async () => {
+    registerStoreHours([
+      { id: 'store-shut', openTime: '09:00', closeTime: '21:00', manualClosed: true },
+    ]);
+
+    await render(
+      <ProductCardBase
+        product={{ ...PRODUCT, storeId: 'store-shut' }}
+        appBrand="MART"
+        variant="rail"
+        onAdd={() => {}}
+      />,
+    );
+
+    const add = screen.getByLabelText('Coffee is unavailable, the shop is closed');
+    expect(add.props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByText('Closed · 09:00 – 21:00')).toBeTruthy();
   });
 });
 
