@@ -21,13 +21,12 @@ import {
   uploadSellerDocument,
   upsertBankAccount,
   verifySellerPhone,
-  type SellerProfilePatch,
 } from "@/lib/api";
 import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { useSellerScope } from "@/lib/api/hooks";
 import { confirmPhoneOtp, firebaseConfigured, sendPhoneOtp } from "@/lib/firebaseClient";
 import { cn } from "@/lib/utils";
-import type { KycDocument, LegalDocument, SellerRecord } from "@/data/types";
+import type { KycDocument, LegalDocument, SellerProfilePatch, SellerRecord } from "@/data/types";
 
 const FIELD_LABELS: Record<string, string> = {
   ownerName: "Owner name",
